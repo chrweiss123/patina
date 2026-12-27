@@ -235,6 +235,7 @@ pub use ioc_lists::ioc_list;
 pub use keyboard::kitty_keys;
 pub use plugin_files::{
     plugin_archive, plugin_fetch, plugin_index, plugin_manifest, plugin_output, plugin_settings,
+    plugin_ui_tree,
 };
 pub use plugin_forms::plugin_form;
 pub use plugin_stores::plugin_store;

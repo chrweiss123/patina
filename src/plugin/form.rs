@@ -879,6 +879,7 @@ impl FormState {
     }
 
     /// Every problem of the values (required fields only after a submit was tried).
+    #[cfg(test)]
     pub fn problems(&self, form: &Form) -> Vec<(Path, String)> {
         problems(&form.fields, &self.values, self.show_required)
     }

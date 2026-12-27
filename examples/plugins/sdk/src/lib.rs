@@ -45,6 +45,7 @@ mod file;
 pub mod form;
 mod hidden;
 pub mod limits;
+pub mod panel;
 mod rules;
 pub use file::{decode_base64, encode_base64, FileRequest, FileResult, OpenFile, SaveFile};
 pub mod store;
@@ -105,6 +106,14 @@ pub struct Request {
     /// switched Patina's Git info off.
     #[serde(default)]
     pub git: Option<PaneGit>,
+    /// The sidebar's id (from the manifest's `[[panel]]`) in a `panel` call and in the
+    /// `fetched` calls that follow it (API 3, right `panel`).
+    #[serde(default)]
+    pub panel: Option<String>,
+    /// What the user did in the sidebar, in a `panel` call (API 3): see
+    /// [`Request::panel_event`]; a form's event reads with [`form::FormEvent`].
+    #[serde(default)]
+    pub event: Option<serde_json::Value>,
     /// The outcome of a save or open dialog, in a `file` call (API 3): see [`Call::File`].
     #[serde(default)]
     pub file: Option<FileResult>,
@@ -282,6 +291,9 @@ pub enum Call<'a> {
     /// A tick of the plugin's timer with this name (API 3). Like `refresh`, it may fetch and
     /// publish but never types anything.
     Timer(&'a str),
+    /// Sidebar `id` was opened or the user did something in it (API 3, right `panel`): see
+    /// [`Request::panel_event`]; answer with [`Response::panel`] and actions.
+    Panel(&'a str),
     /// A call this crate does not know (a newer Patina): answer with [`Response::empty`].
     Other,
 }
@@ -306,8 +318,23 @@ impl Request {
             },
             "start" => Call::Start,
             "timer" => Call::Timer(self.timer.as_deref().unwrap_or_default()),
+            "panel" => Call::Panel(self.panel.as_deref().unwrap_or_default()),
             _ => Call::Other,
         }
+    }
+
+    /// What the user did in the sidebar (a `panel` call); `None` in other calls.
+    pub fn panel_event(&self) -> Option<panel::PanelEvent> {
+        serde_json::from_value(self.event.clone()?).ok()
+    }
+
+    /// A form's event in a `panel` call (`form_change`, `form_submit`, `form_cancel`).
+    pub fn form_event(&self) -> Option<form::FormEvent> {
+        let event = self.event.as_ref()?;
+        if !event.get("event")?.as_str()?.starts_with("form_") {
+            return None;
+        }
+        serde_json::from_value(event.clone()).ok()
     }
 
     /// The data of the channel `name` (`<plugin>.<channel>`), if the plugin may read it and it
@@ -479,6 +506,25 @@ pub enum Action {
     Header(Option<display::Header>),
     /// A desktop notification (API 3, right `notify`).
     Notify(display::Desktop),
+    /// Open a pane to a host the way of Patina's host picker (only in answers to `panel` calls,
+    /// API 3): ssh, or `tsh` as `connect`.
+    #[serde(rename = "open_host")]
+    OpenHost {
+        name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        user: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        connect: Option<String>,
+    },
+    /// Put one line into the input editor of the focused pane, never Enter (only in answers to
+    /// `panel` calls, API 3): no control characters, at most [`MAX_SEND`] bytes.
+    Input { text: String },
+    /// Run one of the plugin's own palette commands, with that command's rights (only in
+    /// answers to `panel` calls the user started: opening, a button, a row action, a submit).
+    Command { id: String },
+    /// Show another of the plugin's sidebars (only in answers to `panel` calls).
+    #[serde(rename = "open_panel")]
+    OpenPanel { id: String },
 }
 
 /// A request for Patina to make (API 2, right `network`): HTTPS to a server of the manifest's
@@ -613,6 +659,10 @@ pub struct Response {
     /// What the `fetched` call gets back (at most [`MAX_STATE`] bytes).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// What the sidebar shows, in an answer to a `panel` call (API 3; `None`: it keeps what it
+    /// shows).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub panel: Option<Vec<panel::Element>>,
     /// A file to save or to open through Patina's dialog (API 3; see [`Response::save_text`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<FileRequest>,
@@ -707,6 +757,21 @@ impl Response {
             name: name.to_owned(),
             every_secs,
         });
+        self
+    }
+
+    /// What a sidebar shows (answer to a `panel` call, API 3); add actions with
+    /// [`Response::with_actions`].
+    pub fn panel(elements: Vec<panel::Element>) -> Self {
+        Self {
+            panel: Some(elements),
+            ..Self::default()
+        }
+    }
+
+    /// The same answer with `actions` as well.
+    pub fn with_actions(mut self, actions: Vec<Action>) -> Self {
+        self.actions = actions;
         self
     }
 
@@ -847,6 +912,14 @@ mod tests {
             .mark("block")]),
             Call::Start => Response::empty().timer("poll", 30),
             Call::Timer(name) => Response::status(name, 5).timer(name, 0),
+            Call::Panel(id) => match request.panel_event() {
+                Some(panel::PanelEvent::Click { id: button }) => {
+                    Response::empty().with_actions(vec![Action::Input {
+                        text: format!("echo {id} {button}"),
+                    }])
+                }
+                _ => Response::panel(vec![panel::Element::title(id)]),
+            },
             Call::Status | Call::File(_) | Call::Other => Response::empty(),
         }
     }
@@ -882,6 +955,35 @@ mod tests {
 
     fn run(request: &str) -> serde_json::Value {
         serde_json::from_slice(&handle(request.as_bytes(), echo_command)).unwrap()
+    }
+
+    #[test]
+    fn panel_calls_read_their_sidebar_and_event() {
+        assert_eq!(
+            run(r#"{"api":2,"call":"panel","panel":"list","event":{"event":"open"},"lang":"en"}"#),
+            serde_json::json!({"panel":[{"type":"text","text":"list","style":"title"}]})
+        );
+        assert_eq!(
+            run(
+                r#"{"api":2,"call":"panel","panel":"list","event":{"event":"click","id":"b"},"lang":"en"}"#
+            ),
+            serde_json::json!({"actions":[{"input":{"text":"echo list b"}}]})
+        );
+        let request: Request = serde_json::from_str(
+            r#"{"api":2,"call":"panel","panel":"f","event":{"event":"form_submit","form":"f","values":{"a":1}}}"#,
+        )
+        .unwrap();
+        assert_eq!(request.panel_event(), Some(panel::PanelEvent::Other));
+        assert!(request.form_event().unwrap().submitted());
+        let host = Action::OpenHost {
+            name: "db-1".into(),
+            user: Some("ops".into()),
+            connect: None,
+        };
+        assert_eq!(
+            serde_json::to_value(vec![host, Action::OpenPanel { id: "x".into() }]).unwrap(),
+            serde_json::json!([{"open_host":{"name":"db-1","user":"ops"}},{"open_panel":{"id":"x"}}])
+        );
     }
 
     #[test]

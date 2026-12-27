@@ -634,6 +634,54 @@ mod tests {
         serde_json::json!({"fetch": requests, "state": state}).to_string()
     }
 
+    /// End to end through the real runtime: the answer of a sidebar with a table of 2,000 rows
+    /// (some 400 KiB, more than API 1 and 2 may answer) reaches the sidebar whole.
+    #[test]
+    fn a_sidebar_of_2000_rows_comes_through_the_runtime() {
+        let rows: Vec<serde_json::Value> = (0..2_000)
+            .map(|n| {
+                serde_json::json!({
+                    "key": format!("r{n}"),
+                    "cells": [format!("host-{n:05}.alarms.example.com"), {"text": "open", "color": "danger", "badge": true}, n],
+                    "group": if n % 3 == 0 { "North" } else { "South" },
+                    "detail": [{"label": "Id", "value": n}, {"label": "Note", "value": "door contact opened in hall 3"}],
+                })
+            })
+            .collect();
+        let answer = serde_json::json!({"panel": [{
+            "type": "table", "id": "alarms", "search": true,
+            "columns": [{"id": "name", "title": "Name"}, {"id": "state", "title": "State"}, {"id": "n", "title": "#"}],
+            "rows": rows,
+        }]})
+        .to_string();
+        assert!(answer.len() > api::MAX_OUTPUT, "{} bytes", answer.len());
+        let runtime = crate::plugin_rt::Runtime::start().unwrap();
+        runtime
+            .load(
+                "alarm-feed",
+                crate::plugin::fixtures::answer_wasm(&answer),
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        let call = Call::Panel {
+            panel: "alarms".into(),
+            event: crate::plugin::ui::Event::Open,
+        };
+        let job = Job {
+            api: 3,
+            origin: FetchFor::Panel,
+            command: Some("alarms".into()),
+            request: api::request_json(&call, 3, Lang::En),
+            ..job(&[])
+        };
+        let bytes = execute(job, &runtime, None, None, None).result.unwrap();
+        let tree = crate::plugin::ui::parse_answer(&bytes)
+            .unwrap()
+            .tree
+            .unwrap();
+        assert_eq!(tree.table("alarms").unwrap().rows.len(), 2_000);
+    }
+
     fn entries(log: &actlog::Shared) -> Vec<Entry> {
         log.lock().unwrap().entries().cloned().collect()
     }

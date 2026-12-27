@@ -87,3 +87,19 @@ pub const MAX_STORE: usize = 16 << 20;
 pub const MAX_STORE_KEY: usize = 1024;
 /// What every entry of the store counts on top of its key and value, in bytes.
 pub const STORE_ENTRY_COST: usize = 32;
+/// The sidebars one manifest may declare (`[[panel]]`, API 3).
+pub const MAX_PANELS: usize = 8;
+/// The largest answer to a `panel` call Patina reads, in bytes (API 3).
+pub const MAX_PANEL_ANSWER: usize = 16 << 20;
+/// Elements of one sidebar (rows and cells of tables not counted).
+pub const MAX_PANEL_ELEMENTS: usize = 10_000;
+/// How deep rows and sections may nest.
+pub const MAX_PANEL_DEPTH: usize = 16;
+/// Rows of all tables of one sidebar together.
+pub const MAX_PANEL_ROWS: usize = 100_000;
+/// Columns of one table.
+pub const MAX_PANEL_COLUMNS: usize = 32;
+/// Characters of one text in a sidebar.
+pub const MAX_PANEL_TEXT: usize = 8_192;
+/// Actions of one answer to a `panel` call.
+pub const MAX_PANEL_ACTIONS: usize = 8;

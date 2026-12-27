@@ -91,6 +91,8 @@ pub enum FetchFor {
     Timer,
     /// The call once after loading (API 3).
     Start,
+    /// A sidebar's call (API 3; see `ui.rs`).
+    Panel,
 }
 
 impl FetchFor {
@@ -101,6 +103,7 @@ impl FetchFor {
             FetchFor::Refresh => "refresh",
             FetchFor::Timer => "timer",
             FetchFor::Start => "start",
+            FetchFor::Panel => "panel",
         }
     }
 }
@@ -175,6 +178,12 @@ pub enum Call {
     },
     /// The call once after loading (API 3), where a plugin starts its timers.
     Start,
+    /// What sidebar `panel` shows, after `event` (API 3, right `panel`; the answer is read by
+    /// `ui::parse_answer`).
+    Panel {
+        panel: String,
+        event: super::ui::Event,
+    },
 }
 
 impl Call {
@@ -190,6 +199,7 @@ impl Call {
             Call::Rules => "rules",
             Call::Timer { .. } => "timer",
             Call::Start => "start",
+            Call::Panel { .. } => "panel",
         }
     }
 
@@ -201,6 +211,7 @@ impl Call {
             Call::Refresh => Some(FetchFor::Refresh),
             Call::Timer { .. } => Some(FetchFor::Timer),
             Call::Start => Some(FetchFor::Start),
+            Call::Panel { .. } => Some(FetchFor::Panel),
             Call::Hosts
             | Call::Snippets
             | Call::Fetched { .. }
@@ -275,6 +286,10 @@ struct Request<'a> {
     now_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tz: Option<super::timezone::Zone>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    panel: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    event: Option<serde_json::Value>,
 }
 
 /// The Git repository of the focused pane's folder, for a plugin with the right `pane.git` (API
@@ -423,7 +438,21 @@ pub fn request_json_git(
 ) -> Vec<u8> {
     let (command, context) = match call {
         Call::Command { id, context } => (Some(id.as_str()), context.as_ref()),
+        // A sidebar's exchange carries the sidebar's id where a command's carries its own.
+        Call::Fetched {
+            origin: FetchFor::Panel,
+            ..
+        } => (None, None),
         Call::Fetched { command, .. } => (command.as_deref(), None),
+        _ => (None, None),
+    };
+    let (panel, event) = match call {
+        Call::Panel { panel, event } => (Some(panel.as_str()), Some(event.to_json())),
+        Call::Fetched {
+            origin: FetchFor::Panel,
+            command,
+            ..
+        } => (command.as_deref(), None),
         _ => (None, None),
     };
     let (origin, state, responses) = match call {
@@ -502,6 +531,8 @@ pub fn request_json_git(
         },
         now_ms: (api >= 3).then(crate::clock::now_millis),
         tz: (api >= 3).then(|| super::timezone::zone(crate::clock::now_secs())),
+        panel: panel.filter(|_| api >= 3),
+        event: event.filter(|_| api >= 3),
     };
     serde_json::to_vec(&request).unwrap_or_default()
 }
@@ -941,7 +972,9 @@ pub fn parse_output(
                 dropped,
             })
         }
-        Call::Command { .. }
+        // A sidebar's answer is read by `ui::parse_answer`; here it holds no actions.
+        Call::Panel { .. }
+        | Call::Command { .. }
         | Call::Status
         | Call::Refresh
         | Call::Fetched { .. }
@@ -1167,7 +1200,7 @@ mod sdk_display;
 /// The SDK's copy of the limits (examples/plugins/sdk), checked below.
 #[cfg(test)]
 #[path = "../../examples/plugins/sdk/src/limits.rs"]
-mod sdk_limits;
+pub(super) mod sdk_limits;
 
 #[cfg(test)]
 mod tests {

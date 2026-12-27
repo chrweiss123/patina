@@ -253,20 +253,6 @@ impl App {
             Click::Panel(panel) => self.open_plugin_panel(name, &panel),
         }
     }
-
-    /// Opens the sidebar `panel` of plugin `name`. This version has no plugin sidebars yet: it
-    /// says so (the stage that adds them answers here).
-    pub(crate) fn open_plugin_panel(&mut self, name: &str, panel: &str) -> Task<Message> {
-        let title = self
-            .plugins
-            .find(name)
-            .map_or_else(|| name.to_owned(), |plugin| plugin.title().to_owned());
-        self.show_toast(fill(
-            tr("Plugin “{plugin}” has no sidebar “{panel}”."),
-            &[("plugin", &title), ("panel", panel)],
-        ));
-        Task::none()
-    }
 }
 
 #[cfg(test)]
@@ -384,7 +370,7 @@ mod tests {
         let _ = app.plugin_display_message(Msg::NoticeAction);
         assert!(app.w.toast.is_none(), "dismissed");
         assert!(running(&mut app), "the command runs");
-        // A panel: this version says it has none.
+        // A sidebar goes to the sidebars (`plugin_panel_app.rs`): this manifest declares none.
         answer(
             &mut app,
             "alarms",
@@ -392,7 +378,13 @@ mod tests {
             r#"{"actions":[{"notice":{"text":"x","action":{"label":"Open","panel":"list"}}}]}"#,
         );
         let _ = app.plugin_display_message(Msg::NoticeAction);
-        assert!(app.w.toast.as_ref().unwrap().text.contains("no sidebar"));
+        assert!(app
+            .w
+            .toast
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("cannot show this sidebar"));
     }
 
     #[test]

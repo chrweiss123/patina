@@ -136,13 +136,18 @@ impl Dialog {
 
 /// The file request of an answer of plugin `api` to a call of `kind`: only API 3 plugins ask
 /// (older ones keep their answers as they were), and only the answer to a command (a `file` call
-/// counts as one), never a background call.
-pub(super) fn ask_of(api: u32, kind: Kind, bytes: &[u8]) -> Result<Option<Request>, OutputError> {
+/// counts as one) or to a sidebar's event the user started (`user`), never a background call.
+pub(crate) fn ask_of(
+    api: u32,
+    kind: Kind,
+    user: bool,
+    bytes: &[u8],
+) -> Result<Option<Request>, OutputError> {
     if api < 3 {
         return Ok(None);
     }
     let ask = file::parse(bytes)?;
-    if ask.is_some() && kind != Kind::Command {
+    if ask.is_some() && !(kind == Kind::Command || kind == Kind::Panel && user) {
         return Err(OutputError::Invalid(
             tr("only the answer to a command may ask for a file").to_owned(),
         ));

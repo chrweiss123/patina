@@ -694,3 +694,100 @@ pub fn plugin_settings(data: &[u8]) {
     assert!(again.problems.is_empty(), "{:?}", again.problems);
     check(&again.values);
 }
+
+/// A plugin sidebar's answer (plugin API 3): what is accepted keeps the limits the view relies
+/// on (element and row counts, one cell per column, texts without hidden characters, valid
+/// ids), its actions are harmless (valid ssh targets, a line for the input without control
+/// characters), and arranging any table by any column and filter shows each row at most once.
+pub fn plugin_ui_tree(data: &[u8]) {
+    use crate::plugin::ui::{self, Element, Line, PanelAction, Sort};
+    use std::collections::HashSet;
+    let Ok(answer) = ui::parse_answer(data) else {
+        return;
+    };
+    for action in &answer.actions {
+        match action {
+            PanelAction::OpenHost { name, user, .. } => {
+                assert!(crate::hosts::validate_host(name) && !name.starts_with('-'));
+                if let Some(user) = user {
+                    assert!(crate::hosts::validate_user(user) && !user.starts_with('-'));
+                }
+            }
+            PanelAction::Input(text) => {
+                assert!(ui::input_text_ok(text));
+                assert!(!text.contains('\n') && !text.contains('\r'));
+            }
+            PanelAction::Command(id) | PanelAction::OpenPanel(id) => {
+                assert!(crate::plugin::valid_name(id))
+            }
+        }
+    }
+    assert!(answer.actions.len() <= ui::MAX_ACTIONS);
+    let Some(tree) = answer.tree else {
+        return;
+    };
+    let clean = |text: &str, lines: bool| {
+        assert!(
+            !text
+                .chars()
+                .any(|c| crate::cleantext::is_hidden(c) && !(lines && c == '\n')),
+            "{text:?}"
+        );
+        assert!(text.chars().filter(|c| *c != '\n').count() <= ui::MAX_TEXT);
+    };
+    fn count(elements: &[Element], depth: usize) -> usize {
+        assert!(depth <= ui::MAX_DEPTH + 1);
+        elements
+            .iter()
+            .map(|element| match element {
+                Element::Row(children) | Element::Section { children, .. } => {
+                    1 + count(children, depth + 1)
+                }
+                _ => 1,
+            })
+            .sum()
+    }
+    assert!(count(&tree.elements, 0) <= ui::MAX_ELEMENTS);
+    let mut rows = 0;
+    for table in tree.tables() {
+        assert!(ui::valid_id(&table.id));
+        assert!(!table.columns.is_empty() && table.columns.len() <= ui::MAX_COLUMNS);
+        rows += table.rows.len();
+        let mut keys = HashSet::new();
+        for row in &table.rows {
+            assert_eq!(row.cells.len(), table.columns.len());
+            assert!(keys.insert(row.key.as_str()), "two rows with one key");
+            for cell in &row.cells {
+                clean(&cell.text, false);
+            }
+            for action in table.actions_of(row) {
+                assert!(ui::valid_id(&action.id));
+            }
+        }
+        let filter = String::from_utf8_lossy(&data[..data.len().min(3)]).into_owned();
+        let folded: HashSet<String> = table
+            .rows
+            .iter()
+            .filter_map(|row| row.group.clone())
+            .take(1)
+            .collect();
+        for column in 0..=table.columns.len() {
+            for descending in [false, true] {
+                let sort = Some(Sort { column, descending });
+                for (filter, folded) in [("", &HashSet::new()), (filter.as_str(), &folded)] {
+                    let lines = ui::arrange(table, sort, filter, folded);
+                    let mut seen = HashSet::new();
+                    for line in &lines {
+                        if let Line::Row(index) = line {
+                            assert!(*index < table.rows.len() && seen.insert(*index));
+                        }
+                    }
+                    if filter.is_empty() && folded.is_empty() {
+                        assert_eq!(seen.len(), table.rows.len());
+                    }
+                }
+            }
+        }
+    }
+    assert!(rows <= ui::MAX_ROWS);
+}

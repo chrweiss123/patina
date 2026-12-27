@@ -18,10 +18,6 @@ pub mod channels;
 pub mod display;
 pub mod exchange;
 pub mod file;
-#[allow(
-    dead_code,
-    reason = "shortcut: the plugin panels (stage 4) embed the forms; drop this allow then"
-)]
 pub mod form;
 pub mod install;
 pub mod limits;
@@ -36,6 +32,7 @@ pub mod timer;
 pub mod timezone;
 pub mod trust;
 pub mod trusted;
+pub mod ui;
 
 #[cfg(test)]
 pub mod fixtures;
@@ -83,6 +80,9 @@ pub enum Right {
     PaneGit,
     /// Desktop notifications (API 3, see `display.rs`).
     Notify,
+    /// Sidebars of its own, drawn by Patina from the elements it describes (API 3; see
+    /// `ui.rs`).
+    Panel,
     /// Known, never granted in this version.
     Files,
     /// Known, never granted in this version.
@@ -90,7 +90,7 @@ pub enum Right {
 }
 
 impl Right {
-    pub const ALL: [Right; 15] = [
+    pub const ALL: [Right; 16] = [
         Right::Palette,
         Right::Status,
         Right::Hosts,
@@ -104,6 +104,7 @@ impl Right {
         Right::RuleSuggest,
         Right::PaneGit,
         Right::Notify,
+        Right::Panel,
         Right::Files,
         Right::Programs,
     ];
@@ -124,6 +125,7 @@ impl Right {
             Right::RuleSuggest => "rule.suggest",
             Right::PaneGit => "pane.git",
             Right::Notify => "notify",
+            Right::Panel => "panel",
             Right::Files => "files",
             Right::Programs => "programs",
         }
@@ -173,6 +175,7 @@ impl Right {
             Right::RuleSuggest => tr("Suggest rules"),
             Right::PaneGit => tr("Git branch and remote of the active pane"),
             Right::Notify => tr("Desktop notifications"),
+            Right::Panel => tr("Sidebars of its own"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Run programs"),
         }
@@ -194,6 +197,7 @@ impl Right {
             Right::RuleSuggest => tr("Rule ideas"),
             Right::PaneGit => tr("Git"),
             Right::Notify => tr("Notify"),
+            Right::Panel => tr("Sidebars"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Programs"),
         }

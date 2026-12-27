@@ -23,6 +23,7 @@
 - [Settings fields](settings.md)
 - [Files](files.md)
 - [Notices, header element and desktop notifications](display.md)
+- [Sidebars](panels.md)
 - [Forms](forms.md)
 - [Storage](storage.md)
 - [Limits](limits.md)

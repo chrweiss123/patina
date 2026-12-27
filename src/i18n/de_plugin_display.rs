@@ -10,11 +10,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Shown by your desktop with the plugin's name; presentation mode masks their text.",
         "Vom Desktop mit dem Namen des Plugins angezeigt; der Präsentationsmodus maskiert ihren Text.",
     ),
-    // Clicks
-    (
-        "Plugin “{plugin}” has no sidebar “{panel}”.",
-        "Plugin „{plugin}“ hat keine Seitenleiste „{panel}“.",
-    ),
     // Answers that break the rules
     (
         "a click names one command or one panel",

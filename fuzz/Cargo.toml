@@ -279,6 +279,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "plugin_ui_tree"
+path = "fuzz_targets/plugin_ui_tree.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "compare_output"
 path = "fuzz_targets/compare_output.rs"
 test = false

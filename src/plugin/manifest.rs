@@ -94,6 +94,9 @@ pub struct Manifest {
     pub transfer: net::Transfer,
     /// The shortest interval its timers may have, in seconds (API 3; 1 = the floor).
     pub timer_min_interval: u32,
+    /// Its sidebars, in the order of the manifest (API 3, `[[panel]]`, with the right
+    /// `panel`): an id and a title each, like a command.
+    pub panels: Vec<CommandDef>,
 }
 
 /// A channel a plugin publishes. Its full name is `<plugin>.<name>`: plugin names have no dots,
@@ -302,6 +305,7 @@ enum Section {
     Secret,
     Channel,
     Setting,
+    Panel,
 }
 
 /// The keys of the top level.
@@ -390,6 +394,7 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
     let lines: Vec<&str> = text.lines().collect();
     let mut top: Vec<(String, Value)> = Vec::new();
     let mut commands: Vec<CommandDraft> = Vec::new();
+    let mut panels: Vec<CommandDraft> = Vec::new();
     let mut network: Option<TableDraft> = None;
     let mut secret: Option<TableDraft> = None;
     let mut channels: Vec<TableDraft> = Vec::new();
@@ -408,6 +413,14 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
                 }
                 commands.push(CommandDraft::default());
                 section = Section::Command;
+                continue;
+            }
+            Line::TableArray(name) if name == "panel" => {
+                if panels.len() == super::ui::MAX_PANELS {
+                    return Err(ManifestError::Invalid("panel"));
+                }
+                panels.push(CommandDraft::default());
+                section = Section::Panel;
                 continue;
             }
             Line::TableArray(name) if name == "channel" => {
@@ -454,8 +467,13 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
             }
         };
         match section {
-            Section::Command => {
-                let Some(command) = commands.last_mut() else {
+            Section::Command | Section::Panel => {
+                let list = if matches!(section, Section::Panel) {
+                    &mut panels
+                } else {
+                    &mut commands
+                };
+                let Some(command) = list.last_mut() else {
                     return Err(ManifestError::Syntax(number));
                 };
                 if !command.seen.insert(key.clone()) {
@@ -468,7 +486,13 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
                     _ => return Err(ManifestError::Unknown(number, key)),
                 };
                 let Value::Str(text) = value else {
-                    return Err(ManifestError::Invalid("command"));
+                    return Err(ManifestError::Invalid(
+                        if matches!(section, Section::Panel) {
+                            "panel"
+                        } else {
+                            "command"
+                        },
+                    ));
                 };
                 *slot = Some(text);
             }
@@ -506,7 +530,41 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
             Section::Top => table_key(&mut top, TOP_KEYS, number, key, value)?,
         }
     }
-    build(top, commands, network, secret, channels, setting_drafts)
+    let mut manifest = build(top, commands, network, secret, channels, setting_drafts)?;
+    manifest.panels = panel_defs(&manifest, panels)?;
+    Ok(manifest)
+}
+
+/// The `[[panel]]` tables: API 3 only, and they come with the right `panel`.
+fn panel_defs(
+    manifest: &Manifest,
+    drafts: Vec<CommandDraft>,
+) -> Result<Vec<CommandDef>, ManifestError> {
+    let asks = manifest.rights.contains(&Right::Panel);
+    if manifest.api < 3 && (asks || !drafts.is_empty()) {
+        return Err(ManifestError::Invalid("api"));
+    }
+    if manifest.api >= 3 && asks == drafts.is_empty() {
+        return Err(ManifestError::Invalid("panel"));
+    }
+    let mut panels: Vec<CommandDef> = Vec::with_capacity(drafts.len());
+    for draft in drafts {
+        let id = draft.id.ok_or(ManifestError::Missing("panel.id"))?;
+        if !valid_name(&id) || panels.iter().any(|known| known.id == id) {
+            return Err(ManifestError::Invalid("panel.id"));
+        }
+        let title = required(
+            one_line_text(draft.title.map(Value::Str), "panel.title", MAX_TITLE)?,
+            "panel.title",
+        )?;
+        let title_de = one_line_text(draft.title_de.map(Value::Str), "panel.title_de", MAX_TITLE)?;
+        panels.push(CommandDef {
+            id,
+            title,
+            title_de,
+        });
+    }
+    Ok(panels)
 }
 
 fn take(top: &mut Vec<(String, Value)>, key: &str) -> Option<Value> {
@@ -1173,6 +1231,7 @@ fn build(
         settings,
         transfer,
         timer_min_interval,
+        panels: Vec::new(),
     })
 }
 
@@ -1287,6 +1346,46 @@ title_de = "Auswahl an das nächste Pane senden"
         assert_eq!(parse(&many), Err(ManifestError::Invalid("command")));
         let title = GOOD.replace("Send selection\"", &format!("{}\"", "x".repeat(61)));
         assert!(parse(&title).is_err());
+    }
+
+    #[test]
+    fn api_three_declares_sidebars_with_the_right_panel() {
+        let three = GOOD
+            .replace("api = 1", "api = 3")
+            .replace("\"pane.send\"]", "\"pane.send\", \"panel\"]");
+        let with = format!(
+            "{three}\n[[panel]]\nid = \"alarms\"\ntitle = \"Alarms\"\ntitle_de = \"Alarme\"\n\n[[panel]]\nid = \"filters\"\ntitle = \"Filters\"\n"
+        );
+        let manifest = parse(&with).unwrap();
+        assert_eq!(manifest.api, 3);
+        assert_eq!(manifest.panels.len(), 2);
+        assert_eq!(manifest.panels[0].title_in(Lang::De), "Alarme");
+        assert!(manifest.grantable(Right::Panel));
+        // The right needs sidebars and sidebars need the right.
+        assert_eq!(parse(&three), Err(ManifestError::Invalid("panel")));
+        let without_right = with.replace(", \"panel\"]", "]");
+        assert_eq!(parse(&without_right), Err(ManifestError::Invalid("panel")));
+        // API 1 and 2 know neither.
+        for api in ["api = 1", "api = 2"] {
+            assert_eq!(
+                parse(&with.replace("api = 3", api)),
+                Err(ManifestError::Invalid("api"))
+            );
+        }
+        // Ids are names, once each; a title is needed.
+        let twice = with.replace("id = \"filters\"", "id = \"alarms\"");
+        assert_eq!(parse(&twice), Err(ManifestError::Invalid("panel.id")));
+        let untitled = with.replace("title = \"Filters\"\n", "");
+        assert_eq!(parse(&untitled), Err(ManifestError::Missing("panel.title")));
+        let unknown = with.replace("title = \"Filters\"", "icon = \"x\"");
+        assert!(matches!(parse(&unknown), Err(ManifestError::Unknown(_, _))));
+        let many: String = (0..=super::super::ui::MAX_PANELS)
+            .map(|n| format!("\n[[panel]]\nid = \"p{n}\"\ntitle = \"P\"\n"))
+            .collect();
+        assert_eq!(
+            parse(&format!("{three}{many}")),
+            Err(ManifestError::Invalid("panel"))
+        );
     }
 
     #[test]

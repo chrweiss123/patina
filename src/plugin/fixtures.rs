@@ -93,12 +93,14 @@ fn wat_bytes(bytes: &[u8]) -> String {
 }
 
 /// A plugin module that answers every call with `answer` (a test plugin for any right: the
-/// answer decides what it does). Memory: 8 pages; requests are written from offset 64 KiB.
+/// answer decides what it does). Memory: 8 pages; requests are written from offset 64 KiB (a
+/// larger answer moves both beyond it, so an API 3 answer of many KiB fits).
 pub fn answer_wasm(answer: &str) -> Vec<u8> {
+    let next = (16 + answer.len()).next_multiple_of(65536).max(65536);
     wat::parse_str(format!(
         r#"(module
-            (memory (export "memory") 8)
-            (global $next (mut i32) (i32.const 65536))
+            (memory (export "memory") {pages})
+            (global $next (mut i32) (i32.const {next}))
             (data (i32.const 16) "{data}")
             (func (export "patina_alloc") (param $len i32) (result i32)
                 (local $p i32)
@@ -108,7 +110,8 @@ pub fn answer_wasm(answer: &str) -> Vec<u8> {
             (func (export "patina_call") (param $ptr i32) (param $len i32) (result i64)
                 (i64.or (i64.shl (i64.const 16) (i64.const 32)) (i64.const {len}))))"#,
         data = wat_bytes(answer.as_bytes()),
-        len = answer.len()
+        len = answer.len(),
+        pages = (next / 65536 + 7).max(8),
     ))
     .expect("valid test module")
 }

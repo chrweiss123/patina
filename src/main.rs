@@ -121,12 +121,9 @@ mod plugin;
 mod plugin_app;
 mod plugin_display;
 mod plugin_display_app;
-#[allow(
-    dead_code,
-    reason = "shortcut: the plugin panels (stage 4) embed the forms; drop this allow then"
-)]
 mod plugin_form_view;
 mod plugin_net;
+mod plugin_panel_app;
 mod plugin_rt;
 mod plugin_tool;
 mod policy;
@@ -841,6 +838,8 @@ struct Win {
     runbooks: runbooks_app::State,
     cockpit: cockpit_app::State,
     files: files_app::State,
+    /// The plugin sidebar shown in this window (see `plugin_panel_app.rs`).
+    plugin_panel: plugin_panel_app::State,
     /// The AI chat of the window (see `ai/chat_app.rs`).
     ai: ai::chat_app::State,
     /// The open card "Documentation from command blocks" (see `ai/docs_app.rs`).
@@ -4190,6 +4189,7 @@ impl App {
             Action::ToggleFiles => return self.toggle_sidebar(sidebar::Panel::Files),
             Action::ToggleAi => return self.toggle_sidebar(sidebar::Panel::Ai),
             Action::InsertPassword => return self.password_shortcut(),
+            Action::TogglePluginPanel => return self.plugin_panel_shortcut(),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_block(false, false),
             Action::NextPrompt => self.jump_block(true, false),
@@ -9675,6 +9675,7 @@ impl App {
                 self.insert_snippet_checked(snippet, Some(&plugin))
             }
             Command::Plugin { plugin, command } => self.run_plugin_command(&plugin, &command),
+            Command::PluginPanel { plugin, panel } => self.toggle_plugin_panel(&plugin, &panel),
             // Only meaningful in the open palette (`palette_run` handles it there).
             Command::ShowHiddenSnippets(on) => {
                 self.w.snippets_show_hidden = on;

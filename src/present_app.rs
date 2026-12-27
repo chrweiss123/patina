@@ -549,6 +549,7 @@ mod tests {
                 "plugin_display_app.rs",
                 include_str!("plugin_display_app.rs"),
             ),
+            ("plugin_panel_app.rs", include_str!("plugin_panel_app.rs")),
         ];
         for (name, source) in sources {
             // Only the code, not the tests at the end of the file.

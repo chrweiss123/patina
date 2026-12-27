@@ -22,6 +22,7 @@ refused and written to the action log as "refused".
 | `rule.suggest` | 2 | on | suggest rules; the user accepts each one, and they never run without asking |
 | `pane.git` | 2 (Patina 2.0) | **off** | the Git repository of the focused local pane: branch, upstream, remote host and path |
 | `notify` | 3 | on | desktop notifications, named with the plugin ([Desktop notifications](display.md#desktop-notifications)) |
+| `panel` | 3 | on | sidebars of its own (`[[panel]]`), drawn by Patina; see [Sidebars](panels.md) |
 | `files` | – | never | known, always refused in this version |
 | `programs` | – | never | known, always refused in this version |
 

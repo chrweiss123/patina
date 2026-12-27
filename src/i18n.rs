@@ -56,6 +56,7 @@ mod de_menu_settings;
 mod de_meter;
 mod de_notice;
 mod de_palette;
+mod de_panels;
 mod de_panes;
 mod de_password;
 mod de_picker;
@@ -96,7 +97,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 85] = [
+const TABLES: [&[(&str, &str)]; 86] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
@@ -182,6 +183,7 @@ const TABLES: [&[(&str, &str)]; 85] = [
     de_hostinfo::ENTRIES,
     de_runtime::ENTRIES,
     de_trust::ENTRIES,
+    de_panels::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -578,6 +580,8 @@ pub(crate) mod tests {
         // Texts passed to `tr()` as literals in these files.
         for source in [
             include_str!("updater.rs"),
+            include_str!("plugin_panel_app.rs"),
+            include_str!("plugin/ui.rs"),
             include_str!("keyhelp.rs"),
             include_str!("reopen.rs"),
             include_str!("comfort_app.rs"),
