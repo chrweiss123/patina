@@ -9,7 +9,7 @@
 //! `$XDG_STATE_HOME/patina/plugins.log` (and `.1`), 256 KiB each, mode 600; the newest
 //! [`KEEP`] entries are also kept in memory for the settings page.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -139,6 +139,9 @@ pub struct Entry {
     pub net: Option<NetInfo>,
     /// A request to a plugin repository (with `net`; `plugin` is the repository's id then).
     pub repo: Option<RepoWhat>,
+    /// The plugin was installed or updated from a trusted source without the review, with
+    /// `right` (one line per right): `repo.<id>` or `key.<key line>` (`trusted::Via::log_id`).
+    pub trusted: Option<String>,
 }
 
 /// What the log keeps of a network request.
@@ -156,6 +159,7 @@ pub struct NetInfo {
 }
 
 /// One line of the file (with its line break): `<iso time>\t<plugin>\t<right>\t<pane or ->\t<outcome>[\t<count>]`,
+/// for an install from a trusted source `…\t<outcome>\ttrusted.<source>`,
 /// or for a network request `…\t<outcome>\t<bytes>\t<server or ->\t<status or ->\t<token or ->`
 /// (a repository request: `repo.key`, `repo.index`, `repo.signature` or `repo.plugin` in place of
 /// the token).
@@ -186,6 +190,8 @@ pub fn format_line(entry: &Entry) -> String {
                 (None, false) => "-",
             }
         ));
+    } else if let Some(source) = &entry.trusted {
+        line.push_str(&format!("\ttrusted.{source}"));
     } else if let Some(count) = entry.count {
         line.push_str(&format!("\t{count}"));
     }
@@ -242,8 +248,13 @@ pub fn parse_line(line: &str) -> Option<Entry> {
     };
     let outcome = Outcome::from_id(fields.next()?)?;
     let rest: Vec<&str> = fields.collect();
+    let mut trusted = None;
     let (count, net, repo) = match rest.as_slice() {
         [] => (None, None, None),
+        [source] if source.starts_with("trusted.") => {
+            trusted = Some(trusted_source(&source["trusted.".len()..])?);
+            (None, None, None)
+        }
         [number] => (Some(number.parse().ok()?), None, None),
         net if right == Right::Network => {
             let (net, repo) = parse_net(net)?;
@@ -260,7 +271,40 @@ pub fn parse_line(line: &str) -> Option<Entry> {
         count,
         net,
         repo,
+        trusted,
     })
+}
+
+/// A trusted source as the log writes it: `repo.<valid name>` or `key.<key line>`.
+fn trusted_source(text: &str) -> Option<String> {
+    let ok = match text.split_once('.') {
+        Some(("repo", id)) => valid_name(id),
+        Some(("key", key)) => super::repo::key_ok(key),
+        _ => false,
+    };
+    ok.then(|| text.to_owned())
+}
+
+/// Records that `plugin` was installed or updated from the trusted source `source`
+/// (`trusted::Via::log_id`) with `rights`: one line per right, stamped now.
+pub fn record_trusted(log: &Shared, plugin: &str, source: &str, rights: &BTreeSet<Right>) {
+    let time = crate::clock::now_secs();
+    for right in rights {
+        record(
+            log,
+            Entry {
+                time,
+                plugin: plugin.to_owned(),
+                right: *right,
+                pane: None,
+                outcome: Outcome::Ok,
+                count: None,
+                net: None,
+                repo: None,
+                trusted: Some(source.to_owned()),
+            },
+        );
+    }
 }
 
 /// `YYYY-MM-DDTHH:MM:SSZ` (as `logging::iso_time` writes it) back to Unix seconds.
@@ -380,6 +424,7 @@ pub fn record_now(
                 count: count.map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
                 net: None,
                 repo: None,
+                trusted: None,
             },
         );
     }
@@ -413,6 +458,7 @@ pub fn record_repo(
                 token: false,
             }),
             repo: Some(what),
+            trusted: None,
         },
     );
 }
@@ -432,6 +478,41 @@ mod tests {
             count,
             net: None,
             repo: None,
+            trusted: None,
+        }
+    }
+
+    #[test]
+    fn a_trusted_install_is_one_line_per_right_naming_its_source() {
+        use crate::plugin::fixtures::KEY_A;
+        let log = ActionLog::open(None).shared();
+        record_trusted(
+            &log,
+            "alarm-feed",
+            "repo.team",
+            &[Right::Status, Right::Network].into(),
+        );
+        let entries: Vec<Entry> = log.lock().unwrap().entries().cloned().collect();
+        assert_eq!(entries.len(), 2);
+        for entry in &entries {
+            assert_eq!(entry.trusted.as_deref(), Some("repo.team"));
+            let line = format_line(entry);
+            assert!(line.ends_with("\tok\ttrusted.repo.team\n"), "{line}");
+            assert_eq!(parse_line(&line).as_ref(), Some(entry));
+        }
+        let by_key = Entry {
+            trusted: Some(format!("key.{KEY_A}")),
+            ..entries[0].clone()
+        };
+        assert_eq!(parse_line(&format_line(&by_key)), Some(by_key));
+        for bad in [
+            "trusted.repo.Bad",
+            "trusted.key.RWQ",
+            "trusted.other.x",
+            "trusted.",
+        ] {
+            let line = format!("2025-12-22T10:40:00Z\tx\tstatus\t-\tok\t{bad}");
+            assert_eq!(parse_line(&line), None, "{bad}");
         }
     }
 
@@ -474,6 +555,7 @@ mod tests {
             count: None,
             net: Some(net),
             repo: None,
+            trusted: None,
         }
     }
 

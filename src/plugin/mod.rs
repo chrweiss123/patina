@@ -25,6 +25,7 @@ pub mod secret;
 pub mod settings;
 pub mod source;
 pub mod trust;
+pub mod trusted;
 
 #[cfg(test)]
 pub mod fixtures;

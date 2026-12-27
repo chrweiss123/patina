@@ -186,6 +186,39 @@ impl RepoPolicy {
     }
 }
 
+// ---- Trusted plugin sources (Patina 2.0) ----
+
+/// `[plugins] trusted_sources`, `trusted_repos` and `trusted_keys`: whether and which plugin
+/// repositories and signing keys the user may mark trusted (plugins from them install and update
+/// without the rights review).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrustPolicy {
+    /// Trusted sources at all (`trusted_sources`).
+    pub sources: bool,
+    /// `None`: any repository; `Some(list)`: only those at these addresses (normalized).
+    pub repos: Option<Vec<String>>,
+    /// `None`: any signing key; `Some(list)`: only these key lines.
+    pub keys: Option<Vec<String>>,
+}
+
+impl TrustPolicy {
+    pub fn unrestricted() -> Self {
+        Self {
+            sources: true,
+            repos: None,
+            keys: None,
+        }
+    }
+
+    pub fn strictest() -> Self {
+        Self {
+            sources: false,
+            repos: Some(Vec::new()),
+            keys: Some(Vec::new()),
+        }
+    }
+}
+
 /// What the policy allows. `Policy::unrestricted()` when there is none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Policy {
@@ -201,6 +234,8 @@ pub struct Policy {
     pub updates: Updates,
     /// Plugin repositories.
     pub repos: RepoPolicy,
+    /// Trusted plugin sources.
+    pub trust: TrustPolicy,
     // SSH tunnels
     /// `[tunnels]`: whether and which tunnels may start.
     pub tunnels: TunnelRules,
@@ -357,6 +392,8 @@ pub enum Locked {
     OfficialRepo,
     /// Plugins: adding repositories of one's own.
     UserRepos,
+    /// Plugins: marking repositories and signing keys trusted.
+    TrustedSources,
     // SSH tunnels
     /// Tunnels: the whole settings page (no tunnel may start).
     Tunnels,
@@ -382,6 +419,7 @@ impl Policy {
             plugin_rules: true,
             updates: Updates::Auto,
             repos: RepoPolicy::unrestricted(),
+            trust: TrustPolicy::unrestricted(),
             tunnels: TunnelRules::unrestricted(),
             editor_history: HistoryMode::File,
             recording: true,
@@ -406,6 +444,7 @@ impl Policy {
             plugin_rules: false,
             updates: Updates::Off,
             repos: RepoPolicy::strictest(),
+            trust: TrustPolicy::strictest(),
             tunnels: TunnelRules::strictest(),
             editor_history: HistoryMode::Off,
             recording: false,
@@ -546,6 +585,34 @@ impl Policy {
             .is_none_or(|keys| keys.iter().any(|allowed| allowed == key))
     }
 
+    // ---- Trusted plugin sources ----
+
+    /// Repositories or signing keys may be trusted at all (plugins allowed and
+    /// `[plugins] trusted_sources`).
+    pub fn trust_allowed(&self) -> bool {
+        self.plugins_allowed() && self.trust.sources
+    }
+
+    /// Whether the repository at `url` (normalized) may be trusted (`trusted_repos`).
+    pub fn repo_trust_allowed(&self, url: &str) -> bool {
+        self.trust_allowed()
+            && self
+                .trust
+                .repos
+                .as_ref()
+                .is_none_or(|urls| urls.iter().any(|allowed| allowed == url))
+    }
+
+    /// Whether the signing key line `key` may be trusted (`trusted_keys`).
+    pub fn key_trust_allowed(&self, key: &str) -> bool {
+        self.trust_allowed()
+            && self
+                .trust
+                .keys
+                .as_ref()
+                .is_none_or(|keys| keys.iter().any(|allowed| allowed == key))
+    }
+
     /// Whether the repository at `url` (normalized) with the pinned key line `key` may be used,
     /// with the reason for the user. Checked again before every request.
     pub fn check_repo(&self, origin: RepoOrigin, url: &str, key: &str) -> Result<(), String> {
@@ -588,6 +655,7 @@ impl Policy {
             Locked::Repos => !self.repos_allowed(),
             Locked::OfficialRepo => !self.official_repo_allowed(),
             Locked::UserRepos => !self.user_repos_allowed(),
+            Locked::TrustedSources => !self.trust_allowed(),
             // SSH tunnels
             Locked::Tunnels => !self.tunnels.any(),
             // Input editor
@@ -773,7 +841,37 @@ impl Policy {
             (tr("Official repository").to_owned(), official.to_owned()),
             (tr("Your own repositories").to_owned(), own),
             (tr("Repositories set by the administrator").to_owned(), set),
+            (
+                tr("Trusted plugin sources").to_owned(),
+                self.trust_summary(),
+            ),
         ]
+    }
+
+    /// The summary value of `trusted_sources`, `trusted_repos` and `trusted_keys`.
+    fn trust_summary(&self) -> String {
+        if !self.trust_allowed() {
+            return tr("Not allowed").to_owned();
+        }
+        let mut limits = Vec::new();
+        match &self.trust.repos {
+            None => {}
+            Some(urls) if urls.is_empty() => limits.push(tr("no repositories").to_owned()),
+            Some(urls) => limits.push(urls.join(", ")),
+        }
+        match &self.trust.keys {
+            None => {}
+            Some(keys) if keys.is_empty() => limits.push(tr("no signing keys").to_owned()),
+            Some(keys) => {
+                let keys: Vec<String> = keys.iter().map(|key| repo::short_key(key)).collect();
+                limits.push(keys.join(", "));
+            }
+        }
+        if limits.is_empty() {
+            tr("Allowed").to_owned()
+        } else {
+            fill(tr("Only these: {list}"), &[("list", &limits.join("; "))])
+        }
     }
 }
 
@@ -1097,6 +1195,9 @@ impl Reader {
                 self.policy.denied_rights = Right::ALL.into_iter().collect();
             }
             (Table::Plugins, "allowed_servers") => self.policy.servers = Some(Vec::new()),
+            (Table::Plugins, "trusted_sources") => self.policy.trust.sources = false,
+            (Table::Plugins, "trusted_repos") => self.policy.trust.repos = Some(Vec::new()),
+            (Table::Plugins, "trusted_keys") => self.policy.trust.keys = Some(Vec::new()),
             (Table::Rules, "allow_automatic") => self.policy.automatic = false,
             (Table::Rules, "allow_plugin_rules") => self.policy.plugin_rules = false,
             (Table::Updates, "mode") => self.policy.updates = Updates::Off,
@@ -1174,6 +1275,12 @@ impl Reader {
                 self.servers(line, &items);
                 true
             }
+            (Table::Plugins, "trusted_sources", Value::Bool(on)) => {
+                self.policy.trust.sources = on;
+                true
+            }
+            (Table::Plugins, "trusted_repos", Value::Array(urls)) => self.trusted_repos(&urls),
+            (Table::Plugins, "trusted_keys", Value::Array(keys)) => self.trusted_keys(&keys),
             (Table::Rules, "allow_automatic", Value::Bool(on)) => {
                 self.policy.automatic = on;
                 true
@@ -1341,6 +1448,38 @@ impl Reader {
             }
         }
         self.policy.repos.allowed_keys = Some(list);
+        true
+    }
+
+    /// `trusted_repos`; false if an entry is not a repository address (then none may be
+    /// trusted).
+    fn trusted_repos(&mut self, urls: &[String]) -> bool {
+        let mut list: Vec<String> = Vec::new();
+        for url in urls {
+            let Ok(url) = repo::RepoUrl::parse(url.trim()) else {
+                return false;
+            };
+            if !list.iter().any(|known| known == url.as_str()) {
+                list.push(url.as_str().to_owned());
+            }
+        }
+        self.policy.trust.repos = Some(list);
+        true
+    }
+
+    /// `trusted_keys`; false if an entry is not a key line (then no key may be trusted).
+    fn trusted_keys(&mut self, keys: &[String]) -> bool {
+        let mut list: Vec<String> = Vec::new();
+        for key in keys {
+            let key = key.trim();
+            if !repo::key_ok(key) {
+                return false;
+            }
+            if !list.iter().any(|known| known == key) {
+                list.push(key.to_owned());
+            }
+        }
+        self.policy.trust.keys = Some(list);
         true
     }
 
@@ -2035,6 +2174,7 @@ mod tests {
                 plugin_rules: false,
                 updates: Updates::Notice,
                 repos: RepoPolicy::unrestricted(),
+                trust: TrustPolicy::unrestricted(),
                 tunnels: TunnelRules::unrestricted(),
                 editor_history: HistoryMode::File,
                 recording: true,
@@ -2755,6 +2895,65 @@ mod tests {
         assert_eq!(values[0], "Not allowed");
         assert_eq!(values[2], "None");
         assert_eq!(values[5], "Not checked");
+    }
+
+    // ---- Trusted plugin sources ----
+
+    #[test]
+    fn trusted_sources_are_open_by_default_and_can_be_limited_or_forbidden() {
+        let open = Policy::unrestricted();
+        assert!(open.trust_allowed() && !open.locked(Locked::TrustedSources));
+        assert!(open.repo_trust_allowed("https://x.example/") && open.key_trust_allowed(KEY_A));
+        let limited = policy_of(&format!(
+            "[plugins]\ntrusted_repos = [\"https://Plugins.Example.com/patina\"]\ntrusted_keys = [\" {KEY_A} \"]\n"
+        ));
+        assert!(limited.repo_trust_allowed("https://plugins.example.com/patina/"));
+        assert!(!limited.repo_trust_allowed("https://x.example/"));
+        assert!(limited.key_trust_allowed(KEY_A) && !limited.key_trust_allowed(KEY_B));
+        let row = |policy: &Policy| {
+            policy
+                .summary()
+                .into_iter()
+                .find(|(label, _)| label == "Trusted plugin sources")
+                .map(|(_, value)| value)
+                .unwrap()
+        };
+        assert_eq!(row(&open), "Allowed");
+        assert_eq!(
+            row(&limited),
+            "Only these: https://plugins.example.com/patina/; …u70pmE91"
+        );
+        let off = policy_of("[plugins]\ntrusted_sources = false\n");
+        assert!(!off.trust_allowed() && off.locked(Locked::TrustedSources));
+        assert!(!off.repo_trust_allowed("https://x.example/") && !off.key_trust_allowed(KEY_A));
+        assert_eq!(row(&off), "Not allowed");
+        // Plugins off: nothing is trusted either.
+        let no_plugins = policy_of("[plugins]\nenabled = false\n");
+        assert!(!no_plugins.trust_allowed());
+        // A value that is not understood makes the setting strictest.
+        for (text, check) in [
+            ("[plugins]\ntrusted_sources = \"yes\"\n", "trusted_sources"),
+            (
+                "[plugins]\ntrusted_repos = [\"http://a.example/\"]\n",
+                "trusted_repos",
+            ),
+            ("[plugins]\ntrusted_keys = [\"RWQ\"]\n", "trusted_keys"),
+        ] {
+            let parsed = parse(text);
+            assert_eq!(
+                parsed.problems,
+                [Problem::Invalid {
+                    line: 2,
+                    key: check.into()
+                }]
+            );
+            let trust = &parsed.policy.trust;
+            assert!(
+                !trust.sources || trust.repos == Some(Vec::new()) || trust.keys == Some(Vec::new()),
+                "{text}"
+            );
+        }
+        assert!(!Policy::strictest().trust_allowed());
     }
 
     // ---- Plugin repositories ----

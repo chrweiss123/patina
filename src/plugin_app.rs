@@ -52,6 +52,7 @@ use crate::{
 use crate::{ticker, updater};
 
 mod repos;
+mod trusted;
 use crate::{App, Message};
 
 /// How long loading one module may take (compiling a large module in a debug build is slow).
@@ -894,6 +895,10 @@ impl App {
                         }
                         self.plugins.review = Some(review);
                         self.plugins.review_error = None;
+                        // From a trusted source: installed at once, the review is not shown.
+                        if let Some(via) = self.plugin_trusted_via() {
+                            return self.plugin_install_trusted(&via);
+                        }
                         if let Some(dialog) = &mut self.settings_dialog {
                             dialog.plugins.review_opened();
                         }
@@ -1985,6 +1990,14 @@ impl App {
                 Task::none()
             }
             Request::InstallFromRepo { repo, name } => self.repo_install(&repo, &name),
+            Request::SetRepoTrusted(id, on) => {
+                self.repo_set_trusted(&id, on);
+                Task::none()
+            }
+            Request::SetKeyTrusted { key, label, on } => {
+                self.key_set_trusted(&key, &label, on);
+                Task::none()
+            }
         };
         self.plugin_page_refresh();
         task
@@ -2173,6 +2186,7 @@ impl App {
             probe,
             check_daily: self.plugins.repos.file.check_daily,
             repo_error: repo_error.map(|error| plugin::shown(&error, 300)),
+            trusted: self.trust_snapshot(),
         }
     }
 

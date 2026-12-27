@@ -277,6 +277,7 @@ impl Logged<'_> {
                     token,
                 }),
                 repo: None,
+                trusted: None,
             },
         );
     }

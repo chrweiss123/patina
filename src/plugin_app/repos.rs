@@ -67,7 +67,7 @@ pub(crate) struct Repos {
 
 impl Repos {
     /// Changes may be made: the file was read, or there is none to read.
-    fn ready(&self) -> bool {
+    pub(super) fn ready(&self) -> bool {
         self.loaded || self.path.is_none()
     }
 }
@@ -98,7 +98,7 @@ impl App {
     }
 
     /// The action log, opened if no plugin opened it yet (repository requests are logged too).
-    fn repo_log(&mut self) -> actlog::Shared {
+    pub(super) fn repo_log(&mut self) -> actlog::Shared {
         self.plugins
             .log
             .get_or_insert_with(|| {
@@ -153,7 +153,7 @@ impl App {
     }
 
     /// Saves the repository file (nothing to do without one).
-    fn repo_save(&mut self) {
+    pub(super) fn repo_save(&mut self) {
         let repos = &mut self.plugins.repos;
         let Some(path) = &repos.path else {
             return;
@@ -435,6 +435,13 @@ impl App {
             return;
         }
         let repos = &mut self.plugins.repos;
+        // The trust of a removed repository goes with it.
+        let pinned = repos
+            .file
+            .repos
+            .iter()
+            .find(|repo| repo.id == id)
+            .map(|repo| (repo.url.as_str().to_owned(), repo.key.clone()));
         let removed = match &self.plugins.data_dir {
             Some(dir) => repo_client::remove_repo(&mut repos.file, dir, id),
             None => {
@@ -449,6 +456,9 @@ impl App {
         };
         match removed {
             Ok(()) => {
+                if let Some((url, key)) = pinned {
+                    repos.file.trusted.set_repo(&url, &key, false, 0);
+                }
                 repos.states.remove(id);
                 repos.indexes.remove(id);
                 repos.error = None;
@@ -1071,5 +1081,193 @@ mod tests {
         app.plugins.repos.last_check = Some((last, last_secs - CHECK_EVERY.as_secs()));
         let _ = app.update(Message::Plugin(Msg::RepoTick));
         assert!(app.plugins.repos.fetching, "due after a day asleep");
+    }
+
+    /// Trusted sources (`plugin_app/trusted.rs`): installs and updates without the review.
+    mod trusted {
+        use std::path::Path;
+        use std::sync::Arc;
+
+        use super::{fetch, setup, Setup, TEAM, V2};
+        use crate::plugin::actlog::Entry;
+        use crate::plugin::install::{self, Origin};
+        use crate::plugin::{fixtures, Right};
+        use crate::plugin_app::Msg;
+        use crate::policy::{self, Policy, TrustPolicy};
+        use crate::repo_client::test_repo;
+        use crate::settings_plugins::Request;
+        use crate::{App, Message};
+
+        /// Downloads V2 of "alarm-feed" from "Team" and hands its review to the application.
+        fn review_update(app: &mut App, data: &Path) {
+            let _ = app.plugin_request(Request::InstallFromRepo {
+                repo: "team".into(),
+                name: "alarm-feed".into(),
+            });
+            let review = app.repo_install_job("team", "alarm-feed").unwrap()(data);
+            assert!(review.is_ok(), "{review:?}");
+            let generation = app.plugins.review_generation;
+            let _ = app.update(Message::Plugin(Msg::Reviewed(generation, Arc::new(review))));
+        }
+
+        fn trusted_lines(app: &App) -> Vec<Entry> {
+            app.plugin_log()
+                .into_iter()
+                .filter(|entry| entry.trusted.is_some())
+                .collect()
+        }
+
+        #[test]
+        fn an_update_from_a_trusted_repository_needs_no_review_and_is_logged() {
+            let Setup {
+                mut app,
+                net,
+                data,
+                key,
+            } = setup();
+            net.serve(
+                TEAM,
+                &test_repo(&key, "Team", 1000, &[(V2, fixtures::WASM)]),
+            );
+            fetch(&mut app);
+            // Not trusted: the update asks (it adds the network right).
+            review_update(&mut app, &data);
+            assert!(app.plugins.review.is_some(), "the review is shown");
+            assert!(trusted_lines(&app).is_empty());
+            let _ = app.plugin_request(Request::CancelReview);
+            // Trusted: installed at once, with what it asks for but the revoked status right.
+            let _ = app.plugin_request(Request::SetRepoTrusted("team".into(), true));
+            assert_eq!(app.plugin_snapshot().trusted.repos, ["team"]);
+            assert!(app
+                .plugins
+                .repos
+                .file
+                .trusted
+                .has_repo(TEAM, &key.key_line()));
+            review_update(&mut app, &data);
+            assert!(app.plugins.review.is_none(), "no review shown");
+            assert!(app.plugin_snapshot().review.is_none());
+            let lines = trusted_lines(&app);
+            let rights: Vec<Right> = lines.iter().map(|entry| entry.right).collect();
+            assert_eq!(rights.len(), 2, "{lines:?}");
+            assert!(rights.contains(&Right::RuleEvents) && rights.contains(&Right::Network));
+            assert!(lines.iter().all(|entry| entry.plugin == "alarm-feed"
+                && entry.trusted.as_deref() == Some("repo.team")));
+            // Stop trusting: one click, and the next update asks again.
+            let _ = app.plugin_request(Request::SetRepoTrusted("team".into(), false));
+            assert!(app.plugin_snapshot().trusted.repos.is_empty());
+            review_update(&mut app, &data);
+            assert!(app.plugins.review.is_some());
+        }
+
+        #[test]
+        fn the_policy_can_forbid_trusted_sources() {
+            let Setup {
+                mut app,
+                net,
+                data,
+                key,
+            } = setup();
+            net.serve(
+                TEAM,
+                &test_repo(&key, "Team", 1000, &[(V2, fixtures::WASM)]),
+            );
+            fetch(&mut app);
+            let _ = app.plugin_request(Request::SetRepoTrusted("team".into(), true));
+            policy::set_policy_for_test(Policy {
+                trust: TrustPolicy {
+                    sources: false,
+                    ..TrustPolicy::unrestricted()
+                },
+                ..Policy::unrestricted()
+            });
+            review_update(&mut app, &data);
+            assert!(
+                app.plugins.review.is_some(),
+                "the policy wins over the mark"
+            );
+            assert!(app.plugin_snapshot().trusted.repos.is_empty());
+            // Nothing new can be marked while the policy forbids it.
+            let _ = app.plugin_request(Request::SetKeyTrusted {
+                key: key.key_line(),
+                label: "Team".into(),
+                on: true,
+            });
+            assert!(app.plugins.repos.file.trusted.keys.is_empty());
+            // Limited to another repository: not trusted either.
+            policy::set_policy_for_test(Policy {
+                trust: TrustPolicy {
+                    repos: Some(vec!["https://other.example/".into()]),
+                    ..TrustPolicy::unrestricted()
+                },
+                ..Policy::unrestricted()
+            });
+            review_update(&mut app, &data);
+            assert!(app.plugins.review.is_some());
+            policy::set_policy_for_test(Policy::unrestricted());
+        }
+
+        #[test]
+        fn a_file_signed_with_a_trusted_key_installs_without_review() {
+            let Setup {
+                mut app, data, key, ..
+            } = setup();
+            let review = |app: &mut App| {
+                let bytes = key.plugin(V2, fixtures::WASM);
+                let review = install::inspect_bytes(&bytes, Path::new("/v2.patina-plugin"), &data);
+                assert_eq!(review.as_ref().unwrap().origin, Origin::File);
+                let generation = app.plugins.review_generation;
+                let _ = app.update(Message::Plugin(Msg::Reviewed(generation, Arc::new(review))));
+            };
+            review(&mut app);
+            assert!(app.plugins.review.is_some(), "not trusted: the review");
+            let _ = app.plugin_request(Request::CancelReview);
+            let _ = app.plugin_request(Request::SetKeyTrusted {
+                key: key.key_line(),
+                label: "Team".into(),
+                on: true,
+            });
+            assert_eq!(
+                app.plugin_snapshot().trusted.keys,
+                [(key.key_line(), "Team".to_owned())]
+            );
+            review(&mut app);
+            assert!(app.plugins.review.is_none());
+            let source = format!("key.{}", key.key_line());
+            assert!(trusted_lines(&app)
+                .iter()
+                .all(|entry| entry.trusted.as_deref() == Some(source.as_str())));
+            assert!(!trusted_lines(&app).is_empty());
+            // A plugin of an export file always shows its review.
+            app.plugins.imported = Some(crate::plugin_app::FromImport {
+                granted: [Right::Status].into(),
+                hosts: Default::default(),
+                reads: Default::default(),
+                waiting: 0,
+            });
+            review(&mut app);
+            assert!(app.plugins.review.is_some());
+            app.plugins.imported = None;
+            let _ = app.plugin_request(Request::SetKeyTrusted {
+                key: key.key_line(),
+                label: String::new(),
+                on: false,
+            });
+            assert!(app.plugin_snapshot().trusted.keys.is_empty());
+        }
+
+        #[test]
+        fn removing_a_repository_forgets_its_trust() {
+            let Setup { mut app, key, .. } = setup();
+            let _ = app.plugin_request(Request::SetRepoTrusted("team".into(), true));
+            assert!(app
+                .plugins
+                .repos
+                .file
+                .trusted
+                .has_repo(TEAM, &key.key_line()));
+            let _ = app.plugin_request(Request::RemoveRepo("team".into()));
+            assert!(app.plugins.repos.file.trusted.repos.is_empty());
+        }
     }
 }
