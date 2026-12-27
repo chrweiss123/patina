@@ -20,8 +20,9 @@ use zeroize::Zeroizing;
 use super::client::{Connector, Event, LinkError, OuterLayer, RelayLink};
 use super::relays::{Addr, Mode, Relay, RelayFingerprint};
 
-/// How long connecting, the TLS handshake and the relay hello may take.
-const TIMEOUT: Duration = Duration::from_secs(15);
+/// How long connecting, the TLS handshake and the relay hello may take, and any single read
+/// or write of a frame (up to about 50 KB with FrodoKEM handshakes, on slow links too).
+const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The public web roots for a reverse proxy in front of a relay (mode `proxy`).
 fn web_roots() -> Arc<rustls::RootCertStore> {

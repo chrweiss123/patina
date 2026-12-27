@@ -23,7 +23,8 @@ use patina_link::frame::MAX_FRAME_LEN;
 use super::{Inbound, Via};
 
 /// An unconfirmed connection is closed after this long.
-pub const UNCONFIRMED: Duration = Duration::from_secs(10);
+/// Long enough for the handshake (about 45 KB each way with FrodoKEM) on a slow link.
+pub const UNCONFIRMED: Duration = Duration::from_secs(30);
 /// Most direct connections at once.
 const MAX_CONNECTIONS: usize = 32;
 /// Unconfirmed closes from one address within [`BRAKE_WINDOW`] before it is refused.
@@ -33,6 +34,8 @@ const BRAKE_WINDOW: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(50);
 /// A confirmed connection without traffic for this long is dead (the session pings).
 const IDLE: Duration = Duration::from_secs(120);
+/// Most time one frame (up to `MAX_FRAME_LEN`) may take to be written.
+const WRITE_FOR: Duration = Duration::from_secs(30);
 
 struct Conn {
     stream: TcpStream,
@@ -247,6 +250,8 @@ fn add(
     let id = shared.next.fetch_add(1, Ordering::SeqCst) + 1;
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(IDLE));
+    // A peer that stops reading must not hold the sending thread.
+    let _ = stream.set_write_timeout(Some(WRITE_FOR));
     let Ok(reader) = stream.try_clone() else {
         return id;
     };

@@ -17,6 +17,7 @@ pub mod pool;
 pub mod relay;
 pub mod relays;
 pub mod remote_end;
+pub mod rendezvous;
 pub mod shells;
 
 use relays::Addr;

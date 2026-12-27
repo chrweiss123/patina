@@ -40,10 +40,11 @@ use crate::remote::devices::access::{
     AccessGate, Admission, Admitted, ConnectionControl, ConnectionId, Ending, Registry, Ticket,
 };
 
-/// A handshake that did not finish within this long is forgotten.
-const PENDING_FOR: Duration = Duration::from_secs(15);
+/// A handshake that did not finish within this long is forgotten (its messages are about
+/// 45 KB each; slow links included).
+const PENDING_FOR: Duration = Duration::from_secs(60);
 /// An authenticated peer must send its `AccessRequest` within this long.
-const REQUEST_FOR: Duration = Duration::from_secs(15);
+const REQUEST_FOR: Duration = Duration::from_secs(30);
 /// Most handshakes and sessions waiting at once.
 const MAX_PENDING: usize = 64;
 /// Most sessions at once.
