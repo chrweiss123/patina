@@ -14,13 +14,12 @@
 //! text fields are applied after a pause in typing, when the page is left and
 //! when the dialog closes (`State::finish`).
 
+use crate::present_view::{text, text_input};
 use std::collections::BTreeSet;
 use std::path::Path;
 
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{
-    button, column, container, responsive, row, scrollable, space, text, text_input,
-};
+use iced::widget::{button, column, container, responsive, row, scrollable, space};
 use iced::{Alignment, Background, Border, Element, Length, Size, Subscription, Task};
 
 use crate::config::{

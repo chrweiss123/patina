@@ -4,13 +4,14 @@
 //! field and the export (Markdown or JSON, redacted as ticked). The work runs in the background
 //! (see `case_app.rs`); this is the card's state and view.
 
+use crate::present_view::{text, text_input};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{column, container, responsive, row, scrollable, text, text_input, Id};
+use iced::widget::{column, container, responsive, row, scrollable, Id};
 use iced::{Element, Length, Task};
 
 use crate::case::export::{self, Format};

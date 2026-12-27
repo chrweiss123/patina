@@ -6,7 +6,8 @@
 //! vector: every (re)connect builds the command again through
 //! [`crate::hosts::command`], which validates host and user again.
 
-use iced::widget::{container, text};
+use crate::present_view::text;
+use iced::widget::container;
 use iced::{Element, Length};
 
 use crate::hosts::{self, Connect, Host, SourceId};

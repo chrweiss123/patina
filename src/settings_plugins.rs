@@ -14,10 +14,11 @@
 //! only be installed after the user ticks a box that says they trust it (the application checks
 //! that again).
 
+use crate::present_view::{text, text_input};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use iced::widget::{column, container, row, space, text, text_input};
+use iced::widget::{column, container, row, space};
 use iced::{Alignment, Background, Border, Element, Length};
 
 use crate::config::Settings;

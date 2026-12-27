@@ -11,11 +11,12 @@
 //! and Space press the button with the focus (Cancel at first: a held Enter that opened the
 //! card cannot also run it), Left and Right choose the pane.
 
+use crate::present_view::{text, text_input};
 use std::collections::BTreeMap;
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{column, container, responsive, row, scrollable, space, text, text_input};
+use iced::widget::{column, container, responsive, row, scrollable, space};
 use iced::{Element, Length, Task};
 
 use crate::focus::{self, Effect, Scope, Spec};

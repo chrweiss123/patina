@@ -7,9 +7,10 @@ use crate::i18n::tr;
 use crate::icons::{self, Glyph};
 use crate::keymap::{Action, Keymap};
 use crate::overlay::{self, CardKind};
+use crate::present_view::text;
 use crate::session::PaneId;
 use crate::theme::{self, dim};
-use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, text};
+use iced::widget::{button, column, container, mouse_area, opaque, responsive, row};
 use iced::{Element, Length, Padding, Point, Size};
 
 /// Width of the menu.

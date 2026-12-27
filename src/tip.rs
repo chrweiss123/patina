@@ -2,9 +2,10 @@
 //! Hover help for buttons that show only an icon: the (translated) name of what the
 //! button does and, if it has one, its keyboard shortcut ("New tab (Ctrl+Shift+T)").
 
+use crate::present_view::text;
 use std::time::Duration;
 
-use iced::widget::{container, text, tooltip};
+use iced::widget::{container, tooltip};
 use iced::Element;
 
 use crate::i18n::{tr, tr_chord};

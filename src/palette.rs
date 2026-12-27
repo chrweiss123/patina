@@ -8,11 +8,10 @@
 //! opens it, passes keys and clicks to it and carries out the chosen entry's
 //! [`Command`] after closing the palette, so an entry that opens another overlay works.
 
+use crate::present_view::{span, text, text_input};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{
-    button, column, container, responsive, rich_text, row, scrollable, span, text, text_input,
-};
+use iced::widget::{button, column, container, responsive, rich_text, row, scrollable};
 use iced::{Element, Length, Padding, Size};
 
 use crate::fonts;
@@ -380,7 +379,7 @@ fn title_spans<'a>(
 ) -> Vec<iced::widget::text::Span<'a, (), iced::Font>> {
     let t = theme::tokens();
     let mut runs: Vec<(String, bool)> = Vec::new();
-    for (index, c) in title.chars().enumerate() {
+    for (index, c) in crate::present_view::shown(title).chars().enumerate() {
         let hit = highlight.binary_search(&index).is_ok();
         match runs.last_mut() {
             Some((run, flag)) if *flag == hit => run.push(c),

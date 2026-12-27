@@ -17,12 +17,11 @@
 //! place of the input line counts the chosen ones ([`click_bar`]). The app keeps its state
 //! ([`Clicks`]) for all windows and lets no key and no click reach a pane meanwhile.
 
+use crate::present_view::{text, text_input};
 use std::collections::BTreeSet;
 
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{
-    button, column, container, mouse_area, opaque, responsive, row, space, text, text_input,
-};
+use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, space};
 use iced::{Background, Border, Element, Length, Padding, Size};
 
 use crate::broadcast::RingId;

@@ -13,14 +13,14 @@ use crate::icons::{glyph_canvas, Glyph};
 use crate::keymap::{Action, Keymap};
 use crate::meter;
 use crate::notify::TabMark;
+use crate::present_view::{text, text_input};
 use crate::theme::{self, dim, ButtonKind};
 use crate::tip;
 use iced::mouse::Interaction;
 use iced::mouse::ScrollDelta;
 use iced::widget::canvas::{Cache, Canvas, Geometry, LineCap, LineJoin, Path, Program, Stroke};
 use iced::widget::scrollable::{self, AbsoluteOffset, Scrollbar};
-use iced::widget::text_input;
-use iced::widget::{button, container, float, mouse_area, responsive, row, stack, text, Space};
+use iced::widget::{button, container, float, mouse_area, responsive, row, stack, Space};
 use iced::window::Direction;
 use iced::{
     Background, Border, Color, Element, Length, Padding, Point, Rectangle, Renderer, Size, Theme,
@@ -1416,7 +1416,7 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
     let hint: Option<Element<'_, Event>> =
         bar.hint.filter(|_| hint_width > 0.0).map(|(text, tip)| {
             let pill = container(
-                iced::widget::text(hint_label(text))
+                crate::present_view::text(hint_label(text))
                     .size(dim::font_caption())
                     .wrapping(iced::widget::text::Wrapping::None),
             )

@@ -3,15 +3,14 @@
 //! settings to a column of rows "label + control"; the controls only emit
 //! `Message::Set(Change)` or the text of a number field.
 
+use crate::present_view::{text, text_input};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use iced::widget::{
-    button, column, container, pick_list, row, space, text, text_editor, text_input, Row,
-};
+use iced::widget::{button, column, container, pick_list, row, space, text_editor, Row};
 use iced::{Alignment, Background, Border, Color, Element, Length, Subscription};
 
 use crate::colors::Scheme;
@@ -783,6 +782,10 @@ pub(crate) fn text_area<'a>(
     if let Some(placeholder) = placeholder {
         editor = editor.placeholder(placeholder);
     }
+    let editor = editor.highlight_with::<crate::present_view::Hide>(
+        crate::present_view::generation(),
+        crate::present_view::hide_format,
+    );
     focus::control(editor, Spec::text(id.into()), dim::radius_button_large())
 }
 

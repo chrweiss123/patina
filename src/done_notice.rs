@@ -377,6 +377,11 @@ impl App {
                 &ctx,
                 &mut self.notify_rate,
             ) {
+                // Presentation mode: the desktop shows it on the shared screen too.
+                let notification = notify::Notification {
+                    summary: self.present_text(notification.summary),
+                    body: self.present_text(notification.body),
+                };
                 self.notifier.send(notify::notify_argv(&notification));
             }
         }

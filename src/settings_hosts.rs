@@ -12,10 +12,11 @@
 //! Save, Delete and Clear through `hosts::lists` and `hosts::history`, never
 //! through the config.
 
+use crate::present_view::{text, text_input};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use iced::widget::{column, container, row, space, text, text_editor, text_input};
+use iced::widget::{column, container, row, space, text_editor};
 use iced::{Background, Border, Element, Length, Subscription};
 
 use crate::cleantext::same_name;

@@ -6,9 +6,10 @@
 //! "Save" stays off while one is not valid. The application checks the values again before it
 //! saves them (`plugin_app.rs`).
 
+use crate::present_view::{text, text_input};
 use std::collections::BTreeMap;
 
-use iced::widget::{column, row, space, text, text_editor, text_input};
+use iced::widget::{column, row, space, text_editor};
 use iced::{Alignment, Element, Length};
 
 use super::{action_button, msg, token_rows, Msg, Request, Row, State};

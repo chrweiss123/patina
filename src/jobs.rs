@@ -18,10 +18,11 @@
 //! It is cleaned to one line and cut, kept only while the card is open and never logged. The
 //! list is collected again every second (`TICK`) while the card is open.
 
+use crate::present_view::text;
 use std::time::{Duration, Instant};
 
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, responsive, row, scrollable, text};
+use iced::widget::{button, column, container, responsive, row, scrollable};
 use iced::{Element, Length, Padding, Task};
 
 use crate::config::Notifications;

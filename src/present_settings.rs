@@ -2,7 +2,8 @@
 //! change of its mask. Kept apart from `present_app.rs` (which needs the whole `App`) so the
 //! settings pages build without it.
 
-use iced::widget::{column, row, text};
+use crate::present_view::text;
+use iced::widget::{column, row};
 use iced::Element;
 
 use crate::config::Settings;

@@ -13,11 +13,12 @@
 //! `App::connect_pane`). Everything shown is plain text: the tail and the error are cleaned
 //! when they are recorded, and nothing in a row is a link.
 
+use crate::present_view::text;
 use std::collections::VecDeque;
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{column, container, responsive, row, scrollable, text, Id};
+use iced::widget::{column, container, responsive, row, scrollable, Id};
 use iced::{Element, Length};
 
 use crate::focus::{self, Scope, Spec};

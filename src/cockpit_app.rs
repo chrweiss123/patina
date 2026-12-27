@@ -10,13 +10,14 @@
 //! for it (the button, F3), or for the first hosts shown when the setting `hosts.auto_check`
 //! is on (off by default): opening the panel or reading the hosts again checks nothing.
 
+use crate::present_view::{text, text_input};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, row, scrollable, text, text_input};
+use iced::widget::{button, column, container, row, scrollable};
 use iced::{Element, Length, Task};
 
 use crate::cockpit::{self, Check, Tags};

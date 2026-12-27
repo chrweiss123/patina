@@ -1324,7 +1324,7 @@ mod tests {
     #[test]
     fn the_ring_frame_builds_in_both_states_and_keeps_its_size_rule() {
         for focused in [false, true] {
-            let element: Element<'_, ()> = ring(iced::widget::text("x"), focused, 8.0);
+            let element: Element<'_, ()> = ring(crate::present_view::text("x"), focused, 8.0);
             assert_eq!(element.as_widget().size().width, Length::Shrink);
             let element: Element<'_, ()> = ring(iced::widget::space::horizontal(), focused, 8.0);
             assert_eq!(element.as_widget().size().width, Length::Fill);

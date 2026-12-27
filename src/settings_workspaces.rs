@@ -10,9 +10,10 @@
 //! be used (a name that is taken, a line that is no host or no NAME=value) is not applied; the
 //! section says why, below the field.
 
+use crate::present_view::text;
 use std::time::Instant;
 
-use iced::widget::{column, row, space, text, text_editor};
+use iced::widget::{column, row, space, text_editor};
 use iced::{Element, Length, Subscription};
 
 use crate::config::Settings;

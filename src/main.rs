@@ -121,6 +121,7 @@ mod present;
 mod present_app;
 mod present_menu;
 mod present_settings;
+mod present_view;
 mod profile_menu;
 mod profiles;
 mod progress;
@@ -219,6 +220,7 @@ mod windows;
 mod workspaces;
 mod workspaces_app;
 
+use crate::present_view::text;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -233,7 +235,7 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::canvas::{Cache, Canvas};
 use iced::widget::pane_grid::{self, Axis, Direction, PaneGrid};
-use iced::widget::{column, container, keyed, stack, text};
+use iced::widget::{column, container, keyed, stack};
 use iced::{Border, Color, Element, Length, Padding, Size, Subscription, Task, Theme};
 use theme::PaneKind;
 
@@ -5763,6 +5765,7 @@ impl App {
 
     /// What the window `win` shows.
     fn render<'a>(&'a self, win: &'a Win) -> Element<'a, Message> {
+        self.present_view_begin();
         let tab = win.tab();
         let connect_all = tab.group.is_some()
             || tab
@@ -5778,7 +5781,8 @@ impl App {
             .filter(|drag| drag.is_active() && drag.tab == tab.id);
         let dragged_name = dragged
             .and_then(|drag| win.pane_by_id(drag.pane))
-            .map(|pane| pane.name.clone().unwrap_or_else(|| pane.title.clone()));
+            .map(|pane| pane.name.clone().unwrap_or_else(|| pane.title.clone()))
+            .map(|label| self.present_text(label));
         let show_user_host = self.settings.terminal.highlight_user_host;
         let ctx = PaneCtx {
             several,

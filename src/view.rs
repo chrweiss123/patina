@@ -1309,6 +1309,11 @@ impl TerminalView<'_> {
             }
             chars = chars * 4 / 5;
         }
+        // Presentation mode: the target is masked like the text it stands in.
+        let target = match self.present {
+            Some(masker) => masker.text(&target),
+            None => target,
+        };
         let target_width = ui_text_width(&target, size).min(available);
         let hint = hint.map(|hint| (hint, tone));
         draw_pill(frame, target, target_width, hint, hint_width, pointer);
@@ -1340,6 +1345,10 @@ impl TerminalView<'_> {
             "\u{2192} {}",
             crate::urlhost::truncate_middle(&crate::cleantext::one_line(target), chars)
         );
+        let shown = match self.present {
+            Some(masker) => masker.text(&shown),
+            None => shown,
+        };
         let shown_width = ui_text_width(&shown, size).min(available);
         let hint = Some((hint, theme::tokens().text_secondary));
         draw_pill(frame, shown, shown_width, hint, hint_width, pointer);

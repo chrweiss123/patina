@@ -11,9 +11,10 @@
 //! The question before a snippet is inserted into panes it is not meant for lives here too
 //! (a copy of `linkcard.rs`): Cancel is the default.
 
+use crate::present_view::text;
 use std::sync::OnceLock;
 
-use iced::widget::{column, row, text};
+use iced::widget::{column, row};
 use iced::{Element, Length};
 
 use crate::cleantext::same_name;

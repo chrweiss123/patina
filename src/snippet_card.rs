@@ -11,11 +11,12 @@
 //! Keys: Enter in a field inserts, Ctrl+Enter inserts from anywhere, Escape
 //! cancels, Tab and Shift+Tab move between the fields and the buttons.
 
+use crate::present_view::{text, text_input};
 use std::collections::HashMap;
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{column, container, responsive, row, scrollable, space, text, text_input};
+use iced::widget::{column, container, responsive, row, scrollable, space};
 use iced::{Element, Length, Task};
 
 use crate::focus::{self, Effect, Scope, Spec};

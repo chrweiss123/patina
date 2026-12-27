@@ -284,7 +284,7 @@ mod tests {
                 |row| {
                     built.set(built.get() + 1);
                     focus::control(
-                        iced::widget::text(row.to_string()),
+                        crate::present_view::text(row.to_string()),
                         Spec::list_row(group, Some(row as u32)),
                         2.0,
                     )

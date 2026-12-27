@@ -9,7 +9,8 @@
 //! settings (`broadcast.compare_outputs`, `broadcast.history_file`); clearing the history is
 //! a [`Request::ClearHistory`].
 
-use iced::widget::{column, row, space, text};
+use crate::present_view::text;
+use iced::widget::{column, row, space};
 use iced::{Element, Length};
 
 use crate::broadcast_saved::{self, Selection};

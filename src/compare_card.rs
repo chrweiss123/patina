@@ -8,7 +8,8 @@
 //! card with the panes outside the reference group checked; it never changes a broadcast
 //! itself (the selection card's Apply does).
 
-use iced::widget::{button, column, container, responsive, row, scrollable, space, text};
+use crate::present_view::text;
+use iced::widget::{button, column, container, responsive, row, scrollable, space};
 use iced::{Color, Element, Length, Padding, Size};
 
 use crate::compare::{group_heading, special_heading, Group, Member, Outcome, Special};

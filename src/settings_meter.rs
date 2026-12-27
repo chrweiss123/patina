@@ -7,9 +7,10 @@
 //! Switches, order and thresholds apply at once; the text fields after a pause in typing,
 //! when the page is left and when the dialog closes, like the other pages.
 
+use crate::present_view::text;
 use std::time::Instant;
 
-use iced::widget::{button, container, row, text};
+use iced::widget::{button, container, row};
 use iced::{Alignment, Element, Length, Subscription};
 
 use crate::clock::ClockZone;
