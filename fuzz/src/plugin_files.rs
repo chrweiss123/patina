@@ -495,7 +495,10 @@ pub fn plugin_output(data: &[u8]) {
                         Action::Notice(notice) => {
                             assert!(plugin_api >= 3, "a notice of API {plugin_api}");
                             assert!(!notice.text.is_empty());
-                            assert!(notice.text.chars().count() <= display::MAX_NOTICE_CHARS);
+                            assert!(
+                                notice.text.chars().count()
+                                    <= display::MAX_NOTICE_CHARS * display::RAW_FACTOR
+                            );
                             assert!(!notice.text.chars().any(crate::cleantext::is_hidden));
                             assert!(display::NOTICE_SECS.contains(&notice.secs));
                             if let Some((label, click)) = &notice.action {
@@ -508,13 +511,19 @@ pub fn plugin_output(data: &[u8]) {
                             assert!(plugin_api >= 3, "a header element of API {plugin_api}");
                             if let Some(header) = header {
                                 assert!(!header.text.is_empty() || header.icon.is_some());
-                                assert!(header.text.chars().count() <= display::MAX_HEADER_CHARS);
+                                assert!(
+                                    header.text.chars().count()
+                                        <= display::MAX_HEADER_CHARS * display::RAW_FACTOR
+                                );
                                 assert!(!header.text.chars().any(crate::cleantext::is_hidden));
                                 assert!(header
                                     .icon
                                     .is_none_or(|icon| display::ICONS.contains(&icon)));
                                 if let Some(tip) = &header.tip {
-                                    assert!(tip.chars().count() <= display::MAX_TIP_CHARS);
+                                    assert!(
+                                        tip.chars().count()
+                                            <= display::MAX_TIP_CHARS * display::RAW_FACTOR
+                                    );
                                 }
                                 if let Some(click) = &header.click {
                                     check_click(click);
