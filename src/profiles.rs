@@ -57,6 +57,9 @@ pub struct Profile {
     pub scheme: Option<SchemeSetting>,
     /// `KEY`, `VALUE` pairs in file order; keys valid and not denied (see [`check_env`]).
     pub env: Vec<(String, String)>,
+    /// Log highlighting in the profile's panes (see `loghl/`); `None`: follows the global
+    /// switch `terminal.log_highlight`.
+    pub log_highlight: Option<bool>,
 }
 
 /// All profiles of the settings, and which one new tabs use.
@@ -1068,6 +1071,7 @@ mod tests {
                 .iter()
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect(),
+            log_highlight: None,
         }
     }
 
