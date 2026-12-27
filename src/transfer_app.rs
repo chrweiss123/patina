@@ -12,8 +12,8 @@
 //! (`Message::SettingsChanged`: limits, protected saves, applying).
 //!
 //! Plugins are never installed by the import itself: each one that is new or differs goes
-//! through the install review on the Plugins page, one after another, and its rights are
-//! confirmed again there.
+//! through the install review on the Plugins page, one after another; there the rights the other
+//! device granted are ticked and confirmed once with Install.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -789,9 +789,11 @@ mod tests {
         assert_eq!(app.transfer.plugin_queue.len(), 1);
         assert!(app.transfer.page.loaded.is_none());
         reviewed(&mut app, &alpha, &file);
-        // Its rights are confirmed again: of what the other device granted, only the right that
-        // is on by default anyway is on; reading the screen is not.
-        assert_eq!(app.plugin_review_defaults(), rights(&[Right::Palette]));
+        // The review is the one confirmation: what the other device granted is ticked.
+        assert_eq!(
+            app.plugin_review_defaults(),
+            rights(&[Right::Palette, Right::ScreenRead])
+        );
         let info = plugin_page(&app).data.review.clone().expect("the review");
         let from = info.imported.clone().expect("from the import");
         assert_eq!(from.waiting, 1);
@@ -800,7 +802,7 @@ mod tests {
         assert!(info.source.contains("other.patina-export"), "{info:?}");
         assert_eq!(
             *plugin_page(&app).review_rights(),
-            rights(&[Right::Palette])
+            rights(&[Right::Palette, Right::ScreenRead])
         );
         let _ = settings_plugins::view(plugin_page(&app), &app.settings);
         // Put aside: the next plugin is read.
@@ -848,7 +850,7 @@ mod tests {
     }
 
     #[test]
-    fn servers_and_channels_of_an_imported_plugin_are_only_suggested() {
+    fn servers_and_channels_of_an_imported_plugin_are_ticked_as_approved_there() {
         let dir = TempDir::new();
         let file = dir.0.join("other.patina-export");
         let mut app = app();
@@ -869,8 +871,11 @@ mod tests {
         };
         imported_plugins(&mut app, &file, vec![plugin.clone()]);
         reviewed(&mut app, &plugin, &file);
-        // No server is approved by an import; of the channels, only those read there are on.
-        assert!(app.plugin_review_default_hosts().is_empty());
+        // Of the servers and channels, those approved there are ticked.
+        assert_eq!(
+            app.plugin_review_default_hosts(),
+            ["alarms.example.com".to_owned()].into()
+        );
         assert_eq!(
             app.plugin_review_default_reads(),
             ["feed.alarms".to_owned()].into()

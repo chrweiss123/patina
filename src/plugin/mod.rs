@@ -29,6 +29,7 @@ pub mod source;
 pub mod timer;
 pub mod timezone;
 pub mod trust;
+pub mod trusted;
 
 #[cfg(test)]
 pub mod fixtures;
@@ -41,7 +42,7 @@ use std::time::Duration;
 use crate::i18n::{fill, tr};
 
 /// At most this many plugins are installed (and listed).
-pub const MAX_INSTALLED: usize = 32;
+pub const MAX_INSTALLED: usize = 128;
 /// Longest plugin and command name.
 pub const MAX_NAME: usize = 40;
 

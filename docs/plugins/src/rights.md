@@ -7,7 +7,7 @@ refused and written to the action log as "refused".
 
 ## All rights
 
-| Right | API | At install | What the plugin gets |
+| Right | API | Low-risk | What the plugin gets |
 |---|---|---|---|
 | `palette` | 1 | on | its `[[command]]`s in the command palette (always shown with the plugin's name) |
 | `status` | 1 | on | a short hint in the header; with API 3 an element of its own there ([Notices, header element](display.md)) |
@@ -25,8 +25,12 @@ refused and written to the action log as "refused".
 | `files` | – | never | known, always refused in this version |
 | `programs` | – | never | known, always refused in this version |
 
-Every server of `[network]` also starts off. Channels in `reads` start on (reading shares
-nothing with the outside).
+At install every right the manifest asks for, every server of `[network]` and every channel in
+`reads` is ticked: the review is the one confirmation, and the user can untick anything before
+pressing Install (and switch it off later). An update signed with the same key keeps what the
+user switched off and ticks what is new. Only an update from another publisher (a changed key,
+or unsigned where a signed version was) starts with the low-risk rights ("on" above) and every
+server off. The system policy can deny rights and servers; those are never ticked.
 
 ## The rights in detail
 

@@ -1291,6 +1291,12 @@ title_de = "Auswahl an das nächste Pane senden"
 
     #[test]
     fn a_newer_api_or_right_says_so() {
+        let three = parse(&GOOD.replace("api = 1", "api = 3"));
+        assert_eq!(
+            three.map(|manifest| manifest.api),
+            Ok(3),
+            "API 3 is this one"
+        );
         assert_eq!(
             parse(&GOOD.replace("api = 1", "api = 4")),
             Err(ManifestError::NewerApi(4))

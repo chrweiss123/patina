@@ -39,6 +39,15 @@ deny_rights = []
 #   "*.example.com"           any name below example.com (not example.com itself), port 443
 # allowed_servers = ["api.example.com", "*.corp.example.com"]
 
+# Trusted sources: users may mark plugin repositories and signing keys as trusted; plugins
+# from them install and update without the rights review (the rights stay on their tiles).
+# false: nothing can be trusted, every install shows the review.
+trusted_sources = true
+# Only these repositories (address) or signing keys (line 2 of minisign.pub) may be trusted.
+# Without the line: any; an empty list: none.
+# trusted_repos = ["https://plugins.example.com/patina/"]
+# trusted_keys = ["RWQ...the key that signs your company's plugins..."]
+
 [rules]
 # false: rules never run a command without asking, whatever the user chooses.
 allow_automatic = true

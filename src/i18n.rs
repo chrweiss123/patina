@@ -85,6 +85,7 @@ mod de_terminal;
 mod de_tips;
 mod de_tmux;
 mod de_transfer;
+mod de_trust;
 mod de_tunnels;
 mod de_updates;
 mod de_vpn;
@@ -93,7 +94,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 82] = [
+const TABLES: [&[(&str, &str)]; 83] = [
     de_agent::ENTRIES,
     de_ai::ENTRIES,
     de_docs::ENTRIES,
@@ -176,6 +177,7 @@ const TABLES: [&[(&str, &str)]; 82] = [
     de_plugin_display::ENTRIES,
     de_hostinfo::ENTRIES,
     de_runtime::ENTRIES,
+    de_trust::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -601,6 +603,8 @@ pub(crate) mod tests {
             include_str!("plugin_app/repos.rs"),
             include_str!("plugin_app/file.rs"),
             include_str!("plugin/file.rs"),
+            include_str!("plugin_app/trusted.rs"),
+            include_str!("settings_plugins/trust.rs"),
             include_str!("plugin/settings.rs"),
             include_str!("plugin/mod.rs"),
             include_str!("plugin_display.rs"),

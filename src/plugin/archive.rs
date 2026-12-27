@@ -10,9 +10,10 @@
 use crate::i18n::{fill, tr};
 use crate::ustar::{self, TarError};
 
-/// The largest archive that is read at all.
-pub const MAX_ARCHIVE: u64 = 8 << 20;
-pub const MAX_WASM: usize = 4 << 20;
+/// The largest archive that is read at all (generous since API 3: real plugins with their
+/// libraries; only against reading a runaway file into memory).
+pub const MAX_ARCHIVE: u64 = 32 << 20;
+pub const MAX_WASM: usize = 16 << 20;
 pub const MAX_MANIFEST: usize = 64 << 10;
 /// Keys and signatures.
 pub const MAX_SMALL: usize = 4096;

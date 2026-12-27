@@ -1353,6 +1353,7 @@ mod tests {
                 )
                 .def,
             ],
+            trusted: Default::default(),
         };
         let company = PolicyRepo {
             name: "Company".into(),

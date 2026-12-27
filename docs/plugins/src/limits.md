@@ -8,8 +8,8 @@ stay within them.
 
 | What | Limit |
 |---|---|
-| plugin file (`.patina-plugin`) | 8 MiB |
-| module (`plugin.wasm`) | 4 MiB |
+| plugin file (`.patina-plugin`) | 32 MiB |
+| module (`plugin.wasm`) | 16 MiB |
 | manifest | 64 KiB |
 | memory per call | 128 MiB |
 | fuel per call | 2 billion (the time limit ends a call first) |
@@ -17,7 +17,7 @@ stay within them.
 | request | 256 KiB (largest channels left out first) |
 | answer | 256 KiB (API 1 and 2), 16 MiB (API 3) |
 | failures in a row before the plugin is suspended | 3 |
-| installed plugins | 32 |
+| installed plugins | 128 |
 
 ## The manifest
 
@@ -96,6 +96,6 @@ API 3 raises the response body to 16 MiB (up to 64 MiB), adds gzip and longer ti
 |---|---|
 | `index.json` | 1 MiB, 500 entries |
 | `index.json.minisig`, `minisign.pub` | 4 KiB each |
-| plugin file | 8 MiB |
+| plugin file | 32 MiB |
 | repository name / address | 60 / 200 characters |
 | repositories a user adds | 16 |

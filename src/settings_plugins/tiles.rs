@@ -104,7 +104,7 @@ fn tile<'a>(state: &'a State, plugin: &'a Row, group: u32) -> Element<'a, Messag
         .spacing(dim::space_m())
         .align_y(Alignment::Center)
         .into()];
-    body.push(pills(plugin));
+    body.push(pills(state, plugin));
     if let Some(rights) = right_pills(plugin) {
         body.push(rights);
     }
@@ -173,25 +173,27 @@ fn update_button<'a>(state: &'a State, plugin: &'a Row) -> Element<'a, Message> 
 }
 
 /// Source, signature and state of a plugin.
-fn pills<'a>(plugin: &Row) -> Element<'a, Message> {
+fn pills<'a>(state: &State, plugin: &Row) -> Element<'a, Message> {
     let signature = if plugin.key.is_some() {
         overlay::pill(tr("Signed"), PillKind::Verdigris)
     } else {
         overlay::pill(tr("Unsigned"), PillKind::Copper)
     };
-    let state = if plugin.blocked {
+    let run_state = if plugin.blocked {
         overlay::pill(tr("Not allowed by the system policy"), PillKind::Live)
     } else {
         state_pill(plugin)
     };
-    row![
+    let mut pills = row![
         overlay::pill(&plugin.source.label(), PillKind::Neutral),
         signature,
-        state
+        run_state
     ]
-    .spacing(dim::space_s())
-    .wrap()
-    .into()
+    .spacing(dim::space_s());
+    if let Some(trusted) = super::trust::tile_pill(state, plugin) {
+        pills = pills.push(trusted);
+    }
+    pills.wrap().into()
 }
 
 /// The rights a plugin has (as far as the system policy allows them), in the order of its

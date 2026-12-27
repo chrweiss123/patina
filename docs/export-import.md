@@ -99,14 +99,11 @@ brings variables of its own is marked "Check".
 Plugins are never installed by an import. Each plugin of the file that is new
 or differs from the installed one opens the usual install review on the
 Plugins page, one after another: the signature is checked, an unsigned plugin
-needs "I trust this plugin", and every right is confirmed again. The review
-names the rights, servers and channels the other computer allowed. Only rights
-that are on by default and were granted on the other computer start switched
-on; `screen.read` and `pane.send` always start off, and so does every server
-(network access is approved again, server by server), except for an update
-signed with the installed version's key: servers approved here and on the
-other computer stay on. Of the channels of
-other plugins, those it was allowed to read there start switched on. API
+needs "I trust this plugin", and the review is the one confirmation. The review
+names the rights, servers and channels the other computer allowed, and those
+are ticked (as far as they are ticked for an install here: an update from
+another publisher starts with the low-risk rights and every server off). What
+the other computer did not allow stays unticked. API
 tokens are never exported: they stay in the keyring of each computer. "Cancel" leaves a plugin out,
 and the next one follows. Opening another plugin file for review meanwhile
 leaves the imported plugin out, with a notice.

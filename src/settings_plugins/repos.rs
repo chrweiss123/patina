@@ -304,6 +304,7 @@ pub(super) fn repos_section(state: &State) -> Element<'_, Message> {
     for repo in &state.data.repos {
         rows.push(repo_row(state, repo));
     }
+    rows.extend(super::trust::keys_rows(state));
     let any_enabled = state
         .data
         .repos
@@ -389,6 +390,10 @@ fn repo_row<'a>(state: &'a State, repo: &'a RepoRow) -> Element<'a, Message> {
             PillKind::Live,
         ));
     }
+    let (trusted, trust_button) = super::trust::repo_controls(state, repo);
+    if let Some(pill) = trusted {
+        name = name.push(pill);
+    }
     let details = format!(
         "{} · {} · {}",
         repo.url,
@@ -415,6 +420,9 @@ fn repo_row<'a>(state: &'a State, repo: &'a RepoRow) -> Element<'a, Message> {
             ButtonKind::Secondary,
         ));
     }
+    if let Some(button) = trust_button {
+        controls = controls.push(button);
+    }
     controls = controls.push(switch);
     let mut parts: Vec<Element<'a, Message>> =
         vec![crate::settings_pages::card_row(name, details, controls)];
@@ -432,6 +440,7 @@ fn repo_row<'a>(state: &'a State, repo: &'a RepoRow) -> Element<'a, Message> {
             ]));
         }
     }
+    parts.extend(super::trust::repo_question(state, repo));
     if asks {
         parts.push(
             row![
