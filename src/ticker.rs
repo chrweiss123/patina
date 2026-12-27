@@ -89,12 +89,22 @@ mod tests {
 
     #[test]
     fn a_slow_receiver_gets_no_backlog() {
-        let mut ticks = every(Duration::from_millis(5), || 1);
+        // The ticks made while the queue is drained count extra: on a busy machine the drain
+        // itself can take several intervals.
+        let made = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = made.clone();
+        let mut ticks = every(Duration::from_millis(5), move || {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        });
         std::thread::sleep(Duration::from_millis(100));
+        let before = made.load(std::sync::atomic::Ordering::SeqCst);
         let mut taken = 0;
         while ticks.ticks.try_recv().is_ok() {
             taken += 1;
         }
-        assert!(taken <= 3, "{taken} ticks were queued");
+        let during = made.load(std::sync::atomic::Ordering::SeqCst) - before;
+        assert!(before > 3, "the timer ticked");
+        // The channel holds one tick per sender plus its buffer of one.
+        assert!(taken <= 2 + during, "{taken} ticks were queued");
     }
 }
