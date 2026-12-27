@@ -4,7 +4,9 @@
 //! and hands their data to a [`Service`]. Who may connect is never decided here: the devices
 //! part's [`Registry`] (its [`AccessGate`]) answers for every handshake, in this order:
 //!
-//! 1. `may_try(source)` before anything from a source is decrypted (the brake),
+//! 1. `may_try(source)` before a handshake frame from a source is read (the brake); transport
+//!    frames are never braked and never count against their source: those of an established
+//!    session always get through, the others are dropped without any work,
 //! 2. `lookup` inside `Responder::accept`: an unknown, blocked or expired device fails the
 //!    handshake, and then, as for a frame that does not decrypt, a replay or a malformed frame,
 //!    `failed(source)` is called and **nothing is answered**,
@@ -197,6 +199,14 @@ pub struct Endpoint {
     /// outgoing connections work.
     answering: bool,
     outgoing: Waiting,
+    /// What this endpoint registered in the registry; taken out again when it drops.
+    control: Arc<dyn ConnectionControl>,
+}
+
+impl Drop for Endpoint {
+    fn drop(&mut self) {
+        self.registry.remove_control(&self.control);
+    }
 }
 
 impl Endpoint {
@@ -205,7 +215,8 @@ impl Endpoint {
     pub fn new(registry: Registry, attended: bool) -> Option<Self> {
         let identity = registry.identity()?;
         let (tx, commands) = mpsc::channel();
-        registry.add_control(Arc::new(Controls { tx: Mutex::new(tx) }));
+        let control: Arc<dyn ConnectionControl> = Arc::new(Controls { tx: Mutex::new(tx) });
+        registry.add_control(Arc::clone(&control));
         Some(Self {
             identity,
             registry,
@@ -215,6 +226,7 @@ impl Endpoint {
             attended,
             answering: true,
             outgoing: Waiting::default(),
+            control,
         })
     }
 
@@ -261,6 +273,20 @@ impl Endpoint {
         }
         let Inbound { via, payload } = inbound;
         let source = source(&via);
+        let header = FrameHeader::peek(&payload).ok();
+        if let Some(h) = header.filter(|h| h.kind == FrameKind::Transport) {
+            // Transport frames are never braked: an authenticated session's frames always get
+            // through (also while a flood trips the global brake, also on a new path), and a
+            // stale, replayed or forged one (only an AEAD check) or one of a session that has
+            // just ended (no work at all) costs its source nothing, so it cannot lock the
+            // device out of its next handshake. Nothing is ever answered to them.
+            if self.sessions.contains_key(&h.receiver) {
+                return self
+                    .transport(&via, h.receiver, &payload, now)
+                    .unwrap_or_default();
+            }
+            return Vec::new();
+        }
         if !self.registry.may_try(&source) {
             return Vec::new();
         }
@@ -929,6 +955,79 @@ pub(crate) mod tests {
         // Not even a paired device is read from there for a while; from elsewhere it is.
         assert!(handshake(&mut ep, laptop(), &noisy).is_none());
         assert!(handshake(&mut ep, laptop(), &via()).is_some());
+    }
+
+    #[test]
+    fn the_brake_never_drops_the_frames_of_an_established_session() {
+        let mut ep = Endpoint::new(target(TrustLevel::Own), true).unwrap();
+        let (mut session, _) = connected(&mut ep, &via());
+        let now = Instant::now();
+        // Stale frames (a replay, as after a relay failover) cost the source nothing.
+        let stale = session.encrypt(b"a", now).unwrap();
+        ep.handle(inbound(&via(), stale.clone()), now);
+        for _ in 0..16 {
+            assert!(ep.handle(inbound(&via(), stale.clone()), now).is_empty());
+        }
+        assert!(matches!(
+            &send(&mut ep, &mut session, &via(), b"b")[..],
+            [Action::Data { .. }]
+        ));
+        // A flood of junk trips the global brake: the session's frames still arrive, also
+        // on a path it never used before.
+        for i in 0u32..200 {
+            let junk = Via::Relay {
+                relay: "r".into(),
+                peer: [
+                    i as u8,
+                    (i >> 8) as u8,
+                    7,
+                    7,
+                    7,
+                    7,
+                    7,
+                    7,
+                    7,
+                    7,
+                    7,
+                    7,
+                    7,
+                    7,
+                    7,
+                    7,
+                ],
+            };
+            ep.handle(inbound(&junk, vec![0; 3]), now);
+        }
+        let fresh = Via::Relay {
+            relay: "s".into(),
+            peer: [6; 16],
+        };
+        assert!(matches!(
+            &send(&mut ep, &mut session, &fresh, b"c")[..],
+            [Action::Data { .. }]
+        ));
+        // Frames still in flight after the session ended do not brake the device's next
+        // handshake.
+        let late: Vec<_> = (0..16)
+            .map(|_| session.encrypt(b"d", now).unwrap())
+            .collect();
+        assert!(!ep.close_all(now).is_empty());
+        for frame in late {
+            assert!(ep.handle(inbound(&via(), frame), now).is_empty());
+        }
+        assert!(handshake(&mut ep, laptop(), &via()).is_some());
+    }
+
+    #[test]
+    fn a_stopped_endpoint_takes_its_controls_out_of_the_registry() {
+        let registry = target(TrustLevel::Own);
+        let before = registry.controls();
+        for _ in 0..3 {
+            let ep = Endpoint::new(registry.clone(), true).unwrap();
+            assert_eq!(registry.controls(), before + 1);
+            drop(ep);
+        }
+        assert_eq!(registry.controls(), before);
     }
 
     #[test]

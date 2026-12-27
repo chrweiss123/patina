@@ -11,7 +11,11 @@
 //!
 //! - a relay sees an address per pairing, relay and day, never one that recurs at another
 //!   relay (the relay's fingerprint is in the derivation), for another pairing or on another
-//!   day: it cannot link a device's contact addresses across relays or days;
+//!   day: relays cannot link a device's contact addresses to each other. One relay can,
+//!   though: the device registers them on its one authenticated connection there (with its
+//!   access key, next to its stable random address), so that relay sees which contact
+//!   addresses belong to the same device, also across days (and, as any relay, who sends to
+//!   them). They do not hide a device or its pairings from a relay it uses;
 //! - only the two devices of a pairing know the address, and only they can register it;
 //! - blocking or removing a device gives its contact addresses back at the next refresh.
 //!

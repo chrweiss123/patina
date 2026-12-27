@@ -61,6 +61,8 @@ pub(crate) struct State {
     next_try: Instant,
     /// The relays the pairing rendezvous was made for.
     rendezvous_for: Option<Vec<String>>,
+    /// The device key was read from the keyring once (without asking), with the window lock.
+    keys_read: bool,
     /// The connections of live sharing.
     pub(crate) table: Arc<Table>,
 }
@@ -130,6 +132,7 @@ impl State {
             status: None,
             next_try: Instant::now(),
             rendezvous_for: None,
+            keys_read: false,
             table: Arc::default(),
         }
     }
@@ -317,7 +320,29 @@ impl App {
             self.remote_paths.rendezvous_for = Some(names);
         }
         let state = &mut self.remote_paths;
-        let wanted = state.configured(&rules) && registry.identity().is_some();
+        let set_up = state.configured(&rules) && registry.fingerprint().is_some();
+        // Only the process that runs the remote end reads the device key: the window reads it
+        // (once, without asking the keyring) after it took the window lock.
+        if set_up
+            && registry.identity().is_none()
+            && !state.keys_read
+            && state.end.is_none()
+            && state.stopping.is_none()
+            && Instant::now() >= state.next_try
+        {
+            if let Err(why) = take_lock(state) {
+                state.next_try = Instant::now() + RETRY;
+                state.status = Some((not_started_text(&why).to_owned(), true));
+                self.remote_paths_refresh();
+                return Task::none();
+            }
+            state.keys_read = true;
+            return Task::perform(
+                crate::updater::blocking(move || registry.unlock(false)),
+                |_| Message::RemotePaths(Msg::Tick),
+            );
+        }
+        let wanted = set_up && registry.identity().is_some();
         let current = Some((state.paths.clone(), rules.clone(), pq_only));
         if state.end.is_some() && (!wanted || state.started != current) {
             if let Some(end) = state.end.take() {
@@ -609,13 +634,8 @@ impl App {
     }
 }
 
-/// Starts the window's remote end (taking the window lock first).
-fn start_window_end(
-    state: &mut State,
-    rules: &RemoteRules,
-    pq_only: bool,
-    registry: crate::remote::devices::access::Registry,
-) -> Result<(), NotStarted> {
+/// Takes the window lock (kept while the window runs).
+fn take_lock(state: &mut State) -> Result<(), NotStarted> {
     if state.lock.is_none() {
         let dir = crate::instance::socket_dir(std::env::var_os("XDG_RUNTIME_DIR"))
             .map_err(|_| NotStarted::NoPath)?;
@@ -625,6 +645,17 @@ fn start_window_end(
             return Err(NotStarted::OtherWindow);
         }
     }
+    Ok(())
+}
+
+/// Starts the window's remote end (taking the window lock first).
+fn start_window_end(
+    state: &mut State,
+    rules: &RemoteRules,
+    pq_only: bool,
+    registry: crate::remote::devices::access::Registry,
+) -> Result<(), NotStarted> {
+    take_lock(state)?;
     let socket =
         crate::persist_client::socket_path().unwrap_or_else(|| PathBuf::from("/nonexistent"));
     let end = RemoteEnd::start(
@@ -703,6 +734,29 @@ fn relay_state(state: Option<&super::pool::RelayState>) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::remote::devices::app::Msg as DevicesMsg;
+
+    #[test]
+    fn only_the_window_that_holds_the_window_lock_reads_the_device_key() {
+        let mut app = crate::test_env::app();
+        let registry = app.remote_devices.registry().clone();
+        registry
+            .install_identity(crate::remote::paths::endpoint::tests::copy(0))
+            .unwrap();
+        registry.forget_keys();
+        // The devices part never reads the key on its own.
+        assert_eq!(app.remote_devices_message(DevicesMsg::Tick).units(), 0);
+        // Without a remote end to run, the window does not read it either.
+        assert_eq!(app.remote_paths_message(Msg::Tick).units(), 0);
+        // With one, it takes the window lock first, then reads the key once.
+        app.remote_paths
+            .paths
+            .relays
+            .push(super::super::relays::tests::relay("home"));
+        assert_eq!(app.remote_paths_message(Msg::Tick).units(), 1);
+        assert!(app.remote_paths.lock.is_some());
+        assert_eq!(app.remote_paths_message(Msg::Tick).units(), 0);
+    }
 
     #[test]
     fn an_invitation_is_refused_without_touching_the_list_when_it_is_not_one() {

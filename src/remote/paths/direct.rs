@@ -9,6 +9,9 @@
 //! never sends a byte: whether a peer gets an answer, the end-to-end layer decides (an unknown
 //! device gets none). A connection the end-to-end layer has not accepted ([`Direct::confirm`])
 //! within [`UNCONFIRMED`] is closed silently, and an address that keeps doing that is braked.
+//! Unconfirmed connections get at most [`MAX_UNCONFIRMED`] of the [`MAX_CONNECTIONS`] slots,
+//! and at most [`MAX_UNCONFIRMED_PER_NET`] per IPv4 address or IPv6 /64, so a stranger who
+//! changes addresses cannot keep paired devices out.
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -25,9 +28,13 @@ use super::{Inbound, Via};
 /// An unconfirmed connection is closed after this long.
 /// Long enough for the handshake (about 45 KB each way with FrodoKEM) on a slow link.
 #[cfg_attr(test, allow(dead_code, reason = "the tests use a shorter wait"))]
-pub const UNCONFIRMED: Duration = Duration::from_secs(30);
+pub const UNCONFIRMED: Duration = Duration::from_secs(20);
 /// Most direct connections at once.
 const MAX_CONNECTIONS: usize = 32;
+/// Most unconfirmed connections at once (the other slots are for accepted peers).
+const MAX_UNCONFIRMED: usize = MAX_CONNECTIONS / 2;
+/// Most unconfirmed connections at once from one IPv4 address or IPv6 /64.
+const MAX_UNCONFIRMED_PER_NET: usize = 4;
 /// Unconfirmed closes from one address within [`BRAKE_WINDOW`] before it is refused.
 const BRAKE_AFTER: usize = 8;
 /// Most addresses the brake remembers.
@@ -246,11 +253,42 @@ fn braked(shared: &Shared, ip: IpAddr) -> bool {
     braked
 }
 
+/// The network a peer address belongs to for the limits: the IPv4 address, or the IPv6 /64
+/// (one host or LAN usually holds a whole /64).
+fn net(ip: IpAddr) -> IpAddr {
+    match ip.to_canonical() {
+        IpAddr::V6(a) => IpAddr::V6(std::net::Ipv6Addr::from(u128::from(a) & (u128::MAX << 64))),
+        v4 => v4,
+    }
+}
+
+/// Whether a new unconfirmed connection from `ip` fits next to `conns` (peer, confirmed).
+fn room(conns: impl Iterator<Item = (IpAddr, bool)>, ip: IpAddr) -> bool {
+    let net = self::net(ip);
+    let (mut all, mut unconfirmed, mut same) = (0, 0, 0);
+    for (peer, confirmed) in conns {
+        all += 1;
+        if !confirmed {
+            unconfirmed += 1;
+            same += usize::from(self::net(peer) == net);
+        }
+    }
+    all < MAX_CONNECTIONS && unconfirmed < MAX_UNCONFIRMED && same < MAX_UNCONFIRMED_PER_NET
+}
+
 fn accept_loop(listener: TcpListener, shared: Arc<Shared>, sink: mpsc::Sender<Inbound>) {
     while !shared.stop.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((stream, peer)) => {
-                let full = shared.conns.lock().unwrap().len() >= MAX_CONNECTIONS;
+                let full = !room(
+                    shared
+                        .conns
+                        .lock()
+                        .unwrap()
+                        .values()
+                        .map(|c| (c.peer.ip(), c.confirmed)),
+                    peer.ip(),
+                );
                 if full || braked(&shared, peer.ip()) {
                     // Closed without a byte.
                     let _ = stream.shutdown(Shutdown::Both);
@@ -425,6 +463,53 @@ mod tests {
         );
         direct.stop();
         other.stop();
+    }
+
+    #[test]
+    fn unconfirmed_connections_leave_room_for_accepted_peers() {
+        let v6 = |n: u128| IpAddr::V6(std::net::Ipv6Addr::from(n));
+        // A stranger with many addresses in one /64 gets a few slots only.
+        let same_net: Vec<_> = (0..MAX_UNCONFIRMED_PER_NET as u128)
+            .map(|n| (v6((1 << 64) + n), false))
+            .collect();
+        assert!(!room(same_net.iter().copied(), v6((1 << 64) + 999)));
+        assert!(room(same_net.iter().copied(), v6(2 << 64)));
+        // With many /64s, at most half the slots; the rest stay for accepted peers.
+        let spread: Vec<_> = (0..MAX_UNCONFIRMED as u128)
+            .map(|n| (v6((n + 10) << 64), false))
+            .collect();
+        assert!(!room(spread.iter().copied(), v6(9 << 64)));
+        let accepted = (0..MAX_CONNECTIONS - MAX_UNCONFIRMED).map(|n| (v6(n as u128), true));
+        let fewer = spread[1..].iter().copied();
+        assert!(room(accepted.clone().chain(fewer.clone()), v6(9 << 64)));
+        assert!(!room(
+            accepted.chain(fewer).chain([(v6(5), true)]),
+            v6(9 << 64)
+        ));
+        // IPv4 counts per address, also in its IPv6-mapped form.
+        let v4: IpAddr = "192.0.2.1".parse().unwrap();
+        let mapped: IpAddr = "::ffff:192.0.2.1".parse().unwrap();
+        let four = [(v4, false); MAX_UNCONFIRMED_PER_NET];
+        assert!(!room(four.iter().copied(), mapped));
+        assert!(room(four.iter().copied(), "192.0.2.2".parse().unwrap()));
+    }
+
+    #[test]
+    fn one_address_cannot_hold_all_unconfirmed_slots() {
+        let (sink, rx) = mpsc::channel();
+        let (direct, _) = Direct::start(&["127.0.0.1:0".parse().unwrap()], sink);
+        let addr = direct.bound()[0];
+        let mut held = Vec::new();
+        for _ in 0..MAX_UNCONFIRMED_PER_NET {
+            let mut s = TcpStream::connect(addr).unwrap();
+            s.write_all(&frame(b"x")).unwrap();
+            assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok());
+            held.push(s);
+        }
+        let mut extra = TcpStream::connect(addr).unwrap();
+        let _ = extra.write_all(&frame(b"y"));
+        assert!(rx.recv_timeout(Duration::from_millis(500)).is_err());
+        direct.stop();
     }
 
     #[test]

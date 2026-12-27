@@ -167,7 +167,8 @@ binary WebSocket message. The device sends a nonce; the relay answers with a cha
 signs both and the TLS exporter value with its pinned identity key; the device checks the
 fingerprint and the signature, then signs the same with its access key (or redeems an
 invitation). Then it registers 16-byte addresses, each the hash of an address key's public half
-and signed by that key for this connection (nobody can take over an address without its key),
+and signed by that key for this connection (nobody can take over an address without its key;
+only a connection with the same access key can take over an address another connection holds),
 and sends sealed link frames to the
 addresses of its peers; the relay delivers them or answers *unreachable*. Frames are at most
 128 KiB plus the envelope. Patina uses the blocking client in `relay/src/client.rs` (crate

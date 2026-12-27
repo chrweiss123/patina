@@ -313,7 +313,7 @@ fn an_unknown_access_key_is_refused_and_braked() {
 #[test]
 fn frames_are_forwarded_between_addresses_only() {
     let relay = start("tls", "", "");
-    let (mut a, _) = relay.joined(tls());
+    let (mut a, access_a) = relay.joined(tls());
     let (mut b, _) = relay.joined(tls());
     let (own_a, own_b) = (
         AddressKey::generate().unwrap(),
@@ -355,13 +355,26 @@ fn frames_are_forwarded_between_addresses_only() {
     let (mut b, _) = relay.joined(tls());
     assert_eq!(b.register(&own_b).unwrap(), addr_b);
 
-    // With its key, a new connection takes an address over from an old one (a device back
-    // from sleep whose old connection has not timed out yet): frames go to the new one, the
-    // old one may no longer send from it, and its unregistering does not free it.
-    assert_eq!(b.register(&own_a).unwrap(), addr_a);
+    // Another client cannot take a held address over, even with its address key (anyone can
+    // derive the rendezvous key of a typed pairing code): its first holder keeps it.
+    assert!(matches!(
+        b.register(&own_a),
+        Err(Error::Refused(RelayError::AddressInUse))
+    ));
+    b.send(&addr_b, &addr_a, b"to the first holder").unwrap();
+    assert!(
+        matches!(a.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"to the first holder")
+    );
+
+    // With the same access key, a new connection takes an address over from an old one (a
+    // device back from sleep whose old connection has not timed out yet): frames go to the new
+    // one, the old one may no longer send from it, and its unregistering does not free it.
+    let mut a2 = Client::connect(&relay.options(tls())).unwrap();
+    a2.auth(&access_a).unwrap();
+    assert_eq!(a2.register(&own_a).unwrap(), addr_a);
     b.send(&addr_b, &addr_a, b"to the new holder").unwrap();
     assert!(
-        matches!(b.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"to the new holder")
+        matches!(a2.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"to the new holder")
     );
     a.unregister(&addr_a).unwrap();
     a.send(&addr_a, &addr_b, b"stale").unwrap();
@@ -371,8 +384,9 @@ fn frames_are_forwarded_between_addresses_only() {
     ));
     b.send(&addr_b, &addr_a, b"still here").unwrap();
     assert!(
-        matches!(b.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"still here")
+        matches!(a2.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"still here")
     );
+    a2.close();
     b.close();
     wait_until(|| relay.relay.snapshot().connections == 1);
     // The address of a closed connection is free again.

@@ -71,7 +71,7 @@ pub enum Error {
     Tls(String),
     /// The relay showed another identity than the pinned one, or its proof failed.
     Identity,
-    /// The relay refused (unknown key, limit, version).
+    /// The relay refused (unknown key, limit, an address another client holds, version).
     Refused(RelayError),
     /// The relay sent something that is not protocol version 1.
     Protocol,

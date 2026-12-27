@@ -225,6 +225,27 @@ where
     iced::widget::text_input(&placeholder, value).secure(secure)
 }
 
+/// [`text_input`] for a secret the masking cannot recognise (a pairing code): its value is
+/// shown as dots while `hidden` (presentation mode is on).
+pub fn secret_input<'a, Message, Theme, Renderer>(
+    placeholder: &str,
+    value: &str,
+    hidden: bool,
+) -> iced::widget::TextInput<'a, Message, Theme, Renderer>
+where
+    Message: Clone,
+    Theme: text_input::Catalog + 'a,
+    Renderer: iced::advanced::text::Renderer,
+{
+    if !hidden {
+        return text_input(placeholder, value);
+    }
+    record("");
+    let placeholder = shown(placeholder);
+    record(&placeholder);
+    iced::widget::text_input(&placeholder, value).secure(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -46,8 +46,6 @@ pub(crate) struct State {
     job: Option<Job>,
     /// The question the confirmation card shows.
     pub(crate) asked: Option<Question>,
-    /// The keys were read from the keyring once (without asking) after the start.
-    unlock_tried: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -60,7 +58,8 @@ pub(crate) enum Msg {
 
 impl State {
     /// Reads `devices.toml` (problems become notices). The keys are read later, without asking
-    /// the keyring to unlock (the first tick).
+    /// the keyring to unlock, by the remote end once it holds the window lock (`paths::app`),
+    /// or when the user asks for it.
     pub(crate) fn at(notices: &mut Vec<String>, log_folder: Option<std::path::PathBuf>) -> State {
         State {
             registry: Registry::open(
@@ -73,7 +72,6 @@ impl State {
             rendezvous: None,
             job: None,
             asked: None,
-            unlock_tried: false,
         }
     }
 
@@ -106,7 +104,6 @@ impl State {
     fn ticking(&self) -> bool {
         self.job.is_some()
             || self.asked.is_some()
-            || !self.unlock_tried
             || self.registry.busy()
             || !self.registry.list().is_empty()
     }
@@ -153,17 +150,6 @@ impl App {
 
     fn remote_devices_tick(&mut self) -> Task<Message> {
         let state = &mut self.remote_devices;
-        let mut task = Task::none();
-        if !state.unlock_tried {
-            state.unlock_tried = true;
-            if state.registry.fingerprint().is_some() {
-                let registry = state.registry.clone();
-                task = Task::perform(
-                    crate::updater::blocking(move || registry.unlock(false)),
-                    |_| Message::RemoteDevices(Msg::Tick),
-                );
-            }
-        }
         state.registry.sweep();
         for notice in state.registry.take_notices() {
             self.add_notice(notice);
@@ -200,7 +186,7 @@ impl App {
             }
         }
         self.remote_devices_refresh();
-        task
+        Task::none()
     }
 
     /// The evidence of the remote access goes into the recording folder of the settings.

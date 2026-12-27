@@ -19,8 +19,8 @@ use super::policy::{level_label, right_names, rights_label, DeviceRules};
 use crate::focus::{self, Spec};
 use crate::i18n::{count_text, fill, tr};
 use crate::settings_pages::{
-    button_of, confirm_row, error_hint, field_button, muted, note_hint, path_row, section,
-    segmented_of, setting, tick,
+    button_of, confirm_row, error_hint, field_button, muted, note_hint, path_row, secret_row,
+    section, segmented_of, setting, tick,
 };
 use crate::settings_ui::Message;
 use crate::theme::{dim, ButtonKind};
@@ -695,10 +695,11 @@ fn pairing(state: &State) -> Element<'_, Message> {
         Some(tr("The code or QR text the other device shows.").to_owned()),
         row![].into(),
     ));
-    rows.push(path_row(
+    rows.push(secret_row(
         CODE_FIELD,
         "ABCD-EFGH-JKMN",
         &state.code,
+        state.presenting,
         |code| msg(Msg::Code(code)),
         can.then_some(msg(Msg::EnterCode)),
         enter,
@@ -910,6 +911,23 @@ mod tests {
         };
         state.presenting = true;
         let _ = sections(&state);
+    }
+
+    #[test]
+    fn a_typed_pairing_code_is_not_shown_in_presentation_mode() {
+        let mut state = State::default();
+        state.update(Msg::Code("WXYZ-EFGH-JKMN".into()));
+        state.presenting = true;
+        crate::present_view::start_recording();
+        let _ = sections(&state);
+        let shown = crate::present_view::take_shown();
+        assert!(!shown.iter().any(|t| t.contains("WXYZ")), "{shown:?}");
+        state.presenting = false;
+        crate::present_view::start_recording();
+        let _ = sections(&state);
+        assert!(crate::present_view::take_shown()
+            .iter()
+            .any(|t| t.contains("WXYZ")));
     }
 
     #[test]

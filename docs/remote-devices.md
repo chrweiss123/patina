@@ -80,7 +80,8 @@ connections run.
 - Only this device decides who gets in; a relay never sees names, keys or rights.
 - Devices that are not paired, are blocked, ran out of time or are not allowed by the policy
   get no answer at all and never cause a card. Repeated failed attempts are slowed down
-  (exponential, from 1 second up to 15 minutes per source).
+  (exponential, from 1 second up to 15 minutes per source). The brake applies to handshakes
+  only: a connection that is already open is never slowed down by it.
 - At most 64 paired devices; at most 4 questions wait at once.
 - The system policy can lower the highest level and bound guests (see [Policy](policy.md),
   `[remote]`).

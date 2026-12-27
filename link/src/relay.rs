@@ -456,8 +456,8 @@ pub enum RelayError {
     LimitReached = 3,
     /// The sender address is not registered on this connection.
     NotRegistered = 4,
-    /// The address is registered by another connection. No longer sent: a valid registration
-    /// takes the address over from the other connection.
+    /// The address is registered by a connection with another access key (one with the same
+    /// access key is taken over by a valid registration).
     AddressInUse = 5,
     /// A frame the relay does not understand, or one not allowed in this state.
     Malformed = 6,
