@@ -571,6 +571,19 @@ fn all_gone(pids: &[u32]) -> bool {
     false
 }
 
+/// Whether the shell of the focused pane is in front again within 5 s: it takes the terminal
+/// back only after it has collected its ended command, so not at once when that is gone.
+fn shell_in_front(app: &App) -> bool {
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        if app.focused().session.foreground_group().is_none() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
 fn last_note(app: &App) -> String {
     match run(app).steps.last() {
         Some(Step::Note(note)) => note.clone(),
@@ -606,7 +619,7 @@ fn stop_ends_the_command_the_agent_ran() {
     assert_eq!(run(&app).phase, Phase::Stopped);
     assert!(all_gone(&pids), "tail still runs");
     // The pane goes on: its shell is in front again.
-    assert!(app.focused().session.foreground_group().is_none());
+    assert!(shell_in_front(&app));
     assert!(app.focused().status.is_running());
     let _ = app.view();
 }
