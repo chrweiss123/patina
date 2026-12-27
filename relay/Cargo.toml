@@ -1,0 +1,43 @@
+[package]
+name = "patina-relay"
+version = "2.0.0-beta.1"
+edition = "2021"
+rust-version = "1.90"
+description = "Patina relay – forwards end-to-end encrypted frames between random addresses"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/chrweiss123/patina"
+publish = false
+
+# Without default features only the client side remains (wire format, identity check, the
+# blocking client in client.rs), for Patina itself: no async runtime, no config parser.
+[features]
+default = ["server"]
+server = ["dep:tokio", "dep:tokio-rustls", "dep:rcgen", "dep:tokio-tungstenite", "dep:futures-util", "dep:serde", "dep:serde_json", "dep:toml", "dep:libc"]
+
+[[bin]]
+name = "patina-relay"
+required-features = ["server"]
+
+[dependencies]
+# One async runtime for many idle connections; already in the tree of Patina.
+tokio = { optional = true, version = "1.55", default-features = false, features = ["rt-multi-thread", "net", "io-util", "time", "macros", "sync", "signal", "fs"] }
+# TLS 1.3 only, with the aws-lc-rs provider: the only rustls provider with the hybrid
+# post-quantum groups (SECP384R1MLKEM1024, X25519MLKEM768) and ML-DSA certificates.
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
+tokio-rustls = { optional = true, version = "0.26.6", default-features = false, features = ["aws_lc_rs"] }
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+# The throwaway ML-DSA-87 certificate the relay makes at each start (tls.rs).
+rcgen = { optional = true, version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
+# WebSocket mode (behind a reverse proxy, or wss by the relay itself); no TLS of its own.
+tokio-tungstenite = { optional = true, version = "0.30", default-features = false, features = ["handshake"] }
+futures-util = { optional = true, version = "0.3", default-features = false, features = ["sink", "std"] }
+serde = { optional = true, version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", optional = true }
+# The config file; a mature parser at a trust boundary rather than a hand-made one.
+toml = { optional = true, version = "1.2", default-features = false, features = ["std", "serde", "parse"] }
+subtle = "2.6"
+zeroize = "1.9"
+libc = { version = "0.2", optional = true }
+# The blocking WebSocket client (client.rs).
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+
