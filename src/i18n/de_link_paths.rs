@@ -32,6 +32,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("The one-time code is missing.", "Der Einmalcode fehlt."),
     (
+        "At most {count} listen addresses.",
+        "Höchstens {count} Adressen zum Lauschen.",
+    ),
+    (
         "{address} cannot be listened on: never all interfaces, and a port is needed.",
         "Auf {address} kann nicht gelauscht werden: nie auf allen Schnittstellen, und ein Port ist nötig.",
     ),

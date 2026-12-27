@@ -32,7 +32,7 @@ nothing is fetched from the network.
 - Emergency stop: ends every remote connection, share, offer and guest code at once. Guests also end on screen lock, after an idle time and when their time is up.
 - System policy keys in `[remote]`: `enabled`, `max_trust_level`, `max_guest_minutes`, `preset_relays`, `relays`, `forbidden_relays`, `direct_path`, `sharing`, `guest_sharing`, `share_flagged` and `outer_pq_only`.
 - Handbook pages on pairing and devices, relays and the direct path, live sharing, running the relay, and the protocol.
-- Fuzz targets `link_protocol`, `link_handshake`, `link_pairing` and `share_messages`.
+- Fuzz targets `link_protocol`, `link_handshake`, `link_pairing`, `share_messages`, `relays_toml` and `relay_invite`.
 
 ### Changed
 

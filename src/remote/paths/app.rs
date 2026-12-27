@@ -602,6 +602,13 @@ impl App {
                         &[("address", &bad.to_string())],
                     )))));
                 }
+                // More would be dropped as a whole when relays.toml is read again.
+                if list.len() > relays::MAX_LISTEN {
+                    return Task::done(Message::RemotePaths(Msg::Done(Err(fill(
+                        tr("At most {count} listen addresses."),
+                        &[("count", &relays::MAX_LISTEN.to_string())],
+                    )))));
+                }
                 state.paths.direct.listen = list;
                 changed = true;
                 Task::none()
@@ -780,6 +787,15 @@ mod tests {
         assert!(app.remote_paths.paths.direct.listen.is_empty());
         let _ = app.remote_paths_request(Request::Listen(vec!["127.0.0.1:7450".parse().unwrap()]));
         assert_eq!(app.remote_paths.paths.direct.listen.len(), 1);
+        let many: Vec<_> = (0..=relays::MAX_LISTEN as u16)
+            .map(|i| std::net::SocketAddr::from(([127, 0, 0, 1], 7000 + i)))
+            .collect();
+        let _ = app.remote_paths_request(Request::Listen(many));
+        assert_eq!(
+            app.remote_paths.paths.direct.listen.len(),
+            1,
+            "more than the cap is refused"
+        );
         let device = "ab".repeat(32);
         let _ = app.remote_paths_request(Request::Route {
             device: device.clone(),
