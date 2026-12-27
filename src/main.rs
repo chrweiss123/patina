@@ -8082,6 +8082,13 @@ impl App {
                     return Task::none();
                 };
                 let bytes = broadcast::input_line_bytes(&line.value);
+                // No pane takes it (all left out, their connections ended): the text stays.
+                if self.input_targets(Origin::InputLine(id)).is_empty() {
+                    self.show_toast(
+                        tr("No pane receives this input: the text stays in the line.").to_owned(),
+                    );
+                    return Task::none();
+                }
                 // Held back for confirmation (the text stays until "Run") or by a question in
                 // another window (it stays to be sent again): only sent text leaves the line.
                 if self.send_input(&bytes, Origin::InputLine(id)) {
