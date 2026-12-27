@@ -2,7 +2,9 @@
 //! The plugin sandbox: WebAssembly modules run by Wasmtime on one worker thread.
 //!
 //! A plugin gets nothing from the host: a module with any import is refused (no WASI, no host
-//! functions), so all it can do is compute an answer from the request it is handed. Each call runs
+//! functions), so all it can do is compute an answer from the request it is handed. The one
+//! exception is plugin API 3: its modules may import the functions of their own key-value store
+//! (module `patina`, see [`HOST_FUNCS`] and `plugin/store.rs`), and nothing else. Each call runs
 //! in a fresh instance with a fuel budget and a memory limit, and the instance is dropped
 //! afterwards, so nothing builds up between calls and a broken call cannot affect the next one.
 //! Fuel counts instructions, not their cost (one `memory.fill` of many MiB is one instruction), so
@@ -27,11 +29,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use wasmtime::{
-    Config, Engine, ExternType, InstancePre, Linker, Module, Store, StoreLimits,
-    StoreLimitsBuilder, Trap, ValType,
+    Caller as WasmCaller, Config, Engine, Extern, ExternType, ImportType, InstancePre, Linker,
+    Memory, Module, Store, StoreLimits, StoreLimitsBuilder, Trap, ValType,
 };
 
 use crate::i18n::{fill, tr};
+use crate::plugin::store::{self as kv, StoreError};
 use crate::plugin::{CallError, Caller};
 
 /// The computing budget of one call (about a second of plugin code at most).
@@ -53,9 +56,10 @@ const QUEUE: usize = 64;
 const WASM_STACK: usize = 512 << 10;
 const THREAD_STACK: usize = 8 << 20;
 
-/// Per-store data: only the limits.
+/// Per-store data: the limits and, for a plugin of API 3, its key-value store.
 struct State {
     limits: StoreLimits,
+    kv: Option<Arc<kv::Store>>,
 }
 
 type Reply<T> = SyncSender<T>;
@@ -63,11 +67,16 @@ type Reply<T> = SyncSender<T>;
 enum Job {
     Validate {
         wasm: Vec<u8>,
+        /// The manifest's API: from 3 on, the host functions may be imported.
+        api: u32,
         reply: Reply<Result<(), String>>,
     },
     Load {
         name: String,
         wasm: Vec<u8>,
+        api: u32,
+        /// The plugin's key-value store (API 3; `None`: its functions answer `UNAVAILABLE`).
+        kv: Option<Arc<kv::Store>>,
         reply: Reply<Result<(), String>>,
     },
     Unload {
@@ -151,20 +160,43 @@ impl Runtime {
         })
     }
 
-    /// Compiles and checks a module without keeping it (the install review).
+    /// Tests: compiles and checks a module of an API 1 or 2 plugin without keeping it.
+    #[cfg(test)]
     pub fn validate(&self, wasm: Vec<u8>, timeout: Duration) -> Result<(), String> {
+        self.validate_api(wasm, timeout, 2)
+    }
+
+    /// Compiles and checks a module of a plugin with manifest API `api` without keeping it
+    /// (the install review).
+    pub fn validate_api(&self, wasm: Vec<u8>, timeout: Duration, api: u32) -> Result<(), String> {
         let (reply, rx) = mpsc::sync_channel(1);
-        self.send(Job::Validate { wasm, reply })
+        self.send(Job::Validate { wasm, api, reply })
             .map_err(|err| err.message())?;
         Self::wait(&rx, timeout).map_err(|err| err.message())?
     }
 
-    /// Compiles, checks and keeps the module of plugin `name` (replacing an older one).
+    /// Tests: compiles, checks and keeps the module of the API 1 or 2 plugin `name`.
+    #[cfg(test)]
     pub fn load(&self, name: &str, wasm: Vec<u8>, timeout: Duration) -> Result<(), String> {
+        self.load_with(name, wasm, timeout, 2, None)
+    }
+
+    /// Compiles, checks and keeps the module of plugin `name` with manifest API `api`, and
+    /// from API 3 on its key-value store `kv` (replacing an older module).
+    pub fn load_with(
+        &self,
+        name: &str,
+        wasm: Vec<u8>,
+        timeout: Duration,
+        api: u32,
+        kv: Option<Arc<kv::Store>>,
+    ) -> Result<(), String> {
         let (reply, rx) = mpsc::sync_channel(1);
         self.send(Job::Load {
             name: name.to_owned(),
             wasm,
+            api,
+            kv,
             reply,
         })
         .map_err(|err| err.message())?;
@@ -231,13 +263,57 @@ fn engine() -> wasmtime::Result<Engine> {
     Engine::new(&config)
 }
 
-/// The rules for a plugin module: no imports at all; exports `memory`, `patina_alloc(i32) -> i32`
-/// and `patina_call(i32, i32) -> i64`.
-fn check_module(module: &Module) -> Result<(), String> {
-    if module.imports().len() > 0 {
+/// The host functions a module of plugin API 3 may import from module `patina`: the name, the
+/// number of `i32` parameters and whether the result is an `i64` (else an `i32`). See
+/// `plugin/store.rs` for what they return; the SDK declares the same.
+pub const HOST_FUNCS: [(&str, usize, bool); 5] = [
+    // (key ptr, key len) -> the value's `ptr << 32 | len`, or a negative code
+    ("store_get", 2, true),
+    // (key ptr, key len, value ptr, value len) -> 0 or a negative code
+    ("store_set", 4, false),
+    // (key ptr, key len) -> 1 (was there), 0 (was not) or a negative code
+    ("store_delete", 2, false),
+    // (prefix ptr, prefix len) -> a JSON array of the keys as `ptr << 32 | len`, or a code
+    ("store_keys", 2, true),
+    // () -> 0 or a negative code
+    ("store_clear", 0, false),
+];
+
+/// Whether `import` is one of [`HOST_FUNCS`] with its exact type.
+fn host_import(import: &ImportType<'_>) -> bool {
+    let ExternType::Func(ty) = import.ty() else {
+        return false;
+    };
+    import.module() == "patina"
+        && HOST_FUNCS.iter().any(|&(name, params, wide)| {
+            name == import.name()
+                && ty.params().len() == params
+                && ty.params().all(|ty| matches!(ty, ValType::I32))
+                && ty.results().len() == 1
+                && ty.results().all(|ty| match ty {
+                    ValType::I64 => wide,
+                    ValType::I32 => !wide,
+                    _ => false,
+                })
+        })
+}
+
+/// The rules for a plugin module: no imports at all (API 3: only [`HOST_FUNCS`]); exports
+/// `memory`, `patina_alloc(i32) -> i32` and `patina_call(i32, i32) -> i64`.
+fn check_module(module: &Module, api: u32) -> Result<(), String> {
+    if api < 3 && module.imports().len() > 0 {
         return Err(
             tr("The plugin imports functions from the host, which plugins may not.").to_owned(),
         );
+    }
+    if let Some(import) = module.imports().find(|import| !host_import(import)) {
+        return Err(fill(
+            tr("The plugin imports “{name}”, which Patina does not offer."),
+            &[(
+                "name",
+                &crate::plugin::shown(&format!("{}.{}", import.module(), import.name()), 80),
+            )],
+        ));
     }
     let func = |name: &str, params: &[fn(&ValType) -> bool], results: &[fn(&ValType) -> bool]| {
         let ok = match module.get_export(name) {
@@ -268,14 +344,14 @@ fn check_module(module: &Module) -> Result<(), String> {
     }
 }
 
-fn compile(engine: &Engine, wasm: &[u8]) -> Result<Module, String> {
+fn compile(engine: &Engine, wasm: &[u8], api: u32) -> Result<Module, String> {
     let module = Module::new(engine, wasm).map_err(|err| {
         fill(
             tr("The plugin cannot be compiled: {error}"),
             &[("error", &first_line(&err))],
         )
     })?;
-    check_module(&module)?;
+    check_module(&module, api)?;
     Ok(module)
 }
 
@@ -295,7 +371,7 @@ fn call_error(err: wasmtime::Error) -> CallError {
 /// One call in a fresh store and instance, ended by a trap after `ticks` of the clock.
 fn run_call(
     engine: &Engine,
-    pre: &InstancePre<State>,
+    (pre, kv): &(InstancePre<State>, Option<Arc<kv::Store>>),
     input: &[u8],
     fuel: u64,
     ticks: u64,
@@ -307,7 +383,13 @@ fn run_call(
         .table_elements(10_000)
         .instances(1)
         .build();
-    let mut store = Store::new(engine, State { limits });
+    let mut store = Store::new(
+        engine,
+        State {
+            limits,
+            kv: kv.clone(),
+        },
+    );
     store.limiter(|state| &mut state.limits);
     store.set_fuel(fuel).map_err(call_error)?;
     store.set_epoch_deadline(ticks);
@@ -342,6 +424,163 @@ fn run_call(
         .read(&store, out_ptr, &mut out)
         .map_err(|_| bad("the answer lies outside the module's memory"))?;
     Ok(out)
+}
+
+/// The module's memory, for a host function.
+fn memory_of(caller: &mut WasmCaller<'_, State>) -> wasmtime::Result<Memory> {
+    caller
+        .get_export("memory")
+        .and_then(Extern::into_memory)
+        .ok_or_else(|| wasmtime::Error::msg(tr("no memory")))
+}
+
+/// The `len` bytes at `ptr` of the module's memory (a place outside it ends the call).
+fn guest_bytes(
+    caller: &mut WasmCaller<'_, State>,
+    ptr: i32,
+    len: i32,
+) -> wasmtime::Result<Vec<u8>> {
+    let memory = memory_of(caller)?;
+    let start = ptr as u32 as usize;
+    memory
+        .data(&*caller)
+        .get(start..start.saturating_add(len as u32 as usize))
+        .map(<[u8]>::to_vec)
+        .ok_or_else(|| wasmtime::Error::msg(tr("the plugin passed memory outside the module")))
+}
+
+/// Puts `bytes` into memory from the module's `patina_alloc`: `ptr << 32 | len` (the memory
+/// limit keeps it positive), 0 for nothing, `NO_MEMORY` when the module gave none.
+fn to_guest(caller: &mut WasmCaller<'_, State>, bytes: &[u8]) -> wasmtime::Result<i64> {
+    if bytes.is_empty() {
+        return Ok(0);
+    }
+    let Ok(len) = i32::try_from(bytes.len()) else {
+        return Ok(kv::NO_MEMORY.into());
+    };
+    let alloc = caller
+        .get_export("patina_alloc")
+        .and_then(Extern::into_func)
+        .ok_or_else(|| wasmtime::Error::msg(tr("patina_alloc gave no memory")))?
+        .typed::<i32, i32>(&*caller)?;
+    let ptr = alloc.call(&mut *caller, len)?;
+    if ptr == 0 {
+        return Ok(kv::NO_MEMORY.into());
+    }
+    memory_of(caller)?
+        .write(&mut *caller, ptr as u32 as usize, bytes)
+        .map_err(|_| wasmtime::Error::msg(tr("patina_alloc gave memory outside the module")))?;
+    Ok(((u64::from(ptr as u32) << 32) | bytes.len() as u64) as i64)
+}
+
+/// The key-value store of the calling plugin, or the code that says it has none.
+fn kv_of(caller: &WasmCaller<'_, State>) -> Result<Arc<kv::Store>, i32> {
+    caller.data().kv.clone().ok_or(kv::UNAVAILABLE)
+}
+
+/// The key at `ptr` (`BAD_KEY` without reading it when it is too long).
+fn key_at(
+    caller: &mut WasmCaller<'_, State>,
+    ptr: i32,
+    len: i32,
+) -> wasmtime::Result<Result<Vec<u8>, i32>> {
+    if len as u32 as usize > kv::MAX_KEY {
+        return Ok(Err(kv::BAD_KEY));
+    }
+    guest_bytes(caller, ptr, len).map(Ok)
+}
+
+/// Defines [`HOST_FUNCS`] in `linker`: every call works on the store of the plugin it runs for.
+fn host_functions(linker: &mut Linker<State>) -> wasmtime::Result<()> {
+    type C<'a> = WasmCaller<'a, State>;
+    let code = |error: StoreError| error.code();
+    linker.func_wrap(
+        "patina",
+        "store_get",
+        move |mut caller: C<'_>, ptr: i32, len: i32| -> wasmtime::Result<i64> {
+            let store = match kv_of(&caller) {
+                Ok(store) => store,
+                Err(code) => return Ok(code.into()),
+            };
+            let key = match key_at(&mut caller, ptr, len)? {
+                Ok(key) => key,
+                Err(code) => return Ok(code.into()),
+            };
+            match store.get(&key) {
+                Ok(Some(value)) => to_guest(&mut caller, value.as_bytes()),
+                Ok(None) => Ok(kv::NOT_FOUND.into()),
+                Err(error) => Ok(code(error).into()),
+            }
+        },
+    )?;
+    linker.func_wrap(
+        "patina",
+        "store_set",
+        move |mut caller: C<'_>,
+              kptr: i32,
+              klen: i32,
+              vptr: i32,
+              vlen: i32|
+              -> wasmtime::Result<i32> {
+            let store = match kv_of(&caller) {
+                Ok(store) => store,
+                Err(code) => return Ok(code),
+            };
+            let key = match key_at(&mut caller, kptr, klen)? {
+                Ok(key) => key,
+                Err(code) => return Ok(code),
+            };
+            if vlen as u32 as usize > kv::MAX_TOTAL {
+                return Ok(kv::FULL);
+            }
+            let value = guest_bytes(&mut caller, vptr, vlen)?;
+            Ok(store.set(&key, value).map_or_else(code, |()| 0))
+        },
+    )?;
+    linker.func_wrap(
+        "patina",
+        "store_delete",
+        move |mut caller: C<'_>, ptr: i32, len: i32| -> wasmtime::Result<i32> {
+            let store = match kv_of(&caller) {
+                Ok(store) => store,
+                Err(code) => return Ok(code),
+            };
+            let key = match key_at(&mut caller, ptr, len)? {
+                Ok(key) => key,
+                Err(code) => return Ok(code),
+            };
+            Ok(store.delete(&key).map_or_else(code, i32::from))
+        },
+    )?;
+    linker.func_wrap(
+        "patina",
+        "store_keys",
+        move |mut caller: C<'_>, ptr: i32, len: i32| -> wasmtime::Result<i64> {
+            let store = match kv_of(&caller) {
+                Ok(store) => store,
+                Err(code) => return Ok(code.into()),
+            };
+            let prefix = match key_at(&mut caller, ptr, len)? {
+                Ok(prefix) => prefix,
+                Err(code) => return Ok(code.into()),
+            };
+            match store.keys(&prefix) {
+                Ok(keys) => to_guest(&mut caller, &serde_json::to_vec(&keys).unwrap_or_default()),
+                Err(error) => Ok(code(error).into()),
+            }
+        },
+    )?;
+    linker.func_wrap(
+        "patina",
+        "store_clear",
+        move |caller: C<'_>| -> wasmtime::Result<i32> {
+            Ok(match kv_of(&caller) {
+                Ok(store) => store.clear().map_or_else(code, |()| 0),
+                Err(code) => code,
+            })
+        },
+    )?;
+    Ok(())
 }
 
 /// The clock of `engine`'s call deadlines: a thread that advances its epoch every [`TICK`]
@@ -383,22 +622,32 @@ fn worker(rx: Receiver<Job>, fuel: u64, ticks: u64) {
             return;
         }
     };
-    let linker: Linker<State> = Linker::new(&engine);
-    let mut plugins: HashMap<String, InstancePre<State>> = HashMap::new();
+    let mut linker: Linker<State> = Linker::new(&engine);
+    if let Err(err) = host_functions(&mut linker) {
+        // Never expected; modules that import them then fail to load, the others work.
+        log::error!(target: "patina::plugins", "no plugin host functions: {}", first_line(&err));
+    }
+    let mut plugins: HashMap<String, (InstancePre<State>, Option<Arc<kv::Store>>)> = HashMap::new();
     for job in rx {
         // A panic drops the job's reply sender: the caller sees `Crashed`, the worker goes on.
         let result = catch_unwind(AssertUnwindSafe(|| match job {
-            Job::Validate { wasm, reply } => {
-                let _ = reply.send(compile(&engine, &wasm).map(drop));
+            Job::Validate { wasm, api, reply } => {
+                let _ = reply.send(compile(&engine, &wasm, api).map(drop));
             }
-            Job::Load { name, wasm, reply } => {
-                let loaded = compile(&engine, &wasm).and_then(|module| {
+            Job::Load {
+                name,
+                wasm,
+                api,
+                kv,
+                reply,
+            } => {
+                let loaded = compile(&engine, &wasm, api).and_then(|module| {
                     linker
                         .instantiate_pre(&module)
                         .map_err(|err| first_line(&err))
                 });
                 let answer = loaded.map(|pre| {
-                    plugins.insert(name, pre);
+                    plugins.insert(name, (pre, kv.filter(|_| api >= 3)));
                 });
                 let _ = reply.send(answer);
             }
@@ -842,5 +1091,196 @@ mod tests {
         }
         let grown = resident_pages().saturating_sub(before) * 4096;
         assert!(grown < 16 << 20, "grew by {grown} bytes");
+    }
+
+    /// A module of API 3 that imports the store functions; `body` is `patina_call`'s. Its
+    /// `patina_alloc` grows the memory as needed. `$code` answers an i32 as four bytes.
+    fn store_module(body: &str) -> Vec<u8> {
+        wat::parse_str(format!(
+            r#"(module
+                (import "patina" "store_get" (func $get (param i32 i32) (result i64)))
+                (import "patina" "store_set" (func $set (param i32 i32 i32 i32) (result i32)))
+                (import "patina" "store_delete" (func $delete (param i32 i32) (result i32)))
+                (import "patina" "store_keys" (func $keys (param i32 i32) (result i64)))
+                (import "patina" "store_clear" (func $clear (result i32)))
+                (memory (export "memory") 1)
+                (data (i32.const 16) "key")
+                (global $next (mut i32) (i32.const 1024))
+                (func (export "patina_alloc") (param $len i32) (result i32)
+                    (local $p i32)
+                    (drop (memory.grow (i32.add (i32.shr_u (local.get $len) (i32.const 16))
+                                                (i32.const 1))))
+                    (local.set $p (global.get $next))
+                    (global.set $next (i32.add (global.get $next) (local.get $len)))
+                    (local.get $p))
+                (func $code (param i32) (result i64)
+                    (i32.store (i32.const 0) (local.get 0))
+                    (i64.const 4))
+                (func (export "patina_call") (param $ptr i32) (param $len i32) (result i64)
+                    {body}))"#
+        ))
+        .unwrap()
+    }
+
+    fn code(answer: Result<Vec<u8>, CallError>) -> i32 {
+        i32::from_le_bytes(answer.unwrap().try_into().unwrap())
+    }
+
+    /// The request goes under "key"; the answer is what the store gives back for it.
+    const SET_GET: &str = "(drop (call $set (i32.const 16) (i32.const 3) (local.get $ptr) \
+                           (local.get $len))) (call $get (i32.const 16) (i32.const 3))";
+
+    #[test]
+    fn an_api_3_plugin_has_its_own_store() {
+        let runtime = Runtime::start().unwrap();
+        let mine = kv::Store::memory("p", kv::MAX_TOTAL);
+        let other = kv::Store::memory("q", kv::MAX_TOTAL);
+        let wasm = store_module(SET_GET);
+        runtime
+            .load_with("p", wasm.clone(), T, 3, Some(mine.clone()))
+            .unwrap();
+        runtime
+            .load_with("q", wasm, T, 3, Some(other.clone()))
+            .unwrap();
+        assert_eq!(runtime.call("p", b"hello".to_vec(), T).unwrap(), b"hello");
+        assert_eq!(runtime.call("q", b"other".to_vec(), T).unwrap(), b"other");
+        assert_eq!(mine.get(b"key").unwrap().as_deref(), Some("hello"));
+        assert_eq!(other.get(b"key").unwrap().as_deref(), Some("other"));
+        // An empty value comes back as nothing at all.
+        assert_eq!(runtime.call("p", Vec::new(), T).unwrap(), b"");
+
+        // A value of megabytes reaches the plugin (its length, as the answer).
+        mine.set(b"key", vec![b'v'; 3 << 20]).unwrap();
+        runtime
+            .load_with(
+                "len",
+                store_module(
+                    "(call $code (i32.wrap_i64 (call $get (i32.const 16) (i32.const 3))))",
+                ),
+                T,
+                3,
+                Some(mine.clone()),
+            )
+            .unwrap();
+        assert_eq!(code(runtime.call("len", Vec::new(), T)), 3 << 20);
+
+        // The keys as JSON, delete and clear.
+        mine.set(b"a/1", Vec::new()).unwrap();
+        runtime
+            .load_with(
+                "keys",
+                store_module("(call $keys (i32.const 0) (i32.const 0))"),
+                T,
+                3,
+                Some(mine.clone()),
+            )
+            .unwrap();
+        assert_eq!(
+            runtime.call("keys", Vec::new(), T).unwrap(),
+            br#"["a/1","key"]"#
+        );
+        runtime
+            .load_with(
+                "del",
+                store_module("(call $code (call $delete (i32.const 16) (i32.const 3)))"),
+                T,
+                3,
+                Some(mine.clone()),
+            )
+            .unwrap();
+        assert_eq!(code(runtime.call("del", Vec::new(), T)), 1);
+        assert_eq!(code(runtime.call("del", Vec::new(), T)), 0);
+        runtime
+            .load_with(
+                "clear",
+                store_module("(call $code (call $clear))"),
+                T,
+                3,
+                Some(mine.clone()),
+            )
+            .unwrap();
+        assert_eq!(code(runtime.call("clear", Vec::new(), T)), 0);
+        assert_eq!(mine.keys(b""), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn store_errors_are_codes_and_bad_memory_is_a_trap() {
+        let runtime = Runtime::start().unwrap();
+        let small = kv::Store::memory("p", 100);
+        let set = "(call $code (call $set (i32.const 16) (i32.const 3) (local.get $ptr) (local.get $len)))";
+        runtime
+            .load_with("p", store_module(set), T, 3, Some(small.clone()))
+            .unwrap();
+        assert_eq!(code(runtime.call("p", vec![b'x'; 200], T)), kv::FULL);
+        assert_eq!(code(runtime.call("p", vec![0xff], T)), kv::BAD_VALUE);
+        assert_eq!(code(runtime.call("p", b"ok".to_vec(), T)), 0);
+        let missing = "(call $code (i32.wrap_i64 (call $get (i32.const 20) (i32.const 3))))";
+        runtime
+            .load_with("missing", store_module(missing), T, 3, Some(small.clone()))
+            .unwrap();
+        assert_eq!(code(runtime.call("missing", Vec::new(), T)), kv::NOT_FOUND);
+        let long = "(call $code (i32.wrap_i64 (call $get (i32.const 0) (i32.const 1025))))";
+        runtime
+            .load_with("long", store_module(long), T, 3, Some(small.clone()))
+            .unwrap();
+        assert_eq!(code(runtime.call("long", Vec::new(), T)), kv::BAD_KEY);
+        // Without a store (no data folder, the policy): every function says so.
+        runtime
+            .load_with("none", store_module(set), T, 3, None)
+            .unwrap();
+        assert_eq!(
+            code(runtime.call("none", b"x".to_vec(), T)),
+            kv::UNAVAILABLE
+        );
+        // A key outside the module's memory ends the call, as any bad access does.
+        let outside = "(call $code (i32.wrap_i64 (call $get (i32.const -16) (i32.const 3))))";
+        runtime
+            .load_with("outside", store_module(outside), T, 3, Some(small))
+            .unwrap();
+        assert!(matches!(
+            runtime.call("outside", Vec::new(), T),
+            Err(CallError::Trap(_))
+        ));
+    }
+
+    #[test]
+    fn only_api_3_modules_may_import_and_only_the_store() {
+        let runtime = Runtime::start().unwrap();
+        let wasm = store_module(SET_GET);
+        // API 1 and 2: refused exactly as before.
+        for api in [1, 2] {
+            let err = runtime.validate_api(wasm.clone(), T, api).unwrap_err();
+            assert_eq!(
+                err,
+                "The plugin imports functions from the host, which plugins may not."
+            );
+            assert!(runtime.load_with("p", wasm.clone(), T, api, None).is_err());
+        }
+        assert!(runtime.validate(wasm.clone(), T).is_err());
+        assert!(runtime.load("p", wasm.clone(), T).is_err());
+        runtime.validate_api(wasm, T, 3).unwrap();
+        // API 3: anything but the store functions with their exact types is refused.
+        for import in [
+            r#"(import "env" "f" (func))"#,
+            r#"(import "patina" "store_open" (func (result i32)))"#,
+            r#"(import "patina" "store_get" (func (param i32 i32) (result i32)))"#,
+            r#"(import "patina" "store_clear" (func (param i32) (result i32)))"#,
+            r#"(import "patina" "memory" (memory 1))"#,
+        ] {
+            let module = wat::parse_str(format!(
+                r#"(module {import}
+                    (memory (export "memory") 1)
+                    (func (export "patina_alloc") (param i32) (result i32) (i32.const 8))
+                    (func (export "patina_call") (param i32 i32) (result i64) (i64.const 0)))"#
+            ))
+            .unwrap();
+            let err = runtime.validate_api(module, T, 3).unwrap_err();
+            assert!(
+                err.contains("which Patina does not offer"),
+                "{import}: {err}"
+            );
+        }
+        // An API 3 module without imports is fine, too.
+        runtime.validate_api(fixtures::echo_wasm(), T, 3).unwrap();
     }
 }

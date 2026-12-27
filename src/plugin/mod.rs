@@ -24,6 +24,7 @@ pub mod repo;
 pub mod secret;
 pub mod settings;
 pub mod source;
+pub mod store;
 pub mod trust;
 
 #[cfg(test)]

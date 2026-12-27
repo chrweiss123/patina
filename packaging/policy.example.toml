@@ -39,6 +39,10 @@ deny_rights = []
 #   "*.example.com"           any name below example.com (not example.com itself), port 443
 # allowed_servers = ["api.example.com", "*.corp.example.com"]
 
+# The most one plugin's key-value store holds (plugin API 3), in MiB: 0 to 16 (the
+# default and the most). 0: plugins store nothing.
+# store_mib = 16
+
 [rules]
 # false: rules never run a command without asking, whatever the user chooses.
 allow_automatic = true

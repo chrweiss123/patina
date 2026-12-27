@@ -628,10 +628,14 @@ fn startup(data_dir: &Path, config_home: Option<&Path>, load: bool, policy: &Pol
             &startup.runtime,
             load && plugin.grants.enabled && allowed(&plugin),
         ) {
-            (Some(runtime), true) => Some(
-                install::load_wasm(&plugin, &keys)
-                    .and_then(|wasm| runtime.load(plugin.name(), wasm, LOAD_TIMEOUT)),
-            ),
+            (Some(runtime), true) => Some(install::load_wasm(&plugin, &keys).and_then(|wasm| {
+                let api = plugin.manifest.api;
+                // API 3: the plugin's key-value store (read with its first use).
+                let kv = (api >= 3).then(|| {
+                    plugin::store::open(data_dir, plugin.name(), policy.plugin_store_limit())
+                });
+                runtime.load_with(plugin.name(), wasm, LOAD_TIMEOUT, api, kv)
+            })),
             (None, true) => Some(Err(tr("The plugin runtime is not running.").to_owned())),
             (_, false) => None,
         };
@@ -2255,7 +2259,11 @@ impl App {
             updater::blocking(move || {
                 let review = read(&dir)?;
                 let runtime = Runtime::start().map_err(|error| error.to_string())?;
-                runtime.validate(review.archive.wasm.clone(), LOAD_TIMEOUT)?;
+                runtime.validate_api(
+                    review.archive.wasm.clone(),
+                    LOAD_TIMEOUT,
+                    review.manifest.api,
+                )?;
                 Ok(review)
             }),
             move |result| {
@@ -3080,6 +3088,9 @@ fn remove_plugin(
     if let Err(error) = install::remove(dir, &name) {
         return (Err(error.to_string()), None);
     }
+    if let Err(error) = plugin::store::remove(dir, &name) {
+        log::warn!("plugins: the stored data of {name} could not be removed: {error}");
+    }
     if let Some(path) = values {
         if let Err(error) = fields::delete(path) {
             log::warn!(
@@ -3253,7 +3264,16 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
         },
         None => lines.push("warning: not signed".to_owned()),
     }
-    if let Err(error) = runtime.load(&manifest.name, archive.wasm.clone(), LOAD_TIMEOUT) {
+    // A check keeps what the plugin stores in memory only.
+    let kv = (manifest.api >= 3)
+        .then(|| plugin::store::Store::memory(&manifest.name, plugin::store::MAX_TOTAL));
+    if let Err(error) = runtime.load_with(
+        &manifest.name,
+        archive.wasm.clone(),
+        LOAD_TIMEOUT,
+        manifest.api,
+        kv,
+    ) {
         lines.push(format!("error: module: {error}"));
         return (false, lines);
     }
@@ -6339,5 +6359,29 @@ mod tests {
             &runtime,
         );
         assert!(!ok);
+    }
+}
+
+#[cfg(test)]
+mod store_tests {
+    use super::remove_plugin;
+    use crate::plugin::secret::MemoryStore;
+    use crate::plugin::store;
+
+    /// Removing a plugin removes what it stored; a reinstall starts empty.
+    #[test]
+    fn removing_a_plugin_removes_its_store() {
+        let dir = crate::test_dir::TempDir::new();
+        let kv = store::open(dir.path(), "net", store::MAX_TOTAL);
+        kv.set(b"filters", b"[1,2]".to_vec()).unwrap();
+        kv.flush();
+        assert!(store::dir(dir.path(), "net").join(store::FILE).exists());
+        assert_eq!(
+            remove_plugin(dir.path(), "net".into(), &MemoryStore::missing(), &[], None),
+            (Ok("net".to_owned()), None)
+        );
+        assert!(std::fs::symlink_metadata(store::dir(dir.path(), "net")).is_err());
+        let again = store::open(dir.path(), "net", store::MAX_TOTAL);
+        assert_eq!(again.get(b"filters"), Ok(None));
     }
 }

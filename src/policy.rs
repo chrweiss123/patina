@@ -198,6 +198,8 @@ pub struct Policy {
     pub automatic: bool,
     /// Plugins may suggest rules, and rules that came from a plugin run.
     pub plugin_rules: bool,
+    /// `[plugins] store_mib`: the most a plugin's key-value store holds, in bytes (0: no store).
+    pub plugin_store: usize,
     pub updates: Updates,
     /// Plugin repositories.
     pub repos: RepoPolicy,
@@ -380,6 +382,7 @@ impl Policy {
             servers: None,
             automatic: true,
             plugin_rules: true,
+            plugin_store: crate::plugin::store::MAX_TOTAL,
             updates: Updates::Auto,
             repos: RepoPolicy::unrestricted(),
             tunnels: TunnelRules::unrestricted(),
@@ -404,6 +407,7 @@ impl Policy {
             servers: Some(Vec::new()),
             automatic: false,
             plugin_rules: false,
+            plugin_store: 0,
             updates: Updates::Off,
             repos: RepoPolicy::strictest(),
             tunnels: TunnelRules::strictest(),
@@ -500,6 +504,11 @@ impl Policy {
     }
 
     /// Plugins may suggest rules, and rules that came from a plugin run.
+    /// The most a plugin's key-value store may hold, in bytes (0: plugins have no store).
+    pub fn plugin_store_limit(&self) -> usize {
+        self.plugin_store
+    }
+
     pub fn plugin_rules_allowed(&self) -> bool {
         self.plugin_rules
     }
@@ -1097,6 +1106,7 @@ impl Reader {
                 self.policy.denied_rights = Right::ALL.into_iter().collect();
             }
             (Table::Plugins, "allowed_servers") => self.policy.servers = Some(Vec::new()),
+            (Table::Plugins, "store_mib") => self.policy.plugin_store = 0,
             (Table::Rules, "allow_automatic") => self.policy.automatic = false,
             (Table::Rules, "allow_plugin_rules") => self.policy.plugin_rules = false,
             (Table::Updates, "mode") => self.policy.updates = Updates::Off,
@@ -1172,6 +1182,16 @@ impl Reader {
             (Table::Plugins, "deny_rights", Value::Array(ids)) => self.deny_rights(&ids),
             (Table::Plugins, "allowed_servers", Value::Array(items)) => {
                 self.servers(line, &items);
+                true
+            }
+            // Only ever lowers the limit: more than the default is the default.
+            (Table::Plugins, "store_mib", Value::Int(mib)) if mib >= 0 => {
+                self.policy.plugin_store = usize::try_from(mib)
+                    .ok()
+                    .and_then(|mib| mib.checked_mul(1 << 20))
+                    .map_or(crate::plugin::store::MAX_TOTAL, |bytes| {
+                        bytes.min(crate::plugin::store::MAX_TOTAL)
+                    });
                 true
             }
             (Table::Rules, "allow_automatic", Value::Bool(on)) => {
@@ -1992,6 +2012,19 @@ mod tests {
     }
 
     #[test]
+    fn the_plugin_store_limit_is_only_ever_lowered() {
+        let limit = |text: &str| parse(text).policy.plugin_store_limit();
+        assert_eq!(limit(""), crate::plugin::store::MAX_TOTAL);
+        assert_eq!(limit("[plugins]\nstore_mib = 4\n"), 4 << 20);
+        assert_eq!(limit("[plugins]\nstore_mib = 0\n"), 0);
+        assert_eq!(
+            limit("[plugins]\nstore_mib = 999999999999\n"),
+            crate::plugin::store::MAX_TOTAL
+        );
+        assert_eq!(limit("[plugins]\nstore_mib = \"big\"\n"), 0);
+    }
+
+    #[test]
     fn an_empty_file_restricts_nothing() {
         for text in ["", "\n\n# only a comment\n", "\u{feff}version = 1\n"] {
             let parsed = parse(text);
@@ -2033,6 +2066,7 @@ mod tests {
                 ]),
                 automatic: false,
                 plugin_rules: false,
+                plugin_store: crate::plugin::store::MAX_TOTAL,
                 updates: Updates::Notice,
                 repos: RepoPolicy::unrestricted(),
                 tunnels: TunnelRules::unrestricted(),
@@ -2109,7 +2143,7 @@ mod tests {
     fn invalid_values_make_that_setting_strictest() {
         let open = Policy::unrestricted;
         let all_denied: BTreeSet<Right> = Right::ALL.into_iter().collect();
-        let cases: [(&str, &str, Policy); 8] = [
+        let cases: [(&str, &str, Policy); 9] = [
             (
                 "[plugins]\nenabled = \"no\"\n",
                 "enabled",
@@ -2147,6 +2181,14 @@ mod tests {
                 "allow_automatic",
                 Policy {
                     automatic: false,
+                    ..open()
+                },
+            ),
+            (
+                "[plugins]\nstore_mib = -1\n",
+                "store_mib",
+                Policy {
+                    plugin_store: 0,
                     ..open()
                 },
             ),
