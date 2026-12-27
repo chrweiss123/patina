@@ -14,7 +14,8 @@ or built.
 
 | Version       | Supported |
 |---------------|-----------|
-| 2.0.0-alpha.5 | alpha for testing (not signed with the release key, not in the package repositories; reports welcome, fixes go into the next alpha) |
+| 2.0.0-beta.1  | beta for testing (not signed with the release key, not in the package repositories; reports welcome, fixes go into the next beta) |
+| 2.0.0-alpha.N | no        |
 | 1.0.x         | yes       |
 | < 1.0         | no        |
 
@@ -1147,6 +1148,260 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   clone inside is written by git under that folder. Only counts and kinds are
   logged.
 
+## Remote access, relays and live sharing (2.0)
+
+Remote access lets your other Patina devices reach this one, to watch, type or
+open sessions ([pairing and devices](docs/remote-devices.md),
+[relays and the direct path](docs/remote-paths.md)). Live sharing shows one
+pane to paired devices or a guest ([live sharing](docs/sharing.md)). Both run
+over relays you run yourself ([patina-relay](docs/relay.md)) or a direct path
+in your LAN or WireGuard network. The end-to-end protocol `patina-link` is
+specified for review in [Protocol of remote access](docs/protocol.md). The
+design rule is the highest level that is technically possible: every
+connection is post-quantum (hybrid with a classical algorithm, so it is never
+weaker than the classical one alone), end to end, mutually authenticated and
+forward secret.
+
+### Threat model
+
+- **A malicious or compromised relay** sees random per-relay addresses, the
+  daily contact addresses of pairings, frame sizes and timing, the access key
+  a connection uses and the client's IP address while it is connected. It can
+  drop, delay, reorder, replay or inject frames, and deny service (devices
+  notice and switch to another relay). It cannot read or change what is typed
+  or shown, learn a device's identity, keys, name or rights, link a device's
+  addresses at two relays, connect to a device, or get a recorded handshake
+  answered again. It learns how many paired devices may reach a device (the
+  number of contact addresses), not which.
+- **A network attacker** between a device and a relay, or on the direct path,
+  can do what a relay can, plus attack the outer TLS. The outer layer is
+  TLS 1.3 with a hybrid post-quantum group; the end-to-end layer does not
+  rely on it. Before a device proves anything, the relay signs the
+  connection with its pinned identity key, bound to the TLS connection, so a
+  man in the middle is detected before an access key is used.
+- **A future quantum computer ("harvest now, decrypt later")** that breaks
+  X25519, Ed25519 and ristretto255 does not open recorded sessions: they stay
+  confidential while ML-KEM-1024 or FrodoKEM-1344 holds, and every handshake
+  also mixes in a 256-bit secret from pairing. Signatures are hybrid
+  (Ed25519 + ML-DSA-87, both must verify), root keys are hash-based
+  (SLH-DSA), symmetric keys have 256 bits. CPace in pairing is not
+  post-quantum; it only confirms the code, and the pairing keys come from the
+  hybrid key exchange as well.
+- **An unpaired device or a scanner** gets no answer at all, on a relay and on
+  the direct path: no error, no dialog, nothing that shows the device is
+  there. Repeated attempts are braked (from 1 second up to 15 minutes per
+  source, with bounded memory). A pairing code serves one attempt, and CPace
+  allows one guess per attempt; a wrong guess uses the code up.
+- **A paired device that turns malicious** gets only what its grant allows,
+  and the target alone decides: rights are clamped to the trust level, every
+  message is parsed with limits, and every key or paste frame is checked
+  against the connection's current rights. Blocking it ends its connections
+  in both directions at once. A device paired as "Own device" with every right
+  can do what you can do in your shells: give that level only to your own
+  devices.
+- **A guest** pairs with a one-time code and digit comparison, needs a
+  confirmation on every connection and only watches. Its right to type is a
+  ceiling: it counts only after the sharer allowed it in that share, and it
+  ends with the share, the guest's time, the screen lock, the idle time and
+  the emergency stop. A guest always has an end.
+- **A stolen laptop or keyring.** Private keys and pair secrets are only in
+  the system keyring. Whoever holds the unlocked keyring can connect as that
+  device until it is blocked on the others ("Block" acts at once) and its
+  relay access keys are revoked (`patina-relay revoke`). Forward secrecy keeps
+  sessions recorded before the theft closed; the limit of identity hiding is
+  under "Deviations" below.
+
+Out of scope: a compromised operating system of an endpoint, traffic analysis
+by size and timing (frames are not padded), and denial of service by a relay or
+the network.
+
+### How it is protected
+
+- **Handshake.** pqIKpsk1 with key confirmation: the IK pattern of PQNoise
+  (Angel, Dowling, Hülsing, Schwabe, Weber, CCS 2022) with the hybrid KEM, the
+  Noise `psk1` modifier with the pair secret and a third message. The
+  initiator's identity is only ever sent encrypted. The pair secret
+  authenticates the first message, and the responder stores its timestamp
+  before it answers, so a recorded first message never gets a second answer;
+  a timestamp more than an hour ahead of the responder's clock is refused,
+  never stored. The protocol version and the offered suites are in the
+  transcript hash, and only the one suite with all three key exchange methods
+  is accepted (no downgrade).
+- **Key exchange.** Triple hybrid in every handshake, key update and pairing:
+  ML-KEM-1024 (FIPS 203), FrodoKEM-1344-SHAKE (ISO/IEC 18033-2 Amd 2, the
+  salted variant) and X25519. The secrets, ciphertexts and public keys of all
+  three go into one SHA3-256 hash with a domain label: the n-component KEM
+  combiner of Giacon, Heuer and Poettering (PKC 2018), in the shape of the
+  universal combiner of the CFRG hybrid KEM draft. A connection stays
+  confidential while any one of the three holds. A key or message without all
+  three components is refused.
+- **Why FrodoKEM.** ML-KEM rests on lattices with module structure; FrodoKEM
+  rests on plain LWE, without ring or module structure: a second post-quantum
+  assumption on unstructured lattices, which an attack on the structure of
+  ML-KEM's lattices would not reach. The BSI recommends it (TR-02102-1), and
+  European guidance on the post-quantum transition names it as a conservative
+  choice. Classic McEliece is deliberately not used: its keys of up to 1.3 MB
+  do not fit an interactive handshake, and the BSI advises against it for new
+  developments since October 2026. HQC is a candidate for a further component
+  once its standard is final. The price is size (handshake messages of about
+  107 KB) and time (a few FrodoKEM operations of about 5 ms per handshake).
+- **Keys and signatures.** Each device has an SLH-DSA-SHA2-256s root key
+  (its hash is the fingerprint peers pin at pairing), a hybrid device key
+  (Ed25519 + ML-DSA-87, bound as in the composite signatures draft) signed by
+  the root key, and a hybrid KEM key signed by the device key. Keys can be
+  renewed; an older chain is refused. Expanded signing keys are wiped after
+  each use, and copies of one-time codes are wiped too.
+- **Sessions.** ChaCha20-Poly1305 with 256-bit keys, a replay window of 4096
+  frames, and key updates with fresh post-quantum key material after 10
+  minutes, 1 GiB or 2³¹ frames; data stops at 15 minutes, 2 GiB or 2³² frames
+  without an update. Every error caused by a received message before
+  authentication is silent.
+- **Pairing.** A typed code (12 characters, a 40-bit secret) or a QR code (a
+  256-bit secret and the fingerprint of the device that shows it), confirmed
+  with CPace (draft-irtf-cfrg-cpace) and an 8-digit short authentication
+  string on both screens. The digits use commit-then-reveal (Vaudenay's
+  SAS-MCA, as in ZRTP): a man in the middle who knows the code gets both
+  screens to match only with a chance of 10⁻⁸ per attempt. Pairing meets on a
+  relay both devices registered; the direct path is not used for it.
+- **Relays.** A relay is untrusted for content (see above). Patina contacts
+  only the relays the user registered or the system policy presets, never one
+  on its own. The relay's hybrid identity is pinned from the invitation link,
+  or shown for comparison before anything is stored. Access keys are per relay
+  and separate from the device identity; they are signing keys that never
+  leave the device, and the relay stores only a hash of their public half, so
+  a leaked relay configuration or state folder grants nobody access.
+  Addresses are derived from a key of their owner: nobody can register or take
+  over another device's address without a valid proof of that key. Contact
+  addresses can only be computed by the two devices of a pairing; they change
+  daily, differ per relay, and are given back within 30 seconds when a device
+  is blocked or removed. With "Outer layer post-quantum only" (on by default)
+  the access key is never sent to a relay without a hybrid post-quantum TLS
+  group.
+- **The relay program.** TLS 1.3 with only the hybrid groups
+  SECP384R1MLKEM1024 and X25519MLKEM768 (by default), 256-bit ciphers, a fresh
+  ML-DSA-87 certificate at every start and no session resumption. It stores
+  only hashed invitations and access-key verifiers, logs only time, key and
+  volume (never the client address), bounds every connection's buffers,
+  limits connections and bandwidth per key and per address (IPv6 per /64),
+  and brakes failed attempts. Behind a reverse proxy it reads the client address only from the
+  one configured header. Revoking a key ends its connections within seconds,
+  even when the device stops reading. It refuses a state folder that others
+  can read and makes its changes durable. The container runs distroless as
+  user 65532, read-only, without capabilities and with a seccomp profile; its
+  base images are pinned by digest. The systemd unit is hardened too (its
+  own user, a read-only system, no capabilities, a system call filter).
+- **Devices and trust levels.** Only the target decides, never the relay.
+  Levels: Own device (no confirmation; rights as ticked), Trusted (a
+  confirmation on every connection; view and type only in sessions shared with
+  it) and Guest (as above). The confirmation card's default is Deny, and
+  without an answer the connection is refused after a minute; at most 4
+  questions wait. Rights of running connections can only be narrowed, and
+  blocking takes effect at once. `devices.toml` holds public data only. Every
+  pairing, connection, decision, rights change and block goes into the
+  evidence log of remote access on both sides, naming devices by name and
+  fingerprint, never a key or a code.
+- **Live sharing.** The sharer alone decides. Viewers get the screen as rows
+  after presentation masking, never PTY bytes or a program's escape
+  sequences. A viewer's input is taken only after an explicit release in that
+  share and a check of the connection's current rights for every frame, and
+  it passes the live host guard and paste cleaning like your own. A paired
+  device can keep at most 8 offers waiting. A new peer key or an outer layer
+  without post-quantum key exchange turns the connection red and holds
+  sharing until the user answers; with "Outer layer post-quantum only" such
+  connections end at once. A hint comes before sharing a pane on a flagged
+  host or with a VPN. The emergency stop ends every connection, share, offer
+  and guest code at once, whatever the policy says.
+- **Direct path and session service.** The direct path is off by default and
+  binds only the addresses the user approves, checked in canonical form
+  (`0.0.0.0`, `::` and `::ffff:0.0.0.0` are refused); it sends nothing on its
+  own and does not answer unknown devices. Only one process holds the device
+  key: the window, or the session service while no window is open. The
+  session service admits only your own devices (nobody is there to confirm
+  others) and writes the evidence log too.
+- **Policy keys.** The system policy's `[remote]` table can switch remote
+  access off (`enabled`), preset, allow or forbid relays (`preset_relays`,
+  `relays`, `forbidden_relays`), forbid the direct path (`direct_path`), lower
+  the highest trust level (`max_trust_level`), bound guests
+  (`max_guest_minutes`), forbid sharing, guests or flagged panes (`sharing`,
+  `guest_sharing`, `share_flagged`) and hold the post-quantum outer layer on
+  (`outer_pq_only`). A value that is not understood makes its setting as
+  strict as possible.
+
+### Cryptographic dependencies
+
+- `libcrux-ml-kem`: ML-KEM-1024 (FIPS 203) in the hybrid key exchange;
+  formally verified (libcrux, hax/F*).
+- `frodo-kem`: FrodoKEM-1344-SHAKE (salted; ISO/IEC 18033-2 Amd 2), the
+  second post-quantum KEM; RustCrypto, checked against the official KATs, not
+  independently audited.
+- `libcrux-curve25519`: X25519 in the hybrid key exchange; formally verified
+  (HACL\*).
+- `libcrux-ml-dsa`: ML-DSA-87 (FIPS 204), the post-quantum half of the device
+  signatures; arithmetic, NTT and encoding formally verified.
+- `libcrux-ed25519`: Ed25519 (RFC 8032), the classical half of the device
+  signatures; formally verified (HACL\*).
+- `slh-dsa`: SLH-DSA-SHA2-256s (FIPS 205) for root keys and certificates;
+  RustCrypto, no unsafe code, not independently audited.
+- `libcrux-chacha20poly1305`: ChaCha20-Poly1305 (RFC 8439) for all session
+  traffic; formally verified (HACL\*).
+- `libcrux-sha2`, `libcrux-hkdf`: SHA-512 and HKDF-SHA-512 for the key
+  schedule and signatures; formally verified (HACL\*).
+- `libcrux-sha3`: SHA3-256 and SHAKE256 for the KEM combiner, key seeds and
+  fingerprints (libcrux, not yet verified).
+- `curve25519-dalek` 5.1: ristretto255 for CPace in pairing. The CPace code is
+  our own (draft-irtf-cfrg-cpace, checked against its test vectors); the
+  AVX-512 backend is refused at build time.
+- `rustls` with `aws-lc-rs` (AWS): TLS 1.3 to relays and in the relay, with
+  the hybrid post-quantum groups; AWS-LC is always built from the locked
+  source. `rcgen` makes the relay's throwaway ML-DSA-87 certificate.
+- `rustls` with `ring`: TLS for the update check and plugin network access.
+- `minisign-verify`: the Ed25519 signature check of updates and plugin
+  repositories.
+- `getrandom`, `zeroize`, `subtle`: randomness of the operating system, wiping
+  secrets, constant-time comparisons.
+- `x25519-dalek` 2 (through `boringtun`): WireGuard of the pane VPN, unrelated
+  to remote access.
+
+### Deviations from the strictest choice
+
+- **Unverified implementations.** SLH-DSA (`slh-dsa`) and FrodoKEM
+  (`frodo-kem`) come from RustCrypto: no formally verified implementation
+  exists, and neither crate has an independent audit. Both are checked
+  against official known-answer tests, and each is one of several layers
+  (FrodoKEM next to ML-KEM-1024; SLH-DSA only signs certificates).
+- **Own CPace implementation.** The CPace code is Patina's own. It follows
+  draft-irtf-cfrg-cpace-21 over curve25519-dalek's ristretto255 and is
+  checked against the draft's test vectors. CPace only confirms the code;
+  confidentiality rests on the hybrid KEM as well.
+- **Curve25519 rather than Curve448.** The classical halves use X25519 and
+  Ed25519 because only those have formally verified code (HACL\*). The
+  composite signature draft registers ML-DSA-87 only with Ed448, P-384 or
+  P-521, so the pairing with Ed25519 uses its own label
+  (`PATINA-MLDSA87-Ed25519-SHA512`).
+- **Relay certificate ML-DSA-87 only.** rustls has no hybrid certificate
+  signatures. The certificate is throwaway; the relay's pinned identity is
+  hybrid and signs the TLS exporter of the connection.
+- **Behind a reverse proxy** the outer TLS is the proxy's: whether it is
+  post-quantum depends on the proxy (by default Patina refuses it if not), and
+  the relay's identity proof cannot be bound to it. It is still signed and
+  checked.
+- **No ACME.** The relay is identified by its pinned key, not by a public
+  certificate; behind a reverse proxy the proxy does ACME.
+- **Container and seccomp** are tested only in CI, on x86_64; the profile
+  refuses 32-bit ABIs on purpose and is untested on aarch64.
+- **Identity hiding of IK.** The initiator's identity is encrypted to the
+  responder's static KEM key. Whoever later gets that key can learn which
+  devices started recorded handshakes, not what the sessions carried
+  (forward secrecy).
+- **Clocks.** Handshake timestamps must grow per peer, and a timestamp more
+  than an hour ahead is refused; contact addresses overlap by an hour around
+  midnight UTC. Clocks of paired devices must therefore stay within an hour
+  of each other.
+- **No padding.** Frames are not padded to fixed sizes, so a relay or the
+  network sees sizes and timing.
+- **YubiKey/FIDO2** confirmation before a connection is deferred to a later
+  version.
+
 ## Other protections
 
 See also the [Security](docs/security.md) page of the documentation.
@@ -1295,8 +1550,10 @@ See also the [Security](docs/security.md) page of the documentation.
 - **Network.** Patina connects only for the update check, for plugin
   repositories (on Fetch/Check, install/update, or the opt-in daily check; see
   "Plugin repositories" above), for requests of plugins to servers you
-  approved (see "Network right" above) and for the SSH connections and
-  tunnels you start; there is no telemetry. OSC 52 (clipboard access by
+  approved (see "Network right" above), for the relays you registered or
+  the system policy presets and the direct path on the addresses you approved
+  (see "Remote access, relays and live sharing (2.0)" above), and for the SSH
+  connections and tunnels you start; there is no telemetry. OSC 52 (clipboard access by
   programs) is disabled.
 
 ## Known limits
@@ -1332,6 +1589,11 @@ See also the [Security](docs/security.md) page of the documentation.
   typical patterns only: check the preview.
 - The input editor's password detection is best effort on the far side of ssh
   (a text match on the prompt).
+- Remote access needs the clocks of paired devices within an hour of each
+  other; with a larger difference they may not reach each other.
+- A relay and the network see the sizes and timing of remote access and
+  live sharing (frames are not padded); a relay can drop frames. Register
+  several relays to route around one.
 - GitHub turns off the weekly scheduled CI run after 60 days without activity
   in the repository; new advisories then only show up with the next change.
 
@@ -1367,8 +1629,9 @@ CI runs on every push to `main`, every pull request and every release tag:
   the ssh command of each tunnel, the system policy, evidence log files and
   their export, the redaction, the input editor's text, history file, colours
   and suggestions, the kitty keyboard encoder, the keyboard-mode stack guard,
-  the run marker, the session service's protocol and the tmux control mode
-  lines and layouts):
+  the run marker, the session service's protocol, the tmux control mode
+  lines and layouts, the end-to-end protocol of remote access with its
+  handshake and pairing, and the messages of live sharing):
   briefly on every run, longer in the weekly run.
 - The example plugins and their SDK are linted, tested, built for WebAssembly,
   packed (signed and unsigned) and checked with `patina --check-plugin`; the
@@ -1381,6 +1644,10 @@ CI runs on every push to `main`, every pull request and every release tag:
   checklist of tmux, screen, vim, neovim, htop, btop, less, mc, nano and fzf,
   the terminfo entry and the kitty keyboard protocol, offline in temporary
   HOME/XDG folders with private tmux and screen sockets.
+- `patina-link` and `patina-relay` have their own tests, with the official
+  known-answer tests of every algorithm. The relay's container is built and
+  run read-only, without capabilities and under its seccomp profile, with a
+  client connecting through it.
 - A performance comparison with earlier releases (their downloads are checked
   against their signatures first) with fixed targets for start time, key
   latency, output throughput and memory per pane, a check of the software
