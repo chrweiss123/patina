@@ -193,7 +193,7 @@ mod tests {
         };
         assert_eq!(DeviceRules::unrestricted().clamp(&own, 0), Some(own));
         let mut rules = DeviceRules::unrestricted();
-        assert!(rules.apply("max_trust_level", Value::Str("trusted".into())));
+        assert!(rules.apply("max_trust_level", Value::Str(String::from("trusted"))));
         let clamped = rules.clamp(&own, 0).unwrap();
         assert_eq!(clamped.level, TrustLevel::Trusted);
         assert_eq!(clamped.rights, Rights::VIEW.union(Rights::TYPE));
@@ -210,11 +210,11 @@ mod tests {
         // No guests, no devices.
         assert!(rules.apply("max_guest_minutes", Value::Int(0)));
         assert_eq!(rules.clamp(&guest, 0), None);
-        assert!(rules.apply("max_trust_level", Value::Str("none".into())));
+        assert!(rules.apply("max_trust_level", Value::Str(String::from("none"))));
         assert_eq!(rules.clamp(&own, 0), None);
         // What is not understood is as strict as possible.
         let mut rules = DeviceRules::unrestricted();
-        assert!(!rules.apply("max_trust_level", Value::Str("root".into())));
+        assert!(!rules.apply("max_trust_level", Value::Str(String::from("root"))));
         assert!(rules.make_strictest("max_trust_level"));
         assert_eq!(rules.max_level, None);
         assert!(!rules.apply("max_guest_minutes", Value::Int(-1)));

@@ -25,6 +25,8 @@
     )
 )]
 pub mod access;
+// The application side (not in the fuzz crate, which has no `App`).
+#[cfg(not(fuzzing))]
 pub mod app;
 pub mod book;
 #[cfg_attr(
@@ -35,6 +37,7 @@ pub mod book;
     )
 )]
 pub mod brake;
+#[cfg(not(fuzzing))]
 pub mod confirm;
 #[cfg_attr(
     not(test),

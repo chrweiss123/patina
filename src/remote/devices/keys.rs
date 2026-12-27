@@ -16,14 +16,19 @@ use patina_link::{Fingerprint, PairSecret};
 use zeroize::Zeroizing;
 
 use crate::i18n::tr;
+#[cfg(not(fuzzing))]
 use crate::keyring::{store_error, Keyring};
 use crate::plugin::secret::SecretError;
 
+#[cfg(not(fuzzing))]
 const IDENTITY_SCHEMA: &str = "io.github.chrweiss123.Patina.RemoteIdentity";
+#[cfg(not(fuzzing))]
 const PAIR_SCHEMA: &str = "io.github.chrweiss123.Patina.RemotePairSecret";
+#[cfg(not(fuzzing))]
 const CONTENT_TYPE: &str = "application/octet-stream";
 
 /// The attribute value of a device: its full fingerprint in hex.
+#[cfg(not(fuzzing))]
 fn hex(fingerprint: &Fingerprint) -> String {
     fingerprint.0.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -59,6 +64,7 @@ pub fn message(error: &SecretError) -> String {
     }
 }
 
+#[cfg(not(fuzzing))]
 impl Keyring {
     /// The one item with `attributes` (unlocking it first when `ask`), its secret.
     fn read_item(
@@ -120,6 +126,7 @@ impl Keyring {
     }
 }
 
+#[cfg(not(fuzzing))]
 fn identity_attributes() -> HashMap<&'static str, &'static str> {
     HashMap::from([
         ("xdg:schema", IDENTITY_SCHEMA),
@@ -128,6 +135,7 @@ fn identity_attributes() -> HashMap<&'static str, &'static str> {
     ])
 }
 
+#[cfg(not(fuzzing))]
 fn pair_attributes(fingerprint: &str) -> HashMap<&str, &str> {
     HashMap::from([
         ("xdg:schema", PAIR_SCHEMA),
@@ -136,6 +144,7 @@ fn pair_attributes(fingerprint: &str) -> HashMap<&str, &str> {
     ])
 }
 
+#[cfg(not(fuzzing))]
 fn pair_secret_of(bytes: &[u8]) -> Result<PairSecret, SecretError> {
     let bytes: &[u8; 32] = bytes.try_into().map_err(|_| {
         SecretError::Failed(tr("The saved key of a paired device is not valid.").to_owned())
@@ -143,6 +152,7 @@ fn pair_secret_of(bytes: &[u8]) -> Result<PairSecret, SecretError> {
     Ok(PairSecret::from_bytes(bytes))
 }
 
+#[cfg(not(fuzzing))]
 impl Vault for Keyring {
     fn identity(&self, ask: bool) -> Result<Option<Zeroizing<Vec<u8>>>, SecretError> {
         self.read_item(identity_attributes(), ask)
@@ -235,7 +245,7 @@ impl Vault for MemoryVault {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(fuzzing)))]
 mod tests {
     use super::*;
 

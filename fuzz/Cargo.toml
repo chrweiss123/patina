@@ -56,6 +56,9 @@ libloading = "0.8.9"
 # The end-to-end protocol of remote access and live sharing (link/), a library of the
 # workspace: used as a normal dependency, not compiled from source paths.
 patina-link = { path = "../link" }
+# The pairing code as a QR code and wiped secrets (remote/devices/), as in Patina.
+qrcode = { version = "0.14.1", default-features = false }
+zeroize = "1.9.2"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
