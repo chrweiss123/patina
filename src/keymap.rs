@@ -152,11 +152,14 @@ pub enum Action {
     /// Insert the saved password offered for the focused pane's password prompt (see
     /// `password_app.rs`).
     InsertPassword,
+    /// Show or hide a plugin's sidebar: the one shown last, the only one, or a choice in the
+    /// command palette (see `plugin_panel_app.rs`).
+    TogglePluginPanel,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 63] = [
+    pub const ALL: [Action; 64] = [
         Action::NewTab,
         Action::NewWindow,
         Action::NextTab,
@@ -220,6 +223,7 @@ impl Action {
         Action::ToggleFiles,
         Action::ToggleAi,
         Action::InsertPassword,
+        Action::TogglePluginPanel,
     ];
 
     /// Stable id used as key in the config map.
@@ -288,6 +292,7 @@ impl Action {
             Action::ToggleFiles => "toggle_files",
             Action::ToggleAi => "toggle_ai",
             Action::InsertPassword => "insert_password",
+            Action::TogglePluginPanel => "toggle_plugin_panel",
         }
     }
 
@@ -361,6 +366,7 @@ impl Action {
             Action::ToggleFiles => "Show or hide the file browser",
             Action::ToggleAi => "Show or hide the AI assistant",
             Action::InsertPassword => "Insert the saved password",
+            Action::TogglePluginPanel => "Show or hide a plugin sidebar",
         }
     }
 
@@ -471,6 +477,8 @@ impl Action {
             // "K as in key", beside Ctrl+Shift+K of the bookmarks; taken only at a password
             // prompt (see `App::shortcut_applies`), otherwise the key reaches the program.
             Action::InsertPassword => Chord::new(true, true, true, ChordKey::Char('k')),
+            // "G as in gadget", free in Patina, GNOME and KDE (Ctrl+Shift+G searches all panes).
+            Action::TogglePluginPanel => Chord::new(true, true, true, ChordKey::Char('g')),
         }
     }
 
@@ -931,7 +939,7 @@ const MOVED_DEFAULTS: [(Action, &str); 1] = [
 
 /// Actions that came with a release, with a default chord a config of an earlier release
 /// may already give to another action (see `Keymap::release_added_defaults`).
-const ADDED_DEFAULTS: [Action; 22] = [
+const ADDED_DEFAULTS: [Action; 23] = [
     // 0.7.1: Shift+F10 opens the context menu.
     Action::ContextMenu,
     // 0.8.0: Ctrl+Shift+M opens a new window.
@@ -972,6 +980,8 @@ const ADDED_DEFAULTS: [Action; 22] = [
     Action::ToggleAi,
     // 2.0.0: Ctrl+Shift+Alt+K inserts a saved password.
     Action::InsertPassword,
+    // 2.0.0-alpha.4: Ctrl+Shift+Alt+G shows or hides a plugin sidebar.
+    Action::TogglePluginPanel,
 ];
 
 /// The current assignment of chords to actions.

@@ -671,7 +671,7 @@ mod tests {
         };
         let _ = app.update(Message::Picker(crate::picker::Msg::Loaded(
             id,
-            Ok((vec![known], Vec::new())),
+            Ok((vec![known], Vec::new(), Default::default())),
         )));
         assert!(app.w.picker.is_some(), "still open, waiting for Enter");
         assert_eq!(

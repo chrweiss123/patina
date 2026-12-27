@@ -58,6 +58,10 @@ pub fn row_gap() -> f32 {
     dim::scaled(2.0)
 }
 
+/// What a background load found: the hosts, one line per source that failed, and the
+/// subtitles and badges of the hosts whose source gave some (see `hosts::extra`).
+pub type Found = (Vec<Host>, Vec<String>, Arc<hosts::extra::Extras>);
+
 /// Messages of the picker's widgets.
 #[derive(Clone, Debug)]
 pub enum Msg {
@@ -65,9 +69,9 @@ pub enum Msg {
     Query(String),
     /// Text of the user field changed.
     User(String),
-    /// Result of the background load: load id, then hosts and per-source
-    /// errors (or the error of the load itself).
-    Loaded(u64, Result<(Vec<Host>, Vec<String>), String>),
+    /// Result of the background load: load id, then hosts, per-source errors and the
+    /// extras of the hosts (or the error of the load itself).
+    Loaded(u64, Result<Found, String>),
     /// Click on a row (index into the shown rows).
     Click(usize),
     /// The list was scrolled: offset and visible height.
@@ -150,6 +154,8 @@ pub struct Picker {
     viewport: (f32, f32),
     /// The user's host notes, shown in the rows (not searched).
     notes: Arc<hosts::lists::Notes>,
+    /// The subtitles and badges of the loaded hosts (plugin API 3).
+    extras: Arc<hosts::extra::Extras>,
     /// Whether a connection type's program is installed (see `conntype::available`); tests
     /// set their own.
     available: fn(Connect) -> bool,
@@ -183,6 +189,7 @@ impl Picker {
             last_click: None,
             viewport: (0.0, 10.0 * row_height()),
             notes: Arc::default(),
+            extras: Arc::default(),
             available: crate::conntype::available,
             missing: None,
         };
@@ -212,6 +219,14 @@ impl Picker {
         self.notes.get(&host.name)
     }
 
+    /// The subtitle and badge shown in the row of `host` (none for the typed host).
+    fn extra_of(&self, index: usize, host: &Host) -> Option<&hosts::extra::Extra> {
+        if self.has_typed_row() && index == 0 {
+            return None;
+        }
+        self.extras.get(host)
+    }
+
     /// The shown rows.
     pub fn rows(&self) -> &[Host] {
         &self.rows
@@ -231,17 +246,19 @@ impl Picker {
     }
 
     /// Takes the result of the background load (only the one this picker waits for).
-    pub fn loaded(&mut self, load_id: u64, result: Result<(Vec<Host>, Vec<String>), String>) {
+    pub fn loaded(&mut self, load_id: u64, result: Result<Found, String>) {
         if load_id != self.load_id {
             return;
         }
         match result {
-            Ok((hosts, errors)) => {
+            Ok((hosts, errors, extras)) => {
                 self.hosts = Some(hosts);
                 self.errors = errors;
+                self.extras = extras;
             }
             Err(error) => {
                 self.hosts = Some(Vec::new());
+                self.extras = Arc::default();
                 self.errors = vec![error];
             }
         }
@@ -467,7 +484,7 @@ pub fn load(
     history: bool,
     teleport: bool,
     extra: Vec<Box<dyn hosts::HostSource>>,
-) -> (Vec<Host>, Vec<String>) {
+) -> Found {
     let mut registry = hosts::Registry::with_builtin(|id| match id {
         hosts::SOURCE_SSH => ssh_config,
         hosts::SOURCE_LISTS => lists,
@@ -488,6 +505,7 @@ pub fn load(
             .iter()
             .map(hosts::SourceError::notice)
             .collect(),
+        Arc::new(loaded.extras),
     )
 }
 
@@ -591,6 +609,16 @@ pub fn match_spans(name: &str, query: &str) -> Vec<(String, bool)> {
     spans
 }
 
+/// Colour family of a severity badge (`None` has no badge).
+pub fn severity_kind(severity: hosts::extra::Severity) -> PillKind {
+    match severity {
+        hosts::extra::Severity::None => PillKind::Neutral,
+        hosts::extra::Severity::Info => PillKind::Info,
+        hosts::extra::Severity::Warning => PillKind::Copper,
+        hosts::extra::Severity::Critical => PillKind::Live,
+    }
+}
+
 /// Colour family of a source tag.
 fn source_kind(source: &SourceId) -> PillKind {
     match source {
@@ -648,11 +676,25 @@ impl Picker {
                     .wrapping(text::Wrapping::None),
             );
         }
+        let extra = self.extra_of(index, host);
+        if let Some(subtitle) = extra.and_then(|extra| extra.subtitle.as_deref()) {
+            line = line.push(
+                text(format!("· {subtitle}"))
+                    .size(dim::font_small())
+                    .color(t.text_weak)
+                    .wrapping(text::Wrapping::None),
+            );
+        }
         let source = match &host.source {
             SourceId::SshConfig => "ssh".to_owned(),
             other => other.label(),
         };
         line = line.push(iced::widget::space::horizontal());
+        if let Some((badge, severity)) =
+            extra.and_then(|extra| Some((extra.badge()?, extra.severity)))
+        {
+            line = line.push(overlay::tag(badge, severity_kind(severity)));
+        }
         // How the host is reached, when it is not ssh (a serial profile's source says it).
         if !matches!(host.connect, Connect::Ssh | Connect::Serial) {
             let kind = if host.connect.unencrypted() {
@@ -852,7 +894,7 @@ mod tests {
     fn loaded_picker(hosts: Vec<Host>) -> Picker {
         let mut picker = Picker::new();
         let id = picker.load_id;
-        picker.loaded(id, Ok((hosts, Vec::new())));
+        picker.loaded(id, Ok((hosts, Vec::new(), Arc::default())));
         picker
     }
 
@@ -876,10 +918,20 @@ mod tests {
         assert!(picker.loading());
         assert!(picker.rows().is_empty());
         // A result for another (older) load is ignored.
-        picker.loaded(picker.load_id + 1000, Ok((sample(), Vec::new())));
+        picker.loaded(
+            picker.load_id + 1000,
+            Ok((sample(), Vec::new(), Arc::default())),
+        );
         assert!(picker.loading());
         let id = picker.load_id;
-        picker.loaded(id, Ok((sample(), vec!["Teleport: not logged in".into()])));
+        picker.loaded(
+            id,
+            Ok((
+                sample(),
+                vec!["Teleport: not logged in".into()],
+                Arc::default(),
+            )),
+        );
         assert!(!picker.loading());
         assert_eq!(picker.errors, ["Teleport: not logged in"]);
         assert_eq!(
@@ -902,6 +954,41 @@ mod tests {
         failed.loaded(id, Err("aborted".into()));
         assert!(!failed.loading() && failed.rows().is_empty());
         assert_eq!(failed.errors, ["aborted"]);
+    }
+
+    #[test]
+    fn rows_show_the_subtitle_and_badge_of_their_host() {
+        use hosts::extra::{Extra, Severity};
+        let _ = crate::view::measure_cell(14.0);
+        let alarm = host(
+            "alarm1",
+            None,
+            SourceId::Other {
+                id: "plugin:alarms".into(),
+                label: "Alarms".into(),
+            },
+        );
+        let mut extras = hosts::extra::Extras::new();
+        extras.insert(
+            alarm.clone(),
+            Extra::new(Some("3 open alarms"), Severity::Critical, Some("2 crit")).unwrap(),
+        );
+        let mut picker = Picker::new();
+        let id = picker.load_id;
+        picker.loaded(id, Ok((vec![alarm.clone()], Vec::new(), Arc::new(extras))));
+        crate::present_view::start_recording();
+        let _ = picker.row_view(0, &alarm);
+        let shown = crate::present_view::take_shown();
+        assert!(
+            shown.iter().any(|text| text == "· 3 open alarms"),
+            "{shown:?}"
+        );
+        assert!(shown.iter().any(|text| text == "2 crit"), "{shown:?}");
+        assert_eq!(severity_kind(Severity::Critical), PillKind::Live);
+        // A failed load forgets them.
+        let id = picker.load_id;
+        picker.loaded(id, Err("aborted".into()));
+        assert!(picker.extras.is_empty());
     }
 
     #[test]

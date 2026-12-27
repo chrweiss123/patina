@@ -27,8 +27,10 @@ rule fires, the plugin gets a `rule_event` call:
 | `command`, `values` | the command line and the pattern's values (`match`, `g1`, named groups); **only with `screen.read`** |
 | `channel`, `data` | for a channel rule: the channel and its data, only for a channel the plugin may read (otherwise the call is not made) |
 
-The answer may only show a `status` hint; `send`, `publish` and `fetch` are refused. A plugin
-gets one event at a time and at most 10 a minute. `rule.events` starts off at install.
+The answer may only show a `status` hint (API 3 also a notice, the header element, a desktop
+notification and timers); `send`, `publish` and `fetch` are refused. A plugin gets one event at
+a time and at most 10 a minute. `rule.events` is a sensitive right: ticked in the install review
+like every right the manifest asks for, but off after an update from another publisher.
 
 ```rust
 use patina_plugin_sdk::{Call, Request, Response};

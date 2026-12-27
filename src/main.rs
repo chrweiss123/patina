@@ -119,7 +119,11 @@ mod persist_sock;
 mod picker;
 mod plugin;
 mod plugin_app;
+mod plugin_display;
+mod plugin_display_app;
+mod plugin_form_view;
 mod plugin_net;
+mod plugin_panel_app;
 mod plugin_rt;
 mod plugin_tool;
 mod policy;
@@ -834,6 +838,8 @@ struct Win {
     runbooks: runbooks_app::State,
     cockpit: cockpit_app::State,
     files: files_app::State,
+    /// The plugin sidebar shown in this window (see `plugin_panel_app.rs`).
+    plugin_panel: plugin_panel_app::State,
     /// The AI chat of the window (see `ai/chat_app.rs`).
     ai: ai::chat_app::State,
     /// The open card "Documentation from command blocks" (see `ai/docs_app.rs`).
@@ -844,6 +850,8 @@ struct Win {
     search: semsearch_app::Panel,
     /// Files dropped on the window and the card of an upload (see `dnd_app.rs`).
     dnd: dnd_app::State,
+    /// The save or open dialog of a plugin (see `plugin_app/file.rs`).
+    plugin_file: Option<plugin_app::file::Dialog>,
     /// A multi-line paste into several panes waiting for confirmation.
     pending_paste: Option<broadcast::PendingPaste>,
     /// Input with a dangerous command for live hosts, held back until confirmed.
@@ -898,6 +906,8 @@ struct Win {
     meter_items: Vec<meter::Item>,
     /// The newest plugin hint, shown in every window's header (see `plugin_app.rs`).
     plugin_hint: Option<plugin_app::Hint>,
+    /// The header elements of plugins of API 3 (kept in step by `App::sync_plugin_items`).
+    plugin_items: Vec<plugin_display::HeaderItem>,
     /// The pills of the header the tab strip makes room for: the one of automatic rules and
     /// the one of the SSH tunnels (kept in step by `App::sync_header_pills`).
     header_pills: (Option<bool>, Option<titlebar::TunnelPill>),
@@ -1334,6 +1344,8 @@ enum Message {
     Dnd(dnd_app::Msg),
     /// Loading, answers and the tick of the plugins (see `plugin_app.rs`).
     Plugin(plugin_app::Msg),
+    /// The notices and header elements of plugins (see `plugin_display_app.rs`).
+    PluginDisplay(plugin_display::Msg),
     /// A finished export or import of the settings (see `transfer_app.rs`).
     Transfer(transfer_app::Msg),
     /// A button of the bar of an ended or disconnected connection.
@@ -2258,6 +2270,8 @@ impl App {
         self.tmux_kill_all();
         // The panes are not dropped at the end: their temporary files are deleted now.
         self.view_env.pending.delete_all();
+        // What plugins stored and is not yet written.
+        plugin::store::flush_all();
         iced::exit()
     }
 
@@ -3016,6 +3030,9 @@ impl App {
             Bar::OpenMeter => self.w.meter_card = !self.w.meter_card && self.meter.is_some(),
             Bar::AutomaticPause => return self.toggle_automatic_pause(),
             Bar::OpenTunnels => return self.open_tunnel_list(None),
+            Bar::PluginItem(name) => {
+                return self.plugin_display_message(plugin_display::Msg::HeaderClick(name))
+            }
             Bar::ToggleMaximize => return self.window_task(iced::window::toggle_maximize),
             Bar::CloseWindow => return self.request_close_window(),
             Bar::Resize(direction) => {
@@ -3774,6 +3791,7 @@ impl App {
             Message::Guard(message) => return self.guard_message(message),
             Message::Dnd(message) => return self.dnd_message(message),
             Message::Plugin(message) => return self.plugin_message(message),
+            Message::PluginDisplay(message) => return self.plugin_display_message(message),
             Message::Transfer(message) => return self.transfer_message(message),
             Message::LinkCard(message) => return self.link_card_message(message),
             Message::SnippetScope(message) => return self.snippet_scope_message(message),
@@ -4171,6 +4189,7 @@ impl App {
             Action::ToggleFiles => return self.toggle_sidebar(sidebar::Panel::Files),
             Action::ToggleAi => return self.toggle_sidebar(sidebar::Panel::Ai),
             Action::InsertPassword => return self.password_shortcut(),
+            Action::TogglePluginPanel => return self.plugin_panel_shortcut(),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_block(false, false),
             Action::NextPrompt => self.jump_block(true, false),
@@ -6051,6 +6070,7 @@ impl App {
                     .plugin_hint
                     .as_ref()
                     .map(|hint| (hint.text.as_str(), hint.tip.as_str())),
+                items: &win.plugin_items,
                 strip_offset: win.tab_scroll,
                 automatic: self.automatic_pill(),
                 tunnels: self.tunnel_pill(),
@@ -6397,11 +6417,19 @@ impl App {
         let mut layers = Vec::new();
         // Below menus and dialogs: a short hint never covers what asks for an answer.
         if let Some(hint) = &win.toast {
-            layers.push(toast::view(
-                hint,
-                Message::ToastDismiss,
-                hint.action.map(Message::ToastJump),
-            ));
+            layers.push(match hint.plugin.as_deref() {
+                Some(notice) => plugin_display::toast_view(
+                    hint,
+                    notice,
+                    Message::ToastDismiss,
+                    Message::PluginDisplay(plugin_display::Msg::NoticeAction),
+                ),
+                None => toast::view(
+                    hint,
+                    Message::ToastDismiss,
+                    hint.action.map(Message::ToastJump),
+                ),
+            });
         }
         // The context menu covers the whole window view (mouse position = window coordinates).
         if let Some(state) = win.menu {
@@ -6503,6 +6531,9 @@ impl App {
         }
         if let Some(card) = self.dnd_card_layer(win, appear(anim::Key::DropCard)) {
             layers.push(card);
+        }
+        if let Some(dialog) = self.plugin_file_layer(win, appear(anim::Key::PluginFile)) {
+            layers.push(dialog);
         }
         if let Some(picker) = &win.picker {
             layers.push(picker.view(appear(anim::Key::Picker)).map(Message::Picker));
@@ -9644,6 +9675,7 @@ impl App {
                 self.insert_snippet_checked(snippet, Some(&plugin))
             }
             Command::Plugin { plugin, command } => self.run_plugin_command(&plugin, &command),
+            Command::PluginPanel { plugin, panel } => self.toggle_plugin_panel(&plugin, &panel),
             // Only meaningful in the open palette (`palette_run` handles it there).
             Command::ShowHiddenSnippets(on) => {
                 self.w.snippets_show_hidden = on;
@@ -12988,7 +13020,11 @@ mod tests {
         };
         let _ = app.update(Message::Picker(picker::Msg::Loaded(
             load_id,
-            Ok((vec![host], vec!["Teleport: offline".into()])),
+            Ok((
+                vec![host],
+                vec!["Teleport: offline".into()],
+                Default::default(),
+            )),
         )));
         let _ = app.update(Message::Picker(picker::Msg::Query(String::new())));
         let _ = app.update(Message::Picker(picker::Msg::User(
@@ -13022,7 +13058,7 @@ mod tests {
         // A late result for a closed picker is ignored.
         let _ = app.update(Message::Picker(picker::Msg::Loaded(
             load_id,
-            Ok((Vec::new(), Vec::new())),
+            Ok((Vec::new(), Vec::new(), Default::default())),
         )));
         assert!(app.w.picker.is_none());
         enter(&mut app);

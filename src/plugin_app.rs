@@ -51,7 +51,9 @@ use crate::{
 };
 use crate::{ticker, updater};
 
+pub(crate) mod file;
 mod repos;
+mod trusted;
 use crate::{App, Message};
 
 /// How long loading one module may take (compiling a large module in a debug build is slow).
@@ -85,6 +87,10 @@ pub(crate) enum Kind {
     RuleEvent,
     /// The rules the plugin suggests (see `rules_suggest.rs`).
     Rules,
+    /// A timer's call or the call after loading (API 3, no right of its own; `plugin::timer`).
+    Timer,
+    /// A sidebar's call (see `plugin_panel_app.rs`; its answers take their own way).
+    Panel,
 }
 
 impl Kind {
@@ -92,9 +98,10 @@ impl Kind {
         match self {
             Kind::Command => Right::Palette,
             Kind::Snippets => Right::Snippets,
-            Kind::Status | Kind::Refresh => Right::Status,
+            Kind::Status | Kind::Refresh | Kind::Timer => Right::Status,
             Kind::RuleEvent => Right::RuleEvents,
             Kind::Rules => Right::RuleSuggest,
+            Kind::Panel => Right::Panel,
         }
     }
 
@@ -110,6 +117,11 @@ impl Kind {
             Kind::Refresh => Call::Refresh,
             Kind::RuleEvent => Call::RuleEvent(Box::default()),
             Kind::Rules => Call::Rules,
+            Kind::Timer => Call::Start,
+            Kind::Panel => Call::Panel {
+                panel: String::new(),
+                event: plugin::ui::Event::Open,
+            },
         }
     }
 }
@@ -162,6 +174,8 @@ pub(crate) enum Msg {
     ),
     /// The daily check looks whether it is due.
     RepoTick,
+    /// The save or open dialog of a plugin (API 3, `plugin_app/file.rs`).
+    File(file::Msg),
 }
 
 /// What loading found, made on a background thread.
@@ -251,7 +265,7 @@ pub(crate) enum State {
 pub(crate) struct Plugin {
     pub(crate) installed: Installed,
     pub(crate) state: State,
-    failures: Failures,
+    pub(crate) failures: Failures,
     sends: RateLimit,
     status: RateLimit,
     /// A command is running (one at a time per plugin).
@@ -278,10 +292,16 @@ pub(crate) struct Plugin {
     pub(crate) rule_suggestions: Vec<crate::rules_suggest::Suggestion>,
     /// The values of its settings fields.
     pub(crate) fields: Fields,
+    /// Its header element and the limits of its notices (API 3, see `plugin_display_app.rs`).
+    pub(crate) display: crate::plugin_display_app::PluginDisplay,
+    /// Its timers (API 3) and whether a timer's call (or the start call) is out.
+    pub(crate) timers: crate::plugin::timer::Timers,
+    timer_busy: bool,
 }
 
 impl Plugin {
     fn new(installed: Installed, state: State) -> Self {
+        let api = installed.manifest.api;
         Self {
             fields: Fields::defaults(&installed.manifest),
             installed,
@@ -296,10 +316,13 @@ impl Plugin {
             next_refresh: None,
             rule_busy: false,
             rule_events: RateLimit::new(RULE_EVENTS_MAX, Duration::from_secs(60)),
-            net_limit: Arc::new(Mutex::new(RateLimit::network())),
+            net_limit: Arc::new(Mutex::new(RateLimit::network_for(api))),
             cancel: Arc::new(AtomicBool::new(false)),
             snippets: Vec::new(),
             rule_suggestions: Vec::new(),
+            display: Default::default(),
+            timers: Default::default(),
+            timer_busy: false,
         }
     }
 
@@ -384,7 +407,7 @@ impl Plugin {
     /// The right a failed call is logged with (a refresh call has none of its own).
     fn log_right(&self, kind: Kind) -> Right {
         match kind {
-            Kind::Refresh if self.installed.has(Right::Network) => Right::Network,
+            Kind::Refresh | Kind::Timer if self.installed.has(Right::Network) => Right::Network,
             _ => kind.right(),
         }
     }
@@ -431,11 +454,10 @@ pub(crate) use crate::settings_plugins::Off;
 /// A plugin of an export file in the install review (see `transfer_app`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FromImport {
-    /// The rights the other device granted: of these, only the ones on by default are on in the
-    /// review, so every right is confirmed again.
+    /// The rights the other device granted: these are ticked in the review (the review is the
+    /// one confirmation), the others are not.
     pub(crate) granted: BTreeSet<Right>,
-    /// The servers the other device approved: as for the rights, only those on by default stay
-    /// on (none for a new plugin), the others are shown as a hint.
+    /// The servers the other device approved: ticked in the review like the rights.
     pub(crate) hosts: BTreeSet<String>,
     /// The channels the other device let it read: of these, the ones on by default stay on.
     pub(crate) reads: BTreeSet<String>,
@@ -507,11 +529,11 @@ impl Plugins {
         Self::default()
     }
 
-    fn find(&self, name: &str) -> Option<&Plugin> {
+    pub(crate) fn find(&self, name: &str) -> Option<&Plugin> {
         self.list.iter().find(|plugin| plugin.name() == name)
     }
 
-    fn find_mut(&mut self, name: &str) -> Option<&mut Plugin> {
+    pub(crate) fn find_mut(&mut self, name: &str) -> Option<&mut Plugin> {
         self.list.iter_mut().find(|plugin| plugin.name() == name)
     }
 
@@ -521,7 +543,13 @@ impl Plugins {
         self.runtime.is_some() || self.caller.is_some()
     }
 
-    fn record(&self, plugin: &str, right: Right, pane: Option<PaneId>, outcome: Outcome) {
+    pub(crate) fn record(
+        &self,
+        plugin: &str,
+        right: Right,
+        pane: Option<PaneId>,
+        outcome: Outcome,
+    ) {
         self.record_count(plugin, right, pane, outcome, None);
     }
 
@@ -628,10 +656,14 @@ fn startup(data_dir: &Path, config_home: Option<&Path>, load: bool, policy: &Pol
             &startup.runtime,
             load && plugin.grants.enabled && allowed(&plugin),
         ) {
-            (Some(runtime), true) => Some(
-                install::load_wasm(&plugin, &keys)
-                    .and_then(|wasm| runtime.load(plugin.name(), wasm, LOAD_TIMEOUT)),
-            ),
+            (Some(runtime), true) => Some(install::load_wasm(&plugin, &keys).and_then(|wasm| {
+                let api = plugin.manifest.api;
+                // API 3: the plugin's key-value store (read with its first use).
+                let kv = (api >= 3).then(|| {
+                    plugin::store::open(data_dir, plugin.name(), policy.plugin_store_limit())
+                });
+                runtime.load_with(plugin.name(), wasm, LOAD_TIMEOUT, api, kv)
+            })),
             (None, true) => Some(Err(tr("The plugin runtime is not running.").to_owned())),
             (_, false) => None,
         };
@@ -738,12 +770,14 @@ impl App {
         for win in self.windows_mut() {
             win.plugin_hint = None;
         }
+        self.sync_plugin_items(Instant::now());
     }
 
     pub(crate) fn plugin_message(&mut self, message: Msg) -> Task<Message> {
         let task = self.plugin_message_inner(message);
         self.plugin_show_notes();
         self.plugin_page_refresh();
+        self.sync_plugin_items(Instant::now());
         Task::batch([task, self.plugin_token_check()])
     }
 
@@ -848,6 +882,7 @@ impl App {
                 Task::none()
             }
             Msg::RepoTick => self.repo_tick(),
+            Msg::File(message) => self.plugin_file_message(message),
             Msg::Loaded(generation, startup) => {
                 // An older load (the plugins were reloaded meanwhile) is dropped.
                 if generation != self.plugins.generation {
@@ -894,6 +929,10 @@ impl App {
                         }
                         self.plugins.review = Some(review);
                         self.plugins.review_error = None;
+                        // From a trusted source: installed at once, the review is not shown.
+                        if let Some(via) = self.plugin_trusted_via() {
+                            return self.plugin_install_trusted(&via);
+                        }
                         if let Some(dialog) = &mut self.settings_dialog {
                             dialog.plugins.review_opened();
                         }
@@ -1061,6 +1100,16 @@ impl App {
             if plugin.may_suggest_rules() {
                 calls.push((plugin.name().to_owned(), Call::Rules));
             }
+            if plugin.state == State::Running && plugin.installed.manifest.api >= 3 {
+                calls.push((plugin.name().to_owned(), Call::Start));
+            }
+        }
+        for (name, call) in &calls {
+            if *call == Call::Start {
+                if let Some(plugin) = self.plugins.find_mut(name) {
+                    plugin.timer_busy = true;
+                }
+            }
         }
         Task::batch(
             calls
@@ -1072,29 +1121,73 @@ impl App {
     /// Calls plugin `name` in the background; the answer comes back as `Msg::Reply`. A command,
     /// status or refresh call of an API 2 plugin runs as a fetch exchange.
     fn call_plugin(&self, name: &str, call: Call, pane: Option<PaneId>) -> Task<Message> {
-        let Some(caller) = self.plugins.caller.clone() else {
-            return Task::none();
-        };
         let kind = match &call {
             Call::Command { .. } => Kind::Command,
             Call::Snippets => Kind::Snippets,
             Call::Refresh => Kind::Refresh,
             Call::RuleEvent(_) => Kind::RuleEvent,
             Call::Rules => Kind::Rules,
+            Call::Timer { .. } | Call::Start => Kind::Timer,
+            Call::Panel { .. } => Kind::Panel,
             // Hosts are asked for by the host source, and `fetched` by the exchange, never here.
             Call::Status | Call::Hosts | Call::Fetched { .. } => Kind::Status,
         };
         let Some(job) = self.plugin_job(name, &call) else {
             return Task::none();
         };
+        self.run_plugin_job(name, kind, job, pane)
+    }
+
+    /// Runs `job` of plugin `name` in the background; the answer comes back as `Msg::Reply`.
+    fn run_plugin_job(
+        &self,
+        name: &str,
+        kind: Kind,
+        job: Job,
+        pane: Option<PaneId>,
+    ) -> Task<Message> {
+        let Some(exchange) = self.job_exchange(name, job) else {
+            return Task::none();
+        };
+        let plugin = name.to_owned();
+        let load = self.plugins.generation;
+        Task::perform(exchange, move |result| {
+            Message::Plugin(Msg::Reply {
+                plugin: plugin.clone(),
+                load,
+                kind,
+                pane,
+                result,
+            })
+        })
+    }
+
+    /// The whole call of `call` to plugin `name` (with the requests its answers ask for) as
+    /// work for a background thread: its final answer, or why there is none. `None`: the
+    /// runtime or the plugin is gone.
+    pub(crate) fn plugin_exchange(
+        &self,
+        name: &str,
+        call: &Call,
+    ) -> Option<impl std::future::Future<Output = Result<Vec<u8>, CallError>> + Send + 'static>
+    {
+        self.job_exchange(name, self.plugin_job(name, call)?)
+    }
+
+    /// `job` of plugin `name` as work for a background thread (see `plugin_exchange`).
+    fn job_exchange(
+        &self,
+        name: &str,
+        job: Job,
+    ) -> Option<impl std::future::Future<Output = Result<Vec<u8>, CallError>> + Send + 'static>
+    {
+        let caller = self.plugins.caller.clone()?;
         let net = self.plugins.net.clone();
         let secrets = (!job.secrets.is_empty()).then(|| self.plugins.store());
         let notes = self.plugins.notes.clone();
         let log = self.plugins.log.clone();
-        let plugin = name.to_owned();
         let owner = name.to_owned();
-        let load = self.plugins.generation;
-        Task::perform(
+        Some(async move {
             updater::blocking(move || {
                 let fetcher = (!job.hosts.is_empty()).then(|| net.get_or_init(new_fetcher).clone());
                 let ran = exchange::execute(
@@ -1111,22 +1204,15 @@ impl App {
                         .extend(ran.notes.into_iter().map(|note| (owner.clone(), note)));
                 }
                 ran.result
-            }),
-            move |result| {
-                Message::Plugin(Msg::Reply {
-                    plugin: plugin.clone(),
-                    load,
-                    kind,
-                    pane,
-                    result: result.unwrap_or(Err(CallError::Crashed)),
-                })
-            },
-        )
+            })
+            .await
+            .unwrap_or(Err(CallError::Crashed))
+        })
     }
 
     /// The call of `call` to plugin `name` as a job for the exchange (a snippets call, or one of an
     /// API 1 plugin, is one call there).
-    fn plugin_job(&self, name: &str, call: &Call) -> Option<Job> {
+    pub(crate) fn plugin_job(&self, name: &str, call: &Call) -> Option<Job> {
         let plugin = self.plugins.find(name)?;
         let api = plugin.installed.manifest.api;
         let lang = crate::i18n::language();
@@ -1166,6 +1252,8 @@ impl App {
             origin,
             command: match call {
                 Call::Command { id, .. } => Some(id.clone()),
+                // A sidebar's `fetched` calls name the sidebar (`api::request_json_git`).
+                Call::Panel { panel, .. } => Some(panel.clone()),
                 _ => None,
             },
             request: api::request_fitted_git(
@@ -1178,11 +1266,12 @@ impl App {
             ),
             timeout: CALL_TIMEOUT,
             hosts,
-            budget: plugin::net::EXCHANGE_BUDGET,
+            budget: plugin::net::exchange_budget(api),
             cancel: plugin.cancel.clone(),
             limiter: plugin.net_limit.clone(),
             secrets,
             settings,
+            transfer: manifest.transfer,
         })
     }
 
@@ -1260,8 +1349,10 @@ impl App {
                         id: command.id.clone(),
                         title: command.title_in(lang).to_owned(),
                         powerful: palette_entries::Powerful::of(&plugin.installed.grants.rights),
+                        panel: false,
                     })
             })
+            .chain(self.plugin_panel_entries())
             .collect()
     }
 
@@ -1346,7 +1437,8 @@ impl App {
             Kind::Status => plugin.status_busy = false,
             Kind::Refresh => plugin.refresh_busy = false,
             Kind::RuleEvent => plugin.rule_busy = false,
-            Kind::Snippets | Kind::Rules => {}
+            Kind::Timer => plugin.timer_busy = false,
+            Kind::Snippets | Kind::Rules | Kind::Panel => {}
         }
         // Suspended or switched off meanwhile: the answer is dropped.
         if plugin.state != State::Running {
@@ -1354,8 +1446,21 @@ impl App {
         }
         let title = plugin.title().to_owned();
         let right = plugin.log_right(kind);
+        let plugin_api = plugin.installed.manifest.api;
+        let min = plugin.installed.manifest.timer_min_interval;
         let answer = match result {
-            Ok(bytes) => api::parse_output(&kind.call(), &bytes, name, &title),
+            Ok(bytes) => file::ask_of(plugin_api, kind, false, &bytes).and_then(|ask| {
+                let output = api::parse_output(&kind.call(), &bytes, name, &title, plugin_api)?;
+                // API 3: the timers it starts, changes or stops (an answer that gets them wrong is
+                // refused whole, as any other).
+                if plugin_api >= 3 {
+                    let specs = crate::plugin::timer::parse(&bytes, min)?;
+                    if let Some(plugin) = self.plugins.find_mut(name) {
+                        plugin.timers.apply(specs, Instant::now())?;
+                    }
+                }
+                Ok((output, ask))
+            }),
             // The user took back a server or the token meanwhile: no failure, nothing to tell.
             Err(CallError::Cancelled) => {
                 self.plugins.record(name, right, pane, Outcome::Refused);
@@ -1368,12 +1473,15 @@ impl App {
             }
         };
         match answer {
-            Ok(output) => {
+            Ok((output, ask)) => {
                 if let Some(plugin) = self.plugins.find_mut(name) {
                     plugin.failures.record(false);
                 }
                 self.plugin_output(name, kind, pane, output);
-                Task::none()
+                match ask {
+                    Some(ask) => self.plugin_file_ask(name, pane, ask),
+                    None => Task::none(),
+                }
             }
             Err(error) => {
                 let failure = matches!(error, OutputError::Invalid(_));
@@ -1384,7 +1492,7 @@ impl App {
 
     /// A call failed. A command tells the user why; repeated failures of the plugin itself (a
     /// trap, no fuel left, invalid answers) suspend it.
-    fn plugin_failed(
+    pub(crate) fn plugin_failed(
         &mut self,
         name: &str,
         kind: Kind,
@@ -1411,6 +1519,8 @@ impl App {
             plugin.refresh_busy = false;
             plugin.next_refresh = None;
             plugin.rule_busy = false;
+            plugin.timers.clear();
+            plugin.timer_busy = false;
             plugin.cancel_exchanges();
             plugin.snippets.clear();
             plugin.rule_suggestions.clear();
@@ -1424,6 +1534,9 @@ impl App {
                 tr("Plugin “{plugin}” was stopped after repeated errors: {error}"),
                 &[("plugin", &title), ("error", error)],
             ));
+        } else if kind == Kind::Command && plugin.installed.manifest.api >= 3 {
+            // API 3 shows notices on their own: an error stays an error, marked as one.
+            self.plugin_error_notice(name, &title, error);
         } else if kind == Kind::Command {
             self.show_toast(fill(
                 tr("Plugin “{plugin}”: {error}"),
@@ -1478,6 +1591,9 @@ impl App {
                         Action::Publish { channel, data } => {
                             self.plugin_publish(name, &channel, data);
                         }
+                        Action::Notice(notice) => self.plugin_notice(name, notice),
+                        Action::Header(header) => self.plugin_header(name, header),
+                        Action::Notify(desktop) => self.plugin_notify(name, desktop),
                     }
                 }
             }
@@ -1858,6 +1974,7 @@ impl App {
                 win.plugin_hint = None;
             }
         }
+        self.sync_plugin_items(now);
         let mut due = Vec::new();
         for plugin in &mut self.plugins.list {
             let Some(at) = plugin.next_status else {
@@ -1885,6 +2002,15 @@ impl App {
             );
             due.push((plugin.name().to_owned(), Call::Refresh));
         }
+        for plugin in &mut self.plugins.list {
+            if plugin.timer_busy || plugin.state != State::Running {
+                continue;
+            }
+            if let Some(timer) = plugin.timers.fire(now) {
+                plugin.timer_busy = true;
+                due.push((plugin.name().to_owned(), Call::Timer { name: timer }));
+            }
+        }
         Task::batch(
             due.into_iter()
                 .map(|(name, call)| self.call_plugin(&name, call, None)),
@@ -1893,10 +2019,13 @@ impl App {
 
     /// The tick, while a hint is shown or a status or refresh call can become due.
     pub(crate) fn plugin_subscription(&self) -> iced::Subscription<Message> {
-        let hint = self.windows().any(|win| win.plugin_hint.is_some());
+        let hint = self
+            .windows()
+            .any(|win| win.plugin_hint.is_some() || !win.plugin_items.is_empty());
         let due = self.plugins.list.iter().any(|plugin| {
             (plugin.next_status.is_some() && plugin.may(Right::Status))
                 || (plugin.next_refresh.is_some() && plugin.state == State::Running)
+                || (!plugin.timers.is_empty() && plugin.state == State::Running)
         });
         let ticks = if hint || due {
             iced::Subscription::run(plugin_ticks)
@@ -1985,6 +2114,14 @@ impl App {
                 Task::none()
             }
             Request::InstallFromRepo { repo, name } => self.repo_install(&repo, &name),
+            Request::SetRepoTrusted(id, on) => {
+                self.repo_set_trusted(&id, on);
+                Task::none()
+            }
+            Request::SetKeyTrusted { key, label, on } => {
+                self.key_set_trusted(&key, &label, on);
+                Task::none()
+            }
         };
         self.plugin_page_refresh();
         task
@@ -2173,6 +2310,7 @@ impl App {
             probe,
             check_daily: self.plugins.repos.file.check_daily,
             repo_error: repo_error.map(|error| plugin::shown(&error, 300)),
+            trusted: self.trust_snapshot(),
         }
     }
 
@@ -2255,7 +2393,11 @@ impl App {
             updater::blocking(move || {
                 let review = read(&dir)?;
                 let runtime = Runtime::start().map_err(|error| error.to_string())?;
-                runtime.validate(review.archive.wasm.clone(), LOAD_TIMEOUT)?;
+                runtime.validate_api(
+                    review.archive.wasm.clone(),
+                    LOAD_TIMEOUT,
+                    review.manifest.api,
+                )?;
                 Ok(review)
             }),
             move |result| {
@@ -2267,45 +2409,59 @@ impl App {
         )
     }
 
-    /// The rights of the reviewed plugin that are on before the user changes anything: the
-    /// low-risk ones it asks for, and of an update signed with the installed version's key also
-    /// the rights the installed version has that it still asks for (a new sensitive right stays
-    /// off). A right the installed version asked for but the user revoked stays off. Of an
-    /// imported plugin, only those the other device granted too.
+    /// Whether the reviewed plugin is an update signed with the installed version's key (no
+    /// danger): it keeps what was granted and gets what is new.
+    fn plugin_review_same_key(&self, review: &Review) -> Option<&Installed> {
+        let plugin = self.plugins.find(&review.manifest.name)?;
+        (!review.trust.is_danger() && review.trust.key() == plugin.installed.key.as_deref())
+            .then_some(&plugin.installed)
+    }
+
+    /// The rights of the reviewed plugin that are on before the user changes anything. The
+    /// review is the one confirmation (API 3 stance), so a new plugin starts with every right
+    /// it asks for, and an update signed with the installed version's key with every right but
+    /// those the user revoked for the installed version. An update of another publisher (a
+    /// changed key, an unsigned file) starts with the low-risk rights only, without those the
+    /// user revoked. The system policy filters all of them; of an imported plugin, only those
+    /// the other device granted too.
     pub(crate) fn plugin_review_defaults(&self) -> BTreeSet<Right> {
-        let mut defaults = self
-            .plugins
-            .review
-            .as_ref()
-            .map(Review::default_grants)
-            .unwrap_or_default();
-        if let Some(review) = &self.plugins.review {
-            if let Some(plugin) = self.plugins.find(&review.manifest.name) {
-                if !review.trust.is_danger()
-                    && review.trust.key() == plugin.installed.key.as_deref()
-                {
-                    defaults.extend(
-                        plugin
-                            .installed
-                            .grants
-                            .rights
-                            .iter()
-                            .filter(|right| review.manifest.rights.contains(right)),
-                    );
+        let Some(review) = &self.plugins.review else {
+            return BTreeSet::new();
+        };
+        let policy = crate::policy::current();
+        let defaults: BTreeSet<Right> = match self.plugins.find(&review.manifest.name) {
+            None => review.manifest.rights.iter().copied().collect(),
+            Some(_) if self.plugin_review_same_key(review).is_some() => {
+                let installed = self.plugin_review_same_key(review);
+                let (mut rights, hosts, reads) =
+                    plugin::trusted::grants(&review.manifest, installed, policy);
+                // The network and channel switches follow the servers and channels.
+                if !hosts.is_empty() {
+                    rights.insert(Right::Network);
                 }
+                if !reads.is_empty() {
+                    rights.insert(Right::ChannelRead);
+                }
+                rights
+            }
+            Some(plugin) => {
                 // A low-risk right the user revoked for the installed version stays off (as the
                 // channels to read do); the switches of servers and channels decide the others.
                 let installed = &plugin.installed;
-                defaults.retain(|right| {
-                    matches!(right, Right::Network | Right::ChannelRead)
-                        || !installed.manifest.rights.contains(right)
-                        || installed.grants.rights.contains(right)
-                });
+                review
+                    .default_grants()
+                    .into_iter()
+                    .filter(|right| {
+                        matches!(right, Right::Network | Right::ChannelRead)
+                            || !installed.manifest.rights.contains(right)
+                            || installed.grants.rights.contains(right)
+                    })
+                    .collect()
             }
-        }
+        };
         let defaults = defaults
             .into_iter()
-            .filter(|right| crate::policy::current().right_allowed(*right))
+            .filter(|right| policy.right_allowed(*right))
             .collect::<BTreeSet<Right>>();
         match &self.plugins.imported {
             Some(from) => defaults.intersection(&from.granted).copied().collect(),
@@ -2314,27 +2470,25 @@ impl App {
     }
 
     /// The servers of the reviewed plugin that are approved before the user changes anything:
-    /// none, but an update signed with the installed version's key keeps the ones approved for
-    /// it. An unsigned file or another key starts with every server off, as a new plugin does.
-    /// Of an imported plugin, only those the other device approved too.
+    /// of a new plugin all of them, of an update signed with the installed version's key all but
+    /// those the user revoked for it; an update of another publisher (a changed key, an
+    /// unsigned file) starts with every server off. Only servers the system policy allows; of
+    /// an imported plugin, only those the other device approved too.
     pub(crate) fn plugin_review_default_hosts(&self) -> BTreeSet<String> {
         let Some(review) = &self.plugins.review else {
             return BTreeSet::new();
         };
-        let Some(installed) = self.plugins.find(&review.manifest.name) else {
-            return BTreeSet::new();
+        let installed = match self.plugins.find(&review.manifest.name) {
+            None => None,
+            Some(_) => match self.plugin_review_same_key(review) {
+                Some(installed) => Some(installed),
+                None => return BTreeSet::new(),
+            },
         };
-        if review.trust.is_danger() || review.trust.key() != installed.installed.key.as_deref() {
-            return BTreeSet::new();
-        }
-        let policy = crate::policy::current();
-        review
-            .manifest
-            .network
-            .iter()
-            .filter(|host| policy.host_allowed(host))
-            .map(HostEntry::id)
-            .filter(|id| installed.installed.grants.hosts.contains(id))
+        let (_, hosts, _) =
+            plugin::trusted::grants(&review.manifest, installed, crate::policy::current());
+        hosts
+            .into_iter()
             .filter(|id| {
                 self.plugins
                     .imported
@@ -3080,6 +3234,9 @@ fn remove_plugin(
     if let Err(error) = install::remove(dir, &name) {
         return (Err(error.to_string()), None);
     }
+    if let Err(error) = plugin::store::remove(dir, &name) {
+        log::warn!("plugins: the stored data of {name} could not be removed: {error}");
+    }
     if let Some(path) = values {
         if let Err(error) = fields::delete(path) {
             log::warn!(
@@ -3206,7 +3363,17 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
             .iter()
             .map(plugin::net::HostEntry::id)
             .collect();
-        lines.push(format!("network: {}", hosts.join(", ")));
+        let mut network = hosts.join(", ");
+        if manifest.api >= 3 {
+            let transfer = &manifest.transfer;
+            network.push_str(&format!(
+                " (answers up to {} MiB, timeout {} s, connect {} s, gzip)",
+                transfer.max_body >> 20,
+                transfer.total.as_secs(),
+                transfer.connect.as_secs()
+            ));
+        }
+        lines.push(format!("network: {network}"));
     }
     if let Some(spec) = &manifest.secret {
         let hosts: Vec<String> = spec.hosts.iter().map(HostEntry::id).collect();
@@ -3253,7 +3420,16 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
         },
         None => lines.push("warning: not signed".to_owned()),
     }
-    if let Err(error) = runtime.load(&manifest.name, archive.wasm.clone(), LOAD_TIMEOUT) {
+    // A check keeps what the plugin stores in memory only.
+    let kv = (manifest.api >= 3)
+        .then(|| plugin::store::Store::memory(&manifest.name, plugin::store::MAX_TOTAL));
+    if let Err(error) = runtime.load_with(
+        &manifest.name,
+        archive.wasm.clone(),
+        LOAD_TIMEOUT,
+        manifest.api,
+        kv,
+    ) {
         lines.push(format!("error: module: {error}"));
         return (false, lines);
     }
@@ -3273,6 +3449,9 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
     }
     if manifest.refresh_interval > 0 {
         calls.push(("refresh".to_owned(), Call::Refresh));
+    }
+    if manifest.api >= 3 {
+        calls.push(("start".to_owned(), Call::Start));
     }
     let reads = manifest.requests(Right::ScreenRead);
     for command in &manifest.commands {
@@ -3314,7 +3493,7 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
             }
         };
         if manifest.api >= 2 && call.fetch_origin().is_some() {
-            match api::parse_fetch(&answer) {
+            match api::parse_fetch(&answer, manifest.api) {
                 Ok(None) => {}
                 Ok(Some(_)) => {
                     lines.push(format!(
@@ -3329,8 +3508,14 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
                 }
             }
         }
-        match api::parse_output(&call, &answer, &manifest.name, &manifest.title) {
-            Ok(Output::Hosts { hosts, dropped }) => lines.push(format!(
+        match api::parse_output(
+            &call,
+            &answer,
+            &manifest.name,
+            &manifest.title,
+            manifest.api,
+        ) {
+            Ok(Output::Hosts { hosts, dropped, .. }) => lines.push(format!(
                 "{label}: {} host(s), {dropped} left out",
                 hosts.len()
             )),
@@ -3384,7 +3569,7 @@ fn check_fetch(
     let Some(origin) = call.fetch_origin().filter(|_| manifest.api >= 2) else {
         return Some(answer);
     };
-    let fetch = match api::parse_fetch(&answer) {
+    let fetch = match api::parse_fetch(&answer, manifest.api) {
         Ok(Some(fetch)) => fetch,
         Ok(None) => return Some(answer),
         Err(error) => {
@@ -3407,6 +3592,13 @@ fn check_fetch(
         .collect();
     for raw in &fetch.requests {
         match plugin::net::plan(&manifest.network, raw, &rules) {
+            Ok(_) if manifest.api >= 3 && manifest.transfer.with_request(raw).is_none() => {
+                lines.push(format!(
+                    "error: {label}: the request {} is refused (timeout and connect_timeout are 1 to 300 seconds)",
+                    raw.id
+                ));
+                fine = false;
+            }
             Ok(plan) => servers.push(plan.host.id()),
             Err(_) => {
                 lines.push(format!(
@@ -4235,11 +4427,18 @@ mod tests {
             Arc::new(Ok(review)),
         )));
         assert!(app.plugins.review.is_some());
-        assert_eq!(app.plugin_review_defaults(), [Right::Palette].into());
+        // The review is the one confirmation: every right it asks for is ticked.
+        assert_eq!(
+            app.plugin_review_defaults(),
+            [Right::Palette, Right::PaneSend].into()
+        );
         let snapshot = app.plugin_snapshot();
         let shown = snapshot.review.expect("the page shows the review");
         assert_eq!(shown.source, "/x/other.patina-plugin");
-        assert!(!shown.defaults.contains(&Right::PaneSend), "sensitive: off");
+        assert!(
+            shown.defaults.contains(&Right::PaneSend),
+            "sensitive: ticked too"
+        );
         let _ = app.plugin_install(
             [Right::Palette].into(),
             Default::default(),
@@ -4283,26 +4482,42 @@ mod tests {
         for (manifest, answer, powerful) in [
             (
                 include_str!("../examples/plugins/hosts-list/manifest.toml"),
-                r#"{"hosts":[{"name":"web-1.example.org"}],"rules":[{"id":"disk-full","name":"Disk full: suggest df -h","name_de":"Platte voll: df -h vorschlagen","description":"When a command on an example host reports a full disk, put df -h into the input line.","trigger":"output","pattern":"No space left on device","panes":"ssh","hosts":["*.example.org"],"action":"suggest","command":"df -h"}]}"#,
+                r#"{"hosts":[{"name":"web-1.example.org","subtitle":"Web server, Frankfurt","severity":"info","badge":"maintenance"}],"rules":[{"id":"disk-full","name":"Disk full: suggest df -h","name_de":"Platte voll: df -h vorschlagen","description":"When a command on an example host reports a full disk, put df -h into the input line.","trigger":"output","pattern":"No space left on device","panes":"ssh","hosts":["*.example.org"],"action":"suggest","command":"df -h"}]}"#,
                 false,
             ),
             (
                 include_str!("../examples/plugins/send-selection/manifest.toml"),
-                r#"{"actions":[{"status":{"text":"Nothing selected","secs":5}}]}"#,
+                r#"{"actions":[{"notice":{"text":"Nothing selected","level":"info","secs":5}}]}"#,
                 true,
             ),
             (
                 include_str!("../examples/plugins/alarm-feed/manifest.toml"),
-                r#"{"actions":[{"publish":{"channel":"alarms","data":{"count":2,"hosts":["cam-7.example.org"]}}}]}"#,
+                r#"{"actions":[{"publish":{"channel":"alarms","data":{"count":2,"hosts":["cam-7.example.org"],"worst":"major"}}},{"notice":{"text":"1 new alarm: cam-7","level":"warning","secs":10}},{"notify":{"title":"1 new alarm","body":"cam-7"}}],"timers":[{"name":"poll","every_secs":60}]}"#,
                 false,
             ),
             (
                 include_str!("../examples/plugins/alarm-hint/manifest.toml"),
-                r#"{"hosts":[{"name":"cam-7.example.org"}],"actions":[{"status":{"text":"2 open alarms: cam-7","secs":35}}]}"#,
+                r#"{"hosts":[{"name":"cam-7.example.org","subtitle":"Open alarm (alarm-feed)","severity":"warning","badge":"alarm"}],"actions":[{"header":{"text":"2 open alarms: cam-7","icon":"bell","level":"warning","tip":"cam-7.example.org"}}]}"#,
+                false,
+            ),
+            (
+                include_str!("../examples/plugins/github/manifest.toml"),
+                r#"{"actions":[{"header":{"text":"PR #12 open · CI passed","icon":"check","level":"ok","tip":"owner/repo · main","click":{"command":"github-status"}}},{"notice":{"text":"owner/repo · CI passed","level":"info"}}]}"#,
+                false,
+            ),
+            (
+                include_str!("../docs/plugins/tutorial/hello-plugin/manifest.toml"),
+                r#"{"actions":[{"notice":{"text":"Hello from my first plugin","level":"info","secs":5}}]}"#,
+                false,
+            ),
+            (
+                include_str!("../examples/plugins/alarm-list/manifest.toml"),
+                r#"{"actions":[{"header":{"text":"2 critical","level":"error","icon":"bell","click":{"panel":"alarms"}}}],"timers":[{"name":"poll","every_secs":60}]}"#,
                 false,
             ),
         ] {
             let parsed = crate::plugin::manifest::parse(manifest).expect("a valid manifest");
+            assert_eq!(parsed.api, 3, "the examples show the current API");
             assert_eq!(crate::plugin::powerful(&parsed.rights), powerful);
             assert!(parsed.rights.iter().all(|right| right.available()));
             let file = fixtures::unsigned(manifest, &fixtures::answer_wasm(answer));
@@ -4377,6 +4592,106 @@ mod tests {
         // A plugin that is not running has no servers.
         app.plugins.list[0].state = State::Suspended;
         assert!(hosts_of(&app, &Call::Status).is_empty());
+    }
+
+    /// A plugin of API 3 whose timers run every 5 seconds at least.
+    const TICKS: &str = "api = 3\nname = \"ticks\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"Ticks.\"\nrights = [\"status\"]\ntimer_min_interval = 5\n";
+
+    #[test]
+    fn an_api_three_plugin_gets_a_start_call_and_its_timers_tick() {
+        use super::Startup;
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::with(Vec::new(), Arc::new(Fake::default()));
+        let startup = Startup {
+            plugins: vec![
+                (fixtures::installed_from(TICKS), Some(Ok(()))),
+                (fixtures::installed_from(NET), Some(Ok(()))),
+            ],
+            ..Startup::default()
+        };
+        let generation = app.plugins.generation;
+        let _ = app.plugin_message(Msg::Loaded(generation, Arc::new(startup)));
+        // The start call is out for the API 3 plugin only.
+        assert!(app.plugins.find("ticks").unwrap().timer_busy);
+        assert!(!app.plugins.find("net").unwrap().timer_busy);
+        reply_of(
+            &mut app,
+            "ticks",
+            Kind::Timer,
+            r#"{"timers":[{"name":"poll","every_secs":5},{"name":"slow","every_secs":60}]}"#,
+        );
+        let ticks = app.plugins.find("ticks").unwrap();
+        assert!(!ticks.timer_busy);
+        assert_eq!(ticks.timers.intervals(), [("poll", 5), ("slow", 60)]);
+        // An API 2 plugin's answer with timers starts none.
+        reply_of(
+            &mut app,
+            "net",
+            Kind::Refresh,
+            r#"{"timers":[{"name":"poll","every_secs":1}]}"#,
+        );
+        assert!(app.plugins.find("net").unwrap().timers.is_empty());
+        // Due after 5 seconds: one call, with the timer's name, the time and the zone.
+        let now = Instant::now() + Duration::from_secs(5);
+        let _ = app.plugin_tick(now);
+        assert!(app.plugins.find("ticks").unwrap().timer_busy);
+        let job = app
+            .plugin_job(
+                "ticks",
+                &Call::Timer {
+                    name: "poll".into(),
+                },
+            )
+            .unwrap();
+        let request: serde_json::Value = serde_json::from_slice(&job.request).unwrap();
+        assert_eq!(request["call"], "timer");
+        assert_eq!(request["timer"], "poll");
+        assert!(request["now_ms"].as_u64().unwrap() > 1_700_000_000_000);
+        assert!(request["tz"]["offset_secs"].is_i64());
+        // The answer to a timer call shows its hint (no detour through a channel).
+        reply_of(
+            &mut app,
+            "ticks",
+            Kind::Timer,
+            r#"{"actions":[{"status":{"text":"3 open"}}]}"#,
+        );
+        assert_eq!(app.w.plugin_hint.as_ref().unwrap().text, "3 open");
+        // Below the manifest's minimum: the answer is refused whole, the timers stay.
+        reply_of(
+            &mut app,
+            "ticks",
+            Kind::Timer,
+            r#"{"actions":[{"status":{"text":"never"}}],"timers":[{"name":"poll","every_secs":4}]}"#,
+        );
+        assert_eq!(app.w.plugin_hint.as_ref().unwrap().text, "3 open");
+        assert_eq!(
+            app.plugins.find("ticks").unwrap().timers.intervals(),
+            [("poll", 5), ("slow", 60)]
+        );
+        assert_eq!(outcomes(&app, Right::Status).last(), Some(&Outcome::Failed));
+        // Stopping one.
+        reply_of(
+            &mut app,
+            "ticks",
+            Kind::Timer,
+            r#"{"timers":[{"name":"slow","every_secs":0}]}"#,
+        );
+        assert_eq!(
+            app.plugins.find("ticks").unwrap().timers.intervals(),
+            [("poll", 5)]
+        );
+    }
+
+    #[test]
+    fn api_two_requests_stay_as_they_were() {
+        let app = net_app(Arc::new(Offline));
+        for call in [Call::Refresh, Call::Status] {
+            let job = app.plugin_job("net", &call).unwrap();
+            let request: serde_json::Value = serde_json::from_slice(&job.request).unwrap();
+            for key in ["now_ms", "tz", "timer"] {
+                assert!(request.get(key).is_none(), "{key} in {request}");
+            }
+        }
     }
 
     #[test]
@@ -4577,6 +4892,17 @@ mod tests {
         let (ok, lines) = check_report(&fixtures::unsigned(NET, &wasm), &runtime);
         assert!(ok, "{lines:?}");
         assert!(lines.iter().any(|line| line == "refresh: 1 action(s)"));
+        // API 3: the limits of [network], and a timeout out of range is an error.
+        let v3 = NET.replace("api = 2", "api = 3");
+        let wasm = fixtures::answer_wasm(
+            r#"{"fetch":[{"id":"x","url":"https://alarms.example.com/","timeout":301}]}"#,
+        );
+        let (ok, lines) = check_report(&fixtures::unsigned(&v3, &wasm), &runtime);
+        assert!(!ok);
+        assert!(lines.iter().any(|line| line
+            == "network: alarms.example.com, other.example (answers up to 16 MiB, timeout 60 s, connect 10 s, gzip)"));
+        assert!(lines.iter().any(|line| line
+            == "error: status: the request x is refused (timeout and connect_timeout are 1 to 300 seconds)"));
     }
 
     /// A plugin of API 2 that publishes the channel `alarms`, and one that reads it.
@@ -5006,9 +5332,11 @@ mod tests {
         }
     }
 
-    /// The example plugins alarm-feed and alarm-hint as built from examples/plugins: the token
-    /// from the keyring goes in the header to the server, the alarms through the channel to the
-    /// hint and to quick connect. Run by the CI job Tests, which builds the two modules.
+    /// The example plugins alarm-feed and alarm-hint (API 3) as built from examples/plugins: the
+    /// start call and the timer ask the server with the token from the keyring in the header,
+    /// the alarms go through the channel to the header element and to quick connect, and the
+    /// alarm-feed's store tells new alarms from seen ones (a notice and a desktop notification).
+    /// Run by the CI job Tests, which builds the two modules.
     #[test]
     #[ignore = "needs alarm_feed.wasm and alarm_hint.wasm in PATINA_EXAMPLES_WASM (CI job Tests)"]
     fn plugin_examples_end_to_end() {
@@ -5022,11 +5350,25 @@ mod tests {
             std::fs::read(dir.join(name)).unwrap_or_else(|error| panic!("{name}: {error}"))
         };
         let runtime = Runtime::start().unwrap();
+        // alarm-feed keeps what it has seen in its store (in memory here).
+        let kv = crate::plugin::store::Store::memory("alarm-feed", crate::plugin::store::MAX_TOTAL);
         runtime
-            .load("alarm-feed", wasm("alarm_feed.wasm"), super::LOAD_TIMEOUT)
+            .load_with(
+                "alarm-feed",
+                wasm("alarm_feed.wasm"),
+                super::LOAD_TIMEOUT,
+                3,
+                Some(kv.clone()),
+            )
             .unwrap();
         runtime
-            .load("alarm-hint", wasm("alarm_hint.wasm"), super::LOAD_TIMEOUT)
+            .load_with(
+                "alarm-hint",
+                wasm("alarm_hint.wasm"),
+                super::LOAD_TIMEOUT,
+                3,
+                None,
+            )
             .unwrap();
         let server = Server::start(Leaf::Trusted);
         let timeouts = crate::updater::Timeouts {
@@ -5050,6 +5392,8 @@ mod tests {
             )
             .unwrap();
         let mut app = crate::test_env::app();
+        let recorder = crate::notify::tests::Recorder::default();
+        app.notifier = Arc::new(recorder.clone());
         app.plugins = Plugins::with_fetcher(
             vec![
                 fixtures::installed_from(include_str!(
@@ -5063,9 +5407,9 @@ mod tests {
             fetcher.clone(),
         );
         app.plugins.set_store(store.clone());
-        // A refresh, as `call_plugin` makes it, here on this thread.
-        let refresh = |app: &mut App| {
-            let job = app.plugin_job("alarm-feed", &Call::Refresh).unwrap();
+        // A start or timer call of alarm-feed, as `call_plugin` makes it, here on this thread.
+        let poll = |app: &mut App, call: Call| {
+            let job = app.plugin_job("alarm-feed", &call).unwrap();
             let ran = exchange::execute(
                 job,
                 &runtime,
@@ -5074,10 +5418,10 @@ mod tests {
                 app.plugins.log.as_ref(),
             );
             let answer = String::from_utf8(ran.result.expect("an answer")).unwrap();
-            reply_of(app, "alarm-feed", Kind::Refresh, &answer);
+            reply_of(app, "alarm-feed", Kind::Timer, &answer);
             (answer, ran.notes)
         };
-        let (answer, notes) = refresh(&mut app);
+        let (answer, notes) = poll(&mut app, Call::Start);
         assert!(notes.is_empty(), "{notes:?}");
         // The plugin asked its approved server; the request carried the token in its header.
         assert_eq!(
@@ -5105,20 +5449,28 @@ mod tests {
             .plugin_log()
             .iter()
             .all(|entry| !format!("{entry:?}").contains("tok3n")));
+        // The answer started the timer; the first list only filled the store (no news).
+        assert!(!app.plugins.find("alarm-feed").unwrap().timers.is_empty());
+        assert!(kv.get(b"seen").unwrap().is_some());
+        assert!(recorder.sent().is_empty());
         // The channel carries the summary to alarm-hint.
         assert_eq!(
             channels_of(&app, "alarm-hint")["alarm-feed.alarms"]["data"],
-            serde_json::json!({"count": 2, "hosts": ["cam-7.example.org", "db-1.example.org"]})
+            serde_json::json!({"count": 2, "hosts": ["cam-7.example.org", "db-1.example.org"],
+                "worst": null})
         );
-        // alarm-hint turns it into the hint in the header ...
+        // alarm-hint turns it into its header element ...
         let job = app.plugin_job("alarm-hint", &Call::Status).unwrap();
         let ran = exchange::execute(job, &runtime, None, None, app.plugins.log.as_ref());
         let answer = String::from_utf8(ran.result.expect("an answer")).unwrap();
         reply_of(&mut app, "alarm-hint", Kind::Status, &answer);
-        assert_eq!(
-            app.w.plugin_hint.as_ref().map(|hint| hint.text.as_str()),
-            Some("2 open alarms: cam-7, db-1")
-        );
+        let items: Vec<&str> = app
+            .w
+            .plugin_items
+            .iter()
+            .map(|item| item.text.as_str())
+            .collect();
+        assert_eq!(items, ["2 open alarms: cam-7, db-1"]);
         // ... and offers the hosts in quick connect.
         let sources = app.plugin_host_sources();
         assert_eq!(sources.len(), 1);
@@ -5129,12 +5481,168 @@ mod tests {
             .map(|host| host.name)
             .collect();
         assert_eq!(names, ["cam-7.example.org", "db-1.example.org"]);
-        // Without a token nothing is sent, and the user gets a note. (The channel is not checked
-        // here: a second publish within seconds is limited by design.)
+        // A new critical alarm at the next tick: a notice and a desktop notification. (The
+        // channel is not checked here: a second publish within seconds is limited by design.)
+        server.set_file(
+            "/api/v1/alarms",
+            200,
+            br#"{"alarms":[{"host":"cam-7.example.org"},{"host":"db-1.example.org"},
+                {"host":"web-2.example.org","severity":"critical","text":"down"}]}"#
+                .to_vec(),
+        );
+        let (_, notes) = poll(
+            &mut app,
+            Call::Timer {
+                name: "poll".to_owned(),
+            },
+        );
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(
+            app.w.toast.as_ref().map(|toast| toast.text.as_str()),
+            Some("1 new alarm: web-2")
+        );
+        assert_eq!(recorder.sent().len(), 1);
+        // Without a token nothing is sent, and the user gets a note.
         store.delete("alarm-feed").unwrap();
-        let (_, notes) = refresh(&mut app);
+        let (_, notes) = poll(
+            &mut app,
+            Call::Timer {
+                name: "poll".to_owned(),
+            },
+        );
         assert_eq!(notes, [Note::SecretMissing]);
-        assert_eq!(server.seen().len(), 1, "nothing sent without the token");
+        assert_eq!(server.seen().len(), 2, "nothing sent without the token");
+    }
+
+    /// The example plugin alarm-list (API 3) as built from examples/plugins: the start call
+    /// fetches about a megabyte of alarms (gzip, with the token), keeps them in the plugin's store,
+    /// sets the header element and announces the critical alarms once; its sidebar shows all of
+    /// them from the store. Run by the CI job Tests, which builds the module.
+    #[test]
+    #[ignore = "needs alarm_list.wasm in PATINA_EXAMPLES_WASM (CI job Tests)"]
+    fn plugin_example_alarm_list_end_to_end() {
+        use crate::plugin::secret::{self, MemoryStore, SecretStore, Token};
+        use crate::test_https::{Leaf, Server, ALARM_LIST};
+        let dir = std::env::var_os("PATINA_EXAMPLES_WASM")
+            .map(std::path::PathBuf::from)
+            .expect("PATINA_EXAMPLES_WASM: the folder with the built example plugins");
+        let wasm = std::fs::read(dir.join("alarm_list.wasm")).expect("alarm_list.wasm");
+        let manifest = include_str!("../examples/plugins/alarm-list/manifest.toml");
+        let runtime = Runtime::start().unwrap();
+        let kv = crate::plugin::store::Store::memory("alarm-list", crate::plugin::store::MAX_TOTAL);
+        runtime
+            .load_with("alarm-list", wasm, super::LOAD_TIMEOUT, 3, Some(kv.clone()))
+            .unwrap();
+        let server = Server::start(Leaf::Trusted);
+        let timeouts = crate::updater::Timeouts {
+            connect: Duration::from_secs(5),
+            read: Duration::from_secs(10),
+            total: Duration::from_secs(20),
+        };
+        let fetcher = Arc::new(ToLocal {
+            net: crate::plugin_net::Net::for_tests(server.ca(), timeouts),
+            host: crate::plugin::net::parse_host_entry(&format!("localhost:{}", server.port()))
+                .unwrap(),
+            asked: Mutex::new(Vec::new()),
+        });
+        let tokens = Arc::new(MemoryStore::default());
+        tokens
+            .set(
+                "alarm-list",
+                &secret::key_attr(None),
+                "API token",
+                &Token::new("tok3n-list").unwrap(),
+            )
+            .unwrap();
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::with_fetcher(
+            vec![fixtures::installed_from(manifest)],
+            Arc::new(runtime.clone()),
+            fetcher.clone(),
+        );
+        app.plugins.set_store(tokens.clone());
+        let run = |app: &App, call: &Call| {
+            let job = app.plugin_job("alarm-list", call).unwrap();
+            let ran = exchange::execute(
+                job,
+                &runtime,
+                Some(&*fetcher),
+                Some(&*tokens),
+                app.plugins.log.as_ref(),
+            );
+            assert!(ran.notes.is_empty(), "{:?}", ran.notes);
+            ran.result.expect("an answer")
+        };
+        // The start call: one request with the token, the answer came compressed.
+        let answer = String::from_utf8(run(&app, &Call::Start)).unwrap();
+        assert_eq!(
+            *fetcher.asked.lock().unwrap(),
+            ["https://alarms.example.com/api/v2/alarms"]
+        );
+        let seen = server.seen();
+        let header = |name: &str| {
+            seen[0]
+                .headers
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.clone())
+        };
+        assert_eq!(
+            header("authorization").as_deref(),
+            Some("Bearer tok3n-list")
+        );
+        assert!(header("accept-encoding").is_some_and(|value| value.contains("gzip")));
+        assert!(crate::test_https::alarm_list().len() > 1_000_000);
+        // Header, notice and timer; Patina takes all of it.
+        let parsed: serde_json::Value = serde_json::from_str(&answer).unwrap();
+        let quarter = ALARM_LIST / 4;
+        assert_eq!(
+            parsed["actions"][0]["header"]["text"],
+            format!("{quarter} critical · {quarter} major")
+        );
+        assert!(parsed["actions"][1]["notice"]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with(&format!("{quarter} new critical alarms: host-")));
+        assert_eq!(
+            parsed["timers"][0],
+            serde_json::json!({"name": "poll", "every_secs": 60})
+        );
+        reply_of(&mut app, "alarm-list", Kind::Timer, &answer);
+        assert_eq!(
+            app.w
+                .plugin_items
+                .iter()
+                .map(|item| item.text.as_str())
+                .collect::<Vec<_>>(),
+            [format!("{quarter} critical · {quarter} major")],
+            "the header element is set"
+        );
+        assert!(app.w.toast.is_some(), "the notice shows");
+        // The store holds the list and the critical alarms seen.
+        assert!(kv.get(b"cache").unwrap().unwrap().len() > 500_000);
+        assert!(kv.get(b"seen").unwrap().is_some());
+        // The sidebar opens from the store: every alarm in one table, grouped and valid.
+        let panel = Call::Panel {
+            panel: "alarms".to_owned(),
+            event: crate::plugin::ui::Event::Open,
+        };
+        let tree = crate::plugin::ui::parse_answer(&run(&app, &panel))
+            .expect("a valid sidebar")
+            .tree
+            .expect("a tree");
+        let table = tree.table("alarms").expect("the table");
+        assert_eq!(table.rows.len(), ALARM_LIST);
+        assert_eq!(server.seen().len(), 1, "the sidebar did not ask the server");
+        // The next start: the same alarms are not announced again.
+        let again: serde_json::Value = serde_json::from_slice(&run(&app, &Call::Start)).unwrap();
+        assert_eq!(again["actions"].as_array().unwrap().len(), 1);
+        // The token never reaches the plugin or the log.
+        assert!(!answer.contains("tok3n"));
+        assert!(app
+            .plugin_log()
+            .iter()
+            .all(|entry| !format!("{entry:?}").contains("tok3n")));
     }
 
     #[test]
@@ -5652,6 +6160,47 @@ mod tests {
         assert!(app.w.toast.is_none(), "no toast");
         assert!(app.notices.is_empty(), "{:?}", app.notices);
         assert_eq!(outcomes(&app, Right::Palette), [Outcome::Refused; 4]);
+    }
+
+    #[test]
+    fn a_new_plugin_starts_with_everything_it_asks_for_within_the_policy() {
+        use crate::policy::{self, Policy, Server};
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::none();
+        let file = fixtures::unsigned(NET, &fixtures::echo_wasm());
+        let review = crate::plugin::install::inspect_bytes(
+            &file,
+            std::path::Path::new("/x/net.patina-plugin"),
+            dir.path(),
+        )
+        .unwrap();
+        app.plugins.review = Some(review);
+        // The review is the one confirmation: every right and every server is ticked.
+        assert_eq!(
+            app.plugin_review_defaults(),
+            [Right::Network, Right::Status, Right::Palette].into()
+        );
+        let both: std::collections::BTreeSet<String> =
+            ["alarms.example.com".to_owned(), "other.example".to_owned()].into();
+        assert_eq!(app.plugin_review_default_hosts(), both);
+        // The system policy filters what is ticked.
+        policy::set_policy_for_test(Policy {
+            denied_rights: [Right::Status].into(),
+            servers: Some(vec![Server::Exact(
+                crate::plugin::net::parse_host_entry("other.example").unwrap(),
+            )]),
+            ..Policy::unrestricted()
+        });
+        assert_eq!(
+            app.plugin_review_defaults(),
+            [Right::Network, Right::Palette].into()
+        );
+        assert_eq!(
+            app.plugin_review_default_hosts(),
+            ["other.example".to_owned()].into()
+        );
+        policy::set_policy_for_test(Policy::unrestricted());
     }
 
     #[test]
@@ -6339,5 +6888,29 @@ mod tests {
             &runtime,
         );
         assert!(!ok);
+    }
+}
+
+#[cfg(test)]
+mod store_tests {
+    use super::remove_plugin;
+    use crate::plugin::secret::MemoryStore;
+    use crate::plugin::store;
+
+    /// Removing a plugin removes what it stored; a reinstall starts empty.
+    #[test]
+    fn removing_a_plugin_removes_its_store() {
+        let dir = crate::test_dir::TempDir::new();
+        let kv = store::open(dir.path(), "net", store::MAX_TOTAL);
+        kv.set(b"filters", b"[1,2]".to_vec()).unwrap();
+        kv.flush();
+        assert!(store::dir(dir.path(), "net").join(store::FILE).exists());
+        assert_eq!(
+            remove_plugin(dir.path(), "net".into(), &MemoryStore::missing(), &[], None),
+            (Ok("net".to_owned()), None)
+        );
+        assert!(std::fs::symlink_metadata(store::dir(dir.path(), "net")).is_err());
+        let again = store::open(dir.path(), "net", store::MAX_TOTAL);
+        assert_eq!(again.get(b"filters"), Ok(None));
     }
 }

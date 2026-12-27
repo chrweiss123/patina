@@ -43,8 +43,10 @@ use crate::theme::{self, dim, ButtonKind, PillKind};
 mod form;
 mod repos;
 mod tiles;
+mod trust;
 
 pub use form::{Edit, Form};
+pub use trust::TrustSnapshot;
 
 /// The id of the path field.
 pub const PATH_FIELD: &str = "plugins-path";
@@ -135,6 +137,14 @@ pub enum Request {
         repo: String,
         name: String,
     },
+    /// Mark a repository (id) trusted or not.
+    SetRepoTrusted(String, bool),
+    /// Mark a signing key line trusted (with who it belongs to) or not.
+    SetKeyTrusted {
+        key: String,
+        label: String,
+        on: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -215,6 +225,8 @@ pub enum Msg {
         repo: String,
         name: String,
     },
+    /// Trusted sources: "Trust…", its answer, "Stop trusting".
+    Trust(trust::Msg),
 }
 
 /// Where an installed plugin stands, as the page shows it.
@@ -460,6 +472,8 @@ pub struct Snapshot {
     pub check_daily: bool,
     /// Why the last change of a repository or the last install from one failed.
     pub repo_error: Option<String>,
+    /// The trusted repositories and signing keys.
+    pub trusted: TrustSnapshot,
 }
 
 /// A plugin repository.
@@ -527,6 +541,8 @@ pub struct State {
     pub add: Option<repos::AddForm>,
     /// The repository whose "Remove" waits for the answer (id).
     pub confirm_repo_remove: Option<String>,
+    /// The source whose "Trust…" waits for the answer.
+    pub trust_ask: Option<trust::Ask>,
     pub data: Snapshot,
 }
 
@@ -918,6 +934,7 @@ impl State {
             // Not while a fetch runs: it would write the removed repository's list back.
             Msg::RepoRemoveConfirm if self.data.fetching => None,
             Msg::RepoRemoveConfirm => self.confirm_repo_remove.take().map(Request::RemoveRepo),
+            Msg::Trust(inner) => trust::update(self, inner),
             Msg::AddOpen => {
                 if !policy::current().user_repos_allowed() {
                     return None;
@@ -1119,6 +1136,14 @@ fn right_hint(right: Right) -> Option<String> {
         ),
         Right::RuleSuggest => Some(
             tr("Shown in Settings → Rules: you accept each one, and none runs without asking.")
+                .to_owned(),
+        ),
+        Right::Notify => Some(
+            tr("Shown by your desktop with the plugin's name; presentation mode masks their text.")
+                .to_owned(),
+        ),
+        Right::Panel => Some(
+            tr("Drawn by Patina in its own style. Hosts open the usual way (a live pane asks first), text goes to the input line without Enter.")
                 .to_owned(),
         ),
         Right::PaneGit => Some(
@@ -1346,7 +1371,7 @@ fn plugin_page<'a>(state: &'a State, form: &'a Form, row: &'a Row) -> Element<'a
     let mut sections = vec![form::head(row)];
     sections.extend(form::settings_section(state, form, row));
     sections.push(rights_section(row));
-    sections.push(about_section(row));
+    sections.push(about_section(state, row));
     page(sections)
 }
 
@@ -1556,7 +1581,7 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
     }
     rows.extend(trust_rows(state, &review.trust));
     if let Some(diff) = review.diff.as_ref().filter(|diff| !diff.is_empty()) {
-        rows.extend(diff_rows(diff));
+        rows.extend(diff_rows(diff, matches!(review.trust, Trust::Known { .. })));
     }
     rows.push(sub_heading(tr("What it may do")));
     let servers = !review.hosts.is_empty();
@@ -1618,7 +1643,8 @@ fn review_section<'a>(state: &'a State, review: &'a ReviewInfo) -> Element<'a, M
 
 /// What an update asks for that the installed version did not (in copper), and what it no
 /// longer asks for.
-fn diff_rows<'a>(diff: &RightsDiff) -> Vec<Element<'a, Message>> {
+/// `same_key`: signed with the remembered key, so new rights and servers are ticked.
+fn diff_rows<'a>(diff: &RightsDiff, same_key: bool) -> Vec<Element<'a, Message>> {
     let mut rows = vec![sub_heading(tr("Changes"))];
     let labels = |rights: &[Right]| {
         rights
@@ -1672,7 +1698,12 @@ fn diff_rows<'a>(diff: &RightsDiff) -> Vec<Element<'a, Message>> {
     }
     if diff.needs_attention() {
         rows.push(muted(
-            tr("New rights and servers start off; you switch them on.").to_owned(),
+            if same_key {
+                tr("New rights and servers are ticked; untick what you do not want.")
+            } else {
+                tr("New rights and servers start off; you switch them on.")
+            }
+            .to_owned(),
         ));
     }
     rows
@@ -1730,7 +1761,7 @@ fn rights_section(row: &Row) -> Element<'_, Message> {
 }
 
 /// Who made a plugin, where it came from, its signature and folder, and why it does not run.
-fn about_section(row: &Row) -> Element<'_, Message> {
+fn about_section<'a>(state: &State, row: &'a Row) -> Element<'a, Message> {
     let mut rows: Vec<Element<'_, Message>> = vec![
         muted(fill(
             tr("Version {version} by {author}"),
@@ -1747,6 +1778,7 @@ fn about_section(row: &Row) -> Element<'_, Message> {
         Some(key) => {
             rows.push(muted(tr("Signed with the key:").to_owned()));
             rows.push(key_text(key));
+            rows.extend(trust::key_rows(state, row));
         }
         None => rows.push(error_hint(tr("Not signed.").to_owned())),
     }
@@ -1918,6 +1950,18 @@ pub fn log_line(entry: &Entry) -> String {
         if net.token {
             parts.push(tr("with token").to_owned());
         }
+    }
+    if let Some(source) = &entry.trusted {
+        // `repo.<id>` or `key.<key line>`: the id, or the end of the key.
+        let shown = match source.split_once('.') {
+            Some(("key", key)) => plugin::repo::short_key(key),
+            Some((_, id)) => id.to_owned(),
+            None => source.clone(),
+        };
+        parts.push(fill(
+            tr("from trusted source {source}"),
+            &[("source", &shown)],
+        ));
     }
     parts.push(entry.outcome.label().to_owned());
     if let Some(count) = entry.count {
@@ -2436,6 +2480,7 @@ mod tests {
             count: Some(2),
             net: None,
             repo: None,
+            trusted: None,
         };
         assert_eq!(
             log_line(&entry),
@@ -2545,6 +2590,7 @@ mod tests {
                     count: None,
                     net: None,
                     repo: None,
+                    trusted: None,
                 }],
                 ..Snapshot::default()
             });
@@ -3490,6 +3536,7 @@ hosts = ["tickets.example.com"]
                 token: false,
             }),
             repo: Some(crate::plugin::actlog::RepoWhat::Index),
+            trusted: None,
         };
         assert_eq!(
             log_line(&entry),

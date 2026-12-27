@@ -1,22 +1,29 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Example plugin "github": shows the pull request and the CI status of the branch in the focused
-//! pane as a hint in the header, such as `owner/repo · PR #12 open · CI passed` (plugin API 2).
+//! pane in its own element of the header, such as `PR #12 open · CI passed` with a green check
+//! (plugin API 3).
 //!
 //! With the right `pane.git` the `status` and `command` calls carry the Git repository of the
-//! focused pane ([`Request::git`]). If its remote is on github.com, the plugin asks Patina for two
-//! requests to https://api.github.com in one answer: the newest pull request of the branch and
-//! the check runs of its last commit. Both go with the token (`[secret]`; Patina adds it from the
-//! system keyring, the plugin never sees it). If no token is saved, the keyring is locked or
-//! there is none, it asks once more without the token (a second round): public repositories
-//! work without one. The `fetched` call carries no `git`, so the answer keeps the repository and
-//! the branch in its `state`.
+//! focused pane ([`Request::git`]). Timer calls do not, so the plugin keeps `status_interval`
+//! for its regular look instead of a timer. If the remote is on github.com, the plugin asks
+//! Patina for two requests to https://api.github.com in one answer: the newest pull request of
+//! the branch and the check runs of its last commit. Both go with the token (`[secret]`; Patina
+//! adds it from the system keyring, the plugin never sees it). If no token is saved, the keyring
+//! is locked or there is none, it asks once more without the token (a second round): public
+//! repositories work without one. The `fetched` call carries no `git`, so the answer keeps the
+//! repository and the branch in its `state`.
 //!
-//! The hint shows only what the plugin checked or counted itself: the repository path (letters,
-//! digits and `._-`), the number of the pull request and fixed words. Nothing of a response body
-//! (no titles, no messages) reaches the header.
+//! The header element (right `status`) has the colour and the icon of the CI state; a click runs
+//! the command again. Its text holds only what the plugin checked or counted itself: the number
+//! of the pull request and fixed words. Only its tooltip shows the repository path (checked:
+//! letters, digits and `._-`), the branch and the pull request's title, which Patina makes one
+//! line without hidden characters and cuts like every plugin text. The command also answers with
+//! a notice, so the user sees at once that it ran; problems (token refused, rate limit, …) are a
+//! notice there and an amber element in the header, never an error answer.
 
+use patina_plugin_sdk::display::{Click, Header, Level, Notice, Tone};
 use patina_plugin_sdk::{
-    Call, Fetch, FetchResponse, Request, Response, MAX_STATE, MAX_STATUS_CHARS,
+    Action, Call, Fetch, FetchResponse, Request, Response, MAX_STATE, MAX_STATUS_CHARS,
 };
 use serde::{Deserialize, Serialize};
 
@@ -29,8 +36,11 @@ const COMMAND: &str = "github-status";
 /// The ids of the two requests.
 const PR: &str = "pr";
 const CI: &str = "ci";
-/// How long a hint stays: a little longer than `status_interval`, so it lasts until the next one.
-const SECS: u32 = 185;
+/// The check runs asked for: API 3 answers may be large (16 MiB without asking), so a page of 100
+/// (about half a megabyte) fits easily, gzip-compressed on the way.
+const RUNS: u32 = 100;
+/// The most characters of the pull request's title in the tooltip.
+const MAX_TITLE: usize = 120;
 /// The longest branch name the plugin asks for (encoded at most three times as long: well within
 /// GitHub's and Patina's URL limits).
 const MAX_BRANCH: usize = 200;
@@ -59,6 +69,8 @@ struct PullRequest {
     draft: bool,
     #[serde(default)]
     merged_at: Option<String>,
+    #[serde(default)]
+    title: String,
 }
 
 /// The check runs of a commit.
@@ -80,18 +92,22 @@ pub fn handle(request: &Request) -> Response {
     match request.call() {
         Call::Status => match target(request) {
             Some(state) => ask(&state),
-            None => Response::empty(),
+            // The focused pane shows no GitHub repository (any more): the element goes.
+            None => Response::header(None),
         },
         Call::Command(COMMAND) => match target(request) {
             Some(state) => ask(&state),
-            // An error always reaches the user, also without the right `status`.
-            None => Response::error(if request.german() {
-                "Kein GitHub-Repository im aktiven Pane"
-            } else {
-                "No GitHub repository in the focused pane"
-            }),
+            // A notice needs no right: it reaches the user also without `status`.
+            None => Response::notice(Notice::new(
+                if request.german() {
+                    "Kein GitHub-Repository im aktiven Pane"
+                } else {
+                    "No GitHub repository in the focused pane"
+                },
+                Level::Warning,
+            )),
         },
-        Call::Fetched("status" | "command") => fetched(request),
+        Call::Fetched(origin @ ("status" | "command")) => fetched(request, origin == "command"),
         // Every other call: nothing to do.
         _ => Response::empty(),
     }
@@ -136,7 +152,7 @@ fn ask(state: &State) -> Response {
         ),
         (
             CI,
-            format!("{base}/commits/{branch}/check-runs?per_page=10"),
+            format!("{base}/commits/{branch}/check-runs?per_page={RUNS}"),
         ),
     ]
     .map(|(id, url)| {
@@ -167,8 +183,9 @@ fn encode(text: &str) -> String {
         .collect()
 }
 
-/// The responses: one hint, or round 2 without the token.
-fn fetched(request: &Request) -> Response {
+/// The responses: the header element (and a notice for the command), or round 2 without the
+/// token.
+fn fetched(request: &Request, command: bool) -> Response {
     let Some(state) = request
         .state
         .as_deref()
@@ -191,14 +208,61 @@ fn fetched(request: &Request) -> Response {
         });
     }
     let german = request.german();
-    let tail = match problem(pr).or_else(|| problem(ci)) {
+    let shown = match problem(pr).or_else(|| problem(ci)) {
         Some(Problem::NotFound) if state.retry.as_deref() == Some("secret-locked") => {
-            Problem::Locked.text(german).to_owned()
+            Shown::problem(Problem::Locked, german)
         }
-        Some(problem) => problem.text(german).to_owned(),
-        None => format!("{} · {}", pull_request(pr, german), checks(ci, german)),
+        Some(problem) => Shown::problem(problem, german),
+        None => {
+            let (pr, title) = pull_request(pr, german);
+            let (ci, tone, icon) = checks(ci, german);
+            Shown {
+                text: format!("{pr} · {ci}"),
+                title,
+                tone,
+                icon,
+            }
+        }
     };
-    Response::status(&fit(&state.repo, &tail), SECS)
+    let mut tip = format!("{} · {}", state.repo, state.branch);
+    if let Some(title) = &shown.title {
+        tip.push_str(&format!(" · {title}"));
+    }
+    let header = Header::new(&shown.text, shown.tone)
+        .icon(shown.icon)
+        .tip(&tip)
+        .click(Click::Command(COMMAND.to_owned()));
+    if !command {
+        return Response::header(Some(header));
+    }
+    let level = match shown.tone {
+        Tone::Ok | Tone::Info | Tone::Neutral => Level::Info,
+        Tone::Warning | Tone::Error => Level::Warning,
+    };
+    Response::actions(vec![
+        Action::Header(Some(header)),
+        Action::Notice(Notice::new(&fit(&state.repo, &shown.text), level)),
+    ])
+}
+
+/// What the header element shows.
+struct Shown {
+    text: String,
+    /// The pull request's title, for the tooltip only.
+    title: Option<String>,
+    tone: Tone,
+    icon: &'static str,
+}
+
+impl Shown {
+    fn problem(problem: Problem, german: bool) -> Self {
+        Self {
+            text: problem.text(german).to_owned(),
+            title: None,
+            tone: Tone::Warning,
+            icon: "alert",
+        }
+    }
 }
 
 /// What stops the plugin from showing the status.
@@ -260,17 +324,20 @@ fn problem(response: Option<&FetchResponse>) -> Option<Problem> {
     }
 }
 
-/// The newest pull request of the branch: `PR #12 open`, … or `no PR`.
-fn pull_request(response: Option<&FetchResponse>, german: bool) -> String {
+/// The newest pull request of the branch: `PR #12 open`, … or `no PR`, and its title.
+fn pull_request(response: Option<&FetchResponse>, german: bool) -> (String, Option<String>) {
     let newest = response
         .filter(|response| response.ok())
         .and_then(FetchResponse::json::<Vec<PullRequest>>)
         .map(|list| list.into_iter().next());
     let Some(newest) = newest else {
-        return if german { "PR unbekannt" } else { "PR unknown" }.to_owned();
+        return (
+            if german { "PR unbekannt" } else { "PR unknown" }.to_owned(),
+            None,
+        );
     };
     let Some(pr) = newest else {
-        return if german { "kein PR" } else { "no PR" }.to_owned();
+        return (if german { "kein PR" } else { "no PR" }.to_owned(), None);
     };
     let state = match (pr.state.as_str(), pr.draft, pr.merged_at.is_some(), german) {
         (_, _, true, false) => "merged",
@@ -282,11 +349,14 @@ fn pull_request(response: Option<&FetchResponse>, german: bool) -> String {
         (_, _, _, false) => "closed",
         (_, _, _, true) => "geschlossen",
     };
-    format!("PR #{} {state}", pr.number)
+    let title: String = pr.title.chars().take(MAX_TITLE).collect();
+    let title = (!title.trim().is_empty()).then(|| format!("#{}: {title}", pr.number));
+    (format!("PR #{} {state}", pr.number), title)
 }
 
-/// The CI status of the branch's last commit, from its first 10 check runs.
-fn checks(response: Option<&FetchResponse>, german: bool) -> &'static str {
+/// The CI status of the branch's last commit, from its first [`RUNS`] check runs: the words, the
+/// colour and the icon of the header element.
+fn checks(response: Option<&FetchResponse>, german: bool) -> (&'static str, Tone, &'static str) {
     let runs = response
         .filter(|response| response.ok())
         .and_then(FetchResponse::json::<CheckRuns>);
@@ -296,26 +366,24 @@ fn checks(response: Option<&FetchResponse>, german: bool) -> &'static str {
             Some("failure" | "timed_out" | "cancelled" | "action_required" | "startup_failure")
         )
     };
-    let words = match runs {
-        None => ("CI unknown", "CI unbekannt"),
+    let (en, de, tone, icon) = match runs {
+        None => ("CI unknown", "CI unbekannt", Tone::Neutral, "eye"),
         Some(runs) if runs.total_count == 0 || runs.check_runs.is_empty() => {
-            ("no checks", "keine Checks")
+            ("no checks", "keine Checks", Tone::Neutral, "eye")
         }
-        Some(runs) if runs.check_runs.iter().any(failed) => ("CI failed", "CI fehlgeschlagen"),
+        Some(runs) if runs.check_runs.iter().any(failed) => {
+            ("CI failed", "CI fehlgeschlagen", Tone::Error, "alert")
+        }
         Some(runs) if runs.check_runs.iter().any(|run| run.status != "completed") => {
-            ("CI running", "CI läuft")
+            ("CI running", "CI läuft", Tone::Info, "hourglass")
         }
-        Some(_) => ("CI passed", "CI erfolgreich"),
+        Some(_) => ("CI passed", "CI erfolgreich", Tone::Ok, "check"),
     };
-    if german {
-        words.1
-    } else {
-        words.0
-    }
+    (if german { de } else { en }, tone, icon)
 }
 
-/// `repo · tail` in at most [`MAX_STATUS_CHARS`] characters: a long repository path is cut,
-/// the status always stays whole.
+/// `repo · tail` in at most [`MAX_STATUS_CHARS`] characters (the notice of the command): a long
+/// repository path is cut, the status always stays whole.
 fn fit(repo: &str, tail: &str) -> String {
     let room = MAX_STATUS_CHARS.saturating_sub(" · ".chars().count() + tail.chars().count());
     let repo = if repo.chars().count() <= room {
@@ -342,7 +410,7 @@ mod tests {
             .map(|git| format!(r#","git":{git}"#))
             .unwrap_or_default();
         serde_json::from_str(&format!(
-            r#"{{"api":2,"call":"{call}","command":"github-status","lang":"{lang}"{git}}}"#
+            r#"{{"api":3,"call":"{call}","command":"github-status","lang":"{lang}"{git}}}"#
         ))
         .unwrap()
     }
@@ -358,7 +426,7 @@ mod tests {
 
     /// A `fetched` call for `origin` with the two responses.
     fn fetched_for(origin: &str, lang: &str, kept: &str, pr: Value, ci: Value) -> Request {
-        let request = json!({"api": 2, "call": "fetched", "for": origin, "lang": lang,
+        let request = json!({"api": 3, "call": "fetched", "for": origin, "lang": lang,
             "state": kept, "responses": [pr, ci]});
         serde_json::from_value(request).unwrap()
     }
@@ -368,14 +436,19 @@ mod tests {
         hint_in("en", pr, ci)
     }
 
+    /// The text of the header element of a status call's answer.
     fn hint_in(lang: &str, pr: Value, ci: Value) -> String {
-        let answer = handle(&fetched_for("status", lang, &state(None), pr, ci));
-        let json = serde_json::to_value(&answer).unwrap();
-        assert_eq!(json["actions"][0]["status"]["secs"], SECS, "{json}");
-        json["actions"][0]["status"]["text"]
+        header_of(&handle(&fetched_for("status", lang, &state(None), pr, ci)))["text"]
             .as_str()
             .unwrap()
             .to_owned()
+    }
+
+    /// The header element of an answer of a status call (its only action).
+    fn header_of(answer: &Response) -> Value {
+        let json = serde_json::to_value(answer).unwrap();
+        assert_eq!(json["actions"].as_array().unwrap().len(), 1, "{json}");
+        json["actions"][0]["header"].clone()
     }
 
     fn ok(id: &str, body: Value) -> Value {
@@ -401,7 +474,7 @@ mod tests {
     fn open_pr() -> Value {
         pr(
             json!([{"number": 12, "state": "open", "draft": false, "merged_at": null,
-            "title": "\u{1b}[31mignored"}]),
+            "title": "Fix the \u{1b}[31mparser"}]),
         )
     }
 
@@ -416,7 +489,7 @@ mod tests {
                 {"id": "pr", "method": "GET", "headers": headers, "secret": true,
                  "url": "https://api.github.com/repos/octo/patina/pulls?head=octo:feature%2Fx&state=all&per_page=1"},
                 {"id": "ci", "method": "GET", "headers": headers, "secret": true,
-                 "url": "https://api.github.com/repos/octo/patina/commits/feature%2Fx/check-runs?per_page=10"},
+                 "url": "https://api.github.com/repos/octo/patina/commits/feature%2Fx/check-runs?per_page=100"},
             ], "state": r#"{"repo":"octo/patina","branch":"feature/x"}"#})
         );
     }
@@ -427,7 +500,7 @@ mod tests {
         let json = serde_json::to_value(handle(&call("status", "en", Some(git)))).unwrap();
         assert_eq!(
             json["fetch"][1]["url"],
-            "https://api.github.com/repos/o.k/r_e-po/commits/fix%2F%C3%A4%20%231%26x/check-runs?per_page=10"
+            "https://api.github.com/repos/o.k/r_e-po/commits/fix%2F%C3%A4%20%231%26x/check-runs?per_page=100"
         );
         let kept: State = serde_json::from_str(json["state"].as_str().unwrap()).unwrap();
         assert_eq!(kept.branch, "fix/ä #1&x");
@@ -455,20 +528,27 @@ mod tests {
             Some(r#"{"branch":"main","remote":{"host":"github.com","path":"a/b?x=1"}}"#),
             Some(r#"{"branch":"main","remote":{"host":"github.com","path":"/b"}}"#),
         ] {
+            // The header element goes; the command says why it shows nothing.
             assert_eq!(
                 handle(&call("status", "en", git)),
-                Response::empty(),
+                Response::header(None),
                 "{git:?}"
             );
             assert_eq!(
                 handle(&call("command", "en", git)),
-                Response::error("No GitHub repository in the focused pane"),
+                Response::notice(Notice::new(
+                    "No GitHub repository in the focused pane",
+                    Level::Warning
+                )),
                 "{git:?}"
             );
         }
         assert_eq!(
             handle(&call("command", "de", None)),
-            Response::error("Kein GitHub-Repository im aktiven Pane")
+            Response::notice(Notice::new(
+                "Kein GitHub-Repository im aktiven Pane",
+                Level::Warning
+            ))
         );
         let long = format!(
             r#"{{"branch":"{}","remote":{{"host":"github.com","path":"o/p"}}}}"#,
@@ -476,7 +556,7 @@ mod tests {
         );
         assert_eq!(
             handle(&call("status", "en", Some(&long))),
-            Response::empty()
+            Response::header(None)
         );
     }
 
@@ -493,9 +573,38 @@ mod tests {
             open_pr(),
             passed(),
         ));
+        // The header element as for a status call, and a notice that says it ran.
+        let json = serde_json::to_value(&answer).unwrap();
         assert_eq!(
-            answer,
-            Response::status("octo/patina · PR #12 open · CI passed", SECS)
+            json,
+            json!({"actions": [
+                {"header": {"text": "PR #12 open · CI passed", "icon": "check", "level": "ok",
+                    "tip": "octo/patina · feature/x · #12: Fix the \u{1b}[31mparser",
+                    "click": {"command": "github-status"}}},
+                {"notice": {"text": "octo/patina · PR #12 open · CI passed", "level": "info"}},
+            ]})
+        );
+        // A problem is a warning, never an error answer.
+        let refused = |id: &str| json!({"id": id, "status": 401, "body": "{}"});
+        let answer = handle(&fetched_for(
+            "command",
+            "de",
+            &state(None),
+            refused(PR),
+            refused(CI),
+        ));
+        assert_eq!(answer.error, None);
+        let json = serde_json::to_value(&answer).unwrap();
+        assert_eq!(
+            json["actions"][1]["notice"],
+            json!({"text": "octo/patina · Token abgelehnt", "level": "warning"})
+        );
+        assert_eq!(
+            (
+                &json["actions"][0]["header"]["level"],
+                &json["actions"][0]["header"]["icon"]
+            ),
+            (&json!("warning"), &json!("alert"))
         );
         // Another command id: not this plugin's.
         let mut other = call("command", "en", Some(GIT));
@@ -535,10 +644,7 @@ mod tests {
                 failed(CI),
             ));
             assert!(again.fetch.is_empty(), "{again:?}");
-            assert_eq!(
-                again,
-                Response::status("octo/patina · GitHub unavailable", SECS)
-            );
+            assert_eq!(header_of(&again)["text"], "GitHub unavailable");
             let public = handle(&fetched_for(
                 "status",
                 "en",
@@ -546,23 +652,18 @@ mod tests {
                 open_pr(),
                 passed(),
             ));
-            assert_eq!(
-                public,
-                Response::status("octo/patina · PR #12 open · CI passed", SECS)
-            );
+            assert_eq!(header_of(&public)["text"], "PR #12 open · CI passed");
         }
         // A private repository behind a locked keyring: say that, not "add a token".
         let not_found = |id: &str| json!({"id": id, "status": 404, "body": "{}"});
-        assert_eq!(
-            handle(&fetched_for(
-                "status",
-                "en",
-                &state(Some("secret-locked")),
-                not_found(PR),
-                not_found(CI)
-            )),
-            Response::status("octo/patina · keyring locked", SECS)
-        );
+        let locked = handle(&fetched_for(
+            "status",
+            "en",
+            &state(Some("secret-locked")),
+            not_found(PR),
+            not_found(CI),
+        ));
+        assert_eq!(header_of(&locked)["text"], "keyring locked");
     }
 
     #[test]
@@ -597,11 +698,11 @@ mod tests {
         ] {
             assert_eq!(
                 hint(response.clone(), passed()),
-                format!("octo/patina · {en} · CI passed")
+                format!("{en} · CI passed")
             );
             assert_eq!(
                 hint_in("de", response, passed()),
-                format!("octo/patina · {de} · CI erfolgreich")
+                format!("{de} · CI erfolgreich")
             );
         }
     }
@@ -638,19 +739,67 @@ mod tests {
         ] {
             assert_eq!(
                 hint(open_pr(), response.clone()),
-                format!("octo/patina · PR #12 open · {en}")
+                format!("PR #12 open · {en}")
             );
             assert_eq!(
                 hint_in("de", open_pr(), response),
-                format!("octo/patina · PR #12 offen · {de}")
+                format!("PR #12 offen · {de}")
             );
         }
         for conclusion in ["failure", "cancelled", "action_required", "startup_failure"] {
             assert_eq!(
                 hint(open_pr(), ci(&[("completed", Some(conclusion))])),
-                "octo/patina · PR #12 open · CI failed"
+                "PR #12 open · CI failed"
             );
         }
+    }
+
+    #[test]
+    fn the_header_element_has_the_colour_and_the_icon_of_the_ci_state() {
+        for (response, level, icon) in [
+            (passed(), "ok", "check"),
+            (ci(&[("completed", Some("failure"))]), "error", "alert"),
+            (ci(&[("queued", None)]), "info", "hourglass"),
+            (ci(&[]), "neutral", "eye"),
+            (
+                json!({"id": CI, "status": 404, "body": "{}"}),
+                "warning",
+                "alert",
+            ),
+        ] {
+            let answer = handle(&fetched_for(
+                "status",
+                "en",
+                &state(None),
+                open_pr(),
+                response,
+            ));
+            let header = header_of(&answer);
+            assert_eq!(
+                (header["level"].as_str(), header["icon"].as_str()),
+                (Some(level), Some(icon))
+            );
+            assert_eq!(header["click"], json!({"command": "github-status"}));
+            assert!(header["tip"]
+                .as_str()
+                .unwrap()
+                .starts_with("octo/patina · feature/x"));
+        }
+        // A long title is cut for the tooltip; the header's own text never holds it.
+        let long = pr(json!([{"number": 3, "state": "open", "title": "t".repeat(500)}]));
+        let header = header_of(&handle(&fetched_for(
+            "status",
+            "en",
+            &state(None),
+            long,
+            passed(),
+        )));
+        assert_eq!(header["text"], "PR #3 open · CI passed");
+        let tip = header["tip"].as_str().unwrap();
+        assert!(
+            tip.ends_with(&format!("#3: {}", "t".repeat(MAX_TITLE))),
+            "{tip}"
+        );
     }
 
     #[test]
@@ -722,26 +871,26 @@ mod tests {
         ] {
             assert_eq!(
                 both(response.clone()),
-                (format!("octo/patina · {en}"), format!("octo/patina · {de}")),
+                (en.to_owned(), de.to_owned()),
                 "{response}"
             );
         }
         // A problem of only one response is enough; a missing response too.
         assert_eq!(
             hint(open_pr(), json!({"id": CI, "error": "timeout"})),
-            "octo/patina · GitHub unavailable"
+            "GitHub unavailable"
         );
         assert_eq!(
             hint(
                 open_pr(),
                 json!({"id": "other", "status": 200, "body": "{}"})
             ),
-            "octo/patina · GitHub unavailable"
+            "GitHub unavailable"
         );
     }
 
     #[test]
-    fn a_long_repository_path_is_cut_so_the_hint_fits() {
+    fn a_long_repository_path_is_cut_so_the_notice_fits() {
         let repo = format!("{}/{}", "o".repeat(39), "r".repeat(100));
         let kept = serde_json::to_string(&State {
             repo: repo.clone(),
@@ -752,9 +901,9 @@ mod tests {
         for lang in ["en", "de"] {
             let not_found = |id: &str| json!({"id": id, "status": 404, "body": "{}"});
             for (pr, ci) in [(open_pr(), passed()), (not_found(PR), not_found(CI))] {
-                let answer = handle(&fetched_for("status", lang, &kept, pr, ci));
+                let answer = handle(&fetched_for("command", lang, &kept, pr, ci));
                 let json = serde_json::to_value(&answer).unwrap();
-                let text = json["actions"][0]["status"]["text"].as_str().unwrap();
+                let text = json["actions"][1]["notice"]["text"].as_str().unwrap();
                 assert_eq!(text.chars().count(), MAX_STATUS_CHARS, "{text}");
                 assert!(text.starts_with("ooo") && text.contains("…"), "{text}");
             }
@@ -768,6 +917,8 @@ mod tests {
     #[test]
     fn other_calls_do_nothing() {
         for name in [
+            "start",
+            "timer",
             "hosts",
             "snippets",
             "refresh",

@@ -30,6 +30,56 @@ Settings → Policy shows what applies.
   while it runs).
 - It limits Patina, not the user (see [SECURITY.md](https://github.com/chrweiss123/patina/blob/main/SECURITY.md#system-policy)).
 
+## Plugins
+
+The section `[plugins]` limits what plugins may do, for every user. Without
+it plugins are open: users confirm a plugin's rights once when they install
+it.
+
+```toml
+[plugins]
+enabled = true            # false: no plugin is installed or loaded
+# Rights no plugin gets, whatever the user allows. Known rights: palette,
+# status, hosts, snippets, screen.read, pane.send, network, channel.publish,
+# channel.read, rule.events, rule.suggest, pane.git, notify, panel
+deny_rights = ["screen.read"]
+# Servers plugins may reach (without the line: any the user approves)
+allowed_servers = ["api.example.com", "*.corp.example.com"]
+trusted_sources = true    # see Trusted plugin sources below
+# trusted_repos = [...]
+# trusted_keys = [...]
+store_mib = 16            # see Plugin stores below
+
+# With one [[allowed_plugin]] or more, only the plugins they match are allowed:
+[[allowed_plugin]]
+key = "RWQ..."
+```
+
+| Key | What it does |
+|---|---|
+| `enabled` | `false` switches plugins off (also repositories and trusted sources) |
+| `deny_rights` | rights no plugin gets; a denied right is never ticked in the review and never granted from a trusted source. Includes the rights of plugin API 3: `notify` (desktop notifications) and `panel` ([plugin sidebars](plugin-sidebars.md)); `status` covers the header element too |
+| `allowed_servers` | the servers plugins may reach; an empty list allows none |
+| `trusted_sources`, `trusted_repos`, `trusted_keys` | whether and which repositories and signing keys users may trust ([below](#trusted-plugin-sources)) |
+| `store_mib` | the size of the plugins' key-value stores ([below](#plugin-stores)) |
+| `[[allowed_plugin]]` | only plugins that match an entry: `key` alone (every plugin signed with it), `name` and `key`, or `name` alone (weak) |
+
+A right id that is not known (a typo) denies every right, until it is fixed.
+
+## Plugin stores
+
+Plugins of API 3 have a key-value store of their own (at most 16 MiB each, in
+`~/.local/share/patina/plugin-data/<plugin>/`). `[plugins] store_mib` lowers
+that limit for every plugin:
+
+```toml
+[plugins]
+store_mib = 4   # 0 to 16 MiB; 0: plugins store nothing. More than 16 is 16.
+```
+
+A value that is not understood (not a whole number, negative) turns the stores
+off. Stores that already hold more keep what they hold; they only cannot grow.
+
 ## Plugin repositories and SSH tunnels
 
 The keys as Patina reads them (Patina 0.12; the commented example has them
@@ -69,7 +119,30 @@ loopback_only = false                         # true: listen on 127.0.0.1 or ::1
 - A value that is not understood makes that setting strictest (repositories
   off, no tunnel kind allowed, loopback only).
 
-More in [Plugins](plugins.md#plugin-repositories) and
+### Trusted plugin sources
+
+Users can mark plugin repositories and signing keys as trusted (Settings →
+Plugins); plugins from them install and update without the rights review.
+This is open by default; the policy can switch it off or limit it:
+
+```toml
+[plugins]
+trusted_sources = true   # false: nothing can be trusted, every install shows the review
+# Only these repositories (address) and signing keys (key line) may be trusted.
+# Without the line: any; an empty list: none.
+# trusted_repos = ["https://plugins.example.com/patina/"]
+# trusted_keys = ["RWQ..."]
+```
+
+- The check applies at every install: a source the user marked before the
+  policy forbade it is no longer trusted (the mark stays but has no effect).
+- `[plugins] enabled = false` switches trusted sources off as well;
+  `deny_rights` and `allowed_servers` still apply to plugins from trusted
+  sources (they never get a denied right or a server that is not allowed).
+- A value that is not understood makes that setting strictest (nothing
+  trusted, no repository, no key).
+
+More in [Plugins](plugins.md#trusted-sources) and
 [SSH tunnels](tunnels.md#system-policy).
 
 ## Input editor

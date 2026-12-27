@@ -1,23 +1,25 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Example plugin "alarm-hint": shows what "alarm-feed" publishes (plugin API 2).
+//! Example plugin "alarm-hint": shows what "alarm-feed" publishes (plugin API 3).
 //!
 //! The requests of a plugin carry the channels it may read (`channels`, by full name), so this
 //! plugin needs no network and no token: the user approves the channel `alarm-feed.alarms` once.
-//! Every `status_interval` seconds it turns the channel into a hint in the header ("3 open
-//! alarms: cam-7, cam-9, db-1 …"), and the hosts with alarms come to quick connect.
+//! Every `status_interval` seconds it turns the channel into its own element in the header
+//! ("3 open alarms: cam-7, cam-9, db-1 …"), red for a critical alarm, copper for a major one,
+//! with every host in the tooltip; the hosts with alarms come to quick connect with a badge.
 //!
-//! Its settings fields: `min-count` (a hint only from this many open alarms on) and `show-zero`
-//! (a hint "No open alarms" too).
+//! Its settings fields: `min-count` (the element shows only from this many open alarms on) and
+//! `show-zero` (a green "No open alarms" too).
 
-use patina_plugin_sdk::{Call, Host, Request, Response};
+use patina_plugin_sdk::display::{Header, Tone};
+use patina_plugin_sdk::{Call, Host, Request, Response, Severity};
 use serde::Deserialize;
 
 /// The channel of the manifest's `reads`.
 const FEED: &str = "alarm-feed.alarms";
-/// The most hosts a hint names.
+/// The most hosts the element's text names.
 const NAMED: usize = 3;
-/// How long a hint stays (a little longer than the status interval, so it does not flicker).
-const SECS: u32 = 35;
+/// The most hosts its tooltip names (Patina cuts the tooltip to 300 characters anyway).
+const TIP_NAMED: usize = 20;
 
 /// What alarm-feed publishes.
 #[derive(Deserialize)]
@@ -25,6 +27,9 @@ struct Alarms {
     count: Option<u64>,
     #[serde(default)]
     hosts: Vec<String>,
+    /// The highest severity of the open alarms (`minor`, `major`, `critical`), if any has one.
+    #[serde(default)]
+    worst: Option<String>,
     #[serde(default)]
     error: Option<String>,
 }
@@ -34,20 +39,19 @@ pub fn handle(request: &Request) -> Response {
         .channel(FEED)
         .and_then(|data| Alarms::deserialize(data).ok());
     match request.call() {
-        Call::Status => match alarms.and_then(|alarms| hint(&alarms, &Shown::of(request))) {
-            Some(text) => Response::status(&text, SECS),
-            None => Response::empty(),
-        },
+        Call::Status => {
+            Response::header(alarms.and_then(|alarms| element(&alarms, &Shown::of(request))))
+        }
         Call::Hosts => Response::hosts(
             alarms
-                .map(|alarms| alarms.hosts.iter().map(|name| Host::new(name)).collect())
+                .map(|alarms| hosts(&alarms, request.german()))
                 .unwrap_or_default(),
         ),
         _ => Response::empty(),
     }
 }
 
-/// When a hint shows, from the settings.
+/// When the element shows, from the settings.
 struct Shown {
     german: bool,
     /// Only from this many open alarms on.
@@ -70,11 +74,13 @@ impl Shown {
     }
 }
 
-/// The hint for `alarms`, `None` when there is none to show.
-fn hint(alarms: &Alarms, shown: &Shown) -> Option<String> {
+/// The header element for `alarms`; `None` takes it away (nothing to show).
+fn element(alarms: &Alarms, shown: &Shown) -> Option<Header> {
     let german = shown.german;
     let Some(count) = alarms.count else {
-        return Some(problem(alarms.error.as_deref(), german));
+        return Some(
+            Header::new(&problem(alarms.error.as_deref(), german), Tone::Warning).icon("alert"),
+        );
     };
     if count == 0 && shown.zero {
         let text = if german {
@@ -82,9 +88,9 @@ fn hint(alarms: &Alarms, shown: &Shown) -> Option<String> {
         } else {
             "No open alarms"
         };
-        return Some(text.to_owned());
+        return Some(Header::new(text, Tone::Ok).icon("check"));
     }
-    if count < shown.min_count {
+    if count == 0 || count < shown.min_count {
         return None;
     }
     let text = match (german, count) {
@@ -93,20 +99,60 @@ fn hint(alarms: &Alarms, shown: &Shown) -> Option<String> {
         (true, 1) => "1 offener Alarm".to_owned(),
         (true, _) => format!("{count} offene Alarme"),
     };
+    let tone = match alarms.worst.as_deref() {
+        Some("critical") => Tone::Error,
+        Some("major") => Tone::Warning,
+        _ => Tone::Info,
+    };
+    let header = Header::new(&text, tone).icon("bell");
     if alarms.hosts.is_empty() {
-        return Some(text);
+        return Some(header);
     }
-    // Short names: the first part of each host name.
+    // Short names in the header: the first part of each host name; full names in the tooltip.
     let mut names: Vec<&str> = alarms
         .hosts
         .iter()
         .take(NAMED)
-        .map(|host| host.split('.').next().unwrap_or(host))
+        .map(|host| short(host))
         .collect();
     if alarms.hosts.len() > NAMED {
         names.push("…");
     }
-    Some(format!("{text}: {}", names.join(", ")).replace(", …", " …"))
+    let mut tip: Vec<&str> = alarms
+        .hosts
+        .iter()
+        .take(TIP_NAMED)
+        .map(String::as_str)
+        .collect();
+    if alarms.hosts.len() > TIP_NAMED {
+        tip.push("…");
+    }
+    Some(Header {
+        text: format!("{text}: {}", names.join(", ")).replace(", …", " …"),
+        ..header.tip(&tip.join(", ").replace(", …", " …"))
+    })
+}
+
+fn short(host: &str) -> &str {
+    host.split('.').next().unwrap_or(host)
+}
+
+/// The hosts with alarms for quick connect, each with a badge.
+fn hosts(alarms: &Alarms, german: bool) -> Vec<Host> {
+    let (subtitle, badge) = if german {
+        ("Offener Alarm (alarm-feed)", "Alarm")
+    } else {
+        ("Open alarm (alarm-feed)", "alarm")
+    };
+    alarms
+        .hosts
+        .iter()
+        .map(|name| {
+            Host::new(name)
+                .subtitle(subtitle)
+                .severity(Severity::Warning, Some(badge))
+        })
+        .collect()
 }
 
 /// Why alarm-feed has no count.
@@ -151,20 +197,24 @@ mod tests {
         settings: serde_json::Value,
     ) -> Request {
         let mut json =
-            serde_json::json!({"api": 2, "call": call, "lang": lang, "settings": settings});
+            serde_json::json!({"api": 3, "call": call, "lang": lang, "settings": settings});
         if !data.is_null() {
             json["channels"] = serde_json::json!({FEED: {"data": data, "updated": 1_766_500_000}});
         }
         serde_json::from_value(json).unwrap()
     }
 
-    fn hint_of(lang: &str, data: serde_json::Value) -> Option<String> {
+    /// The header element of the answer to a status call (`Null`: taken away).
+    fn element_of(lang: &str, data: serde_json::Value) -> serde_json::Value {
         let answer = serde_json::to_value(handle(&request("status", lang, data))).unwrap();
-        let status = &answer["actions"][0]["status"];
-        if !status.is_null() {
-            assert_eq!(status["secs"], SECS);
-        }
-        status["text"].as_str().map(str::to_owned)
+        let actions = answer["actions"].as_array().unwrap();
+        assert_eq!(actions.len(), 1, "{answer}");
+        assert!(actions[0].get("header").is_some(), "{answer}");
+        actions[0]["header"].clone()
+    }
+
+    fn hint_of(lang: &str, data: serde_json::Value) -> Option<String> {
+        element_of(lang, data)["text"].as_str().map(str::to_owned)
     }
 
     #[test]
@@ -202,6 +252,38 @@ mod tests {
     }
 
     #[test]
+    fn the_element_has_the_colour_of_the_worst_alarm_and_every_host_in_its_tooltip() {
+        let data = serde_json::json!({"count": 2, "worst": "critical", "hosts": [
+            "cam-7.example.org", "db-1.example.org"
+        ]});
+        assert_eq!(
+            element_of("en", data),
+            serde_json::json!({"text": "2 open alarms: cam-7, db-1", "icon": "bell",
+                "level": "error", "tip": "cam-7.example.org, db-1.example.org"})
+        );
+        for (worst, level) in [
+            (serde_json::json!("major"), "warning"),
+            (serde_json::json!("minor"), "info"),
+            (serde_json::Value::Null, "info"),
+        ] {
+            let data = serde_json::json!({"count": 1, "hosts": [], "worst": worst});
+            assert_eq!(element_of("en", data)["level"], level);
+        }
+        let many: Vec<String> = (0..25).map(|i| format!("h{i}.example.org")).collect();
+        let tip = element_of("en", serde_json::json!({"count": 25, "hosts": many}))["tip"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(tip.starts_with("h0.example.org, h1.example.org, "));
+        assert!(tip.ends_with("h19.example.org …"), "{tip}");
+        let problem = element_of("en", serde_json::json!({"count": null, "error": "locked"}));
+        assert_eq!(
+            (&problem["level"], &problem["icon"]),
+            (&serde_json::json!("warning"), &serde_json::json!("alert"))
+        );
+    }
+
+    #[test]
     fn problems_of_the_feed_are_named() {
         let no_token = serde_json::json!({"count": null, "error": "no-token"});
         assert_eq!(
@@ -234,7 +316,7 @@ mod tests {
         let hint = |data: serde_json::Value, lang: &str, settings: serde_json::Value| {
             let answer = handle(&request_with("status", lang, data, settings));
             let answer = serde_json::to_value(answer).unwrap();
-            answer["actions"][0]["status"]["text"]
+            answer["actions"][0]["header"]["text"]
                 .as_str()
                 .map(str::to_owned)
         };
@@ -252,6 +334,16 @@ mod tests {
             hint(zero.clone(), "en", with_zero.clone()).as_deref(),
             Some("No open alarms")
         );
+        let green = handle(&request_with(
+            "status",
+            "en",
+            zero.clone(),
+            with_zero.clone(),
+        ));
+        assert_eq!(
+            serde_json::to_value(green).unwrap()["actions"][0]["header"]["level"],
+            "ok"
+        );
         assert_eq!(
             hint(zero, "de", with_zero).as_deref(),
             Some("Keine offenen Alarme")
@@ -265,9 +357,16 @@ mod tests {
     fn the_hosts_with_alarms_come_to_quick_connect() {
         let data =
             serde_json::json!({"count": 3, "hosts": ["cam-7.example.org", "db-1.example.org"]});
-        let hosts = handle(&request("hosts", "en", data)).hosts.unwrap();
+        let hosts = handle(&request("hosts", "en", data.clone())).hosts.unwrap();
         let names: Vec<&str> = hosts.iter().map(|host| host.name.as_str()).collect();
         assert_eq!(names, ["cam-7.example.org", "db-1.example.org"]);
+        assert_eq!(
+            serde_json::to_value(&hosts[0]).unwrap(),
+            serde_json::json!({"name": "cam-7.example.org", "subtitle": "Open alarm (alarm-feed)",
+                "severity": "warning", "badge": "alarm"})
+        );
+        let german = handle(&request("hosts", "de", data)).hosts.unwrap();
+        assert_eq!(german[1].badge.as_deref(), Some("Alarm"));
         let none = handle(&request("hosts", "en", serde_json::Value::Null));
         assert_eq!(none.hosts, Some(Vec::new()));
     }

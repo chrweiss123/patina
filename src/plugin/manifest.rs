@@ -21,8 +21,9 @@ use super::{valid_name, Right};
 use crate::config::{parse_line, scan_array, Line, Value};
 use crate::i18n::{fill, tr, Lang};
 
-/// The newest plugin API this version speaks (1 and 2 are read).
-pub const API: u32 = 2;
+/// The newest plugin API this version speaks (1, 2 and 3 are read; API 3 adds the features of
+/// Patina 2.0.0-alpha.4, each gated with `api >= 3`, while API 1 and 2 plugins run unchanged).
+pub const API: u32 = 3;
 pub const MAX_TITLE: usize = 60;
 pub const MAX_AUTHOR: usize = 80;
 pub const MAX_DESCRIPTION: usize = 200;
@@ -32,6 +33,9 @@ pub const MAX_COMMANDS: usize = 16;
 pub const STATUS_INTERVAL: std::ops::RangeInclusive<u32> = 5..=3600;
 /// `refresh_interval` (API 2): 0 (no periodic call) or this range in seconds.
 pub const REFRESH_INTERVAL: std::ops::RangeInclusive<u32> = 30..=86400;
+/// `timer_min_interval` (API 3): the shortest interval of the plugin's timers, in seconds
+/// (`timer::SECS`; 1 when the manifest names none).
+pub const TIMER_MIN_INTERVAL: std::ops::RangeInclusive<u32> = super::timer::SECS;
 pub const MAX_SECRET_LABEL: usize = 40;
 pub const MAX_SECRET_PREFIX: usize = 32;
 /// `[[channel]]` tables a plugin may publish, and channels of other plugins it may read.
@@ -85,6 +89,14 @@ pub struct Manifest {
     pub reads: Vec<String>,
     /// Its settings fields, in the order of the manifest (API 2, `[[setting]]`).
     pub settings: Vec<SettingDef>,
+    /// How its requests are made: `net::Transfer::V2` up to API 2; API 3 with the answer limit
+    /// and timeouts of `[network]` (`max_response_mib`, `timeout`, `connect_timeout`).
+    pub transfer: net::Transfer,
+    /// The shortest interval its timers may have, in seconds (API 3; 1 = the floor).
+    pub timer_min_interval: u32,
+    /// Its sidebars, in the order of the manifest (API 3, `[[panel]]`, with the right
+    /// `panel`): an id and a title each, like a command.
+    pub panels: Vec<CommandDef>,
 }
 
 /// A channel a plugin publishes. Its full name is `<plugin>.<name>`: plugin names have no dots,
@@ -293,6 +305,7 @@ enum Section {
     Secret,
     Channel,
     Setting,
+    Panel,
 }
 
 /// The keys of the top level.
@@ -309,9 +322,10 @@ const TOP_KEYS: &[&str] = &[
     "status_interval",
     "refresh_interval",
     "reads",
+    "timer_min_interval",
 ];
 /// The keys of `[network]`.
-const NETWORK_KEYS: &[&str] = &["hosts"];
+const NETWORK_KEYS: &[&str] = &["hosts", "max_response_mib", "timeout", "connect_timeout"];
 /// The keys of `[secret]`.
 const SECRET_KEYS: &[&str] = &["label", "label_de", "header", "prefix", "hosts"];
 /// The keys of a `[[channel]]`.
@@ -380,6 +394,7 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
     let lines: Vec<&str> = text.lines().collect();
     let mut top: Vec<(String, Value)> = Vec::new();
     let mut commands: Vec<CommandDraft> = Vec::new();
+    let mut panels: Vec<CommandDraft> = Vec::new();
     let mut network: Option<TableDraft> = None;
     let mut secret: Option<TableDraft> = None;
     let mut channels: Vec<TableDraft> = Vec::new();
@@ -398,6 +413,14 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
                 }
                 commands.push(CommandDraft::default());
                 section = Section::Command;
+                continue;
+            }
+            Line::TableArray(name) if name == "panel" => {
+                if panels.len() == super::ui::MAX_PANELS {
+                    return Err(ManifestError::Invalid("panel"));
+                }
+                panels.push(CommandDraft::default());
+                section = Section::Panel;
                 continue;
             }
             Line::TableArray(name) if name == "channel" => {
@@ -444,8 +467,13 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
             }
         };
         match section {
-            Section::Command => {
-                let Some(command) = commands.last_mut() else {
+            Section::Command | Section::Panel => {
+                let list = if matches!(section, Section::Panel) {
+                    &mut panels
+                } else {
+                    &mut commands
+                };
+                let Some(command) = list.last_mut() else {
                     return Err(ManifestError::Syntax(number));
                 };
                 if !command.seen.insert(key.clone()) {
@@ -458,7 +486,13 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
                     _ => return Err(ManifestError::Unknown(number, key)),
                 };
                 let Value::Str(text) = value else {
-                    return Err(ManifestError::Invalid("command"));
+                    return Err(ManifestError::Invalid(
+                        if matches!(section, Section::Panel) {
+                            "panel"
+                        } else {
+                            "command"
+                        },
+                    ));
                 };
                 *slot = Some(text);
             }
@@ -496,7 +530,41 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
             Section::Top => table_key(&mut top, TOP_KEYS, number, key, value)?,
         }
     }
-    build(top, commands, network, secret, channels, setting_drafts)
+    let mut manifest = build(top, commands, network, secret, channels, setting_drafts)?;
+    manifest.panels = panel_defs(&manifest, panels)?;
+    Ok(manifest)
+}
+
+/// The `[[panel]]` tables: API 3 only, and they come with the right `panel`.
+fn panel_defs(
+    manifest: &Manifest,
+    drafts: Vec<CommandDraft>,
+) -> Result<Vec<CommandDef>, ManifestError> {
+    let asks = manifest.rights.contains(&Right::Panel);
+    if manifest.api < 3 && (asks || !drafts.is_empty()) {
+        return Err(ManifestError::Invalid("api"));
+    }
+    if manifest.api >= 3 && asks == drafts.is_empty() {
+        return Err(ManifestError::Invalid("panel"));
+    }
+    let mut panels: Vec<CommandDef> = Vec::with_capacity(drafts.len());
+    for draft in drafts {
+        let id = draft.id.ok_or(ManifestError::Missing("panel.id"))?;
+        if !valid_name(&id) || panels.iter().any(|known| known.id == id) {
+            return Err(ManifestError::Invalid("panel.id"));
+        }
+        let title = required(
+            one_line_text(draft.title.map(Value::Str), "panel.title", MAX_TITLE)?,
+            "panel.title",
+        )?;
+        let title_de = one_line_text(draft.title_de.map(Value::Str), "panel.title_de", MAX_TITLE)?;
+        panels.push(CommandDef {
+            id,
+            title,
+            title_de,
+        });
+    }
+    Ok(panels)
 }
 
 fn take(top: &mut Vec<(String, Value)>, key: &str) -> Option<Value> {
@@ -535,6 +603,43 @@ fn network_hosts(mut table: TableDraft) -> Result<Vec<HostEntry>, ManifestError>
         return Err(ManifestError::Invalid("network.hosts"));
     };
     host_list(ids, "network.hosts", None)
+}
+
+/// `[network]`: its servers, and from API 3 on the answer limit in MiB (`max_response_mib`,
+/// `net::RESPONSE_MIB`) and the default timeouts in seconds (`timeout`, `connect_timeout`,
+/// `net::TIMEOUT_SECS`). Before API 3 these keys refuse the manifest.
+fn network_section(
+    mut table: TableDraft,
+    api: u32,
+) -> Result<(Vec<HostEntry>, net::Transfer), ManifestError> {
+    let mut number =
+        |key: &str, shown: &'static str, range: std::ops::RangeInclusive<u64>| match take(
+            &mut table.values,
+            key,
+        ) {
+            None => Ok(None),
+            Some(Value::Int(n))
+                if api >= 3 && u64::try_from(n).is_ok_and(|n| range.contains(&n)) =>
+            {
+                Ok(Some(n as u64))
+            }
+            Some(_) => Err(ManifestError::Invalid(shown)),
+        };
+    let mib_range = u64::from(*net::RESPONSE_MIB.start())..=u64::from(*net::RESPONSE_MIB.end());
+    let mib = number("max_response_mib", "network.max_response_mib", mib_range)?;
+    let total = number("timeout", "network.timeout", net::TIMEOUT_SECS)?;
+    let connect = number(
+        "connect_timeout",
+        "network.connect_timeout",
+        net::TIMEOUT_SECS,
+    )?;
+    let transfer = if api >= 3 {
+        let mib = mib.map_or(net::DEFAULT_RESPONSE_MIB, |mib| mib as u32);
+        net::Transfer::v3(mib, connect, total)
+    } else {
+        net::Transfer::V2
+    };
+    Ok((network_hosts(table)?, transfer))
 }
 
 /// A list of 1 to `net::MAX_HOSTS` servers, each once, all of them `within` these if given (or
@@ -951,7 +1056,7 @@ fn build(
 ) -> Result<Manifest, ManifestError> {
     let api = match take(&mut top, "api") {
         None => return Err(ManifestError::Missing("api")),
-        Some(Value::Int(n)) if n == 1 || n == 2 => n as u32,
+        Some(Value::Int(n)) if (1..=i64::from(API)).contains(&n) => n as u32,
         Some(Value::Int(n)) if n > i64::from(API) => return Err(ManifestError::NewerApi(n)),
         Some(_) => return Err(ManifestError::Invalid("api")),
     };
@@ -1024,6 +1129,15 @@ fn build(
         }
         Some(_) => return Err(ManifestError::Invalid("refresh_interval")),
     };
+    let timer_min_interval = match take(&mut top, "timer_min_interval") {
+        None => *TIMER_MIN_INTERVAL.start(),
+        Some(Value::Int(n))
+            if api >= 3 && u32::try_from(n).is_ok_and(|n| TIMER_MIN_INTERVAL.contains(&n)) =>
+        {
+            n as u32
+        }
+        Some(_) => return Err(ManifestError::Invalid("timer_min_interval")),
+    };
     let reads = match take(&mut top, "reads") {
         None => None,
         Some(Value::Array(ids)) => Some(channel_reads(ids, &name)?),
@@ -1043,6 +1157,10 @@ fn build(
     if api == 1 && stage_two {
         return Err(ManifestError::Invalid("api"));
     }
+    // API 3: desktop notifications. An older manifest does not know the right (as before).
+    if api < 3 && rights.contains(&Right::Notify) {
+        return Err(ManifestError::UnknownRight(Right::Notify.id().to_owned()));
+    }
     let reads = reads.unwrap_or_default();
     let channels = channel_defs(channel_drafts)?;
     // API 2: a right to publish comes with channels, a right to read with channels to read.
@@ -1052,9 +1170,13 @@ fn build(
     if api >= 2 && rights.contains(&Right::ChannelRead) == reads.is_empty() {
         return Err(ManifestError::Invalid("reads"));
     }
-    let network = match network {
-        Some(table) => network_hosts(table)?,
-        None => Vec::new(),
+    let (network, transfer) = match network {
+        Some(table) => network_section(table, api)?,
+        None if api >= 3 => (
+            Vec::new(),
+            net::Transfer::v3(net::DEFAULT_RESPONSE_MIB, None, None),
+        ),
+        None => (Vec::new(), net::Transfer::V2),
     };
     // API 2: the right and the servers come together. (API 1 may ask for `network`; it is
     // known and never granted there.)
@@ -1107,6 +1229,9 @@ fn build(
         channels,
         reads,
         settings,
+        transfer,
+        timer_min_interval,
+        panels: Vec::new(),
     })
 }
 
@@ -1173,7 +1298,7 @@ title_de = "Auswahl an das nächste Pane senden"
     #[test]
     fn anything_wrong_refuses_the_manifest() {
         let cases: &[(&str, &str)] = &[
-            ("api = 1", "api = 3"),
+            ("api = 1", "api = 4"),
             ("api = 1", "api = 0"),
             ("api = 1", "api = \"1\""),
             ("api = 1\n", ""),
@@ -1224,15 +1349,82 @@ title_de = "Auswahl an das nächste Pane senden"
     }
 
     #[test]
-    fn a_newer_api_or_right_says_so() {
+    fn api_three_declares_sidebars_with_the_right_panel() {
+        let three = GOOD
+            .replace("api = 1", "api = 3")
+            .replace("\"pane.send\"]", "\"pane.send\", \"panel\"]");
+        let with = format!(
+            "{three}\n[[panel]]\nid = \"alarms\"\ntitle = \"Alarms\"\ntitle_de = \"Alarme\"\n\n[[panel]]\nid = \"filters\"\ntitle = \"Filters\"\n"
+        );
+        let manifest = parse(&with).unwrap();
+        assert_eq!(manifest.api, 3);
+        assert_eq!(manifest.panels.len(), 2);
+        assert_eq!(manifest.panels[0].title_in(Lang::De), "Alarme");
+        assert!(manifest.grantable(Right::Panel));
+        // The right needs sidebars and sidebars need the right.
+        assert_eq!(parse(&three), Err(ManifestError::Invalid("panel")));
+        let without_right = with.replace(", \"panel\"]", "]");
+        assert_eq!(parse(&without_right), Err(ManifestError::Invalid("panel")));
+        // API 1 and 2 know neither.
+        for api in ["api = 1", "api = 2"] {
+            assert_eq!(
+                parse(&with.replace("api = 3", api)),
+                Err(ManifestError::Invalid("api"))
+            );
+        }
+        // Ids are names, once each; a title is needed.
+        let twice = with.replace("id = \"filters\"", "id = \"alarms\"");
+        assert_eq!(parse(&twice), Err(ManifestError::Invalid("panel.id")));
+        let untitled = with.replace("title = \"Filters\"\n", "");
+        assert_eq!(parse(&untitled), Err(ManifestError::Missing("panel.title")));
+        let unknown = with.replace("title = \"Filters\"", "icon = \"x\"");
+        assert!(matches!(parse(&unknown), Err(ManifestError::Unknown(_, _))));
+        let many: String = (0..=super::super::ui::MAX_PANELS)
+            .map(|n| format!("\n[[panel]]\nid = \"p{n}\"\ntitle = \"P\"\n"))
+            .collect();
         assert_eq!(
-            parse(&GOOD.replace("api = 1", "api = 3")),
-            Err(ManifestError::NewerApi(3))
+            parse(&format!("{three}{many}")),
+            Err(ManifestError::Invalid("panel"))
+        );
+    }
+
+    #[test]
+    fn a_newer_api_or_right_says_so() {
+        let three = parse(&GOOD.replace("api = 1", "api = 3"));
+        assert_eq!(
+            three.map(|manifest| manifest.api),
+            Ok(3),
+            "API 3 is this one"
+        );
+        assert_eq!(
+            parse(&GOOD.replace("api = 1", "api = 4")),
+            Err(ManifestError::NewerApi(4))
         );
         let err = parse(&GOOD.replace("\"pane.send\"", "\"pane.read\"")).unwrap_err();
         assert_eq!(err, ManifestError::UnknownRight("pane.read".into()));
         assert!(err.message().contains("newer"));
         assert!(ManifestError::Syntax(3).message().contains('3'));
+    }
+
+    #[test]
+    fn api_three_reads_and_may_name_the_shortest_timer_interval() {
+        let three = parse(&GOOD.replace("api = 1", "api = 3")).unwrap();
+        assert_eq!((three.api, three.timer_min_interval), (3, 1));
+        let five = parse(&GOOD.replace("api = 1", "api = 3\ntimer_min_interval = 5")).unwrap();
+        assert_eq!(five.timer_min_interval, 5);
+        for bad in ["0", "31536001", "\"5\"", "-1"] {
+            let text = GOOD.replace("api = 1", &format!("api = 3\ntimer_min_interval = {bad}"));
+            assert_eq!(
+                parse(&text),
+                Err(ManifestError::Invalid("timer_min_interval")),
+                "{bad}"
+            );
+        }
+        // API 1 and 2 do not know the key.
+        for api in ["api = 1", "api = 2"] {
+            let text = GOOD.replace("api = 1", &format!("{api}\ntimer_min_interval = 5"));
+            assert!(parse(&text).is_err(), "{api}");
+        }
     }
 
     const SOURCE: &str = r#"api = 2
@@ -1267,6 +1459,51 @@ hosts = ["alarms.example.com", "x.test:8443"]
         // API 1 may ask for the right (known, never granted there).
         let old = parse(&GOOD.replace("\"pane.send\"", "\"network\"")).unwrap();
         assert!(old.requests(Right::Network) && !old.grantable(Right::Network));
+    }
+
+    #[test]
+    fn api_three_may_ask_for_larger_answers_and_its_own_timeouts() {
+        let v3 = SOURCE.replace("api = 2", "api = 3");
+        assert_eq!(
+            parse(&v3).unwrap().transfer,
+            net::Transfer::v3(net::DEFAULT_RESPONSE_MIB, None, None)
+        );
+        assert_eq!(parse(&v3).unwrap().transfer.max_body, 16 << 20);
+        assert_eq!(parse(SOURCE).unwrap().transfer, net::Transfer::V2, "API 2");
+        assert_eq!(parse(GOOD).unwrap().transfer, net::Transfer::V2, "API 1");
+        let with = |keys: &str| parse(&format!("{v3}{keys}\n"));
+        let manifest = with("max_response_mib = 64\ntimeout = 300\nconnect_timeout = 1").unwrap();
+        assert_eq!(
+            manifest.transfer,
+            net::Transfer {
+                max_body: 64 << 20,
+                gzip: true,
+                connect: std::time::Duration::from_secs(1),
+                total: std::time::Duration::from_secs(300),
+            }
+        );
+        assert_eq!(
+            with("max_response_mib = 1").unwrap().transfer.max_body,
+            1 << 20
+        );
+        for (keys, key) in [
+            ("max_response_mib = 65", "network.max_response_mib"),
+            ("max_response_mib = 0", "network.max_response_mib"),
+            ("max_response_mib = \"64\"", "network.max_response_mib"),
+            ("timeout = 0", "network.timeout"),
+            ("timeout = 301", "network.timeout"),
+            ("connect_timeout = -1", "network.connect_timeout"),
+        ] {
+            assert_eq!(with(keys), Err(ManifestError::Invalid(key)), "{keys}");
+        }
+        // Before API 3 the keys refuse the manifest.
+        for keys in [
+            "max_response_mib = 16",
+            "timeout = 30",
+            "connect_timeout = 5",
+        ] {
+            assert!(parse(&format!("{SOURCE}{keys}\n")).is_err(), "{keys}");
+        }
     }
 
     #[test]
@@ -1847,5 +2084,25 @@ hosts = ["tickets.example.com"]
     fn a_byte_order_mark_and_comments_are_fine() {
         let text = format!("\u{feff}# a plugin\n{GOOD}");
         assert!(parse(&text).is_ok());
+    }
+
+    #[test]
+    fn the_right_notify_needs_api_3() {
+        let text = |api: u32| {
+            format!("api = {api}\nname = \"n\"\nversion = \"1\"\nauthor = \"a\"\ndescription = \"d\"\nrights = [\"notify\"]\n")
+        };
+        let manifest = parse(&text(3)).unwrap();
+        assert!(manifest.grantable(Right::Notify));
+        assert!(
+            !Right::Notify.sensitive(),
+            "on at install like the other plain rights"
+        );
+        for api in [1, 2] {
+            assert_eq!(
+                parse(&text(api)),
+                Err(ManifestError::UnknownRight("notify".into())),
+                "as before for API {api}"
+            );
+        }
     }
 }

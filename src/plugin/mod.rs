@@ -15,7 +15,10 @@ pub mod actlog;
 pub mod api;
 pub mod archive;
 pub mod channels;
+pub mod display;
 pub mod exchange;
+pub mod file;
+pub mod form;
 pub mod install;
 pub mod limits;
 pub mod manifest;
@@ -24,7 +27,12 @@ pub mod repo;
 pub mod secret;
 pub mod settings;
 pub mod source;
+pub mod store;
+pub mod timer;
+pub mod timezone;
 pub mod trust;
+pub mod trusted;
+pub mod ui;
 
 #[cfg(test)]
 pub mod fixtures;
@@ -37,7 +45,7 @@ use std::time::Duration;
 use crate::i18n::{fill, tr};
 
 /// At most this many plugins are installed (and listed).
-pub const MAX_INSTALLED: usize = 32;
+pub const MAX_INSTALLED: usize = 128;
 /// Longest plugin and command name.
 pub const MAX_NAME: usize = 40;
 
@@ -46,7 +54,7 @@ pub const MAX_NAME: usize = 40;
 pub enum Right {
     /// Commands in the command palette.
     Palette,
-    /// A short hint in the header.
+    /// A short hint in the header (API 3: an element of its own there, see `display.rs`).
     Status,
     /// A host source for quick connect and the host lists.
     Hosts,
@@ -70,6 +78,11 @@ pub enum Right {
     /// The Git branch and remote of the focused pane's folder in its `command`, `status` and
     /// `refresh` calls (API 2, Patina 2.0; see `git_info.rs`).
     PaneGit,
+    /// Desktop notifications (API 3, see `display.rs`).
+    Notify,
+    /// Sidebars of its own, drawn by Patina from the elements it describes (API 3; see
+    /// `ui.rs`).
+    Panel,
     /// Known, never granted in this version.
     Files,
     /// Known, never granted in this version.
@@ -77,7 +90,7 @@ pub enum Right {
 }
 
 impl Right {
-    pub const ALL: [Right; 14] = [
+    pub const ALL: [Right; 16] = [
         Right::Palette,
         Right::Status,
         Right::Hosts,
@@ -90,6 +103,8 @@ impl Right {
         Right::RuleEvents,
         Right::RuleSuggest,
         Right::PaneGit,
+        Right::Notify,
+        Right::Panel,
         Right::Files,
         Right::Programs,
     ];
@@ -109,6 +124,8 @@ impl Right {
             Right::RuleEvents => "rule.events",
             Right::RuleSuggest => "rule.suggest",
             Right::PaneGit => "pane.git",
+            Right::Notify => "notify",
+            Right::Panel => "panel",
             Right::Files => "files",
             Right::Programs => "programs",
         }
@@ -157,6 +174,8 @@ impl Right {
             Right::RuleEvents => tr("Receive events of your rules"),
             Right::RuleSuggest => tr("Suggest rules"),
             Right::PaneGit => tr("Git branch and remote of the active pane"),
+            Right::Notify => tr("Desktop notifications"),
+            Right::Panel => tr("Sidebars of its own"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Run programs"),
         }
@@ -177,6 +196,8 @@ impl Right {
             Right::RuleEvents => tr("Rule events"),
             Right::RuleSuggest => tr("Rule ideas"),
             Right::PaneGit => tr("Git"),
+            Right::Notify => tr("Notify"),
+            Right::Panel => tr("Sidebars"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Programs"),
         }

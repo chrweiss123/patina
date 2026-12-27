@@ -23,14 +23,18 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::channels::{self, Channels};
+use super::display;
 use super::net::{self, FetchError, RawRequest, SecretRef};
 use crate::hosts::{self, Connect, Host, SourceId};
 use crate::i18n::{fill, tr, Lang};
 use crate::snippet_scope::Scope;
 use crate::snippets::{self, Snippet};
 
-/// The most actions one answer may hold.
+/// The most actions one answer of an API 1 or 2 plugin may hold.
 pub const MAX_ACTIONS: usize = 4;
+/// The most actions one answer of an API 3 plugin may hold (notices, header, publishes and
+/// sends of one answer; sends keep their own rate limit). Only a guard against endless lists.
+pub const MAX_ACTIONS_V3: usize = 64;
 /// The longest text one send action may type (bytes).
 pub const MAX_SEND: usize = 4096;
 /// The most hosts one plugin may offer.
@@ -43,11 +47,27 @@ pub const MAX_SCREEN: usize = 64 << 10;
 pub const MAX_STATUS_CHARS: usize = 80;
 pub const STATUS_SECS: std::ops::RangeInclusive<u32> = 1..=300;
 const DEFAULT_STATUS_SECS: u32 = 10;
-/// The largest answer that is parsed (as `plugin_rt::MAX_OUTPUT`).
+/// The largest answer that is parsed for a plugin of API 1 or 2.
 pub const MAX_OUTPUT: usize = 256 << 10;
+/// The largest answer of an API 3 plugin (`plugin_rt::MAX_OUTPUT`): side panels with thousands of
+/// rows travel in answers. Only a guard against running out of memory.
+pub const MAX_OUTPUT_V3: usize = 16 << 20;
+
+/// The largest answer a plugin of manifest API `api` may give.
+pub fn max_output(api: u32) -> usize {
+    if api >= 3 {
+        MAX_OUTPUT_V3
+    } else {
+        MAX_OUTPUT
+    }
+}
 /// The largest request that is sent (`plugin_rt::MAX_INPUT`): two screen-sized texts, or two
 /// response bodies with the state of a fetch exchange.
 pub const MAX_INPUT: usize = 256 << 10;
+/// The largest request of an API 3 plugin: a `fetched` request with every answer of the round
+/// at the largest limit a manifest may ask for, even if escaping doubles it.
+pub const MAX_INPUT_V3: usize =
+    MAX_INPUT + 2 * net::MAX_FETCHES * ((*net::RESPONSE_MIB.end() as usize) << 20);
 
 /// The values of a plugin's settings fields as its requests carry them (`settings::to_json`).
 pub type SettingsJson = serde_json::Map<String, serde_json::Value>;
@@ -67,6 +87,12 @@ pub enum FetchFor {
     Command,
     Status,
     Refresh,
+    /// A timer's call (API 3, `timer.rs`).
+    Timer,
+    /// The call once after loading (API 3).
+    Start,
+    /// A sidebar's call (API 3; see `ui.rs`).
+    Panel,
 }
 
 impl FetchFor {
@@ -75,6 +101,9 @@ impl FetchFor {
             FetchFor::Command => "command",
             FetchFor::Status => "status",
             FetchFor::Refresh => "refresh",
+            FetchFor::Timer => "timer",
+            FetchFor::Start => "start",
+            FetchFor::Panel => "panel",
         }
     }
 }
@@ -143,6 +172,18 @@ pub enum Call {
     RuleEvent(Box<RuleEvent>),
     /// The rules the plugin suggests (API 2, right `rule.suggest`), asked for once after loading.
     Rules,
+    /// A tick of the plugin's timer `name` (API 3): like `refresh`, it may not type anything.
+    Timer {
+        name: String,
+    },
+    /// The call once after loading (API 3), where a plugin starts its timers.
+    Start,
+    /// What sidebar `panel` shows, after `event` (API 3, right `panel`; the answer is read by
+    /// `ui::parse_answer`).
+    Panel {
+        panel: String,
+        event: super::ui::Event,
+    },
 }
 
 impl Call {
@@ -156,6 +197,9 @@ impl Call {
             Call::Fetched { .. } => "fetched",
             Call::RuleEvent(_) => "rule_event",
             Call::Rules => "rules",
+            Call::Timer { .. } => "timer",
+            Call::Start => "start",
+            Call::Panel { .. } => "panel",
         }
     }
 
@@ -165,6 +209,9 @@ impl Call {
             Call::Command { .. } => Some(FetchFor::Command),
             Call::Status => Some(FetchFor::Status),
             Call::Refresh => Some(FetchFor::Refresh),
+            Call::Timer { .. } => Some(FetchFor::Timer),
+            Call::Start => Some(FetchFor::Start),
+            Call::Panel { .. } => Some(FetchFor::Panel),
             Call::Hosts
             | Call::Snippets
             | Call::Fetched { .. }
@@ -192,8 +239,13 @@ impl Call {
             self,
             Call::Status
                 | Call::Refresh
+                | Call::Timer { .. }
+                | Call::Start
                 | Call::Fetched {
-                    origin: FetchFor::Status | FetchFor::Refresh,
+                    origin: FetchFor::Status
+                        | FetchFor::Refresh
+                        | FetchFor::Timer
+                        | FetchFor::Start,
                     ..
                 }
         )
@@ -227,6 +279,17 @@ struct Request<'a> {
     settings: Option<&'a SettingsJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     git: Option<&'a PaneGit>,
+    /// API 3: the timer of a `timer` call, the time (UTC, ms) and the local time zone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timer: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    now_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tz: Option<super::timezone::Zone>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    panel: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    event: Option<serde_json::Value>,
 }
 
 /// The Git repository of the focused pane's folder, for a plugin with the right `pane.git` (API
@@ -375,7 +438,21 @@ pub fn request_json_git(
 ) -> Vec<u8> {
     let (command, context) = match call {
         Call::Command { id, context } => (Some(id.as_str()), context.as_ref()),
+        // A sidebar's exchange carries the sidebar's id where a command's carries its own.
+        Call::Fetched {
+            origin: FetchFor::Panel,
+            ..
+        } => (None, None),
         Call::Fetched { command, .. } => (command.as_deref(), None),
+        _ => (None, None),
+    };
+    let (panel, event) = match call {
+        Call::Panel { panel, event } => (Some(panel.as_str()), Some(event.to_json())),
+        Call::Fetched {
+            origin: FetchFor::Panel,
+            command,
+            ..
+        } => (command.as_deref(), None),
         _ => (None, None),
     };
     let (origin, state, responses) = match call {
@@ -448,6 +525,14 @@ pub fn request_json_git(
         git: git.filter(|_| {
             api >= 2 && matches!(call, Call::Command { .. } | Call::Status | Call::Refresh)
         }),
+        timer: match call {
+            Call::Timer { name } => Some(name),
+            _ => None,
+        },
+        now_ms: (api >= 3).then(crate::clock::now_millis),
+        tz: (api >= 3).then(|| super::timezone::zone(crate::clock::now_secs())),
+        panel: panel.filter(|_| api >= 3),
+        event: event.filter(|_| api >= 3),
     };
     serde_json::to_vec(&request).unwrap_or_default()
 }
@@ -575,15 +660,24 @@ pub enum Action {
         channel: String,
         data: serde_json::Value,
     },
+    /// A notice at the bottom of the window (API 3, no right needed).
+    Notice(display::Notice),
+    /// The plugin's element in the header, or `None` to take it away (API 3, right `status`).
+    Header(Option<display::Header>),
+    /// A desktop notification (API 3, right `notify`).
+    Notify(display::Desktop),
 }
 
 /// A checked answer.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Output {
-    /// `dropped`: entries left out (invalid or over the limit).
+    /// `dropped`: entries left out (invalid or over the limit). `extras`: the subtitles and
+    /// severity badges of the hosts that have some (API 3; the host source drops them for an
+    /// older plugin).
     Hosts {
         hosts: Vec<Host>,
         dropped: usize,
+        extras: hosts::extra::Extras,
     },
     Snippets {
         snippets: Vec<Snippet>,
@@ -660,6 +754,16 @@ struct RawFetch {
     body: Option<String>,
     #[serde(default)]
     secret: RawSecret,
+    /// API 3: seconds (any JSON value here, so an API 2 plugin's odd field changes nothing).
+    #[serde(default)]
+    timeout: Option<serde_json::Value>,
+    #[serde(default)]
+    connect_timeout: Option<serde_json::Value>,
+}
+
+/// A timeout of a request in seconds; anything but a whole number reads as 0 (out of range).
+fn secs(value: Option<serde_json::Value>) -> Option<u64> {
+    value.map(|value| value.as_u64().unwrap_or(0))
 }
 
 /// `secret` of a request: `true` (the `[secret]` token), `false`, or the key of a secret
@@ -688,8 +792,8 @@ pub struct Fetch {
 /// ordinary answer for [`parse_output`]). A fetch answer holds nothing else, at most
 /// `net::MAX_FETCHES` requests with unique names as ids, and a short `state`; anything else
 /// refuses it. Which requests are allowed is `net::plan`'s part.
-pub fn parse_fetch(bytes: &[u8]) -> Result<Option<Fetch>, OutputError> {
-    if bytes.len() > MAX_OUTPUT {
+pub fn parse_fetch(bytes: &[u8], api: u32) -> Result<Option<Fetch>, OutputError> {
+    if bytes.len() > max_output(api) {
         return Ok(None);
     }
     let Ok(raw) = serde_json::from_slice::<RawFetchAnswer>(bytes) else {
@@ -733,6 +837,8 @@ pub fn parse_fetch(bytes: &[u8]) -> Result<Option<Fetch>, OutputError> {
             headers: entry.headers.into_iter().collect(),
             body: entry.body,
             secret,
+            timeout: secs(entry.timeout),
+            connect_timeout: secs(entry.connect_timeout),
         });
     }
     let state = match raw.state {
@@ -750,6 +856,14 @@ struct RawHost {
     user: Option<String>,
     #[serde(default)]
     connect: Option<String>,
+    // API 3. Any JSON value, so that an older plugin's entry with a field of the same name in
+    // another type still reads as before; a value that is not text is ignored.
+    #[serde(default)]
+    subtitle: Option<serde_json::Value>,
+    #[serde(default)]
+    severity: Option<serde_json::Value>,
+    #[serde(default)]
+    badge: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -774,6 +888,20 @@ enum RawAction {
     Send(RawSend),
     Status(RawStatus),
     Publish(RawPublish),
+    Notice(display::RawNotice),
+    Header(Option<display::RawHeader>),
+    Notify(display::RawNotify),
+}
+
+impl RawAction {
+    /// Whether the action is one of API 3 (an older plugin's answer with it is refused as
+    /// before: it is no action of its API).
+    fn api3(&self) -> bool {
+        matches!(
+            self,
+            RawAction::Notice(_) | RawAction::Header(_) | RawAction::Notify(_)
+        )
+    }
 }
 
 #[derive(Deserialize)]
@@ -811,14 +939,16 @@ fn invalid(what: &'static str) -> OutputError {
     OutputError::Invalid(tr(what).to_owned())
 }
 
-/// Checks the answer of plugin `plugin` (its name; `label`: its title, for host sources) to `call`.
+/// Checks the answer of plugin `plugin` (its name; `label`: its title, for host sources; `api`:
+/// its manifest API) to `call`.
 pub fn parse_output(
     call: &Call,
     bytes: &[u8],
     plugin: &str,
     label: &str,
+    api: u32,
 ) -> Result<Output, OutputError> {
-    if bytes.len() > MAX_OUTPUT {
+    if bytes.len() > max_output(api) {
         return Err(invalid("the answer is too large"));
     }
     let raw: RawOutput = serde_json::from_slice(bytes)
@@ -842,18 +972,40 @@ pub fn parse_output(
                 dropped,
             })
         }
-        Call::Command { .. }
+        // A sidebar's answer is read by `ui::parse_answer`; here it holds no actions.
+        Call::Panel { .. }
+        | Call::Command { .. }
         | Call::Status
         | Call::Refresh
         | Call::Fetched { .. }
-        | Call::RuleEvent(_) => {
+        | Call::RuleEvent(_)
+        | Call::Timer { .. }
+        | Call::Start => {
             let raw_actions = raw.actions.unwrap_or_default();
-            if raw_actions.len() > MAX_ACTIONS {
+            if raw_actions.len()
+                > if api >= 3 {
+                    MAX_ACTIONS_V3
+                } else {
+                    MAX_ACTIONS
+                }
+            {
                 return Err(invalid("too many actions"));
+            }
+            if api < 3 && raw_actions.iter().any(RawAction::api3) {
+                return Err(invalid("the answer is not valid JSON of the plugin API"));
             }
             let mut actions = Vec::with_capacity(raw_actions.len());
             for action in raw_actions {
                 actions.push(match action {
+                    RawAction::Notice(notice) => {
+                        Action::Notice(display::notice(notice).map_err(invalid)?)
+                    }
+                    RawAction::Header(header) => {
+                        Action::Header(display::header(header).map_err(invalid)?)
+                    }
+                    RawAction::Notify(notify) => {
+                        Action::Notify(display::desktop(notify).map_err(invalid)?)
+                    }
                     RawAction::Send(send) => {
                         // Background calls never type anything.
                         if !call.may_send() {
@@ -914,6 +1066,7 @@ pub fn parse_output(
 fn hosts_of(raw: Vec<serde_json::Value>, plugin: &str, label: &str) -> Output {
     let total = raw.len();
     let mut hosts: Vec<Host> = Vec::new();
+    let mut extras = hosts::extra::Extras::new();
     for value in raw {
         if hosts.len() == MAX_HOSTS {
             break;
@@ -948,11 +1101,34 @@ fn hosts_of(raw: Vec<serde_json::Value>, plugin: &str, label: &str) -> Output {
             connect,
         };
         if !hosts.contains(&host) {
+            if let Some(extra) = host_extra(&entry.subtitle, &entry.severity, &entry.badge) {
+                extras.insert(host.clone(), extra);
+            }
             hosts.push(host);
         }
     }
     let dropped = total - hosts.len();
-    Output::Hosts { hosts, dropped }
+    Output::Hosts {
+        hosts,
+        dropped,
+        extras,
+    }
+}
+
+/// The extras of a host entry (API 3): texts are cleaned and cut, an unknown severity counts
+/// as none, a field that is not text is ignored. Never refuses the host.
+fn host_extra(
+    subtitle: &Option<serde_json::Value>,
+    severity: &Option<serde_json::Value>,
+    badge: &Option<serde_json::Value>,
+) -> Option<hosts::extra::Extra> {
+    fn text(value: &Option<serde_json::Value>) -> Option<&str> {
+        value.as_ref()?.as_str()
+    }
+    let severity = text(severity)
+        .and_then(hosts::extra::Severity::from_id)
+        .unwrap_or_default();
+    hosts::extra::Extra::new(text(subtitle), severity, text(badge))
 }
 
 /// The host source id of a plugin.
@@ -1015,10 +1191,16 @@ fn snippets_of(raw: Vec<serde_json::Value>) -> Output {
 #[path = "../../examples/plugins/sdk/src/hidden.rs"]
 mod sdk_hidden;
 
+/// The SDK's copy of the icon names (examples/plugins/sdk), checked below.
+#[cfg(test)]
+#[path = "../../examples/plugins/sdk/src/display.rs"]
+#[allow(dead_code, reason = "only the icon names are compared")]
+mod sdk_display;
+
 /// The SDK's copy of the limits (examples/plugins/sdk), checked below.
 #[cfg(test)]
 #[path = "../../examples/plugins/sdk/src/limits.rs"]
-mod sdk_limits;
+pub(super) mod sdk_limits;
 
 #[cfg(test)]
 mod tests {
@@ -1038,11 +1220,17 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_sdk_knows_the_icons() {
+        assert_eq!(sdk_display::ICONS, display::ICONS);
+    }
+
     /// A plugin built with the SDK keeps to the SDK's limits: they must be this version's.
     #[test]
     fn the_sdk_knows_the_limits_of_this_version() {
         use super::sdk_limits as sdk;
         assert_eq!(sdk::MAX_ACTIONS, MAX_ACTIONS);
+        assert_eq!(sdk::MAX_ACTIONS_V3, MAX_ACTIONS_V3);
         assert_eq!(sdk::MAX_SEND, MAX_SEND);
         assert_eq!(sdk::MAX_HOSTS, MAX_HOSTS);
         assert_eq!(sdk::MAX_SNIPPETS, MAX_SNIPPETS);
@@ -1061,13 +1249,105 @@ mod tests {
         assert_eq!(sdk::MAX_REQUEST_BODY, net::MAX_REQUEST_BODY);
         assert_eq!(sdk::MAX_HEADERS, net::MAX_HEADERS);
         assert_eq!(sdk::MAX_BODY, net::MAX_BODY);
+        assert_eq!(sdk::MAX_BODY_V3, (net::DEFAULT_RESPONSE_MIB as usize) << 20);
+        assert_eq!(sdk::MAX_RESPONSE_MIB, *net::RESPONSE_MIB.end());
+        assert_eq!(
+            u64::from(sdk::MIN_TIMEOUT_SECS)..=u64::from(sdk::MAX_TIMEOUT_SECS),
+            net::TIMEOUT_SECS
+        );
         assert_eq!(sdk::MAX_STATE, net::MAX_STATE);
         assert_eq!(sdk::MAX_CHANNEL_DATA, channels::MAX_DATA);
+        assert_eq!(sdk::MAX_STORE, super::super::store::MAX_TOTAL);
+        assert_eq!(sdk::MAX_STORE_KEY, super::super::store::MAX_KEY);
+        assert_eq!(sdk::STORE_ENTRY_COST, super::super::store::ENTRY_COST);
         assert_eq!(sdk::PUBLISH_SECONDS, channels::PUBLISH_WINDOW.as_secs());
+        assert_eq!(sdk::MAX_FILE, super::super::file::MAX_FILE);
+        assert_eq!(sdk::MAX_FILE_STATE, super::super::file::MAX_STATE);
+        assert_eq!(sdk::MAX_NOTICE_CHARS, display::MAX_NOTICE_CHARS);
+        assert_eq!(sdk::MAX_LABEL_CHARS, display::MAX_LABEL_CHARS);
+        assert_eq!(sdk::MAX_HEADER_CHARS, display::MAX_HEADER_CHARS);
+        assert_eq!(sdk::MAX_TIP_CHARS, display::MAX_TIP_CHARS);
+        assert_eq!(sdk::MAX_NOTIFY_TITLE, display::MAX_NOTIFY_TITLE);
+        assert_eq!(sdk::MAX_NOTIFY_BODY, display::MAX_NOTIFY_BODY);
+        assert_eq!(
+            crate::plugin_display::ITEM_CHARS,
+            48,
+            "the SDK's documentation says so"
+        );
+        assert_eq!(sdk::MAX_OUTPUT_V3, MAX_OUTPUT_V3);
+        assert_eq!(sdk::MAX_REQUESTS_PER_MINUTE_V3, net::RATE_MAX_V3);
+        assert_eq!(sdk::MAX_TIMERS, super::super::timer::MAX_TIMERS);
+        assert_eq!(sdk::MIN_TIMER_SECS, *super::super::timer::SECS.start());
+        assert_eq!(sdk::MAX_TIMER_SECS, *super::super::timer::SECS.end());
+    }
+
+    #[test]
+    fn api_three_answers_may_hold_many_actions_api_one_and_two_four() {
+        let answer = |n: usize| {
+            let action = r#"{"status":{"text":"seen"}}"#;
+            format!(r#"{{"actions":[{}]}}"#, vec![action; n].join(","))
+        };
+        for api in [1, 2] {
+            let ok = parse_output(&Call::Status, answer(MAX_ACTIONS).as_bytes(), "d", "D", api);
+            assert!(ok.is_ok(), "api {api}");
+            assert_eq!(
+                parse_output(
+                    &Call::Status,
+                    answer(MAX_ACTIONS + 1).as_bytes(),
+                    "d",
+                    "D",
+                    api
+                ),
+                Err(invalid("too many actions"))
+            );
+        }
+        let most = answer(MAX_ACTIONS_V3);
+        assert!(parse_output(&Call::Status, most.as_bytes(), "d", "D", 3).is_ok());
+        assert_eq!(
+            parse_output(
+                &Call::Status,
+                answer(MAX_ACTIONS_V3 + 1).as_bytes(),
+                "d",
+                "D",
+                3
+            ),
+            Err(invalid("too many actions"))
+        );
+    }
+
+    #[test]
+    fn api_three_answers_may_be_large_api_one_and_two_stay_small() {
+        let pad = |len: usize| {
+            let mut answer = br#"{"actions":[],"pad":""#.to_vec();
+            answer.resize(len - 2, b'x');
+            answer.extend_from_slice(b"\"}");
+            answer
+        };
+        let small = pad(MAX_OUTPUT);
+        let over = pad(MAX_OUTPUT + 1);
+        for api in [1, 2, 3] {
+            assert!(parse_output(&Call::Status, &small, "demo", "Demo", api).is_ok());
+        }
+        for api in [1, 2] {
+            assert_eq!(
+                parse_output(&Call::Status, &over, "demo", "Demo", api),
+                Err(invalid("the answer is too large"))
+            );
+            // Too large to be a fetch answer: it goes to `parse_output`, which refuses it.
+            assert_eq!(parse_fetch(&over, api), Ok(None));
+        }
+        let big = pad(MAX_OUTPUT_V3);
+        assert!(parse_output(&Call::Status, &big, "demo", "Demo", 3).is_ok());
+        assert!(parse_output(&Call::Status, &pad(MAX_OUTPUT_V3 + 1), "demo", "Demo", 3).is_err());
+        assert_eq!(max_output(2), MAX_OUTPUT);
     }
 
     fn parse(call: &Call, json: &str) -> Result<Output, OutputError> {
-        parse_output(call, json.as_bytes(), "demo", "Demo")
+        parse_output(call, json.as_bytes(), "demo", "Demo", 2)
+    }
+
+    fn parse3(call: &Call, json: &str) -> Result<Output, OutputError> {
+        parse_output(call, json.as_bytes(), "demo", "Demo", 3)
     }
 
     fn command() -> Call {
@@ -1192,7 +1472,7 @@ mod tests {
             {"nom":"x"},
             {"name":"web","connect":"tsh"}
         ]}"#;
-        let Ok(Output::Hosts { hosts, dropped }) = parse(&Call::Hosts, json) else {
+        let Ok(Output::Hosts { hosts, dropped, .. }) = parse(&Call::Hosts, json) else {
             panic!()
         };
         assert_eq!(hosts.len(), 2);
@@ -1213,10 +1493,55 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join(",")
         );
-        let Ok(Output::Hosts { hosts, dropped }) = parse(&Call::Hosts, &many) else {
+        let Ok(Output::Hosts { hosts, dropped, .. }) = parse(&Call::Hosts, &many) else {
             panic!()
         };
         assert_eq!((hosts.len(), dropped), (MAX_HOSTS, 5));
+    }
+
+    #[test]
+    fn host_entries_may_carry_a_subtitle_and_a_severity_badge() {
+        use crate::hosts::extra::Severity;
+        let json = r#"{"hosts":[
+            {"name":"alarm1","subtitle":"3 open alarms \u00b7 last 10:42","severity":"critical","badge":"2 crit"},
+            {"name":"alarm2","subtitle":"line\nbreak\u202e","severity":"loud","badge":"x"},
+            {"name":"alarm3","subtitle":5,"severity":["info"],"badge":{}},
+            {"name":"alarm4","severity":"info"},
+            {"name":"alarm5","subtitle":"","severity":"none","badge":"dropped"},
+            {"name":"bad host","subtitle":"never"},
+            {"name":"alarm1","subtitle":"second"}
+        ]}"#;
+        let Ok(Output::Hosts {
+            hosts,
+            dropped,
+            extras,
+        }) = parse(&Call::Hosts, json)
+        else {
+            panic!()
+        };
+        // Odd extras never cost a host.
+        assert_eq!((hosts.len(), dropped), (5, 2));
+        let extra = |name: &str| extras.get(hosts.iter().find(|h| h.name == name).unwrap());
+        let first = extra("alarm1").unwrap();
+        assert_eq!(
+            first.subtitle.as_deref(),
+            Some("3 open alarms · last 10:42")
+        );
+        assert_eq!(
+            (first.severity, first.badge().as_deref()),
+            (Severity::Critical, Some("2 crit"))
+        );
+        // An unknown severity is none, so its label goes too.
+        let second = extra("alarm2").unwrap();
+        assert_eq!(second.subtitle.as_deref(), Some("line break"));
+        assert_eq!(
+            (second.severity, second.label.as_deref()),
+            (Severity::None, None)
+        );
+        assert_eq!(extra("alarm3"), None);
+        assert_eq!(extra("alarm4").unwrap().severity, Severity::Info);
+        assert_eq!(extra("alarm5"), None);
+        assert_eq!(extras.len(), 3);
     }
 
     #[test]
@@ -1323,9 +1648,70 @@ mod tests {
             parse(&Call::Hosts, hosts),
             Ok(Output::Hosts {
                 hosts: Vec::new(),
-                dropped: 0
+                dropped: 0,
+                extras: Default::default(),
             })
         );
+    }
+
+    #[test]
+    fn api_3_answers_may_show_notices_a_header_element_and_desktop_notifications() {
+        let json = r#"{"actions":[
+            {"notice":{"text":"3 new alarms","level":"warning","secs":10,"action":{"label":"Show","command":"show"}}},
+            {"header":{"text":"3 alarms","icon":"bell","level":"error","click":{"panel":"alarms"}}},
+            {"notify":{"title":"Alarm","body":"Rack 4"}},
+            {"header":null}
+        ]}"#;
+        for call in [
+            command(),
+            Call::Status,
+            Call::Refresh,
+            Call::RuleEvent(Box::default()),
+        ] {
+            let Ok(Output::Actions(actions)) = parse3(&call, json) else {
+                panic!("refused for {call:?}");
+            };
+            assert_eq!(actions.len(), 4);
+            assert!(matches!(&actions[0], Action::Notice(n) if n.secs == 10
+                && n.action == Some(("Show".into(), display::Click::Command("show".into())))));
+            assert!(matches!(&actions[1], Action::Header(Some(h)) if h.icon == Some("bell")));
+            assert!(matches!(&actions[2], Action::Notify(d) if d.title == "Alarm"));
+            assert_eq!(actions[3], Action::Header(None));
+        }
+        for bad in [
+            r#"{"actions":[{"notice":{"text":""}}]}"#,
+            r#"{"actions":[{"notice":{"text":"x","level":"loud"}}]}"#,
+            r#"{"actions":[{"header":{"icon":"unknown"}}]}"#,
+            r#"{"actions":[{"notify":{"title":""}}]}"#,
+            r#"{"actions":[{"notice":5}]}"#,
+        ] {
+            assert!(
+                matches!(parse3(&command(), bad), Err(OutputError::Invalid(_))),
+                "{bad}"
+            );
+        }
+    }
+
+    /// API 1 and 2 plugins get exactly the answers of before: the new actions are no actions of
+    /// their API (refused whole, with the same message).
+    #[test]
+    fn older_plugins_keep_their_answers() {
+        for json in [
+            r#"{"actions":[{"notice":{"text":"x"}}]}"#,
+            r#"{"actions":[{"header":{"text":"x"}}]}"#,
+            r#"{"actions":[{"header":null}]}"#,
+            r#"{"actions":[{"status":{"text":"x"}},{"notify":{"title":"x"}}]}"#,
+        ] {
+            for api in [1, 2] {
+                assert_eq!(
+                    parse_output(&command(), json.as_bytes(), "demo", "Demo", api),
+                    Err(OutputError::Invalid(
+                        tr("the answer is not valid JSON of the plugin API").to_owned()
+                    )),
+                    "{json}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1438,7 +1824,7 @@ mod tests {
              "headers":{"Accept":"application/json"},"secret":true},
             {"id":"post","method":"post","url":"https://alarms.example.com/b","body":"{}"}
         ],"state":"page 2","unknown":1}"#;
-        let fetch = parse_fetch(answer.as_bytes()).unwrap().unwrap();
+        let fetch = parse_fetch(answer.as_bytes(), 2).unwrap().unwrap();
         assert_eq!(fetch.state.as_deref(), Some("page 2"));
         assert_eq!(
             fetch.requests[0],
@@ -1449,13 +1835,15 @@ mod tests {
                 headers: vec![("Accept".into(), "application/json".into())],
                 body: None,
                 secret: SecretRef::Main,
+                timeout: None,
+                connect_timeout: None,
             }
         );
         assert_eq!(fetch.requests[1].method.as_deref(), Some("post"));
         assert_eq!(fetch.requests[1].secret, SecretRef::None);
         let field = r#"{"fetch":[{"id":"a","url":"https://a.example/","secret":"ticket-token"},
             {"id":"b","url":"https://a.example/","secret":false}]}"#;
-        let fetch = parse_fetch(field.as_bytes()).unwrap().unwrap();
+        let fetch = parse_fetch(field.as_bytes(), 2).unwrap().unwrap();
         assert_eq!(
             fetch.requests[0].secret,
             SecretRef::Setting("ticket-token".into())
@@ -1469,7 +1857,7 @@ mod tests {
             "not json",
             r#"{"hosts":5}"#,
         ] {
-            assert_eq!(parse_fetch(plain.as_bytes()), Ok(None), "{plain}");
+            assert_eq!(parse_fetch(plain.as_bytes(), 2), Ok(None), "{plain}");
         }
         let request = r#"{"id":"a","url":"https://a.example/"}"#;
         let long_state = format!(
@@ -1495,7 +1883,7 @@ mod tests {
             long_state,
         ] {
             assert!(
-                matches!(parse_fetch(bad.as_bytes()), Err(OutputError::Invalid(_))),
+                matches!(parse_fetch(bad.as_bytes(), 2), Err(OutputError::Invalid(_))),
                 "{bad}"
             );
         }

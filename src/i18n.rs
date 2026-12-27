@@ -36,10 +36,12 @@ mod de_extras;
 mod de_files;
 mod de_fixes;
 mod de_formats;
+mod de_forms;
 mod de_git;
 mod de_groups;
 mod de_guard;
 mod de_hostdialog;
+mod de_hostinfo;
 mod de_hostlists;
 mod de_hosts;
 mod de_images;
@@ -54,9 +56,12 @@ mod de_menu_settings;
 mod de_meter;
 mod de_notice;
 mod de_palette;
+mod de_panels;
 mod de_panes;
 mod de_password;
 mod de_picker;
+mod de_plugin_display;
+mod de_plugin_files;
 mod de_plugin_net;
 mod de_plugin_repos;
 mod de_plugin_ui;
@@ -69,18 +74,21 @@ mod de_recording;
 mod de_rule_editor;
 mod de_rules;
 mod de_runbooks;
+mod de_runtime;
 mod de_schemes;
 mod de_search;
 mod de_sessions;
 mod de_settings;
 mod de_sharing;
 mod de_snippets;
+mod de_store;
 mod de_table;
 mod de_tabs;
 mod de_terminal;
 mod de_tips;
 mod de_tmux;
 mod de_transfer;
+mod de_trust;
 mod de_tunnels;
 mod de_updates;
 mod de_vpn;
@@ -89,7 +97,9 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 78] = [
+const TABLES: [&[(&str, &str)]; 86] = [
+    de_forms::ENTRIES,
+    de_store::ENTRIES,
     de_agent::ENTRIES,
     de_ai::ENTRIES,
     de_docs::ENTRIES,
@@ -143,6 +153,7 @@ const TABLES: [&[(&str, &str)]; 78] = [
     de_plugins::ENTRIES,
     de_groups::ENTRIES,
     de_transfer::ENTRIES,
+    de_plugin_files::ENTRIES,
     de_plugin_net::ENTRIES,
     de_plugin_repos::ENTRIES,
     de_display::ENTRIES,
@@ -168,6 +179,11 @@ const TABLES: [&[(&str, &str)]; 78] = [
     de_password::ENTRIES,
     de_conn::ENTRIES,
     de_vpn::ENTRIES,
+    de_plugin_display::ENTRIES,
+    de_hostinfo::ENTRIES,
+    de_runtime::ENTRIES,
+    de_trust::ENTRIES,
+    de_panels::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -564,6 +580,8 @@ pub(crate) mod tests {
         // Texts passed to `tr()` as literals in these files.
         for source in [
             include_str!("updater.rs"),
+            include_str!("plugin_panel_app.rs"),
+            include_str!("plugin/ui.rs"),
             include_str!("keyhelp.rs"),
             include_str!("reopen.rs"),
             include_str!("comfort_app.rs"),
@@ -591,8 +609,15 @@ pub(crate) mod tests {
             include_str!("settings_plugins/tiles.rs"),
             include_str!("settings_plugins/repos.rs"),
             include_str!("plugin_app/repos.rs"),
+            include_str!("plugin_app/file.rs"),
+            include_str!("plugin/file.rs"),
+            include_str!("plugin_app/trusted.rs"),
+            include_str!("settings_plugins/trust.rs"),
             include_str!("plugin/settings.rs"),
             include_str!("plugin/mod.rs"),
+            include_str!("plugin_display.rs"),
+            include_str!("plugin_display_app.rs"),
+            include_str!("plugin_rt.rs"),
             include_str!("hostcopy.rs"),
             include_str!("broadcast_menu.rs"),
             include_str!("compare_card.rs"),
@@ -679,6 +704,10 @@ pub(crate) mod tests {
             include_str!("vpn/conf.rs"),
             include_str!("vpn/keys.rs"),
             include_str!("vpn/ns.rs"),
+            include_str!("hosts/extra.rs"),
+            include_str!("plugin/timer.rs"),
+            include_str!("plugin/form.rs"),
+            include_str!("plugin_form_view.rs"),
         ] {
             assert_translated(source);
         }

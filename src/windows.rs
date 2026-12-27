@@ -1054,6 +1054,8 @@ impl Win {
             self.window_width,
             meter,
         );
+        let hint =
+            hint + titlebar::items_space(&self.plugin_items, self.window_width, meter + hint).1;
         // The pills next to the meter, as the header lays them out (`titlebar::view`).
         let (automatic, tunnels) = &self.header_pills;
         let automatic = titlebar::automatic_space(*automatic, self.window_width, meter + hint);

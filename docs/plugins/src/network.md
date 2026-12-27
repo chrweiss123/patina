@@ -2,7 +2,8 @@
 
 A plugin has no network of its own, also with the right `network`. It answers with the requests
 it wants; Patina checks them, makes them in the background and calls the plugin again with the
-responses (API 2).
+responses (API 2 and 3). This page describes the rules every API shares; API 3 raises the sizes
+and timeouts and adds gzip: see [Network in API 3](network-v3.md).
 
 ```text
  Patina ── refresh ──────────────────────────────▶ plugin
@@ -26,12 +27,15 @@ hosts = ["alarms.example.com", "x.example:8443"]
 - `hosts`: 1 to 8 servers, DNS names with an optional port (default 443). No IP addresses, no
   wildcards, no paths.
 - The right `network` and `[network]` come together: one without the other is refused.
-- The user approves each server one by one, in the review or on the plugin's page. All start
-  off. An update signed with the same key keeps the approvals.
+- Each server has a switch of its own, in the review or on the plugin's page. In the install
+  review every server is ticked (the review is the one confirmation; the user can untick one).
+  An update signed with the same key keeps the approvals and ticks new servers; one from
+  another publisher starts with every server off.
 
 ## Asking for requests
 
-Answer a `command`, `status` or `refresh` call with `fetch` (and nothing else but `state`):
+Answer a `command`, `status` or `refresh` call (API 3 also `start`, `timer`, `panel` and `file`)
+with `fetch` (and nothing else but `state`):
 
 ```json
 {"fetch":[{"id":"alarms","method":"GET",
@@ -75,20 +79,22 @@ Patina calls the plugin again with `call` = `fetched`:
               {"id":"other","error":"timeout"}]}
 ```
 
-- `for` is the call the requests belong to: `command`, `status` or `refresh`. The answer to
+- `for` is the call the requests belong to: `command`, `status` or `refresh` (API 3 also
+  `start`, `timer` and `panel`; after a `file` call it says `command`). The answer to
   `fetched` counts as the answer to that call: it may hold what that call may hold.
 - It may ask for requests once more: at most two rounds of requests per call.
-- A response has `status`, `type`, `body` (text, at most 64 KiB) and `location` for a redirect,
+- A response has `status`, `type`, `body` (text, at most 64 KiB; API 3: 16 MiB or the
+  manifest's `max_response_mib`) and `location` for a redirect,
   which Patina never follows; or an `error`:
 
 | `error` | Meaning |
 |---|---|
 | `refused` | the request broke a rule, or the server is not approved |
-| `rate-limited` | more than 10 requests in a minute |
+| `rate-limited` | more than 10 requests in a minute (API 3: 120) |
 | `timeout` | the server took too long |
 | `tls` | the certificate was not valid |
 | `connect` | no connection |
-| `too-large` | the body was larger than 64 KiB |
+| `too-large` | the body was larger than 64 KiB (API 3: its limit, also after unpacking gzip) |
 | `not-text` | the body was not text |
 | `secret-missing` | the request wants a token, but none is saved |
 | `secret-locked` | the keyring is locked (background requests never ask to unlock it) |
@@ -119,10 +125,12 @@ fn fetched(request: &Request) -> Response {
 - HTTPS only. Certificates are checked against the system's CA bundle.
 - Redirects are never followed: a 3xx comes back with `location`; a new request to that place
   passes the same checks.
-- No cookies, no compression. The proxy comes from the environment.
+- No cookies, no compression (API 3: gzip, unpacked by Patina). The proxy comes from the
+  environment.
 - Patina rebuilds the URL from the checked parts.
-- Limits: 10 requests a minute per plugin (refused ones count), 5 seconds to connect, 15
-  seconds per request, 30 seconds for a whole call with its requests.
+- Limits (API 2): 10 requests a minute per plugin (refused ones count), 5 seconds to connect,
+  15 seconds per request, 30 seconds for a whole call with its requests. API 3: 120 requests a
+  minute, 10 / 60 seconds, 10 minutes ([Network in API 3](network-v3.md)).
 - Every request is in the action log: server, status, size and whether a token went along.
   Never the path, query, headers or body.
 - Revoking a server, removing the token, switching the plugin off or removing it ends its

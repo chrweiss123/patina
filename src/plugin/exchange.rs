@@ -59,6 +59,9 @@ pub struct Job {
     pub secrets: Vec<(SecretRef, Secret)>,
     /// The values of its settings fields, for the `fetched` requests (as the first one has them).
     pub settings: Option<Arc<api::SettingsJson>>,
+    /// How its requests are made (the manifest's; used from API 3 on, where a request may set
+    /// its own timeouts).
+    pub transfer: net::Transfer,
 }
 
 /// A token of a plugin as an exchange uses it (the manifest's `[secret]` or a secret field).
@@ -197,7 +200,7 @@ fn rounds(
         if job.cancel.load(Ordering::Relaxed) {
             return Err(CallError::Cancelled);
         }
-        let fetch = match api::parse_fetch(&answer) {
+        let fetch = match api::parse_fetch(&answer, job.api) {
             Ok(Some(fetch)) => fetch,
             Ok(None) => return Ok(answer),
             Err(OutputError::Invalid(detail) | OutputError::Reported(detail)) => {
@@ -242,7 +245,7 @@ fn rounds(
             job.api,
             job.lang,
             job.settings.as_deref(),
-            api::MAX_INPUT,
+            input_limit(job.api, &job.transfer),
         );
         round += 1;
     }
@@ -277,6 +280,7 @@ impl Logged<'_> {
                     token,
                 }),
                 repo: None,
+                trusted: None,
             },
         );
     }
@@ -304,7 +308,15 @@ fn one(
             )
         })
         .collect();
-    let planned = net::plan(&job.hosts, raw, &rules);
+    // API 3: the manifest's transfer with the request's own timeouts (out of range: refused).
+    let planned = net::plan(&job.hosts, raw, &rules).and_then(|mut plan| {
+        if job.api >= 3 {
+            plan.transfer = job.transfer.with_request(raw).ok_or(net::Refused {
+                host: Some(plan.host.clone()),
+            })?;
+        }
+        Ok(plan)
+    });
     let logged = Logged {
         log,
         plugin: &job.plugin,
@@ -366,7 +378,7 @@ fn one(
     });
     let auth = header.as_ref().map(|(name, value)| (*name, value.as_str()));
     let carried = header.is_some();
-    match fetcher.fetch(&plan, auth, left.min(net::REQUEST_TOTAL)) {
+    match fetcher.fetch(&plan, auth, left.min(plan.transfer.total)) {
         Ok(fetched) => {
             logged.write(
                 Outcome::Ok,
@@ -374,7 +386,7 @@ fn one(
                 fetched.body.len(),
                 carried,
             );
-            reply(fetched, &tokens.read())
+            reply(fetched, job.api, plan.transfer.max_body, &tokens.read())
         }
         Err(error) => {
             logged.write(Outcome::Failed, None, 0, carried);
@@ -398,17 +410,35 @@ fn header_value(value: &[u8], max: usize, tokens: &[String]) -> String {
     crate::cleantext::cut_bytes(&text, max).to_owned()
 }
 
+/// The largest `fetched` request of an exchange: `api::MAX_INPUT` up to API 2; from API 3 on
+/// room for every body of a round at its limit even if escaping doubles it.
+fn input_limit(api: u32, transfer: &net::Transfer) -> usize {
+    if api >= 3 {
+        api::MAX_INPUT + 2 * net::MAX_FETCHES * transfer.max_body
+    } else {
+        api::MAX_INPUT
+    }
+}
+
 /// The response as the plugin gets it: UTF-8 text only, every token of the exchange replaced
-/// wherever it shows, a body that fits the `fetched` request.
-fn reply(fetched: Fetched, tokens: &[String]) -> Result<Reply, FetchError> {
-    if fetched.body.len() > net::MAX_BODY {
+/// wherever it shows, a body of at most `max_body` bytes that fits the `fetched` request (API 2:
+/// `net::MAX_BODY_ESCAPED` as a JSON string; API 3: `fitted` sees to it).
+fn reply(
+    fetched: Fetched,
+    api: u32,
+    max_body: usize,
+    tokens: &[String],
+) -> Result<Reply, FetchError> {
+    if fetched.body.len() > max_body {
         return Err(FetchError::TooLarge);
     }
     let body = String::from_utf8(fetched.body).map_err(|_| FetchError::NotText)?;
     let body = scrubbed(body, tokens);
-    let escaped = serde_json::to_string(&body).map_or(usize::MAX, |json| json.len());
-    if escaped > net::MAX_BODY_ESCAPED {
-        return Err(FetchError::TooLarge);
+    if api < 3 {
+        let escaped = serde_json::to_string(&body).map_or(usize::MAX, |json| json.len());
+        if escaped > net::MAX_BODY_ESCAPED {
+            return Err(FetchError::TooLarge);
+        }
     }
     let location = (300..400)
         .contains(&fetched.status)
@@ -574,6 +604,7 @@ mod tests {
             limiter: Arc::new(Mutex::new(RateLimit::network())),
             secrets: Vec::new(),
             settings: None,
+            transfer: net::Transfer::V2,
         }
     }
 
@@ -601,6 +632,54 @@ mod tests {
             .map(|(i, url)| serde_json::json!({"id": format!("r{i}"), "url": url}))
             .collect();
         serde_json::json!({"fetch": requests, "state": state}).to_string()
+    }
+
+    /// End to end through the real runtime: the answer of a sidebar with a table of 2,000 rows
+    /// (some 400 KiB, more than API 1 and 2 may answer) reaches the sidebar whole.
+    #[test]
+    fn a_sidebar_of_2000_rows_comes_through_the_runtime() {
+        let rows: Vec<serde_json::Value> = (0..2_000)
+            .map(|n| {
+                serde_json::json!({
+                    "key": format!("r{n}"),
+                    "cells": [format!("host-{n:05}.alarms.example.com"), {"text": "open", "color": "danger", "badge": true}, n],
+                    "group": if n % 3 == 0 { "North" } else { "South" },
+                    "detail": [{"label": "Id", "value": n}, {"label": "Note", "value": "door contact opened in hall 3"}],
+                })
+            })
+            .collect();
+        let answer = serde_json::json!({"panel": [{
+            "type": "table", "id": "alarms", "search": true,
+            "columns": [{"id": "name", "title": "Name"}, {"id": "state", "title": "State"}, {"id": "n", "title": "#"}],
+            "rows": rows,
+        }]})
+        .to_string();
+        assert!(answer.len() > api::MAX_OUTPUT, "{} bytes", answer.len());
+        let runtime = crate::plugin_rt::Runtime::start().unwrap();
+        runtime
+            .load(
+                "alarm-feed",
+                crate::plugin::fixtures::answer_wasm(&answer),
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        let call = Call::Panel {
+            panel: "alarms".into(),
+            event: crate::plugin::ui::Event::Open,
+        };
+        let job = Job {
+            api: 3,
+            origin: FetchFor::Panel,
+            command: Some("alarms".into()),
+            request: api::request_json(&call, 3, Lang::En),
+            ..job(&[])
+        };
+        let bytes = execute(job, &runtime, None, None, None).result.unwrap();
+        let tree = crate::plugin::ui::parse_answer(&bytes)
+            .unwrap()
+            .tree
+            .unwrap();
+        assert_eq!(tree.table("alarms").unwrap().rows.len(), 2_000);
     }
 
     fn entries(log: &actlog::Shared) -> Vec<Entry> {
@@ -1077,6 +1156,51 @@ mod tests {
     }
 
     #[test]
+    fn api_3_requests_bring_their_timeouts_and_get_large_answers() {
+        let ask = serde_json::json!({"fetch": [
+            {"id": "long", "url": "https://alarms.example.com/a", "timeout": 120,
+             "connect_timeout": 20},
+            {"id": "odd", "url": "https://alarms.example.com/b", "timeout": 0}
+        ]})
+        .to_string();
+        let big = "x".repeat(net::MAX_BODY * 4);
+        let answer = big.clone();
+        let server = Server::new(move |_| ok(&answer));
+        let plugin = Script::new(&[&ask, DONE]);
+        let mut v3 = job(&["alarms.example.com"]);
+        v3.api = 3;
+        v3.request = api::request_json(&Call::Refresh, 3, Lang::En);
+        v3.transfer = net::Transfer::v3(net::DEFAULT_RESPONSE_MIB, None, None);
+        v3.budget = net::exchange_budget(3);
+        assert!(run(v3, &plugin, Some(&server), None).is_ok());
+        {
+            let seen = server.seen.lock().unwrap();
+            assert_eq!(seen.len(), 1, "the one out of range is refused");
+            let (plan, limit, _) = &seen[0];
+            assert_eq!(plan.transfer.total, Duration::from_secs(120));
+            assert_eq!(plan.transfer.connect, Duration::from_secs(20));
+            assert_eq!(plan.transfer.max_body, 16 << 20);
+            assert!(plan.transfer.gzip);
+            assert!(*limit <= Duration::from_secs(120) && *limit > Duration::from_secs(100));
+        }
+        let responses = &plugin.requests()[1]["responses"];
+        assert_eq!(responses[0]["body"], serde_json::json!(big));
+        assert_eq!(responses[1]["error"], "refused");
+        // API 2: the fields mean nothing, the limits stay.
+        let plugin = Script::new(&[&ask, DONE]);
+        assert!(run(job(&["alarms.example.com"]), &plugin, Some(&server), None).is_ok());
+        let seen = server.seen.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert!(seen[1..]
+            .iter()
+            .all(|(plan, limit, _)| plan.transfer == net::Transfer::V2
+                && *limit == net::REQUEST_TOTAL));
+        let responses = &plugin.requests()[1]["responses"];
+        assert_eq!(responses[0]["error"], "too-large");
+        assert_eq!(responses[1]["error"], "too-large");
+    }
+
+    #[test]
     fn the_budget_bounds_every_request() {
         let ask = fetch(&["https://alarms.example.com/a"], None);
         let server = Server::new(|_| ok("{}"));
@@ -1193,6 +1317,8 @@ mod tests {
                     .into_bytes(),
                 body: format!("you sent {token}, {token}!").into_bytes(),
             },
+            2,
+            net::MAX_BODY,
             &[token.to_owned()],
         )
         .unwrap();
@@ -1210,13 +1336,22 @@ mod tests {
             body: vec![b'x'; net::MAX_BODY + 1],
             ..Fetched::default()
         };
-        assert_eq!(super::reply(big, &[]), Err(FetchError::TooLarge));
+        assert_eq!(
+            super::reply(big.clone(), 2, net::MAX_BODY, &[]),
+            Err(FetchError::TooLarge)
+        );
         let controls = Fetched {
             status: 200,
             body: vec![1; net::MAX_BODY],
             ..Fetched::default()
         };
-        assert_eq!(super::reply(controls, &[]), Err(FetchError::TooLarge));
+        assert_eq!(
+            super::reply(controls.clone(), 2, net::MAX_BODY, &[]),
+            Err(FetchError::TooLarge)
+        );
+        // API 3: the limit of the transfer; the escaped size is the request's (`fitted`).
+        assert!(super::reply(big, 3, net::MAX_BODY + 1, &[]).is_ok());
+        assert!(super::reply(controls, 3, net::MAX_BODY, &[]).is_ok());
     }
 
     #[test]

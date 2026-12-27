@@ -10,8 +10,9 @@ A plugin is a `.patina-plugin` file: a small archive with
 
 The user installs it in Settings → Plugins ("Install from file", or from a
 [repository](repository.md)). Patina shows a review first: title, author, version, signature
-and every right with its own switch. Nothing is installed before the user presses
-**Install**.
+and the rights as one list, each ticked, with a switch to untick it. Nothing is installed before
+the user presses **Install**; that is the one confirmation, and nothing asks again later. Plugins
+from a source the user marked as trusted install without the review (see Trust below).
 
 ## One request, one answer
 
@@ -31,8 +32,9 @@ A plugin does nothing on its own. Patina calls it, and it answers:
 ```
 
 Every call gets a **fresh instance** of the module: memory starts empty, nothing carries over
-from one call to the next. A plugin keeps no state between calls (it gets what it needs in the
-request, see [Calls and answers](calls.md)).
+from one call to the next. A plugin gets what it needs in the request (see [Calls and
+answers](calls.md)); an API 3 plugin also keeps what it wants in its own key-value store
+([Storage](storage.md)).
 
 When does Patina call?
 
@@ -46,15 +48,22 @@ When does Patina call?
 | `rules` | once after loading (API 2) | `rule.suggest` |
 | `rule_event` | a rule of the user hands its event to the plugin (API 2) | `rule.events` |
 | `fetched` | the responses to the requests of the previous answer (API 2) | `network` |
+| `start` | once after loading (API 3) | none of its own |
+| `timer` | at each tick of a timer the plugin started (API 3, [Timers](timers.md)) | none of its own |
+| `panel` | the user opens one of its sidebars or does something in it (API 3, [Sidebars](panels.md)) | `panel` |
+| `file` | the user chose a file in a save or open dialog the plugin asked for (API 3, [Files](files.md)) | none: the dialog is the confirmation |
 
 ## The sandbox
 
-The module runs in [Wasmtime](https://wasmtime.dev/) without any imports: no WASI, no host
-functions. So a plugin has
+The module runs in [Wasmtime](https://wasmtime.dev/) without WASI and without host functions;
+the only exception are the five functions of an API 3 plugin's own key-value store
+([Storage](storage.md)). So a plugin has
 
 - no files, no network, no programs,
-- no clock and no randomness,
-- 32 MiB of memory, a fuel budget (roughly one second of work) and 2 seconds per call.
+- no clock of its own (API 3: the time and the time zone come in every request) and no
+  randomness,
+- 128 MiB of memory, a fuel budget and 2 seconds per call; an API 3 call with a large request
+  (a big network answer) gets more of each in proportion.
 
 A plugin that fails three times in a row (a trap, an invalid answer, a call over the time
 limit) is suspended until the user switches it on again. All the [limits](limits.md) are on one
@@ -62,11 +71,10 @@ page.
 
 ## Rights
 
-The manifest asks for rights; the user grants each one and can take it back at any time. Rights
-that see or type into a terminal or reach other machines (`screen.read`, `pane.send`,
-`network`, `rule.events`, `pane.git`) and every server start **off** at install. A plugin with
-`screen.read` and `pane.send`, or `screen.read` and `network`, is marked **powerful**
-everywhere. See [Rights](rights.md).
+The manifest asks for rights; the user confirms them once, as a list, in the install review
+(each one is ticked there and can be unticked) and can take any of them back at any time. There
+are no further questions per function or per call. A plugin with `screen.read` and `pane.send`,
+or `screen.read` and `network`, is marked **powerful** everywhere. See [Rights](rights.md).
 
 Patina checks every answer again against the format, the limits and the granted rights. An
 answer that breaks the format (unknown action, a `send` outside a command, too large) is refused
@@ -88,6 +96,10 @@ it, so the plugin never sees it. See [Network](network.md) and [Secrets](secrets
 - **Repositories.** A plugin repository is a signed list on a web server. Patina pins its key
   when the user adds it and only contacts it when the user presses **Fetch**. Plugins from a
   repository must be signed. See [Your own repository](repository.md).
+- **Trusted sources.** The user can mark a repository (a company's, say) or a signing key as
+  trusted. Its plugins install and update without the review, with every right their manifest
+  asks for; the rights stay visible on the plugin's tile. See [Your own
+  repository](repository.md#a-repository-users-trust) and [Signing](signing.md).
 - **Action log.** Every action of a plugin is logged: time, plugin, right, pane and outcome;
   for requests the server, status and size. Never any content.
 - **Safe mode.** `patina --no-plugins` starts a Patina without any plugin.
@@ -96,16 +108,18 @@ it, so the plugin never sees it. See [Network](network.md) and [Secrets](secrets
 
 | What could go wrong | What Patina does |
 |---|---|
-| A plugin reads your files or starts programs | impossible: the module has no imports |
-| A plugin sends screen text somewhere | `screen.read` only in commands the user starts, starts off; with `network` the plugin is marked powerful; channels are never filled from commands |
-| A plugin types a destructive command | `pane.send` starts off; a live pane or a broadcast always asks, showing the whole text; never Enter by itself in snippets; control characters refused |
+| A plugin reads your files or starts programs | impossible: the module has no imports (API 3: only its own store); a file reaches it only through a dialog the user confirms |
+| A plugin sends screen text somewhere | `screen.read` only in commands the user starts; with `network` the plugin is marked powerful; channels are never filled from commands |
+| A plugin types a destructive command | `pane.send` only from commands the user starts; a live pane or a broadcast always asks, showing the whole text; never Enter by itself in snippets or sidebar input; control characters refused |
 | A plugin talks to the wrong server | only servers of its manifest that the user approved one by one; HTTPS only; no redirects followed |
 | A plugin leaks its token | it never sees it; Patina adds it only for its servers and replaces it in responses with `•••` |
-| A plugin hangs or eats memory | fresh instance, 32 MiB, fuel and a 2 s limit per call; suspended after 3 failures |
+| A plugin hangs or eats memory | fresh instance, 128 MiB, fuel and a 2 s limit per call (more only in proportion to a large request); suspended after 3 failures; generous limits on answers, sidebars and stores against endless lists |
 | A tampered or swapped plugin file | signature checked at install and every load; key changes need the user's confirmation |
 | A plugin runs commands through rules | suggested rules need the user's acceptance one by one and never run without asking |
 
 An administrator can limit plugins further with a system policy (`/etc/patina/policy.toml`):
 plugins off, only plugins signed with certain keys, rights that are never granted, the servers
-plugins may reach, the repositories users may use. Write your plugin so it still does something
+plugins may reach, the repositories users may use, whether (and which) sources may be trusted,
+the size of the plugins' stores. The defaults stay open; the policy is for those who want it
+stricter. Write your plugin so it still does something
 sensible when a right is missing.

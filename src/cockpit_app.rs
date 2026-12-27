@@ -14,6 +14,7 @@
 //! for that host runs it.
 
 use crate::present_view::{text, text_input};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -51,7 +52,7 @@ pub enum Msg {
     /// Read the hosts and the tags again.
     Reload,
     /// The hosts of a load (its id), with one line per source that failed.
-    Loaded(u64, Result<(Vec<Host>, Vec<String>), String>),
+    Loaded(u64, Result<crate::picker::Found, String>),
     /// The search field changed.
     Query(String),
     /// Enter in the search field: connect to the highlighted host.
@@ -80,6 +81,8 @@ pub struct Row {
     pub host: Host,
     /// The labels of its sources, in load order.
     pub sources: String,
+    /// Its subtitle and badge (from the first of its sources that gave some; plugin API 3).
+    pub extra: Option<hosts::extra::Extra>,
 }
 
 /// The panel's state in one window.
@@ -125,9 +128,14 @@ impl State {
             .iter()
             .enumerate()
             .filter(|(_, row)| {
+                // The subtitle and badge are searched like the sources.
+                let sources = match &row.extra {
+                    Some(extra) => Cow::Owned(format!("{} {}", row.sources, extra.search_text())),
+                    None => Cow::Borrowed(row.sources.as_str()),
+                };
                 cockpit::matches(
                     &row.host,
-                    &row.sources,
+                    &sources,
                     cockpit::tags_of(tags, &row.host.name),
                     query,
                 )
@@ -139,15 +147,19 @@ impl State {
 }
 
 /// The hosts as rows: one per host name, user and way to connect, the first source first.
-fn rows_of(hosts: Vec<Host>) -> Vec<Row> {
+fn rows_of(hosts: Vec<Host>, extras: &hosts::extra::Extras) -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
     let mut index: HashMap<(String, Option<String>, hosts::Connect), usize> = HashMap::new();
     for host in hosts {
         let key = (hosts::host_key(&host.name), host.user.clone(), host.connect);
         let label = host.source.label();
+        let extra = extras.get(&host);
         match index.get(&key) {
             Some(&at) => {
                 let row = &mut rows[at];
+                if row.extra.is_none() {
+                    row.extra = extra.cloned();
+                }
                 if !row.sources.split(" · ").any(|known| known == label) {
                     row.sources = format!("{} · {label}", row.sources);
                 }
@@ -156,6 +168,7 @@ fn rows_of(hosts: Vec<Host>) -> Vec<Row> {
                 index.insert(key, rows.len());
                 rows.push(Row {
                     sources: label,
+                    extra: extra.cloned(),
                     host,
                 });
             }
@@ -230,7 +243,7 @@ impl App {
     fn cockpit_loaded(
         &mut self,
         id: u64,
-        result: Result<(Vec<Host>, Vec<String>), String>,
+        result: Result<crate::picker::Found, String>,
     ) -> Task<Message> {
         let state = &mut self.w.cockpit;
         if state.loading != Some(id) {
@@ -239,8 +252,8 @@ impl App {
         state.loading = None;
         let highlighted = state.current().map(|row| row.host.clone());
         match result {
-            Ok((hosts, errors)) => {
-                state.rows = rows_of(hosts);
+            Ok((hosts, errors, extras)) => {
+                state.rows = rows_of(hosts, &extras);
                 state.errors.extend(errors);
             }
             Err(error) => {
@@ -518,21 +531,33 @@ fn host_row<'a>(state: &'a State, index: usize, item: &'a Row) -> Element<'a, Me
         let marked: Vec<String> = tags.iter().map(|tag| format!("#{tag}")).collect();
         detail = format!("{detail} · {}", marked.join(" "));
     }
-    let label = column![
-        row![
-            text(host.target())
-                .size(dim::font_ui())
-                .font(fonts::UI_MEDIUM)
-                .wrapping(text::Wrapping::None)
-                .width(Length::Fill),
-            text(status).size(dim::font_small()).color(color),
-        ]
-        .spacing(dim::space_xs()),
+    let mut top = row![text(host.target())
+        .size(dim::font_ui())
+        .font(fonts::UI_MEDIUM)
+        .wrapping(text::Wrapping::None)
+        .width(Length::Fill)]
+    .spacing(dim::space_xs())
+    .align_y(iced::Alignment::Center);
+    let extra = item.extra.as_ref();
+    if let Some((badge, severity)) = extra.and_then(|extra| Some((extra.badge()?, extra.severity)))
+    {
+        top = top.push(overlay::tag(badge, crate::picker::severity_kind(severity)));
+    }
+    let mut label = column![
+        top.push(text(status).size(dim::font_small()).color(color)),
         text(detail)
             .size(dim::font_small())
             .color(t.text_tertiary)
             .wrapping(text::Wrapping::None),
     ];
+    if let Some(subtitle) = extra.and_then(|extra| extra.subtitle.as_deref()) {
+        label = label.push(
+            text(subtitle)
+                .size(dim::font_small())
+                .color(t.text_weak)
+                .wrapping(text::Wrapping::None),
+        );
+    }
     let selected = index == state.selected;
     let head = button(label)
         .on_press(panel_message(Msg::Select(index)))
@@ -659,8 +684,14 @@ mod tests {
 
     /// The load the panel waits for answers with `hosts`.
     fn deliver(app: &mut App, hosts: Vec<Host>) {
+        deliver_with(app, hosts, hosts::extra::Extras::new());
+    }
+
+    /// [`deliver`] with the subtitles and badges of some hosts.
+    fn deliver_with(app: &mut App, hosts: Vec<Host>, extras: hosts::extra::Extras) {
         let id = app.w.cockpit.loading.expect("a load runs");
-        let _ = app.update(panel_message(Msg::Loaded(id, Ok((hosts, Vec::new())))));
+        let result = Ok((hosts, Vec::new(), std::sync::Arc::new(extras)));
+        let _ = app.update(panel_message(Msg::Loaded(id, result)));
     }
 
     fn shown_names(app: &App) -> Vec<String> {
@@ -739,6 +770,67 @@ mod tests {
         // The tags are there again after reading.
         let _ = app.update(panel_message(Msg::Reload));
         assert_eq!(app.w.cockpit.tags["db01"], ["prod", "database"]);
+    }
+
+    #[test]
+    fn plugin_hosts_show_and_are_searched_by_subtitle_and_badge() {
+        use crate::hosts::extra::{Extra, Severity};
+        let dir = TempDir::sub("cockpit-extras");
+        let mut app = crate::test_env::app_with_config(&dir);
+        shortcut(&mut app);
+        let plugin = SourceId::Other {
+            id: "plugin:alarms".into(),
+            label: "Alarms".into(),
+        };
+        let alarm = host("alarm1", plugin.clone());
+        let quiet = host("alarm2", plugin);
+        let mut extras = hosts::extra::Extras::new();
+        extras.insert(
+            alarm.clone(),
+            Extra::new(Some("3 open alarms"), Severity::Critical, Some("2 crit")).unwrap(),
+        );
+        extras.insert(
+            quiet.clone(),
+            Extra::new(Some("all quiet"), Severity::None, None).unwrap(),
+        );
+        // The same host from the history first: the row takes the plugin's extras.
+        deliver_with(
+            &mut app,
+            vec![
+                host("alarm1", SourceId::History),
+                alarm,
+                quiet,
+                host("web01", SourceId::History),
+            ],
+            extras,
+        );
+        assert_eq!(shown_names(&app), ["alarm1", "alarm2", "web01"]);
+        let row = &app.w.cockpit.rows[0];
+        assert_eq!(row.sources, "History · Alarms");
+        assert_eq!(
+            row.extra.as_ref().and_then(|e| e.badge()).as_deref(),
+            Some("2 crit")
+        );
+        crate::present_view::start_recording();
+        let _ = app.view();
+        let shown = crate::present_view::take_shown();
+        for expected in ["3 open alarms", "2 crit", "all quiet"] {
+            assert!(
+                shown.iter().any(|text| text == expected),
+                "{expected}: {shown:?}"
+            );
+        }
+        // Searched by subtitle, label and severity word.
+        for (query, names) in [
+            ("open alarms", vec!["alarm1"]),
+            ("crit", vec!["alarm1"]),
+            ("critical", vec!["alarm1"]),
+            ("quiet", vec!["alarm2"]),
+            ("alarm", vec!["alarm1", "alarm2"]),
+        ] {
+            let _ = app.update(panel_message(Msg::Query(query.into())));
+            assert_eq!(shown_names(&app), names, "{query}");
+        }
     }
 
     #[test]

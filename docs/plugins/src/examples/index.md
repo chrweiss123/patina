@@ -1,6 +1,6 @@
 # The example plugins
 
-Patina's repository has five example plugins and the SDK in
+Patina's repository has six example plugins and the SDK in
 [`examples/plugins`](https://github.com/chrweiss123/patina/tree/main/examples/plugins): a Cargo
 workspace of its own, licensed under MIT OR Apache-2.0. CI tests them, builds them for
 WebAssembly, checks them with `patina --check-plugin` and publishes them in the [official
@@ -8,11 +8,16 @@ repository](../repository.md#the-official-repository).
 
 | Example | Shows | Rights |
 |---|---|---|
-| [hosts-list](hosts-list.md) | a host source and a suggested rule | `hosts`, `rule.suggest` |
-| [send-selection](send-selection.md) | a palette command that reads the selection and types it, a choice field | `palette`, `screen.read`, `pane.send`, `status` (powerful) |
-| [alarm-feed](alarm-feed.md) | HTTPS requests with a token, a channel, text, choice and list fields | `network`, `channel.publish` |
-| [alarm-hint](alarm-hint.md) | reading another plugin's channel, number and switch fields | `channel.read`, `status`, `hosts` |
-| [github](github.md) | the pane's Git repository, two requests in one answer, an optional token with a second round without it, a palette command | `status`, `palette`, `network`, `pane.git` (Patina 2.0) |
+| [hosts-list](hosts-list.md) | a host source with subtitles and a badge, a suggested rule | `hosts`, `rule.suggest` |
+| [send-selection](send-selection.md) | a palette command that reads the selection and types it, a notice, a choice field | `palette`, `screen.read`, `pane.send` (powerful) |
+| [alarm-feed](alarm-feed.md) | a timer, HTTPS requests with a token, a channel, the key-value store, notices and desktop notifications, text, choice, list and number fields | `network`, `channel.publish`, `notify` |
+| [alarm-hint](alarm-hint.md) | reading another plugin's channel, a header element coloured by state, hosts with badges, number and switch fields | `channel.read`, `status`, `hosts` |
+| [github](github.md) | the pane's Git repository, two requests in one answer, an optional token with a second round without it, a header element, a palette command with a notice | `status`, `palette`, `network`, `pane.git` |
+| [alarm-list](alarm-list.md) | a template for real plugins: a poll timer, a large answer with gzip, the store, a header element, notices, a sidebar table with row actions, a filter editor form, export and import | `network`, `panel`, `status`, `palette` |
+
+All of them use plugin API 3 (`api = 3`, Patina 2.0.0-alpha.4). The tutorial plugin
+[hello-plugin](../tutorial.md) is the smallest one: a command, a notice, the `start` call and
+the store.
 
 ## Build and try them
 

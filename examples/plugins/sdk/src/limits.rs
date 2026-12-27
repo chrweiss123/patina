@@ -3,8 +3,10 @@
 //! against its own, so the two stay equal. Patina checks everything again on its side: the
 //! limits are here to help a plugin stay within them, not to be trusted.
 
-/// The most actions one answer may hold.
+/// The most actions one answer may hold (API 1 and 2).
 pub const MAX_ACTIONS: usize = 4;
+/// The most actions one answer of an API 3 plugin may hold.
+pub const MAX_ACTIONS_V3: usize = 64;
 /// The longest text one send action may type, in bytes.
 pub const MAX_SEND: usize = 4096;
 /// The most hosts Patina takes from one plugin.
@@ -15,8 +17,10 @@ pub const MAX_SNIPPETS: usize = 50;
 pub const MAX_RULE_SUGGESTIONS: usize = 8;
 /// The longest status hint Patina shows, in characters.
 pub const MAX_STATUS_CHARS: usize = 80;
-/// The largest answer Patina reads, in bytes.
+/// The largest answer Patina reads, in bytes (API 1 and 2).
 pub const MAX_OUTPUT: usize = 256 << 10;
+/// The largest answer Patina reads from an API 3 plugin, in bytes.
+pub const MAX_OUTPUT_V3: usize = 16 << 20;
 /// The largest request Patina writes, in bytes (it leaves out the largest channels first).
 pub const MAX_INPUT: usize = 256 << 10;
 
@@ -27,14 +31,23 @@ pub const MAX_FETCHES: usize = 2;
 pub const MAX_ROUNDS: usize = 3;
 /// The most requests one plugin makes in a minute (refused ones count too).
 pub const MAX_REQUESTS_PER_MINUTE: usize = 10;
+/// The same for an API 3 plugin.
+pub const MAX_REQUESTS_PER_MINUTE_V3: usize = 120;
 /// Path and query of a request, in bytes.
 pub const MAX_URL: usize = 2048;
 /// The body of a POST request, in bytes.
 pub const MAX_REQUEST_BODY: usize = 16 << 10;
 /// The most headers a request may set.
 pub const MAX_HEADERS: usize = 8;
-/// The most of a response body a plugin gets, in bytes.
+/// The most of a response body a plugin gets, in bytes (API 2).
 pub const MAX_BODY: usize = 64 << 10;
+/// API 3: the most of a response body a plugin gets without asking, in bytes; the manifest may
+/// ask for up to [`MAX_RESPONSE_MIB`] MiB (`[network] max_response_mib`).
+pub const MAX_BODY_V3: usize = 16 << 20;
+pub const MAX_RESPONSE_MIB: u32 = 64;
+/// API 3: the timeouts a manifest or a request may set, in seconds ([`crate::Fetch::timeout`]).
+pub const MIN_TIMEOUT_SECS: u32 = 1;
+pub const MAX_TIMEOUT_SECS: u32 = 300;
 /// What a plugin keeps between the rounds of one exchange (`state`), in bytes.
 pub const MAX_STATE: usize = 8 << 10;
 
@@ -42,3 +55,51 @@ pub const MAX_STATE: usize = 8 << 10;
 pub const MAX_CHANNEL_DATA: usize = 16 << 10;
 /// A channel takes one value in this many seconds.
 pub const PUBLISH_SECONDS: u64 = 10;
+
+/// The largest file a plugin may save or open through Patina's dialog, in bytes (API 3; the
+/// answer and request limits above apply on top).
+pub const MAX_FILE: usize = 64 << 20;
+/// What the `file` call gets back (`state` of a file request), in bytes (API 3).
+pub const MAX_FILE_STATE: usize = 64 << 10;
+/// The longest notice Patina shows, in characters (API 3).
+pub const MAX_NOTICE_CHARS: usize = 200;
+/// The longest label of a notice's button, in characters (API 3).
+pub const MAX_LABEL_CHARS: usize = 24;
+/// The longest text of a header element, in characters (API 3; the header shows the first 48,
+/// the tooltip all of it).
+pub const MAX_HEADER_CHARS: usize = 120;
+/// The longest tooltip of a header element, in characters (API 3).
+pub const MAX_TIP_CHARS: usize = 300;
+/// The longest title and body of a desktop notification, in characters (API 3).
+pub const MAX_NOTIFY_TITLE: usize = 60;
+pub const MAX_NOTIFY_BODY: usize = 200;
+/// The shortest interval of a timer, in seconds (API 3); the manifest's `timer_min_interval` may
+/// ask for a longer one.
+pub const MIN_TIMER_SECS: u32 = 1;
+/// The longest interval of a timer, in seconds (a year).
+pub const MAX_TIMER_SECS: u32 = 31_536_000;
+/// The most timers one plugin may have at a time.
+pub const MAX_TIMERS: usize = 32;
+/// The most a plugin's key-value store holds (API 3): keys, values and
+/// [`STORE_ENTRY_COST`] per entry, in bytes. A system policy may allow less.
+pub const MAX_STORE: usize = 16 << 20;
+/// The longest key of the store, in bytes.
+pub const MAX_STORE_KEY: usize = 1024;
+/// What every entry of the store counts on top of its key and value, in bytes.
+pub const STORE_ENTRY_COST: usize = 32;
+/// The sidebars one manifest may declare (`[[panel]]`, API 3).
+pub const MAX_PANELS: usize = 8;
+/// The largest answer to a `panel` call Patina reads, in bytes (API 3).
+pub const MAX_PANEL_ANSWER: usize = 16 << 20;
+/// Elements of one sidebar (rows and cells of tables not counted).
+pub const MAX_PANEL_ELEMENTS: usize = 10_000;
+/// How deep rows and sections may nest.
+pub const MAX_PANEL_DEPTH: usize = 16;
+/// Rows of all tables of one sidebar together.
+pub const MAX_PANEL_ROWS: usize = 100_000;
+/// Columns of one table.
+pub const MAX_PANEL_COLUMNS: usize = 32;
+/// Characters of one text in a sidebar.
+pub const MAX_PANEL_TEXT: usize = 8_192;
+/// Actions of one answer to a `panel` call.
+pub const MAX_PANEL_ACTIONS: usize = 8;

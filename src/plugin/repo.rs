@@ -239,6 +239,8 @@ pub struct RepoFile {
     pub official_enabled: bool,
     /// User repositories only.
     pub repos: Vec<RepoDef>,
+    /// The repositories and signing keys the user trusts (`trusted.rs`).
+    pub trusted: super::trusted::TrustList,
 }
 
 impl Default for RepoFile {
@@ -247,6 +249,7 @@ impl Default for RepoFile {
             check_daily: false,
             official_enabled: true,
             repos: Vec::new(),
+            trusted: Default::default(),
         }
     }
 }
@@ -294,20 +297,26 @@ impl RepoDraft {
 /// Reads `plugin-repos.toml`. Lenient like `grants.toml`: unknown keys and broken entries are
 /// skipped, the rest is used.
 pub fn parse_repo_file(text: &str) -> RepoFile {
+    use super::trusted::{Draft as TrustDraft, Table as TrustTable};
     enum In {
         Top,
         Official,
         Repo,
+        Trusted,
         Other,
     }
     let mut file = RepoFile::default();
     let mut draft: Option<RepoDraft> = None;
+    let mut trust_draft: Option<TrustDraft> = None;
     let mut place = In::Top;
     for line in text.lines() {
         let line = parse_line(line);
         if matches!(line, Some(Line::Table(_) | Line::TableArray(_))) {
             if let Some(done) = draft.take().and_then(|draft| draft.finish(&file)) {
                 file.repos.push(done);
+            }
+            if let Some(done) = trust_draft.take() {
+                done.finish(&mut file.trusted);
             }
         }
         match line {
@@ -319,16 +328,30 @@ pub fn parse_repo_file(text: &str) -> RepoFile {
                 };
             }
             Some(Line::TableArray(name)) => {
-                place = if name == "repo" {
-                    draft = Some(RepoDraft::default());
-                    In::Repo
-                } else {
-                    In::Other
+                place = match name.as_str() {
+                    "repo" => {
+                        draft = Some(RepoDraft::default());
+                        In::Repo
+                    }
+                    "trusted_repo" => {
+                        trust_draft = Some(TrustDraft::new(TrustTable::Repo));
+                        In::Trusted
+                    }
+                    "trusted_key" => {
+                        trust_draft = Some(TrustDraft::new(TrustTable::Key));
+                        In::Trusted
+                    }
+                    _ => In::Other,
                 };
             }
             Some(Line::Pair(key, value)) => match (&place, key.as_str(), value) {
                 (In::Top, "check_daily", Value::Bool(on)) => file.check_daily = on,
                 (In::Official, "enabled", Value::Bool(on)) => file.official_enabled = on,
+                (In::Trusted, key, value) => {
+                    if let Some(draft) = trust_draft.as_mut() {
+                        draft.pair(key, value);
+                    }
+                }
                 (In::Repo, key, value) => {
                     if let Some(draft) = draft.as_mut() {
                         match (key, value) {
@@ -351,6 +374,9 @@ pub fn parse_repo_file(text: &str) -> RepoFile {
     }
     if let Some(done) = draft.and_then(|draft| draft.finish(&file)) {
         file.repos.push(done);
+    }
+    if let Some(done) = trust_draft {
+        done.finish(&mut file.trusted);
     }
     file
 }
@@ -380,6 +406,7 @@ pub fn serialize_repo_file(file: &RepoFile) -> String {
             repo.added.min(i64::MAX as u64)
         );
     }
+    file.trusted.serialize(&mut out);
     out
 }
 
@@ -844,9 +871,11 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// The oldest Patina a plugin from a repository needs: [`MIN_PATINA`] (repositories exist since
-/// then); a later manifest feature raises it here: the right `pane.git` came with 2.0.0.
+/// then); a later manifest feature raises it here: the right `pane.git` came with 2.0.0, plugin
+/// API 3 (and with it the right `notify`) with 2.0.0-alpha.4. Pre-releases count as their
+/// release, so this says 2.0.0; an older 2.0.0 pre-release refuses an API 3 manifest itself.
 pub fn min_patina(manifest: &Manifest) -> (u64, u64, u64) {
-    if manifest.requests(super::Right::PaneGit) {
+    if manifest.api >= 3 || manifest.requests(super::Right::PaneGit) {
         (2, 0, 0)
     } else {
         MIN_PATINA
@@ -1384,6 +1413,9 @@ mod tests {
         let git = manifest::parse(&git).unwrap();
         assert_eq!(min_patina(&plain), MIN_PATINA);
         assert_eq!(min_patina(&git), (2, 0, 0));
+        let api3 = super::super::fixtures::manifest("three", &["status"], &[])
+            .replace("api = 1", "api = 3");
+        assert_eq!(min_patina(&manifest::parse(&api3).unwrap()), (2, 0, 0));
         // An API 1 manifest cannot ask for it.
         let old = super::super::fixtures::manifest("old", &["pane.git"], &[]);
         assert!(manifest::parse(&old).is_err());
@@ -1447,8 +1479,12 @@ mod tests {
                 user_repo("company", "https://plugins.example.com/patina/", &key),
                 user_repo("other", "https://x.test:8443/", &key),
             ],
+            trusted: Default::default(),
         };
         file.repos[1].enabled = false;
+        file.trusted
+            .set_repo("https://plugins.example.com/patina/", &key, true, 7);
+        file.trusted.set_key(&key, "Example GmbH", true, 8);
         let text = serialize_repo_file(&file);
         assert_eq!(parse_repo_file(&text), file);
         assert_eq!(parse_repo_file(""), RepoFile::default());
@@ -1501,6 +1537,7 @@ mod tests {
                 user_repo("shadowed", "https://company.test/patina/", &key),
                 user_repo("foreign", "https://foreign.test/", &other),
             ],
+            trusted: Default::default(),
         };
         let ids = |views: &[RepoView]| -> Vec<String> {
             views.iter().map(|view| view.def.id.clone()).collect()
@@ -2023,7 +2060,7 @@ mod tests {
         };
         assert_eq!(offer(&future, None), Offer::NeedsPatina("99.0.0".into()));
         let newer_api = IndexEntry {
-            api: 3,
+            api: 4,
             ..entry.clone()
         };
         assert_eq!(offer(&newer_api, Some("0.1.0")), Offer::NeedsNewer);

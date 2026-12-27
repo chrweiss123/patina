@@ -1,0 +1,249 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! How Patina draws what plugins of API 3 show (the answers are read in `plugin/display.rs`, the
+//! app's part is `plugin_display_app.rs`): a plugin's element in the header and its notices at
+//! the bottom of the window. Everything is drawn in Patina's own style
+//! with its own icons and colours; a plugin names a level, never a colour or an image.
+//!
+//! Every text goes through the widgets of `present_view`, so presentation mode masks what a
+//! plugin shows like any other text.
+
+use iced::mouse::Interaction;
+use iced::widget::{button, column, container, mouse_area, row};
+use iced::{Alignment, Element, Length};
+
+use crate::icons::{self, Glyph};
+use crate::overlay::{self, CardKind};
+use crate::plugin::display::{Click, Level, Tone};
+use crate::present_view::text;
+use crate::theme::{self, dim, ButtonKind, PillKind};
+use crate::tip;
+use crate::toast::Toast;
+
+/// Longest text of a header element in the header, in characters (the tooltip has all of it).
+pub const ITEM_CHARS: usize = 48;
+
+/// What the plugins' parts of the interface report.
+#[derive(Clone, Debug)]
+pub enum Msg {
+    /// The button of the plugin notice that is shown.
+    NoticeAction,
+    /// A click on the header element of the plugin (its name).
+    HeaderClick(String),
+}
+
+/// A plugin's element in the header, as every window keeps it (see
+/// `App::sync_plugin_items`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HeaderItem {
+    pub plugin: String,
+    pub text: String,
+    pub icon: Option<Glyph>,
+    pub tone: Tone,
+    /// The tooltip: the plugin's name, then its own tooltip or the whole text.
+    pub tip: String,
+    pub clickable: bool,
+}
+
+/// What a toast of a plugin notice has besides its text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToastNotice {
+    pub plugin: String,
+    /// The plugin's title: a plugin cannot pass its notice off as Patina's.
+    pub title: String,
+    pub level: Level,
+    pub action: Option<(String, Click)>,
+}
+
+/// The glyph of an icon name of [`crate::plugin::display::ICONS`].
+pub fn glyph(name: &str) -> Option<Glyph> {
+    Some(match name {
+        "alert" => Glyph::Warning,
+        "arrow-down" => Glyph::ArrowDown,
+        "arrow-up" => Glyph::ArrowUp,
+        "battery" => Glyph::Battery,
+        "bell" => Glyph::Bell,
+        "bolt" => Glyph::Bolt,
+        "check" => Glyph::Check,
+        "clock" => Glyph::Clock,
+        "cpu" => Glyph::Cpu,
+        "disk" => Glyph::Disk,
+        "eye" => Glyph::Eye,
+        "fan" => Glyph::Fan,
+        "gauge" => Glyph::Gauge,
+        "gear" => Glyph::Gear,
+        "hourglass" => Glyph::Hourglass,
+        "keyboard" => Glyph::Keyboard,
+        "list" => Glyph::List,
+        "lock" => Glyph::Lock,
+        "memory" => Glyph::Memory,
+        "pencil" => Glyph::Pencil,
+        "pin" => Glyph::Pin,
+        "prompt" => Glyph::Prompt,
+        "rule" => Glyph::Rule,
+        "search" => Glyph::Search,
+        "server" => Glyph::Server,
+        "shield" => Glyph::Shield,
+        "sparkle" => Glyph::Sparkle,
+        "swap" => Glyph::Swap,
+        "thermometer" => Glyph::Thermometer,
+        "tunnel" => Glyph::Tunnel,
+        _ => return None,
+    })
+}
+
+/// The theme's colours for a header element's level.
+pub fn tone_kind(tone: Tone) -> PillKind {
+    match tone {
+        Tone::Ok => PillKind::Verdigris,
+        Tone::Info => PillKind::Info,
+        Tone::Warning => PillKind::Copper,
+        Tone::Error => PillKind::Live,
+        Tone::Neutral => PillKind::Neutral,
+    }
+}
+
+/// The theme's colours for a notice's level.
+pub fn level_kind(level: Level) -> PillKind {
+    match level {
+        Level::Info => PillKind::Info,
+        Level::Warning => PillKind::Copper,
+        Level::Error => PillKind::Live,
+    }
+}
+
+/// The text of a header element as the header shows it: masked while presenting (before it is
+/// cut, so a cut name is still found), then cut.
+pub fn item_label(item: &HeaderItem) -> String {
+    crate::plugin::shown(&crate::present_view::shown(item.text.as_str()), ITEM_CHARS)
+}
+
+/// Side of a header element's icon.
+pub fn item_icon_size() -> f32 {
+    dim::scaled(12.0)
+}
+
+/// A header element: a pill in its level's colours with its icon and text, the plugin named in
+/// the tooltip; a button when a click does something.
+pub fn item_view<'a, M: Clone + 'a>(item: &HeaderItem, on_press: M) -> Element<'a, M> {
+    let kind = tone_kind(item.tone);
+    let (_, color) = theme::pill_colors(kind);
+    let mut content = row![].spacing(dim::space_xs()).align_y(Alignment::Center);
+    if let Some(glyph) = item.icon {
+        content = content.push(icons::icon(glyph, color, item_icon_size()));
+    }
+    let label = item_label(item);
+    if !label.is_empty() {
+        content = content.push(
+            text(label)
+                .size(dim::font_caption())
+                .wrapping(iced::widget::text::Wrapping::None),
+        );
+    }
+    let pill = container(content)
+        .padding(theme::pill_padding())
+        .style(theme::pill_style(kind));
+    let element: Element<'a, M> = if item.clickable {
+        button(pill)
+            .padding(0)
+            .on_press(on_press)
+            .style(theme::button_style_with_radius(
+                ButtonKind::Ghost,
+                dim::radius_pill(),
+            ))
+            .into()
+    } else {
+        pill.into()
+    };
+    tip::tip(element, item.tip.clone(), tip::Position::Bottom)
+}
+
+/// A plugin notice at the bottom centre of the window: its level's mark, the plugin's title,
+/// the text and the button; a click on the notice itself dismisses it.
+pub fn toast_view<'a, M: Clone + 'a>(
+    toast: &'a Toast,
+    notice: &'a ToastNotice,
+    dismiss: M,
+    act: M,
+) -> Element<'a, M> {
+    let t = theme::tokens();
+    let (_, color) = theme::pill_colors(level_kind(notice.level));
+    let glyph = match notice.level {
+        Level::Info => Glyph::Bell,
+        Level::Warning | Level::Error => Glyph::Warning,
+    };
+    let words = column![
+        text(notice.title.as_str())
+            .size(dim::font_caption())
+            .color(t.text_tertiary),
+        text(toast.text.as_str())
+            .size(dim::font_ui())
+            .color(t.text_secondary),
+    ]
+    .spacing(dim::space_xxs());
+    let mut content = row![icons::icon(glyph, color, dim::scaled(16.0)), words]
+        .spacing(dim::space_m())
+        .align_y(Alignment::Center);
+    if let Some((label, _)) = &notice.action {
+        content = content.push(overlay::compact_action(
+            label.as_str(),
+            ButtonKind::Secondary,
+            Some(act),
+        ));
+    }
+    let card = overlay::card(content, CardKind::Panel, 1.0)
+        .padding([dim::space_s(), dim::space_l()])
+        .max_width(dim::scaled(620.0));
+    let area = mouse_area(card)
+        .on_press(dismiss)
+        .interaction(Interaction::Pointer);
+    container(area)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .align_y(iced::alignment::Vertical::Bottom)
+        .padding(dim::scaled(28.0))
+        .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugin::display::ICONS;
+
+    #[test]
+    fn every_icon_name_has_a_glyph() {
+        for name in ICONS {
+            assert!(glyph(name).is_some(), "{name}");
+        }
+        assert_eq!(glyph("nope"), None);
+    }
+
+    #[test]
+    fn the_views_build() {
+        let item = HeaderItem {
+            plugin: "alarms".into(),
+            text: "2 alarms".into(),
+            icon: Some(Glyph::Bell),
+            tone: Tone::Error,
+            tip: "Plugin: Alarms".into(),
+            clickable: true,
+        };
+        let _: Element<'_, u8> = item_view(&item, 1);
+        let quiet = HeaderItem {
+            clickable: false,
+            icon: None,
+            ..item
+        };
+        let _: Element<'_, u8> = item_view(&quiet, 1);
+        let toast = Toast::new("3 new alarms".into(), std::time::Instant::now());
+        for level in [Level::Info, Level::Warning, Level::Error] {
+            let notice = ToastNotice {
+                plugin: "alarms".into(),
+                title: "Alarms".into(),
+                level,
+                action: Some(("Open".into(), Click::Command("open".into()))),
+            };
+            let _: Element<'_, u8> = toast_view(&toast, &notice, 0, 1);
+        }
+    }
+}

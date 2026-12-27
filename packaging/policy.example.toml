@@ -28,7 +28,8 @@ enabled = true
 
 # Rights no plugin gets, whatever the user allows. Known rights:
 #   palette, status, hosts, snippets, screen.read, pane.send, network,
-#   channel.publish, channel.read, rule.events, rule.suggest
+#   channel.publish, channel.read, rule.events, rule.suggest, pane.git,
+#   notify, panel (plugin API 3: desktop notifications, sidebars)
 # Example: deny_rights = ["screen.read", "network"]
 deny_rights = []
 
@@ -38,6 +39,18 @@ deny_rights = []
 #   "api.example.com:8443"    another port
 #   "*.example.com"           any name below example.com (not example.com itself), port 443
 # allowed_servers = ["api.example.com", "*.corp.example.com"]
+
+# Trusted sources: users may mark plugin repositories and signing keys as trusted; plugins
+# from them install and update without the rights review (the rights stay on their tiles).
+# false: nothing can be trusted, every install shows the review.
+trusted_sources = true
+# Only these repositories (address) or signing keys (line 2 of minisign.pub) may be trusted.
+# Without the line: any; an empty list: none.
+# trusted_repos = ["https://plugins.example.com/patina/"]
+# trusted_keys = ["RWQ...the key that signs your company's plugins..."]
+# The most one plugin's key-value store holds (plugin API 3), in MiB: 0 to 16 (the
+# default and the most). 0: plugins store nothing.
+# store_mib = 16
 
 [rules]
 # false: rules never run a command without asking, whatever the user chooses.

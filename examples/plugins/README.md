@@ -1,20 +1,25 @@
 # Patina plugins: examples and SDK
 
 Patina plugins are small WebAssembly modules. They run in a sandbox without
-any system interface (no files, no network, no programs, no clock) and can only
-do what the user allows, one right at a time. A plugin of API 2 can still use
-HTTPS: it asks Patina for the requests, and Patina makes them for it, to the
-servers the user approved. This folder is a Cargo workspace of its own (not
-part of Patina's build):
+any system interface (no files, no network, no programs) and can only do what
+the user allows with the rights confirmed at install. A plugin of API 2 can
+still use HTTPS: it asks Patina for the requests, and Patina makes them for it,
+to the servers the user approved. API 3 (Patina 2.0.0-alpha.4) adds timers, the
+clock, a key-value store, notices, a header element, desktop notifications,
+sidebars with forms and files through Patina's dialog (see [API 3](#api-3)
+below). The full reference is the plugin book (`docs/plugins` in Patina's
+source). This folder is a Cargo workspace of its own (not part of Patina's
+build):
 
 | Folder            | What it is |
 |-------------------|------------|
-| `sdk/`            | `patina-plugin-sdk` 0.5: the request and answer types (API 1 and 2, settings fields, the pane's Git repository) and the `patina_plugin!` macro |
-| `hosts-list/`     | a host source: three hosts for quick connect, and a suggested rule for them (API 2; rights `hosts`, `rule.suggest`) |
-| `send-selection/` | a palette command that types the selection into the next pane, or the active one as its settings field says (API 2; rights `palette`, `screen.read`, `pane.send`, `status`; a *powerful* plugin) |
-| `alarm-feed/`     | fetches the open alarms from a server every minute with an API token and publishes them in a channel; settings fields for the path, the severity and the hosts (API 2; rights `network`, `channel.publish`) |
-| `alarm-hint/`     | reads that channel: a hint in the header and the hosts with alarms in quick connect; settings fields for when it shows (API 2; rights `channel.read`, `status`, `hosts`) |
-| `github/`         | the pull request and CI status of the focused pane's branch from api.github.com, with an optional token (API 2, Patina 2.0; rights `status`, `palette`, `network`, `pane.git`) |
+| `sdk/`            | `patina-plugin-sdk` 0.6: the request and answer types (API 1 to 3: settings fields, the pane's Git repository, timers, the store, notices, header element, sidebars, forms, files) and the `patina_plugin!` macro |
+| `hosts-list/`     | a host source: three hosts for quick connect with subtitles and a badge, and a suggested rule for them (API 3; rights `hosts`, `rule.suggest`) |
+| `send-selection/` | a palette command that types the selection into the next pane, or the active one as its settings field says; a notice when nothing is selected (API 3; rights `palette`, `screen.read`, `pane.send`; a *powerful* plugin) |
+| `alarm-feed/`     | fetches the open alarms from a server on its own timer with an API token and publishes them in a channel; remembers the alarms it has seen in its store and announces new ones with a notice and a desktop notification; settings fields for the path, the severity, the hosts and the interval (API 3; rights `network`, `channel.publish`, `notify`) |
+| `alarm-hint/`     | reads that channel: its own header element coloured by the worst alarm, and the hosts with alarms in quick connect with a badge; settings fields for when it shows (API 3; rights `channel.read`, `status`, `hosts`) |
+| `github/`         | the pull request and CI status of the focused pane's branch from api.github.com in its own header element, with an optional token (API 3; rights `status`, `palette`, `network`, `pane.git`) |
+| `alarm-list/`     | a template for real plugins of API 3: the open alarms of a server in a sidebar table with a filter editor, a poll timer, the store, a header element, notices, export and import (rights `network`, `panel`, `status`, `palette`; see its README) |
 | `pack.sh`         | packs (and optionally signs) a plugin into a `.patina-plugin` file |
 
 ## Build
@@ -26,7 +31,7 @@ cargo test                      # the handlers, natively
 ```
 
 The modules are in `target/wasm32-unknown-unknown/release/` (`hosts_list.wasm`,
-`send_selection.wasm`, `alarm_feed.wasm`, `alarm_hint.wasm`, `github.wasm`). The release profile keeps them small (`opt-level = "s"`,
+`send_selection.wasm`, `alarm_feed.wasm`, `alarm_hint.wasm`, `github.wasm`, `alarm_list.wasm`). The release profile keeps them small (`opt-level = "s"`,
 LTO, `panic = "abort"`, stripped).
 
 ## Pack, sign, check
@@ -79,7 +84,7 @@ A `.patina-plugin` file is a plain `ustar` archive with exactly these members
 | Member                  | |
 |-------------------------|---|
 | `manifest.toml`         | required |
-| `plugin.wasm`           | required, a WebAssembly core module (at most 4 MiB) |
+| `plugin.wasm`           | required, a WebAssembly core module (at most 16 MiB) |
 | `minisign.pub`          | optional; then also the two signatures below |
 | `manifest.toml.minisig` | `minisign -S -m manifest.toml` |
 | `plugin.wasm.minisig`   | `minisign -S -m plugin.wasm -t "patina-plugin manifest <line>"` |
@@ -90,7 +95,7 @@ The module's signature binds it to this manifest: its trusted comment must be
 for different versions or plugins therefore do not verify together, even with
 the same key. `pack.sh` does all of this.
 
-The whole file may be 8 MiB at most.
+The whole file may be 32 MiB at most.
 
 ### manifest.toml
 
@@ -417,9 +422,33 @@ off (Settings → Terminal), and always in `fetched`, `hosts`, `snippets`,
 `rules` and `rule_event` calls. Older Patinas refuse a manifest with this
 right.
 
+### API 3
+
+`api = 3` (Patina 2.0.0-alpha.4) adds, each described in its chapter of the
+plugin book:
+
+* timers: a `start` call once after loading, `{"timers":[{"name":"poll","every_secs":60}]}`
+  in any answer, then `timer` calls (`timer_min_interval` in the manifest; no
+  right needed); every request carries `now_ms` and `tz`;
+* a key-value store per plugin (16 MiB, the functions of the import module
+  `patina`; no right needed);
+* `notice` actions (no right), a `header` element (right `status`) and
+  `notify` desktop notifications (right `notify`);
+* `subtitle`, `severity` and `badge` for hosts;
+* sidebars and forms (`[[panel]]`, right `panel`, `panel` calls);
+* files through Patina's save and open dialog (`file` in the answer, `file`
+  calls);
+* responses up to 16 MiB (64 MiB with `[network] max_response_mib`), gzip,
+  own timeouts, 120 requests a minute, answers up to 16 MiB and up to 64
+  actions.
+
+Everything else above stays as it is. An answer of an API 1 or 2 plugin with
+anything of API 3 in it is refused, as before.
+
 ## The module (ABI)
 
-The module may not import anything (no WASI, no host functions) and exports:
+The module may not import anything (no WASI, no host functions; API 3: only
+the store functions of the module `patina`) and exports:
 
 * `memory`
 * `patina_alloc(len: i32) -> i32`: memory for the request (0 if not possible)
@@ -427,10 +456,11 @@ The module may not import anything (no WASI, no host functions) and exports:
   returns where the answer lies: `(address << 32) | length`
 
 Every call gets a fresh instance, so memory never has to be freed and nothing
-carries over from one call to the next. Limits per call: 32 MiB of memory, a
-fuel budget of 500 million (roughly a second of work), a time limit of 2
-seconds (a call over it is stopped and counts as a failure), an answer of at
-most 256 KiB (a request is at most 256 KiB, too). A plugin that fails three
+carries over from one call to the next (API 3: except the store). Limits per
+call: 128 MiB of memory, a fuel budget of 2 billion, a time limit of 2 seconds
+(a call over it is stopped and counts as a failure), an answer of at most 256
+KiB (16 MiB from API 3 on; a request is at most 256 KiB, more for the large
+responses of API 3). A plugin that fails three
 times in a row is stopped until it is switched on again. The SDK's
 `patina_plugin!(handler)` writes both functions for a `fn(&Request) -> Response`;
 `patina_plugin_sdk::limits` has the limits above.

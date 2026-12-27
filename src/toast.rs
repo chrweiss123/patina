@@ -5,7 +5,8 @@
 //! (the notice that a long command ended, see `done_notice.rs`): it stays longer and a click
 //! on it shows that pane instead.
 //!
-//! The text is always Patina's own (translated), never text from a program.
+//! The text is always Patina's own (translated), never text from a program; a notice of a
+//! plugin (API 3) shows the plugin's text with its title (`plugin_display.rs`).
 
 use crate::present_view::text;
 use std::time::{Duration, Instant};
@@ -37,6 +38,9 @@ pub struct Toast {
     pub until: Instant,
     /// The pane a click shows (`None`: a click dismisses the hint).
     pub action: Option<PaneId>,
+    /// A notice of a plugin (API 3): its plugin, level and button (`plugin_display.rs`). Its
+    /// text is the plugin's, shown with the plugin's title.
+    pub plugin: Option<Box<crate::plugin_display::ToastNotice>>,
 }
 
 impl Toast {
@@ -56,6 +60,7 @@ impl Toast {
             text,
             until: now + SHOW_FOR,
             action: None,
+            plugin: None,
         }
     }
 

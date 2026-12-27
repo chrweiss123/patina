@@ -5,15 +5,20 @@
 //!
 //! HTTPS only, certificates checked against the system's trusted certificates (the CA bundle of
 //! the distribution; Mozilla's roots when there is none), no redirects followed (a 3xx goes back
-//! to the plugin), no cookies, no compression, short timeouts and a cap on the response. A proxy
-//! from the environment is used as for the updater. Tests talk only to `test_https.rs` with a CA
+//! to the plugin), no cookies, short timeouts and a cap on the response. API 3 plugins get their
+//! own limit and timeouts (`net::Transfer`) and gzip: Patina asks for it and undoes it, and the
+//! limit holds for the compressed transfer and for what it unpacks to (no zip bomb gets through).
+//! A proxy from the environment is used as for the updater. Tests talk only to `test_https.rs` with a CA
 //! made in the test and never use a proxy.
 
+use std::io::Read;
 use std::time::Duration;
 
+use ureq::config::ConfigBuilder;
 use ureq::tls::{Certificate, PemItem, RootCerts};
+use ureq::typestate::RequestScope;
 
-use crate::plugin::net::{self, FetchError, Fetched, Fetcher, Method, Plan};
+use crate::plugin::net::{self, FetchError, Fetched, Fetcher, Method, Plan, Transfer};
 use crate::updater::{tls_config, Timeouts};
 
 /// Where distributions keep the bundle of trusted CA certificates (PEM): Debian and Ubuntu,
@@ -153,19 +158,25 @@ impl Fetcher for Net {
         limit: Duration,
     ) -> Result<Fetched, FetchError> {
         let url = plan.url();
-        let total = Some(limit.min(self.total));
+        let transfer = plan.transfer;
+        // API 1 and 2 keep the client's own timeouts; API 3 brings its own.
+        let v3 = transfer != Transfer::V2;
+        let total = Some(limit.min(if v3 { transfer.total } else { self.total }));
+        let gzip = transfer.gzip.then_some(("accept-encoding", "gzip"));
         let headers = plan
             .headers
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str()))
+            .chain(gzip)
             .chain(auth);
+        let connect = v3.then_some(transfer.connect);
         let result = match plan.method {
             Method::Get => {
                 let mut request = self.agent.get(&url);
                 for (name, value) in headers {
                     request = request.header(name, value);
                 }
-                request.config().timeout_global(total).build().call()
+                timed(request.config(), total, connect).build().call()
             }
             Method::Post => {
                 let mut request = self.agent.post(&url);
@@ -173,9 +184,7 @@ impl Fetcher for Net {
                     request = request.header(name, value);
                 }
                 let body = plan.body.as_deref().unwrap_or_default();
-                request
-                    .config()
-                    .timeout_global(total)
+                timed(request.config(), total, connect)
                     .build()
                     .send(body.as_bytes())
             }
@@ -191,18 +200,65 @@ impl Fetcher for Net {
         let status = response.status().as_u16();
         let content_type = header("content-type");
         let location = header("location");
+        let encoding = header("content-encoding");
         let body = response
             .body_mut()
             .with_config()
-            .limit(net::MAX_BODY as u64)
+            .limit(transfer.max_body as u64)
             .read_to_vec()
             .map_err(|error| fetch_error(&error))?;
+        let body = if transfer.gzip {
+            decoded(&encoding, body, transfer.max_body)?
+        } else {
+            body
+        };
         Ok(Fetched {
             status,
             content_type,
             location,
             body,
         })
+    }
+}
+
+/// The timeouts of one request: `total` for all of it; with `connect` (API 3) also that for the
+/// connection, and waiting for the answer and each read may take as long as the whole request.
+fn timed<B>(
+    config: ConfigBuilder<RequestScope<B>>,
+    total: Option<Duration>,
+    connect: Option<Duration>,
+) -> ConfigBuilder<RequestScope<B>> {
+    let config = config.timeout_global(total);
+    match connect {
+        Some(connect) => config
+            .timeout_resolve(Some(connect))
+            .timeout_connect(Some(connect))
+            .timeout_recv_response(total)
+            .timeout_per_read(total),
+        None => config,
+    }
+}
+
+/// A body of `encoding` unpacked: gzip (at most `max` bytes of it), or as it came without an
+/// encoding. Any other encoding was not asked for: a failure.
+fn decoded(encoding: &[u8], body: Vec<u8>, max: usize) -> Result<Vec<u8>, FetchError> {
+    let encoding = String::from_utf8_lossy(encoding)
+        .trim()
+        .to_ascii_lowercase();
+    match encoding.as_str() {
+        "" | "identity" => Ok(body),
+        "gzip" | "x-gzip" => {
+            let mut out = Vec::new();
+            flate2::read::GzDecoder::new(body.as_slice())
+                .take(max as u64 + 1)
+                .read_to_end(&mut out)
+                .map_err(|_| FetchError::Failed)?;
+            if out.len() > max {
+                return Err(FetchError::TooLarge);
+            }
+            Ok(out)
+        }
+        _ => Err(FetchError::Failed),
     }
 }
 
@@ -391,6 +447,7 @@ mod tests {
             limiter: Arc::new(Mutex::new(RateLimit::network())),
             secrets: Vec::new(),
             settings: None,
+            transfer: net::Transfer::V2,
         }
     }
 
@@ -462,6 +519,136 @@ mod tests {
             format!("Bearer {}", net::SCRUBBED)
         );
         assert!(!serde_json::to_string(&*requests).unwrap().contains("tok3n"));
+    }
+
+    /// `path` with the transfer of API 3 (`transfer`) in place of API 2's.
+    fn fetch_v3(server: &Server, path: &str, transfer: Transfer) -> Result<Fetched, FetchError> {
+        let mut plan = plan_for(server, path);
+        plan.transfer = transfer;
+        Net::for_tests(server.ca(), SHORT).fetch(&plan, None, transfer.total)
+    }
+
+    #[test]
+    fn api_3_reads_16_mib_unpacks_gzip_and_stops_bombs() {
+        let _large = crate::plugin::fixtures::LARGE_MEMORY
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        use crate::test_https::HUGE;
+        let server = Server::start(Leaf::Trusted);
+        let v3 = Transfer::v3(net::DEFAULT_RESPONSE_MIB, None, None);
+        let huge = fetch_v3(&server, "/huge", v3).unwrap();
+        assert_eq!(huge.body.len(), HUGE);
+        assert_eq!(
+            fetch_v3(&server, "/huge-plus", v3),
+            Err(FetchError::TooLarge)
+        );
+        // The manifest's 17 MiB or more: one byte more fits.
+        let more = Transfer::v3(17, None, None);
+        assert_eq!(
+            fetch_v3(&server, "/huge-plus", more).unwrap().body.len(),
+            HUGE + 1
+        );
+        let seen = server.seen();
+        assert!(seen.iter().all(|seen| seen
+            .headers
+            .iter()
+            .any(|header| *header == ("accept-encoding".to_owned(), "gzip".to_owned()))));
+        let unpacked = fetch_v3(&server, "/gzip", v3).unwrap();
+        assert_eq!(unpacked.body, br#"{"ok":"unpacked"}"#);
+        // A few KiB that unpack to more than the limit: stopped there.
+        assert_eq!(
+            fetch_v3(&server, "/gzip-bomb", v3),
+            Err(FetchError::TooLarge)
+        );
+        let small = Transfer {
+            max_body: 1 << 10,
+            ..v3
+        };
+        assert_eq!(
+            fetch_v3(&server, "/gzip-bomb", small),
+            Err(FetchError::TooLarge)
+        );
+        assert_eq!(fetch_v3(&server, "/brotli", v3), Err(FetchError::Failed));
+        // API 2 as before: no gzip asked for or undone, 64 KiB at most.
+        let before = server.seen().len();
+        let raw = fetch(&server, "/gzip").unwrap();
+        assert!(raw.body.starts_with(&[0x1f, 0x8b]), "left as it came");
+        assert!(!server.seen()[before]
+            .headers
+            .iter()
+            .any(|(name, _)| name == "accept-encoding"));
+        assert_eq!(fetch(&server, "/huge"), Err(FetchError::TooLarge));
+    }
+
+    #[test]
+    fn api_3_requests_take_their_own_timeouts() {
+        let server = Server::start(Leaf::Trusted);
+        // `/slow` answers after 1.5 s: later than a 1 s request may take, and later than the
+        // test client's own read timeout (0.7 s), which a 3 s request replaces.
+        let short = Transfer::v3(16, Some(1), Some(1));
+        assert_eq!(fetch_v3(&server, "/slow", short), Err(FetchError::Timeout));
+        let long = Transfer::v3(16, Some(1), Some(3));
+        assert_eq!(fetch_v3(&server, "/slow", long).unwrap().body, b"late");
+        // API 2 keeps the client's timeouts.
+        assert_eq!(fetch(&server, "/slow"), Err(FetchError::Timeout));
+    }
+
+    /// Asks for `/huge` and keeps the `fetched` request it gets.
+    struct Huge {
+        url: String,
+        fetched: Mutex<Option<Vec<u8>>>,
+    }
+
+    impl Caller for Huge {
+        fn call(
+            &self,
+            _plugin: &str,
+            input: Vec<u8>,
+            _timeout: Duration,
+        ) -> Result<Vec<u8>, CallError> {
+            let request: serde_json::Value = serde_json::from_slice(&input).unwrap();
+            if request["call"] == "fetched" {
+                *self.fetched.lock().unwrap() = Some(input);
+                return Ok(br#"{"actions":[]}"#.to_vec());
+            }
+            let answer = serde_json::json!({"fetch": [
+                {"id": "all", "url": format!("{}/huge", self.url), "timeout": 120}
+            ]});
+            Ok(answer.to_string().into_bytes())
+        }
+    }
+
+    #[test]
+    fn a_16_mib_answer_reaches_an_api_3_plugin() {
+        let _large = crate::plugin::fixtures::LARGE_MEMORY
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        use crate::plugin_rt::Runtime;
+        use crate::test_https::HUGE;
+        let server = Server::start(Leaf::Trusted);
+        let plugin = Huge {
+            url: format!("https://localhost:{}", server.port()),
+            fetched: Mutex::new(None),
+        };
+        let mut job = job(&server);
+        job.api = 3;
+        job.request = api::request_json(&Call::Refresh, 3, Lang::En);
+        job.transfer = Transfer::v3(net::DEFAULT_RESPONSE_MIB, None, None);
+        job.budget = net::exchange_budget(3);
+        let net = Net::for_tests(server.ca(), SHORT);
+        exchange::run(job, &plugin, Some(&net), None).unwrap();
+        let fetched = plugin.fetched.lock().unwrap().take().unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&fetched).unwrap();
+        let body = json["responses"][0]["body"].as_str().unwrap();
+        assert_eq!(body.len(), HUGE, "{}", json["responses"][0]);
+        // The same request into the sandbox: a module that reads it whole and parses it.
+        let runtime = Runtime::start().unwrap();
+        let module = crate::plugin::fixtures::growing_wasm(4);
+        runtime.load("p", module, Duration::from_secs(60)).unwrap();
+        assert_eq!(
+            runtime.call("p", fetched, Duration::from_secs(60)).unwrap(),
+            b"}"
+        );
     }
 
     #[test]

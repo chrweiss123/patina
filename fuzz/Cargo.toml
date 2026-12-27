@@ -265,8 +265,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "plugin_form"
+path = "fuzz_targets/plugin_form.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "plugin_output"
 path = "fuzz_targets/plugin_output.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plugin_ui_tree"
+path = "fuzz_targets/plugin_ui_tree.rs"
 test = false
 doc = false
 bench = false
@@ -295,6 +309,13 @@ bench = false
 [[bin]]
 name = "plugin_fetch"
 path = "fuzz_targets/plugin_fetch.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plugin_store"
+path = "fuzz_targets/plugin_store.rs"
 test = false
 doc = false
 bench = false

@@ -272,6 +272,11 @@ fn plugin_output() {
 }
 
 #[test]
+fn plugin_ui_tree() {
+    run("plugin_ui_tree", patina_fuzz::plugin_ui_tree);
+}
+
+#[test]
 fn compare_output() {
     run("compare_output", patina_fuzz::compare_output);
 }
@@ -292,6 +297,11 @@ fn plugin_fetch() {
 }
 
 #[test]
+fn plugin_store() {
+    run("plugin_store", patina_fuzz::plugin_store);
+}
+
+#[test]
 fn policy() {
     run("policy", patina_fuzz::policy_toml);
 }
@@ -304,6 +314,11 @@ fn plugin_index() {
 #[test]
 fn plugin_settings() {
     run("plugin_settings", patina_fuzz::plugin_settings);
+}
+
+#[test]
+fn plugin_form() {
+    run("plugin_form", patina_fuzz::plugin_form);
 }
 
 #[test]
