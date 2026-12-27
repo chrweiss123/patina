@@ -29,6 +29,7 @@ use crate::plugin::net::{parse_host_entry, HostEntry};
 use crate::plugin::repo::{self, RepoOrigin};
 use crate::plugin::{valid_name, Right};
 use crate::tunnels::allowed::TunnelRules;
+use crate::vpn::allowed::VpnRules;
 
 /// Where the system policy is. Fixed: nothing changes it.
 pub const SYSTEM_PATH: &str = "/etc/patina/policy.toml";
@@ -222,6 +223,9 @@ pub struct Policy {
     // AI assistant
     /// `[ai]`: what the AI assistant may do (see `ai/`).
     pub ai: AiPolicy,
+    // Pane VPN
+    /// `[vpn]`: whether panes may have a VPN, with which profiles and endpoints.
+    pub vpn: VpnRules,
 }
 
 /// `[ai]` of the policy. Later keys of the table (allowed providers, classification levels)
@@ -385,6 +389,7 @@ impl Policy {
             connection_sharing: true,
             tmux: true,
             ai: AiPolicy::unrestricted(),
+            vpn: VpnRules::unrestricted(),
         }
     }
 
@@ -408,6 +413,7 @@ impl Policy {
             connection_sharing: false,
             tmux: false,
             ai: AiPolicy::strictest(),
+            vpn: VpnRules::strictest(),
         }
     }
 
@@ -678,6 +684,8 @@ impl Policy {
         ));
         // Classification levels
         rows.extend(self.ai_level_summary());
+        // Pane VPN
+        rows.extend(self.vpn.summary());
         // Evidence logs
         rows.push((tr("Evidence logs").to_owned(), allowed(self.recording)));
         rows
@@ -971,6 +979,8 @@ enum Table {
     Tmux,
     // AI assistant
     Ai,
+    // Pane VPN
+    Vpn,
     AllowedPlugin,
     PluginRepos,
     PluginRepo,
@@ -1112,6 +1122,8 @@ impl Reader {
             (Table::Ai, "enabled") => self.policy.ai.enabled = false,
             (Table::Ai, "agent") => self.policy.ai.agent = false,
             (Table::Ai, key) => return self.policy.ai.make_strictest(key),
+            // Pane VPN
+            (Table::Vpn, key) => return self.policy.vpn.make_strictest(key),
             _ => return false,
         }
         true
@@ -1236,6 +1248,8 @@ impl Reader {
             }
             // Classification levels
             (Table::Ai, key, value) if key != "enabled" => self.policy.ai.apply(key, value),
+            // Pane VPN
+            (Table::Vpn, key, value) => self.policy.vpn.apply(key, value),
             _ => false,
         };
         if !understood {
@@ -1464,6 +1478,8 @@ pub fn parse(text: &str) -> Parsed {
                     "tmux" => Table::Tmux,
                     // AI assistant
                     "ai" => Table::Ai,
+                    // Pane VPN
+                    "vpn" => Table::Vpn,
                     _ => Table::Unknown,
                 };
                 if table == Table::Unknown {
@@ -2026,6 +2042,7 @@ mod tests {
                 connection_sharing: true,
                 tmux: true,
                 ai: AiPolicy::unrestricted(),
+                vpn: VpnRules::unrestricted(),
             }
         );
         assert!(!parsed.policy.right_allowed(Right::Network));

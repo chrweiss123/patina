@@ -75,6 +75,11 @@ secret-service = { version = "=6.0.0", default-features = false, features = ["rt
 # (keyring.rs) and for the private bus of the keyring tests.
 zbus = { version = "=6.8.0", default-features = false, features = ["default-rt"] }
 
+# The WireGuard protocol for the VPN of a pane (vpn/engine.rs only; not in the fuzz crate): only
+# its `noise` module (handshake, sessions, timers, cookies), no device, sockets or threads of
+# its own; Patina reads and writes the TUN device and the UDP sockets itself. BSD-3-Clause.
+boringtun = { version = "0.7.1", default-features = false }
+
 [dev-dependencies]
 # Plugin modules for the tests of plugin_rt.rs, written in the WebAssembly text format.
 wat = "~1.236.1"

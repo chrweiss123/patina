@@ -13,6 +13,7 @@ impl App {
             state.tunnels = self.tunnel_menu_entry(pane);
             state.editor = self.editor_menu_entry(pane);
             state.watch = self.watch_menu_entry(pane);
+            state.vpn = self.vpn_menu_entry(pane).map(|active| (pane, active));
         }
         state.setup = menu::Setup {
             no_snippets: self.settings.snippets.list.is_empty()

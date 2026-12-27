@@ -188,6 +188,17 @@ fn tunnel() -> crate::tunnels::Tunnel {
 }
 
 /// A snippet that holds the sample.
+fn vpn_profile() -> crate::vpn::Profile {
+    crate::vpn::Profile {
+        name: "alice bastion".to_owned(),
+        addresses: Vec::new(),
+        dns: Vec::new(),
+        search: Vec::new(),
+        mtu: None,
+        peers: Vec::new(),
+    }
+}
+
 fn snippet() -> crate::snippets::Snippet {
     crate::snippets::Snippet {
         name: "connect alice".to_owned(),
@@ -233,11 +244,14 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             let category = *crate::settings_ui::Category::ALL.get(variant)?;
             app.settings.tunnels.list.push(tunnel());
             app.settings.snippets.list.push(snippet());
+            app.vpn.profiles.push(vpn_profile());
             app.open_settings();
             let _ = app.settings_message(crate::settings_ui::Message::Select(category));
             Some(matches!(
                 category,
-                crate::settings_ui::Category::Tunnels | crate::settings_ui::Category::Snippets
+                crate::settings_ui::Category::Tunnels
+                    | crate::settings_ui::Category::Snippets
+                    | crate::settings_ui::Category::Vpn
             ))
         }
         // The AI agent's command: the rule's question with the agent's text.
@@ -949,7 +963,7 @@ type Surface = (&'static str, fn(&mut App, BlockRef) -> bool);
 fn presentation_mode_masks_bars_headers_menus_and_notices() {
     use crate::view::ViewEvent;
     crate::i18n::set_language(crate::i18n::Lang::En);
-    let surfaces: [Surface; 15] = [
+    let surfaces: [Surface; 16] = [
         ("notice", |app, _| {
             app.show_toast(format!("Command finished in {SAMPLE}"));
             true
@@ -964,6 +978,13 @@ fn presentation_mode_masks_bars_headers_menus_and_notices() {
         }),
         ("pane header", |app, _| {
             app.focused_mut().name = Some(SAMPLE.into());
+            true
+        }),
+        ("VPN pill", |app, _| {
+            app.focused_mut().vpn = Some(crate::vpn_app::PaneVpn::failed(
+                "alice bastion",
+                &format!("no answer from {SAMPLE}"),
+            ));
             true
         }),
         ("connection bar", |app, _| {

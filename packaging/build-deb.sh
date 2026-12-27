@@ -23,8 +23,31 @@ pkg="$work/pkg"
 mv "$pkg/usr/share/licenses/patina/LICENSE" "$pkg/usr/share/doc/patina/copyright"
 rm -r "$pkg/usr/share/licenses"
 
+# The AppArmor profile that allows the user namespace of the pane VPN where Ubuntu restricts
+# them (docs/vpn.md); loaded by postinst when AppArmor runs, unloaded by prerm on removal.
+install -Dm644 "$root/packaging/apparmor/patina" "$pkg/etc/apparmor.d/patina"
+
 mkdir -p "$pkg/DEBIAN"
-size=$(du -sk "$pkg/usr" | cut -f1)
+echo /etc/apparmor.d/patina > "$pkg/DEBIAN/conffiles"
+cat > "$pkg/DEBIAN/postinst" <<'POSTINST'
+#!/bin/sh
+set -e
+if [ "$1" = configure ] && command -v apparmor_parser >/dev/null 2>&1 \
+    && [ -d /sys/kernel/security/apparmor ]; then
+    # An older AppArmor without the rule (it restricts nothing then) is no error.
+    apparmor_parser -r -T -W /etc/apparmor.d/patina 2>/dev/null || true
+fi
+POSTINST
+cat > "$pkg/DEBIAN/prerm" <<'PRERM'
+#!/bin/sh
+set -e
+if [ "$1" = remove ] && command -v apparmor_parser >/dev/null 2>&1 \
+    && [ -d /sys/kernel/security/apparmor ] && [ -f /etc/apparmor.d/patina ]; then
+    apparmor_parser -R /etc/apparmor.d/patina 2>/dev/null || true
+fi
+PRERM
+chmod 755 "$pkg/DEBIAN/postinst" "$pkg/DEBIAN/prerm"
+size=$(du -sk "$pkg/usr" "$pkg/etc" | awk '{ total += $1 } END { print total }')
 cat > "$pkg/DEBIAN/control" <<CONTROL
 Package: patina
 Version: $pkgver

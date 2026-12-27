@@ -542,6 +542,8 @@ mod tests {
             ("dnd_app.rs", include_str!("dnd_app.rs")),
             ("password_app.rs", include_str!("password_app.rs")),
             ("serial_app.rs", include_str!("serial_app.rs")),
+            ("vpn_app.rs", include_str!("vpn_app.rs")),
+            ("settings_vpn.rs", include_str!("settings_vpn.rs")),
         ];
         for (name, source) in sources {
             // Only the code, not the tests at the end of the file.

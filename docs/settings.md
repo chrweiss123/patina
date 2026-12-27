@@ -59,6 +59,7 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Hosts & Broadcast  | Saved broadcast selections | add, edit (name, hosts, patterns), delete (see [Saved selections and the broadcast history](broadcast.md#saved-selections-and-the-broadcast-history)) |
 | Hosts & Broadcast  | Broadcast input line   | Compare outputs after input line commands: on / off (see [Comparing the outputs](broadcast.md#comparing-the-outputs)); Keep the broadcast history after a restart: off / on; "Clear broadcast history" |
 | Tunnels            | list, editor           | add, delete; name, kind, SSH host (or choose from your hosts), user, SSH port, jump hosts, listen address and port, target host and port; read only when the system policy allows no tunnels (see [SSH tunnels](tunnels.md)) |
+| VPN                | Import, Profiles       | import a WireGuard `.conf` file (keys into the keyring), remove a profile (asks first); read only when the system policy forbids the VPN (see [VPN for a pane](vpn.md)) |
 | Performance meter  | values, order, thresholds, interval, VPN by type, VPN names | off; see [Performance meter](performance-meter.md) |
 | Extras             | copy, paste, hosts, display and control | each off / on (see [Extras](extras.md)) |
 | Extras             | Context menu           | a tick per entry of the pane menu and the command block menu; "Show all again" (see [Context menu](extras.md#context-menu)) |

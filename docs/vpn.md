@@ -1,0 +1,102 @@
+# VPN for a pane
+
+One pane can reach the network through a WireGuard tunnel while every other pane
+and the rest of the computer stay as they are. Patina needs no root rights and no
+system VPN for it, and it changes nothing outside that pane: no route, no DNS
+setting, no network device of the computer.
+
+## What it needs
+
+- Linux with user namespaces for normal users. Most distributions allow them. If
+  `kernel.unprivileged_userns_clone` or `user.max_user_namespaces` is `0`, Patina
+  says so and offers no VPN.
+- `/dev/net/tun` (part of every common kernel).
+- A Secret Service keyring (GNOME Keyring, KWallet with its Secret Service, KeePassXC):
+  the keys of a profile are kept only there.
+- **Ubuntu 23.10 and later** also restrict user namespaces with AppArmor
+  (`kernel.apparmor_restrict_unprivileged_userns = 1`). The `.deb` package
+  installs the profile `/etc/apparmor.d/patina` that allows them for
+  `/usr/bin/patina` and nothing else. With another package on Ubuntu, copy
+  `packaging/apparmor/patina` from the source to `/etc/apparmor.d/patina` and run
+  `sudo apparmor_parser -r /etc/apparmor.d/patina`.
+
+When something is missing, the VPN settings page and the notice bar say which part.
+
+## Importing a profile
+
+Settings → **VPN**, "Import a WireGuard file": the path of a `.conf` file as
+`wg-quick` and most VPN providers write it. The profile is named after the file
+(`office.conf` becomes "office"); importing a file of the same name again replaces
+the profile.
+
+- The private key and the preshared keys go into the keyring. `vpn.toml` next to
+  `config.toml` (mode 600) holds the rest: addresses, DNS, MTU and per peer its
+  public key, endpoint, allowed IPs and keepalive.
+- Read are `PrivateKey`, `Address`, `DNS`, `MTU` and `ListenPort` (checked,
+  not used) under `[Interface]`, and `PublicKey`, `PresharedKey`, `Endpoint`,
+  `AllowedIPs` and `PersistentKeepalive` under `[Peer]`.
+- `PreUp`, `PostUp`, `PreDown`, `PostDown`, `Table`, `SaveConfig` and `FwMark`
+  are skipped, and the page says how many: Patina never runs a command from a profile.
+- Every peer needs an `Endpoint`. A file over 64 KB, more than 16 peers, more than 64
+  entries in a list, an unknown setting or a key that is not valid is refused with
+  the line number (the line itself is never shown, it may hold a key).
+
+The page lists the profiles without keys and endpoints, and removes one with its
+keys after asking.
+
+## Turning it on
+
+Right-click a pane with a local shell → **VPN for this pane…**, then choose the
+profile; or in the command palette "VPN for this pane: “office”". The entry is
+there only while profiles exist and the system policy allows them.
+
+The pane's shell is started anew in the same folder, now inside the VPN (the old
+one must wait at its prompt: finish a running program first). The pane header
+shows **VPN: office**, while it starts "· connecting…", and as tooltip what is
+going on and how much went through the tunnel. **Turn off VPN for this pane**
+(context menu or palette) starts a plain shell in its place again; closing the
+pane ends the tunnel too.
+
+Only local shells get a VPN, not host panes, tunnel consoles or tmux panes. New
+panes, splits and a restored session never inherit it: after a restart the pane
+is a plain shell again.
+
+## What the pane sees
+
+The shell runs in a network namespace of its own with two devices: `lo` and
+`wg0` with the addresses of the profile. The only routes are the `AllowedIPs` of
+the peers. There is no other way out: while the tunnel is not up, or when it
+stops, nothing leaves the pane (no leak to the normal network).
+
+The encrypted WireGuard packets are sent by Patina itself, outside the namespace,
+to the endpoints of the profile. Their names are resolved once when the tunnel
+starts, with the normal DNS of the computer.
+
+DNS inside the pane uses the `DNS` servers of the profile (and its search
+domains): the pane gets a `resolv.conf` of its own, only in its namespace; the
+real `/etc/resolv.conf` is never touched. The sockets of local resolvers
+(systemd-resolved, nscd, avahi) are hidden there, so no lookup goes around the
+tunnel. A profile without DNS servers resolves no names in the pane.
+
+The shell runs as your user, with the same files and folders. `sudo` and other
+programs that change the user do not work inside (the namespace maps only your user).
+
+## Status and errors
+
+- **connecting…**: waiting for the first handshake.
+- **no answer**: no handshake for 10 seconds. The endpoint is wrong, UDP is
+  blocked, or the peer does not know the keys. Nothing leaves the pane meanwhile;
+  the tunnel keeps trying.
+- **error**: the tunnel could not start (no keys in the keyring, an endpoint
+  whose name could not be resolved, the namespace could not be set up). The
+  tooltip and a notice say why. When the namespace cannot be set up, the pane
+  shows the reason and starts no shell.
+- The pill turns copper when the tunnel runs but the DNS of the profile could not
+  be set: names are then not resolved in the pane.
+
+## Policy and export
+
+The [system policy](policy.md#vpn-for-panes) can forbid the VPN for panes, or allow
+only some profiles or endpoints. [Export and import](export-import.md) carries the
+profiles without their keys: on the other computer, import the `.conf` file
+again to use a profile there.

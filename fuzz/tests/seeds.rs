@@ -172,6 +172,11 @@ fn workspace_file() {
 }
 
 #[test]
+fn wireguard_conf() {
+    run("wireguard_conf", patina_fuzz::wireguard_conf);
+}
+
+#[test]
 fn editor_input() {
     run("editor_input", patina_fuzz::editor_input);
 }

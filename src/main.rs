@@ -183,6 +183,7 @@ mod settings_snippets;
 mod settings_transfer;
 mod settings_tunnels;
 mod settings_ui;
+mod settings_vpn;
 mod settings_workspaces;
 mod sftp;
 mod shell_modes;
@@ -231,6 +232,8 @@ mod urlhost;
 mod userhost;
 mod ustar;
 mod view;
+mod vpn;
+mod vpn_app;
 mod watch;
 mod watch_app;
 mod watch_card;
@@ -393,6 +396,10 @@ mod debug_panic {
 fn main() -> iced::Result {
     // The session service (persistent sessions): nothing else of the program runs.
     if let Some(code) = persist_daemon::run_from_args(std::env::args_os().skip(1)) {
+        std::process::exit(code);
+    }
+    // The start helper of a VPN pane: sets up its namespaces, then becomes the shell.
+    if let Some(code) = vpn::ns::run_from_args(std::env::args_os().skip(1)) {
         std::process::exit(code);
     }
     // The root step of a self-update (run by pkexec): nothing else of the program runs.
@@ -663,6 +670,8 @@ struct Pane {
     editor: Option<editor_app::PaneEditor>,
     /// The tmux pane it shows (see `tmux_app.rs`): no process of its own, tmux sizes it.
     tmux: Option<tmux_app::PaneRef>,
+    /// The pane's shell runs in the VPN namespace of this profile (see `vpn_app.rs`).
+    vpn: Option<vpn_app::PaneVpn>,
     /// Git info of its folder in the header row (see `git_app.rs`).
     git: git_app::PaneGit,
 }
@@ -1101,6 +1110,8 @@ struct App {
     transfer: transfer_app::State,
     /// The SSH tunnels that run, and their hidden consoles (see `tunnel_app.rs`).
     tunnels: tunnel_app::Tunnels,
+    /// The VPN profiles and the start of a pane's VPN (see `vpn_app.rs`).
+    vpn: vpn_app::State,
     /// Shells kept in the session service (persistent sessions, see `persist_app.rs`).
     persist: persist_app::State,
     /// Shared ssh connections of host panes (see `sshmux_app.rs`).
@@ -1299,6 +1310,7 @@ enum Message {
     AllSearch(allsearch::Msg),
     /// Message from the job overview (and its timer).
     Jobs(jobs::Msg),
+    Vpn(vpn_app::Msg),
     /// `message` for the window `key` (the answer of work it started); dropped if it is gone.
     For(windows::WinKey, Box<Message>),
     /// The pause after typing in "Search in all panes" is over (the search's number).
@@ -1722,6 +1734,9 @@ impl App {
         let workspaces_path =
             workspaces_app::load_at_start(config_path.as_deref(), &mut settings, &mut notices);
         notices.truncate(MAX_NOTICES);
+        // The VPN profiles too.
+        let vpn = vpn_app::State::at(config_path.as_deref(), &mut notices);
+        notices.truncate(MAX_NOTICES);
         // The saved layouts too (the name of the start layout is in the config file).
         let layouts_path = config_path.as_deref().map(layouts::path_beside);
         if let Some(path) = &layouts_path {
@@ -1873,6 +1888,7 @@ impl App {
             tmux: tmux_app::Tmux::default(),
             ai,
             semsearch: semsearch_app::Shared::open(logging::state_dir().as_deref()),
+            vpn,
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -2454,7 +2470,10 @@ impl App {
             self.fx.options.clone(),
         );
         // With persistent sessions the shell runs in the session service; a local one if not.
-        let held = self.persist_link().and_then(|link| {
+        // A VPN shell always runs here: its tunnel lives in this process.
+        let (program, vpn) = vpn_app::wrap(&self.vpn, program);
+        let link = if vpn { None } else { self.persist_link() };
+        let held = link.and_then(|link| {
             Session::start_held(
                 id,
                 program.clone(),
@@ -3747,6 +3766,7 @@ impl App {
             Message::AllSearchRun(generation) => return self.all_search_run(generation),
             Message::AllSearchDone(results) => self.all_search_done(results),
             Message::Jobs(message) => return self.jobs_message(message),
+            Message::Vpn(message) => return self.vpn_message(message),
             Message::SnippetCard(message) => return self.snippet_card_message(message),
             Message::Sidebar(message) => return self.sidebar_message(message),
             Message::WhatsNew(message) => return self.whats_new_message(message),
@@ -4026,6 +4046,7 @@ impl App {
             menu::Message::Block(op, target) => self.block_action(op, target),
             menu::Message::CopyMarkdown(pane) => self.copy_markdown(pane),
             menu::Message::Tunnels(pane) => self.open_tunnels_for_pane(pane),
+            menu::Message::Vpn(pane) => self.vpn_message(vpn_app::Msg::Menu(pane)),
             menu::Message::DisconnectShared(pane) => {
                 self.sharing_message(sshmux_app::Msg::Disconnect(pane))
             }
@@ -4537,6 +4558,7 @@ impl App {
             dialog.hosts.sharing_note = sharing_note;
         }
         self.plugin_page_refresh();
+        self.vpn_page_refresh();
     }
 
     /// "Check for updates now": one check, also with the automatic check switched off.
@@ -4658,6 +4680,7 @@ impl App {
             settings_ui::Outcome::Editor(request) => self.editor_settings_request(request),
             settings_ui::Outcome::Transfer(request) => self.transfer_request(request),
             settings_ui::Outcome::DeleteSearchIndex => self.search_delete_index(),
+            settings_ui::Outcome::Vpn(request) => self.vpn_request(request),
             settings_ui::Outcome::CheckUpdates => self.start_update_check(updater::enabled()),
             settings_ui::Outcome::EvidenceLogs => {
                 let close = self.close_settings();
@@ -6148,6 +6171,7 @@ impl App {
                         .as_ref()
                         .is_some_and(|l| l.connect.unencrypted()),
                     git: pane.git_info().map(git_app::header),
+                    vpn: pane.vpn.as_ref().map(vpn_app::header),
                 },
                 move |msg| Message::Rename(id, msg),
             );
@@ -6840,6 +6864,7 @@ impl App {
         subscriptions.push(self.meter_subscription());
         subscriptions.push(self.plugin_subscription());
         subscriptions.push(self.git_subscription());
+        subscriptions.push(self.vpn_subscription());
         if self.windows().any(|win| win.toast.is_some()) {
             subscriptions.push(Subscription::run(toast_ticks));
         }
@@ -7722,9 +7747,23 @@ impl App {
         let handle = std::iter::once(tab.focus)
             .chain(tab.panes.iter().map(|(handle, _)| *handle))
             .find(|handle| tab.panes.get(*handle).is_some_and(Pane::is_local_shell));
-        let Some((handle, old)) = handle.and_then(|handle| Some((handle, tab.panes.get(handle)?)))
-        else {
+        let Some(handle) = handle else {
             return Task::none();
+        };
+        self.replace_local_shell(index, handle).1
+    }
+
+    /// Starts a new local shell in the place of the pane `handle` of the tab at `index` (same
+    /// directory, profile and name, and the broadcast it took part in); a recording of the old
+    /// one ends first. The new pane's id (`None` when no shell could start) and the task of
+    /// the ended recording.
+    fn replace_local_shell(
+        &mut self,
+        index: usize,
+        handle: pane_grid::Pane,
+    ) -> (Option<PaneId>, Task<Message>) {
+        let Some(old) = self.w.tabs.get(index).and_then(|tab| tab.panes.get(handle)) else {
+            return (None, Task::none());
         };
         let size = grid_size_of(&old.session);
         let cwd = old.session.working_directory();
@@ -7741,7 +7780,7 @@ impl App {
         let pane = self.spawn_profile(size, cwd, profile.as_deref(), false, true);
         self.recovery.replacing = None;
         let Some(mut pane) = pane else {
-            return stopped;
+            return (None, stopped);
         };
         pane.name = name;
         pane.broadcast_excluded = excluded;
@@ -7753,7 +7792,7 @@ impl App {
         if ring.is_some() {
             self.set_ring(&[new_id], ring);
         }
-        stopped
+        (Some(new_id), stopped)
     }
 }
 
@@ -9301,6 +9340,7 @@ impl App {
             })
             .collect();
         let ring = self.tab().ring();
+        let (vpn_profiles, vpn_off) = self.palette_vpn();
         palette_entries::Snapshot {
             keymap: &self.keymap,
             comfort: self.comfort_info(),
@@ -9373,6 +9413,8 @@ impl App {
                 .collect(),
             broadcast_history: self.palette_history(),
             tunnels: self.palette_tunnels(),
+            vpn_profiles,
+            vpn_off,
             tmux: self.tmux_palette(),
             editor_history: self.palette_editor_history(),
             shared_connection: self.palette_shared_connection(),
@@ -9575,6 +9617,8 @@ impl App {
             Command::Tunnels => self.open_tunnel_list(None),
             Command::TunnelStart(name) => self.tunnel_message(tunnel_list::Msg::Start(name)),
             Command::TunnelStop(name) => self.tunnel_message(tunnel_list::Msg::Stop(name)),
+            Command::VpnStart(name) => self.vpn_message(vpn_app::Msg::Start(name)),
+            Command::VpnOff(pane) => self.vpn_message(vpn_app::Msg::Off(pane)),
             Command::TmuxConnect => self.tmux_connect(),
             Command::TmuxReconnect => self.tmux_reconnect_focused(),
             Command::TmuxNewWindow => {
@@ -10540,6 +10584,7 @@ impl Pane {
             net_warning: None,
             editor: None,
             tmux: None,
+            vpn: None,
             git: git_app::PaneGit::default(),
         }
     }
@@ -10566,7 +10611,7 @@ impl Pane {
     /// pill), while it takes part in a broadcast (the broadcast pill), while it is the
     /// `maximised` pane of its tab (that pill), once a prompt showed a `user@host` (it
     /// stays, so the terminal does not change size with every prompt), and while its host
-    /// has a note, and while its folder has Git info.
+    /// has a note, while its folder has Git info, and while it has a VPN.
     fn has_strip(&self, maximised: bool) -> bool {
         self.name.is_some()
             || self.rename.is_some()
@@ -10577,6 +10622,7 @@ impl Pane {
             || self.prompt.header_row()
             || self.note.is_some()
             || self.git.info.is_some()
+            || self.vpn.is_some()
     }
 
     /// Makes `change` to the pane (`maximised`: it is the maximised pane of its tab), which

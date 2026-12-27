@@ -15,6 +15,7 @@ use crate::config::SchemeSetting;
 use crate::group::GroupAction;
 use crate::i18n::{self, fill, tr, tr_in};
 use crate::keymap::{Action, Keymap};
+use crate::session::PaneId;
 use crate::session_state::TabColor;
 use crate::settings_ui::Category;
 use crate::tabmenu::{Choice, HostActions};
@@ -53,6 +54,8 @@ pub enum Kind {
     Workspace,
     /// Start or stop an SSH tunnel, or open their list.
     Tunnel,
+    /// Start a VPN profile for a pane or turn its VPN off (see `vpn_app.rs`).
+    Vpn,
     /// Connect with tmux, reconnect, detach, open a tmux window (see `tmux_app.rs`).
     Tmux,
     Tab,
@@ -81,6 +84,7 @@ impl Kind {
             Kind::Layout => Some(tr("Saved layout")),
             Kind::Workspace => Some(tr("Workspace")),
             Kind::Tunnel => Some(tr("Tunnel")),
+            Kind::Vpn => Some(tr("VPN")),
             Kind::Tab => Some(tr("Tab")),
             Kind::Reopen => Some(tr("Closed")),
             Kind::Bookmark => Some(tr("Bookmark")),
@@ -100,6 +104,7 @@ impl Kind {
             Kind::Layout => Some("Saved layout"),
             Kind::Workspace => Some("Workspace"),
             Kind::Tunnel => Some("Tunnel"),
+            Kind::Vpn => Some("VPN"),
             Kind::Tab => Some("Tab"),
             Kind::Reopen => Some("Closed"),
             Kind::Bookmark => Some("Bookmark"),
@@ -147,6 +152,10 @@ pub enum Command {
     TunnelStart(String),
     /// Stop the SSH tunnel of this name.
     TunnelStop(String),
+    /// Start the VPN profile of this name for the pane of the menu (else the focused one).
+    VpnStart(String),
+    /// Turn off the VPN of this pane.
+    VpnOff(PaneId),
     /// Attach to tmux on the focused pane's ssh host (see `tmux_app.rs`).
     TmuxConnect,
     /// Attach again to the tmux of the visible tmux tab or the focused pane's host.
@@ -435,6 +444,11 @@ pub struct Snapshot<'a> {
     pub broadcast_history: Vec<HistoryInfo>,
     /// The SSH tunnels (none while the policy allows none).
     pub tunnels: Vec<TunnelInfo>,
+    /// The VPN profiles the pane of the menu (else the focused one) may start (none while it
+    /// has a VPN, is no local shell or the policy forbids it).
+    pub vpn_profiles: Vec<String>,
+    /// That pane, while it has a VPN to turn off.
+    pub vpn_off: Option<PaneId>,
     /// The tmux entries (`None` while the policy forbids the tmux integration).
     pub tmux: Option<TmuxInfo>,
     /// The focused pane's input editor has an input history for its host: how the host is
@@ -659,6 +673,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     layouts(snapshot, &mut entries);
     workspaces(snapshot, &mut entries);
     tunnels(snapshot, &mut entries);
+    vpn(snapshot, &mut entries);
     tmux(snapshot, &mut entries);
     tabs(snapshot, &mut entries);
     reopen(snapshot, &mut entries);
@@ -1328,6 +1343,38 @@ fn workspaces(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     ));
 }
 
+/// "VPN for this pane: “x”" per profile the pane may start, or "Turn off VPN for this pane".
+fn vpn(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    if let Some(pane) = snapshot.vpn_off {
+        out.push(bilingual_entry(
+            "vpn:off".to_owned(),
+            Kind::Vpn,
+            "Turn off VPN for this pane",
+            None,
+            None,
+            Command::VpnOff(pane),
+        ));
+    }
+    for name in snapshot
+        .vpn_profiles
+        .iter()
+        .take(crate::vpn::file::MAX_PROFILES)
+    {
+        let shown = plain(name);
+        if shown.is_empty() {
+            continue;
+        }
+        out.push(bilingual_entry(
+            format!("vpn:start:{name}"),
+            Kind::Vpn,
+            "VPN for this pane: “{name}”",
+            Some(("name", &shown)),
+            None,
+            Command::VpnStart(name.clone()),
+        ));
+    }
+}
+
 /// "SSH tunnels…", then per tunnel "Start tunnel “x”", "Reconnect tunnel “x”" (it failed) or
 /// "Stop tunnel “x”" (starting or active), with what it does as the hint. A tunnel that may not
 /// start is not offered (the list shows why).
@@ -1824,6 +1871,8 @@ mod tests {
             saved_selections: Vec::new(),
             broadcast_history: Vec::new(),
             tunnels: Vec::new(),
+            vpn_profiles: Vec::new(),
+            vpn_off: None,
             tmux: None,
             editor_history: None,
             shared_connection: None,
@@ -2981,6 +3030,7 @@ mod tests {
                 shown: crate::tunnel_list::Shown::Stopped,
                 allowed: true,
             }],
+            vpn_profiles: vec!["office".into()],
             plugin_commands: vec![PluginCommandInfo {
                 plugin: "demo".into(),
                 plugin_title: "Demo".into(),

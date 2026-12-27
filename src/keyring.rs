@@ -223,7 +223,7 @@ impl SecretStore for Keyring {
 /// both in a temporary folder with nothing of the user's environment. Skipped where the programs
 /// are missing, unless `PATINA_TEST_KEYRING=required` (CI).
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
@@ -233,8 +233,8 @@ mod tests {
     use crate::test_dir::TempDir;
 
     /// The daemons; killed and waited for when dropped (also when a test fails).
-    struct Bus {
-        address: String,
+    pub(crate) struct Bus {
+        pub(crate) address: String,
         children: Vec<Child>,
         dir: TempDir,
     }
@@ -272,7 +272,7 @@ mod tests {
 
     /// A private bus, with the keyring daemon on it when `keyring`; `None` when the programs are
     /// missing (and not required).
-    fn start(keyring: bool) -> Option<Bus> {
+    pub(crate) fn start(keyring: bool) -> Option<Bus> {
         let (Some(dbus), Some(gnome)) = (program("dbus-daemon"), program("gnome-keyring-daemon"))
         else {
             assert!(

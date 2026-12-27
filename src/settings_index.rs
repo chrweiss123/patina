@@ -123,7 +123,7 @@ impl Entry {
 
 use Category::{
     Ai, Appearance, Extras, General, Hosts, Keys, Layouts, Meter, Plugins, Policy, Profiles, Rules,
-    Snippets, Terminal, Transfer, Tunnels,
+    Snippets, Terminal, Transfer, Tunnels, Vpn,
 };
 
 const IMAGES: &str = "Show images in the terminal (kitty graphics, Sixel)";
@@ -453,6 +453,11 @@ pub const ENTRIES: &[Entry] = &[
         .within("In each tunnel")
         .advanced()
         .keywords(&["bind", "127.0.0.1"]),
+    // VPN
+    whole(Vpn).keywords(&["wireguard", "tunnel"]),
+    part(Vpn, "Import"),
+    part(Vpn, "Profiles"),
+    row(Vpn, Some("Import"), "Import a WireGuard file"),
     // Extras
     whole(Extras),
     part(Extras, "Copy and paste"),

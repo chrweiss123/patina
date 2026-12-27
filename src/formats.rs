@@ -48,6 +48,7 @@ pub enum Kind {
     RunMarker,
     Recovery,
     Workspaces,
+    Vpn,
 }
 
 impl Kind {
@@ -56,7 +57,7 @@ impl Kind {
         not(test),
         allow(dead_code, reason = "the tests go through every kind")
     )]
-    pub const ALL: [Kind; 24] = [
+    pub const ALL: [Kind; 25] = [
         Kind::Config,
         Kind::Hosts,
         Kind::Snippets,
@@ -81,6 +82,7 @@ impl Kind {
         Kind::RunMarker,
         Kind::Recovery,
         Kind::Workspaces,
+        Kind::Vpn,
     ];
 }
 
@@ -229,7 +231,7 @@ pub const SPECS: &[Spec] = &[
         Kind::Export,
         "<name>.patina-export",
         "format",
-        4,
+        5,
         3,
         true,
         false,
@@ -272,6 +274,8 @@ pub const SPECS: &[Spec] = &[
         true,
         true,
     ),
+    // The WireGuard profiles of the pane VPN (2.0.0), new with a version line.
+    spec_of(Kind::Vpn, "vpn.toml", "version", 1, 1, true, true),
 ];
 
 const fn spec_of(
@@ -593,7 +597,7 @@ mod tests {
         ] {
             assert_eq!(spec(kind).unmarked, 0, "{kind:?}");
         }
-        assert_eq!(spec(Kind::Export).current, 4);
+        assert_eq!(spec(Kind::Export).current, 5);
         assert_eq!(spec(Kind::PluginSettings).key, "format_version");
         assert!(!spec(Kind::RepoState).backup);
         assert!(!spec(Kind::Session).stable);
@@ -609,8 +613,8 @@ mod tests {
         assert_eq!(check(Kind::Hosts, 0), Check::Invalid);
         assert_eq!(check(Kind::Hosts, -1), Check::Invalid);
         assert_eq!(check(Kind::Hosts, i64::MIN), Check::Invalid);
-        assert_eq!(check(Kind::Export, 4), Check::Ok(4));
-        assert_eq!(check(Kind::Export, 5), Check::Newer(5));
+        assert_eq!(check(Kind::Export, 5), Check::Ok(5));
+        assert_eq!(check(Kind::Export, 6), Check::Newer(6));
     }
 
     #[test]
