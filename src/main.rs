@@ -6583,6 +6583,7 @@ impl App {
             || self.settings.extras.tab_name_from_host
             || self.progress_shown()
             || self.recording_sweep.waiting()
+            || self.settings.recording.keep_days != 0
             || self.auto_record_wanted()
             || self.net_watch_wanted()
     }
@@ -13029,6 +13030,9 @@ mod tests {
         assert!(app.housekeeping_wanted(), "remembered layout");
         app.settings.general.restore_session = false;
         assert!(!app.housekeeping_wanted());
+        // Old recordings are cleaned up once a day: the tick looks whether it is due.
+        app.settings.recording.keep_days = 7;
+        assert!(app.housekeeping_wanted(), "recordings to clean up");
     }
 
     #[test]
