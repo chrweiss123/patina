@@ -7,10 +7,11 @@ use std::time::Duration;
 use super::{settings, Harness, Spec};
 use crate::keymap::Action;
 
-/// The growth of heap and stacks this scenario may show without a leak. With 55 panes glibc's
-/// arenas swing by up to ~200 MiB between rounds, on every version (CI after rounds 1 to 4:
-/// 432, 247, 354, 487 MiB on 0.8; 342, 326, 427, 495 MiB on 0.9), more than the plain rule
-/// allows. A leak of the big things (a terminal with its scrollback, ~25 MiB per pane, over
+/// The growth of memory in use this scenario may show without a leak. With 55 panes the
+/// resident heap swung by up to ~200 MiB between rounds, on every version (CI after rounds 1
+/// to 4: 432, 247, 354, 487 MiB on 0.8; 342, 326, 427, 495 MiB on 0.9), more than the plain
+/// rule allows. (Measured before the rule counted the memory in use only, see
+/// `mem::Mem::live_kib`; kept until CI shows the swing is gone.) A leak of the big things (a terminal with its scrollback, ~25 MiB per pane, over
 /// 1 GiB a round) is still caught directly below; small per-pane leaks are under the noise.
 const HEAP_NOISE_MIB: u64 = 192;
 
