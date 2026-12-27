@@ -465,7 +465,7 @@ fn frodokem1344shake_official_kat() {
         let dk = Dk::new(&frodo_kem::Key::<Dk>::try_from(keygen.as_slice()).unwrap());
         let ek = dk.encapsulation_key().to_bytes();
         assert_eq!(sha256_hex(&ek), s(c, "pk_sha256"), "pk count {id}");
-        let (ct, ss) = EncryptionKey::from_bytes(alg, &ek)
+        let (ct, ss) = EncryptionKey::from_bytes(alg, ek.as_slice())
             .unwrap()
             .encapsulate(&encaps[..32], &encaps[32..])
             .unwrap();
@@ -548,7 +548,7 @@ fn hybrid_kem_matches_the_three_component_combiner() {
     let (ct_m, ss_m) = k::encapsulate(kp.public_key(), randomness[..32].try_into().unwrap());
     let (ct_f, ss_f) = frodo_kem::dynamic::EncryptionKey::from_bytes(
         frodo_kem::dynamic::Algorithm::FrodoKem1344Shake,
-        &ek_f,
+        ek_f.as_slice(),
     )
     .unwrap()
     .encapsulate(&randomness[32..64], &randomness[64..128])

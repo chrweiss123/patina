@@ -136,8 +136,10 @@ fn expand(seed: &[u8; KEM_SEED_LEN]) -> Expanded {
     let mut x_secret = Zeroizing::new([0u8; 32]);
     x_secret.copy_from_slice(&full[64 + FRODO_SEED_LEN..]);
     full.zeroize();
-    // libcrux wipes the seed it is given; frodo-kem keeps a wiped copy in its key.
+    // libcrux wipes the copy of the seed it is given, frodo-kem keeps a wiped copy in its key;
+    // our own copies are wiped here.
     let mlkem = libcrux_ml_kem::mlkem1024::generate_key_pair(seed_m);
+    seed_m.zeroize();
     let frodo = FrodoSecret::new(&seed_f);
     let mut x_public = [0u8; 32];
     libcrux_curve25519::secret_to_public(&mut x_public, &x_secret);
@@ -265,6 +267,7 @@ impl KemPublicKey {
         let mut m = [0u8; 32];
         m.copy_from_slice(r_m);
         let (ct_m, ss_m) = libcrux_ml_kem::mlkem1024::encapsulate(&pq, m);
+        m.zeroize();
         let ss_m = Zeroizing::new(ss_m);
 
         let ek_f =
