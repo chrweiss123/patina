@@ -186,7 +186,13 @@ impl Matcher {
         let mut caps = self.regex.create_captures();
         if !self.windows(text, |input| {
             self.regex.search_captures(&input, &mut caps);
-            caps.is_match()
+            // A match that starts where the next window starts and runs into this one's end is
+            // cut there: the next window has it whole.
+            caps.get_match().is_some_and(|whole| {
+                whole.end() < input.end()
+                    || input.end() >= text.len()
+                    || whole.start() < input.start() + WINDOW
+            })
         })? {
             return Ok(None);
         }
@@ -443,6 +449,22 @@ mod tests {
         let text = format!("{}unit x failed", "y".repeat(WINDOW));
         let anchored = compile(r"^unit", true, false).unwrap();
         assert_eq!(anchored.is_match(&text), Ok(false));
+        // A match that starts just before the end of the first window and runs past it is
+        // taken whole, not cut where that window ends.
+        let unanchored = compile(r"host=(\S+)", true, false).unwrap();
+        for at in [
+            WINDOW + OVERLAP - 8,
+            WINDOW + OVERLAP - 5,
+            WINDOW + OVERLAP - 1,
+        ] {
+            let text = format!("{} host=web1234567 down", "x".repeat(at));
+            let values = unanchored.find(&text).unwrap().expect("found");
+            assert_eq!(
+                values[1],
+                ("g1".to_owned(), "web1234567".to_owned()),
+                "{at}"
+            );
+        }
         // Multi-byte characters where windows end.
         let text = "ä".repeat(3 * WINDOW);
         assert_eq!(compile("b", false, false).unwrap().find(&text), Ok(None));
