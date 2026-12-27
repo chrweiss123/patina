@@ -11,11 +11,11 @@ stay within them.
 | plugin file (`.patina-plugin`) | 8 MiB |
 | module (`plugin.wasm`) | 4 MiB |
 | manifest | 64 KiB |
-| memory per call | 32 MiB |
-| fuel per call | 500 million (roughly a second of work) |
+| memory per call | 128 MiB |
+| fuel per call | 2 billion (the time limit ends a call first) |
 | time per call | 2 seconds |
 | request | 256 KiB (largest channels left out first) |
-| answer | 256 KiB |
+| answer | 256 KiB (API 1 and 2), 16 MiB (API 3) |
 | failures in a row before the plugin is suspended | 3 |
 | installed plugins | 32 |
 
@@ -31,6 +31,7 @@ stay within them.
 | commands | 16 |
 | `status_interval` | 0, or 5 to 3600 seconds |
 | `refresh_interval` | 0, or 30 to 86400 seconds |
+| `timer_min_interval` (API 3) | 1 to 31536000 seconds (default 1) |
 | servers in `[network]` | 8 |
 | `[secret]` label / prefix | 40 characters / 32 bytes |
 | channels | 4 (description 120 characters) |
@@ -62,7 +63,7 @@ stay within them.
 |---|---|
 | requests per answer | 2 |
 | rounds of requests per call | 2 |
-| requests per minute per plugin | 10 (refused ones count) |
+| requests per minute per plugin | 10, API 3: 120 (refused ones count) |
 | path and query of a URL | 2048 bytes |
 | headers per request | 8 |
 | body of a POST | 16 KiB |
@@ -80,6 +81,14 @@ API 3 raises the response body to 16 MiB (up to 64 MiB), adds gzip and longer ti
 | value of a channel | 16 KiB of JSON |
 | publishes per channel | one in 10 seconds |
 | rule events | one at a time, 10 a minute |
+
+## Timers (API 3)
+
+| What | Limit |
+|---|---|
+| timers per plugin | 32 |
+| interval | 1 second (or `timer_min_interval`) to a year |
+| timer calls | one at a time per plugin |
 
 ## Repositories (Patina 0.12)
 

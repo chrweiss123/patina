@@ -15,6 +15,7 @@
 - [API reference (Rust SDK)](api-reference.md)
 - [Host extras: subtitle and badge](host-extras.md)
 - [Data channels](channels.md)
+- [Timers and the clock](timers.md)
 - [Network](network.md)
 - [Network in API 3](network-v3.md)
 - [Secrets](secrets.md)

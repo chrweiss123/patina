@@ -86,6 +86,8 @@ pub(crate) enum Kind {
     RuleEvent,
     /// The rules the plugin suggests (see `rules_suggest.rs`).
     Rules,
+    /// A timer's call or the call after loading (API 3, no right of its own; `plugin::timer`).
+    Timer,
 }
 
 impl Kind {
@@ -93,7 +95,7 @@ impl Kind {
         match self {
             Kind::Command => Right::Palette,
             Kind::Snippets => Right::Snippets,
-            Kind::Status | Kind::Refresh => Right::Status,
+            Kind::Status | Kind::Refresh | Kind::Timer => Right::Status,
             Kind::RuleEvent => Right::RuleEvents,
             Kind::Rules => Right::RuleSuggest,
         }
@@ -111,6 +113,7 @@ impl Kind {
             Kind::Refresh => Call::Refresh,
             Kind::RuleEvent => Call::RuleEvent(Box::default()),
             Kind::Rules => Call::Rules,
+            Kind::Timer => Call::Start,
         }
     }
 }
@@ -283,10 +286,14 @@ pub(crate) struct Plugin {
     pub(crate) fields: Fields,
     /// Its header element and the limits of its notices (API 3, see `plugin_display_app.rs`).
     pub(crate) display: crate::plugin_display_app::PluginDisplay,
+    /// Its timers (API 3) and whether a timer's call (or the start call) is out.
+    timers: crate::plugin::timer::Timers,
+    timer_busy: bool,
 }
 
 impl Plugin {
     fn new(installed: Installed, state: State) -> Self {
+        let api = installed.manifest.api;
         Self {
             fields: Fields::defaults(&installed.manifest),
             installed,
@@ -301,11 +308,13 @@ impl Plugin {
             next_refresh: None,
             rule_busy: false,
             rule_events: RateLimit::new(RULE_EVENTS_MAX, Duration::from_secs(60)),
-            net_limit: Arc::new(Mutex::new(RateLimit::network())),
+            net_limit: Arc::new(Mutex::new(RateLimit::network_for(api))),
             cancel: Arc::new(AtomicBool::new(false)),
             snippets: Vec::new(),
             rule_suggestions: Vec::new(),
             display: Default::default(),
+            timers: Default::default(),
+            timer_busy: false,
         }
     }
 
@@ -390,7 +399,7 @@ impl Plugin {
     /// The right a failed call is logged with (a refresh call has none of its own).
     fn log_right(&self, kind: Kind) -> Right {
         match kind {
-            Kind::Refresh if self.installed.has(Right::Network) => Right::Network,
+            Kind::Refresh | Kind::Timer if self.installed.has(Right::Network) => Right::Network,
             _ => kind.right(),
         }
     }
@@ -1076,6 +1085,16 @@ impl App {
             if plugin.may_suggest_rules() {
                 calls.push((plugin.name().to_owned(), Call::Rules));
             }
+            if plugin.state == State::Running && plugin.installed.manifest.api >= 3 {
+                calls.push((plugin.name().to_owned(), Call::Start));
+            }
+        }
+        for (name, call) in &calls {
+            if *call == Call::Start {
+                if let Some(plugin) = self.plugins.find_mut(name) {
+                    plugin.timer_busy = true;
+                }
+            }
         }
         Task::batch(
             calls
@@ -1096,6 +1115,7 @@ impl App {
             Call::Refresh => Kind::Refresh,
             Call::RuleEvent(_) => Kind::RuleEvent,
             Call::Rules => Kind::Rules,
+            Call::Timer { .. } | Call::Start => Kind::Timer,
             // Hosts are asked for by the host source, and `fetched` by the exchange, never here.
             Call::Status | Call::Hosts | Call::Fetched { .. } => Kind::Status,
         };
@@ -1376,6 +1396,7 @@ impl App {
             Kind::Status => plugin.status_busy = false,
             Kind::Refresh => plugin.refresh_busy = false,
             Kind::RuleEvent => plugin.rule_busy = false,
+            Kind::Timer => plugin.timer_busy = false,
             Kind::Snippets | Kind::Rules => {}
         }
         // Suspended or switched off meanwhile: the answer is dropped.
@@ -1385,10 +1406,19 @@ impl App {
         let title = plugin.title().to_owned();
         let right = plugin.log_right(kind);
         let plugin_api = plugin.installed.manifest.api;
+        let min = plugin.installed.manifest.timer_min_interval;
         let answer = match result {
             Ok(bytes) => file::ask_of(plugin_api, kind, &bytes).and_then(|ask| {
-                api::parse_output(&kind.call(), &bytes, name, &title, plugin_api)
-                    .map(|output| (output, ask))
+                let output = api::parse_output(&kind.call(), &bytes, name, &title, plugin_api)?;
+                // API 3: the timers it starts, changes or stops (an answer that gets them wrong is
+                // refused whole, as any other).
+                if plugin_api >= 3 {
+                    let specs = crate::plugin::timer::parse(&bytes, min)?;
+                    if let Some(plugin) = self.plugins.find_mut(name) {
+                        plugin.timers.apply(specs, Instant::now())?;
+                    }
+                }
+                Ok((output, ask))
             }),
             // The user took back a server or the token meanwhile: no failure, nothing to tell.
             Err(CallError::Cancelled) => {
@@ -1448,6 +1478,8 @@ impl App {
             plugin.refresh_busy = false;
             plugin.next_refresh = None;
             plugin.rule_busy = false;
+            plugin.timers.clear();
+            plugin.timer_busy = false;
             plugin.cancel_exchanges();
             plugin.snippets.clear();
             plugin.rule_suggestions.clear();
@@ -1929,6 +1961,15 @@ impl App {
             );
             due.push((plugin.name().to_owned(), Call::Refresh));
         }
+        for plugin in &mut self.plugins.list {
+            if plugin.timer_busy || plugin.state != State::Running {
+                continue;
+            }
+            if let Some(timer) = plugin.timers.fire(now) {
+                plugin.timer_busy = true;
+                due.push((plugin.name().to_owned(), Call::Timer { name: timer }));
+            }
+        }
         Task::batch(
             due.into_iter()
                 .map(|(name, call)| self.call_plugin(&name, call, None)),
@@ -1943,6 +1984,7 @@ impl App {
         let due = self.plugins.list.iter().any(|plugin| {
             (plugin.next_status.is_some() && plugin.may(Right::Status))
                 || (plugin.next_refresh.is_some() && plugin.state == State::Running)
+                || (!plugin.timers.is_empty() && plugin.state == State::Running)
         });
         let ticks = if hint || due {
             iced::Subscription::run(plugin_ticks)
@@ -3330,6 +3372,9 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
     if manifest.refresh_interval > 0 {
         calls.push(("refresh".to_owned(), Call::Refresh));
     }
+    if manifest.api >= 3 {
+        calls.push(("start".to_owned(), Call::Start));
+    }
     let reads = manifest.requests(Right::ScreenRead);
     for command in &manifest.commands {
         calls.push((
@@ -3370,7 +3415,7 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
             }
         };
         if manifest.api >= 2 && call.fetch_origin().is_some() {
-            match api::parse_fetch(&answer) {
+            match api::parse_fetch(&answer, manifest.api) {
                 Ok(None) => {}
                 Ok(Some(_)) => {
                     lines.push(format!(
@@ -3446,7 +3491,7 @@ fn check_fetch(
     let Some(origin) = call.fetch_origin().filter(|_| manifest.api >= 2) else {
         return Some(answer);
     };
-    let fetch = match api::parse_fetch(&answer) {
+    let fetch = match api::parse_fetch(&answer, manifest.api) {
         Ok(Some(fetch)) => fetch,
         Ok(None) => return Some(answer),
         Err(error) => {
@@ -4446,6 +4491,106 @@ mod tests {
         // A plugin that is not running has no servers.
         app.plugins.list[0].state = State::Suspended;
         assert!(hosts_of(&app, &Call::Status).is_empty());
+    }
+
+    /// A plugin of API 3 whose timers run every 5 seconds at least.
+    const TICKS: &str = "api = 3\nname = \"ticks\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"Ticks.\"\nrights = [\"status\"]\ntimer_min_interval = 5\n";
+
+    #[test]
+    fn an_api_three_plugin_gets_a_start_call_and_its_timers_tick() {
+        use super::Startup;
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::with(Vec::new(), Arc::new(Fake::default()));
+        let startup = Startup {
+            plugins: vec![
+                (fixtures::installed_from(TICKS), Some(Ok(()))),
+                (fixtures::installed_from(NET), Some(Ok(()))),
+            ],
+            ..Startup::default()
+        };
+        let generation = app.plugins.generation;
+        let _ = app.plugin_message(Msg::Loaded(generation, Arc::new(startup)));
+        // The start call is out for the API 3 plugin only.
+        assert!(app.plugins.find("ticks").unwrap().timer_busy);
+        assert!(!app.plugins.find("net").unwrap().timer_busy);
+        reply_of(
+            &mut app,
+            "ticks",
+            Kind::Timer,
+            r#"{"timers":[{"name":"poll","every_secs":5},{"name":"slow","every_secs":60}]}"#,
+        );
+        let ticks = app.plugins.find("ticks").unwrap();
+        assert!(!ticks.timer_busy);
+        assert_eq!(ticks.timers.intervals(), [("poll", 5), ("slow", 60)]);
+        // An API 2 plugin's answer with timers starts none.
+        reply_of(
+            &mut app,
+            "net",
+            Kind::Refresh,
+            r#"{"timers":[{"name":"poll","every_secs":1}]}"#,
+        );
+        assert!(app.plugins.find("net").unwrap().timers.is_empty());
+        // Due after 5 seconds: one call, with the timer's name, the time and the zone.
+        let now = Instant::now() + Duration::from_secs(5);
+        let _ = app.plugin_tick(now);
+        assert!(app.plugins.find("ticks").unwrap().timer_busy);
+        let job = app
+            .plugin_job(
+                "ticks",
+                &Call::Timer {
+                    name: "poll".into(),
+                },
+            )
+            .unwrap();
+        let request: serde_json::Value = serde_json::from_slice(&job.request).unwrap();
+        assert_eq!(request["call"], "timer");
+        assert_eq!(request["timer"], "poll");
+        assert!(request["now_ms"].as_u64().unwrap() > 1_700_000_000_000);
+        assert!(request["tz"]["offset_secs"].is_i64());
+        // The answer to a timer call shows its hint (no detour through a channel).
+        reply_of(
+            &mut app,
+            "ticks",
+            Kind::Timer,
+            r#"{"actions":[{"status":{"text":"3 open"}}]}"#,
+        );
+        assert_eq!(app.w.plugin_hint.as_ref().unwrap().text, "3 open");
+        // Below the manifest's minimum: the answer is refused whole, the timers stay.
+        reply_of(
+            &mut app,
+            "ticks",
+            Kind::Timer,
+            r#"{"actions":[{"status":{"text":"never"}}],"timers":[{"name":"poll","every_secs":4}]}"#,
+        );
+        assert_eq!(app.w.plugin_hint.as_ref().unwrap().text, "3 open");
+        assert_eq!(
+            app.plugins.find("ticks").unwrap().timers.intervals(),
+            [("poll", 5), ("slow", 60)]
+        );
+        assert_eq!(outcomes(&app, Right::Status).last(), Some(&Outcome::Failed));
+        // Stopping one.
+        reply_of(
+            &mut app,
+            "ticks",
+            Kind::Timer,
+            r#"{"timers":[{"name":"slow","every_secs":0}]}"#,
+        );
+        assert_eq!(
+            app.plugins.find("ticks").unwrap().timers.intervals(),
+            [("poll", 5)]
+        );
+    }
+
+    #[test]
+    fn api_two_requests_stay_as_they_were() {
+        let app = net_app(Arc::new(Offline));
+        for call in [Call::Refresh, Call::Status] {
+            let job = app.plugin_job("net", &call).unwrap();
+            let request: serde_json::Value = serde_json::from_slice(&job.request).unwrap();
+            for key in ["now_ms", "tz", "timer"] {
+                assert!(request.get(key).is_none(), "{key} in {request}");
+            }
+        }
     }
 
     #[test]

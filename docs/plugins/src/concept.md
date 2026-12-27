@@ -54,7 +54,7 @@ functions. So a plugin has
 
 - no files, no network, no programs,
 - no clock and no randomness,
-- 32 MiB of memory, a fuel budget (roughly one second of work) and 2 seconds per call.
+- 128 MiB of memory, a fuel budget and 2 seconds per call.
 
 A plugin that fails three times in a row (a trap, an invalid answer, a call over the time
 limit) is suspended until the user switches it on again. All the [limits](limits.md) are on one
@@ -101,7 +101,7 @@ it, so the plugin never sees it. See [Network](network.md) and [Secrets](secrets
 | A plugin types a destructive command | `pane.send` starts off; a live pane or a broadcast always asks, showing the whole text; never Enter by itself in snippets; control characters refused |
 | A plugin talks to the wrong server | only servers of its manifest that the user approved one by one; HTTPS only; no redirects followed |
 | A plugin leaks its token | it never sees it; Patina adds it only for its servers and replaces it in responses with `•••` |
-| A plugin hangs or eats memory | fresh instance, 32 MiB, fuel and a 2 s limit per call; suspended after 3 failures |
+| A plugin hangs or eats memory | fresh instance, 128 MiB, fuel and a 2 s limit per call; suspended after 3 failures |
 | A tampered or swapped plugin file | signature checked at install and every load; key changes need the user's confirmation |
 | A plugin runs commands through rules | suggested rules need the user's acceptance one by one and never run without asking |
 

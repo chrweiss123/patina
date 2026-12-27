@@ -47,6 +47,7 @@ description = "Open alarms: count and affected hosts"
 | `rights` | no | right ids, each once (see [Rights](rights.md)); default: none |
 | `status_interval` | no | `0` (default: never) or 5 to 3600 seconds; calls happen only with the right `status` |
 | `refresh_interval` | no | API 2: `0` (default: never) or 30 to 86400 seconds |
+| `timer_min_interval` | no | API 3: the shortest interval of the plugin's timers, 1 (default) to 31536000 seconds ([Timers](timers.md)) |
 | `reads` | no | API 2: 1 to 4 channels of other plugins, `"<plugin>.<channel>"`; needs `channel.read` ([Data channels](channels.md)) |
 
 **Texts** (titles, author, descriptions, labels) are one line, not empty, without white space at

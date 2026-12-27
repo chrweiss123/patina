@@ -329,7 +329,7 @@ pub fn plugin_fetch(data: &[u8]) {
             },
         ),
     ];
-    let Ok(Some(fetch)) = api::parse_fetch(data) else {
+    let Ok(Some(fetch)) = api::parse_fetch(data, 3) else {
         return;
     };
     assert!(!fetch.requests.is_empty() && fetch.requests.len() <= net::MAX_FETCHES);
@@ -411,7 +411,21 @@ pub fn plugin_output(data: &[u8]) {
         Call::Refresh,
         Call::RuleEvent(Box::default()),
         Call::Rules,
+        Call::Timer {
+            name: "poll".into(),
+        },
+        Call::Start,
     ];
+    // API 3: the timers of an answer keep to their names, count and the minimum asked for.
+    if let Ok(specs) = crate::plugin::timer::parse(data, 5) {
+        assert!(specs.len() <= crate::plugin::timer::MAX_TIMERS);
+        for spec in &specs {
+            assert!(valid_name(&spec.name), "{:?}", spec.name);
+            assert!(
+                spec.every == 0 || (5..=*crate::plugin::timer::SECS.end()).contains(&spec.every)
+            );
+        }
+    }
     for (call, plugin_api) in calls.iter().flat_map(|call| [(call, 2), (call, 3)]) {
         let Ok(output) = api::parse_output(call, data, "fuzz", "Fuzz", plugin_api) else {
             continue;
@@ -468,6 +482,7 @@ pub fn plugin_output(data: &[u8]) {
                         }
                         Action::Publish { channel, data } => {
                             assert!(call.may_publish(), "a command or rule event publishes");
+                            assert!(!call.may_send(), "a call that publishes also sends");
                             assert!(crate::plugin::valid_name(channel), "{channel:?}");
                             let json = serde_json::to_vec(data).unwrap();
                             assert!(json.len() <= crate::plugin::channels::MAX_DATA);
