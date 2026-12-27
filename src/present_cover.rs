@@ -98,6 +98,8 @@ fn shown(app: &App) -> Vec<String> {
 fn leaks(texts: &[String]) -> Vec<String> {
     texts
         .iter()
+        // Patina's own example in a field (the tunnel form's host), not the sample.
+        .filter(|text| *text != "db-bastion")
         .filter(|text| SECRETS.iter().any(|secret| text.contains(secret)))
         .cloned()
         .collect()
