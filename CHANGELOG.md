@@ -8,6 +8,49 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [2.0.0-beta.1] - 2026-12-28
+
+### Highlights
+
+- Remote access and live sharing, end-to-end encrypted with a triple-hybrid post-quantum key exchange (ML-KEM-1024, FrodoKEM-1344, X25519) over relays you run yourself.
+- patina-relay: your own relay (container or systemd unit) with invitation links that pin it and post-quantum TLS; it forwards only ciphertext and stores no content.
+- Pair devices by QR code or typed code with digit comparison; trust levels, rights, an immediate block and an emergency stop; guests only watch until you allow typing.
+- From the 2.0 alphas: persistent sessions, shared ssh connections and tmux; runbooks, watch mode, case files, workspaces, presentation mode, a file browser and a host cockpit.
+- From the 2.0 alphas: an AI assistant (off by default) with an agent that asks first, a VPN per pane, a password filler, serial consoles, mosh and telnet.
+- From the 2.0 alphas: plugin API 3 with sidebars, forms, timers and a store; a team library over git; documentation to BookStack and Confluence.
+- This is a beta version for testing: not signed with the release key and not in the package repositories.
+
+### Added
+
+- Remote access between your Patina devices over `patina-link`, an end-to-end protocol specified for review in the handbook ("Protocol of remote access"): a hybrid post-quantum handshake (the PQNoise pattern pqIK with the pair secret from pairing and a key confirmation), device keys Ed25519 + ML-DSA-87 certified by an SLH-DSA-SHA2-256s root key, ChaCha20-Poly1305 sessions with a replay window and post-quantum key updates by time and data volume. Handshake messages are about 107 KB and fit the 128 KiB frame limit.
+- Pairing by QR code or typed code, confirmed with CPace and 8 digits compared on both screens. Trust levels Own, Trusted and Guest with rights and an end; trusted devices and guests need a confirmation on the target every time (Deny is the default, refused after a minute). A device list to change, block or remove devices; blocking also ends running connections, in both directions. Every pairing, connection, decision and rights change goes into the evidence log of remote access, on both sides.
+- `patina-relay`, a relay you run yourself: it only forwards end-to-end encrypted frames between random per-relay addresses, stores nothing but hashed invitations and access-key verifiers, and logs only time, key and volume. Modes: its own port with TLS 1.3 (hybrid ML-KEM key exchange, an ML-DSA-87 certificate, post-quantum only by default), WebSocket behind a reverse proxy, or only inside a WireGuard network. Commands `init`, `invite` (a link that pins the relay), `invites`, `withdraw`, `key new`, `keys`, `revoke` and `fingerprint`; limits per key and per address and a brake on failed attempts. A container (no root, read-only, seccomp) and a hardened systemd unit.
+- Relays in Patina (Settings → Remote access → Relays): add one with the line `patina-relay invite` prints; its identity is pinned and its access key goes into the keyring. Several relays with automatic failover. Contact addresses that only the two devices of a pairing can compute, new every day and different at every relay.
+- A direct path in the LAN or a WireGuard network, only on the addresses you approve (never all interfaces). Your own devices can reach the kept shells while Patina is closed (the session service answers them).
+- Live sharing of a pane with paired devices or a guest (one-time code with digit comparison): view only at first, typing allowed per viewer and taken back at once, a viewer's input checked like your own; presentation mode masks what viewers see; the viewer gets the pane in a read-only tab. Hints before sharing panes on flagged hosts or with a VPN.
+- Security status of every remote connection: the algorithms of the session, the verified peer, the path, the outer layer and the next key update; red with a question when the peer shows a new key or the outer layer is not post-quantum.
+- Emergency stop: ends every remote connection, share, offer and guest code at once. Guests also end on screen lock, after an idle time and when their time is up.
+- System policy keys in `[remote]`: `enabled`, `max_trust_level`, `max_guest_minutes`, `preset_relays`, `relays`, `forbidden_relays`, `direct_path`, `sharing`, `guest_sharing`, `share_flagged` and `outer_pq_only`.
+- Handbook pages on pairing and devices, relays and the direct path, live sharing, running the relay, and the protocol.
+- Fuzz targets `link_protocol`, `link_handshake`, `link_pairing` and `share_messages`.
+
+### Changed
+
+- The repository is a Cargo workspace (Patina, `link/` and `relay/`); `fuzz/` and `examples/plugins/` stay separate.
+- Patina also links rustls with AWS-LC for the TLS to relays, always built from the locked source (never a system copy); OpenSSL is refused by `cargo deny`. tokio 1.55.1.
+
+### Security
+
+- The key exchange of remote access and live sharing combines ML-KEM-1024, FrodoKEM-1344 and X25519, so a connection stays confidential while any one of them holds. FrodoKEM adds a second post-quantum assumption on unstructured lattices, as the BSI recommends. Keys, handshakes, key updates and pairings without all three are refused (no downgrade).
+- Every algorithm of the protocol passes official known-answer tests, and formally verified implementations (libcrux) are used wherever one exists. The tests: NIST ACVP for ML-KEM-1024, ML-DSA-87 and SLH-DSA-SHA2-256s; RFC 7748, 8032 and 8439; Wycheproof HKDF-SHA-512; the CPace draft's vectors; the FrodoKEM team's KATs.
+- Unknown devices get no answer: every refusal before authentication is silent, and repeated attempts are braked. The first handshake message is authenticated by the pair secret and its timestamp is stored before any answer, so a recorded one is never answered; a timestamp more than an hour ahead is refused. The pairing digits use commit-then-reveal.
+- Device keys, pair secrets and relay access keys are kept only in the system keyring. Expanded signing keys and one-time codes are wiped after use, and debug output of received data shows only its length.
+- Relay access keys are signing keys: the relay stores only a hash of the public half and proves its pinned identity, bound to the TLS connection, before the device proves anything. An address belongs to a key of its owner; nobody can claim or take over another device's address.
+- The relay bounds every connection's buffers and ends a revoked key's connections within seconds, even when the device stops reading. It counts IPv6 clients per /64, reads the client address behind a proxy only from the configured header and refuses a state folder others can read. The container's base images are pinned by digest.
+- Live sharing sends the screen as rows after presentation masking, never program output. A viewer's keys count only after an explicit release in that share and a check of the connection's current rights for every frame; a guest's right to type is a ceiling only.
+- Patina contacts only relays you registered or the policy presets. The outer layer must be post-quantum by default, and the access key is never sent to a relay without a hybrid post-quantum TLS group. Listen addresses of the direct path are checked in canonical form, so `::ffff:0.0.0.0` is refused like `0.0.0.0`.
+- The CPace code uses curve25519-dalek 5.1.1 (fixes RUSTSEC-2026-0620) and refuses to build with its AVX-512 backend.
+
 ## [2.0.0-alpha.5] - 2026-12-27
 
 ### Highlights
