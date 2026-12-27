@@ -126,6 +126,8 @@ pub enum Key {
     Tunnels,
     /// The card "Evidence logs".
     EvidenceLogs,
+    /// The table view of a command block's output.
+    Table,
     WhatsNew,
     SnippetCard,
     /// The card that chooses the panes of a broadcast.

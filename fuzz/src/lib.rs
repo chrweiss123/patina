@@ -132,6 +132,7 @@ mod patina {
     pub mod startup;
     pub mod subprocess;
     pub mod tabdrag;
+    pub mod table;
     pub mod tabmenu;
     pub mod tap;
     pub mod theme;
@@ -170,6 +171,7 @@ mod readings;
 mod rule_files;
 mod sessions;
 mod stream;
+mod table_view;
 mod tmux;
 mod tunnel_files;
 
@@ -192,5 +194,6 @@ pub use readings::meter;
 pub use rule_files::{rule_placeholders, rules_toml};
 pub use sessions::session_protocol;
 pub use stream::terminal;
+pub use table_view::table_parser;
 pub use tmux::tmux_control;
 pub use tunnel_files::tunnels_toml;

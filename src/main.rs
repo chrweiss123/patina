@@ -156,6 +156,9 @@ mod startup;
 mod stress;
 mod subprocess;
 mod tabdrag;
+mod table;
+mod table_app;
+mod table_card;
 mod tabmenu;
 mod tap;
 mod terminal_settings;
@@ -802,6 +805,8 @@ struct Win {
     tunnel_list: Option<tunnel_list::State>,
     /// The open card "Evidence logs", otherwise `None`.
     evidence_logs: Option<evidence_list::State>,
+    /// The open table view of a command block's output, otherwise `None`.
+    table: Option<table_card::State>,
     /// Transitions in flight (overlay appearance, tab hover and selection).
     anims: anim::Anims<anim::Key>,
     /// What the animations were last synchronised with (to spot what changed).
@@ -1128,6 +1133,8 @@ enum Message {
     RecordingStop(PaneId),
     /// The card "Evidence logs" and its work in the background (see `evidence_app.rs`).
     Evidence(evidence_app::Event),
+    /// The table view of a command block's output (see `table_app.rs`).
+    Table(table_card::Msg),
     /// The `user@host` pill of a pane was clicked: copy its host name.
     CopyPromptHost(PaneId),
     /// New window size.
@@ -3782,6 +3789,7 @@ impl App {
             Message::PaneRestore => self.toggle_maximise(),
             Message::RecordingStop(id) => return self.stop_recording_by_user(id),
             Message::Evidence(event) => return self.evidence_event(event),
+            Message::Table(message) => return self.table_message(message),
             Message::CopyPromptHost(id) => return self.copy_prompt_host(id),
             Message::WindowResized(size) => {
                 self.tmux_force_size();
@@ -3902,6 +3910,7 @@ impl App {
             menu::BlockOp::SaveOutput => self.save_block_output(target),
             menu::BlockOp::RunAgain => self.rerun_block(target),
             menu::BlockOp::CreateRule => self.create_rule_from_block(target),
+            menu::BlockOp::OpenTable => self.open_table(target),
             menu::BlockOp::SelectOutput => {
                 if !pane.session.select_block_output(target.block) {
                     return Task::none();
@@ -6282,6 +6291,9 @@ impl App {
                 evidence_list::view(card, appear(anim::Key::EvidenceLogs), clock::now_millis())
                     .map(|msg| Message::Evidence(evidence_app::Event::Ui(msg))),
             );
+        }
+        if let Some(card) = &win.table {
+            layers.push(table_card::view(card, appear(anim::Key::Table)).map(Message::Table));
         }
         // The settings dialog covers everything, the menu included.
         if let Some(dialog) = self
@@ -9000,6 +9012,10 @@ impl App {
             copy_markdown: self.settings.extras.copy_markdown,
             copy_whole_block: self.settings.extras.copy_without_prompt,
             can_jump_failed: self.focused().session.has_failed_blocks(),
+            block_table: self.focused().palette_block().is_some_and(|block| {
+                let pane = self.focused().id;
+                self.block_table(menu::BlockRef { pane, block }).is_some()
+            }),
             automatic: self.automatic_active(),
             block: self
                 .focused()

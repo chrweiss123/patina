@@ -285,6 +285,8 @@ pub enum Scope {
     Tunnels,
     /// The card "Evidence logs".
     EvidenceLogs,
+    /// The table view of a command block's output.
+    Table,
 }
 
 /// What a control sends when it is activated or adjusted.

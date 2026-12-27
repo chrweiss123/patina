@@ -372,6 +372,8 @@ pub struct Snapshot<'a> {
     pub copy_whole_block: bool,
     /// The focused pane has a failed command block to jump to.
     pub can_jump_failed: bool,
+    /// The output of the block of the block entries reads as a table or tree ("Open as table").
+    pub block_table: bool,
     /// Automatic rules are on (pausing them is offered).
     pub automatic: bool,
     /// The focused pane has a finished command block for the block entries, and whether
@@ -668,6 +670,12 @@ fn block_entries(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             "Command block: select output",
             BlockOp::SelectOutput,
             true,
+        ),
+        (
+            "open_table",
+            "Command block: open as table",
+            BlockOp::OpenTable,
+            snapshot.block_table,
         ),
         (
             "run_again",
@@ -1605,6 +1613,7 @@ mod tests {
             copy_markdown: false,
             copy_whole_block: false,
             can_jump_failed: true,
+            block_table: false,
             automatic: true,
             block: None,
             pane_zoomed: false,
@@ -2303,6 +2312,7 @@ mod tests {
             plugin_commands: Vec::new(),
             copy_markdown: false,
             can_jump_failed: false,
+            block_table: false,
             automatic: false,
             block: None,
             pane_zoomed: false,
@@ -2713,6 +2723,7 @@ mod tests {
             copy_markdown: true,
             copy_whole_block: true,
             block: Some(true),
+            block_table: true,
             recording: Some(false),
             broadcast: BroadcastState {
                 on: true,

@@ -91,6 +91,8 @@ pub enum BlockOp {
     RunAgain,
     /// A new rule prefilled from the block (Settings → Rules).
     CreateRule,
+    /// The output as a table or tree (see `table_app.rs`).
+    OpenTable,
 }
 
 impl BlockOp {
@@ -106,6 +108,7 @@ impl BlockOp {
             BlockOp::SaveOutput => "block.save_output",
             BlockOp::RunAgain => "block.run_again",
             BlockOp::CreateRule => "block.create_rule",
+            BlockOp::OpenTable => "block.open_table",
         }
     }
 }
@@ -164,6 +167,8 @@ pub struct State {
     pub rerun: bool,
     /// The block has output in the grid: its output entries are offered.
     pub block_output: bool,
+    /// The block's output reads as a table or tree ("Open as table").
+    pub block_table: bool,
     /// The scrollback entries of the clicked pane (see [`Scrollback`]); left out over a block.
     pub scrollback: Option<Scrollback>,
     /// The clicked pane, while SSH tunnels are set up and allowed ("SSH tunnels…").
@@ -194,6 +199,7 @@ impl State {
             copy_extras: None,
             rerun: false,
             block_output: false,
+            block_table: false,
             scrollback: None,
             tunnels: None,
             shared: None,
@@ -486,6 +492,13 @@ pub const ENTRIES: &[EntryDef] = &[
         None,
     ),
     def(
+        "block.open_table",
+        "Open as table",
+        Place::Block,
+        Elsewhere::Palette("block:open_table"),
+        Some("Only when the output is CSV or JSON"),
+    ),
+    def(
         "block.run_again",
         "Run again",
         Place::Block,
@@ -623,6 +636,12 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 Glyph::Disk,
                 BlockOp::SaveOutput,
                 state.block_output,
+            ),
+            (
+                "Open as table",
+                Glyph::List,
+                BlockOp::OpenTable,
+                state.block_table,
             ),
             ("Run again", Glyph::Prompt, BlockOp::RunAgain, state.rerun),
             (
@@ -1649,6 +1668,7 @@ mod tests {
             BlockOp::SaveOutput,
             BlockOp::RunAgain,
             BlockOp::CreateRule,
+            BlockOp::OpenTable,
         ];
         let mut messages: Vec<Message> = ops.iter().map(|op| Message::Block(*op, block)).collect();
         messages.extend([
