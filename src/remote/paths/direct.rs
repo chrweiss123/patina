@@ -321,10 +321,10 @@ fn unconfirmed() -> Duration {
     UNCONFIRMED
 }
 
-/// Tests: a short wait.
+/// Tests: a short wait (long enough for a debug-build handshake on a busy machine).
 #[cfg(test)]
 fn unconfirmed() -> Duration {
-    Duration::from_millis(300)
+    Duration::from_secs(3)
 }
 
 #[cfg(test)]

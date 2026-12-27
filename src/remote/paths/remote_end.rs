@@ -1,0 +1,444 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The remote end: the paths (relays, direct path), the responder endpoint and a service,
+//! running on one thread. It runs in exactly one process at a time, so only that process
+//! holds the device key and the relay addresses:
+//!
+//! - while a window is open, in the window (it can ask its user to confirm a trusted device);
+//! - while no window is open and the user switched on "also while Patina is closed", in the
+//!   session service (`persist_daemon.rs`), with the kept shells as its service; then nobody
+//!   is there to confirm, so only own devices get in.
+//!
+//! What decides is a lock file in the socket folder that the window holds while it runs
+//! ([`WindowLock`]): the session service looks every second whether it can take it ([`window_open`])
+//! and starts or stops its remote end accordingly. When it stops, the device identity is
+//! dropped (wiped) with the endpoint. A relay address that the other process still held for a
+//! moment is taken over by the pool's retry.
+//!
+//! Where the device identity and the device store come from is the devices part's business:
+//! it registers a [`Provider`] at program start ([`set_provider`]); without one the remote end
+//! does not start.
+
+use std::fs;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, OnceLock};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use patina_link::DeviceIdentity;
+
+use super::access::AccessStore;
+use super::client::Connector;
+use super::direct::Direct;
+use super::endpoint::{self, Endpoint, Gatekeeper, Service};
+use super::policy::RemoteRules;
+use super::pool::{Backoff, Pool, Setup};
+use super::relays::Paths;
+
+/// The lock file the window holds while it is open.
+pub const WINDOW_LOCK: &str = "remote-window.lock";
+
+/// What the devices part provides: the device identity (from the keyring; for the session
+/// service without asking to unlock it) and the device store.
+#[derive(Clone, Copy)]
+pub struct Provider {
+    pub identity: fn() -> Option<DeviceIdentity>,
+    pub gatekeeper: fn() -> Arc<dyn Gatekeeper>,
+}
+
+static PROVIDER: OnceLock<Provider> = OnceLock::new();
+
+/// Registers the provider (once, at program start).
+pub fn set_provider(provider: Provider) {
+    let _ = PROVIDER.set(provider);
+}
+
+pub fn provider() -> Option<Provider> {
+    PROVIDER.get().copied()
+}
+
+/// Why the remote end did not start.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NotStarted {
+    /// The user did not switch remote access on.
+    Off,
+    /// The system policy does not allow remote access.
+    Policy,
+    /// No device identity yet (not paired, or the keyring is locked).
+    NoIdentity,
+    /// Neither a relay nor the direct path to listen on.
+    NoPath,
+}
+
+/// The running remote end.
+pub struct RemoteEnd {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+    /// Addresses the direct path could not listen on, with why.
+    pub direct_failed: Vec<(std::net::SocketAddr, String)>,
+}
+
+impl RemoteEnd {
+    /// Starts the remote end with the user's `paths` under `rules`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "every part is passed in, so tests can replace each"
+    )]
+    pub fn start(
+        paths: &Paths,
+        rules: &RemoteRules,
+        identity: DeviceIdentity,
+        gate: Arc<dyn Gatekeeper>,
+        service: Box<dyn Service>,
+        attended: bool,
+        connector: Arc<dyn Connector>,
+        store: Arc<dyn AccessStore>,
+    ) -> Result<RemoteEnd, NotStarted> {
+        if !rules.enabled {
+            return Err(NotStarted::Policy);
+        }
+        let relays: Vec<_> = rules
+            .effective(&paths.relays)
+            .into_iter()
+            .filter(|r| rules.check_relay(r).is_ok())
+            .collect();
+        let direct_on = paths.direct.enabled && rules.check_direct().is_ok();
+        if relays.is_empty() && !direct_on {
+            return Err(NotStarted::NoPath);
+        }
+        let (sink, inbound) = mpsc::channel();
+        let pool = (!relays.is_empty()).then(|| {
+            Pool::start(Setup {
+                relays,
+                pq_only: paths.pq_only || rules.pq_only,
+                connector,
+                store,
+                sink: sink.clone(),
+                backoff: Backoff::default(),
+            })
+        });
+        let mut direct_failed = Vec::new();
+        let direct = direct_on.then(|| {
+            let (d, failed) = Direct::start(&paths.direct.listen, sink.clone());
+            direct_failed = failed
+                .into_iter()
+                .map(|(a, e)| (a, e.kind().to_string()))
+                .collect();
+            d
+        });
+        drop(sink);
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let thread = std::thread::Builder::new()
+            .name("remote end".into())
+            .spawn(move || {
+                let mut service = service;
+                let endpoint = Endpoint::new(identity, gate, attended);
+                endpoint::run(
+                    endpoint,
+                    endpoint::Paths { pool, direct },
+                    inbound,
+                    service.as_mut(),
+                    &flag,
+                );
+            })
+            .ok();
+        Ok(RemoteEnd {
+            stop,
+            thread,
+            direct_failed,
+        })
+    }
+
+    /// Ends every session and every path; the device identity is dropped with the endpoint.
+    pub fn stop(mut self) {
+        self.shutdown();
+    }
+
+    fn shutdown(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for RemoteEnd {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn open_lock(path: &Path) -> std::io::Result<fs::File> {
+    fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+}
+
+fn try_lock(file: &fs::File) -> bool {
+    // SAFETY: `flock` on a file descriptor that `file` owns and keeps open for the call.
+    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
+}
+
+/// Held by the window while it is open (released when it ends or crashes).
+pub struct WindowLock {
+    _file: fs::File,
+}
+
+impl WindowLock {
+    /// Takes the lock in `dir`, waiting up to `wait` for a session service that is looking at
+    /// it in that moment.
+    pub fn take(dir: &Path, wait: Duration) -> Option<WindowLock> {
+        let file = open_lock(&dir.join(WINDOW_LOCK)).ok()?;
+        let end = std::time::Instant::now() + wait;
+        loop {
+            if try_lock(&file) {
+                return Some(WindowLock { _file: file });
+            }
+            if std::time::Instant::now() >= end {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+/// Whether a window holds the lock in `dir` (looked at without keeping it).
+pub fn window_open(dir: &Path) -> bool {
+    let Ok(file) = open_lock(&dir.join(WINDOW_LOCK)) else {
+        // A lock that cannot be opened: assume a window, the safe side (no second remote end).
+        return true;
+    };
+    // Dropping `file` releases the lock again at once.
+    !try_lock(&file)
+}
+
+/// The session service's part: every second, runs the remote end with the kept shells while
+/// no window is open and the user wants it, and stops it when a window opens, the switch goes
+/// off or the policy forbids it. Ends when `stop` is set.
+pub fn supervise(dir: PathBuf, socket: PathBuf, stop: Arc<AtomicBool>) -> Option<JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("remote supervisor".into())
+        .spawn(move || {
+            let mut running: Option<RemoteEnd> = None;
+            let mut said = None;
+            while !stop.load(Ordering::SeqCst) {
+                let paths = super::relays::load_user();
+                let wanted = paths.reachable && paths.while_closed && !window_open(&dir);
+                if !wanted {
+                    if let Some(r) = running.take() {
+                        log::info!("remote end: stopped in the session service");
+                        r.stop();
+                    }
+                } else if running.is_none() {
+                    match start_closed(&paths, &socket) {
+                        Ok(r) => {
+                            log::info!("remote end: running in the session service");
+                            running = Some(r);
+                            said = None;
+                        }
+                        Err(why) if said.as_ref() != Some(&why) => {
+                            log::info!("remote end: not started ({why:?})");
+                            said = Some(why);
+                        }
+                        Err(_) => {}
+                    }
+                }
+                for _ in 0..20 {
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+            if let Some(r) = running {
+                r.stop();
+            }
+        })
+        .ok()
+}
+
+/// The remote end of the session service: the kept shells, nobody to confirm.
+fn start_closed(paths: &Paths, socket: &Path) -> Result<RemoteEnd, NotStarted> {
+    let rules = crate::policy::current().remote.clone();
+    let provider = provider().ok_or(NotStarted::NoIdentity)?;
+    let identity = (provider.identity)().ok_or(NotStarted::NoIdentity)?;
+    RemoteEnd::start(
+        paths,
+        &rules,
+        identity,
+        (provider.gatekeeper)(),
+        Box::new(super::shells::ShellService::new(socket.to_owned())),
+        false,
+        Arc::new(super::relay::RelayConnector),
+        keyring(),
+    )
+}
+
+#[cfg(not(test))]
+fn keyring() -> Arc<dyn AccessStore> {
+    Arc::new(crate::keyring::Keyring::session())
+}
+
+#[cfg(test)]
+fn keyring() -> Arc<dyn AccessStore> {
+    Arc::new(super::access::MemoryStore::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::time::Instant;
+
+    use patina_link::{Incoming, Initiator};
+
+    use super::*;
+    use crate::remote::paths::endpoint::tests::world;
+    use crate::remote::paths::pool::tests::wait_for;
+    use crate::remote::paths::relays::Direct as DirectSettings;
+    use crate::remote::paths::shells::{ShellMsg, ShellService};
+    use crate::test_dir::TempDir;
+
+    #[test]
+    fn the_window_lock_decides_who_runs_the_remote_end() {
+        let dir = TempDir::new();
+        assert!(!window_open(dir.path()));
+        let lock = WindowLock::take(dir.path(), Duration::from_secs(1)).unwrap();
+        assert!(window_open(dir.path()));
+        drop(lock);
+        assert!(!window_open(dir.path()));
+    }
+
+    #[test]
+    fn nothing_starts_without_a_path_or_against_the_policy() {
+        let w = world(true);
+        let paths = Paths::default();
+        let start = |paths: &Paths,
+                     rules: &RemoteRules,
+                     w: &crate::remote::paths::endpoint::tests::World| {
+            RemoteEnd::start(
+                paths,
+                rules,
+                crate::remote::paths::endpoint::tests::identity(),
+                w.gate.clone(),
+                Box::new(ShellService::new(PathBuf::from("/nonexistent"))),
+                false,
+                Arc::new(super::super::relay::RelayConnector),
+                keyring(),
+            )
+            .err()
+        };
+        assert_eq!(
+            start(&paths, &RemoteRules::unrestricted(), &w),
+            Some(NotStarted::NoPath)
+        );
+        let mut direct = paths.clone();
+        direct.direct = DirectSettings {
+            enabled: true,
+            listen: vec!["127.0.0.1:0".parse().unwrap()],
+        };
+        assert_eq!(
+            start(&direct, &RemoteRules::strictest(), &w),
+            Some(NotStarted::Policy)
+        );
+        let mut no_direct = RemoteRules::unrestricted();
+        no_direct.direct_path = false;
+        assert_eq!(start(&direct, &no_direct, &w), Some(NotStarted::NoPath));
+    }
+
+    /// One framed message on the direct path.
+    fn write_frame(s: &mut TcpStream, f: &[u8]) {
+        s.write_all(&(f.len() as u32).to_be_bytes()).unwrap();
+        s.write_all(f).unwrap();
+    }
+
+    fn read_frame(s: &mut TcpStream) -> Vec<u8> {
+        let mut len = [0u8; 4];
+        s.read_exact(&mut len).unwrap();
+        let mut f = vec![0u8; u32::from_be_bytes(len) as usize];
+        s.read_exact(&mut f).unwrap();
+        f
+    }
+
+    #[test]
+    fn a_kept_shell_is_reached_over_the_direct_path_while_the_window_is_closed() {
+        let (_tmp, handle, socket) = crate::persist_daemon::serve_for_test();
+        let w = world(true);
+        let target_public = w.target.public().clone();
+        // Find a free port for the approved address.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let paths = Paths {
+            reachable: true,
+            while_closed: true,
+            direct: DirectSettings {
+                enabled: true,
+                listen: vec![format!("127.0.0.1:{port}").parse().unwrap()],
+            },
+            ..Paths::default()
+        };
+        let end = RemoteEnd::start(
+            &paths,
+            &RemoteRules::unrestricted(),
+            w.target,
+            w.gate.clone(),
+            Box::new(ShellService::new(socket)),
+            false,
+            Arc::new(super::super::relay::RelayConnector),
+            keyring(),
+        )
+        .unwrap();
+        assert!(end.direct_failed.is_empty());
+        let mut tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        let now = Instant::now();
+        let (init, m1) = Initiator::start(&w.laptop, &target_public, &w.secret, 1).unwrap();
+        write_frame(&mut tcp, &m1);
+        let done = init.read_response(&read_frame(&mut tcp), now).unwrap();
+        write_frame(&mut tcp, &done.finish);
+        let mut session = done.session;
+        let mut ask = |session: &mut patina_link::Session, msg: ShellMsg| {
+            write_frame(
+                &mut tcp,
+                &session.encrypt(&msg.encode(), Instant::now()).unwrap(),
+            );
+        };
+        ask(&mut session, ShellMsg::Spawn { cols: 80, rows: 24 });
+        ask(
+            &mut session,
+            ShellMsg::Input(b"echo remote''-end\n".to_vec()),
+        );
+        let mut seen = Vec::new();
+        let mut attached = false;
+        wait_for("output", || {
+            let f = read_frame(&mut tcp);
+            if let Incoming::Data(d) = session.decrypt(&f, Instant::now()).unwrap() {
+                match ShellMsg::decode(&d) {
+                    Some(ShellMsg::Attached { .. }) => attached = true,
+                    Some(ShellMsg::Output(o)) => seen.extend_from_slice(&o),
+                    other => panic!("{other:?}"),
+                }
+            }
+            seen.windows(10).any(|w| w == b"remote-end")
+        });
+        assert!(attached);
+        // Stopping the remote end tells the peer.
+        end.stop();
+        wait_for("closed", || {
+            let f = read_frame(&mut tcp);
+            session.decrypt(&f, Instant::now()).unwrap() == Incoming::Closed
+        });
+        handle.shutdown();
+    }
+}
