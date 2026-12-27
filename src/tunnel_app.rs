@@ -196,11 +196,7 @@ impl App {
                 self.tunnels_file.mark_saved();
                 if omitted > 0 {
                     log::warn!("the tunnels file is full: {omitted} tunnel(s) were not written");
-                    self.add_notice(count_text(
-                        omitted,
-                        "The tunnels file is full: 1 tunnel was not saved.",
-                        "The tunnels file is full: {count} tunnels were not saved.",
-                    ));
+                    self.add_notice(crate::tunnels::file::file_full_text(omitted));
                 }
                 if let Some(notice) = saved.notice(config::SavedFile::Tunnels) {
                     self.add_notice(notice);

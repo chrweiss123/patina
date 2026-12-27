@@ -22,6 +22,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Send", "Senden"),
     ("Cancel", "Abbrechen"),
     (
+        "Could not start the pane.",
+        "Das Pane konnte nicht gestartet werden.",
+    ),
+    (
+        "Could not start 1 of {total} panes.",
+        "1 von {total} Panes konnte nicht gestartet werden.",
+    ),
+    (
         "Could not start {count} of {total} panes.",
         "{count} von {total} Panes konnten nicht gestartet werden.",
     ),

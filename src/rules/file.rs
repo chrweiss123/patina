@@ -289,6 +289,15 @@ fn finish(reading: &mut Option<Reading>, parsed: &mut Parsed, switched_on: &mut 
     parsed.rules.list.push(reading.spec);
 }
 
+/// The notice for `omitted` rules left out of a full file (see [`serialize_capped`]).
+pub fn file_full_text(omitted: usize) -> String {
+    crate::i18n::count_text(
+        omitted,
+        "The rules file is full: 1 rule was not saved.",
+        "The rules file is full: {count} rules were not saved.",
+    )
+}
+
 /// The file content, and how many rules did not fit under [`MAX_FILE_BYTES`] (they are left
 /// out, so that a file Patina wrote is always one Patina reads back).
 pub fn serialize_capped(set: &RuleSet) -> (String, usize) {
