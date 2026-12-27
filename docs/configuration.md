@@ -90,7 +90,7 @@ hint_hosts = "prod-*, *.prod.example.net"   # sharing a pane on a matching host 
 hint_vpn = true            # the same for panes with a VPN
 guest_minutes = 60         # a guest's one-time code and access, 5 to 480
 idle_minutes = 15          # guests end after this long without typing in Patina, 1 to 240
-outer_pq_only = false      # end connections whose outer TLS layer is not post-quantum
+outer_pq_only = true       # end connections whose outer TLS layer is not post-quantum
 
 [meter]                    # performance meter in the title bar
 enabled = false

@@ -7,7 +7,7 @@
 //! hint_vpn = true                         # … and of a pane with a VPN
 //! guest_minutes = 60                      # how long a one-time code and its guest last
 //! idle_minutes = 15                       # guests stop watching after this long without typing
-//! outer_pq_only = false                   # end connections whose outer layer is not post-quantum
+//! outer_pq_only = true                    # end connections whose outer layer is not post-quantum
 //! ```
 
 use iced::{Element, Length};
@@ -46,7 +46,8 @@ impl Default for ShareSettings {
             hint_vpn: true,
             guest_minutes: GUEST_MINUTES.1,
             idle_minutes: IDLE_MINUTES.1,
-            outer_pq_only: false,
+            // Security first: the inner layer is post-quantum anyway, the outer one hides metadata.
+            outer_pq_only: true,
         }
     }
 }
@@ -193,7 +194,8 @@ mod tests {
         let flushed = state.flush(&current).unwrap();
         assert_eq!(flushed.sharing.hint_hosts, "prod-*");
         assert_eq!(state.flush(&current), None);
-        let next = state.update(Msg::OuterPqOnly(true), &current).unwrap();
-        assert!(next.sharing.outer_pq_only);
+        assert!(current.sharing.outer_pq_only, "on by default");
+        let next = state.update(Msg::OuterPqOnly(false), &current).unwrap();
+        assert!(!next.sharing.outer_pq_only);
     }
 }

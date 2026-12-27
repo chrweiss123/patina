@@ -73,8 +73,10 @@ The panel lists every remote connection with:
 A connection turns red and asks first when something differs from the usual: the peer shows a
 new key (a renewed device key, still signed by its root key) or the outer layer is not
 post-quantum. Until you answer **Continue**, nothing is shared over it; **Disconnect** ends it.
-With **Outer layer post-quantum only** (Settings → Remote access → Sharing, or the system
-policy) such connections end at once instead of asking.
+**Outer layer post-quantum only** is on by default (Settings → Remote access → Sharing; the
+system policy can hold it on): connections whose outer layer is not post-quantum end at once
+instead of asking. Switch it off only for a relay behind a reverse proxy without post-quantum
+key exchange; the end-to-end layer inside is post-quantum either way.
 
 ## Emergency stop
 
