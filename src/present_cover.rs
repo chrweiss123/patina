@@ -116,7 +116,12 @@ fn app_with_sample() -> (App, BlockRef) {
 /// Switches the mode on or off, with `alice` and `bastion` known.
 fn presenting(app: &mut App, on: bool) {
     if app.present.on != on {
+        // A notice that is shown stays (the switch's own notice would replace it).
+        let notice = app.w.toast.take();
         let _ = app.present_toggle();
+        if notice.is_some() {
+            app.w.toast = notice;
+        }
     }
     if on {
         app.present_know(&["bastion"], &["alice"]);
@@ -672,5 +677,114 @@ fn presentation_mode_masks_every_card_and_panel() {
             );
             check(&mut app, &format!("{panel:?} {variant}"), true);
         }
+    }
+}
+
+/// A surface outside the cards: how it is opened, whether it shows sample data.
+type Surface = (&'static str, fn(&mut App, BlockRef) -> bool);
+
+#[test]
+fn presentation_mode_masks_bars_headers_menus_and_notices() {
+    use crate::view::ViewEvent;
+    crate::i18n::set_language(crate::i18n::Lang::En);
+    let surfaces: [Surface; 15] = [
+        ("notice", |app, _| {
+            app.show_toast(format!("Command finished in {SAMPLE}"));
+            true
+        }),
+        ("notice bar", |app, _| {
+            app.notices.push(format!("Config: {SAMPLE}"));
+            true
+        }),
+        ("crash notice", |app, _| {
+            app.crash_hint = Some("/home/alice/bastion/crash.txt".into());
+            true
+        }),
+        ("pane header", |app, _| {
+            app.focused_mut().name = Some(SAMPLE.into());
+            true
+        }),
+        ("connection bar", |app, _| {
+            let pane = app.focused_mut();
+            pane.launch = Some(crate::connection::Launch {
+                host: "db-prod-7.example.net".into(),
+                user: Some("alice".into()),
+                connect: crate::hosts::Connect::Ssh,
+            });
+            pane.status = crate::connection::Status::Disconnected;
+            true
+        }),
+        ("watch bar", |app, target| {
+            let watch = crate::watch::Watch::new(
+                format!("ping {SAMPLE}"),
+                std::time::Duration::from_secs(2),
+                false,
+                false,
+                std::time::Instant::now(),
+            );
+            app.watches.insert(target.pane, watch);
+            true
+        }),
+        ("block header", |app, target| {
+            app.focused_mut().blocks.hover = Some(target.block);
+            // Its time, duration and exit code; the command is the terminal's.
+            false
+        }),
+        ("input line", |app, _| {
+            let _ = app.toggle_input_line();
+            if let Some(line) = app.tab_mut().input_line.as_mut() {
+                line.value = format!("ssh {SAMPLE}");
+            }
+            true
+        }),
+        ("search bar", |app, _| {
+            let _ = app.open_search();
+            if let Some(search) = app.focused_mut().search.as_mut() {
+                search.query = "bob@example.org".into();
+            }
+            true
+        }),
+        ("input editor", |app, target| {
+            let _ = app.toggle_editor(target.pane);
+            // Its field draws what is masked invisible (see `present_view::Hide`); the walk
+            // does not see an editor's text, so only the rest of the bar counts here.
+            false
+        }),
+        ("context menu", |app, target| {
+            let _ = app.update(crate::Message::View(
+                target.pane,
+                ViewEvent::ContextMenu {
+                    position: iced::Point::new(10.0, 20.0),
+                    block: Some(target.block),
+                },
+            ));
+            false
+        }),
+        ("tab menu", |app, _| {
+            let first = app.w.key;
+            let _ = app.open_window_for_test();
+            app.w.tabs[0].name = Some(SAMPLE.into());
+            app.make_acting(first);
+            let tab = app.tab().id;
+            app.open_tab_menu(tab);
+            true
+        }),
+        ("profile menu", |app, _| {
+            app.open_profile_menu();
+            false
+        }),
+        ("broadcast menu", |app, _| {
+            let _ = app.open_broadcast_menu();
+            false
+        }),
+        ("presentation menu", |app, _| {
+            let _ = app.present_open_menu();
+            false
+        }),
+    ];
+    for (what, open) in surfaces {
+        let (mut app, target) = app_with_sample();
+        let data = open(&mut app, target);
+        check(&mut app, what, data);
     }
 }

@@ -1299,21 +1299,19 @@ impl TerminalView<'_> {
         }
         let mut chars = (available / (size * 0.55)) as usize;
         let mut target = String::new();
+        // Presentation mode: the whole target is masked before it is cut (a cut find would
+        // no longer be found).
+        let url = match self.present {
+            Some(masker) => masker.text(&span.link.url),
+            None => span.link.url.clone(),
+        };
         for _ in 0..8 {
-            target = format!(
-                "\u{2197} {}",
-                hyperlinks::pill_text(&span.link.url, chars.max(8))
-            );
+            target = format!("\u{2197} {}", hyperlinks::pill_text(&url, chars.max(8)));
             if ui_text_width(&target, size) <= available || chars <= 8 {
                 break;
             }
             chars = chars * 4 / 5;
         }
-        // Presentation mode: the target is masked like the text it stands in.
-        let target = match self.present {
-            Some(masker) => masker.text(&target),
-            None => target,
-        };
         let target_width = ui_text_width(&target, size).min(available);
         let hint = hint.map(|hint| (hint, tone));
         draw_pill(frame, target, target_width, hint, hint_width, pointer);
@@ -1341,14 +1339,15 @@ impl TerminalView<'_> {
             return;
         }
         let chars = ((available / (size * 0.55)) as usize).max(8);
+        // Presentation mode: masked before it is cut (a cut find would no longer be found).
+        let target = match self.present {
+            Some(masker) => masker.text(target),
+            None => target.to_owned(),
+        };
         let shown = format!(
             "\u{2192} {}",
-            crate::urlhost::truncate_middle(&crate::cleantext::one_line(target), chars)
+            crate::urlhost::truncate_middle(&crate::cleantext::one_line(&target), chars)
         );
-        let shown = match self.present {
-            Some(masker) => masker.text(&shown),
-            None => shown,
-        };
         let shown_width = ui_text_width(&shown, size).min(available);
         let hint = Some((hint, theme::tokens().text_secondary));
         draw_pill(frame, shown, shown_width, hint, hint_width, pointer);
