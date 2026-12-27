@@ -4387,6 +4387,7 @@ dependencies = [
  "signature",
  "typenum",
  "zerocopy",
+ "zeroize",
 ]
 
 [[package]]

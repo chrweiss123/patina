@@ -149,7 +149,12 @@ fn derive_signing_key(label: &[u8], secret: &[u8; 32]) -> SigningKey {
 
 /// The text form of a 256-bit secret: the prefix and 52 base32 characters in groups of 4.
 fn seed_code(prefix: &str, secret: &[u8; 32]) -> Zeroizing<String> {
-    Zeroizing::new(format!("{prefix}{}", group(&base32_encode(secret), 4)))
+    // Every copy is wiped, and the result is built in one exactly sized buffer.
+    let grouped = Zeroizing::new(group(&Zeroizing::new(base32_encode(secret)), 4));
+    let mut out = Zeroizing::new(String::with_capacity(prefix.len() + grouped.len()));
+    out.push_str(prefix);
+    out.push_str(&grouped);
+    out
 }
 
 /// Parses [`seed_code`] (case and hyphens do not matter).
@@ -819,6 +824,15 @@ mod tests {
         assert_eq!(d.next_frame(), Err(Error::TooLarge));
         assert!(RelayFrame::decode(&[3, 0]).is_err(), "trailing byte");
         assert!(RelayFrame::decode(&[10, 99]).is_err());
+    }
+
+    /// The text form of a key is built in one exactly sized buffer, without unwiped copies.
+    #[test]
+    fn key_codes_allocate_once() {
+        let c = AccessKey::generate().unwrap().to_code();
+        assert_eq!(c.capacity(), c.len());
+        let c = AddressKey::generate().unwrap().to_code();
+        assert_eq!(c.capacity(), c.len());
     }
 
     #[test]

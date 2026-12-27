@@ -18,8 +18,9 @@
 //! session root with HKDF-SHA-512 and switch to keys of the next epoch. Every update therefore
 //! brings new post-quantum key material (forward secrecy and healing after a key leak), not
 //! only a hash ratchet. If both start at once, the handshake initiator's request wins. A key
-//! update is due after [`Limits::rekey_after`] or [`Limits::rekey_after_bytes`]; a session that
-//! goes on without one is refused after the `reject_*` limits.
+//! update is due after [`Limits::rekey_after`], [`Limits::rekey_after_bytes`] or
+//! [`Limits::rekey_after_messages`]; a session that goes on without one is refused data after the
+//! `reject_*` limits (key updates and the close stay possible).
 
 use std::time::{Duration, Instant};
 
@@ -51,20 +52,37 @@ pub struct Limits {
     pub reject_after: Duration,
     /// Sending is refused after this many bytes in one epoch.
     pub reject_after_bytes: u64,
-    /// Sending or receiving is refused at this counter in one epoch.
+    /// A key update is due at this frame counter in one epoch.
+    pub rekey_after_messages: u64,
+    /// Data is refused (sending and receiving) at this frame counter in one epoch; key updates
+    /// and the close stay possible for [`CONTROL_FRAMES_PAST_LIMIT`] further frames.
     pub reject_after_messages: u64,
 }
 
+/// How many key update and close frames may still follow once the frame counter reached
+/// [`Limits::reject_after_messages`], so a session at its limit can always rekey or close.
+pub const CONTROL_FRAMES_PAST_LIMIT: u64 = 16;
+
 impl Default for Limits {
-    /// Update every 10 minutes or 1 GiB; refuse after 15 minutes, 2 GiB or 2^32 frames.
+    /// Update every 10 minutes, 1 GiB or 2^31 frames; refuse data after 15 minutes, 2 GiB or
+    /// 2^32 frames.
     fn default() -> Self {
         Self {
             rekey_after: Duration::from_secs(600),
             rekey_after_bytes: 1 << 30,
             reject_after: Duration::from_secs(900),
             reject_after_bytes: 2 << 30,
+            rekey_after_messages: 1 << 31,
             reject_after_messages: 1 << 32,
         }
+    }
+}
+
+impl Limits {
+    /// The frame counter at which nothing more is sent or accepted in an epoch.
+    fn control_limit(&self) -> u64 {
+        self.reject_after_messages
+            .saturating_add(CONTROL_FRAMES_PAST_LIMIT)
     }
 }
 
@@ -77,8 +95,8 @@ pub enum Role {
     Responder,
 }
 
-/// What a received frame turned out to be.
-#[derive(Debug, PartialEq, Eq)]
+/// What a received frame turned out to be. Its debug output shows only the length of data.
+#[derive(PartialEq, Eq)]
 pub enum Incoming {
     /// Application data (wiped when dropped).
     Data(Zeroizing<Vec<u8>>),
@@ -90,6 +108,18 @@ pub enum Incoming {
     Nothing,
     /// The peer closed the session.
     Closed,
+}
+
+impl std::fmt::Debug for Incoming {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Incoming::Data(d) => write!(f, "Data({} bytes)", d.len()),
+            Incoming::Reply(r) => write!(f, "Reply({} bytes)", r.len()),
+            Incoming::RekeyDone => f.write_str("RekeyDone"),
+            Incoming::Nothing => f.write_str("Nothing"),
+            Incoming::Closed => f.write_str("Closed"),
+        }
+    }
 }
 
 /// Read-only facts about a session, for the security status of a connection.
@@ -276,7 +306,8 @@ impl Session {
     pub fn needs_rekey(&self, now: Instant) -> bool {
         self.pending_rekey.is_none()
             && (now.saturating_duration_since(self.send.since) >= self.limits.rekey_after
-                || self.send.bytes >= self.limits.rekey_after_bytes)
+                || self.send.bytes >= self.limits.rekey_after_bytes
+                || self.send.counter >= self.limits.rekey_after_messages)
     }
 
     /// When the next key update is due at the latest (by time).
@@ -296,12 +327,14 @@ impl Session {
         if data.len() > MAX_PAYLOAD_LEN {
             return Err(Error::TooLarge);
         }
-        // Key updates and the close must stay possible at the time and volume limits (else a
-        // session at its limit could never recover); only data counts and is refused there.
+        // Key updates and the close must stay possible at the time, volume and frame limits
+        // (else a session at its limit could never recover); only data counts and is refused
+        // there. Past the frame limit a few control frames remain, then nothing at all.
         let is_data = kind == INNER_DATA;
-        if self.send.counter >= self.limits.reject_after_messages
+        if self.send.counter >= self.limits.control_limit()
             || (is_data
-                && (now.saturating_duration_since(self.send.since) >= self.limits.reject_after
+                && (self.send.counter >= self.limits.reject_after_messages
+                    || now.saturating_duration_since(self.send.since) >= self.limits.reject_after
                     || self.send.bytes >= self.limits.reject_after_bytes))
         {
             return Err(Error::Expired);
@@ -387,8 +420,8 @@ impl Session {
         let mut c = [0u8; 8];
         c.copy_from_slice(&body[4..12]);
         let counter = u64::from_be_bytes(c);
-        if counter >= self.limits.reject_after_messages {
-            return Err(Error::Expired);
+        if counter >= self.limits.control_limit() {
+            return Err(Error::Replay);
         }
         let current = epoch == self.recv.epoch;
         let recv = if current {
@@ -410,6 +443,9 @@ impl Session {
             self.recv_previous = None;
         }
         let (&kind, data) = inner.split_first().ok_or(Error::Malformed("inner frame"))?;
+        if kind == INNER_DATA && counter >= self.limits.reject_after_messages {
+            return Err(Error::Malformed("data past the frame limit"));
+        }
         match kind {
             INNER_DATA => Ok(Incoming::Data(Zeroizing::new(data.to_vec()))),
             INNER_REKEY_REQUEST => {
@@ -495,6 +531,62 @@ mod tests {
         assert_eq!((a.info().epoch, b.info().epoch), (0, 0));
         let f = a.encrypt(b"still", now).unwrap();
         assert!(matches!(b.decrypt(&f, now), Ok(Incoming::Data(_))));
+    }
+
+    /// The frame counter triggers a key update well before its limit, and at the limit only
+    /// data is refused: the key update and the close still go through on both sides.
+    #[test]
+    fn rekey_and_close_stay_possible_at_the_message_limit() {
+        let now = Instant::now();
+        let (mut a, mut b) = pair();
+        let limits = Limits {
+            rekey_after_messages: 2,
+            reject_after_messages: 3,
+            ..Limits::default()
+        };
+        a.set_limits(limits);
+        b.set_limits(limits);
+        for i in 0..3 {
+            assert_eq!(a.needs_rekey(now), i >= 2, "frame {i}");
+            let f = a.encrypt(b"x", now).unwrap();
+            assert!(matches!(b.decrypt(&f, now), Ok(Incoming::Data(_))));
+        }
+        assert_eq!(a.encrypt(b"y", now), Err(Error::Expired));
+        let req = a.start_rekey(now).unwrap();
+        let Ok(Incoming::Reply(reply)) = b.decrypt(&req, now) else {
+            panic!("no reply at the limit");
+        };
+        assert_eq!(a.decrypt(&reply, now), Ok(Incoming::RekeyDone));
+        assert!(!a.needs_rekey(now));
+        let f = a.encrypt(b"z", now).unwrap();
+        assert!(matches!(b.decrypt(&f, now), Ok(Incoming::Data(_))));
+
+        // A peer that sends data past the limit is refused (silently); the close still works.
+        let (mut a, mut b) = pair();
+        a.set_limits(Limits {
+            reject_after_messages: 10,
+            ..limits
+        });
+        b.set_limits(limits);
+        for _ in 0..3 {
+            let f = a.encrypt(b"x", now).unwrap();
+            b.decrypt(&f, now).unwrap();
+        }
+        let late = a.encrypt(b"late", now).unwrap();
+        let err = b.decrypt(&late, now).unwrap_err();
+        assert!(err.is_silent(), "{err:?}");
+        a.set_limits(limits);
+        let close = a.close(now).unwrap();
+        assert_eq!(b.decrypt(&close, now), Ok(Incoming::Closed));
+    }
+
+    /// Decrypted data never shows up in debug output (logs, panics).
+    #[test]
+    fn data_is_not_in_debug_output() {
+        let d = format!("{:?}", Incoming::Data(Zeroizing::new(b"hunter2".to_vec())));
+        assert!(!d.contains("104, 117"), "{d}");
+        assert!(!d.contains("hunter2"), "{d}");
+        assert!(d.contains("7 bytes"), "{d}");
     }
 
     #[test]

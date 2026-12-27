@@ -366,6 +366,14 @@ mod tests {
         assert!(SigningKey::from_seed(sk.seed()).verifying_key() == vk);
     }
 
+    /// The expanded root key (SLH-DSA's SK.seed and SK.prf) is wiped when dropped, as the module
+    /// promises; slh-dsa does that only with its `zeroize` feature.
+    #[test]
+    fn expanded_root_key_wipes_itself() {
+        fn wipes_on_drop<T: zeroize::ZeroizeOnDrop>(_: &T) {}
+        wipes_on_drop(&RootSigningKey::from_seed(&[3; ROOT_SEED_LEN]).key());
+    }
+
     #[test]
     fn root_sign_verify() {
         let sk = RootSigningKey::generate().unwrap();

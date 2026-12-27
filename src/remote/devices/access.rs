@@ -8,7 +8,8 @@
 //! 1. [`AccessGate::may_try`] before it decrypts anything from a source (the brake),
 //! 2. [`AccessGate::lookup`] inside `patina_link::Responder::accept`: unknown, blocked or
 //!    expired devices and devices the policy does not let in are `None`, so the handshake fails
-//!    silently – no answer, no dialog,
+//!    silently – no answer, no dialog; [`AccessGate::seen`] as its `remember`: stores the
+//!    timestamp of message 1 before message 2 goes out (no replay of message 1),
 //! 3. [`AccessGate::failed`] for every silent failure (feeds the brake),
 //! 4. [`AccessGate::admit`] once the handshake finished and the initiator asked for rights:
 //!    an own device gets its rights at once; a trusted device or a guest waits for the user of
@@ -88,6 +89,9 @@ pub trait AccessGate: Send + Sync {
     fn may_try(&self, source: &[u8]) -> bool;
     /// The lookup for `Responder::accept`: `None` for every device that is not let in.
     fn lookup(&self, fingerprint: &Fingerprint) -> Option<KnownPeer>;
+    /// The `remember` of `Responder::accept`: stores the handshake timestamp of a device if it
+    /// is newer than the stored one (and says whether it was), before message 2 is sent.
+    fn seen(&self, fingerprint: &Fingerprint, timestamp: u64) -> bool;
     /// An attempt from `source` failed silently.
     fn failed(&self, source: &[u8]);
     /// The handshake with a paired device finished and it asked for rights.
@@ -99,7 +103,7 @@ pub trait AccessGate: Send + Sync {
 pub struct Admitted {
     /// The initiator's identity as `Responder::peer` gives it (checked against the pin).
     pub peer: PublicIdentity,
-    /// `Responder::timestamp` (stored against replays).
+    /// `Responder::timestamp` (already stored by [`AccessGate::seen`]).
     pub timestamp: u64,
     /// The rights of its `AccessRequest`.
     pub requested: Rights,
@@ -1136,6 +1140,18 @@ impl AccessGate for Registry {
         })
     }
 
+    fn seen(&self, fingerprint: &Fingerprint, timestamp: u64) -> bool {
+        let mut inner = self.lock();
+        match inner.book.find_mut(fingerprint) {
+            Some(device) if timestamp > device.last_handshake => {
+                device.last_handshake = timestamp;
+            }
+            _ => return false,
+        }
+        inner.save();
+        true
+    }
+
     fn failed(&self, source: &[u8]) {
         self.lock().brake.failed(source, Instant::now());
     }
@@ -1148,9 +1164,10 @@ impl AccessGate for Registry {
             inner.brake.failed(source, Instant::now());
             return Admission::Refused;
         };
-        // Replay and rollback, once more under the lock (two handshakes at once).
+        // Rollback, and a newer handshake of the same device accepted meanwhile, once more under
+        // the lock (`seen` stored this handshake's timestamp already).
         let rotated = match device.identity.check_update(&admitted.peer) {
-            Ok(rotated) if admitted.timestamp > device.last_handshake => rotated,
+            Ok(rotated) if admitted.timestamp >= device.last_handshake => rotated,
             _ => {
                 inner.brake.failed(source, Instant::now());
                 return Admission::Refused;
@@ -1363,7 +1380,10 @@ pub(crate) mod tests {
             !registry.allows(connection.id, Rights::TYPE, true),
             "not asked for"
         );
-        // A replayed handshake is refused.
+        // A replayed message 1 is refused when it is accepted, before any answer; a newer one
+        // is stored, and a handshake older than it is no longer let in.
+        assert!(!registry.seen(&own, 10));
+        assert!(registry.seen(&own, 11));
         assert!(matches!(
             registry.admit(b"a", admitted(1, 10, Rights::VIEW)),
             Admission::Refused

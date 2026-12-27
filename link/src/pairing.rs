@@ -6,9 +6,10 @@
 //! scans it.
 //!
 //! ```text
-//! P1  I -> R : suites, index_I, sid, ek (ephemeral hybrid KEM key), Ya (CPace share)
+//! P1  I -> R : suites, index_I, sid, ek (ephemeral hybrid KEM key), Ya (CPace share),
+//!             c = SHA3-256(label || N_I) (commitment to the initiator's SAS nonce)
 //! P2  R -> I : index_R, ct = Encaps(ek), Yb, AEAD_r2i(identity_R, sig_R(th2))
-//! P3  I -> R : AEAD_i2r(identity_I, sig_I(th3))
+//! P3  I -> R : AEAD_i2r(identity_I, sig_I(th3), N_I)
 //! ```
 //!
 //! - `th2 = SHA-512(label || P1 body || index_R || ct || Yb)`; the keys are
@@ -21,8 +22,12 @@
 //!   guesses wrong burns the code. A wrong code reveals nothing about the right one.
 //! - A QR invite also carries the responder's fingerprint; the initiator refuses any other
 //!   responder, so a leaked QR code cannot be raced by a third device.
-//! - The SAS (8 digits) is derived from the final transcript: equal digits on both screens
-//!   mean both devices saw the same identities and messages.
+//! - The SAS (8 digits) is `Expand(prk, "sas" || th3 || N_I)`: equal digits on both screens
+//!   mean both devices hold the same keys and saw the same messages. Commit, then reveal
+//!   (Vaudenay's SAS-MCA, CRYPTO 2005; as ZRTP's hash commitment): the initiator commits to
+//!   `N_I` in P1 and reveals it in P3, so neither side can pick its share of the SAS after
+//!   seeing the other's (a man in the middle could otherwise vary its last message until the
+//!   SAS of its two pairings matched). The responder's share, P2, goes out before `N_I` is known.
 //! - The [`PairingRecord`] holds the peer's identity and the 256-bit pair secret that every
 //!   later handshake mixes in.
 
@@ -38,8 +43,8 @@ use crate::handshake::PairSecret;
 use crate::identity::{DeviceIdentity, Fingerprint, PublicIdentity, PUBLIC_IDENTITY_LEN};
 use crate::kem::{KemCiphertext, KemPublicKey, KemSecretKey, KEM_CIPHERTEXT_LEN, KEM_PUBLIC_LEN};
 use crate::primitives::{
-    hkdf_expand, hkdf_extract, hkdf_key, open, random_array, seal, sha3_256, sha512_parts, Key,
-    HASH_LEN, TAG_LEN,
+    ct_eq, hkdf_expand, hkdf_extract, hkdf_key, open, random_array, seal, sha3_256, sha512_parts,
+    Key, HASH_LEN, TAG_LEN,
 };
 use crate::relay::{AddressKey, RelayAddress};
 use crate::sign::{Signature, HYBRID_SIG_LEN};
@@ -48,6 +53,8 @@ use crate::wire::{Reader, Writer};
 
 const TRANSCRIPT_LABEL: &[u8] = b"patina-link pairing v1";
 const SIG_CONTEXT: &[u8] = b"patina-link pairing signature v1";
+const COMMIT_LABEL: &[u8] = b"patina-link pairing commit v1";
+const NONCE_LEN: usize = 32;
 const QR_PREFIX: &str = "PATINA-PAIR1:";
 const SHORT_SECRET_BITS: u32 = 40;
 const SHORT_RENDEZVOUS_BITS: u32 = 20;
@@ -64,7 +71,7 @@ pub struct PairingInvite {
     /// The key that owns [`PairingInvite::rendezvous`] (see [`PairingInvite::rendezvous_key`]).
     rendezvous_key: Option<AddressKey>,
     secret: Zeroizing<Vec<u8>>,
-    short: Option<u64>,
+    short: Zeroizing<Option<u64>>,
     /// The responder's fingerprint (QR invites only).
     pub responder: Option<Fingerprint>,
     /// Free text naming the relay to meet at (QR invites only; not authenticated, just a hint).
@@ -102,7 +109,7 @@ impl PairingInvite {
             rendezvous: key.address(),
             rendezvous_key: Some(key),
             secret: Zeroizing::new(secret.to_be_bytes()[3..].to_vec()),
-            short: Some(bits),
+            short: Zeroizing::new(Some(bits)),
             responder: None,
             relay_hint: None,
         }
@@ -122,7 +129,7 @@ impl PairingInvite {
             rendezvous: key.address(),
             rendezvous_key: Some(key),
             secret: Zeroizing::new(random_array::<QR_SECRET_LEN>()?.to_vec()),
-            short: None,
+            short: Zeroizing::new(None),
             responder: Some(responder),
             relay_hint,
         })
@@ -138,23 +145,29 @@ impl PairingInvite {
 
     /// The typed form (`None` for QR invites).
     pub fn short_code(&self) -> Option<Zeroizing<String>> {
-        let bits = self.short?;
+        let bits = (*self.short)?;
         // 60 bits = 12 base32 characters: encode the 64-bit value shifted to the top and keep 12.
-        let s = base32_encode(&(bits << 4).to_be_bytes());
+        let s = Zeroizing::new(base32_encode(&(bits << 4).to_be_bytes()));
         Some(Zeroizing::new(group(&s[..12], 4)))
     }
 
     /// The QR form: `PATINA-PAIR1:` and base32 of rendezvous, secret, fingerprint and hint.
     pub fn qr_payload(&self) -> Zeroizing<String> {
-        let mut w = Writer::new();
+        let hint = self.relay_hint.as_deref().unwrap_or("");
+        // Exactly sized buffers: a reallocation would leave an unwiped copy of the secret.
+        let mut w = Writer::with_capacity(16 + 4 + self.secret.len() + 1 + 32 + 4 + hint.len());
         w.raw(&self.rendezvous.0).bytes(&self.secret);
         match &self.responder {
             Some(fp) => w.u8(1).raw(&fp.0),
             None => w.u8(0),
         };
-        w.str(self.relay_hint.as_deref().unwrap_or(""));
+        w.str(hint);
         let bytes = Zeroizing::new(w.finish());
-        Zeroizing::new(format!("{QR_PREFIX}{}", base32_encode(&bytes)))
+        let encoded = Zeroizing::new(base32_encode(&bytes));
+        let mut out = Zeroizing::new(String::with_capacity(QR_PREFIX.len() + encoded.len()));
+        out.push_str(QR_PREFIX);
+        out.push_str(&encoded);
+        out
     }
 
     /// Parses either form.
@@ -166,10 +179,7 @@ impl PairingInvite {
             .map(|_| &text[QR_PREFIX.len()..])
         {
             // The length is not known in advance: decode greedily.
-            let clean: String = rest
-                .chars()
-                .filter(|c| *c != '-' && !c.is_whitespace())
-                .collect();
+            let clean = code_chars(rest);
             let len = clean.len() * 5 / 8;
             let bytes =
                 Zeroizing::new(base32_decode(&clean, len).ok_or(Error::Malformed("pairing code"))?);
@@ -192,15 +202,12 @@ impl PairingInvite {
                 rendezvous,
                 rendezvous_key: None,
                 secret,
-                short: None,
+                short: Zeroizing::new(None),
                 responder,
                 relay_hint: (!hint.is_empty()).then(|| hint.to_string()),
             });
         }
-        let clean: String = text
-            .chars()
-            .filter(|c| *c != '-' && !c.is_whitespace())
-            .collect();
+        let clean = code_chars(text);
         if clean.len() != 12 {
             return Err(Error::Malformed("pairing code"));
         }
@@ -220,14 +227,29 @@ impl PairingInvite {
     }
 }
 
+/// The characters of a code without hyphens and white space, in one buffer that is wiped.
+fn code_chars(text: &str) -> Zeroizing<String> {
+    let mut clean = Zeroizing::new(String::with_capacity(text.len()));
+    clean.extend(text.chars().filter(|c| *c != '-' && !c.is_whitespace()));
+    clean
+}
+
 /// The short authentication string both users compare: 8 decimal digits.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Sas(String);
 
+/// The initiator's commitment to its SAS nonce: `SHA3-256(label || nonce)`.
+fn commitment(nonce: &[u8; NONCE_LEN]) -> [u8; 32] {
+    sha3_256(&[COMMIT_LABEL, nonce].concat())
+}
+
 impl Sas {
-    fn derive(prk: &[u8], th: &[u8; HASH_LEN]) -> Self {
+    /// `Expand(prk, "sas" || th3 || nonce_I, 8)`: everything in it is fixed before the
+    /// initiator reveals its nonce, and the nonce was committed to before P2 (see the module).
+    fn derive(prk: &[u8], th3: &[u8; HASH_LEN], nonce: &[u8; NONCE_LEN]) -> Self {
         let mut info = b"sas".to_vec();
-        info.extend_from_slice(th);
+        info.extend_from_slice(th3);
+        info.extend_from_slice(nonce);
         let mut out = [0u8; 8];
         hkdf_expand(prk, &info, &mut out);
         let n = u64::from_be_bytes(out) % 100_000_000;
@@ -279,38 +301,46 @@ fn derive_keys(th2: &[u8; HASH_LEN], kem_ss: &[u8], isk: &[u8]) -> Keys {
     Keys { prk, i2r, r2i }
 }
 
+/// `AEAD(identity || sig(th) || trailer)`; the trailer is the initiator's revealed nonce in P3
+/// and empty in P2.
 fn sealed_identity(
     me: &DeviceIdentity,
     th: &[u8; HASH_LEN],
     key: &Key,
     aad: &[u8],
+    trailer: &[u8],
 ) -> Result<Vec<u8>> {
     let sig = me.sign(SIG_CONTEXT, th)?;
-    let mut w = Writer::with_capacity(PUBLIC_IDENTITY_LEN + HYBRID_SIG_LEN);
-    w.raw(&me.public().to_bytes()).raw(sig.as_bytes());
+    let mut w = Writer::with_capacity(PUBLIC_IDENTITY_LEN + HYBRID_SIG_LEN + trailer.len());
+    w.raw(&me.public().to_bytes())
+        .raw(sig.as_bytes())
+        .raw(trailer);
     seal(key, 0, aad, &w.finish())
 }
 
-fn open_identity(
+/// Opens [`sealed_identity`] with a trailer of `N` bytes.
+fn open_identity<const N: usize>(
     sealed: &[u8],
     th: &[u8; HASH_LEN],
     key: &Key,
     aad: &[u8],
-) -> Result<PublicIdentity> {
+) -> Result<(PublicIdentity, Zeroizing<[u8; N]>)> {
     let plain = open(key, 0, aad, sealed)?;
     let mut r = Reader::new(&plain);
     let id = PublicIdentity::from_bytes(r.raw(PUBLIC_IDENTITY_LEN, "identity")?)?;
     let sig = Signature::from_bytes(r.raw(HYBRID_SIG_LEN, "signature")?)?;
+    let trailer = Zeroizing::new(r.array::<N>("nonce")?);
     r.finish("pairing identity")?;
     id.verify()?;
     id.device.signing_key.verify(SIG_CONTEXT, th, &sig)?;
-    Ok(id)
+    Ok((id, trailer))
 }
 
 fn finish_record(
     keys: &Keys,
     th3: &[u8; HASH_LEN],
     sealed3: &[u8],
+    nonce: &[u8; NONCE_LEN],
     peer: PublicIdentity,
 ) -> PairingRecord {
     let th_final = sha512_parts(&[th3, sealed3]);
@@ -321,7 +351,7 @@ fn finish_record(
     PairingRecord {
         peer,
         secret: PairSecret(secret),
-        sas: Sas::derive(keys.prk.as_ref(), &th_final),
+        sas: Sas::derive(keys.prk.as_ref(), th3, nonce),
     }
 }
 
@@ -330,6 +360,7 @@ pub struct PairingInitiator {
     invite: PairingInvite,
     cpace: CPace,
     kem: KemSecretKey,
+    nonce: Zeroizing<[u8; NONCE_LEN]>,
     p1_body: Vec<u8>,
     local_index: u32,
 }
@@ -365,6 +396,7 @@ impl PairingInitiator {
         let sid = random_array::<16>()?;
         let cpace = CPace::start(&invite.secret, &invite.channel_id(), sid.as_ref())?;
         let kem = KemSecretKey::generate()?;
+        let nonce = random_array::<NONCE_LEN>()?;
         let local_index = random_index()?;
         let mut w = Writer::new();
         w.u8(SUPPORTED_SUITES.len() as u8);
@@ -374,7 +406,8 @@ impl PairingInitiator {
         w.u32(local_index)
             .raw(sid.as_ref())
             .raw(kem.public_key().as_bytes())
-            .raw(cpace.share());
+            .raw(cpace.share())
+            .raw(&commitment(&nonce));
         let p1_body = w.finish();
         let frame = build(FrameKind::PairingInit, 0, &p1_body)?;
         Ok((
@@ -382,6 +415,7 @@ impl PairingInitiator {
                 invite,
                 cpace,
                 kem,
+                nonce,
                 p1_body,
                 local_index,
             },
@@ -416,7 +450,7 @@ impl PairingInitiator {
         let ss = self.kem.decapsulate(&KemCiphertext::from_bytes(ct)?)?;
         let isk = self.cpace.finish(&yb, true, b"", b"")?;
         let keys = derive_keys(&th2, ss.as_ref(), isk.as_ref());
-        let peer = open_identity(sealed2, &th2, &keys.r2i, &header.encode())?;
+        let (peer, _) = open_identity::<0>(sealed2, &th2, &keys.r2i, &header.encode())?;
         if let Some(expected) = &self.invite.responder {
             if !expected.ct_eq(&peer.fingerprint()) {
                 return Err(Error::UnknownPeer);
@@ -430,8 +464,9 @@ impl PairingInitiator {
             kind: FrameKind::PairingFinish,
             receiver: remote_index,
         };
-        let sealed3 = sealed_identity(me, &th3, &keys.i2r, &header3.encode())?;
-        let record = finish_record(&keys, &th3, &sealed3, peer);
+        // P3 reveals the nonce committed to in P1.
+        let sealed3 = sealed_identity(me, &th3, &keys.i2r, &header3.encode(), &*self.nonce)?;
+        let record = finish_record(&keys, &th3, &sealed3, &self.nonce, peer);
         let finish = build(FrameKind::PairingFinish, remote_index, &sealed3)?;
         Ok(PairingInitiatorDone { record, finish })
     }
@@ -446,6 +481,7 @@ pub struct PairingResponder {
 pub struct PairingResponderWait {
     keys: Keys,
     th3: [u8; HASH_LEN],
+    commitment: [u8; 32],
     local_index: u32,
     initiator_index: u32,
 }
@@ -498,6 +534,7 @@ impl PairingResponder {
         let sid: [u8; 16] = r.array("sid")?;
         let ek = KemPublicKey::from_bytes(r.raw(KEM_PUBLIC_LEN, "kem key")?)?;
         let ya: [u8; 32] = r.array("share")?;
+        let commitment: [u8; 32] = r.array("commitment")?;
         r.finish("pairing init")?;
 
         let cpace = CPace::start(&self.invite.secret, &self.invite.channel_id(), &sid)?;
@@ -518,7 +555,7 @@ impl PairingResponder {
             kind: FrameKind::PairingResponse,
             receiver: initiator_index,
         };
-        let sealed2 = sealed_identity(me, &th2, &keys.r2i, &header2.encode())?;
+        let sealed2 = sealed_identity(me, &th2, &keys.r2i, &header2.encode(), &[])?;
         let th3 = sha512_parts(&[&th2, &sealed2]);
         let mut w = Writer::with_capacity(4 + KEM_CIPHERTEXT_LEN + 32 + sealed2.len());
         w.u32(local_index).raw(ct.as_bytes()).raw(&yb).raw(&sealed2);
@@ -527,6 +564,7 @@ impl PairingResponder {
             PairingResponderWait {
                 keys,
                 th3,
+                commitment,
                 local_index,
                 initiator_index,
             },
@@ -555,10 +593,106 @@ impl PairingResponderWait {
         if sealed3.len() < TAG_LEN {
             return Err(Error::Decrypt);
         }
-        let peer = open_identity(sealed3, &self.th3, &self.keys.i2r, &header.encode())?;
+        let (peer, nonce) =
+            open_identity::<NONCE_LEN>(sealed3, &self.th3, &self.keys.i2r, &header.encode())?;
+        // The revealed nonce must be the one committed to in P1.
+        if !ct_eq(&commitment(&nonce), &self.commitment) {
+            return Err(Error::Decrypt);
+        }
         if peer.root == me.public().root {
             return Err(Error::UnknownPeer);
         }
-        Ok(finish_record(&self.keys, &self.th3, sealed3, peer))
+        Ok(finish_record(&self.keys, &self.th3, sealed3, &nonce, peer))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::{FrameHeader, HEADER_LEN};
+    use crate::identity::tests::{alice, bob};
+
+    /// A second responder state, as if the same P1 had been answered twice (tests only).
+    fn duplicate(w: &PairingResponderWait) -> PairingResponderWait {
+        PairingResponderWait {
+            keys: Keys {
+                prk: w.keys.prk.clone(),
+                i2r: w.keys.i2r.clone(),
+                r2i: w.keys.r2i.clone(),
+            },
+            th3: w.th3,
+            commitment: w.commitment,
+            local_index: w.local_index,
+            initiator_index: w.initiator_index,
+        }
+    }
+
+    /// A man in the middle who knows the code is the initiator towards the real responder and
+    /// sends P3 last: it must not be able to vary P3 (here: a fresh signature, same content)
+    /// until the SAS matches the one of its other leg. The SAS is fixed before P3.
+    #[test]
+    fn the_last_message_cannot_grind_the_sas() {
+        let invite = PairingInvite::new_short().unwrap();
+        let code = invite.short_code().unwrap();
+        let (init, p1) = PairingInitiator::start(PairingInvite::parse(&code).unwrap()).unwrap();
+        let (wait, p2) = PairingResponder::new(invite).accept(bob(), &p1).unwrap();
+        let done = init.read_response(alice(), &p2).unwrap();
+        let header = FrameHeader::peek(&done.finish).unwrap().encode();
+        let plain = open(&wait.keys.i2r, 0, &header, &done.finish[HEADER_LEN..]).unwrap();
+        let mut other = plain.to_vec();
+        let sig = alice().sign(SIG_CONTEXT, &wait.th3).unwrap();
+        other[PUBLIC_IDENTITY_LEN..PUBLIC_IDENTITY_LEN + HYBRID_SIG_LEN]
+            .copy_from_slice(sig.as_bytes());
+        assert_ne!(other, plain.to_vec(), "ML-DSA signs hedged");
+        let receiver = wait.local_index;
+        let sealed = seal(&wait.keys.i2r, 0, &header, &other).unwrap();
+        let ground = build(FrameKind::PairingFinish, receiver, &sealed).unwrap();
+        let second = duplicate(&wait);
+        let first = wait.finish(bob(), &done.finish).unwrap();
+        let other = second.finish(bob(), &ground).unwrap();
+        assert_eq!(first.sas, done.record.sas);
+        assert_eq!(other.sas, first.sas, "the SAS depends on the bytes of P3");
+    }
+
+    /// P3 must reveal the nonce committed to in P1; another nonce (which would let the
+    /// initiator choose its SAS contribution after P2) is refused, and P1 needs the commitment.
+    #[test]
+    fn the_revealed_nonce_must_match_the_commitment() {
+        let invite = PairingInvite::new_short().unwrap();
+        let code = invite.short_code().unwrap();
+        let (init, p1) = PairingInitiator::start(PairingInvite::parse(&code).unwrap()).unwrap();
+        let without = &p1[..p1.len() - 32];
+        assert!(PairingResponder::new(invite.clone())
+            .accept(bob(), without)
+            .is_err());
+        let (wait, p2) = PairingResponder::new(invite).accept(bob(), &p1).unwrap();
+        let done = init.read_response(alice(), &p2).unwrap();
+        let header = FrameHeader::peek(&done.finish).unwrap().encode();
+        let mut plain = open(&wait.keys.i2r, 0, &header, &done.finish[HEADER_LEN..])
+            .unwrap()
+            .to_vec();
+        let last = plain.len() - 1;
+        plain[last] ^= 1;
+        let sealed = seal(&wait.keys.i2r, 0, &header, &plain).unwrap();
+        let forged = build(FrameKind::PairingFinish, wait.local_index, &sealed).unwrap();
+        let second = duplicate(&wait);
+        assert_eq!(wait.finish(bob(), &forged).unwrap_err(), Error::Decrypt);
+        assert!(second.finish(bob(), &done.finish).is_ok());
+    }
+
+    /// The copies of a pairing code wipe themselves: the stored typed code, and the QR text is
+    /// built in one exactly sized buffer (no reallocation leaves a copy of the secret behind).
+    #[test]
+    fn code_copies_are_wiped() {
+        fn wipes<T: zeroize::ZeroizeOnDrop>(_: &T) {}
+        let typed = PairingInvite::new_short().unwrap();
+        wipes(&typed.short);
+        wipes(&typed.secret);
+        let code = typed.short_code().unwrap();
+        assert_eq!(code.capacity(), code.len());
+        let qr = PairingInvite::new_qr(Fingerprint([1; 32]), Some("relay".into()))
+            .unwrap()
+            .qr_payload();
+        assert_eq!(qr.capacity(), qr.len());
     }
 }

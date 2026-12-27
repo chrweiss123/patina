@@ -236,22 +236,22 @@ against a limit before anything is allocated; parsers refuse trailing bytes.
 
 ## Handshake
 
-The handshake is **pqIKpsk2 with key confirmation**: the IK pattern of PQNoise (Angel,
+The handshake is **pqIKpsk1 with key confirmation**: the IK pattern of PQNoise (Angel,
 Dowling, Hülsing, Schwabe, Weber, "Post Quantum Noise", ACM CCS 2022), instantiated with the
-hybrid KEM, the Noise `psk2` modifier with the pair secret from pairing, and a third message.
+hybrid KEM, the Noise `psk1` modifier with the pair secret from pairing, and a third message.
 The symmetric state is Noise's (`ck`, `h`, `k`, revision 34, section 5.2) with SHA-512 and
 HKDF-SHA-512.
 
 ```text
-protocol name  "PatinaLink1_pqIKpsk2confirm_MLKEM1024FrodoKEM1344X25519_ChaChaPoly_SHA512"
+protocol name  "PatinaLink1_pqIKpsk1confirm_MLKEM1024FrodoKEM1344X25519_ChaChaPoly_SHA512"
 pre-message    <- s                          (I knows R's KEM key from pairing / last handshake)
-message 1      -> e, skem, s, payload        (payload: timestamp)
-message 2      <- ekem, skem, psk, payload   (payload: R's identity)
+message 1      -> e, skem, s, psk, payload   (payload: timestamp)
+message 2      <- ekem, skem, payload        (payload: R's identity)
 message 3      -> payload                    (key confirmation)
 ```
 
-Initialisation: `h = SHA-512(protocol name)`, `ck = h`; MixHash(version ‖ offered suites);
-MixHash(R's static KEM public key).
+Initialisation: `h = SHA-512(protocol name)`, `ck = h`; MixHash(version u8 ‖ n u8 ‖ offered
+suites u16×n); MixHash(R's static KEM public key).
 
 **Message 1** (I → R), body:
 `n u8 | suites u16×n | index_I u32 | e_pub [23120] | ct1 [23296] | enc(identity_I) | enc(timestamp)`
@@ -260,20 +260,25 @@ MixHash(R's static KEM public key).
 2. `(ct1, ss1) = Encaps(s_R)`; MixHash(ct1); MixKey(ss1).
 3. EncryptAndHash(identity_I) – the initiator's identity is only ever sent encrypted to a key
    only the responder can derive (identity hiding, post-quantum).
-4. EncryptAndHash(timestamp u64, nanoseconds since the Unix epoch; must grow per peer).
+4. MixKeyAndHash(pair secret) – R finds the pair secret through the identity of step 3.
+5. EncryptAndHash(timestamp u64, nanoseconds since the Unix epoch; must grow per peer, a retry
+   included). The pair secret authenticates it: nobody without it can produce an accepted
+   message 1, so nobody without it can move a peer's stored timestamp.
 
 **Message 2** (R → I), body:
 `suite u16 | index_R u32 | ct2 [23296] | enc(ct3) | enc(identity_R)`
 
 1. R decrypts message 1 (trying its current, then its previous KEM key). If the identity is
    not a paired, unblocked device, if its chain does not verify up to the pinned root, if it
-   is older than the pinned one, or if the timestamp is not above the last accepted one, R
-   **sends nothing**.
+   is older than the pinned one, if the timestamp does not decrypt under the pair secret, or if
+   it is not above the last accepted one, R **sends nothing**. Otherwise R stores the
+   timestamp (persistently, under a lock against parallel handshakes) **before** it answers, as
+   WireGuard does: a recorded message 1 gets no second answer, whether its handshake finished
+   or not.
 2. MixHash(suite), MixHash(index_R).
 3. `(ct2, ss2) = Encaps(e_pub)`; MixHash(ct2); MixKey(ss2) – forward secrecy.
 4. `(ct3, ss3) = Encaps(s_I)`; EncryptAndHash(ct3); MixKey(ss3) – initiator authentication.
-5. MixKeyAndHash(pair secret).
-6. EncryptAndHash(identity_R) – lets the initiator learn rotations; checked against the
+5. EncryptAndHash(identity_R) – lets the initiator learn rotations; checked against the
    pinned root.
 
 **Message 3** (I → R): EncryptAndHash(`"patina-link confirm"`). Only after it does the
@@ -294,7 +299,7 @@ if both lattice KEMs were ever broken.
 ## Key derivation tree
 
 ```text
-handshake:  ck ─MixKey(ss1)─ MixKey(ss2) ─ MixKey(ss3) ─ MixKeyAndHash(psk) ─┐
+handshake:  ck ─MixKey(ss1)─ MixKeyAndHash(psk) ─ MixKey(ss2) ─ MixKey(ss3) ─┐
             each MixKey: prk = HKDF-Extract(ck, ikm); ck = Expand(prk,"ck",64); k = Expand(prk,"k",32)
             MixKeyAndHash: also MixHash(Expand(prk,"h",64))
 session:    root_0 = HKDF-Extract(ck, h)
@@ -302,7 +307,7 @@ session:    root_0 = HKDF-Extract(ck, h)
 rekey:      root_n+1 = HKDF-Expand(HKDF-Extract(root_n, ss_rekey), "rekey" ‖ n+1, 64)
 pairing:    prk = HKDF-Extract(th2, ss_KEM ‖ ISK_CPace)
             k_i2r / k_r2i = Expand(prk, "pairing i2r" / "pairing r2i", 32)
-            pair secret = Expand(prk, "pair secret" ‖ th_final, 32); SAS = Expand(prk, "sas" ‖ th_final, 8)
+            pair secret = Expand(prk, "pair secret" ‖ th_final, 32); SAS = Expand(prk, "sas" ‖ th3 ‖ N_I, 8)
 relay:      access seed = Expand(Extract("patina-relay access key v1", access key), "signing seed", 64)
             address seed = Expand(Extract("patina-relay address key v1", address key), "signing seed", 64)
             address = SHA3-256("patina-relay address v1" ‖ address public key)[..16]
@@ -324,9 +329,11 @@ Inner types: data, rekey request, rekey reply, close. Plaintext per frame at mos
   into the session root and switch to epoch *n*+1. Each update brings new post-quantum key
   material (healing after a key leak), not only a hash ratchet. Old receive keys are kept until
   the first frame of the new epoch arrives. When both start at once, the handshake initiator's
-  request wins. Defaults: update after 10 minutes or 1 GiB; data is refused after 15 minutes,
-  2 GiB or 2³² frames without an update (the session then has to rekey or reconnect). Key
-  updates and the close stay possible at those limits.
+  request wins. Defaults: update after 10 minutes, 1 GiB or 2³¹ frames; data is refused
+  (sent and received) after 15 minutes, 2 GiB or 2³² frames without an update (the session
+  then has to rekey or reconnect). Key updates and the close stay possible at those limits:
+  past the frame limit 16 further key update or close frames are sent and accepted, then
+  nothing at all.
 
 ## Pairing
 
@@ -341,9 +348,10 @@ initiator.
   another fingerprint.
 
 ```text
-P1  I -> R : suites, index_I, sid [16], ek [23120] (ephemeral hybrid KEM), Ya (CPace share)
+P1  I -> R : suites, index_I, sid [16], ek [23120] (ephemeral hybrid KEM), Ya (CPace share),
+             c = SHA3-256("patina-link pairing commit v1" ‖ N_I) [32]
 P2  R -> I : index_R, ct = Encaps(ek), Yb, AEAD_r2i(identity_R ‖ sig_R(th2))
-P3  I -> R : AEAD_i2r(identity_I ‖ sig_I(th3))
+P3  I -> R : AEAD_i2r(identity_I ‖ sig_I(th3) ‖ N_I [32])
 ```
 
 - CPace (CPACE-RISTR255-SHA512): `PRS` = the secret, `CI` = `"patina-link pairing v1"` ‖
@@ -357,8 +365,21 @@ P3  I -> R : AEAD_i2r(identity_I ‖ sig_I(th3))
   `"patina-link pairing signature v1"`), proving possession of the key in the identity it sends.
 - An invite serves exactly one attempt (CPace allows one guess per run): a wrong guess burns
   the code and reveals nothing about it.
-- Both screens show an 8-digit **SAS** from `th_final`; the users store the pairing only when
-  the digits match. The result is the peer's identity and the 256-bit pair secret.
+- Both screens show an 8-digit **SAS**, `Expand(prk, "sas" ‖ th3 ‖ N_I, 8)` as a number modulo
+  10⁸; the users store the pairing only when the digits match. The result is the peer's
+  identity and the 256-bit pair secret.
+- **Commit, then reveal** (the SAS-MCA construction of Vaudenay, "Secure Communications over
+  Insecure Channels Based on Short Authenticated Strings", CRYPTO 2005; the same pattern as the
+  hash commitment of ZRTP, RFC 6189): the initiator draws a fresh 256-bit nonce `N_I`, commits to
+  it in P1 and reveals it in P3; the responder refuses a P3 whose nonce does not match. Neither
+  side can choose its share of the SAS after seeing the other's: everything in the SAS (`prk`
+  and `th3`, which covers P1 with the commitment and all of P2) is fixed before `N_I` is
+  revealed, the responder sends P2 knowing only the commitment, and the initiator is bound to
+  `N_I` before it sees P2. A man in the middle who knows the code therefore gets the two SAS of
+  its two pairings to match only with probability 10⁻⁸ per attempt; it can no longer vary its
+  last message (P3) until they do, as it could while the SAS covered `th_final`. The responder
+  needs no commitment of its own: its contribution is sent before the initiator's is known, and
+  the initiator's is fixed by then.
 
 ## Grants and permissions
 
@@ -403,8 +424,9 @@ checked before allocation, trailing bytes refused, an unknown tag in the range i
 
 - Anything that fails before a peer is authenticated – an unknown or blocked device, a message
   that does not decrypt, a replay, a malformed or oversized frame, a downgrade – is dropped
-  **without any answer** and never causes a dialog. Repeated failures from one address are
-  slowed down by the receiving device and by the relay.
+  **without any answer** and never causes a dialog (`Error::is_silent` is true for every error a
+  received message can cause; only `Expired`, the own keys being used up, is not). Repeated
+  failures from one address are slowed down by the receiving device and by the relay.
 - Errors carry no secret and do not say which check inside an authenticated decryption failed.
 - Inside a session, a frame that does not authenticate is dropped; the session continues.
 
@@ -428,7 +450,7 @@ identity is 60 316 bytes, of which 29 792 are the SLH-DSA signature and 23 120 t
 | Handshake 2 | 106 952 |
 | Handshake 3 | 41 |
 | Key update request / reply | 23 155 / 23 331 |
-| Pairing P1 / P2 / P3 | 23 181 / 88 361 / 65 029 |
+| Pairing P1 / P2 / P3 | 23 213 / 88 361 / 65 061 |
 
 The largest fits the 128 KiB frame limit with about 24 KiB to spare, so no limit had to grow;
 the relay's per-key bandwidth (default 8 MiB/s, at least one frame) carries a whole handshake in
@@ -446,6 +468,8 @@ its burst. The test `every_message_fits_the_frame_limits` keeps sizes and limits
 - Cremers, Dax, Medinger: Keeping Up with the KEMs, ACM CCS 2024 (binding properties)
 - BSI TR-02102-1 (cryptographic mechanisms: recommendations and key lengths)
 - draft-irtf-cfrg-cpace-21 (CPace)
+- Vaudenay: Secure Communications over Insecure Channels Based on Short Authenticated Strings,
+  CRYPTO 2005 (SAS-MCA, commit-then-reveal); RFC 6189 (ZRTP, hash commitment before the SAS)
 - draft-ietf-lamps-pq-composite-sigs (composite signature binding)
 - The Noise Protocol Framework, revision 34
 - Angel, Dowling, Hülsing, Schwabe, Weber: Post Quantum Noise, ACM CCS 2022

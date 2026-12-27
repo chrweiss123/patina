@@ -132,7 +132,7 @@ pub fn link_handshake(data: &[u8]) {
     let now = Instant::now();
     match select % 6 {
         0 => {
-            if Responder::accept(bob(), rest, |_| alice_known()).is_ok() {
+            if Responder::accept(bob(), rest, |_| alice_known(), |_, _| true).is_ok() {
                 // Only a real initiator's message 1 is accepted, and never without the
                 // post-quantum suite in the offer.
                 let n = usize::from(rest.get(6).copied().unwrap_or(0));
@@ -154,7 +154,7 @@ pub fn link_handshake(data: &[u8]) {
             let (init, mut m1) =
                 Initiator::start(alice(), bob().public(), &psk(), 5).expect("start");
             let changed = apply(&mut m1, rest);
-            if let Ok((resp, m2)) = Responder::accept(bob(), &m1, |_| alice_known()) {
+            if let Ok((resp, m2)) = Responder::accept(bob(), &m1, |_| alice_known(), |_, _| true) {
                 assert!(!changed, "changed message 1 accepted");
                 let done = init.read_response(&m2, now).expect("message 2");
                 resp.finish(&done.finish, now).expect("message 3");
@@ -164,13 +164,15 @@ pub fn link_handshake(data: &[u8]) {
         }
         3 => {
             let (init, m1) = Initiator::start(alice(), bob().public(), &psk(), 5).expect("start");
-            let (_, mut m2) = Responder::accept(bob(), &m1, |_| alice_known()).expect("accept");
+            let (_, mut m2) =
+                Responder::accept(bob(), &m1, |_| alice_known(), |_, _| true).expect("accept");
             let changed = apply(&mut m2, rest);
             assert_eq!(init.read_response(&m2, now).is_ok(), !changed, "message 2");
         }
         4 => {
             let (init, m1) = Initiator::start(alice(), bob().public(), &psk(), 5).expect("start");
-            let (resp, m2) = Responder::accept(bob(), &m1, |_| alice_known()).expect("accept");
+            let (resp, m2) =
+                Responder::accept(bob(), &m1, |_| alice_known(), |_, _| true).expect("accept");
             let mut done = init.read_response(&m2, now).expect("message 2");
             let changed = apply(&mut done.finish, rest);
             assert_eq!(
@@ -181,7 +183,8 @@ pub fn link_handshake(data: &[u8]) {
         }
         _ => {
             let (init, m1) = Initiator::start(alice(), bob().public(), &psk(), 5).expect("start");
-            let (resp, m2) = Responder::accept(bob(), &m1, |_| alice_known()).expect("accept");
+            let (resp, m2) =
+                Responder::accept(bob(), &m1, |_| alice_known(), |_, _| true).expect("accept");
             let done = init.read_response(&m2, now).expect("message 2");
             let mut a = done.session;
             let mut b = resp.finish(&done.finish, now).expect("message 3");
