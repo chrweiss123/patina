@@ -3,7 +3,7 @@
 //! settings to a column of rows "label + control"; the controls only emit
 //! `Message::Set(Change)` or the text of a number field.
 
-use crate::present_view::{text, text_input};
+use crate::present_view::{secret_input, text, text_input};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -856,7 +856,37 @@ pub(crate) fn path_row<'a>(
     on_submit: Option<Message>,
     button: Element<'a, Message>,
 ) -> Element<'a, Message> {
-    let mut input = text_input(placeholder, value)
+    field_row(
+        id,
+        text_input(placeholder, value),
+        on_input,
+        on_submit,
+        button,
+    )
+}
+
+/// [`path_row`] for a secret the masking cannot recognise: dots while `hidden`.
+pub(crate) fn secret_row<'a>(
+    id: &'static str,
+    placeholder: &str,
+    value: &str,
+    hidden: bool,
+    on_input: impl Fn(String) -> Message + 'a,
+    on_submit: Option<Message>,
+    button: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let input = secret_input(placeholder, value, hidden);
+    field_row(id, input, on_input, on_submit, button)
+}
+
+fn field_row<'a>(
+    id: &'static str,
+    input: iced::widget::TextInput<'a, Message>,
+    on_input: impl Fn(String) -> Message + 'a,
+    on_submit: Option<Message>,
+    button: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let mut input = input
         .id(id)
         .on_input(on_input)
         .size(dim::font_ui())
