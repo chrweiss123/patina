@@ -243,6 +243,9 @@ impl Fs {
             }
             Fs::Local => {
                 let file = open_local(Path::new(path)).map_err(|err| io_text(&err))?;
+                if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+                    return Err(tr("No preview for this kind of file.").to_owned());
+                }
                 file.take(limit + 1)
                     .read_to_end(&mut data)
                     .map_err(|err| io_text(&err))?;
@@ -325,11 +328,12 @@ fn list_local(dir: &Path) -> io::Result<Listing> {
     Ok(listing)
 }
 
-/// Opens a local file for reading, never through a link.
+/// Opens a local file for reading, never through a link, and without waiting: a FIFO would
+/// block the open until a writer comes (callers check that it is a file).
 fn open_local(path: &Path) -> io::Result<fs::File> {
     fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
 }
 
@@ -750,6 +754,16 @@ mod tests {
         assert!(local
             .preview(&dir.join("link").display().to_string())
             .is_err());
+        // A FIFO is refused at once (opening it the usual way waits for a writer forever).
+        let fifo = dir.join("fifo");
+        crate::config::make_fifo(&fifo);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let path = fifo.display().to_string();
+        std::thread::spawn(move || tx.send(Fs::Local.preview(&path)).unwrap());
+        let answer = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the preview of a FIFO answers");
+        assert!(answer.is_err());
     }
 
     #[test]
