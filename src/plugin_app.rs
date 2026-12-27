@@ -4090,7 +4090,7 @@ mod tests {
                 trap(),
             ]))),
         );
-        let mut load = |app: &mut App| {
+        let load = |app: &mut App| {
             let sources = app.plugin_host_sources();
             let _ = sources[0].load();
             let _ = app.update(Message::Plugin(Msg::Tick));
