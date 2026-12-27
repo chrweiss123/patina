@@ -37,6 +37,7 @@ changes anything on remote hosts.
 | `broadcast-selections.json` | config | saved broadcast selections | `"version": 1` | yes | yes | 0.9.0 |
 | `plugin-repos.toml` | config | registered plugin repositories | `version = 1` | yes | no | 0.12.0 |
 | `plugin-settings/<plugin>.toml` | config | the settings of one plugin | `format_version = 1` | yes | no | 0.12.0 |
+| `ai.toml` | config | the providers of the [AI assistant](ai-assistant.md), without keys | none | internal | no | 2.0.0 |
 | `themes/<name>.toml` | config | your own colour schemes (Patina never writes them) | optional `version = 1` | yes | yes | 0.6.0 |
 | `/etc/patina/policy.toml` | system | the policy of your administrator | `version = 1` | yes | no | 0.11.0 |
 | `<name>.patina-export` | where you save it | an export | `format = 1` to `4` | yes | – | 0.9.0 |
@@ -53,6 +54,7 @@ changes anything on remote hosts.
 | `plugin-keys.toml` | data | the public keys of plugin authors you trusted | `version = 1` | internal | no | 0.8.0 |
 | `repos/<id>/state.toml` (+ `index.json`) | data | the cache of a plugin repository | `version = 1` | internal | no | 0.12.0 |
 | `patina.log`, `plugins.log`, `rules.log`, `crash-<time>.txt` | state | logs and crash reports (text for people) | none | – | no | 0.6.0 to 0.11.0 |
+| `ai-requests.log` | state | the [AI request log](ai-assistant.md#request-log): one tab-separated line per request, no content | none | – | no | 2.0.0 |
 
 Plugin archives (`.patina-plugin`), plugin manifests and the repository `index.json` belong to
 the [plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/), which describes

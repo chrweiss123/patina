@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The AI assistant: a chat in the sidebar about what the user attaches from a pane, with
+//! Ollama or an OpenAI-compatible API, and the commands of its answers ready for the input line
+//! (never run). Off until the user switches it on and approves a provider; the system policy can
+//! forbid it (`[ai] enabled = false`). See `docs/ai-assistant.md`.
+//!
+//! # The internal API (for the features built on it)
+//!
+//! - **Providers** (`provider.rs`): [`provider::Config`] (master switch and providers, file
+//!   `ai.toml`), [`provider::Provider`] (`id`, `kind`, `url`, `model`, `approved`),
+//!   [`provider::check_url`]. [`Ai::config`] is the current state.
+//! - **The gate** (`gate.rs`): every request is a [`gate::Request`] (provider, purpose, messages,
+//!   classification `level`) and must pass [`gate::check_and_prepare`], which returns the only
+//!   kind of request the client sends ([`gate::Approved`]). Levels and redaction hook in there:
+//!   refuse, or change the request and hand it on. `App::ai_gate_context` gives its context.
+//! - **Sending** (`client.rs`): [`client::execute`] sends an approved request and reads the
+//!   answer, streamed piece by piece to a callback, cancellable through an `AtomicBool`.
+//!   Blocking: on a background thread. From the UI thread use `App::ai_request`: gate, key from
+//!   the keyring, thread, request log, and the answer back as a message of the window.
+//! - **Keys** (`keys.rs`): in the system keyring, slot `ai:<provider id>`.
+//! - **Request log** (`log.rs`): [`log::RequestLog`], one line per request with sizes, never
+//!   content; `App::ai_log_request` adds one.
+//! - **Context and "AI active"** (`context.rs`): attachments, the messages a chat sends, and
+//!   which panes a conversation involves ([`context::Conversation::involves`]).
+//!   `App::ai_active` answers for a pane (provider and model while active); the "AI mode"
+//!   indicator at the pane's top right (`chat_app.rs`, `App::ai_indicator`) shows it always
+//!   while active.
+//! - **Commands in answers** (`extract.rs`): [`extract::commands`], with limits (fuzz target
+//!   `ai_reply`).
+//! - **The chat panel** (`chat_app.rs`): the sidebar panel, its messages ([`chat_app::Msg`]) and
+//!   the entry points (block menu, selection menu, palette, shortcut).
+//!
+//! The settings page is `settings_ai.rs` (Settings → AI assistant).
+
+pub mod chat_app;
+pub mod client;
+pub mod context;
+pub mod extract;
+#[cfg(test)]
+pub mod fake_server;
+pub mod gate;
+pub mod keys;
+pub mod log;
+pub mod provider;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use crate::plugin::secret::{SecretError, SecretStore, TokenState};
+
+/// The assistant's state that belongs to the whole program (the chats belong to the windows,
+/// see [`chat_app::State`]).
+pub struct Ai {
+    /// The settings as in `ai.toml`.
+    pub config: provider::Config,
+    /// `ai.toml` (`None`: no config folder, tests).
+    pub path: Option<PathBuf>,
+    /// Shared with the threads of the requests, which add their lines when they end.
+    pub log: Arc<Mutex<log::RequestLog>>,
+    /// What the keyring said about each provider's key (by provider id).
+    pub key_states: BTreeMap<String, Result<TokenState, SecretError>>,
+    /// The models each provider listed, or why it could not (by provider id).
+    pub models: BTreeMap<String, Result<Vec<String>, String>>,
+    /// The result of the last action of the settings page, shown there.
+    pub notice: Option<String>,
+    store: Arc<dyn SecretStore>,
+    /// Tests: the work that would run on threads, run by the test.
+    #[cfg(test)]
+    pub(crate) jobs: Vec<chat_app::Job>,
+}
+
+impl Default for Ai {
+    fn default() -> Self {
+        Ai {
+            config: provider::Config::default(),
+            path: None,
+            log: Arc::new(Mutex::new(log::RequestLog::default())),
+            key_states: BTreeMap::new(),
+            models: BTreeMap::new(),
+            notice: None,
+            store: new_store(),
+            #[cfg(test)]
+            jobs: Vec::new(),
+        }
+    }
+}
+
+impl std::fmt::Debug for Ai {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Ai")
+            .field("config", &self.config)
+            .field("log", &self.log)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Ai {
+    /// At start: `ai.toml` beside `config_file`, the request log in `state_dir`; what was wrong
+    /// with the file goes to `notices`.
+    pub fn open(
+        config_file: Option<&Path>,
+        state_dir: Option<&Path>,
+        notices: &mut Vec<String>,
+    ) -> Ai {
+        let path = config_file.map(provider::path_beside);
+        let config = match &path {
+            Some(path) => {
+                let (config, problems) = provider::load(path);
+                notices.extend(problems);
+                config
+            }
+            None => provider::Config::default(),
+        };
+        Ai {
+            config,
+            path,
+            log: Arc::new(Mutex::new(log::RequestLog::open(state_dir))),
+            ..Ai::default()
+        }
+    }
+
+    pub fn store(&self) -> Arc<dyn SecretStore> {
+        self.store.clone()
+    }
+
+    /// Tests: `store` in place of the keyring.
+    #[cfg(test)]
+    pub(crate) fn set_store(&mut self, store: Arc<dyn SecretStore>) {
+        self.store = store;
+    }
+
+    /// The assistant can be used: allowed, switched on, and a provider approved.
+    pub fn ready(&self) -> bool {
+        crate::policy::current().ai_allowed()
+            && self.config.enabled
+            && self.config.approved().next().is_some()
+    }
+}
+
+/// The keyring of the session (nothing is connected before an operation needs it).
+#[cfg(not(test))]
+fn new_store() -> Arc<dyn SecretStore> {
+    Arc::new(crate::keyring::Keyring::session())
+}
+
+/// Tests never reach the user's keyring: a keyring in memory.
+#[cfg(test)]
+fn new_store() -> Arc<dyn SecretStore> {
+    Arc::new(crate::plugin::secret::MemoryStore::default())
+}

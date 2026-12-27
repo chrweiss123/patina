@@ -147,6 +147,11 @@ fn rules_toml() {
 }
 
 #[test]
+fn ai_reply() {
+    run("ai_reply", patina_fuzz::ai_reply);
+}
+
+#[test]
 fn tunnels_toml() {
     run("tunnels_toml", patina_fuzz::tunnels_toml);
 }

@@ -154,3 +154,17 @@ enabled = true        # false: no "Connect with tmux"
   the integration off, never force it on.
 
 More in [tmux](tmux.md).
+
+## AI assistant
+
+```toml
+[ai]
+enabled = true        # false: the AI assistant sends no request
+```
+
+- With `enabled = false` the assistant sends nothing to any provider, whatever
+  the user set up; the settings page and the chat say so.
+- A value that is not understood counts as `false`. The policy can only switch
+  the assistant off, never force it on.
+
+More in [AI assistant](ai-assistant.md).

@@ -216,6 +216,8 @@ pub enum Command {
     Watch,
     /// Stop the focused pane's watch.
     StopWatch,
+    /// The AI assistant's request log (in its sidebar panel, see `ai/chat_app.rs`).
+    AiLog,
 }
 
 /// One line of the palette.
@@ -598,6 +600,14 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
         None,
         Command::ResetTerminal,
     ));
+    entries.push(bilingual_entry(
+        "ai:log".to_owned(),
+        Kind::Action,
+        "AI request log",
+        None,
+        None,
+        Command::AiLog,
+    ));
     broadcast(snapshot, &mut entries);
     recording(snapshot, &mut entries);
     shared_connection(snapshot, &mut entries);
@@ -729,6 +739,7 @@ fn block_entries(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             BlockOp::CreateRule,
             true,
         ),
+        ("ask_ai", "Command block: ask AI", BlockOp::AskAi, true),
     ] {
         if shown {
             out.push(bilingual_entry(
@@ -1896,7 +1907,8 @@ mod tests {
                 "block:add_to_case",
                 "block:save_output",
                 "block:select_output",
-                "block:create_rule"
+                "block:create_rule",
+                "block:ask_ai"
             ]
         );
         state.block = Some(true);
@@ -1916,6 +1928,7 @@ mod tests {
             "Command block: select output",
             "Command block: run again",
             "Command block: create rule",
+            "Command block: ask AI",
         ] {
             assert_ne!(tr_in(i18n::Lang::De, english), english);
         }

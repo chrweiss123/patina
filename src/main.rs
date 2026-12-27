@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Patina - a lean terminal with split panes.
 
+mod ai;
 mod allsearch;
 mod anim;
 mod block_header;
@@ -149,6 +150,7 @@ mod search;
 mod selection_text;
 mod session;
 mod session_state;
+mod settings_ai;
 mod settings_editor;
 mod settings_extras;
 mod settings_hosts;
@@ -808,6 +810,8 @@ struct Win {
     runbooks: runbooks_app::State,
     cockpit: cockpit_app::State,
     files: files_app::State,
+    /// The AI chat of the window (see `ai/chat_app.rs`).
+    ai: ai::chat_app::State,
     /// A multi-line paste into several panes waiting for confirmation.
     pending_paste: Option<broadcast::PendingPaste>,
     /// Input with a dangerous command for live hosts, held back until confirmed.
@@ -1078,6 +1082,8 @@ struct App {
     mux: sshmux_app::State,
     /// The tmux connections (see `tmux_app.rs`).
     tmux: tmux_app::Tmux,
+    /// The AI assistant (see `ai/`).
+    ai: ai::Ai,
 }
 
 /// The state the animations were last started from.
@@ -1720,6 +1726,13 @@ impl App {
         theme::dim::set_ui_scale(settings.appearance.ui_scale);
         let metrics = measure_cell(settings.appearance.font_size);
         let (tx, rx) = mpsc::unbounded();
+        // The AI assistant's settings (`ai.toml`) and request log; tests have neither.
+        let ai = ai::Ai::open(
+            config_path.as_deref(),
+            logging::state_dir().as_deref(),
+            &mut notices,
+        );
+        notices.truncate(MAX_NOTICES);
         let mut app = Self {
             w: Win::new(WinKey(1)),
             parked: Vec::new(),
@@ -1824,6 +1837,7 @@ impl App {
             persist: persist_app::State::at(persist_app::socket_at_start()),
             mux: sshmux_app::State::new(),
             tmux: tmux_app::Tmux::default(),
+            ai,
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -3976,6 +3990,7 @@ impl App {
             menu::Message::PluginCommands => self.open_palette(Some(palette_entries::Kind::Plugin)),
             menu::Message::ResetTerminal(id) => self.reset_terminal(id),
             menu::Message::Watch(pane) => self.watch_menu(pane),
+            menu::Message::AskAi(pane) => self.ai_message(ai::chat_app::Msg::AskSelection(pane)),
             menu::Message::SaveScrollback(_)
             | menu::Message::ViewScrollback(_)
             | menu::Message::ToggleBookmark(..) => self.scrollback_menu(message),
@@ -4016,6 +4031,7 @@ impl App {
             menu::BlockOp::RunAgain => self.rerun_block(target),
             menu::BlockOp::CreateRule => self.create_rule_from_block(target),
             menu::BlockOp::OpenTable => self.open_table(target),
+            menu::BlockOp::AskAi => self.ai_message(ai::chat_app::Msg::AskBlock(target)),
             menu::BlockOp::SelectOutput => {
                 if !pane.session.select_block_output(target.block) {
                     return Task::none();
@@ -4088,6 +4104,7 @@ impl App {
             Action::TogglePresentation => return self.present_toggle(),
             Action::ToggleHostCockpit => return self.toggle_sidebar(sidebar::Panel::Hosts),
             Action::ToggleFiles => return self.toggle_sidebar(sidebar::Panel::Files),
+            Action::ToggleAi => return self.toggle_sidebar(sidebar::Panel::Ai),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_block(false, false),
             Action::NextPrompt => self.jump_block(true, false),
@@ -4466,6 +4483,7 @@ impl App {
             self.settings_dialog = Some(dialog);
             self.update_check = self.update_check.reopened();
         }
+        self.ai_page_refresh();
         let context = self.snippet_context();
         let sharing_note = self.sharing_note();
         if let Some(dialog) = &mut self.settings_dialog {
@@ -4545,6 +4563,9 @@ impl App {
         let Some(dialog) = &mut self.settings_dialog else {
             return Task::none();
         };
+        // The AI page asks the keyring where the keys stand when it shows up.
+        let ai_page = message == settings_ui::Message::Select(settings_ui::Category::Ai)
+            && dialog.category != settings_ui::Category::Ai;
         let outcome = dialog.update(message, &self.settings, &self.keymap);
         // A selection that moved out of its list box (added, copied, moved) is scrolled to.
         let reveal = dialog.take_reveal().map_or_else(Task::none, |(id, y)| {
@@ -4586,6 +4607,7 @@ impl App {
             }
             settings_ui::Outcome::Rules(request) => self.rules_request(request),
             settings_ui::Outcome::Plugins(request) => self.plugin_request(request),
+            settings_ui::Outcome::Ai(request) => self.ai_settings_request(request),
             settings_ui::Outcome::Broadcast(request) => self.broadcast_settings_request(request),
             settings_ui::Outcome::Editor(request) => self.editor_settings_request(request),
             settings_ui::Outcome::Transfer(request) => self.transfer_request(request),
@@ -4599,7 +4621,13 @@ impl App {
         let tokens = self.plugin_token_check();
         // The Tunnels page offers the hosts of the host sources.
         let hosts = self.tunnel_hosts_task();
-        Task::batch([task, reveal, scroll, tokens, hosts])
+        let keys = if ai_page {
+            self.ai_settings_opened()
+        } else {
+            self.ai_page_refresh();
+            Task::none()
+        };
+        Task::batch([task, reveal, scroll, tokens, hosts, keys])
     }
 
     /// Closes the settings dialog; text edits that wait to be applied are applied first.
@@ -6028,6 +6056,7 @@ impl App {
         )
         .map(move |event| Message::View(id, event));
         let canvas = blocks_app::with_header(canvas, pane, metrics, self.settings.meter.clock);
+        let canvas = self.ai_indicator(id, canvas);
         // The header row (pills, name) only exists with a name, a live mark, a
         // broadcast or while renaming; the canvas shrinks by it.
         let canvas: Element<'_, Message> = if pane.has_strip(maximized) {
@@ -9447,6 +9476,7 @@ impl App {
             }
             Command::OpenHostList(name) => self.open_host_dialog_with_list(&name),
             Command::WhatsNew => self.open_whats_new(),
+            Command::AiLog => self.ai_show_log(),
             Command::Failures => self.open_failures(None),
             Command::Tunnels => self.open_tunnel_list(None),
             Command::TunnelStart(name) => self.tunnel_message(tunnel_list::Msg::Start(name)),
@@ -12251,6 +12281,7 @@ mod tests {
                     no_snippets: true,
                     no_rules: true,
                     plugin_commands: false,
+                    ai: false,
                 },
                 ..menu::State::at(position)
             })
@@ -12353,6 +12384,7 @@ mod tests {
                     no_snippets: true,
                     no_rules: true,
                     plugin_commands: false,
+                    ai: false,
                 },
                 ..menu::State::at(position)
             })

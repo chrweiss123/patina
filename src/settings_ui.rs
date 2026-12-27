@@ -91,13 +91,15 @@ pub enum Category {
     Keys,
     Rules,
     Plugins,
+    /// The AI assistant (see `settings_ai.rs`).
+    Ai,
     Transfer,
     /// Always the last page.
     Policy,
 }
 
 impl Category {
-    pub const ALL: [Category; 15] = [
+    pub const ALL: [Category; 16] = [
         Category::General,
         Category::Appearance,
         Category::Terminal,
@@ -111,6 +113,7 @@ impl Category {
         Category::Keys,
         Category::Rules,
         Category::Plugins,
+        Category::Ai,
         Category::Transfer,
         Category::Policy,
     ];
@@ -131,6 +134,7 @@ impl Category {
             Category::Keys => "Keyboard shortcuts",
             Category::Rules => "Rules",
             Category::Plugins => "Plugins",
+            Category::Ai => "AI assistant",
             Category::Transfer => "Export & Import",
             Category::Policy => "Policy",
         }
@@ -157,6 +161,7 @@ impl Category {
             Category::Keys => Glyph::Keyboard,
             Category::Rules => Glyph::Rule,
             Category::Plugins => Glyph::Bolt,
+            Category::Ai => Glyph::Cpu,
             Category::Transfer => Glyph::Swap,
             Category::Policy => Glyph::Shield,
         }
@@ -464,6 +469,8 @@ pub enum Message {
     Rules(settings_rules::Msg),
     /// A message of the "Plugins" page.
     Plugins(settings_plugins::Msg),
+    /// A message of the "AI assistant" page.
+    Ai(crate::settings_ai::Msg),
     /// A message of the broadcast sections of the "Hosts & Broadcast" page (saved selections).
     Selections(settings_selections::Msg),
     /// A message of the "Input editor" section of the "Terminal" page (its history).
@@ -500,6 +507,8 @@ pub enum Outcome {
     /// Something for the plugins (installing, removing, rights): files and the runtime are the
     /// application's.
     Plugins(settings_plugins::Request),
+    /// Something for the AI assistant (its file, the keyring, requests are the application's).
+    Ai(crate::settings_ai::Request),
     /// Something for the broadcast (the saved selections changed): its file is the
     /// application's.
     Broadcast(settings_selections::Request),
@@ -552,6 +561,8 @@ pub struct State {
     pub rules: settings_rules::State,
     /// State of the "Plugins" page (the path typed, the review, what the application shows).
     pub plugins: settings_plugins::State,
+    /// State of the "AI assistant" page (the form; the application fills in what it shows).
+    pub ai: crate::settings_ai::State,
     /// State of the broadcast sections of the "Hosts & Broadcast" page (saved selections; the
     /// application fills in its list).
     pub selections: settings_selections::State,
@@ -601,6 +612,7 @@ impl State {
             extras: settings_extras::State::default(),
             rules: settings_rules::State::default(),
             plugins: settings_plugins::State::default(),
+            ai: crate::settings_ai::State::default(),
             selections: settings_selections::State::default(),
             editor: settings_editor::State::default(),
             transfer: settings_transfer::State::default(),
@@ -826,6 +838,7 @@ impl State {
                 .plugins
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Plugins),
+            Message::Ai(msg) => self.ai.update(msg).map_or(Outcome::Nothing, Outcome::Ai),
             Message::Transfer(msg) => self
                 .transfer
                 .update(msg)
@@ -1296,6 +1309,7 @@ impl State {
             Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
             Category::Rules => settings_rules::view(&self.rules, settings),
             Category::Plugins => settings_plugins::view(&self.plugins, settings),
+            Category::Ai => crate::settings_ai::view(&self.ai),
             Category::Transfer => settings_transfer::view(&self.transfer),
             Category::Policy => settings_policy::view(),
         }
@@ -2678,6 +2692,7 @@ mod tests {
             Category::Snippets => Some(Message::Snippets(settings_snippets::Msg::Add)),
             Category::Tunnels => Some(Message::Tunnels(settings_tunnels::Msg::Add)),
             Category::Layouts => Some(Message::Workspaces(settings_workspaces::Msg::Add)),
+            Category::Ai => Some(Message::Ai(crate::settings_ai::Msg::Add)),
             _ => None,
         };
         match add.map(|add| state.update(add, settings, &Keymap::default())) {
@@ -3313,6 +3328,7 @@ mod tests {
                 "Keyboard shortcuts",
                 "Rules",
                 "Plugins",
+                "AI assistant",
                 "Export & Import",
                 "Policy"
             ]

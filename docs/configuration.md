@@ -239,6 +239,7 @@ and change nothing. `open_settings` cannot be hidden.
 | `bookmark`            | Toggle bookmark                          | pane          |
 | `tunnels`             | SSH tunnels…                             | pane          |
 | `plugin_commands`     | Plugin commands…                         | pane          |
+| `ask_ai`              | Ask AI about the selection               | pane          |
 | `block.copy_command`  | Copy command                             | command block |
 | `block.copy_output`   | Copy output                              | command block |
 | `block.copy_block`    | Copy command and output                  | command block |
@@ -250,3 +251,24 @@ and change nothing. `open_settings` cannot be hidden.
 | `block.open_table`    | Open as table                            | command block |
 | `block.run_again`     | Run again                                | command block |
 | `block.create_rule`   | Create rule from this block              | command block |
+| `block.ask_ai`        | Ask AI about this block                  | command block |
+
+## AI assistant
+
+The [AI assistant](ai-assistant.md) keeps its own file, `ai.toml` beside `config.toml` (mode
+600), written by Settings → AI assistant. API keys are never in it, only in the system keyring.
+
+```toml
+enabled = false            # the master switch; default off
+
+[[provider]]
+id = "p1"                  # Patina's own id, also the key's slot in the keyring
+name = "Ollama here"
+kind = "ollama"            # "ollama" or "openai" (any OpenAI-compatible API)
+url = "http://localhost:11434"
+model = "llama3:8b"
+approved = "http://localhost:11434" # the URL you approved; requests go nowhere else
+```
+
+A provider whose `approved` is missing or differs from its `url` gets no request until you
+save and approve it in the settings. An entry Patina cannot use is left out with a notice.

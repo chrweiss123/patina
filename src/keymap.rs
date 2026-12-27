@@ -147,11 +147,13 @@ pub enum Action {
     ToggleHostCockpit,
     /// Show or hide the file browser in the sidebar (see `files_app.rs`).
     ToggleFiles,
+    /// Show or hide the AI assistant in the sidebar (see `ai/chat_app.rs`).
+    ToggleAi,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 61] = [
+    pub const ALL: [Action; 62] = [
         Action::NewTab,
         Action::NewWindow,
         Action::NextTab,
@@ -213,6 +215,7 @@ impl Action {
         Action::SwitchWorkspace,
         Action::ToggleHostCockpit,
         Action::ToggleFiles,
+        Action::ToggleAi,
     ];
 
     /// Stable id used as key in the config map.
@@ -279,6 +282,7 @@ impl Action {
             Action::SwitchWorkspace => "switch_workspace",
             Action::ToggleHostCockpit => "toggle_host_cockpit",
             Action::ToggleFiles => "toggle_files",
+            Action::ToggleAi => "toggle_ai",
         }
     }
 
@@ -350,6 +354,7 @@ impl Action {
             Action::SwitchWorkspace => "Switch workspace…",
             Action::ToggleHostCockpit => "Show or hide the host cockpit",
             Action::ToggleFiles => "Show or hide the file browser",
+            Action::ToggleAi => "Show or hide the AI assistant",
         }
     }
 
@@ -455,6 +460,8 @@ impl Action {
             Action::ToggleHostCockpit => Chord::new(true, true, true, ChordKey::Char('h')),
             // "F as in files", beside Ctrl+Shift+F of the search.
             Action::ToggleFiles => Chord::new(true, true, true, ChordKey::Char('f')),
+            // "A as in AI": free in Patina, GNOME and KDE (Ctrl+Shift+A selects all).
+            Action::ToggleAi => Chord::new(true, true, true, ChordKey::Char('a')),
         }
     }
 
@@ -915,7 +922,7 @@ const MOVED_DEFAULTS: [(Action, &str); 1] = [
 
 /// Actions that came with a release, with a default chord a config of an earlier release
 /// may already give to another action (see `Keymap::release_added_defaults`).
-const ADDED_DEFAULTS: [Action; 20] = [
+const ADDED_DEFAULTS: [Action; 21] = [
     // 0.7.1: Shift+F10 opens the context menu.
     Action::ContextMenu,
     // 0.8.0: Ctrl+Shift+M opens a new window.
@@ -952,6 +959,8 @@ const ADDED_DEFAULTS: [Action; 20] = [
     Action::ToggleHostCockpit,
     // 2.0.0: Ctrl+Shift+Alt+F shows or hides the file browser.
     Action::ToggleFiles,
+    // 2.0.0: Ctrl+Shift+Alt+A shows or hides the AI assistant.
+    Action::ToggleAi,
 ];
 
 /// The current assignment of chords to actions.
@@ -1542,7 +1551,7 @@ mod tests {
             // or stops the evidence log (0.13.0); 2.0.0: Ctrl+Shift+Alt+C opens the case file,
             // Ctrl+Shift+Alt+B shows the runbooks, Ctrl+Shift+Alt+J opens the job overview,
             // Ctrl+Shift+Alt+W switches the workspace, Ctrl+Shift+Alt+H shows the host cockpit,
-            // Ctrl+Shift+Alt+F shows the file browser.
+            // Ctrl+Shift+Alt+F shows the file browser, Ctrl+Shift+Alt+A the AI assistant.
             let with_alt = match letter {
                 "t" => Some(Action::ReopenClosed),
                 "l" => Some(Action::ToggleEvidenceLog),
@@ -1552,6 +1561,7 @@ mod tests {
                 "w" => Some(Action::SwitchWorkspace),
                 "h" => Some(Action::ToggleHostCockpit),
                 "f" => Some(Action::ToggleFiles),
+                "a" => Some(Action::ToggleAi),
                 _ => None,
             };
             assert_eq!(
