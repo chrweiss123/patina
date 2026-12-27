@@ -160,10 +160,14 @@ More in [tmux](tmux.md).
 ```toml
 [ai]
 enabled = true        # false: the AI assistant sends no request
+agent = true          # false: no agent mode (the chat stays)
 ```
 
 - With `enabled = false` the assistant sends nothing to any provider, whatever
   the user set up; the settings page and the chat say so.
+- With `agent = false` the [agent mode](ai-agent.md) cannot start and sends
+  nothing; the chat is not affected. Without the assistant there is no agent
+  mode either.
 - A value that is not understood counts as `false`. The policy can only switch
   the assistant off, never force it on.
 

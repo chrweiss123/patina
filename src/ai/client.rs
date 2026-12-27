@@ -158,7 +158,7 @@ pub fn chat_body(model: &str, messages: &[ChatMessage]) -> String {
 /// without a path gets `/v1`.
 fn api_url(kind: Kind, base: &str, purpose: Purpose) -> String {
     match (kind, purpose) {
-        (Kind::Ollama, Purpose::Chat) => format!("{base}/api/chat"),
+        (Kind::Ollama, Purpose::Chat | Purpose::Agent) => format!("{base}/api/chat"),
         (Kind::Ollama, Purpose::Models) => format!("{base}/api/tags"),
         (Kind::OpenAi, purpose) => {
             let has_path = !crate::urlhost::split(base)
@@ -171,7 +171,7 @@ fn api_url(kind: Kind, base: &str, purpose: Purpose) -> String {
                 format!("{base}/v1")
             };
             match purpose {
-                Purpose::Chat => format!("{root}/chat/completions"),
+                Purpose::Chat | Purpose::Agent => format!("{root}/chat/completions"),
                 Purpose::Models => format!("{root}/models"),
             }
         }
@@ -273,7 +273,7 @@ pub fn execute(
     let url = api_url(kind, &endpoint.base, request.purpose);
     let auth = key.map(|key| format!("Bearer {}", key.expose()));
     let (result, sent) = match request.purpose {
-        Purpose::Chat => {
+        Purpose::Chat | Purpose::Agent => {
             let body = chat_body(&request.provider.model, &request.messages);
             let mut call = agent(endpoint.secure, CHAT_TIMEOUTS)
                 .post(&url)
@@ -322,7 +322,7 @@ pub fn execute(
         Err(AiError::Status(status, text))
     } else {
         match request.purpose {
-            Purpose::Chat => read_chat(kind, &mut counted, cancel, on_text, key),
+            Purpose::Chat | Purpose::Agent => read_chat(kind, &mut counted, cancel, on_text, key),
             Purpose::Models => read_models(kind, &mut counted),
         }
     };

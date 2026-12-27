@@ -218,6 +218,8 @@ pub enum Command {
     StopWatch,
     /// The AI assistant's request log (in its sidebar panel, see `ai/chat_app.rs`).
     AiLog,
+    /// "AI agent": its panel.
+    AiAgent,
 }
 
 /// One line of the palette.
@@ -607,6 +609,14 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
         None,
         None,
         Command::AiLog,
+    ));
+    entries.push(bilingual_entry(
+        "ai:agent".to_owned(),
+        Kind::Action,
+        "AI agent",
+        None,
+        None,
+        Command::AiAgent,
     ));
     broadcast(snapshot, &mut entries);
     recording(snapshot, &mut entries);

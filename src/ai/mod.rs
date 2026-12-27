@@ -30,8 +30,12 @@
 //! - **The chat panel** (`chat_app.rs`): the sidebar panel, its messages ([`chat_app::Msg`]) and
 //!   the entry points (block menu, selection menu, palette, shortcut).
 //!
+//! - **The agent** (`agent/`): a task worked on in steps, reading a chosen folder and proposing
+//!   read-only commands that run only after approval (`[ai] agent` of the policy).
+//!
 //! The settings page is `settings_ai.rs` (Settings → AI assistant).
 
+pub mod agent;
 pub mod chat_app;
 pub mod client;
 pub mod context;
