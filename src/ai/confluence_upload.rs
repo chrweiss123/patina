@@ -317,13 +317,49 @@ fn valid_path(path: &str) -> bool {
             .all(|b| b.is_ascii_graphic() && !matches!(b, b'"' | b'<' | b'>' | b'\\'))
 }
 
-/// A text from the site or the transport, on one line, without the credential.
+/// A text from the site or the transport, on one line, without the credential: neither as
+/// typed, nor its secret half, nor in base64 (as `Basic` sends it), nor the word after an echoed
+/// `Basic` or `Bearer`.
 fn shown(text: &str, token: &Token) -> String {
     let mut text = text.replace(token.expose(), "***");
     if let Some((_, secret)) = token.expose().split_once(':') {
         text = text.replace(secret, "***");
     }
-    upload::shown(&text, token)
+    let encoded = crate::plugin::file::encode_base64(token.expose().as_bytes());
+    text = text.replace(&encoded, "***");
+    text = text.replace(encoded.trim_end_matches('='), "***");
+    upload::shown(&mask_schemes(&text), token)
+}
+
+/// `text` with the word after `Basic ` or `Bearer ` (any case) as `***`.
+fn mask_schemes(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let (mut last, mut i) = (0, 0);
+    while i < bytes.len() {
+        let after = [&b"basic "[..], b"bearer "].iter().find_map(|scheme| {
+            let at = bytes.get(i..i + scheme.len())?;
+            let word = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+            (word && at.eq_ignore_ascii_case(scheme)).then_some(i + scheme.len())
+        });
+        let Some(after) = after else {
+            i += 1;
+            continue;
+        };
+        // ASCII up to here, so every index is on a character boundary.
+        let start = after + bytes[after..].iter().take_while(|&&b| b == b' ').count();
+        let end = text[start..]
+            .find(char::is_whitespace)
+            .map_or(text.len(), |len| start + len);
+        if end > start {
+            out.push_str(&text[last..start]);
+            out += "***";
+            last = end;
+        }
+        i = end.max(after);
+    }
+    out.push_str(&text[last..]);
+    out
 }
 
 #[cfg(test)]
@@ -417,6 +453,30 @@ mod tests {
         );
         // Never shown, not even its secret half.
         assert_eq!(shown("bad ATATT3x here", &cloud), "bad *** here");
+    }
+
+    #[test]
+    fn an_echoed_authorization_header_is_masked() {
+        let cloud = make_token("ops@example.org", "ATATT3x").unwrap();
+        let encoded = crate::plugin::file::encode_base64(b"ops@example.org:ATATT3x");
+        assert_eq!(
+            shown(
+                &format!("bad header Authorization: Basic {encoded} here"),
+                &cloud
+            ),
+            "bad header Authorization: Basic *** here"
+        );
+        assert_eq!(shown(&format!("got {encoded}."), &cloud), "got ***.");
+        assert_eq!(
+            shown(&format!("got {}!", encoded.trim_end_matches('=')), &cloud),
+            "got ***!"
+        );
+        let pat = make_token("", "NjM0Mzk2OTk0").unwrap();
+        assert_eq!(
+            shown("sent AUTHORIZATION: bearer  NjM0Mz… (cut)", &pat),
+            "sent AUTHORIZATION: bearer *** (cut)"
+        );
+        assert_eq!(shown("Basic", &pat), "Basic");
     }
 
     #[test]
