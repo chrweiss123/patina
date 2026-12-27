@@ -177,7 +177,7 @@ Only against trees that would hang Patina:
 |---|---|
 | answer of a `panel` call | 16 MiB of JSON |
 | rows in all tables of a sidebar | 100,000 |
-| other elements | 10,000 |
+| other elements (each badge and property of a `properties` element counts) | 10,000 |
 | nesting of rows and sections | 16 levels |
 | columns of a table | 32 |
 | a text | 8,192 characters |

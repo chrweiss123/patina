@@ -91,7 +91,8 @@ pub const STORE_ENTRY_COST: usize = 32;
 pub const MAX_PANELS: usize = 8;
 /// The largest answer to a `panel` call Patina reads, in bytes (API 3).
 pub const MAX_PANEL_ANSWER: usize = 16 << 20;
-/// Elements of one sidebar (rows and cells of tables not counted).
+/// Elements of one sidebar, each badge and property of a property list counted too (rows and
+/// cells of tables not counted).
 pub const MAX_PANEL_ELEMENTS: usize = 10_000;
 /// How deep rows and sections may nest.
 pub const MAX_PANEL_DEPTH: usize = 16;
