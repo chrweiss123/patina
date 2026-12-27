@@ -49,6 +49,7 @@ pub enum Kind {
     Recovery,
     Workspaces,
     Vpn,
+    Relays,
 }
 
 impl Kind {
@@ -57,7 +58,7 @@ impl Kind {
         not(test),
         allow(dead_code, reason = "the tests go through every kind")
     )]
-    pub const ALL: [Kind; 25] = [
+    pub const ALL: [Kind; 26] = [
         Kind::Config,
         Kind::Hosts,
         Kind::Snippets,
@@ -83,6 +84,7 @@ impl Kind {
         Kind::Recovery,
         Kind::Workspaces,
         Kind::Vpn,
+        Kind::Relays,
     ];
 }
 
@@ -276,6 +278,8 @@ pub const SPECS: &[Spec] = &[
     ),
     // The WireGuard profiles of the pane VPN (2.0.0), new with a version line.
     spec_of(Kind::Vpn, "vpn.toml", "version", 1, 1, true, true),
+    // The relays and paths of remote access (2.0.0), new with a version line.
+    spec_of(Kind::Relays, "relays.toml", "version", 1, 1, true, true),
 ];
 
 const fn spec_of(

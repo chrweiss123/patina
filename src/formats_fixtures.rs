@@ -192,10 +192,13 @@ fn every_version_since_0_2_0_is_covered() {
         }
     }
     // Every versioned kind but the export archive (see transfer/bundle.rs) has old files here,
-    // and so will the workspaces and VPN profiles once a released version has written them (new
+    // and so will the workspaces, VPN profiles and relays once a released version has written them (new
     // in 2.0).
     for kind in Kind::ALL {
-        if !matches!(kind, Kind::Export | Kind::Workspaces | Kind::Vpn) {
+        if !matches!(
+            kind,
+            Kind::Export | Kind::Workspaces | Kind::Vpn | Kind::Relays
+        ) {
             assert!(
                 COVERAGE
                     .iter()

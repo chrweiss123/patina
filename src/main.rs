@@ -142,6 +142,7 @@ mod quit_signal;
 mod recorder;
 mod recovery;
 mod recovery_app;
+mod remote;
 mod render_mode;
 mod reopen;
 mod repo_client;
