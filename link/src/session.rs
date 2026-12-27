@@ -77,8 +77,8 @@ pub enum Role {
     Responder,
 }
 
-/// What a received frame turned out to be.
-#[derive(Debug, PartialEq, Eq)]
+/// What a received frame turned out to be. Its debug output shows only the length of data.
+#[derive(PartialEq, Eq)]
 pub enum Incoming {
     /// Application data (wiped when dropped).
     Data(Zeroizing<Vec<u8>>),
@@ -90,6 +90,18 @@ pub enum Incoming {
     Nothing,
     /// The peer closed the session.
     Closed,
+}
+
+impl std::fmt::Debug for Incoming {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Incoming::Data(d) => write!(f, "Data({} bytes)", d.len()),
+            Incoming::Reply(r) => write!(f, "Reply({} bytes)", r.len()),
+            Incoming::RekeyDone => f.write_str("RekeyDone"),
+            Incoming::Nothing => f.write_str("Nothing"),
+            Incoming::Closed => f.write_str("Closed"),
+        }
+    }
 }
 
 /// Read-only facts about a session, for the security status of a connection.
@@ -495,6 +507,15 @@ mod tests {
         assert_eq!((a.info().epoch, b.info().epoch), (0, 0));
         let f = a.encrypt(b"still", now).unwrap();
         assert!(matches!(b.decrypt(&f, now), Ok(Incoming::Data(_))));
+    }
+
+    /// Decrypted data never shows up in debug output (logs, panics).
+    #[test]
+    fn data_is_not_in_debug_output() {
+        let d = format!("{:?}", Incoming::Data(Zeroizing::new(b"hunter2".to_vec())));
+        assert!(!d.contains("104, 117"), "{d}");
+        assert!(!d.contains("hunter2"), "{d}");
+        assert!(d.contains("7 bytes"), "{d}");
     }
 
     #[test]
