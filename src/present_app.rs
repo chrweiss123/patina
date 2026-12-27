@@ -208,7 +208,7 @@ impl App {
     }
 
     /// The host and user names Patina knows (sorted, no repeats).
-    fn present_names(&self) -> (Vec<String>, Vec<String>) {
+    pub(crate) fn present_names(&self) -> (Vec<String>, Vec<String>) {
         let (mut hosts, mut users) = self.present.listed.clone();
         for tunnel in &self.settings.tunnels.list {
             hosts.push(tunnel.host.clone());

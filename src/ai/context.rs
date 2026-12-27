@@ -104,6 +104,11 @@ pub struct Turn {
     /// The answer as it came (empty until it starts).
     pub answer: String,
     pub state: TurnState,
+    /// The classification level it was sent with (`None`: levels were off); later questions
+    /// send it again, so they count it too.
+    pub level: Option<String>,
+    /// How many places redaction replaced in the request.
+    pub redacted: usize,
 }
 
 /// How far a question got.
@@ -220,6 +225,8 @@ mod tests {
                 refused: 0,
                 cut: false,
             },
+            level: None,
+            redacted: 0,
         }
     }
 

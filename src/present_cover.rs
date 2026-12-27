@@ -638,7 +638,7 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                 size: Some(12),
             }];
         }
-        (Panel::Ai, 0) => {
+        (Panel::Ai, 0 | 1) => {
             use crate::ai::context::{Attachment, Source, Turn, TurnState};
             let _ = app.toggle_sidebar(panel);
             let pane = app.focused().id;
@@ -660,7 +660,15 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                     refused: 0,
                     cut: false,
                 },
+                level: Some("secret".into()),
+                redacted: 2,
             }];
+            if variant == 1 {
+                // Classification levels on: the panel offers the pane's level.
+                app.ai.levels.on = true;
+                app.ai.pane_levels.insert(pane, "internal".into());
+                app.w.ai.level_pane = Some(pane);
+            }
         }
         _ => return None,
     }

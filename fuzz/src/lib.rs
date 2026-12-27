@@ -29,6 +29,7 @@ mod patina {
         pub mod client;
         pub mod extract;
         pub mod gate;
+        pub mod levels;
         pub mod provider;
     }
     pub mod anim;

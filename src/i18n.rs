@@ -43,6 +43,7 @@ mod de_jobs;
 mod de_keymap;
 mod de_keysui;
 mod de_layouts;
+mod de_levels;
 mod de_links;
 mod de_loghl;
 mod de_menu_settings;
@@ -81,8 +82,9 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 70] = [
+const TABLES: [&[(&str, &str)]; 71] = [
     de_ai::ENTRIES,
+    de_levels::ENTRIES,
     de_allsearch::ENTRIES,
     de_alpha2_fixes::ENTRIES,
     de_loghl::ENTRIES,
@@ -637,6 +639,9 @@ pub(crate) mod tests {
             include_str!("ai/keys.rs"),
             include_str!("ai/log.rs"),
             include_str!("ai/provider.rs"),
+            include_str!("ai/levels.rs"),
+            include_str!("ai/levels_app.rs"),
+            include_str!("settings_ai_levels.rs"),
         ] {
             assert_translated(source);
         }

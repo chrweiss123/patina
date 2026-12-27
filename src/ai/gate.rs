@@ -7,11 +7,13 @@
 //! approved targets (the provider must be in the settings, approved for its URL as it is now,
 //! and that URL must be HTTPS or plain HTTP to this computer), and logs that a request passed.
 //!
-//! Later features hook in here as well: classification levels (refuse data above what a
-//! provider may get, fill in [`Request::level`]) and redaction (rewrite the messages before
-//! they leave). They change the request they get and hand it on, or refuse it.
+//! The classification rules (`levels.rs`) are enforced here too, and nowhere else: the policy's
+//! list of providers, the levels (a chat whose data is classified above the provider's level is
+//! refused; [`Request::level`] comes back as the level that counted) and redaction (every text
+//! of the request rewritten before it leaves, [`Approved::redacted`] counts the places).
 
 use super::client::ChatMessage;
+use super::levels::Rules;
 use super::provider::{check_url, Config, Endpoint, Provider, UrlError};
 use crate::i18n::{fill, tr};
 
@@ -42,7 +44,9 @@ pub struct Request {
     pub purpose: Purpose,
     /// What is sent (empty for [`Purpose::Models`]).
     pub messages: Vec<ChatMessage>,
-    /// The classification level of what is sent: `None` until levels exist (the log shows "-").
+    /// The classification level of what is sent, as the caller worked it out (a level name;
+    /// `None`: unclassified, which counts as the highest level while levels are on). After the
+    /// gate: the level that counted, `None` while levels are off (the log shows "-").
     pub level: Option<String>,
 }
 
@@ -73,6 +77,7 @@ impl Request {
 pub struct Approved {
     request: Request,
     endpoint: Endpoint,
+    redacted: usize,
 }
 
 impl Approved {
@@ -83,14 +88,21 @@ impl Approved {
     pub fn endpoint(&self) -> &Endpoint {
         &self.endpoint
     }
+
+    /// How many places redaction replaced in the request (0 while it is off).
+    pub fn redacted(&self) -> usize {
+        self.redacted
+    }
 }
 
 /// What the gate knows: the policy and the settings as they are now.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Context<'a> {
     /// The system policy allows the assistant (`policy::current().ai_allowed()`).
     pub policy_allows: bool,
     pub config: &'a Config,
+    /// Levels, the policy's providers and redaction (`Rules::default()`: none of them).
+    pub rules: Rules,
 }
 
 /// Why the gate kept a request back.
@@ -106,6 +118,10 @@ pub enum Refused {
     NotApproved,
     /// The URL is not one requests may go to.
     Url(UrlError),
+    /// The system policy does not list this provider (`[ai] providers`).
+    ProviderNotAllowed,
+    /// The data is classified above the provider's level (both level names).
+    Level { data: String, provider: String },
 }
 
 impl Refused {
@@ -123,8 +139,23 @@ impl Refused {
                     .to_owned()
             }
             Refused::Url(error) => fill(tr("Not sent: {reason}"), &[("reason", error.message())]),
+            Refused::ProviderNotAllowed => {
+                tr("The system policy does not allow this AI provider.").to_owned()
+            }
+            Refused::Level { data, provider } => fill(
+                tr("Not sent: the data is classified “{data}”, this provider may only get data up to “{provider}”."),
+                &[("data", data), ("provider", provider)],
+            ),
         }
     }
+}
+
+/// The level `request` counts as while levels are on (`None`: levels are off, or the request
+/// sends nothing of the user's): what the request log shows, refused or not.
+pub fn level_of(context: &Context<'_>, request: &Request) -> Option<String> {
+    let rules = &context.rules;
+    (rules.on() && request.purpose == Purpose::Chat)
+        .then(|| rules.name(rules.data_rank(request.level.as_deref())))
 }
 
 /// The gate: the request as it may go out, or why it may not. Called on the UI thread, before
@@ -146,6 +177,38 @@ pub fn check_and_prepare(context: &Context<'_>, request: Request) -> Result<Appr
     if !current.is_approved() {
         return Err(Refused::NotApproved);
     }
+    let rules = &context.rules;
+    if !rules.provider_allowed(
+        &endpoint.host,
+        super::levels::port_of(&endpoint.base, endpoint.secure),
+    ) {
+        return Err(Refused::ProviderNotAllowed);
+    }
+    let mut request = request;
+    request.level = level_of(context, &request);
+    if let Some(data) = &request.level {
+        let provider = rules.provider_rank(&current.id);
+        if provider < rules.data_rank(Some(data)) {
+            return Err(Refused::Level {
+                data: data.clone(),
+                provider: rules.name(provider),
+            });
+        }
+    }
+    let mut redacted = 0;
+    if let Some(options) = &rules.redact {
+        // One redactor for the whole request: the same value keeps its number in every message.
+        let mut redactor = crate::evidence::redact::Redactor::new(options.clone());
+        for message in &mut request.messages {
+            let lines: Vec<String> = message
+                .content
+                .split('\n')
+                .map(|line| redactor.line(line))
+                .collect();
+            message.content = lines.join("\n");
+        }
+        redacted = redactor.counts().values().sum();
+    }
     // Never the messages: only that a request passed, and where to.
     log::info!(
         "AI request ({}) to an approved provider passed the gate ({} bytes of messages)",
@@ -156,7 +219,11 @@ pub fn check_and_prepare(context: &Context<'_>, request: Request) -> Result<Appr
             .map(|message| message.content.len())
             .sum::<usize>()
     );
-    Ok(Approved { request, endpoint })
+    Ok(Approved {
+        request,
+        endpoint,
+        redacted,
+    })
 }
 
 #[cfg(test)]
@@ -182,6 +249,7 @@ mod tests {
         let context = Context {
             policy_allows,
             config,
+            rules: Rules::default(),
         };
         let provider = config.providers[0].clone();
         check_and_prepare(&context, Request::chat(provider, Vec::new()))
@@ -215,6 +283,7 @@ mod tests {
         let context = Context {
             policy_allows: true,
             config: &approved,
+            rules: Rules::default(),
         };
         let mut stale = approved.providers[0].clone();
         stale.url = "http://localhost:9".into();
@@ -228,5 +297,127 @@ mod tests {
             check_and_prepare(&context, Request::models(stale)).unwrap_err(),
             Refused::UnknownProvider
         );
+    }
+
+    /// A context with levels on: provider p1 of level `provider` (`None`: none).
+    fn levelled<'a>(config: &'a Config, provider: Option<&str>) -> Context<'a> {
+        use crate::ai::levels::{Kind, Settings};
+        let mut settings = Settings {
+            on: true,
+            ..Settings::default()
+        };
+        settings.set(Kind::Provider, "p1", provider);
+        Context {
+            policy_allows: true,
+            config,
+            rules: Rules::new(&settings, &crate::policy::AiPolicy::unrestricted()),
+        }
+    }
+
+    fn chat_of(config: &Config, level: Option<&str>) -> Request {
+        Request {
+            level: level.map(str::to_owned),
+            ..Request::chat(
+                config.providers[0].clone(),
+                vec![ChatMessage {
+                    role: super::super::client::Role::User,
+                    content: "mail ops@example.org from 10.1.2.3".into(),
+                }],
+            )
+        }
+    }
+
+    #[test]
+    fn data_never_goes_to_a_provider_with_too_low_a_level() {
+        let url = "http://127.0.0.1:11434";
+        let config = config(url, Some(url));
+        let refused = |data: &str, provider: &str| Refused::Level {
+            data: data.into(),
+            provider: provider.into(),
+        };
+        // Every pair of levels: through only when the provider's is at least the data's.
+        let names = crate::ai::levels::DEFAULT_NAMES;
+        for (p, provider) in names.iter().enumerate() {
+            let context = levelled(&config, Some(provider));
+            for (d, data) in names.iter().enumerate() {
+                let result = check_and_prepare(&context, chat_of(&config, Some(data)));
+                if p >= d {
+                    assert_eq!(result.unwrap().request().level.as_deref(), Some(*data));
+                } else {
+                    assert_eq!(result.unwrap_err(), refused(data, provider));
+                }
+            }
+            // Unclassified data counts as the highest level.
+            let unclassified = check_and_prepare(&context, chat_of(&config, None));
+            assert_eq!(unclassified.is_ok(), *provider == "secret", "{provider}");
+        }
+        // A provider without a level gets only the lowest level's data.
+        let context = levelled(&config, None);
+        assert!(check_and_prepare(&context, chat_of(&config, Some("public"))).is_ok());
+        assert_eq!(
+            check_and_prepare(&context, chat_of(&config, Some("internal"))).unwrap_err(),
+            refused("internal", "public")
+        );
+        assert_eq!(
+            level_of(&context, &chat_of(&config, None)).as_deref(),
+            Some("secret")
+        );
+        // The model list sends nothing of the user's: no level counts.
+        let models = Request::models(config.providers[0].clone());
+        assert_eq!(level_of(&context, &models), None);
+        assert!(check_and_prepare(&context, models).is_ok());
+        // Levels off: no level at all, whatever the request says.
+        let off = Context {
+            policy_allows: true,
+            config: &config,
+            rules: Rules::default(),
+        };
+        let passed = check_and_prepare(&off, chat_of(&config, Some("secret"))).unwrap();
+        assert_eq!(passed.request().level, None);
+        assert_eq!(passed.redacted(), 0);
+    }
+
+    #[test]
+    fn the_policy_list_and_redaction_apply_to_every_request() {
+        let url = "http://127.0.0.1:11434";
+        let config = config(url, Some(url));
+        let mut policy =
+            crate::policy::parse("[ai]\nproviders = [\"127.0.0.1:11434\"]\nredact = true\n")
+                .policy
+                .ai;
+        let context = Context {
+            policy_allows: true,
+            config: &config,
+            rules: Rules::new(&crate::ai::levels::Settings::default(), &policy),
+        };
+        let passed = check_and_prepare(&context, chat_of(&config, None)).unwrap();
+        let sent = &passed.request().messages[0].content;
+        assert!(
+            !sent.contains("10.1.2.3") && !sent.contains("ops@example.org"),
+            "{sent}"
+        );
+        assert!(
+            sent.contains("[IP-1]") && sent.contains("[EMAIL-1]"),
+            "{sent}"
+        );
+        assert_eq!(passed.redacted(), 2);
+        policy.providers = crate::policy::parse("[ai]\nproviders = [\"ai.example.org\"]\n")
+            .policy
+            .ai
+            .providers;
+        let context = Context {
+            policy_allows: true,
+            config: &config,
+            rules: Rules::new(&crate::ai::levels::Settings::default(), &policy),
+        };
+        for request in [
+            chat_of(&config, None),
+            Request::models(config.providers[0].clone()),
+        ] {
+            assert_eq!(
+                check_and_prepare(&context, request).unwrap_err(),
+                Refused::ProviderNotAllowed
+            );
+        }
     }
 }

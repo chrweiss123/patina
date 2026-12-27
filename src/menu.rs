@@ -64,6 +64,8 @@ pub enum Message {
     Watch(PaneId),
     /// "Ask AI about the selection": the AI chat with the pane's selection attached.
     AskAi(PaneId),
+    /// "AI level for this pane…": the AI panel with the pane's classification level.
+    AiLevel(PaneId),
 }
 
 /// The entries for a pane's scrollback (saving, opening, bookmarks); only while no full-screen
@@ -235,6 +237,8 @@ pub struct Setup {
     pub plugin_commands: bool,
     /// The AI assistant is ready (on, allowed, a provider approved): "Ask AI …" is offered.
     pub ai: bool,
+    /// Classification levels are on: "AI level for this pane…" is offered.
+    pub ai_levels: bool,
 }
 
 /// Which menu an entry belongs to (the settings list groups by it).
@@ -473,6 +477,13 @@ pub const ENTRIES: &[EntryDef] = &[
         Some("Only with a selection and the AI assistant set up"),
     ),
     def(
+        "ai_level",
+        "AI level for this pane…",
+        Place::Pane,
+        Elsewhere::Shortcut(Action::ToggleAi),
+        Some("Only with AI classification levels on"),
+    ),
+    def(
         "block.copy_command",
         "Copy command",
         Place::Block,
@@ -618,6 +629,7 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::ResetTerminal(_) => Some("reset_terminal"),
         Message::Watch(_) => Some("watch"),
         Message::AskAi(_) => Some("ask_ai"),
+        Message::AiLevel(_) => Some("ai_level"),
     }
 }
 
@@ -733,6 +745,14 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 message: Message::AskAi(pane),
             });
         }
+    }
+    // The pane's classification level for the AI assistant.
+    if let (Some(pane), true, false) = (state.reset, state.setup.ai_levels, state.block_only) {
+        extras.push(Extra {
+            label: "AI level for this pane…",
+            glyph: Glyph::Shield,
+            message: Message::AiLevel(pane),
+        });
     }
     if let (Some((pane, excluded)), false) = (state.broadcast, state.block_only) {
         extras.push(Extra {

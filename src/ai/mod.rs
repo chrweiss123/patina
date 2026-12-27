@@ -25,6 +25,10 @@
 //!   `App::ai_active` answers for a pane (provider and model while active); the "AI mode"
 //!   indicator at the pane's top right (`chat_app.rs`, `App::ai_indicator`) shows it always
 //!   while active.
+//! - **Classification levels and redaction** (`levels.rs`, `levels_app.rs`): [`levels::Rules`]
+//!   in the gate's context; a caller sets [`gate::Request::level`] to the level of what it sends
+//!   (`App::ai_level_of_panes`), unclassified when it cannot tell (the highest level then).
+//!   `App::ai_request_counted` also says how many places redaction replaced.
 //! - **Commands in answers** (`extract.rs`): [`extract::commands`], with limits (fuzz target
 //!   `ai_reply`).
 //! - **The chat panel** (`chat_app.rs`): the sidebar panel, its messages ([`chat_app::Msg`]) and
@@ -40,6 +44,8 @@ pub mod extract;
 pub mod fake_server;
 pub mod gate;
 pub mod keys;
+pub mod levels;
+mod levels_app;
 pub mod log;
 pub mod provider;
 
@@ -64,6 +70,12 @@ pub struct Ai {
     pub models: BTreeMap<String, Result<Vec<String>, String>>,
     /// The result of the last action of the settings page, shown there.
     pub notice: Option<String>,
+    /// Classification levels and redaction as in `ai-levels.toml`.
+    pub levels: levels::Settings,
+    /// `ai-levels.toml` (`None`: no config folder, tests).
+    pub levels_path: Option<PathBuf>,
+    /// The levels given to panes (by "AI level for this pane…"), for as long as Patina runs.
+    pub pane_levels: BTreeMap<crate::session::PaneId, String>,
     store: Arc<dyn SecretStore>,
     /// Tests: the work that would run on threads, run by the test.
     #[cfg(test)]
@@ -79,6 +91,9 @@ impl Default for Ai {
             key_states: BTreeMap::new(),
             models: BTreeMap::new(),
             notice: None,
+            levels: levels::Settings::default(),
+            levels_path: None,
+            pane_levels: BTreeMap::new(),
             store: new_store(),
             #[cfg(test)]
             jobs: Vec::new(),
@@ -112,10 +127,21 @@ impl Ai {
             }
             None => provider::Config::default(),
         };
+        let levels_path = config_file.map(levels::path_beside);
+        let levels = match &levels_path {
+            Some(path) => {
+                let (levels, problems) = levels::load(path);
+                notices.extend(problems);
+                levels
+            }
+            None => levels::Settings::default(),
+        };
         Ai {
             config,
             path,
             log: Arc::new(Mutex::new(log::RequestLog::open(state_dir))),
+            levels,
+            levels_path,
             ..Ai::default()
         }
     }

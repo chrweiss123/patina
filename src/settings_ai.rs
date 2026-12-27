@@ -45,6 +45,8 @@ pub struct PageData {
     /// The result of the last action.
     pub notice: Option<String>,
     pub policy_allows: bool,
+    /// Classification levels and redaction (see `settings_ai_levels.rs`).
+    pub levels: crate::settings_ai_levels::Data,
 }
 
 /// A text field of the form.
@@ -72,6 +74,8 @@ pub enum Msg {
     ListModels,
     Confirm,
     Cancel,
+    /// A message of the classification sections.
+    Levels(crate::settings_ai_levels::Msg),
 }
 
 /// What the application is asked to do.
@@ -87,6 +91,8 @@ pub enum Request {
     Delete(String),
     RemoveKey(String),
     ListModels(String),
+    /// Keep and save these classification settings.
+    Levels(crate::ai::levels::Settings),
 }
 
 /// The provider being edited.
@@ -140,6 +146,8 @@ pub struct State {
     pub data: PageData,
     pub form: Option<Form>,
     pub ask: Option<Ask>,
+    /// What is typed in the classification sections.
+    pub levels: crate::settings_ai_levels::Form,
 }
 
 impl State {
@@ -195,6 +203,12 @@ impl State {
                 return Some(Request::ListModels(form.id.clone()));
             }
             Msg::Cancel => self.ask = None,
+            Msg::Levels(msg) => {
+                return self
+                    .levels
+                    .update(msg, &self.data.levels)
+                    .map(Request::Levels);
+            }
             Msg::Confirm => {
                 return match self.ask.take()? {
                     Ask::Save { provider, key, .. } => {
@@ -302,6 +316,11 @@ pub fn view(state: &State) -> Element<'_, Message> {
     if let Some(form) = &state.form {
         sections.push(editor_section(state, form));
     }
+    sections.extend(crate::settings_ai_levels::sections(
+        &data.levels,
+        &data.config.providers,
+        &state.levels,
+    ));
     page(sections)
 }
 
@@ -316,7 +335,15 @@ fn list_section(state: &State) -> Element<'_, Message> {
     }
     let group = focus::new_group();
     for provider in &data.config.providers {
-        let badge = (!provider.is_approved()).then(|| tr("not approved"));
+        let allowed = crate::ai::provider::check_url(&provider.url).is_ok_and(|endpoint| {
+            let port = crate::ai::levels::port_of(&endpoint.base, endpoint.secure);
+            data.levels.policy.provider_allowed(&endpoint.host, port)
+        });
+        let badge = if !allowed {
+            Some(tr("not allowed by the system policy"))
+        } else {
+            (!provider.is_approved()).then(|| tr("not approved"))
+        };
         let hint = format!(
             "{} · {} · {}",
             provider.kind.label(),

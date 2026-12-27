@@ -20,6 +20,7 @@ impl App {
             no_rules: self.settings.rules.list.is_empty(),
             plugin_commands: !self.plugin_palette_commands().is_empty(),
             ai: self.ai.ready(),
+            ai_levels: self.ai.ready() && self.ai_level_rules().on(),
         };
         state.block_table = state
             .block
@@ -113,6 +114,7 @@ mod tests {
                     no_rules: true,
                     plugin_commands: false,
                     ai: false,
+                    ai_levels: false,
                 }
             );
         }

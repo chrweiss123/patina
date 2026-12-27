@@ -99,6 +99,10 @@ pub enum Msg {
     },
     /// An answer for the settings page (work on a thread).
     Page(Reply),
+    /// "AI level for this pane…" (context menu): the panel with this pane's level.
+    ChooseLevel(PaneId),
+    /// Give the pane its own level (a position among the level names; `None`: none).
+    PaneLevel(PaneId, Option<usize>),
 }
 
 /// An answer for the settings page, taken once.
@@ -156,6 +160,8 @@ pub struct State {
     pub notice: Option<String>,
     /// The provider of the conversation's last question, for the indicator (`name/model`).
     pub used: Option<String>,
+    /// The pane whose level the panel offers (from its context menu; else the focused one).
+    pub level_pane: Option<PaneId>,
     /// The number of the request under way; answers of older ones are dropped.
     gen: u64,
     cancel: Option<Arc<AtomicBool>>,
@@ -210,6 +216,7 @@ impl App {
         gate::Context {
             policy_allows: crate::policy::current().ai_allowed(),
             config: &self.ai.config,
+            rules: self.ai_rules(),
         }
     }
 
@@ -229,23 +236,36 @@ impl App {
         request: gate::Request,
         route: Route,
     ) -> Result<(Task<Message>, Arc<AtomicBool>), Refused> {
+        self.ai_request_counted(request, route)
+            .map(|(task, cancel, _)| (task, cancel))
+    }
+
+    /// [`App::ai_request`], and how many places redaction replaced in what is sent.
+    pub(crate) fn ai_request_counted(
+        &mut self,
+        request: gate::Request,
+        route: Route,
+    ) -> Result<(Task<Message>, Arc<AtomicBool>, usize), Refused> {
+        let context = self.ai_gate_context();
         let base = log::Entry {
             at: crate::clock::now_secs(),
             provider: request.provider.name.clone(),
             model: request.provider.model.clone(),
-            level: request.level.clone().unwrap_or_else(|| "-".to_owned()),
+            level: gate::level_of(&context, &request).unwrap_or_else(|| "-".to_owned()),
             purpose: request.purpose.id().to_owned(),
             sent: 0,
             received: 0,
             outcome: "refused".to_owned(),
         };
-        let approved = match gate::check_and_prepare(&self.ai_gate_context(), request) {
+        let checked = gate::check_and_prepare(&context, request);
+        let approved = match checked {
             Ok(approved) => approved,
             Err(refused) => {
                 self.ai_log_request(base);
                 return Err(refused);
             }
         };
+        let redacted = approved.redacted();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = cancel.clone();
         let store = self.ai.store();
@@ -287,7 +307,7 @@ impl App {
             }
             emit(route(Event::Finished(exchange.result)));
         }));
-        Ok((task, cancel))
+        Ok((task, cancel, redacted))
     }
 
     /// Runs `job` on a thread; its messages come back as they are produced.
@@ -342,6 +362,12 @@ impl App {
     /// The text of the indicator of an AI active pane.
     pub(crate) fn ai_indicator_text(&self, pane: PaneId) -> Option<String> {
         let label = self.ai_active(pane)?;
+        if let Some(level) = self.ai_indicator_level(pane) {
+            return Some(fill(
+                tr("AI mode • {level}"),
+                &[("level", &self.present_text(level))],
+            ));
+        }
         Some(if label.is_empty() {
             tr("AI mode").to_owned()
         } else {
@@ -513,6 +539,12 @@ impl App {
                     self.ai_page_event(event);
                 }
             }
+            Msg::ChooseLevel(pane) => {
+                let task = self.ai_show();
+                self.w.ai.level_pane = Some(pane);
+                return task;
+            }
+            Msg::PaneLevel(pane, rank) => self.ai_set_pane_level(pane, rank),
         }
         Task::none()
     }
@@ -540,18 +572,36 @@ impl App {
                 Some(tr("The conversation is too long; start a new chat.").to_owned());
             return Task::none();
         }
+        // The level of what goes out: the panes it comes from and the earlier questions.
+        let rules = self.ai_level_rules();
+        let mut panes: Vec<PaneId> = state.chat.pending.iter().map(|a| a.pane).collect();
+        panes.push(self.focused().id);
+        let earlier = state
+            .chat
+            .turns
+            .iter()
+            .filter(|turn| matches!(turn.state, TurnState::Answered { .. }))
+            .map(|turn| turn.level.as_deref());
+        let level = self.ai_level_of_panes(&rules, &panes, earlier);
+        let counted = rules
+            .on()
+            .then(|| rules.name(rules.data_rank(level.as_deref())));
+        let request = gate::Request {
+            level,
+            ..gate::Request::chat(provider.clone(), messages)
+        };
         let gen = self.w.ai.gen + 1;
         let key = self.w.key;
         let route: Route = Arc::new(move |event| {
             Message::For(key, Box::new(panel_message(Msg::Chat { gen, event })))
         });
         let label = provider.label();
-        match self.ai_request(gate::Request::chat(provider, messages), route) {
+        match self.ai_request_counted(request, route) {
             Err(refused) => {
                 self.w.ai.notice = Some(refused.message());
                 Task::none()
             }
-            Ok((task, cancel)) => {
+            Ok((task, cancel, redacted)) => {
                 let pane = self.focused().id;
                 let state = &mut self.w.ai;
                 state.gen = gen;
@@ -565,6 +615,8 @@ impl App {
                     pane: Some(pane),
                     answer: String::new(),
                     state: TurnState::Waiting,
+                    level: counted,
+                    redacted,
                 });
                 state.question.clear();
                 Task::batch([
@@ -793,6 +845,9 @@ impl App {
                 top.push(overlay::hint(selected.label));
             }
         }
+        if let Some(level) = self.ai_level_row(state) {
+            top.push(level);
+        }
         // The conversation.
         let mut rows: Vec<Element<'a, Message>> = Vec::new();
         if state.chat.turns.is_empty() {
@@ -898,6 +953,13 @@ impl App {
                 PillKind::Neutral,
             ));
         }
+        if turn.redacted > 0 {
+            parts.push(overlay::hint(count_text(
+                turn.redacted,
+                "1 place was redacted before sending.",
+                "{count} places were redacted before sending.",
+            )));
+        }
         if !turn.answer.is_empty() {
             parts.push(
                 text(self.present_text(turn.answer.clone()))
@@ -969,6 +1031,7 @@ impl App {
             models: self.ai.models.clone(),
             notice: self.ai.notice.clone(),
             policy_allows: crate::policy::current().ai_allowed(),
+            levels: self.ai_levels_page_data(),
         };
         if let Some(dialog) = &mut self.settings_dialog {
             if dialog.ai.data != data {
@@ -1072,6 +1135,7 @@ impl App {
                 self.ai.models.remove(&id);
                 self.ai.key_states.remove(&id);
                 self.ai_save();
+                self.ai_forget_provider_level(&id);
                 let store = self.ai.store();
                 self.ai_job(Box::new(move |emit| {
                     let result = keys::delete(store.as_ref(), &id).or_else(|error| match error {
@@ -1103,6 +1167,10 @@ impl App {
                 }))
             }
             PageRequest::ListModels(id) => self.ai_list_models(&id),
+            PageRequest::Levels(settings) => {
+                self.ai_set_levels(settings);
+                Task::none()
+            }
         };
         self.ai_page_refresh();
         task
