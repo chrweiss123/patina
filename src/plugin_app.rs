@@ -51,6 +51,8 @@ use crate::{
 };
 use crate::{ticker, updater};
 
+#[cfg(test)]
+mod compat;
 pub(crate) mod file;
 mod repos;
 mod trusted;
