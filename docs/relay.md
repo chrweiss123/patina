@@ -42,6 +42,13 @@ the device proves it by signing the connection, the relay knows only a hash of t
   code, the relay fingerprint and, with `public_address` set, a `patina-relay://…` line to paste
   into Patina. Patina makes a new access key, keeps it in the keyring and redeems the code with
   it; the relay stores the key's verifier under the name `laptop`.
+  The link has the form
+  `patina-relay://HOST[:PORT][/PATH]?mode=tls|wss|proxy&fp=FINGERPRINT&code=CODE` (IPv6
+  addresses in brackets; `proxy` for a relay behind a reverse proxy, whose `public_address` is
+  the proxy's host and path). Because it carries the fingerprint, redeeming it pins the relay
+  with no trust on first use. A relay added by hand (without a link) is first probed: Patina
+  shows the fingerprint the relay proves and pins it only after you compared it with the output
+  of `patina-relay fingerprint`.
 - **Access keys in the config**: `patina-relay key new pc` prints a key for the device
   (`PRK1-…`, shown once) and a `[[access_keys]]` entry (id and verifier, not secret) for
   `relay.toml`. Restart to apply.

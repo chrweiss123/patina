@@ -10,7 +10,7 @@
 use crate::identity;
 use crate::tls;
 use patina_link::relay::{
-    self as link, RelayAddress, RelayError, RelayFrame, MAX_RELAY_FRAME_LEN, RELAY_PROTOCOL_VERSION,
+    self as link, RelayAddress, RelayError, RelayFrame, StreamDecoder, RELAY_PROTOCOL_VERSION,
 };
 use patina_link::AccessKey;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -187,7 +187,8 @@ impl Write for Stream {
 }
 
 enum Frames {
-    Prefixed(Stream),
+    /// The decoder keeps a partly received frame across read timeouts.
+    Prefixed(Stream, StreamDecoder),
     Ws(Box<WebSocket<Stream>>),
 }
 
@@ -210,6 +211,23 @@ fn ws_err(e: tungstenite::Error) -> Error {
 impl Client {
     /// Connects and checks the relay's identity; the access key is not sent yet.
     pub fn connect(options: &Options) -> Result<Self, Error> {
+        Self::open(options, true)
+    }
+
+    /// First contact with a relay added by hand: connects like [`Client::connect`] but does not
+    /// compare the fingerprint with `options.fingerprint`. The hello signature is still checked
+    /// against the key the relay shows (and the TLS channel binding). Sends nothing else and
+    /// closes; the caller shows `info.fingerprint` to the user to confirm before pinning it.
+    /// (A relay registered from a `patina-relay://` invitation needs no probe: the invitation
+    /// carries the fingerprint.)
+    pub fn probe(options: &Options) -> Result<Info, Error> {
+        let client = Self::open(options, false)?;
+        let info = client.info.clone();
+        client.close();
+        Ok(info)
+    }
+
+    fn open(options: &Options, check_pin: bool) -> Result<Self, Error> {
         let mut last = io::Error::new(io::ErrorKind::NotFound, "no address");
         let mut tcp = None;
         for addr in (options.host.as_str(), options.port).to_socket_addrs()? {
@@ -258,7 +276,7 @@ impl Client {
             }
         };
         let frames = match &options.mode {
-            Mode::Tls => Frames::Prefixed(stream),
+            Mode::Tls => Frames::Prefixed(stream, StreamDecoder::new()),
             Mode::Wss { path } | Mode::Proxy { path, .. } | Mode::PlainWs { path } => {
                 let scheme = if matches!(options.mode, Mode::PlainWs { .. }) {
                     "ws"
@@ -299,7 +317,7 @@ impl Client {
         // A fingerprint is public; compared in constant time anyway, it costs nothing.
         let pinned =
             subtle::ConstantTimeEq::ct_eq(fingerprint.as_bytes(), options.fingerprint.as_bytes());
-        if !bool::from(pinned) {
+        if check_pin && !bool::from(pinned) {
             return Err(Error::Identity);
         }
         client.challenge = link::verify_hello(&hello, identity, &nonce, &client.binding)
@@ -312,7 +330,7 @@ impl Client {
     pub fn send_frame(&mut self, frame: &RelayFrame) -> Result<(), Error> {
         let frame = frame.encode();
         match &mut self.frames {
-            Frames::Prefixed(s) => {
+            Frames::Prefixed(s, _) => {
                 let len = u32::try_from(frame.len()).map_err(|_| Error::Protocol)?;
                 s.write_all(&len.to_be_bytes())?;
                 s.write_all(&frame)?;
@@ -325,22 +343,28 @@ impl Client {
 
     /// The next frame from the relay (`Deliver`, `Unreachable`, `Pong`, ...); a refusal is an
     /// error. Waits up to the read timeout.
+    ///
+    /// Resumable: when the read timeout strikes in the middle of a frame, the error is
+    /// `Io(WouldBlock or TimedOut)` and the bytes received so far are kept for the next call.
     pub fn recv(&mut self) -> Result<RelayFrame, Error> {
         let frame = match &mut self.frames {
-            Frames::Prefixed(s) => {
-                let mut len = [0u8; 4];
-                s.read_exact(&mut len)?;
-                let len = u32::from_be_bytes(len) as usize;
-                if len > MAX_RELAY_FRAME_LEN {
-                    return Err(Error::Protocol);
+            Frames::Prefixed(s, decoder) => loop {
+                match decoder.next_frame() {
+                    Ok(Some(frame)) => break Decoded::Frame(frame),
+                    Ok(None) => {}
+                    Err(_) => return Err(Error::Protocol),
                 }
-                let mut frame = vec![0u8; len];
-                s.read_exact(&mut frame)?;
-                frame
-            }
+                let mut buf = [0u8; 16 * 1024];
+                match s.read(&mut buf) {
+                    Ok(0) => return Err(Error::Io(io::ErrorKind::UnexpectedEof.into())),
+                    Ok(n) => decoder.push(&buf[..n]),
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Err(e) => return Err(Error::Io(e)),
+                }
+            },
             Frames::Ws(ws) => loop {
                 match ws.read().map_err(ws_err)? {
-                    Message::Binary(data) => break data.to_vec(),
+                    Message::Binary(data) => break Decoded::Bytes(data.to_vec()),
                     Message::Close(_) => {
                         return Err(Error::Io(io::ErrorKind::ConnectionAborted.into()))
                     }
@@ -348,7 +372,11 @@ impl Client {
                 }
             },
         };
-        match RelayFrame::decode(&frame).map_err(|_| Error::Protocol)? {
+        let frame = match frame {
+            Decoded::Frame(f) => f,
+            Decoded::Bytes(b) => RelayFrame::decode(&b).map_err(|_| Error::Protocol)?,
+        };
+        match frame {
             RelayFrame::Error(reason) => Err(Error::Refused(reason)),
             frame => Ok(frame),
         }
@@ -428,5 +456,138 @@ impl Client {
             let _ = ws.flush();
         }
         let _ = self.tcp.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+/// A received frame: already decoded (stream) or still bytes (WebSocket).
+enum Decoded {
+    Frame(RelayFrame),
+    Bytes(Vec<u8>),
+}
+
+/// How an invitation says to reach the relay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InviteMode {
+    /// [`Mode::Tls`].
+    Tls,
+    /// [`Mode::Wss`] with `path`.
+    Wss,
+    /// [`Mode::Proxy`] with `path` (the caller adds the root certificates).
+    Proxy,
+}
+
+/// What `patina-relay invite` prints for Patina:
+/// `patina-relay://HOST[:PORT][/PATH]?mode=tls|wss|proxy&fp=FINGERPRINT&code=CODE`.
+/// Redeeming it pins the fingerprint it carries, so no trust on first use is needed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invitation {
+    pub host: String,
+    pub port: u16,
+    pub path: String,
+    pub mode: InviteMode,
+    /// In the form of [`identity::fingerprint`].
+    pub fingerprint: String,
+    pub code: String,
+}
+
+impl Invitation {
+    /// Parses an invitation link; `None` when anything is missing or malformed.
+    pub fn parse(text: &str) -> Option<Self> {
+        let rest = text.trim().strip_prefix("patina-relay://")?;
+        let (location, query) = rest.split_once('?')?;
+        let (authority, path) = match location.find('/') {
+            Some(i) => (&location[..i], location[i..].to_string()),
+            None => (location, "/".to_string()),
+        };
+        let (mut mode, mut fingerprint, mut code) = (None, None, None);
+        for pair in query.split('&') {
+            match pair.split_once('=')? {
+                ("mode", "tls") => mode = Some(InviteMode::Tls),
+                ("mode", "wss") => mode = Some(InviteMode::Wss),
+                ("mode", "proxy") => mode = Some(InviteMode::Proxy),
+                ("fp", v) => fingerprint = normalize_fingerprint(v),
+                ("code", v) => code = crate::codes::invite_hash(v).map(|_| v.to_string()),
+                _ => return None,
+            }
+        }
+        let mode = mode?;
+        let default_port = if mode == InviteMode::Proxy { 443 } else { 7443 };
+        let (host, port) = match authority.rsplit_once(':') {
+            Some((h, p)) if !h.ends_with(':') && !p.contains(']') => (h, p.parse().ok()?),
+            _ => (authority, default_port),
+        };
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        let host_ok = !host.is_empty()
+            && host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b':');
+        let path_ok = path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/-_.~".contains(&b));
+        let (fingerprint, code) = (fingerprint?, code?);
+        (host_ok && path_ok && port != 0).then(|| Invitation {
+            host: host.to_string(),
+            port,
+            path,
+            mode,
+            fingerprint,
+            code,
+        })
+    }
+}
+
+/// A fingerprint given as 64 hex digits, with or without colons, in the form of
+/// [`identity::fingerprint`].
+pub fn normalize_fingerprint(text: &str) -> Option<String> {
+    let hex: String = text
+        .chars()
+        .filter(|c| *c != ':')
+        .collect::<String>()
+        .to_lowercase();
+    (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then(|| {
+        (0..16)
+            .map(|i| &hex[i * 4..i * 4 + 4])
+            .collect::<Vec<_>>()
+            .join(":")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invitation_links_parse_strictly() {
+        let fp = "ab12".repeat(16);
+        let code = "abcd-efgh-ijkm-npqr-stuv-wxyz-2345-6789";
+        let link = format!("patina-relay://relay.example.org:7443?mode=tls&fp={fp}&code={code}");
+        let inv = Invitation::parse(&link).unwrap();
+        assert_eq!(
+            (inv.host.as_str(), inv.port, inv.mode.clone()),
+            ("relay.example.org", 7443, InviteMode::Tls)
+        );
+        assert_eq!(inv.fingerprint, normalize_fingerprint(&fp).unwrap());
+        assert_eq!(inv.code, code);
+        let proxy = Invitation::parse(&format!(
+            "patina-relay://relay.example.org/patina?mode=proxy&fp={fp}&code={code}"
+        ))
+        .unwrap();
+        assert_eq!((proxy.port, proxy.path.as_str()), (443, "/patina"));
+        let v6 = Invitation::parse(&format!(
+            "patina-relay://[fd00::1]:7000?mode=wss&fp={fp}&code={code}"
+        ))
+        .unwrap();
+        assert_eq!((v6.host.as_str(), v6.port), ("fd00::1", 7000));
+        for bad in [
+            format!("https://relay?mode=tls&fp={fp}&code={code}"),
+            format!("patina-relay://relay?mode=tls&fp=ab12&code={code}"),
+            format!("patina-relay://relay?mode=tls&fp={fp}&code=short"),
+            format!("patina-relay://relay?mode=udp&fp={fp}&code={code}"),
+            format!("patina-relay://re lay?mode=tls&fp={fp}&code={code}"),
+            format!("patina-relay://relay;rm?mode=tls&fp={fp}&code={code}"),
+            format!("patina-relay://relay?mode=tls&fp={fp}"),
+        ] {
+            assert_eq!(Invitation::parse(&bad), None, "{bad}");
+        }
     }
 }

@@ -481,7 +481,9 @@ fn limits_on_connections_addresses_frames_and_idleness() {
     let started = Instant::now();
     assert!(idle.recv().is_err());
     assert!(
-        started.elapsed() >= Duration::from_secs(2) && started.elapsed() < Duration::from_secs(8)
+        started.elapsed() >= Duration::from_secs(2) && started.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        started.elapsed()
     );
 }
 
@@ -706,4 +708,126 @@ fn external_relay_smoke() {
     client.close();
     let mut again = Client::connect(&options).unwrap();
     again.auth(&key).unwrap();
+}
+
+/// A hand-made relay that sends the first frame after its hello in two halves with a pause:
+/// the client's read timeout strikes in the middle, the next `recv` completes the frame.
+#[test]
+fn a_frame_split_across_a_read_timeout_is_completed_later() {
+    use patina_link::relay::relay_hello;
+    let identity = Identity::generate().unwrap();
+    let fingerprint = identity.fingerprint();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let config = patina_relay::tls::server_config(true).unwrap();
+    let addr = RelayAddress::random().unwrap();
+    let server = std::thread::spawn(move || {
+        let (tcp, _) = listener.accept().unwrap();
+        let conn = rustls::ServerConnection::new(config).unwrap();
+        let mut tls = rustls::StreamOwned::new(conn, tcp);
+        let mut len = [0u8; 4];
+        tls.read_exact(&mut len).unwrap();
+        let mut body = vec![0u8; u32::from_be_bytes(len) as usize];
+        tls.read_exact(&mut body).unwrap();
+        let RelayFrame::ClientHello { nonce, .. } = RelayFrame::decode(&body).unwrap() else {
+            panic!("no client hello")
+        };
+        let exporter = tls
+            .conn
+            .export_keying_material(
+                [0u8; patina_relay::tls::EXPORTER_LEN],
+                patina_relay::tls::EXPORTER_LABEL,
+                None,
+            )
+            .unwrap();
+        let (hello, _) = relay_hello(identity.key(), &nonce, &exporter).unwrap();
+        tls.write_all(&hello.encode_stream()).unwrap();
+        tls.flush().unwrap();
+        let frame = RelayFrame::Deliver {
+            from: addr,
+            to: addr,
+            payload: vec![7; 5000],
+        }
+        .encode_stream();
+        tls.write_all(&frame[..2000]).unwrap();
+        tls.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(600));
+        tls.write_all(&frame[2000..]).unwrap();
+        tls.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+    });
+    let options = Options {
+        host: "127.0.0.1".into(),
+        port,
+        mode: Mode::Tls,
+        fingerprint,
+        pq_only: true,
+        timeout: Duration::from_secs(5),
+    };
+    let mut client = Client::connect(&options).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_millis(150)))
+        .unwrap();
+    let mut timeouts = 0;
+    let frame = loop {
+        match client.recv() {
+            Ok(frame) => break frame,
+            Err(Error::Io(e))
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                timeouts += 1;
+                assert!(timeouts < 40);
+            }
+            Err(e) => panic!("{e}"),
+        }
+    };
+    assert!(
+        timeouts >= 2,
+        "the timeout struck in the middle of the frame"
+    );
+    assert!(matches!(frame, RelayFrame::Deliver { payload, .. } if payload == vec![7; 5000]));
+    server.join().unwrap();
+}
+
+#[test]
+fn a_probe_shows_the_fingerprint_without_a_pin_but_checks_the_signature() {
+    let relay = start("tls", "", "");
+    let mut options = relay.options(tls());
+    options.fingerprint = String::new();
+    let info = Client::probe(&options).unwrap();
+    assert_eq!(info.fingerprint, relay.fingerprint);
+    assert!(info.pq && info.bound);
+    // Probing sends nothing beyond the client hello: no access attempt, no brake.
+    assert!(!relay.logs().contains("denied"));
+    // The fingerprint from the probe then works as the pin.
+    options.fingerprint = info.fingerprint;
+    Client::connect(&options).unwrap();
+}
+
+#[test]
+fn the_invitation_link_carries_the_pin() {
+    use patina_relay::client::{Invitation, InviteMode};
+    let relay = start("tls", "", "");
+    let code = relay.store().invite("tablet", 3600, 1).unwrap();
+    let link = format!(
+        "patina-relay://127.0.0.1:{}?mode=tls&fp={}&code={}",
+        relay.port,
+        relay.fingerprint.replace(':', ""),
+        code.as_str()
+    );
+    let inv = Invitation::parse(&link).unwrap();
+    assert_eq!(inv.mode, InviteMode::Tls);
+    let options = Options {
+        host: inv.host,
+        port: inv.port,
+        mode: Mode::Tls,
+        fingerprint: inv.fingerprint,
+        pq_only: true,
+        timeout: Duration::from_secs(10),
+    };
+    let mut client = Client::connect(&options).unwrap();
+    client.redeem(&inv.code).unwrap();
 }

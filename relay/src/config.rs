@@ -89,7 +89,8 @@ pub struct Config {
     pub listen: Listen,
     /// The writable state folder: identity key, invitations, redeemed access keys.
     pub state_dir: PathBuf,
-    /// Host name or address clients use; only printed into invitations.
+    /// Host name or address (and port; behind a proxy host and path) clients use; only
+    /// printed into invitation links.
     #[serde(default)]
     pub public_address: Option<String>,
     #[serde(default)]
