@@ -40,8 +40,9 @@ A code works for one attempt only: a wrong code, a third device or anything that
 fit uses it up, and nothing is stored. The QR code also pins this device's fingerprint, so
 only this device can answer it. While presentation mode is on, codes are not shown.
 
-Pairing needs a way to meet: a registered relay or the direct path (sections further down on
-the same page).
+Pairing meets on a relay that both devices have registered (see
+[Remote access: relays and the direct path](remote-paths.md)); the direct path is not used for
+pairing.
 
 Each side chooses the level of the other: pairing a laptop as "Own device" on the PC does
 not give the PC any rights on the laptop.

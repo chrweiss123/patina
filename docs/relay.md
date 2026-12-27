@@ -4,7 +4,7 @@
 other directly (both behind NAT, no WireGuard between them). It only passes on end-to-end
 encrypted frames between random addresses. It never sees a terminal's content, never sees who
 the devices are and stores nothing about them. Patina has no preset relay: you register yours
-(Settings → Relays) with the invitation the relay prints.
+(Settings → Remote access → Relays) with the invitation the relay prints.
 
 ## What the operator can see
 
@@ -81,8 +81,10 @@ networks that pass only web traffic.
 
 `mode = "ws"`, `address = "127.0.0.1:7444"`, `trusted_proxies = ["127.0.0.1"]`. The proxy
 (BunkerWeb, Caddy, nginx) terminates TLS with its own public certificate (and does ACME) and
-forwards WebSocket upgrades on a path to the relay. In Patina choose the mode *Reverse proxy*
-with the URL `wss://relay.example.org/patina`.
+forwards WebSocket upgrades on a path to the relay. Set `public_address = "relay.example.org/patina"`
+(the proxy's host and path): `invite` then prints a link with `mode=proxy`. When you add the
+relay by hand in Patina, choose the mode *Behind a reverse proxy* with the proxy's host, port 443
+and the WebSocket path `/patina`.
 
 Caddy:
 

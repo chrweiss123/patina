@@ -17,10 +17,14 @@
   Check, install or update from one, or turn on the daily check), for requests
   of plugins to servers you approved at install (HTTPS only, see
   [Plugins](plugins.md)), for [team libraries](team-library.md) over git and
-  wiki uploads (only on your click, only to the addresses you entered) and for
-  the SSH connections, tunnels and [pane VPNs](vpn.md) you start; no telemetry. Patina never sends screen contents
-  anywhere by itself; a plugin with screen reading and network access could,
-  which is why it is marked as powerful.
+  wiki uploads (only on your click, only to the addresses you entered), for
+  [remote access](remote-paths.md) (only the relays you registered or the
+  system policy presets, and the direct path on the addresses you approved)
+  and for the SSH connections, tunnels and [pane VPNs](vpn.md) you start; no
+  telemetry. Patina never sends screen contents anywhere by itself, except a
+  pane you [share](sharing.md), to the devices you share it with; a plugin
+  with screen reading and network access could, which is why it is marked as
+  powerful.
 - A [VPN for a pane](vpn.md) runs that pane's shell in a user and network
   namespace of its own, without root: only the tunnel's routes, no way out while
   it is down, its own DNS only inside the namespace. Its keys are only in the
@@ -119,5 +123,29 @@
   of your own user can attach to the kept shells. Replayed output never
   answers terminal queries and never triggers rules or notifications. Evidence
   logs do not cover the time no window was open. Administrators can forbid it.
+- Remote access (see [Pairing and devices](remote-devices.md); off by
+  default: nobody reaches this device before you pair and switch on "Paired
+  devices may connect to this device"): end to end encrypted with post-quantum keys
+  (ML-KEM-1024, FrodoKEM-1344 and X25519 together; see
+  [Protocol of remote access](protocol.md)). Only this device decides who gets
+  in: devices that are not paired or are blocked get no answer at all and
+  never cause a card, trusted devices and guests need your confirmation every
+  time, and "Block" ends a device's connections at once. Keys and pair
+  secrets are only in the keyring; every connection and decision goes into
+  the evidence log of remote access.
+- Relays (see [Relays and the direct path](remote-paths.md) and
+  [Relay](relay.md)): Patina contacts only relays you registered (or the
+  system policy presets) and pins their identity. A relay forwards only
+  encrypted frames between random addresses; it never sees a name, a key or
+  what is typed or shown. With "Outer layer post-quantum only" (on by
+  default) a relay without a post-quantum TLS key exchange is refused before
+  the access key is sent. The direct path is off by default and listens only
+  on the addresses you approve, never on all interfaces.
+- Live sharing (see [Live sharing](sharing.md)): viewers only watch until you
+  allow one of them to type, and their input goes through the live host guard
+  and paste cleaning like yours. They get the screen's rows after
+  presentation masking, never a program's raw output. The emergency stop ends
+  every remote connection and share at once; guests also end on screen lock,
+  idle time and the end of their time.
 
 To report a vulnerability, see [`SECURITY.md`](https://github.com/chrweiss123/patina/blob/main/SECURITY.md).

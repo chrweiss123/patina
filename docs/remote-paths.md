@@ -10,7 +10,7 @@ preset by the [system policy](policy.md)) are ever contacted.
 
 ## Add a relay
 
-Settings, Remote access, **Relays**:
+Settings → Remote access → **Relays**:
 
 1. On the relay, run `patina-relay invite` (see [Relay](relay.md)). It prints a line that
    begins with `patina-relay://`.
@@ -30,9 +30,9 @@ and add the relay only if they are the same. Nothing is stored before you confir
   minute).
 - **Remove** deletes the relay and its access key from the keyring.
 - Every relay row shows its state and the **outer layer**: the TLS key exchange group and
-  whether it is post-quantum. With "Outer layer post-quantum only" (Settings, Sharing; on by
-  default) a relay without a post-quantum key exchange is refused before the access key is
-  sent.
+  whether it is post-quantum. With "Outer layer post-quantum only" (Settings → Remote access →
+  Sharing; on by default) a relay without a post-quantum key exchange is refused before the
+  access key is sent.
 
 ## Reachability
 
