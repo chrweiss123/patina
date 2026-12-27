@@ -15,7 +15,8 @@
 //! their start and end ([`EXCERPT`]); a file whose excerpt holds a NUL byte counts as binary and
 //! is not sent.
 //!
-//! The listing walks at most [`MAX_DEPTH`] levels and [`MAX_ENTRIES`] entries, the same way
+//! The listing walks at most [`MAX_DEPTH`] levels and [`MAX_ENTRIES`] entries (reading at most
+//! [`MAX_NAMES`] names of each folder), the same way
 //! relative to the open folder, and never follows a link. Limits per run (count and bytes of
 //! what is sent) are the agent's (`agent::MAX_FILES`, `agent::MAX_FILE_BYTES`). Opening,
 //! listing and reading are blocking work: the application runs them on a thread
@@ -33,6 +34,8 @@ use crate::i18n::{fill, tr};
 
 /// The most entries a listing holds.
 pub const MAX_ENTRIES: usize = 400;
+/// The most names read of one folder in a listing (a huge folder costs bounded time and memory).
+pub const MAX_NAMES: usize = 10 * MAX_ENTRIES;
 /// The deepest level a listing walks (the folder itself is level 0).
 pub const MAX_DEPTH: usize = 3;
 /// Files up to this size are sent whole; larger ones as their first and last half of it.
@@ -194,7 +197,9 @@ impl Folder {
                 continue;
             };
             let dir = Arc::new(dir);
-            for name in names(dir.as_fd()) {
+            let (names, more) = names(dir.as_fd());
+            listing.cut |= more;
+            for name in names {
                 if name.as_bytes().starts_with(b".") {
                     continue;
                 }
@@ -350,11 +355,12 @@ fn stat_at(dir: BorrowedFd<'_>, name: &CStr) -> io::Result<libc::stat> {
     Ok(unsafe { stat.assume_init() })
 }
 
-/// The names in the open folder `dir` (without `.` and `..`), sorted; empty when it cannot be
-/// read. The folder is opened again (`openat` of `.`), so the stream has a position of its own.
-fn names(dir: BorrowedFd<'_>) -> Vec<OsString> {
+/// The names in the open folder `dir` (without `.` and `..`), at most [`MAX_NAMES`], sorted,
+/// and whether there were more; empty when it cannot be read. The folder is opened again
+/// (`openat` of `.`), so the stream has a position of its own.
+fn names(dir: BorrowedFd<'_>) -> (Vec<OsString>, bool) {
     let Ok(own) = open_at(dir, c".", libc::O_DIRECTORY) else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     let fd = std::os::fd::IntoRawFd::into_raw_fd(own);
     // SAFETY: `fd` is an open folder we own; on success the stream owns it from now on.
@@ -362,9 +368,10 @@ fn names(dir: BorrowedFd<'_>) -> Vec<OsString> {
     if stream.is_null() {
         // SAFETY: `fdopendir` failed, so `fd` is still ours to close.
         unsafe { libc::close(fd) };
-        return Vec::new();
+        return (Vec::new(), false);
     }
     let mut names = Vec::new();
+    let mut more = false;
     loop {
         // SAFETY: `stream` is a valid open stream; the entry stays valid until the next call.
         let entry = unsafe { libc::readdir(stream) };
@@ -374,13 +381,17 @@ fn names(dir: BorrowedFd<'_>) -> Vec<OsString> {
         // SAFETY: `d_name` of a returned entry is NUL-terminated.
         let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
         if name != b"." && name != b".." {
+            if names.len() == MAX_NAMES {
+                more = true;
+                break;
+            }
             names.push(OsString::from_vec(name.to_vec()));
         }
     }
     // SAFETY: closes the stream (and its descriptor) once.
     unsafe { libc::closedir(stream) };
     names.sort();
-    names
+    (names, more)
 }
 
 /// Fills `buffer` as far as the file goes.
@@ -576,6 +587,20 @@ mod tests {
         // SAFETY: as above.
         unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) };
         assert_eq!(listing.files.len(), 300, "every subfolder was opened");
+    }
+
+    #[test]
+    fn a_huge_folder_is_read_only_up_to_a_limit() {
+        let dir = TempDir::new();
+        let root = dir.join("huge");
+        fs::create_dir_all(&root).unwrap();
+        // Hidden names are never listed, but reading them costs all the same.
+        for index in 0..=MAX_NAMES {
+            fs::write(root.join(format!(".h{index:05}")), "").unwrap();
+        }
+        let listing = Folder::open(&root.to_string_lossy()).unwrap().list();
+        assert!(listing.files.is_empty());
+        assert!(listing.cut, "more names than were read");
     }
 
     #[test]
