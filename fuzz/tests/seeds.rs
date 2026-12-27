@@ -310,3 +310,8 @@ fn case_file() {
 fn runbook_parser() {
     run("runbook_parser", patina_fuzz::runbook_parser);
 }
+
+#[test]
+fn sftp_replies() {
+    run("sftp_replies", patina_fuzz::sftp_replies);
+}
