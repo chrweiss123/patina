@@ -209,6 +209,12 @@ fn one_line(text: &str, max: usize) -> String {
     crate::cleantext::cut_bytes(&crate::cleantext::one_line(text), max).to_owned()
 }
 
+/// A pane, host or user name as an entry keeps it (cleaned, cut to [`MAX_VALUE`] bytes): what
+/// a name must be compared with to find it in the case.
+pub fn stored_value(text: &str) -> String {
+    one_line(text, MAX_VALUE)
+}
+
 /// A text as it may stand in an entry: no control characters but line break and tab, nothing
 /// that reorders text, at most [`MAX_TEXT`] bytes. `true` when it was cut.
 pub fn clean_text(text: &str) -> (String, bool) {
