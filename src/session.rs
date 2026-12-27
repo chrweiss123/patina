@@ -1225,6 +1225,26 @@ impl Session {
         modes.c_lflag & libc::ECHO == 0 && modes.c_lflag & libc::ICANON != 0
     }
 
+    /// Writes a password from the keyring straight to the PTY's master side (see
+    /// `password_app.rs`): not through the event loop's queue, whose copy of the bytes is freed
+    /// without being overwritten, and past everything that sees typed input (line buffer,
+    /// broadcast, histories, the test record of [`Session::write`]). `false` when it could not
+    /// be written whole (an idle or virtual session, a full PTY).
+    pub fn write_secret(&self, bytes: &[u8]) -> bool {
+        use std::io::Write;
+        let Some(io) = &self.io else {
+            return false;
+        };
+        let master = io
+            .master
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(mut file) = master.as_ref() else {
+            return false;
+        };
+        file.write_all(bytes).is_ok()
+    }
+
     /// Whether the session's own process (the shell) is the foreground process group of the
     /// PTY, read with one `tcgetpgrp` on the master side. `None` when it cannot be told (an
     /// idle session, the process ended).

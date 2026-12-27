@@ -46,7 +46,7 @@ pub(crate) struct State {
     pub(crate) menu: Option<(WinKey, Point)>,
     /// Tests: what went to the clipboard or the primary selection.
     #[cfg(test)]
-    copies: std::cell::RefCell<Vec<String>>,
+    pub(crate) copies: std::cell::RefCell<Vec<String>>,
 }
 
 /// The hosts and users of the host lists.
@@ -487,6 +487,7 @@ mod tests {
             ("case_app.rs", include_str!("case_app.rs")),
             ("watch_app.rs", include_str!("watch_app.rs")),
             ("runbooks_app.rs", include_str!("runbooks_app.rs")),
+            ("password_app.rs", include_str!("password_app.rs")),
         ];
         for (name, source) in sources {
             // Only the code, not the tests at the end of the file.

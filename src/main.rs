@@ -103,6 +103,9 @@ mod panedrag;
 mod panegap;
 mod panelayout;
 mod panename;
+mod password;
+mod password_app;
+mod password_keyring;
 mod persist_app;
 mod persist_client;
 mod persist_daemon;
@@ -1036,6 +1039,8 @@ struct App {
     compare: compare_app::Compare,
     /// The watches of watch mode, by pane (see `watch_app.rs`).
     watches: watch_app::Watches,
+    /// The password filler's offer and keyring (see `password_app.rs`).
+    passwords: password_app::Passwords,
     /// Opens a web address; the real one starts the browser, tests put a fake in its place.
     link_opener: fn(&str) -> Result<(), String>,
     /// The palette entries run most recently (kept while Patina runs).
@@ -1150,6 +1155,8 @@ enum Message {
     Compare(compare_app::Msg),
     /// Watch mode (ticks, its card, its bar's buttons; see `watch_app.rs`).
     Watch(watch_app::Msg),
+    /// The password filler (keyring answers, its bar's buttons; see `password_app.rs`).
+    Password(password_app::Msg),
     /// The left mouse button was released while a tab was being dragged.
     TabDragEnd,
     /// The pointer moved while a tab is pressed (window coordinates).
@@ -1796,6 +1803,7 @@ impl App {
             editor_history,
             compare: compare_app::Compare::default(),
             watches: watch_app::Watches::new(),
+            passwords: password_app::Passwords::default(),
             link_opener: links::open,
             palette_mru: palette::Mru::default(),
             present: present_app::State::default(),
@@ -3354,6 +3362,8 @@ impl App {
         }
         // The input editor follows the prompt, the terminal's modes and the shell's line.
         let editor = self.editor_refresh(pane_id, false);
+        // A password prompt in the focused pane: the offer of a saved password.
+        let editor = Task::batch([editor, self.password_look(pane_id)]);
         if !finished.is_empty() {
             return Task::batch(finished.into_iter().chain([editor]));
         }
@@ -3926,6 +3936,7 @@ impl App {
             Message::BroadcastCard(message) => return self.broadcast_card_message(message),
             Message::Compare(message) => return self.compare_message(message),
             Message::Watch(message) => return self.watch_message(message),
+            Message::Password(message) => return self.password_message(message),
         }
         Task::none()
     }
@@ -4084,6 +4095,7 @@ impl App {
             Action::TogglePresentation => return self.present_toggle(),
             Action::ToggleHostCockpit => return self.toggle_sidebar(sidebar::Panel::Hosts),
             Action::ToggleFiles => return self.toggle_sidebar(sidebar::Panel::Files),
+            Action::InsertPassword => return self.password_shortcut(),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_block(false, false),
             Action::NextPrompt => self.jump_block(true, false),
@@ -4312,6 +4324,7 @@ impl App {
             Action::ToggleEvidenceLog => self.evidence_shortcut_applies(),
             // Otherwise the key reaches the program.
             Action::PauseAutomatic => self.automatic_active(),
+            Action::InsertPassword => self.password_shortcut_applies(),
             _ => {
                 action.shell_bytes().is_none()
                     || !self
@@ -6155,6 +6168,8 @@ impl App {
         };
         // A watch (watch mode): its bar below the terminal.
         let canvas = self.with_watch_bar(canvas, id, bar_width, ctx.now);
+        // A saved password for the prompt of the focused pane: its offer below the terminal.
+        let canvas = self.with_password_bar(canvas, id, bar_width, focused);
         // The rounded pane: its padding keeps text away from the corners and the
         // canvas out of the dividers' grab zones (see divider.rs). The border
         // and glow show the state: focused (verdigris), broadcasting (copper),

@@ -48,6 +48,7 @@ mod de_meter;
 mod de_notice;
 mod de_palette;
 mod de_panes;
+mod de_password;
 mod de_picker;
 mod de_plugin_net;
 mod de_plugin_repos;
@@ -79,7 +80,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 68] = [
+const TABLES: [&[(&str, &str)]; 69] = [
     de_allsearch::ENTRIES,
     de_loghl::ENTRIES,
     de_core::ENTRIES,
@@ -148,6 +149,7 @@ const TABLES: [&[(&str, &str)]; 68] = [
     de_present::ENTRIES,
     de_workspaces::ENTRIES,
     de_git::ENTRIES,
+    de_password::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -624,6 +626,7 @@ pub(crate) mod tests {
             include_str!("sftp.rs"),
             include_str!("files.rs"),
             include_str!("files_app.rs"),
+            include_str!("password_app.rs"),
         ] {
             assert_translated(source);
         }

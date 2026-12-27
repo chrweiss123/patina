@@ -147,11 +147,14 @@ pub enum Action {
     ToggleHostCockpit,
     /// Show or hide the file browser in the sidebar (see `files_app.rs`).
     ToggleFiles,
+    /// Insert the saved password offered for the focused pane's password prompt (see
+    /// `password_app.rs`).
+    InsertPassword,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 61] = [
+    pub const ALL: [Action; 62] = [
         Action::NewTab,
         Action::NewWindow,
         Action::NextTab,
@@ -213,6 +216,7 @@ impl Action {
         Action::SwitchWorkspace,
         Action::ToggleHostCockpit,
         Action::ToggleFiles,
+        Action::InsertPassword,
     ];
 
     /// Stable id used as key in the config map.
@@ -279,6 +283,7 @@ impl Action {
             Action::SwitchWorkspace => "switch_workspace",
             Action::ToggleHostCockpit => "toggle_host_cockpit",
             Action::ToggleFiles => "toggle_files",
+            Action::InsertPassword => "insert_password",
         }
     }
 
@@ -350,6 +355,7 @@ impl Action {
             Action::SwitchWorkspace => "Switch workspace…",
             Action::ToggleHostCockpit => "Show or hide the host cockpit",
             Action::ToggleFiles => "Show or hide the file browser",
+            Action::InsertPassword => "Insert the saved password",
         }
     }
 
@@ -455,6 +461,9 @@ impl Action {
             Action::ToggleHostCockpit => Chord::new(true, true, true, ChordKey::Char('h')),
             // "F as in files", beside Ctrl+Shift+F of the search.
             Action::ToggleFiles => Chord::new(true, true, true, ChordKey::Char('f')),
+            // "K as in key", beside Ctrl+Shift+K of the bookmarks; taken only at a password
+            // prompt (see `App::shortcut_applies`), otherwise the key reaches the program.
+            Action::InsertPassword => Chord::new(true, true, true, ChordKey::Char('k')),
         }
     }
 
@@ -915,7 +924,7 @@ const MOVED_DEFAULTS: [(Action, &str); 1] = [
 
 /// Actions that came with a release, with a default chord a config of an earlier release
 /// may already give to another action (see `Keymap::release_added_defaults`).
-const ADDED_DEFAULTS: [Action; 20] = [
+const ADDED_DEFAULTS: [Action; 21] = [
     // 0.7.1: Shift+F10 opens the context menu.
     Action::ContextMenu,
     // 0.8.0: Ctrl+Shift+M opens a new window.
@@ -952,6 +961,8 @@ const ADDED_DEFAULTS: [Action; 20] = [
     Action::ToggleHostCockpit,
     // 2.0.0: Ctrl+Shift+Alt+F shows or hides the file browser.
     Action::ToggleFiles,
+    // 2.0.0: Ctrl+Shift+Alt+K inserts a saved password.
+    Action::InsertPassword,
 ];
 
 /// The current assignment of chords to actions.
