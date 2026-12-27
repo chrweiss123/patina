@@ -61,7 +61,7 @@ fetches and shows what came in.
 
 ## Items from a library
 
-Items from a library are marked "Library: <name>" in the lists of snippets, rules,
+Items from a library are marked "Library: *name*" in the lists of snippets, rules,
 host lists and runbooks. You can edit them; your edits go out with your next publish.
 "Make a local copy" (under "Items") adds your own copy that no library touches.
 

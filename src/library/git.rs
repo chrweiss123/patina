@@ -578,6 +578,15 @@ pub(crate) mod tests {
         ])
     }
 
+    /// Whether git is missing (a test then says so and skips; CI's main test job has it).
+    pub fn no_git() -> bool {
+        let missing = Command::new("git").arg("--version").output().is_err();
+        if missing {
+            eprintln!("skipped: git is not installed");
+        }
+        missing
+    }
+
     /// A bare repository as the "remote" library.
     pub fn remote(dir: &Path) -> PathBuf {
         let path = dir.join("remote.git");
@@ -593,6 +602,9 @@ pub(crate) mod tests {
 
     #[test]
     fn a_publish_is_read_back_and_a_stale_one_is_rejected() {
+        if no_git() {
+            return;
+        }
         let dir = crate::test_dir::TempDir::new();
         let remote = remote(dir.path());
         let url = remote.display().to_string();
@@ -661,6 +673,9 @@ pub(crate) mod tests {
 
     #[test]
     fn links_and_files_outside_the_layout_are_never_read() {
+        if no_git() {
+            return;
+        }
         let dir = crate::test_dir::TempDir::new();
         let remote = remote(dir.path());
         // A working copy that commits a link, a README and an item, pushed to the remote.

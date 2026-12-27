@@ -1098,7 +1098,7 @@ jobs:
           # The AppArmor profile of the pane VPN (packaging/apparmor), kept as a config file.
           test -f /etc/apparmor.d/patina
           rpm -qc patina | grep -qx /etc/apparmor.d/patina
-          cmp /etc/apparmor.d/patina /usr/share/doc/patina/apparmor/patina
+          test "$(sha256sum < /etc/apparmor.d/patina)" = "$(sha256sum < /usr/share/doc/patina/apparmor/patina)"
           # The optional terminfo entry (packaging/terminfo), readable by ncurses where it has infocmp.
           test -f /usr/share/terminfo/p/patina
           if command -v infocmp >/dev/null; then infocmp -x patina >/dev/null; fi

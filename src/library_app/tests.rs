@@ -3,7 +3,7 @@
 //! folders) share one library, a local bare repository; never the network.
 
 use super::*;
-use crate::library::git::tests::{git, remote};
+use crate::library::git::tests::{git, no_git, remote};
 use crate::snippets::Snippet;
 use crate::test_dir::TempDir;
 
@@ -83,6 +83,9 @@ fn snippet_text(app: &App, name: &str) -> Option<String> {
 
 #[test]
 fn library_sync_never_overwrites_silently() {
+    if no_git() {
+        return;
+    }
     let dir = TempDir::new();
     let remote = remote(dir.path());
     let (mut a, mut b) = (app(&dir, "a"), app(&dir, "b"));
@@ -159,6 +162,9 @@ fn library_sync_never_overwrites_silently() {
 
 #[test]
 fn rules_from_the_library_arrive_disabled() {
+    if no_git() {
+        return;
+    }
     let dir = TempDir::new();
     let remote = remote(dir.path());
     let (mut a, mut b) = (app(&dir, "a"), app(&dir, "b"));
@@ -205,6 +211,9 @@ fn rules_from_the_library_arrive_disabled() {
 
 #[test]
 fn every_kind_travels_and_a_removed_library_leaves_its_items() {
+    if no_git() {
+        return;
+    }
     let dir = TempDir::new();
     let remote = remote(dir.path());
     let (mut a, mut b) = (app(&dir, "a"), app(&dir, "b"));
@@ -329,6 +338,9 @@ fn every_kind_travels_and_a_removed_library_leaves_its_items() {
 
 #[test]
 fn a_library_the_policy_refuses_is_never_fetched() {
+    if no_git() {
+        return;
+    }
     let dir = TempDir::new();
     let remote = remote(dir.path());
     let mut a = app(&dir, "a");
@@ -356,6 +368,9 @@ fn a_library_the_policy_refuses_is_never_fetched() {
 
 #[test]
 fn the_fetch_at_start_only_shows_what_comes_in() {
+    if no_git() {
+        return;
+    }
     let dir = TempDir::new();
     let (empty, full) = (dir.path().join("empty"), dir.path().join("full"));
     std::fs::create_dir_all(&empty).unwrap();
