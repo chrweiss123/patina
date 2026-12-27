@@ -46,6 +46,9 @@ fn init_invite_keys_and_revoke() {
     assert!(text.contains("for Patina: patina-relay://relay.example.org:7443?mode=tls&fp="));
     let (_, keys) = run(&config, &["keys"]);
     assert!(keys.contains("1 open invitation(s)"), "{keys}");
+    // A validity near the end of time is printed, not overflowed.
+    let (ok, text) = run(&config, &["invite", "--valid", "213503982334601d"]);
+    assert!(ok && text.contains("valid for 1 uses until "), "{text}");
 
     let (ok, text) = run(&config, &["key", "new", "pc"]);
     assert!(

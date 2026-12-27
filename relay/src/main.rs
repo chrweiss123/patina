@@ -162,7 +162,7 @@ fn invite(config: &Config, mut rest: &[String]) -> Result<(), String> {
     println!(
         "valid for {} uses until {}",
         uses,
-        log::utc(patina_relay::store::now() + valid)
+        log::utc(patina_relay::store::now().saturating_add(valid))
     );
     if let Some(public) = &config.public_address {
         println!(
