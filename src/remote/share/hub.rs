@@ -637,9 +637,13 @@ impl Hub {
         });
     }
 
-    /// Keys or a paste from a viewer: only while it watches and may type, checked now.
+    /// Keys or a paste from a viewer: only while it watches and may type, checked now, and
+    /// never while its connection has an open question (dropped, like screens are held).
     fn input(&mut self, conn: ConnId, share: u32, typed: Typed, env: &mut Env<'_>) {
         let now = env.now;
+        if self.questions.iter().any(|q| q.conn == conn) {
+            return;
+        }
         let Some(share) = self.shares.iter().find(|s| s.id == share) else {
             return;
         };
@@ -808,7 +812,8 @@ impl Hub {
             return false;
         };
         let typed = view.input.feed(bytes);
-        if !view.may_type || view.ended {
+        let held = self.questions.iter().any(|q| q.conn == view.conn);
+        if !view.may_type || view.ended || held {
             return false;
         }
         let (conn, share) = (view.conn, view.share);
@@ -1691,6 +1696,12 @@ mod tests {
                 }
             )]
         );
+        // While the connection has an open question, nothing typed goes out either.
+        w.links.conns.get_mut(&1).unwrap().peer_key_changed = true;
+        w.tick();
+        assert!(!w.run(|hub, env| hub.view_input(40, b"ls\r", env)).0);
+        assert!(w.links.take().is_empty());
+        w.run(|hub, env| hub.answer(0, true, env));
         w.from(1, ShareMsg::End { share: 3 });
         assert!(!w.run(|hub, env| hub.view_input(40, b"x", env)).0);
         w.run(|hub, env| hub.leave_view(1, env));
@@ -1751,6 +1762,36 @@ mod tests {
         w.tick();
         assert!(w.hub.questions.is_empty());
         assert_eq!(w.links.closed, [2, 3]);
+    }
+
+    #[test]
+    fn keys_and_pastes_wait_while_their_connection_has_an_open_question() {
+        let mut w = World::new();
+        let id = w.watching(1);
+        w.run(|hub, env| hub.set_typing(id, 1, true, env))
+            .0
+            .unwrap();
+        let keys = ShareMsg::Keys {
+            share: id,
+            bytes: b"ls\r".to_vec(),
+        };
+        let paste = ShareMsg::Paste {
+            share: id,
+            text: "ls\n".into(),
+        };
+        assert_eq!(inputs(&w.from(1, keys.clone())).len(), 1);
+        // A relay reconnect gives the connection an outer layer without post-quantum key
+        // exchange: until the user answers, nothing typed from there reaches the pane.
+        w.links.conns.get_mut(&1).unwrap().outer = Outer::Tls {
+            group: "X25519".into(),
+            post_quantum: false,
+        };
+        w.tick();
+        assert_eq!(w.hub.questions.len(), 1);
+        assert!(inputs(&w.from(1, keys.clone())).is_empty());
+        assert!(inputs(&w.from(1, paste)).is_empty());
+        w.run(|hub, env| hub.answer(0, true, env));
+        assert_eq!(inputs(&w.from(1, keys)).len(), 1);
     }
 
     #[test]
