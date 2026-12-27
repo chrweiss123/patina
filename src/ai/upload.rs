@@ -4,8 +4,9 @@
 //!
 //! The target is kept in `wiki.toml` next to the config file (mode 0600): its URL, the URL the
 //! user approved, and the book the pages go to. The API token (`id:secret`) is in the system
-//! keyring in the slot [`SLOT`], never in a file or a log. Like the AI providers, the address
-//! must be HTTPS, or plain HTTP to this computer ([`provider::check_url`]); a target whose URL
+//! keyring in the slot [`SLOT`], never in a file or a log, bound to the URL it was saved for
+//! (a changed URL drops it; one saved for another URL is never sent). Like the AI providers,
+//! the address must be HTTPS, or plain HTTP to this computer ([`provider::check_url`]); a target whose URL
 //! changed after it was approved gets nothing. Only [`check`] makes the [`Ready`] target that
 //! [`send`] takes, and the card asks before every upload, showing the target and the title.
 //!
@@ -117,9 +118,18 @@ pub fn save(path: &Path, target: &Target) -> std::io::Result<()> {
     crate::config::write_atomic(path, |file| file.write_all(text.as_bytes()))
 }
 
-/// The token in the keyring.
-pub fn token(store: &dyn SecretStore) -> Result<Option<Token>, SecretError> {
-    store.get(SLOT, KEY_ATTR)
+/// The token in the keyring for the wiki at `url` (one saved for another address, or without
+/// one, is an error: it is never sent, see `ai::keys::bind`).
+pub fn token(store: &dyn SecretStore, url: &str) -> Result<Option<Token>, SecretError> {
+    match store.get(SLOT, KEY_ATTR)? {
+        None => Ok(None),
+        Some(kept) => super::keys::unbind(url, &kept).map(Some).ok_or_else(|| {
+            SecretError::Failed(
+                tr("The wiki token was saved for another address; enter it again in the wiki settings.")
+                    .to_owned(),
+            )
+        }),
+    }
 }
 
 /// The token of BookStack from its two parts (`id:secret`); `None` if one is empty or holds a
@@ -132,12 +142,15 @@ pub fn make_token(id: &str, secret: &str) -> Option<Token> {
     Token::new(&format!("{id}:{secret}"))
 }
 
-pub fn set_token(store: &dyn SecretStore, token: &Token) -> Result<(), SecretError> {
+/// Saves `token` for the wiki at `url`.
+pub fn set_token(store: &dyn SecretStore, url: &str, token: &Token) -> Result<(), SecretError> {
+    let bound = super::keys::bind(url, token)
+        .ok_or_else(|| SecretError::Failed(tr("The key is too long to be saved.").to_owned()))?;
     store.set(
         SLOT,
         KEY_ATTR,
         "Patina wiki upload: BookStack API token",
-        token,
+        &bound,
     )
 }
 
@@ -340,11 +353,13 @@ mod tests {
         let token = make_token(" abc ", "s3cret").expect("a token");
         assert_eq!(token.expose(), "abc:s3cret");
         let store = MemoryStore::default();
-        set_token(&store, &token).unwrap();
-        assert_eq!(self::token(&store), Ok(Some(token)));
+        let url = "https://wiki.example.org";
+        set_token(&store, url, &token).unwrap();
+        assert_eq!(self::token(&store, url), Ok(Some(token)));
+        assert!(self::token(&store, "https://other.example.org").is_err());
         assert!(store.kept("ai:docs").is_empty());
         delete_token(&store).unwrap();
-        assert_eq!(self::token(&store), Ok(None));
+        assert_eq!(self::token(&store, url), Ok(None));
     }
 
     #[test]

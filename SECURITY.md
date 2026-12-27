@@ -996,7 +996,9 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   be approved again). Pages are created with `POST /api/pages`, only after a
   confirmation that names the wiki and the page title. No redirects are
   followed. The API token is stored only in the system keyring (slot
-  `docs:bookstack`), sent only in the `Authorization` header, and removed from
+  `docs:bookstack`), bound to the address it was saved for (another address
+  drops it, and a token saved for another address is refused), sent only in the
+  `Authorization` header, and removed from
   any error text shown. `wiki.toml` (mode 0600) holds the address, the approved
   address and the book id, never the token. Documentation files are created new
   with mode 0600 and never written through a symbolic link. An existing file is

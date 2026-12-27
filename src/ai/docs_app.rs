@@ -427,7 +427,7 @@ impl App {
                 state.note = None;
                 let markdown = state.text();
                 self.ai_job(Box::new(move |emit| {
-                    let result = match upload::token(store.as_ref()) {
+                    let result = match upload::token(store.as_ref(), ready.base()) {
                         Ok(Some(token)) => upload::send(&ready, &token, &title, &markdown),
                         Ok(None) => Err(tr(
                             "No token is saved for the wiki; enter it in the wiki settings.",
@@ -473,13 +473,25 @@ impl App {
                     );
                     return Task::none();
                 }
+                let moved = state
+                    .target
+                    .as_ref()
+                    .is_some_and(|old| old.url != target.url);
+                let url = target.url.clone();
                 state.target = Some(target);
                 state.set_note(tr("The wiki is set up for uploads."), false);
-                let Some(token) = upload::make_token(&setup.token_id, setup.secret.as_str()) else {
+                let token = upload::make_token(&setup.token_id, setup.secret.as_str());
+                if token.is_none() && !moved {
                     return Task::none();
-                };
+                }
                 self.ai_job(Box::new(move |emit| {
-                    let result = upload::set_token(store.as_ref(), &token).map_err(|e| e.message());
+                    // A token belongs to the address it was saved for: another address drops
+                    // it (were that to fail, it is still never sent there).
+                    let result = match &token {
+                        Some(token) => upload::set_token(store.as_ref(), &url, token),
+                        None => upload::delete_token(store.as_ref()),
+                    }
+                    .map_err(|e| e.message());
                     emit(Message::For(
                         key,
                         Box::new(card_message(Msg::TokenSaved(result))),

@@ -84,6 +84,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("The key is too long to be saved.", "Der Schlüssel ist zu lang zum Speichern."),
     (
+        "The wiki token was saved for another address; enter it again in the wiki settings.",
+        "Das Wiki-Token wurde für eine andere Adresse gespeichert; gib es in den Wiki-Einstellungen erneut ein.",
+    ),
+    (
         "Choose a model for this provider in Settings → AI assistant.",
         "Wähle unter Einstellungen → KI-Assistent ein Modell für diesen Anbieter.",
     ),

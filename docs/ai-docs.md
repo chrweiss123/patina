@@ -61,8 +61,10 @@ Off until you set it up. **Set up wiki upload…** in the result asks for:
 target of uploads. A changed address must be approved again. The address must be `https://`
 (plain `http://` only to this computer). The address and book are kept in `wiki.toml` beside
 `config.toml` (mode 600); the token only in the system keyring, never in a file or a log.
-Leave the token fields empty to keep the saved token. **Remove wiki upload** removes the file
-and the token.
+Leave the token fields empty to keep the saved token. The token belongs to the address it
+was saved for: saving another address drops it, and a token saved for another address (or by
+Patina before 2.0.0-beta.1) is never sent; enter it again. **Remove wiki upload** removes the
+file and the token.
 
 **Upload to wiki…** asks before every upload and names the wiki and the page title (the
 document's first heading). The page is created with `POST /api/pages` in the chosen book; the

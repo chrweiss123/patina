@@ -329,6 +329,51 @@ fn a_markdown_file_is_new_or_written_over_only_after_asking() {
     assert!(task.units() > 0);
 }
 
+/// The wiki setup with `url`, and the token if `token`; approved.
+fn set_up_wiki(app: &mut App, url: &str, token: bool) {
+    ui(app, Msg::Setup(true));
+    ui(app, Msg::SetupUrl(url.into()));
+    ui(app, Msg::SetupBook("5".into()));
+    if token {
+        ui(app, Msg::SetupTokenId("tid".into()));
+        ui(app, Msg::SetupSecret(SecretText::new(SECRET.into())));
+    }
+    ui(app, Msg::SetupSave);
+    ui(app, Msg::Confirm);
+    run_jobs(app);
+}
+
+#[test]
+fn the_wiki_token_only_goes_to_the_address_it_was_saved_for() {
+    use crate::plugin::secret::{SecretStore, Token};
+    let server = Server::start();
+    server.set_reply("# Notes\n\nText.\n");
+    let wiki = Server::start();
+    let dir = TempDir::new();
+    let (mut app, store) = app_with(&server, dir.path());
+    finished_block(&app, "uptime", "up\r\n", 0);
+    ui(&mut app, Msg::Open(None));
+    ui(&mut app, Msg::Generate);
+    run_jobs(&mut app);
+    set_up_wiki(&mut app, "https://wiki.example.org", true);
+    assert_eq!(store.kept(upload::SLOT).len(), 1);
+    // Another address: the token is dropped.
+    set_up_wiki(&mut app, &wiki.url(), false);
+    assert!(store.kept(upload::SLOT).is_empty(), "the token is dropped");
+    // A token left over (its removal failed, or an older Patina saved it without an address)
+    // is never sent: the upload asks for it again.
+    let old = Token::new(&format!("tid:{SECRET}")).unwrap();
+    store
+        .set(upload::SLOT, upload::KEY_ATTR, "old", &old)
+        .unwrap();
+    ui(&mut app, Msg::Upload);
+    ui(&mut app, Msg::Confirm);
+    run_jobs(&mut app);
+    assert_eq!(wiki.connections(), 0, "nothing is sent");
+    let note = card(&app).note.clone().expect("a note");
+    assert!(note.error && note.text.contains("again"), "{}", note.text);
+}
+
 #[test]
 fn an_upload_needs_an_approved_wiki_and_a_yes_and_the_token_stays_in_the_keyring() {
     let server = Server::start();
@@ -369,7 +414,10 @@ fn an_upload_needs_an_approved_wiki_and_a_yes_and_the_token_stays_in_the_keyring
     );
     assert_eq!(store.kept(upload::SLOT).len(), 1);
     assert_eq!(
-        upload::token(store.as_ref()).unwrap().unwrap().expose(),
+        upload::token(store.as_ref(), &server.url())
+            .unwrap()
+            .unwrap()
+            .expose(),
         format!("tid:{SECRET}")
     );
     // The upload asks first, with the target and the title.
