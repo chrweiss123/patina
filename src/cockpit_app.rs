@@ -245,6 +245,7 @@ impl App {
         id: u64,
         result: Result<crate::picker::Found, String>,
     ) -> Task<Message> {
+        self.plugin_host_outcomes();
         let state = &mut self.w.cockpit;
         if state.loading != Some(id) {
             return Task::none();

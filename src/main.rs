@@ -9233,7 +9233,11 @@ impl App {
                 );
             }
             picker::Msg::User(user) => picker.user = user,
-            picker::Msg::Loaded(id, result) => picker.loaded(id, result),
+            picker::Msg::Loaded(id, result) => {
+                picker.loaded(id, result);
+                // The plugins' host sources: their failures count as every call's do.
+                self.plugin_host_outcomes();
+            }
             picker::Msg::Click(index) => {
                 if picker.click(index, Instant::now()) {
                     let request = picker.open_row(index);

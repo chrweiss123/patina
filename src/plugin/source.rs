@@ -6,7 +6,7 @@
 //! an API 2 plugin carries the data channels it may read, as every other request of it does.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use super::actlog::{self, Outcome};
@@ -18,6 +18,10 @@ use crate::hosts::{Host, HostSource};
 
 /// How long a host source waits for its plugin.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How the host sources' calls ended, for the app to count them like its own calls: the
+/// plugin, and `None` for a good answer or the message and whether it is the plugin's fault.
+pub type Outcomes = Arc<Mutex<Vec<(String, Option<(String, bool)>)>>>;
 
 pub struct PluginSource {
     plugin: String,
@@ -32,6 +36,8 @@ pub struct PluginSource {
     readable: BTreeSet<String>,
     /// The values of its settings fields (its requests carry them).
     settings: Option<Arc<api::SettingsJson>>,
+    /// Where it tells how its calls ended (the app logs a failure then).
+    outcomes: Option<Outcomes>,
 }
 
 impl PluginSource {
@@ -52,7 +58,26 @@ impl PluginSource {
             board: None,
             readable: BTreeSet::new(),
             settings: None,
+            outcomes: None,
         }
+    }
+
+    /// Tells `outcomes` how each call ended (the app counts failures towards suspending it).
+    pub fn with_outcomes(mut self, outcomes: Outcomes) -> Self {
+        self.outcomes = Some(outcomes);
+        self
+    }
+
+    /// A failed call: told to the app (which logs it), or logged here.
+    fn failed(&self, message: String, failure: bool) -> String {
+        match &self.outcomes {
+            Some(outcomes) => outcomes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((self.plugin.clone(), Some((message.clone(), failure)))),
+            None => self.record(Outcome::Failed, None),
+        }
+        message
     }
 
     /// Its requests carry these values of its settings fields.
@@ -112,10 +137,7 @@ impl HostSource for PluginSource {
         let answer = self
             .caller
             .call(&self.plugin, request, TIMEOUT)
-            .map_err(|err| {
-                self.record(Outcome::Failed, None);
-                err.message()
-            })?;
+            .map_err(|err| self.failed(err.message(), err.is_plugin_failure()))?;
         match api::parse_output(&Call::Hosts, &answer, &self.plugin, &self.label, self.api) {
             Ok(Output::Hosts {
                 hosts,
@@ -123,6 +145,12 @@ impl HostSource for PluginSource {
                 mut extras,
             }) => {
                 self.record(Outcome::Ok, Some(hosts.len()));
+                if let Some(outcomes) = &self.outcomes {
+                    outcomes
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push((self.plugin.clone(), None));
+                }
                 if dropped > 0 {
                     self.record(Outcome::Refused, Some(dropped));
                 }
@@ -134,8 +162,8 @@ impl HostSource for PluginSource {
             }
             Ok(_) => Ok((Vec::new(), Extras::new())),
             Err(err) => {
-                self.record(Outcome::Failed, None);
-                Err(err.message())
+                let failure = matches!(err, api::OutputError::Invalid(_));
+                Err(self.failed(err.message(), failure))
             }
         }
     }
