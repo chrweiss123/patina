@@ -46,6 +46,8 @@ terminal.
   eight at a time, each cut at 32 KiB (the chat says so).
 - Enter sends. The answer streams in; **Cancel** stops it, what came so far stays.
 - **New chat** forgets the conversation. With several providers, choose one at the top.
+- The pencil button writes a runbook or wiki article from command blocks you tick: see
+  [Documentation from command blocks](ai-docs.md).
 
 What is sent: a short fixed instruction, the conversation so far, your question and the
 attached texts, headed only "Terminal output", "Command block" or "Selection". No pane names,
@@ -74,7 +76,7 @@ conversation and the indicator.
 ## Request log
 
 Every request is logged, also refused ones: the time (UTC), provider, model, level (`-`
-for now), purpose (`chat` or `models`), bytes sent and received, and the result (`ok`,
+for now), purpose (`chat`, `models` or `docs`), bytes sent and received, and the result (`ok`,
 `cancelled`, `refused`, `keyring` or an error such as `unreachable`, `timeout`, `tls`,
 `error-status`). Never what was sent or answered. The palette entry
 **AI request log** shows it in the sidebar.

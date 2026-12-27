@@ -52,6 +52,7 @@ for writing plugins.
 - [Snippets](snippets.md)
 - [Profiles](profiles.md)
 - [AI assistant](ai-assistant.md): questions about output, blocks and selections to Ollama or an OpenAI-compatible API, off until you set it up
+- [Documentation from command blocks](ai-docs.md): a runbook or wiki article written by the AI assistant from the blocks you tick, saved, copied or uploaded to BookStack
 
 ## Logs
 

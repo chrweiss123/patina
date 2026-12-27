@@ -47,6 +47,7 @@
 - [Runbooks](runbooks.md)
 - [File browser](file-browser.md)
 - [AI assistant](ai-assistant.md)
+- [Documentation from command blocks](ai-docs.md)
 - [Profiles](profiles.md)
 
 # Logs

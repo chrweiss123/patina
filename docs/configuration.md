@@ -252,6 +252,7 @@ and change nothing. `open_settings` cannot be hidden.
 | `block.run_again`     | Run again                                | command block |
 | `block.create_rule`   | Create rule from this block              | command block |
 | `block.ask_ai`        | Ask AI about this block                  | command block |
+| `block.docs`          | Create documentation from blocks…        | command block |
 
 ## AI assistant
 
