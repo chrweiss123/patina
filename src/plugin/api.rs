@@ -949,7 +949,13 @@ pub fn parse_output(
         | Call::Timer { .. }
         | Call::Start => {
             let raw_actions = raw.actions.unwrap_or_default();
-            if raw_actions.len() > if api >= 3 { MAX_ACTIONS_V3 } else { MAX_ACTIONS } {
+            if raw_actions.len()
+                > if api >= 3 {
+                    MAX_ACTIONS_V3
+                } else {
+                    MAX_ACTIONS
+                }
+            {
                 return Err(invalid("too many actions"));
             }
             if api < 3 && raw_actions.iter().any(RawAction::api3) {
@@ -1252,14 +1258,26 @@ mod tests {
             let ok = parse_output(&Call::Status, answer(MAX_ACTIONS).as_bytes(), "d", "D", api);
             assert!(ok.is_ok(), "api {api}");
             assert_eq!(
-                parse_output(&Call::Status, answer(MAX_ACTIONS + 1).as_bytes(), "d", "D", api),
+                parse_output(
+                    &Call::Status,
+                    answer(MAX_ACTIONS + 1).as_bytes(),
+                    "d",
+                    "D",
+                    api
+                ),
                 Err(invalid("too many actions"))
             );
         }
         let most = answer(MAX_ACTIONS_V3);
         assert!(parse_output(&Call::Status, most.as_bytes(), "d", "D", 3).is_ok());
         assert_eq!(
-            parse_output(&Call::Status, answer(MAX_ACTIONS_V3 + 1).as_bytes(), "d", "D", 3),
+            parse_output(
+                &Call::Status,
+                answer(MAX_ACTIONS_V3 + 1).as_bytes(),
+                "d",
+                "D",
+                3
+            ),
             Err(invalid("too many actions"))
         );
     }

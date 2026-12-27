@@ -40,8 +40,8 @@ use std::collections::BTreeMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-mod file;
 pub mod display;
+mod file;
 pub mod form;
 mod hidden;
 pub mod limits;

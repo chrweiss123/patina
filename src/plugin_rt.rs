@@ -783,7 +783,9 @@ mod tests {
         runtime.load("p", fixtures::growing_wasm(4), T).unwrap();
         // A 16 MiB answer in a `fetched` request, with room for its JSON around it: with twelve
         // times its size to parse it (some 210 MiB) it needs more than the base budget.
-        runtime.load("parser", fixtures::growing_wasm(12), T).unwrap();
+        runtime
+            .load("parser", fixtures::growing_wasm(12), T)
+            .unwrap();
         let mut input = vec![b'x'; (16 << 20) + (64 << 10)];
         *input.last_mut().unwrap() = b'!';
         assert_eq!(runtime.call("parser", input, T).unwrap(), b"!");

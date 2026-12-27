@@ -31,9 +31,9 @@ pub mod repo;
 pub mod secret;
 pub mod settings;
 pub mod source;
+pub mod store;
 pub mod timer;
 pub mod timezone;
-pub mod store;
 pub mod trust;
 pub mod trusted;
 
