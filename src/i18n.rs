@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
 mod de_allsearch;
+mod de_alpha2_fixes;
 mod de_blocks;
 mod de_broadcast;
 mod de_broadcast_menu;
@@ -79,8 +80,9 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 68] = [
+const TABLES: [&[(&str, &str)]; 69] = [
     de_allsearch::ENTRIES,
+    de_alpha2_fixes::ENTRIES,
     de_loghl::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
@@ -621,6 +623,7 @@ pub(crate) mod tests {
             include_str!("git_app.rs"),
             include_str!("cockpit.rs"),
             include_str!("cockpit_app.rs"),
+            include_str!("hosts/ssh_resolve.rs"),
             include_str!("sftp.rs"),
             include_str!("files.rs"),
             include_str!("files_app.rs"),

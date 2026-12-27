@@ -8,7 +8,10 @@
 //! and ssh or tsh starts with an argument vector, never through a shell. The tags are Patina's
 //! own file (`cockpit.rs`); `~/.ssh/config` is only read. The check runs only when the user asks
 //! for it (the button, F3), or for the first hosts shown when the setting `hosts.auto_check`
-//! is on (off by default): opening the panel or reading the hosts again checks nothing.
+//! is on (off by default): opening the panel or reading the hosts again checks nothing. The
+//! check never runs `ssh -G` by itself (it evaluates `Match exec`): a host whose configuration
+//! Patina cannot read for sure shows "needs ssh -G", and only a click on "Resolve with ssh -G"
+//! for that host runs it.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -58,6 +61,8 @@ pub enum Msg {
     Connect(usize),
     /// Check whether the shown row is reachable.
     Check(usize),
+    /// Check the shown row with the address `ssh -G` prints (an explicit click only).
+    CheckWithSshG(usize),
     /// The answer of a check, by host key.
     Checked(String, Check),
     /// Edit the tags of the highlighted host.
@@ -96,6 +101,8 @@ pub struct State {
     pub checks: HashMap<String, Check>,
     /// Checks started (for the tests: none without a click while `auto_check` is off).
     pub started: usize,
+    /// Checks started with `ssh -G` (for the tests: only on the explicit click).
+    pub ssh_g_started: usize,
 }
 
 impl State {
@@ -253,11 +260,12 @@ impl App {
             return Task::none();
         }
         let first = self.w.cockpit.shown.len().min(AUTO_CHECKS);
-        Task::batch((0..first).map(|index| self.cockpit_check(index)))
+        Task::batch((0..first).map(|index| self.cockpit_check(index, false)))
     }
 
-    /// Starts the check of the shown row `index` on a background thread.
-    fn cockpit_check(&mut self, index: usize) -> Task<Message> {
+    /// Starts the check of the shown row `index` on a background thread; with `ssh_g` the
+    /// address comes from `ssh -G` (only ever on the user's click for this host).
+    fn cockpit_check(&mut self, index: usize, ssh_g: bool) -> Task<Message> {
         let state = &mut self.w.cockpit;
         let Some(host) = state.row(index).map(|row| row.host.clone()) else {
             return Task::none();
@@ -269,8 +277,15 @@ impl App {
         }
         state.checks.insert(key.clone(), Check::Running);
         state.started += 1;
+        state.ssh_g_started += usize::from(ssh_g);
         Task::perform(
-            updater::blocking(move || cockpit::check(&host)),
+            updater::blocking(move || {
+                if ssh_g {
+                    cockpit::check_with_ssh_g(&host)
+                } else {
+                    cockpit::check(&host)
+                }
+            }),
             move |result| {
                 let check = result.unwrap_or_else(Check::NotPossible);
                 panel_message(Msg::Checked(key.clone(), check))
@@ -338,7 +353,8 @@ impl App {
                 state.selected = index.min(state.shown.len().saturating_sub(1));
             }
             Msg::Connect(index) => return self.cockpit_connect(index),
-            Msg::Check(index) => return self.cockpit_check(index),
+            Msg::Check(index) => return self.cockpit_check(index, false),
+            Msg::CheckWithSshG(index) => return self.cockpit_check(index, true),
             Msg::Checked(key, check) => {
                 state.checks.insert(key, check);
                 return Task::none();
@@ -488,6 +504,7 @@ fn host_row<'a>(state: &'a State, index: usize, item: &'a Row) -> Element<'a, Me
         ),
         Some(Check::Unreachable { .. }) => (tr("unreachable").to_owned(), t.copper_text),
         Some(Check::NotPossible(_)) => (tr("not checked").to_owned(), t.text_tertiary),
+        Some(Check::NeedsSshG(_)) => (tr("not checked · needs ssh -G").to_owned(), t.text_tertiary),
     };
     let mut detail = item.sources.clone();
     if !tags.is_empty() {
@@ -526,6 +543,17 @@ fn host_row<'a>(state: &'a State, index: usize, item: &'a Row) -> Element<'a, Me
             t.copper_text,
         )),
         Some(Check::NotPossible(reason)) => parts.push(overlay::hint(reason.clone())),
+        Some(Check::NeedsSshG(reason)) => {
+            parts.push(overlay::hint(fill(
+                tr("{reason} ssh -G would run commands of Match exec lines."),
+                &[("reason", reason)],
+            )));
+            parts.push(overlay::compact_action(
+                tr("Resolve with ssh -G"),
+                ButtonKind::Secondary,
+                Some(panel_message(Msg::CheckWithSshG(index))),
+            ));
+        }
         _ => {}
     }
     parts.push(
@@ -779,6 +807,14 @@ mod tests {
         let _ = app.update(panel_message(Msg::Reload));
         deliver(&mut app, many);
         assert_eq!(app.w.cockpit.started, 2 + 5);
+        assert_eq!(app.w.cockpit.ssh_g_started, 0, "never ssh -G by itself");
+        // Unsure hosts offer ssh -G; only the explicit click runs it, for that host.
+        let unsure = Check::NeedsSshG("A Match block may set where ssh connects.".into());
+        let _ = app.update(panel_message(Msg::Checked("h0".into(), unsure)));
+        let _ = app.view();
+        let _ = app.update(panel_message(Msg::CheckWithSshG(0)));
+        assert_eq!(app.w.cockpit.ssh_g_started, 1);
+        assert_eq!(app.w.cockpit.checks.get("h0"), Some(&Check::Running));
     }
 
     #[test]

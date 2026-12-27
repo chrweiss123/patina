@@ -33,9 +33,9 @@ use super::{Connect, Host, HostSource, SourceId, SOURCE_SSH};
 use crate::i18n::tr;
 
 /// OpenSSH's own nesting limit for `Include`.
-const MAX_DEPTH: usize = 16;
-const MAX_FILES: usize = 256;
-const MAX_FILE_BYTES: u64 = 1024 * 1024;
+pub(super) const MAX_DEPTH: usize = 16;
+pub(super) const MAX_FILES: usize = 256;
+pub(super) const MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// Upper bound for the matches of one glob pattern.
 const MAX_GLOB_MATCHES: usize = 1024;
 
@@ -280,7 +280,7 @@ fn split_line(line: &str) -> Option<(&str, Vec<String>)> {
 
 /// Arguments with `"`/`'` quoting and backslash escapes; an unquoted `#` at the
 /// start of an argument starts a comment.
-fn split_args(text: &str) -> Option<Vec<String>> {
+pub(super) fn split_args(text: &str) -> Option<Vec<String>> {
     let mut args = Vec::new();
     let mut chars = text.chars().peekable();
     loop {
@@ -318,7 +318,7 @@ fn split_args(text: &str) -> Option<Vec<String>> {
 /// is complete: `false` when a folder could not be listed (other than missing or not a folder,
 /// which glob(3) skips as well), a name in it is not UTF-8, or the matches were cut off at
 /// `MAX_GLOB_MATCHES`.
-fn expand_glob(path: &Path) -> (Vec<PathBuf>, bool) {
+pub(super) fn expand_glob(path: &Path) -> (Vec<PathBuf>, bool) {
     let mut complete = true;
     let mut current = vec![PathBuf::new()];
     for component in path.components() {
@@ -381,7 +381,7 @@ fn expand_glob(path: &Path) -> (Vec<PathBuf>, bool) {
 }
 
 /// Shell-style matching with `*` (any run) and `?` (one character).
-fn wildcard_match(pattern: &str, text: &str) -> bool {
+pub(super) fn wildcard_match(pattern: &str, text: &str) -> bool {
     let pattern: Vec<char> = pattern.chars().collect();
     let text: Vec<char> = text.chars().collect();
     let (mut p, mut t) = (0, 0);
@@ -477,7 +477,7 @@ pub(crate) fn scan_text(text: &str) -> Scan {
 /// next word when the first one is empty), a pair of `"` in it is removed (the closing one ends
 /// it), and after it whitespace, or one `=` with whitespace around it, is skipped. `None` for a
 /// quote that does not end.
-fn ssh_keyword(line: &str) -> Option<(String, &str)> {
+pub(super) fn ssh_keyword(line: &str) -> Option<(String, &str)> {
     let rest = line.trim_start();
     let rest = rest.strip_prefix('=').map_or(rest, str::trim_start);
     let mut keyword = String::new();
@@ -591,7 +591,11 @@ impl Walk<'_> {
 /// relative below each of `bases`. `None` when Patina cannot know the path: `~user`, `%`
 /// tokens, `$` variables, `~` without a home, or glob(3) syntax that `expand_glob` does not
 /// know (`[…]` and `\` escapes: ssh expands them, Patina would skip the file).
-fn resolve_in(pattern: &str, bases: &[PathBuf], homes: &[PathBuf]) -> Option<Vec<PathBuf>> {
+pub(super) fn resolve_in(
+    pattern: &str,
+    bases: &[PathBuf],
+    homes: &[PathBuf],
+) -> Option<Vec<PathBuf>> {
     if pattern.contains(['%', '$', '[', '\\']) {
         return None;
     }

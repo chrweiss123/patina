@@ -62,21 +62,31 @@ nothing. With `hosts.auto_check = true` in the [configuration](configuration.md)
 checks the first 20 hosts it shows whenever it reads the hosts (off by default).
 
 Patina has no ping (ICMP needs special rights). The check opens a TCP connection to the host's
-ssh port and closes it again at once; it sends nothing and tries no login. Address and port come
-from `ssh -G <host>`, which prints what ssh would use from your ssh configuration without
-connecting (without `ssh -G`: the name on port 22). The result:
+ssh port and closes it again at once; it sends nothing and tries no login. Address and port are
+the ones ssh would use: Patina reads `~/.ssh/config` and `/etc/ssh/ssh_config` itself
+(`HostName` with `%h`, `Port`, `ProxyJump`, `ProxyCommand`, `Host` patterns with `*`, `?` and
+`!`, `Include`; the first value wins, as in ssh). It never runs `ssh -G` by itself, because
+`ssh -G` evaluates `Match exec` lines and so runs their commands. The result:
 
 - **reachable** with the time the connection took,
 - **unreachable** with the reason (no answer within 3 seconds, refused, unknown name),
 - **not checked**: Teleport hosts (reached through the Teleport proxy only) and hosts that ssh
-  reaches through `ProxyJump` or `ProxyCommand`, where a direct connection says nothing.
+  reaches through `ProxyJump` or `ProxyCommand`, where a direct connection says nothing,
+- **not checked · needs ssh -G**: Patina cannot tell for sure where ssh connects, and says
+  why. The highlighted host then offers **Resolve with ssh -G**: only this click runs
+  `ssh -G` for this one host (never the automatic check).
+
+Patina is unsure, and does not guess, while the address is not settled and it meets a `Match`
+block that may set it (or includes more), `CanonicalizeHostname`, `%` tokens other than `%h`
+in `HostName`, a port that is not a number, an `Include` it cannot resolve (`%` tokens, `$`
+variables, `~user`), or a file it cannot read.
 
 ## Limits
 
 - At most 300 hosts are shown at once; search to find the others.
 - The check tells whether the port takes a connection, not whether you can log in.
-- `ssh -G` evaluates your ssh configuration, including `Match exec` lines, as ssh does when
-  it connects.
+- **Resolve with ssh -G** evaluates your ssh configuration, including `Match exec` lines, as
+  ssh does when it connects.
 
 ## Security notes
 
