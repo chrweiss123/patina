@@ -518,7 +518,9 @@ impl App {
             let Some(name) = name_for(kind, path, text) else {
                 continue;
             };
-            if tracked.contains(&(kind, name.clone())) {
+            // Held by another library: it comes in under a free name. Plugin data cannot get
+            // one (the key is what the plugin reads), so its value here is always compared.
+            if kind != Kind::PluginData && tracked.contains(&(kind, name.clone())) {
                 continue;
             }
             if let Some(item) = local.get(kind, path, &name) {

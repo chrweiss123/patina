@@ -412,3 +412,91 @@ fn the_fetch_at_start_only_shows_what_comes_in() {
     assert!(b.settings.snippets.list.is_empty());
     assert!(!b.library.status.contains_key("cc"));
 }
+
+/// Sets `key` of `plugin`'s store in `app`'s data folder to `value`.
+fn store_set(app: &App, plugin: &str, key: &str, value: &str) {
+    let store = kv::open(
+        app.library.data_dir.as_ref().unwrap(),
+        plugin,
+        kv::MAX_TOTAL,
+    );
+    let mut txn = kv::Txn::new(store.clone());
+    txn.set(key.as_bytes(), value.as_bytes().to_vec()).unwrap();
+    txn.commit();
+    store.flush();
+}
+
+fn store_get(app: &App, plugin: &str, key: &str) -> Option<String> {
+    let store = kv::open(
+        app.library.data_dir.as_ref().unwrap(),
+        plugin,
+        kv::MAX_TOTAL,
+    );
+    store.get(key.as_bytes()).unwrap()
+}
+
+/// Adds a library named `name` at `remote`; its id.
+fn add_named(app: &mut App, name: &str, remote: &Path) -> String {
+    let before: Vec<String> = app.library.libraries.iter().map(|l| l.id.clone()).collect();
+    let _ = app.library_request(Request::Add {
+        name: name.into(),
+        url: remote.display().to_string(),
+        branch: "main".into(),
+    });
+    app.library
+        .libraries
+        .iter()
+        .map(|l| l.id.clone())
+        .find(|id| !before.contains(id))
+        .expect("added")
+}
+
+#[test]
+fn plugin_data_another_library_holds_is_never_overwritten_unasked() {
+    if no_git() {
+        return;
+    }
+    let dir = TempDir::new();
+    let (one, two) = (dir.path().join("one"), dir.path().join("two"));
+    std::fs::create_dir_all(&one).unwrap();
+    std::fs::create_dir_all(&two).unwrap();
+    let (one, two) = (remote(&one), remote(&two));
+    // Library one: alarm-list's shared/filters; library two: other's shared/filters.
+    let (mut a, mut c, mut b) = (app(&dir, "a"), app(&dir, "c"), app(&dir, "b"));
+    let id_a = add_named(&mut a, "One", &one);
+    store_set(&a, "alarm-list", "shared/filters", "from one");
+    let _ = a.library_request(Request::Share(
+        id_a.clone(),
+        Kind::PluginData,
+        "shared/filters".into(),
+        Some("alarm-list".into()),
+    ));
+    publish(&mut a, &id_a);
+    let id_c = add_named(&mut c, "Two", &two);
+    store_set(&c, "other", "shared/filters", "from two");
+    let _ = c.library_request(Request::Share(
+        id_c.clone(),
+        Kind::PluginData,
+        "shared/filters".into(),
+        Some("other".into()),
+    ));
+    publish(&mut c, &id_c);
+
+    // B has an own value of the other plugin under the same key, and takes library one.
+    store_set(&b, "other", "shared/filters", "mine");
+    let _ = add_named(&mut b, "One", &one);
+    let _ = b.library_request(Request::Apply);
+    assert_eq!(
+        store_get(&b, "alarm-list", "shared/filters").as_deref(),
+        Some("from one")
+    );
+    // Library two's value for the other plugin is a conflict, never a silent overwrite.
+    let _ = add_named(&mut b, "Two", &two);
+    let _ = b.library_request(Request::Apply);
+    assert_eq!(
+        store_get(&b, "other", "shared/filters").as_deref(),
+        Some("mine")
+    );
+    let review = b.library.review.as_ref().expect("a conflict waits");
+    assert_eq!(review.plan.conflicts.len(), 1);
+}
