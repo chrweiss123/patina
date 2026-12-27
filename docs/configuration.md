@@ -234,6 +234,7 @@ and change nothing. `open_settings` cannot be hidden.
 | `block.copy_block`    | Copy command and output                  | command block |
 | `block.copy_markdown` | Copy as Markdown                         | command block |
 | `block.copy_evidence` | Copy block as evidence                   | command block |
+| `block.add_to_case`  | Add to case                              | command block |
 | `block.select_output` | Select output                            | command block |
 | `block.save_output`   | Save output to file                      | command block |
 | `block.run_again`     | Run again                                | command block |

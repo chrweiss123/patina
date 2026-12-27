@@ -13,25 +13,13 @@ use iced::Task;
 
 use crate::case::export::{self, Format};
 use crate::case::{self, store, Case, Draft, Kind};
-use crate::case_card::{self, Listing, Mode, Msg, Open};
+use crate::case_card::{self, Cmd, Listing, Mode, Msg, Open};
 use crate::evidence::format::Millis;
 use crate::evidence::redact::{self, Category};
 use crate::focus::{self, Scope};
 use crate::i18n::{count_text, fill, tr};
 use crate::{clock, evidence_app, menu, printable, reason_text, recorder, updater};
 use crate::{App, Message};
-
-/// The palette's case entries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Cmd {
-    New,
-    Open,
-    AddPane,
-    AddNote,
-    AddBookmarks,
-    Check,
-    Export,
-}
 
 /// The card and the answers of the work in the background.
 #[derive(Clone, Debug)]
@@ -333,9 +321,9 @@ impl App {
     }
 
     /// Takes a case read from `path` as the open one (if it is still that one or none).
-    fn take_case(&mut self, path: &PathBuf, case: Arc<Case>) {
+    fn take_case(&mut self, path: &std::path::Path, case: Arc<Case>) {
         self.case = Some(Open {
-            path: path.clone(),
+            path: path.to_owned(),
             case,
         });
     }

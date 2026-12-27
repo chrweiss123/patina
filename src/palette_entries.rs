@@ -154,7 +154,7 @@ pub enum Command {
     /// The card "Evidence logs" (list, search, export).
     EvidenceLogs,
     /// Something to do with case files (see `case_app.rs`).
-    Case(crate::case_app::Cmd),
+    Case(crate::case_card::Cmd),
     /// A new tab with the profile of this name (the same as a choice in the menu at "+").
     NewTabWithProfile(String),
     /// Insert the snippet of this name into the focused pane (asks for placeholder values first;
@@ -863,7 +863,7 @@ fn evidence_logs(out: &mut Vec<PaletteEntry>) {
 /// The case file entries, always: without an open case they open the list of case files
 /// (and say so), so the palette needs to know nothing about the case.
 fn case_entries(out: &mut Vec<PaletteEntry>) {
-    use crate::case_app::Cmd;
+    use crate::case_card::Cmd;
     for (id, english, cmd) in [
         ("case:new", "New case…", Cmd::New),
         ("case:open", "Open case…", Cmd::Open),

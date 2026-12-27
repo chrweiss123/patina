@@ -34,6 +34,18 @@ pub struct Open {
     pub case: Arc<Case>,
 }
 
+/// The palette's case entries (see `case_app.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cmd {
+    New,
+    Open,
+    AddPane,
+    AddNote,
+    AddBookmarks,
+    Check,
+    Export,
+}
+
 /// What the card shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {

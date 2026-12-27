@@ -35,6 +35,8 @@ mod patina {
     pub mod broadcast_menu;
     pub mod broadcast_saved;
     pub mod capture;
+    pub mod case;
+    pub mod case_card;
     pub mod changelog;
     pub mod cleantext;
     pub mod clock;
@@ -158,6 +160,7 @@ pub(crate) use patina::*;
 
 mod blocks_marks;
 mod broadcasting;
+mod case_files;
 mod editor_input;
 mod evidence_files;
 mod export;
@@ -175,6 +178,7 @@ mod tunnel_files;
 
 pub use blocks_marks::blocks;
 pub use broadcasting::{broadcast_filter, compare_output};
+pub use case_files::case_file;
 pub use editor_input::editor_input;
 pub use evidence_files::{evidence_log, redact};
 pub use export::export_file;

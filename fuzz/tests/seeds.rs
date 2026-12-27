@@ -290,3 +290,8 @@ fn redact() {
 fn tmux_control() {
     run("tmux_control", patina_fuzz::tmux_control);
 }
+
+#[test]
+fn case_file() {
+    run("case_file", patina_fuzz::case_file);
+}
