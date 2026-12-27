@@ -19,12 +19,24 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("End all", "Alle beenden"),
     ("Keep running", "Weiterlaufen lassen"),
     (
+        "Another window is open now: this window stays open and its shells keep running.",
+        "Inzwischen ist ein weiteres Fenster offen: Dieses Fenster bleibt offen und seine Shells laufen weiter.",
+    ),
+    (
         "A shell kept in the background is back.",
         "Eine im Hintergrund gehaltene Shell ist zurück.",
     ),
     (
         "Shells kept in the background are back ({count}).",
         "Im Hintergrund gehaltene Shells sind zurück ({count}).",
+    ),
+    (
+        "A shell kept in the background could not be shown. It keeps running until you choose End all.",
+        "Eine im Hintergrund gehaltene Shell konnte nicht angezeigt werden. Sie läuft weiter, bis du „Alle beenden“ wählst.",
+    ),
+    (
+        "{count} shells kept in the background could not be shown. They keep running until you choose End all.",
+        "{count} im Hintergrund gehaltene Shells konnten nicht angezeigt werden. Sie laufen weiter, bis du „Alle beenden“ wählst.",
     ),
     (
         "The background service for kept shells could not be started; new shells run in this window only.",

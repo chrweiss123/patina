@@ -433,6 +433,7 @@ impl App {
         let Some(cause) = netwatch::lost(&old, &state) else {
             return Task::none();
         };
+        self.suspect_shared_connections();
         let mut marked = 0;
         for live in self.tunnels.live.values_mut() {
             if matches!(live.phase, Phase::Starting | Phase::Active) {

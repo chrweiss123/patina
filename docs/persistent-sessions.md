@@ -33,6 +33,10 @@ running?** first:
   tunnels), then Patina closes and the shells end.
 - **Cancel**: nothing closes.
 
+If another window opened while the question was shown, closing this window
+would no longer end Patina: **Keep running** then closes nothing, and a notice
+says so.
+
 Closing a tab, a pane or a window that is not the last one asks nothing new;
 its shells end as usual. This also holds for the last tab: closing it ends its
 shells and Patina, without the question. When Patina is ended with SIGTERM or SIGHUP (for
@@ -76,6 +80,10 @@ connected.
   window.
 - [Evidence logs](evidence-log.md) do not record while Patina is closed.
 - Without `$XDG_RUNTIME_DIR` the feature is not available.
+- Kept shells beyond the most panes this start can open (it depends on the
+  limit of open files) get no pane. A notice says how many; they keep running,
+  end with **End all** like the others, and come back at a later start that
+  has room for them.
 - If a newer Patina starts while an older version still keeps shells, those
   shells stay in the background until you log out, and a notice says so.
 

@@ -14,7 +14,8 @@
 //! runtime folder goes away, when the user's login ends (the login session it was started in
 //! closes, or without a session id the user has no login left), on SIGTERM, SIGHUP or SIGINT,
 //! and when the administrator's policy forbids it (read anew at every connection and every few
-//! seconds). Its shells end with it. Nothing is written to disk but its log (ids, counts and
+//! seconds; a policy file that cannot be used for a moment only refuses new connections). Its
+//! shells end with it. Nothing is written to disk but its log (ids, counts and
 //! error kinds; never commands, arguments, environment or output).
 
 use std::collections::{HashMap, VecDeque};
@@ -37,6 +38,7 @@ use crate::persist_proto::{
 };
 use crate::persist_ring::{Ring, RING_BYTES};
 use crate::persist_sock::SeqSocket;
+use crate::policy::SessionsVerdict;
 
 /// The argument that starts the service.
 pub const ARG: &str = "--session-daemon";
@@ -85,8 +87,8 @@ pub struct Config {
     pub dir: PathBuf,
     /// The only user that may connect.
     pub uid: u32,
-    /// Whether the policy allows kept shells now (`policy::fresh_persistent_sessions_allowed`).
-    pub policy: fn() -> bool,
+    /// What the policy says about kept shells now (`policy::fresh_sessions_verdict`).
+    pub policy: fn() -> SessionsVerdict,
     /// The policy is read again every this many ticks (and at every connection).
     pub policy_ticks: u32,
     /// What tells that the user's login ended (logind's files).
@@ -105,7 +107,7 @@ impl Config {
         Self {
             dir,
             uid: crate::shellint::effective_uid(),
-            policy: crate::policy::fresh_persistent_sessions_allowed,
+            policy: crate::policy::fresh_sessions_verdict,
             policy_ticks: POLICY_TICKS,
             logind: None,
             tick: Duration::from_secs(1),
@@ -259,15 +261,20 @@ fn valid_login_id(id: &str) -> bool {
 }
 
 /// What to watch under logind's folder `run` (`/run/systemd`; tests use their own): the session
-/// `session` (`XDG_SESSION_ID`), else the user `uid` while it is logged in. `None` without
-/// logind.
+/// `session` (`XDG_SESSION_ID`) while it is open, else the user `uid` while it is logged in.
+/// `None` without logind.
 fn login_watch(run: &Path, session: Option<String>, uid: u32) -> Option<Login> {
     let sessions = run.join("sessions");
     if !sessions.is_dir() {
         return None;
     }
     if let Some(id) = session.filter(|id| valid_login_id(id)) {
-        return Some(Login::Session(sessions.join(id)));
+        let file = sessions.join(id);
+        // A session id left over from an earlier login (a shell in a tmux server that outlived
+        // it) names a session that is gone or closing: the user's login is watched instead.
+        if !session_closed(&file) {
+            return Some(Login::Session(file));
+        }
     }
     let file = run.join("users").join(uid.to_string());
     // Only a login that is there now is watched (else the service would end at once).
@@ -339,7 +346,7 @@ impl Drop for Handle {
 /// What every thread of the service shares.
 struct Shared {
     uid: u32,
-    policy: fn() -> bool,
+    policy: fn() -> SessionsVerdict,
     max_shells: usize,
     registry: Mutex<Registry>,
     stop: AtomicBool,
@@ -474,6 +481,7 @@ fn supervise(shared: &Shared, config: &Config, guard: &crate::instance::SocketGu
     let mut idle_since: Option<Instant> = None;
     let mut logout_seen = 0;
     let mut ticks: u32 = 0;
+    let mut unusable_seen = false;
     loop {
         {
             let stopping = shared.stopping.0.lock().unwrap_or_else(|p| p.into_inner());
@@ -509,9 +517,21 @@ fn supervise(shared: &Shared, config: &Config, guard: &crate::instance::SocketGu
             }
         }
         ticks = ticks.wrapping_add(1);
-        if ticks.is_multiple_of(config.policy_ticks.max(1)) && !(config.policy)() {
-            log::warn!("session service: the policy forbids kept shells now; ending them");
-            return;
+        if ticks.is_multiple_of(config.policy_ticks.max(1)) {
+            match (config.policy)() {
+                SessionsVerdict::Forbidden => {
+                    log::warn!("session service: the policy forbids kept shells now; ending them");
+                    return;
+                }
+                // A typo being fixed, a file written in place: only a policy in effect that
+                // forbids them ends the shells (new connections are refused meanwhile).
+                SessionsVerdict::Unusable if !unusable_seen => {
+                    log::warn!("session service: the policy cannot be used now; no new shells, the running ones stay");
+                    unusable_seen = true;
+                }
+                SessionsVerdict::Unusable => {}
+                SessionsVerdict::Allowed => unusable_seen = false,
+            }
         }
     }
 }
@@ -651,11 +671,19 @@ fn greet(shared: &Shared, conn: &Conn, buf: &mut [u8]) -> Option<Role> {
         let _ = send(conn, &FromDaemon::Refused(Refusal::Version));
         return None;
     }
-    if !(shared.policy)() {
-        log::warn!("session service: the policy forbids kept shells; ending them");
-        let _ = send(conn, &FromDaemon::Refused(Refusal::Policy));
-        shared.request_stop();
-        return None;
+    match (shared.policy)() {
+        SessionsVerdict::Allowed => {}
+        SessionsVerdict::Forbidden => {
+            log::warn!("session service: the policy forbids kept shells; ending them");
+            let _ = send(conn, &FromDaemon::Refused(Refusal::Policy));
+            shared.request_stop();
+            return None;
+        }
+        SessionsVerdict::Unusable => {
+            log::warn!("session service: the policy cannot be used now; connection refused, the running shells stay");
+            let _ = send(conn, &FromDaemon::Refused(Refusal::Policy));
+            return None;
+        }
     }
     if shared.stopped() {
         return None;
@@ -1393,13 +1421,13 @@ impl Drop for Pump {
 /// policy of the calling thread); the socket path is the third value.
 #[cfg(test)]
 pub(crate) fn serve_for_test() -> (crate::test_dir::TempDir, Handle, PathBuf) {
-    serve_for_test_with(|| true, POLICY_TICKS)
+    serve_for_test_with(|| SessionsVerdict::Allowed, POLICY_TICKS)
 }
 
 /// [`serve_for_test`] with the policy `policy`, read again every `policy_ticks` ticks (50 ms).
 #[cfg(test)]
 pub(crate) fn serve_for_test_with(
-    policy: fn() -> bool,
+    policy: fn() -> SessionsVerdict,
     policy_ticks: u32,
 ) -> (crate::test_dir::TempDir, Handle, PathBuf) {
     use std::os::unix::fs::DirBuilderExt;
@@ -1430,12 +1458,12 @@ mod tests {
         cell_h: 16,
     };
 
-    fn allowed() -> bool {
-        true
+    fn allowed() -> SessionsVerdict {
+        SessionsVerdict::Allowed
     }
 
-    fn forbidden() -> bool {
-        false
+    fn forbidden() -> SessionsVerdict {
+        SessionsVerdict::Forbidden
     }
 
     fn config(dir: &Path) -> Config {
@@ -1738,8 +1766,12 @@ mod tests {
     /// changes it).
     static FORBID: AtomicBool = AtomicBool::new(false);
 
-    fn changing() -> bool {
-        !FORBID.load(Ordering::SeqCst)
+    fn changing() -> SessionsVerdict {
+        if FORBID.load(Ordering::SeqCst) {
+            SessionsVerdict::Forbidden
+        } else {
+            SessionsVerdict::Allowed
+        }
     }
 
     #[test]
@@ -1832,7 +1864,8 @@ mod tests {
         let users = run.join("users");
         std::fs::create_dir_all(&sessions).unwrap();
         std::fs::create_dir_all(&users).unwrap();
-        // A session id wins.
+        // A session id of an open session wins.
+        std::fs::write(sessions.join("c2"), "STATE=active\nCLASS=user\n").unwrap();
         assert_eq!(
             login_watch(&run, Some("c2".to_owned()), 1000),
             Some(Login::Session(sessions.join("c2")))
@@ -1844,6 +1877,20 @@ mod tests {
         std::fs::write(sessions.join("4"), "STATE=online\nCLASS=user\nTYPE=tty\n").unwrap();
         std::fs::write(sessions.join("5"), "STATE=active\nCLASS=background\n").unwrap();
         std::fs::write(sessions.join("6"), "STATE=closing\nCLASS=user\n").unwrap();
+        // A session id left over from an earlier login (gone, or closing): the same as none.
+        assert_eq!(login_watch(&run, Some("7".to_owned()), 1000), None);
+        assert_eq!(login_watch(&run, Some("6".to_owned()), 1000), None);
+        std::fs::write(&user, "STATE=active\nSESSIONS=4 6\n").unwrap();
+        let watched = Some(Login::User {
+            file: user.clone(),
+            sessions: sessions.clone(),
+        });
+        assert_eq!(login_watch(&run, Some("7".to_owned()), 1000), watched);
+        assert_eq!(login_watch(&run, Some("6".to_owned()), 1000), watched);
+        assert_eq!(
+            login_watch(&run, Some("4".to_owned()), 1000),
+            Some(Login::Session(sessions.join("4")))
+        );
         let out = |text: &str| {
             std::fs::write(&user, text).unwrap();
             user_logged_out(&user, &sessions)
@@ -1869,10 +1916,14 @@ mod tests {
 
     /// The policy of `a_policy_that_forbids_later_ends_the_service_without_a_connection` (only
     /// that test changes it).
-    static FORBID_LATER: AtomicBool = AtomicBool::new(false);
+    static FORBID_LATER: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-    fn changing_later() -> bool {
-        !FORBID_LATER.load(Ordering::SeqCst)
+    fn changing_later() -> SessionsVerdict {
+        match FORBID_LATER.load(Ordering::SeqCst) {
+            0 => SessionsVerdict::Allowed,
+            1 => SessionsVerdict::Unusable,
+            _ => SessionsVerdict::Forbidden,
+        }
     }
 
     #[test]
@@ -1885,9 +1936,16 @@ mod tests {
         client.send(&ToDaemon::Detach);
         drop(client);
         assert!(!handle.wait(Duration::from_millis(400)));
+        // The file cannot be used for a while (a typo, written in place): new connections are
+        // refused, the service and its shells stay.
+        FORBID_LATER.store(1, Ordering::SeqCst);
+        let mut refused = Client::connect(&dir, Role::Control);
+        assert_eq!(refused.recv(), Some(FromDaemon::Refused(Refusal::Policy)));
+        assert!(!handle.wait(Duration::from_millis(600)), "still there");
+        assert!(alive(pid));
         // Forbidden while no window is connected (none may ever come): the service reads the
         // policy again on its own and ends with its shells.
-        FORBID_LATER.store(true, Ordering::SeqCst);
+        FORBID_LATER.store(2, Ordering::SeqCst);
         assert!(handle.wait(Duration::from_secs(3)), "the service ended");
         assert!(wait_until(Duration::from_secs(3), || !alive(pid)));
     }

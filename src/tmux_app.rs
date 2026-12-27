@@ -285,9 +285,12 @@ impl App {
             .links
             .insert(id, LinkState::new(launch, self.w.key));
         let task = self.tmux_start(id);
+        let waits = self.waits_for_stop(crate::sshmux_app::Waiter::Link(id));
         if let Some(link) = self.tmux.links.get(&id).and_then(LinkState::live) {
             // tmux lays out for 80×24 until it hears otherwise.
             link.size(cells(size.columns, 10), cells(size.lines, 5));
+        }
+        if waits || self.tmux_link(id).is_some() {
             self.show_toast(fill(
                 tr("Connecting to tmux on {host}…"),
                 &[("host", &host)],
@@ -321,12 +324,44 @@ impl App {
             .map(|state| hosts::printable(&state.launch.title()))
     }
 
+    /// The launches of the running links started over Patina's shared connection.
+    pub(crate) fn tmux_shared_launches(&self) -> Vec<Launch> {
+        self.tmux
+            .links
+            .values()
+            .filter(|state| state.shared && state.phase != Phase::Detached)
+            .map(|state| state.launch.clone())
+            .collect()
+    }
+
+    /// The stop of a suspect shared connection ended (`sshmux_app.rs`): the link `id` that
+    /// waited for it starts now, unless it was closed or started meanwhile.
+    pub(crate) fn tmux_start_after_stop(&mut self, id: LinkId) -> Task<Message> {
+        let waiting = self
+            .tmux
+            .links
+            .get(&id)
+            .is_some_and(|state| state.live().is_none());
+        if !waiting {
+            return Task::none();
+        }
+        let task = self.tmux_start(id);
+        if self.tab().tmux.is_some_and(|r| r.link == id) {
+            self.tmux_area_changed(self.w.active);
+        }
+        task
+    }
+
     /// Starts the link `id` (again): its ports are attached to it. A link that cannot start
-    /// gives a notice; its tabs stay ended.
+    /// gives a notice; its tabs stay ended. Over a shared connection that may have died with
+    /// the network it waits for that connection's stop first.
     fn tmux_start(&mut self, id: LinkId) -> Task<Message> {
         let Some(launch) = self.tmux.links.get(&id).map(|state| state.launch.clone()) else {
             return Task::none();
         };
+        if let Some(task) = self.stop_suspect_first(crate::sshmux_app::Waiter::Link(id), &launch) {
+            return task;
+        }
         let sharing = self.tmux_sharing_options(&launch);
         let shared = !sharing.is_empty();
         let started = tmux_link::argv(&launch, &sharing).and_then(|(program, args)| {
@@ -640,7 +675,12 @@ impl App {
             self.tx.clone(),
             self.fx.options.clone(),
         )
-        .and_then(|(session, port)| Ok((session, PanePort::bind(port.peer, port.end, pane)?)));
+        .and_then(|(session, port)| {
+            Ok((
+                session,
+                PanePort::bind(port.peer, port.end, port.restored, pane)?,
+            ))
+        });
         let (session, port) = match made {
             Ok(made) => made,
             Err(err) => {
@@ -1003,7 +1043,8 @@ impl App {
         }
         let host = hosts::printable(&state.launch.title());
         let task = self.tmux_start(id);
-        if self.tmux_link(id).is_some() {
+        if self.tmux_link(id).is_some() || self.waits_for_stop(crate::sshmux_app::Waiter::Link(id))
+        {
             self.show_toast(fill(
                 tr("Connecting to tmux on {host}…"),
                 &[("host", &host)],
@@ -1759,6 +1800,48 @@ touch "$D/stop"
         assert!(text.contains("evidence-ok"), "{text}");
     }
 
+    /// An evidence log started on its own for the host (`auto_hosts`) as the tmux tabs are
+    /// made gets what the panes print from then on, never the old screen captured at attach.
+    #[test]
+    fn an_automatic_evidence_log_leaves_the_captured_screen_out() {
+        let dir = TempDir::for_programs();
+        two_windows(&dir);
+        let mut app = host_app(fake_tmux(&dir));
+        app.recording_env = crate::recorder::Env {
+            home: Some(dir.join("home")),
+            xdg_config_home: Some(dir.join("config")),
+            xdg_documents_dir: Some(dir.join("docs")),
+        };
+        app.settings.recording.auto_hosts = "web01".to_owned();
+        let _ = app.run_command(Command::TmuxConnect);
+        pump_until(&mut app, "the tabs", |app| tmux_tabs(app).len() == 2);
+        let id = app
+            .w
+            .tabs
+            .iter()
+            .filter(|tab| tab.tmux.is_some())
+            .flat_map(|tab| tab.panes.iter().map(|(_, pane)| pane))
+            .find(|pane| pane.tmux.is_some_and(|r| r.pane == 1))
+            .map(|pane| pane.id)
+            .expect("the pane of %1");
+        let path = app
+            .pane_by_id(id)
+            .and_then(|pane| pane.recording.as_ref())
+            .map(|recording| recording.path.clone())
+            .expect("recorded from the start");
+        pump_until(&mut app, "the captured content", |app| {
+            screen_has(app, id, "hello from tmux")
+        });
+        push(&dir, "%output %1 evidence-ok\\015\\012\n");
+        pump_until(&mut app, "the output", |app| {
+            screen_has(app, id, "evidence-ok")
+        });
+        let _ = app.stop_recording(id);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("evidence-ok"), "{text}");
+        assert!(!text.contains("hello from tmux"), "{text}");
+    }
+
     #[test]
     fn the_policy_and_other_panes_refuse_tmux() {
         let dir = TempDir::for_programs();
@@ -1890,7 +1973,7 @@ touch "$D/stop"
         );
         let (_, own) = tmux_link::argv(&launch(Connect::Ssh), &[]).unwrap();
         let args = connect(&mut app);
-        assert_eq!(args, [shared, own.clone()].concat());
+        assert_eq!(args, [shared.clone(), own.clone()].concat());
         // Off in the settings or forbidden by the policy: the link logs in on its own.
         app.settings.hosts.share_connections = false;
         assert_eq!(connect(&mut app), own);
@@ -1900,6 +1983,31 @@ touch "$D/stop"
             ..Policy::unrestricted()
         });
         assert_eq!(connect(&mut app), own);
+        policy::set_policy_for_test(Policy::unrestricted());
+        // The network went away while the host pane used the shared connection: the link
+        // waits for `ssh -O stop` of that connection (it may be dead) before it starts.
+        app.mux.fake_ssh = app.tmux.fake_ssh.clone();
+        app.focused_mut().shared = true;
+        app.suspect_shared_connections();
+        let _ = std::fs::remove_file(dir.join("args"));
+        let _ = app.run_command(Command::TmuxConnect);
+        let id = *app.tmux.links.keys().next().expect("the link");
+        assert!(app.waits_for_stop(crate::sshmux_app::Waiter::Link(id)));
+        assert!(app.tmux_link(id).is_none(), "not started yet");
+        assert!(!dir.join("args").exists());
+        let key = crate::sshmux::key(&launch(Connect::Ssh));
+        let _ = app.update(Message::Sharing(crate::sshmux_app::Msg::StoppedSuspect(
+            key,
+        )));
+        pump_until(&mut app, "the end of the link", |app| {
+            app.tmux.links.is_empty()
+        });
+        let args: Vec<String> = std::fs::read_to_string(dir.join("args"))
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(args, [shared, own].concat());
     }
 
     #[test]

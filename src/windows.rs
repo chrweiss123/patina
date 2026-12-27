@@ -633,8 +633,9 @@ impl App {
             return self.quit();
         }
         // "Quit" was answered for a quit that did not happen (another window came meanwhile):
-        // a later quit asks again.
+        // a later quit asks again; so does "Keep your shells running?".
         self.tunnels.quit_confirmed = false;
+        self.persist.answer = None;
         // Its tabs can be opened again, the first one first (the history keeps the ten newest:
         // with more tabs, the first ten).
         for index in (0..self.w.tabs.len()).rev() {

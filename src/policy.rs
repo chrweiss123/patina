@@ -1528,17 +1528,39 @@ pub fn init() {
     let _ = loaded();
 }
 
-/// Whether the policy allows kept shells as the file says now: the session service reads it at
-/// every connection, while [`current`] is the policy of the process start. Tests and fuzzing
-/// never read the system file ([`current`]).
-pub fn fresh_persistent_sessions_allowed() -> bool {
+/// What the policy file says about kept shells now (see [`fresh_sessions_verdict`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionsVerdict {
+    /// No policy, or one in effect that allows them.
+    Allowed,
+    /// The file is there but cannot be used now (a broken line, unreadable, too large, not
+    /// UTF-8): no new shells, but nothing says the running ones must end.
+    Unusable,
+    /// A policy in effect that forbids them (`[sessions] persistent = false`, or an invalid
+    /// value of that key).
+    Forbidden,
+}
+
+/// The verdict of a loaded policy on kept shells.
+pub(crate) fn sessions_verdict(loaded: &Loaded) -> SessionsVerdict {
+    match loaded.status {
+        Status::Strictest(_) => SessionsVerdict::Unusable,
+        _ if loaded.policy.persistent_sessions => SessionsVerdict::Allowed,
+        _ => SessionsVerdict::Forbidden,
+    }
+}
+
+/// What the policy says about kept shells as the file says now: the session service reads it
+/// at every connection and every few seconds, while [`current`] is the policy of the process
+/// start. Tests and fuzzing never read the system file ([`current`]).
+pub fn fresh_sessions_verdict() -> SessionsVerdict {
     #[cfg(not(any(test, fuzzing)))]
     {
-        load(&Source::system()).policy.persistent_sessions
+        sessions_verdict(&load(&Source::system()))
     }
     #[cfg(any(test, fuzzing))]
     {
-        current().persistent_sessions
+        sessions_verdict(loaded())
     }
 }
 
@@ -2375,6 +2397,40 @@ mod tests {
     }
 
     #[test]
+    fn only_a_policy_in_effect_forbids_kept_shells() {
+        let verdict = |text: &[u8]| {
+            let tmp = tree(text);
+            sessions_verdict(&load(&Source::at(&tmp.0, euid())))
+        };
+        assert_eq!(verdict(b""), SessionsVerdict::Allowed);
+        assert_eq!(
+            verdict(b"[updates]\nmode = \"off\"\n"),
+            SessionsVerdict::Allowed
+        );
+        assert_eq!(
+            verdict(b"[sessions]\npersistent = false\n"),
+            SessionsVerdict::Forbidden
+        );
+        assert_eq!(
+            verdict(b"[sessions]\npersistent = 1\n"),
+            SessionsVerdict::Forbidden
+        );
+        // A typo elsewhere, or a file that cannot be read now: no new shells, but the running
+        // ones are not ended for it.
+        assert_eq!(
+            verdict(b"[updates]\nmode = \"off\"\nwhat?\n"),
+            SessionsVerdict::Unusable
+        );
+        assert_eq!(verdict(b"version = 1\n\xff\n"), SessionsVerdict::Unusable);
+        // No file, or one that is not trusted: nothing is restricted.
+        let tmp = TempDir::new();
+        assert_eq!(
+            sessions_verdict(&load(&Source::at(&tmp.0, euid()))),
+            SessionsVerdict::Allowed
+        );
+    }
+
+    #[test]
     fn a_trusted_file_that_cannot_be_used_gives_the_strictest_settings() {
         let check = |text: &[u8], expected: Unusable| {
             let tmp = tree(text);
@@ -3050,9 +3106,9 @@ mod tests {
         );
         // The service asks the policy of this thread in tests.
         set_policy_for_test(policy_of("[sessions]\npersistent = false\n"));
-        assert!(!fresh_persistent_sessions_allowed());
+        assert_eq!(fresh_sessions_verdict(), SessionsVerdict::Forbidden);
         set_policy_for_test(Policy::unrestricted());
-        assert!(fresh_persistent_sessions_allowed());
+        assert_eq!(fresh_sessions_verdict(), SessionsVerdict::Allowed);
     }
 
     #[test]

@@ -56,6 +56,9 @@ pub(crate) struct State {
     pub(crate) next: Option<u64>,
     /// The kept shells came back at this start (no restore offer then).
     pub(crate) reattached: bool,
+    /// Kept shells that got no pane at this start (the pane limit): they end with "End all"
+    /// like the ones shown, or come back at the next start.
+    unshown: Vec<u64>,
     /// The service could not be reached: new shells are local for the rest of the run.
     gave_up: bool,
     failed_notice: bool,
@@ -90,15 +93,29 @@ struct Kept {
     /// options (see `sshmux.rs`).
     #[serde(default)]
     shared: Vec<u64>,
+    /// Per tab of `snapshot`: the names of the layouts it was opened from or saved as (the
+    /// start layout's tabs stay out of the session file, see `App::save_session`).
+    #[serde(default)]
+    layouts: Vec<Vec<String>>,
+}
+
+/// What comes back of a kept layout (see `Kept::checked`).
+struct Checked {
+    snapshot: Snapshot,
+    held: Option<HeldMap>,
+    shared: Vec<u64>,
+    /// Per tab of `snapshot` (empty when they do not fit it).
+    layouts: Vec<Vec<String>>,
 }
 
 impl Kept {
     /// The layout as the session file would give it, and the ids only if they fit it.
-    fn checked(self) -> Option<(Snapshot, Option<HeldMap>, Vec<u64>)> {
+    fn checked(self) -> Option<Checked> {
         let Kept {
             snapshot,
             held,
             shared,
+            layouts,
         } = self;
         let clean = session_state::sanitize(snapshot.clone())?;
         // Anything cut or changed: the leaves no longer match their ids (the shells then come
@@ -110,7 +127,17 @@ impl Kept {
                 .iter()
                 .zip(&held)
                 .all(|(tab, ids)| tab.layout.leaf_count() == ids.len());
-        Some((clean, fits.then_some(held), shared))
+        let layouts = if fits && layouts.len() == clean.tabs.len() {
+            layouts
+        } else {
+            Vec::new()
+        };
+        Some(Checked {
+            snapshot: clean,
+            held: fits.then_some(held),
+            shared,
+            layouts,
+        })
     }
 }
 
@@ -209,9 +236,10 @@ impl App {
     pub(crate) fn persist_asks(&self) -> bool {
         self.persist_wanted()
             && self.persist.answer.is_none()
-            && self
-                .all_panes()
-                .any(|pane| pane.session.held_id().is_some())
+            && (!self.persist.unshown.is_empty()
+                || self
+                    .all_panes()
+                    .any(|pane| pane.session.held_id().is_some()))
     }
 
     /// Ended on a signal: nobody can be asked, kept shells keep running when the setting is
@@ -230,6 +258,17 @@ impl App {
         };
         for pane in self.all_panes() {
             pane.session.release(how);
+        }
+        let unshown = std::mem::take(&mut self.persist.unshown);
+        if let (Release::Kill, Some(link)) = (how, &self.persist.link) {
+            for id in unshown {
+                if let Err(err) = link.kill_shell(id) {
+                    log::warn!(
+                        "session service: a kept shell could not be ended ({:?})",
+                        err.kind()
+                    );
+                }
+            }
         }
     }
 
@@ -255,13 +294,25 @@ impl App {
         {
             return;
         }
-        let held = self
+        let tabs: Vec<&Tab> = self
             .window_keys()
             .into_iter()
             .filter_map(|key| self.win(key))
             // As in the snapshot: tmux tabs are tmux's to keep (they never hold a shell here).
             .flat_map(|win| win.tabs.iter().filter(|tab| tab.tmux.is_none()))
-            .map(Self::held_ids)
+            .collect();
+        let held = tabs.iter().map(|tab| Self::held_ids(tab)).collect();
+        let layouts = tabs
+            .iter()
+            .map(|tab| {
+                tab.layouts
+                    .iter()
+                    .filter_map(|id| {
+                        let index = self.settings.layouts.index_of(*id)?;
+                        Some(self.settings.layouts.list[index].name.clone())
+                    })
+                    .collect()
+            })
             .collect();
         let mut shared: Vec<u64> = self
             .all_panes()
@@ -273,6 +324,7 @@ impl App {
             snapshot: self.snapshot(),
             held,
             shared,
+            layouts,
         };
         let Ok(json) = serde_json::to_vec(&kept) else {
             return;
@@ -350,11 +402,30 @@ impl App {
             .and_then(|json| serde_json::from_slice::<Kept>(&json).ok())
             .and_then(Kept::checked);
         let mut windows = Task::none();
-        if let Some((snapshot, held, shared)) = kept {
+        if let Some(Checked {
+            snapshot,
+            held,
+            shared,
+            layouts,
+        }) = kept
+        {
             self.persist.held_map = held;
             self.persist.shared = shared.into_iter().collect();
             let first = self.w.tabs.len();
             let restored = self.restore_tabs(&snapshot, size);
+            // The tabs keep their layout marks (the layouts of this start, by name).
+            for (offset, index) in restored.iter().enumerate() {
+                let ids: Vec<_> = layouts
+                    .get(*index)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|name| self.settings.layouts.get(name))
+                    .map(|layout| layout.id)
+                    .collect();
+                if let Some(tab) = self.w.tabs.get_mut(first + offset) {
+                    tab.layouts = ids;
+                }
+            }
             self.persist.held_map = None;
             self.persist.shared.clear();
             self.persist.next = None;
@@ -365,11 +436,22 @@ impl App {
         let mut orphans: Vec<u64> = self.persist.live.drain().collect();
         orphans.sort_unstable();
         for id in orphans {
-            if let Some(pane) = self.attach_pane(size, id, &PaneSnap::default()) {
-                let (panes, focus) = pane_grid::State::new(pane);
-                let tab = self.new_tab_of(panes, focus);
-                self.w.tabs.push(tab);
+            match self.attach_pane(size, id, &PaneSnap::default()) {
+                Some(pane) => {
+                    let (panes, focus) = pane_grid::State::new(pane);
+                    let tab = self.new_tab_of(panes, focus);
+                    self.w.tabs.push(tab);
+                }
+                // Never out of sight and out of reach: said once, and ended with "End all".
+                None => self.persist.unshown.push(id),
             }
+        }
+        if !self.persist.unshown.is_empty() {
+            self.add_notice(count_text(
+                self.persist.unshown.len(),
+                "A shell kept in the background could not be shown. It keeps running until you choose End all.",
+                "{count} shells kept in the background could not be shown. They keep running until you choose End all.",
+            ));
         }
         let back = self
             .all_panes()
@@ -512,9 +594,14 @@ pub(crate) mod tests {
 
         /// A Patina that owns the session, with the setting `on`.
         fn app(&self, on: bool) -> App {
-            SOCKET.with(|socket| *socket.borrow_mut() = Some(self.socket.clone()));
             let mut settings = config::Settings::default();
             settings.general.persistent_sessions = on;
+            self.app_with(settings)
+        }
+
+        /// A Patina that owns the session, with `settings`.
+        fn app_with(&self, settings: config::Settings) -> App {
+            SOCKET.with(|socket| *socket.borrow_mut() = Some(self.socket.clone()));
             let (app, _) = App::with_settings(
                 Some(crate::test_env::shell()),
                 Some(self.state.join("session.json")),
@@ -584,6 +671,48 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_window_that_came_meanwhile_makes_keep_close_nothing() {
+        let setup = Setup::new();
+        let mut app = setup.app(true);
+        let first = app.w.key;
+        let ids = held_ids(&app);
+        let _ = app.request_close_window();
+        assert!(matches!(close_question(&app), Some(CloseWhy::KeepShells)));
+        // Another window comes (a launcher start, `patina --toggle`) while the card is open.
+        let _ = app.open_window(None);
+        assert!(app.make_acting(first));
+        let _ = app.close_confirm_message(CloseMsg::Keep);
+        // Closing it would now end its shells, not Patina: nothing closes, nothing ends.
+        assert_eq!(app.window_count(), 2);
+        assert_eq!(app.w.key, first);
+        assert_eq!(app.persist.answer, None);
+        let all = held_ids(&app);
+        assert_eq!(setup.held(), all);
+        assert!(ids.iter().all(|id| all.contains(id)));
+        drop(app);
+    }
+
+    #[test]
+    fn an_answer_for_a_quit_that_did_not_happen_is_forgotten() {
+        let setup = Setup::new();
+        let mut app = setup.app(true);
+        let first = app.w.key;
+        let _ = app.request_close_window();
+        let _ = app.open_window(None);
+        assert!(app.make_acting(first));
+        // "End all" closes only this window now (as any window that is not the last one).
+        let _ = app.close_confirm_message(CloseMsg::Confirm);
+        assert_eq!(app.window_count(), 1);
+        assert_eq!(app.persist.answer, None);
+        // The last window asks again; nothing applies the old answer.
+        assert!(app.persist_asks());
+        let _ = app.request_close_window();
+        assert!(matches!(close_question(&app), Some(CloseWhy::KeepShells)));
+        let _ = app.close_confirm_message(CloseMsg::Cancel);
+        drop(app);
+    }
+
+    #[test]
     fn end_kills_the_shells() {
         let setup = Setup::new();
         let mut app = setup.app(true);
@@ -615,8 +744,12 @@ pub(crate) mod tests {
     static SERVICE_FORBIDS: std::sync::atomic::AtomicBool =
         std::sync::atomic::AtomicBool::new(false);
 
-    fn service_policy() -> bool {
-        !SERVICE_FORBIDS.load(std::sync::atomic::Ordering::SeqCst)
+    fn service_policy() -> policy::SessionsVerdict {
+        if SERVICE_FORBIDS.load(std::sync::atomic::Ordering::SeqCst) {
+            policy::SessionsVerdict::Forbidden
+        } else {
+            policy::SessionsVerdict::Allowed
+        }
     }
 
     #[test]
@@ -763,6 +896,76 @@ pub(crate) mod tests {
         assert_eq!(app.w.tabs.len(), 2);
         assert_eq!(held_ids(&app).len(), 2);
         assert!(app.notices.iter().any(|n| n.contains("(2)")));
+    }
+
+    /// Kept shells beyond the pane limit of this start get no pane: they are not forgotten.
+    /// A notice says so, closing asks, and "End all" ends them too.
+    #[test]
+    fn kept_shells_that_get_no_pane_end_with_end_all() {
+        let setup = Setup::new();
+        let request = SpawnRequest {
+            program: Some(crate::test_env::sh()),
+            args: Vec::new(),
+            cwd: Some("/".to_owned()),
+            env: Vec::new(),
+            size: Winsize {
+                cols: 80,
+                rows: 24,
+                cell_w: 8,
+                cell_h: 16,
+            },
+        };
+        let link = setup.link();
+        for _ in 0..3 {
+            drop(link.spawn(&request).unwrap());
+        }
+        drop(link);
+        crate::recovery_app::PANE_LIMIT.with(|limit| limit.set(Some(1)));
+        let mut app = setup.app(true);
+        assert_eq!(held_ids(&app).len(), 1);
+        assert_eq!(setup.held().len(), 3);
+        assert!(app.notices.iter().any(|n| n.starts_with("2 shells kept")));
+        let _ = app.request_close_window();
+        assert!(matches!(close_question(&app), Some(CloseWhy::KeepShells)));
+        let _ = app.close_confirm_message(CloseMsg::Confirm);
+        crate::recovery_app::PANE_LIMIT.with(|limit| limit.set(None));
+        eventually("every kept shell ends", || setup.held().is_empty());
+        drop(app);
+    }
+
+    /// The tabs of the start layout come back from the service with their mark: with "Both"
+    /// they stay out of the session file (else the next start without kept shells would open
+    /// them twice).
+    #[test]
+    fn start_layout_tabs_keep_their_mark_when_kept_shells_come_back() {
+        let setup = Setup::new();
+        let mut first = setup.app(true);
+        let layout =
+            crate::layouts::SavedLayout::from_snapshot("Desk".to_owned(), &first.snapshot())
+                .unwrap();
+        let id = layout.id;
+        first.settings.layouts.add(layout).unwrap();
+        first.settings.layouts.start = "Desk".to_owned();
+        first.settings.general.on_start = config::OnStart::Both;
+        first.mark_layout_tabs(0, id);
+        first.new_tab();
+        first.persist_push_layout();
+        first.persist.answer = Some(Answer::Keep);
+        first.persist_release_all();
+        let settings = first.settings.clone();
+        drop(first);
+        let mut app = setup.app_with(settings);
+        assert!(app.persist.reattached);
+        assert_eq!(app.w.tabs.len(), 2);
+        assert_eq!(app.w.tabs[0].layouts, [id]);
+        assert!(app.w.tabs[1].layouts.is_empty());
+        app.save_session();
+        let file = setup.state.join("session.json");
+        let saved = session_state::load(&file)
+            .or_else(|| session_state::load(&crate::recovery::recovery_file(&file)))
+            .expect("a saved session");
+        assert_eq!(saved.tabs.len(), 1, "only the tab of its own");
+        drop(app);
     }
 
     #[test]

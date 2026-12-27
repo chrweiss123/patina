@@ -226,6 +226,12 @@ impl Link {
         })
     }
 
+    /// Ends the kept shell `id` (one that ended already is no error).
+    pub fn kill_shell(&self, id: u64) -> io::Result<()> {
+        let sock = self.sock.lock().unwrap_or_else(|p| p.into_inner());
+        send(&sock, &ToDaemon::KillShell { id })
+    }
+
     /// Starts a program in a new PTY of the service.
     pub fn spawn(&self, req: &SpawnRequest) -> Result<HeldConn, LinkError> {
         let (sock, _) = open(&self.path, Role::Pane, SPAWN_WAIT)?;
@@ -315,6 +321,10 @@ fn start_daemon() -> io::Result<()> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
+    // Its shells never inherit the ICED_BACKEND this start set for itself (see `render_mode`).
+    if let Some(name) = crate::render_mode::service_unset() {
+        command.env_remove(name);
+    }
     // SAFETY: `setsid` is async-signal-safe and touches no memory of this process.
     unsafe {
         command.pre_exec(|| {
