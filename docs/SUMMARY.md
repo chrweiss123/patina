@@ -46,6 +46,7 @@
 - [Snippets](snippets.md)
 - [Runbooks](runbooks.md)
 - [File browser](file-browser.md)
+- [Drag and drop](drag-and-drop.md)
 - [Profiles](profiles.md)
 
 # Logs

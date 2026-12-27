@@ -69,29 +69,35 @@ pub enum Msg {
     Done(Reply),
 }
 
-/// An answer of the work on a thread, taken once by the panel.
-#[derive(Clone)]
-pub struct Reply(Arc<Mutex<Option<Event>>>);
+/// An answer of the work on a thread, taken once by the panel (also by a drop's upload,
+/// `dnd_app.rs`, with its own events).
+pub struct Reply<E = Event>(Arc<Mutex<Option<E>>>);
 
-impl Reply {
-    fn new(event: Event) -> Self {
+impl<E> Clone for Reply<E> {
+    fn clone(&self) -> Self {
+        Reply(self.0.clone())
+    }
+}
+
+impl<E> Reply<E> {
+    pub(crate) fn new(event: E) -> Self {
         Reply(Arc::new(Mutex::new(Some(event))))
     }
 
-    fn take(&self) -> Option<Event> {
+    pub(crate) fn take(&self) -> Option<E> {
         self.0.lock().ok().and_then(|mut event| event.take())
     }
 }
 
-impl PartialEq for Reply {
+impl<E> PartialEq for Reply<E> {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
-impl Eq for Reply {}
+impl<E> Eq for Reply<E> {}
 
-impl std::fmt::Debug for Reply {
+impl<E> std::fmt::Debug for Reply<E> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.pad("Reply")
     }
@@ -294,7 +300,7 @@ impl App {
 
     /// The options of the host's shared connection, as its panes get them; none while that
     /// connection may be dead (the file browser then logs in on its own, without questions).
-    fn files_sharing(&self, launch: &Launch) -> Vec<String> {
+    pub(crate) fn files_sharing(&self, launch: &Launch) -> Vec<String> {
         match self.sharing_decision(launch) {
             Decision::Share(options) if !self.joins_suspect(launch) => {
                 self.note_shared(launch);

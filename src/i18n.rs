@@ -23,6 +23,7 @@ mod de_connection;
 mod de_core;
 mod de_crash;
 mod de_display;
+mod de_dnd;
 mod de_dropdown;
 mod de_editor;
 mod de_evidence;
@@ -79,7 +80,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 68] = [
+const TABLES: [&[(&str, &str)]; 69] = [
     de_allsearch::ENTRIES,
     de_loghl::ENTRIES,
     de_core::ENTRIES,
@@ -148,6 +149,7 @@ const TABLES: [&[(&str, &str)]; 68] = [
     de_present::ENTRIES,
     de_workspaces::ENTRIES,
     de_git::ENTRIES,
+    de_dnd::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -624,6 +626,8 @@ pub(crate) mod tests {
             include_str!("sftp.rs"),
             include_str!("files.rs"),
             include_str!("files_app.rs"),
+            include_str!("dnd.rs"),
+            include_str!("dnd_app.rs"),
         ] {
             assert_translated(source);
         }

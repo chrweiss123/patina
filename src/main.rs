@@ -37,6 +37,8 @@ mod connection;
 mod copyfmt;
 mod crashlog;
 mod divider;
+mod dnd;
+mod dnd_app;
 mod done_notice;
 mod dropdown;
 mod editor;
@@ -804,6 +806,8 @@ struct Win {
     runbooks: runbooks_app::State,
     cockpit: cockpit_app::State,
     files: files_app::State,
+    /// Files dropped on the window and the card of an upload (see `dnd_app.rs`).
+    dnd: dnd_app::State,
     /// A multi-line paste into several panes waiting for confirmation.
     pending_paste: Option<broadcast::PendingPaste>,
     /// Input with a dangerous command for live hosts, held back until confirmed.
@@ -1277,6 +1281,8 @@ enum Message {
     Failures(failures::Msg),
     /// Answer of the confirmation before a dangerous command on live hosts.
     Guard(guard::Msg),
+    /// Files dropped on a pane and the card of their upload (see `dnd_app.rs`).
+    Dnd(dnd_app::Msg),
     /// Loading, answers and the tick of the plugins (see `plugin_app.rs`).
     Plugin(plugin_app::Msg),
     /// A finished export or import of the settings (see `transfer_app.rs`).
@@ -3654,6 +3660,7 @@ impl App {
             Message::PointerLeft => {
                 self.settle_hover(true);
                 self.w.hover_focus = None;
+                self.w.dnd.pointer = None;
                 self.end_evidence_reveal();
                 // A dragged tab left the window (also where the window system reports no
                 // positions outside it).
@@ -3696,6 +3703,7 @@ impl App {
             Message::WhatsNew(message) => return self.whats_new_message(message),
             Message::Failures(message) => return self.failures_message(message),
             Message::Guard(message) => return self.guard_message(message),
+            Message::Dnd(message) => return self.dnd_message(message),
             Message::Plugin(message) => return self.plugin_message(message),
             Message::Transfer(message) => return self.transfer_message(message),
             Message::LinkCard(message) => return self.link_card_message(message),
@@ -5592,6 +5600,7 @@ impl App {
         }
         match event {
             ViewEvent::PointerEntered => {
+                self.w.dnd.pointer = Some(id);
                 self.pointer_entered(id);
                 return Task::none();
             }
@@ -6388,6 +6397,9 @@ impl App {
         if let Some(card) = self.runbook_card_layer(win, appear(anim::Key::RunbookCard)) {
             layers.push(card);
         }
+        if let Some(card) = self.dnd_card_layer(win, appear(anim::Key::DropCard)) {
+            layers.push(card);
+        }
         if let Some(picker) = &win.picker {
             layers.push(picker.view(appear(anim::Key::Picker)).map(Message::Picker));
         }
@@ -6656,6 +6668,10 @@ impl App {
                         if transfer::files::is_export_file(&path) =>
                     {
                         Some(Message::Transfer(transfer_app::Msg::Dropped(path)))
+                    }
+                    // Any other file goes to the pane under the pointer (see `dnd_app.rs`).
+                    iced::Event::Window(iced::window::Event::FileDropped(path)) => {
+                        Some(Message::Dnd(dnd_app::Msg::Dropped(path)))
                     }
                     _ => None,
                 };
