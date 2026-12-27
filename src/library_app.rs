@@ -307,7 +307,12 @@ impl Local {
                 let Some((_, file)) = &mut self.hosts else {
                     return Err(tr("Host lists are not available here.").to_owned());
                 };
-                let at = replace.and_then(|old| file.lists.iter().position(|l| l.name == old));
+                // A list only on this device is never replaced: the library's goes beside it.
+                let at = replace.and_then(|old| {
+                    file.lists
+                        .iter()
+                        .position(|l| l.name == old && !l.device_only)
+                });
                 if let Some(at) = at {
                     list.device_only = false;
                     file.lists.remove(at);
@@ -443,6 +448,11 @@ fn runbook_name_ok(name: &str) -> bool {
     layout::kind_of(&format!("runbooks/{name}")) == Some(Kind::Runbook)
 }
 
+/// Whether `item` is a host list marked "Only on this device" (a library never reads it).
+fn device_only(item: &Item) -> bool {
+    matches!(item, Item::HostList(list) if list.device_only)
+}
+
 /// The name here of a library item that Patina does not hold yet.
 fn name_for(kind: Kind, path: &str, text: &str) -> Option<String> {
     match kind {
@@ -504,13 +514,14 @@ impl App {
             let Some(kind) = layout::kind_of(path) else {
                 continue;
             };
-            if !local.available(kind, path) {
-                // Not reachable here (no plugin store, no host lists file): unchanged, never
-                // a removal.
+            let here = local.get(kind, path, &synced.local);
+            if !local.available(kind, path) || here.as_ref().is_some_and(device_only) {
+                // Not reachable here (no plugin store, no host lists file) or only on this
+                // device: unchanged, never a removal, never sent.
                 if let Some(base) = &synced.base {
                     mine.insert(path.clone(), base.clone());
                 }
-            } else if let Some(item) = local.get(kind, path, &synced.local) {
+            } else if let Some(item) = here {
                 mine.insert(path.clone(), items::render(&item));
             }
             names.insert(path.clone(), synced.local.clone());
@@ -530,7 +541,11 @@ impl App {
             if kind != Kind::PluginData && tracked.contains(&(kind, name.clone())) {
                 continue;
             }
-            if let Some(item) = local.get(kind, path, &name) {
+            // A list only on this device is not compared: the library's comes in beside it.
+            if let Some(item) = local
+                .get(kind, path, &name)
+                .filter(|item| !device_only(item))
+            {
                 mine.insert(path.clone(), items::render(&item));
                 names.insert(path.clone(), name);
             }

@@ -650,3 +650,46 @@ fn a_new_library_never_takes_over_a_folder_that_could_not_be_read() {
     assert!(a.library.review.is_none(), "{}", status(&a, &id));
     assert_eq!(status(&a, &id), "Up to date.");
 }
+
+#[test]
+fn a_host_list_marked_only_on_this_device_never_leaves_it() {
+    if no_git() {
+        return;
+    }
+    let dir = TempDir::new();
+    let remote = remote(dir.path());
+    let (mut a, mut b) = (app(&dir, "a"), app(&dir, "b"));
+    let id_a = add_library(&mut a, &remote);
+    let hosts_a = a.library.hosts_file.clone().unwrap();
+    let dns = |hosts: &[&str], device_only: bool| lists::HostList {
+        name: "DNS".into(),
+        hosts: hosts.iter().map(|h| (*h).into()).collect(),
+        device_only,
+        ..lists::HostList::default()
+    };
+    lists::add_list(&hosts_a, dns(&["dns-1"], false)).unwrap();
+    let _ = a.library_request(Request::Share(
+        id_a.clone(),
+        Kind::HostList,
+        "DNS".into(),
+        None,
+    ));
+    publish(&mut a, &id_a);
+    // A marks the list "Only on this device" and adds a host: nothing of it is published.
+    lists::add_list(&hosts_a, dns(&["dns-1", "secret-1"], true)).unwrap();
+    let _ = a.library_request(Request::Publish(id_a.clone()));
+    assert_eq!(status(&a, &id_a), "Nothing to publish.");
+    // An update from the library never replaces it (nor its mark).
+    let id_b = add_library(&mut b, &remote);
+    let _ = b.library_request(Request::Apply);
+    let hosts_b = b.library.hosts_file.clone().unwrap();
+    lists::add_list(&hosts_b, dns(&["dns-1", "dns-2"], false)).unwrap();
+    publish(&mut b, &id_b);
+    let _ = fetch(&mut a, &id_a);
+    let _ = a.library_request(Request::Apply);
+    let lists_a = lists::load(&hosts_a).unwrap();
+    let mine = lists_a.iter().find(|l| l.name == "DNS").unwrap();
+    assert!(mine.device_only);
+    assert_eq!(mine.hosts.len(), 2);
+    assert!(mine.hosts.iter().any(|h| h.host == "secret-1"));
+}
