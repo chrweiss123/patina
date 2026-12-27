@@ -1,7 +1,7 @@
 //! Limits: connection counts (total, per access key, per client address), the bandwidth of an
 //! access key, and the brake that slows down failed attempts from a client address.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
@@ -15,13 +15,27 @@ pub fn client_key(ip: IpAddr) -> IpAddr {
     }
 }
 
+/// The most client addresses the brake remembers; beyond, the oldest failures are forgotten
+/// first. Bounded memory, and every failure is still recorded.
+pub const BRAKE_ENTRIES: usize = 65_536;
+
 /// Exponential brake per client address: every failure doubles the wait (from `base` up to
 /// `max`). The failing connection gets its answer only after the wait, and for as long again
 /// the address gets no answer at all. A success clears it.
 pub struct Brake {
     base: Duration,
     max: Duration,
-    entries: HashMap<IpAddr, (u32, Instant)>,
+    entries: HashMap<IpAddr, Entry>,
+    /// Addresses in the order of their failures; an item whose `seq` no longer matches its
+    /// entry is stale and skipped.
+    order: VecDeque<(IpAddr, u64)>,
+    next: u64,
+}
+
+struct Entry {
+    fails: u32,
+    until: Instant,
+    seq: u64,
 }
 
 impl Brake {
@@ -30,32 +44,76 @@ impl Brake {
             base,
             max,
             entries: HashMap::new(),
+            order: VecDeque::new(),
+            next: 0,
         }
     }
 
     /// Whether `ip` must wait now.
     pub fn braked(&self, ip: IpAddr, now: Instant) -> bool {
-        self.entries.get(&ip).is_some_and(|(_, until)| now < *until)
+        self.entries.get(&ip).is_some_and(|e| now < e.until)
     }
 
     /// Records a failure; returns how long `ip` is braked.
     pub fn fail(&mut self, ip: IpAddr, now: Instant) -> Duration {
-        // Forget addresses whose brake ran out long ago, so the table cannot grow without end.
-        let forget = self.max * 4;
-        self.entries
-            .retain(|_, (_, until)| now.saturating_duration_since(*until) < forget);
-        let entry = self.entries.entry(ip).or_insert((0, now));
-        entry.0 = entry.0.saturating_add(1);
+        self.forget(now);
+        let seq = self.next;
+        self.next += 1;
+        let entry = self.entries.entry(ip).or_insert(Entry {
+            fails: 0,
+            until: now,
+            seq,
+        });
+        entry.fails = entry.fails.saturating_add(1);
         let wait = self
             .base
-            .saturating_mul(1u32 << (entry.0 - 1).min(20))
+            .saturating_mul(1u32 << (entry.fails - 1).min(20))
             .min(self.max);
-        entry.1 = now + wait * 2;
+        entry.until = now + wait * 2;
+        entry.seq = seq;
+        self.order.push_back((ip, seq));
+        while self.entries.len() > BRAKE_ENTRIES {
+            self.drop_oldest();
+        }
+        if self.order.len() > 2 * BRAKE_ENTRIES {
+            let entries = &self.entries;
+            self.order
+                .retain(|(ip, seq)| entries.get(ip).is_some_and(|e| e.seq == *seq));
+        }
         wait
+    }
+
+    /// Forgets, oldest failure first, addresses whose brake ran out long ago.
+    fn forget(&mut self, now: Instant) {
+        let forget = self.max * 4;
+        while let Some(&(ip, seq)) = self.order.front() {
+            if let Some(e) = self.entries.get(&ip).filter(|e| e.seq == seq) {
+                if now.saturating_duration_since(e.until) < forget {
+                    break;
+                }
+                self.entries.remove(&ip);
+            }
+            self.order.pop_front();
+        }
+    }
+
+    fn drop_oldest(&mut self) {
+        while let Some((ip, seq)) = self.order.pop_front() {
+            if self.entries.get(&ip).is_some_and(|e| e.seq == seq) {
+                self.entries.remove(&ip);
+                return;
+            }
+        }
     }
 
     pub fn succeed(&mut self, ip: IpAddr) {
         self.entries.remove(&ip);
+    }
+
+    /// How many addresses the brake remembers.
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
     }
 }
 
@@ -145,6 +203,24 @@ mod tests {
         assert!(!brake.braked(ip, t + Duration::from_secs(10)));
         brake.succeed(ip);
         assert_eq!(brake.fail(ip, t), Duration::from_secs(1));
+    }
+
+    #[test]
+    fn the_brake_remembers_a_bounded_number_of_addresses_oldest_out_first() {
+        let mut brake = Brake::new(Duration::from_secs(60), Duration::from_secs(300));
+        let t = Instant::now();
+        let ip = |i: usize| IpAddr::from([10, (i >> 16) as u8, (i >> 8) as u8, i as u8]);
+        for i in 0..BRAKE_ENTRIES + 10 {
+            brake.fail(ip(i), t);
+        }
+        assert_eq!(brake.len(), BRAKE_ENTRIES);
+        assert!(!brake.braked(ip(0), t) && !brake.braked(ip(9), t));
+        assert!(brake.braked(ip(10), t) && brake.braked(ip(BRAKE_ENTRIES + 9), t));
+        // A failure renews an address: it is no longer among the oldest.
+        brake.fail(ip(10), t);
+        brake.fail(ip(0), t);
+        assert!(brake.braked(ip(10), t) && !brake.braked(ip(11), t));
+        assert_eq!(brake.len(), BRAKE_ENTRIES);
     }
 
     #[test]
