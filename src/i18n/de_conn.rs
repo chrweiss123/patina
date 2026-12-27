@@ -4,8 +4,8 @@
 
 pub const ENTRIES: &[(&str, &str)] = &[
     (
-        "{program} is not installed on this computer. Install it with your package manager (for example “sudo pacman -S {program}” or “sudo apt install {program}”); Patina never installs anything.",
-        "{program} ist auf diesem Computer nicht installiert. Installiere es mit deiner Paketverwaltung (zum Beispiel „sudo pacman -S {program}“ oder „sudo apt install {program}“); Patina installiert nie etwas.",
+        "{program} is not installed on this computer. Install it with your package manager (for example “sudo pacman -S {pacman}” or “sudo apt install {program}”); Patina never installs anything.",
+        "{program} ist auf diesem Computer nicht installiert. Installiere es mit deiner Paketverwaltung (zum Beispiel „sudo pacman -S {pacman}“ oder „sudo apt install {program}“); Patina installiert nie etwas.",
     ),
     ("A serial console is not reached over the network.", "Eine serielle Konsole wird nicht über das Netz erreicht."),
     ("Connect to {host} with {kind}", "Mit {host} über {kind} verbinden"),

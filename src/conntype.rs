@@ -48,11 +48,17 @@ pub fn require_with(connect: Connect, available: bool) -> Result<(), String> {
     }
 }
 
-/// "<program> is not installed on this computer …" with the usual package commands.
+/// "<program> is not installed on this computer …" with the usual package commands (Arch has
+/// no package `telnet`: its telnet comes with `inetutils`).
 pub fn missing_text(program: &str) -> String {
+    let pacman = if program == "telnet" {
+        "inetutils"
+    } else {
+        program
+    };
     fill(
-        tr("{program} is not installed on this computer. Install it with your package manager (for example “sudo pacman -S {program}” or “sudo apt install {program}”); Patina never installs anything."),
-        &[("program", program)],
+        tr("{program} is not installed on this computer. Install it with your package manager (for example “sudo pacman -S {pacman}” or “sudo apt install {program}”); Patina never installs anything."),
+        &[("program", program), ("pacman", pacman)],
     )
 }
 
@@ -74,6 +80,11 @@ mod tests {
         let text = missing_text("mosh");
         assert!(
             text.contains("mosh") && text.contains("pacman -S mosh"),
+            "{text}"
+        );
+        let text = missing_text("telnet");
+        assert!(
+            text.contains("pacman -S inetutils") && text.contains("apt install telnet"),
             "{text}"
         );
     }
