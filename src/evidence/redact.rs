@@ -179,6 +179,11 @@ fn detectors() -> &'static Detectors {
                 r#"(?i)(?:^|[^A-Za-z0-9])(?:[A-Za-z0-9]+[_-])*(?:[A-Za-z0-9]*passw(?:or)?d|pass(?:phrase)?|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth(?:_token)?)(?:[_-][A-Za-z0-9]+)*["']?\s*[=:]\s*("[^"]*"|'[^']*'|[^\s"']+)"#,
                 1,
             ),
+            // camelCase keys (`accessToken`, `clientSecret`): a lower-case start, then the word.
+            (
+                r#"(?:^|[^A-Za-z0-9])[a-z][A-Za-z0-9]*(?:Token|Secret|Passw(?:or)?d|Passphrase|Pwd|ApiKey|AccessKey|PrivateKey)(?:[A-Z][A-Za-z0-9]*)?["']?\s*[=:]\s*("[^"]*"|'[^']*'|[^\s"']+)"#,
+                1,
+            ),
             (
                 r"(?i)--(?:password|passwd|token|secret|api[_-]?key|access[_-]?key)[= ](\S+)",
                 1,
@@ -1091,6 +1096,23 @@ mod tests {
                 ("von müller.hans@firma.de", "von [EMAIL-1]"),
             ],
             &["größe: 3", "ä@ö"],
+        );
+    }
+
+    #[test]
+    fn camel_case_keys_of_tokens_and_secrets() {
+        check(
+            Category::Secret,
+            &[
+                (
+                    "{\"accessToken\": \"abc123\", \"x\": 1}",
+                    "{\"accessToken\": [SECRET], \"x\": 1}",
+                ),
+                ("clientSecret: abc", "clientSecret: [SECRET]"),
+                ("sessionToken=abc rest", "sessionToken=[SECRET] rest"),
+                ("awsSecretAccessKey = abc", "awsSecretAccessKey = [SECRET]"),
+            ],
+            &["tokenType: Bearer", "bypass=1", "secretary: Ann"],
         );
     }
 
