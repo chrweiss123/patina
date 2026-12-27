@@ -15,6 +15,9 @@
 //!    [`ConnectionControl`] calls (blocking, narrower rights, expiry, the emergency stop) reach
 //!    the session at once through [`Controls`].
 //!
+//! Frames for this device's own outgoing handshakes and sessions (`outgoing.rs`) arrive on the
+//! same paths; they are recognised by their receiver index and handed over undecrypted.
+//!
 //! The source of a frame (for the brake) is the peer's relay address, or its IP address on the
 //! direct path. The endpoint is a plain state machine ([`Endpoint::handle`] returns
 //! [`Action`]s); the thread that runs it with the real paths is [`run`]. Sessions follow their
@@ -66,7 +69,10 @@ pub trait Service: Send {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
     /// Send this frame back on this path.
-    Send { via: Via, frame: Vec<u8> },
+    Send {
+        via: Via,
+        frame: Vec<u8>,
+    },
     /// The peer on this path authenticated (the direct path stops its unconfirmed timer).
     Confirm(Via),
     Opened {
@@ -79,7 +85,9 @@ pub enum Action {
         data: Zeroizing<Vec<u8>>,
         rights: Rights,
     },
-    Closed { session: u32 },
+    Closed {
+        session: u32,
+    },
 }
 
 /// What the registry asked for, delivered to the endpoint's thread.
@@ -118,7 +126,10 @@ struct Pending {
 /// Where an authenticated session stands.
 enum Stage {
     /// Waiting for the peer's `AccessRequest`.
-    Request { peer: PublicIdentity, timestamp: u64 },
+    Request {
+        peer: PublicIdentity,
+        timestamp: u64,
+    },
     /// Waiting for the user of this device.
     Asking(Ticket),
     /// Let in.
@@ -151,6 +162,10 @@ fn route(via: &Via) -> String {
     }
 }
 
+/// The receiver indexes of this device's outgoing handshakes and sessions, with where their
+/// frames go.
+pub type Waiting = Arc<Mutex<HashMap<u32, mpsc::Sender<Inbound>>>>;
+
 /// The responder state of this device.
 pub struct Endpoint {
     identity: Arc<DeviceIdentity>,
@@ -162,6 +177,10 @@ pub struct Endpoint {
     /// a device that would have to be confirmed is refused at once, and the endpoint runs the
     /// registry's timer itself.
     attended: bool,
+    /// Whether handshakes are answered at all (the user's "reachable" switch); without it only
+    /// outgoing connections work.
+    answering: bool,
+    outgoing: Waiting,
 }
 
 impl Endpoint {
@@ -178,7 +197,19 @@ impl Endpoint {
             sessions: HashMap::new(),
             commands,
             attended,
+            answering: true,
+            outgoing: Waiting::default(),
         })
+    }
+
+    /// Answers handshakes (`true`, the default) or only carries outgoing connections.
+    pub fn set_answering(&mut self, answering: bool) {
+        self.answering = answering;
+    }
+
+    /// Where the frames of outgoing connections are announced (for `outgoing::Dialer`).
+    pub fn outgoing(&self) -> Waiting {
+        Arc::clone(&self.outgoing)
     }
 
     /// The open sessions: index, connection, path.
@@ -197,6 +228,20 @@ impl Endpoint {
 
     /// Reads one frame that arrived on `inbound.via`.
     pub fn handle(&mut self, inbound: Inbound, now: Instant) -> Vec<Action> {
+        if let Ok(h) = FrameHeader::peek(&inbound.payload) {
+            if matches!(h.kind, FrameKind::HandshakeResponse | FrameKind::Transport) {
+                let mut outgoing = self.outgoing.lock().unwrap_or_else(|p| p.into_inner());
+                if let Some(tx) = outgoing.get(&h.receiver) {
+                    if let Err(mpsc::SendError(back)) = tx.send(inbound) {
+                        // That connection is gone.
+                        outgoing.remove(&h.receiver);
+                        drop(outgoing);
+                        return self.handle(back, now);
+                    }
+                    return Vec::new();
+                }
+            }
+        }
         let Inbound { via, payload } = inbound;
         let source = source(&via);
         if !self.registry.may_try(&source) {
@@ -204,7 +249,9 @@ impl Endpoint {
         }
         let actions = match FrameHeader::peek(&payload) {
             Ok(h) => match h.kind {
-                FrameKind::HandshakeInit if h.receiver == 0 => self.init(&via, &payload),
+                FrameKind::HandshakeInit if h.receiver == 0 && self.answering => {
+                    self.init(&via, &payload)
+                }
                 FrameKind::HandshakeFinish => self.finish(&via, h.receiver, &payload, now),
                 FrameKind::Transport => self.transport(&via, h.receiver, &payload, now),
                 // Pairing runs on its own rendezvous addresses (`rendezvous.rs`); responses
@@ -280,7 +327,10 @@ impl Endpoint {
         let mut actions = Vec::new();
         match incoming {
             Incoming::Data(data) => match &peer.stage {
-                Stage::Request { peer: who, timestamp } => {
+                Stage::Request {
+                    peer: who,
+                    timestamp,
+                } => {
                     let requested = match Control::decode(&data) {
                         Ok(Some(Control::AccessRequest { rights })) => rights,
                         // Anything else first: the session ends.
@@ -552,15 +602,16 @@ impl Endpoint {
     }
 }
 
-/// The paths the runner sends on.
+/// The paths the runner sends on (shared with outgoing connections).
 pub struct Paths {
     pub pool: Option<Pool>,
     pub direct: Option<Direct>,
 }
 
 impl Paths {
-    fn send(&self, via: &Via, frame: Vec<u8>) {
-        let sent = match via {
+    /// Sends `frame` on `via`; whether it went out.
+    pub fn send_on(&self, via: &Via, frame: Vec<u8>) -> bool {
+        match via {
             Via::Relay { relay, peer } => self
                 .pool
                 .as_ref()
@@ -569,9 +620,22 @@ impl Paths {
                 .direct
                 .as_ref()
                 .is_some_and(|d| d.send(*conn, &frame).is_ok()),
-        };
-        if !sent {
+        }
+    }
+
+    fn send(&self, via: &Via, frame: Vec<u8>) {
+        if !self.send_on(via, frame) {
             log::debug!("remote: a frame could not be sent on its path");
+        }
+    }
+
+    /// Ends every path (outgoing connections that still hold them fail from now on).
+    pub fn halt(&self) {
+        if let Some(p) = &self.pool {
+            p.halt();
+        }
+        if let Some(d) = &self.direct {
+            d.halt();
         }
     }
 
@@ -594,7 +658,7 @@ pub fn unix_now() -> u64 {
 /// service's output, ticks. Ends every session when it stops.
 pub fn run(
     mut endpoint: Endpoint,
-    paths: Paths,
+    paths: Arc<Paths>,
     inbound: mpsc::Receiver<Inbound>,
     service: &mut dyn Service,
     stop: &AtomicBool,
@@ -654,6 +718,7 @@ pub fn run(
     }
     let actions = endpoint.close_all(Instant::now());
     apply(actions, &mut endpoint, service);
+    paths.halt();
 }
 
 #[cfg(test)]
@@ -754,7 +819,10 @@ pub(crate) mod tests {
     /// Connects the laptop as an own device; its session and the session's index.
     fn connected(ep: &mut Endpoint, via: &Via) -> (Session, u32) {
         let mut session = handshake(ep, laptop(), via).unwrap();
-        let ask = Control::AccessRequest { rights: Rights::ALL }.encode();
+        let ask = Control::AccessRequest {
+            rights: Rights::ALL,
+        }
+        .encode();
         let actions = send(ep, &mut session, via, &ask);
         let index = opened(&actions).expect("opened");
         assert_eq!(
@@ -805,7 +873,9 @@ pub(crate) mod tests {
         };
         assert!(handshake(&mut ep, &identities()[2], &elsewhere).is_none());
         for junk in [vec![], vec![1u8, 1, 0, 0, 0, 0], vec![0xff; 40]] {
-            assert!(ep.handle(inbound(&elsewhere, junk), Instant::now()).is_empty());
+            assert!(ep
+                .handle(inbound(&elsewhere, junk), Instant::now())
+                .is_empty());
         }
         // A session whose first message is not its access request is closed; nothing opens.
         let mut session = handshake(&mut ep, laptop(), &via()).unwrap();

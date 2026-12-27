@@ -217,7 +217,6 @@ impl RemoteRules {
         }
         rows
     }
-
 }
 
 #[cfg(test)]

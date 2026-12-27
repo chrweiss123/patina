@@ -31,6 +31,7 @@ use super::access::AccessStore;
 use super::client::Connector;
 use super::direct::Direct;
 use super::endpoint::{self, Endpoint, Service};
+use super::outgoing::Dialer;
 use super::policy::RemoteRules;
 use super::pool::{Backoff, Pool, Setup};
 use super::relays::Paths;
@@ -58,6 +59,7 @@ pub struct RemoteEnd {
     thread: Option<JoinHandle<()>>,
     /// Addresses the direct path could not listen on, with why.
     pub direct_failed: Vec<(std::net::SocketAddr, String)>,
+    dialer: Dialer,
 }
 
 impl RemoteEnd {
@@ -79,14 +81,24 @@ impl RemoteEnd {
         if !rules.enabled {
             return Err(NotStarted::Policy);
         }
-        let endpoint = Endpoint::new(registry, attended).ok_or(NotStarted::NoIdentity)?;
+        let mut endpoint =
+            Endpoint::new(registry.clone(), attended).ok_or(NotStarted::NoIdentity)?;
+        // Not reachable: no contact addresses, no listening, no answers; outgoing only.
+        endpoint.set_answering(paths.reachable);
+        let contacts = if paths.reachable {
+            super::contact::of_registry(registry.clone(), paths.clone())
+        } else {
+            super::contact::none()
+        };
         let relays: Vec<_> = rules
             .effective(&paths.relays)
             .into_iter()
             .filter(|r| rules.check_relay(r).is_ok())
             .collect();
-        let direct_on = paths.direct.enabled && rules.check_direct().is_ok();
-        if relays.is_empty() && !direct_on {
+        let direct_allowed = rules.check_direct().is_ok();
+        let direct_on = paths.direct.enabled && direct_allowed;
+        let dials_direct = direct_allowed && paths.devices.iter().any(|d| d.direct.is_some());
+        if relays.is_empty() && !direct_on && !dials_direct {
             return Err(NotStarted::NoPath);
         }
         let (sink, inbound) = mpsc::channel();
@@ -98,11 +110,18 @@ impl RemoteEnd {
                 store,
                 sink: sink.clone(),
                 backoff: Backoff::default(),
+                contacts,
             })
         });
         let mut direct_failed = Vec::new();
-        let direct = direct_on.then(|| {
-            let (d, failed) = Direct::start(&paths.direct.listen, sink.clone());
+        let direct = (direct_on || dials_direct).then(|| {
+            // Listening only when reachable and switched on; dialing out needs no listener.
+            let listen: &[std::net::SocketAddr] = if direct_on && paths.reachable {
+                &paths.direct.listen
+            } else {
+                &[]
+            };
+            let (d, failed) = Direct::start(listen, sink.clone());
             direct_failed = failed
                 .into_iter()
                 .map(|(a, e)| (a, e.kind().to_string()))
@@ -110,26 +129,33 @@ impl RemoteEnd {
             d
         });
         drop(sink);
+        let running = Arc::new(endpoint::Paths { pool, direct });
+        let dialer = Dialer {
+            registry,
+            running: Arc::clone(&running),
+            waiting: endpoint.outgoing(),
+            config: paths.clone(),
+        };
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let thread = std::thread::Builder::new()
             .name("remote end".into())
             .spawn(move || {
                 let mut service = service;
-                endpoint::run(
-                    endpoint,
-                    endpoint::Paths { pool, direct },
-                    inbound,
-                    service.as_mut(),
-                    &flag,
-                );
+                endpoint::run(endpoint, running, inbound, service.as_mut(), &flag);
             })
             .ok();
         Ok(RemoteEnd {
             stop,
             thread,
             direct_failed,
+            dialer,
         })
+    }
+
+    /// Makes connections to paired devices over this remote end's paths.
+    pub fn dialer(&self) -> Dialer {
+        self.dialer.clone()
     }
 
     /// Ends every session and every path; the device identity is dropped with the endpoint.
@@ -415,7 +441,10 @@ mod tests {
         let done = init.read_response(&read_frame(&mut tcp), now).unwrap();
         write_frame(&mut tcp, &done.finish);
         let mut session = done.session;
-        let request = Control::AccessRequest { rights: Rights::ALL }.encode();
+        let request = Control::AccessRequest {
+            rights: Rights::ALL,
+        }
+        .encode();
         write_frame(&mut tcp, &session.encrypt(&request, now).unwrap());
         let decision = session.decrypt(&read_frame(&mut tcp), now).unwrap();
         assert!(

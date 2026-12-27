@@ -233,6 +233,7 @@ fn the_pool_fails_over_when_a_real_relay_is_killed() {
                 store: Arc::clone(store) as Arc<dyn AccessStore>,
                 sink,
                 backoff: fast(),
+                contacts: crate::remote::paths::contact::none(),
             });
             (pool, rx)
         })
@@ -370,5 +371,6 @@ fn only_post_quantum_refuses_a_relay_without_a_hybrid_group() {
             bound: true
         }
     );
-    link.register(&patina_link::AddressKey::generate().unwrap()).unwrap();
+    link.register(&patina_link::AddressKey::generate().unwrap())
+        .unwrap();
 }

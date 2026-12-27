@@ -179,12 +179,17 @@ impl Direct {
         self.shutdown();
     }
 
-    fn shutdown(&mut self) {
+    /// Stops listening and closes every connection (the threads are joined when it drops).
+    pub fn halt(&self) {
         self.shared.stop.store(true, Ordering::SeqCst);
         let ids: Vec<u64> = self.shared.conns.lock().unwrap().keys().copied().collect();
         for id in ids {
             close(&self.shared, id);
         }
+    }
+
+    fn shutdown(&mut self) {
+        self.halt();
         for t in self.threads.drain(..) {
             let _ = t.join();
         }

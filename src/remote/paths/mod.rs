@@ -10,8 +10,10 @@
 
 pub mod access;
 pub mod client;
+pub mod contact;
 pub mod direct;
 pub mod endpoint;
+pub mod outgoing;
 pub mod policy;
 pub mod pool;
 pub mod relay;

@@ -21,7 +21,6 @@
 //! [[device]]                  # a paired device (its fingerprint, see docs/protocol.md)
 //! fingerprint = "0123…"
 //! relays = ["home", "work"]   # tried in this order
-//! addresses = ["home=…"]      # the device's address at each relay (it tells us)
 //! direct = "192.168.1.20:7450" # optional: its direct path, tried first
 //!
 //! [direct]
@@ -143,7 +142,7 @@ impl Relay {
     }
 }
 
-/// A device's address at one relay (it registered it there and told us end to end).
+/// An address at a relay (`patina_link::RelayAddress`).
 pub type Addr = [u8; ADDR_LEN];
 
 /// Through which paths a paired device is reached.
@@ -153,19 +152,8 @@ pub struct DeviceRoute {
     pub device: String,
     /// The relays it may be reached through, in order (names of [`Relay`]s).
     pub relays: Vec<String>,
-    /// Its address at each relay, by relay name.
-    pub addresses: Vec<(String, Addr)>,
     /// Its direct path (LAN, WireGuard), tried before the relays.
     pub direct: Option<SocketAddr>,
-}
-
-impl DeviceRoute {
-    pub fn address_at(&self, relay: &str) -> Option<&Addr> {
-        self.addresses
-            .iter()
-            .find(|(name, _)| name == relay)
-            .map(|(_, a)| a)
-    }
 }
 
 /// The direct path: incoming link connections on approved addresses only.
@@ -226,7 +214,6 @@ impl Paths {
         self.relays.retain(|r| r.name != name);
         for d in &mut self.devices {
             d.relays.retain(|n| n != name);
-            d.addresses.retain(|(n, _)| n != name);
         }
     }
 }
@@ -263,17 +250,6 @@ pub fn device_key(text: &str) -> Option<String> {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn unhex_addr(text: &str) -> Option<Addr> {
-    if text.len() != ADDR_LEN * 2 || !text.is_ascii() {
-        return None;
-    }
-    let mut out = [0u8; ADDR_LEN];
-    for (i, byte) in out.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).ok()?;
-    }
-    Some(out)
 }
 
 /// `relays.toml` next to the config file (`$XDG_CONFIG_HOME/patina/`).
@@ -397,10 +373,9 @@ pub fn parse(text: &str) -> Parsed {
     // Routes may only name registered relays.
     let names: HashSet<String> = parsed.paths.relays.iter().map(|r| r.name.clone()).collect();
     for d in &mut parsed.paths.devices {
-        let before = d.relays.len() + d.addresses.len();
+        let before = d.relays.len();
         d.relays.retain(|n| names.contains(n));
-        d.addresses.retain(|(n, _)| names.contains(n));
-        parsed.dropped += before - d.relays.len() - d.addresses.len();
+        parsed.dropped += before - d.relays.len();
     }
     parsed
 }
@@ -479,19 +454,6 @@ fn device_pair(d: &mut DeviceRoute, key: &str, value: Value) -> bool {
             }
             d.relays = names;
         }
-        ("addresses", Value::Array(items)) => {
-            let parsed: Option<Vec<(String, Addr)>> = items
-                .iter()
-                .map(|item| {
-                    let (name, addr) = item.rsplit_once('=')?;
-                    Some((name.to_owned(), unhex_addr(addr)?)).filter(|(n, _)| name_ok(n))
-                })
-                .collect();
-            match parsed {
-                Some(list) => d.addresses = list,
-                None => return false,
-            }
-        }
         ("direct", Value::Str(s)) => match s.parse::<SocketAddr>() {
             Ok(a) if a.port() != 0 && !a.ip().is_unspecified() => d.direct = Some(a),
             _ => return false,
@@ -565,12 +527,6 @@ pub fn serialize(paths: &Paths) -> String {
         out.push_str("\n[[device]]\n");
         out.push_str(&format!("fingerprint = {}\n", config::quote(&d.device)));
         out.push_str(&format!("relays = {}\n", config::array(&d.relays)));
-        let addresses: Vec<String> = d
-            .addresses
-            .iter()
-            .map(|(n, a)| format!("{n}={}", hex(a)))
-            .collect();
-        out.push_str(&format!("addresses = {}\n", config::array(&addresses)));
         if let Some(direct) = d.direct {
             out.push_str(&format!(
                 "direct = {}\n",
@@ -697,7 +653,6 @@ pub(crate) mod tests {
         paths.devices = vec![DeviceRoute {
             device: device_fp(),
             relays: vec!["work".into(), "home".into()],
-            addresses: vec![("home".into(), [7; ADDR_LEN])],
             direct: Some("192.168.1.20:7450".parse().unwrap()),
         }];
         paths.direct = Direct {
@@ -721,10 +676,6 @@ pub(crate) mod tests {
             .map(|r| r.name.as_str())
             .collect();
         assert_eq!(names, ["work", "home"]);
-        assert_eq!(
-            parsed.paths.route(&device_fp()).unwrap().address_at("home"),
-            Some(&[7; ADDR_LEN])
-        );
     }
 
     #[test]
@@ -774,7 +725,6 @@ pub(crate) mod tests {
             devices: vec![DeviceRoute {
                 device: device_fp(),
                 relays: vec!["a".into(), "b".into()],
-                addresses: vec![("a".into(), [1; ADDR_LEN])],
                 direct: None,
             }],
             ..Paths::default()
@@ -782,7 +732,6 @@ pub(crate) mod tests {
         paths.remove_relay("a");
         assert_eq!(paths.relays.len(), 1);
         assert_eq!(paths.devices[0].relays, ["b"]);
-        assert!(paths.devices[0].addresses.is_empty());
     }
 
     pub(crate) const CODE: &str = "abcd-efgh-ijkm-npqr-stuv-wxyz-2345-6789";

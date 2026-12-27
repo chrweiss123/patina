@@ -6,8 +6,10 @@
 //! when a relay fails, the next one takes over without the end-to-end session noticing (link
 //! frames name the session, not the path).
 //!
-//! What a relay learns: this device's address at that relay, the addresses it sends to, sizes
-//! and times. The address is random per relay (`access.rs`), so nothing links two relays.
+//! What a relay learns: this device's address at that relay, its contact addresses for its
+//! paired devices there (`contact.rs`), the addresses it sends to, sizes and times. The
+//! address is random per relay (`access.rs`) and the contact addresses are derived per relay
+//! and pairing, so nothing links two relays.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use super::access::AccessStore;
 use super::client::{Connector, Event, LinkError, OuterLayer, RelayLink};
+use super::contact::Contacts;
 use super::relays::{Addr, Relay};
 use super::{Inbound, Via};
 
@@ -24,6 +27,8 @@ use super::{Inbound, Via};
 const POLL: Duration = Duration::from_millis(20);
 /// A ping after this long without traffic keeps proxies and NAT from dropping the connection.
 const KEEPALIVE: Duration = Duration::from_secs(25);
+/// How often the contact addresses are read again (a new pairing is reachable after this).
+const REFRESH: Duration = Duration::from_secs(30);
 /// A device a relay reported absent is not tried there again for this long.
 const ABSENT_FOR: Duration = Duration::from_secs(10);
 /// Frames queued for one relay at most (the rest is refused: the caller fails over).
@@ -114,6 +119,8 @@ pub struct Setup {
     /// Where incoming frames go.
     pub sink: mpsc::Sender<Inbound>,
     pub backoff: Backoff,
+    /// The contact addresses to hold at each relay (read again at every keepalive).
+    pub contacts: Contacts,
 }
 
 /// The running relay connections.
@@ -142,6 +149,7 @@ impl Pool {
                     store: Arc::clone(&setup.store),
                     sink: setup.sink.clone(),
                     backoff: setup.backoff,
+                    contacts: Arc::clone(&setup.contacts),
                     shared: Arc::clone(&shared),
                     rx,
                 };
@@ -234,6 +242,11 @@ impl Pool {
         self.shutdown();
     }
 
+    /// Ends every connection (the threads are joined when the pool drops).
+    pub fn halt(&self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+    }
+
     fn shutdown(&mut self) {
         self.shared.stop.store(true, Ordering::SeqCst);
         for w in &mut self.workers {
@@ -258,6 +271,7 @@ struct Job {
     store: Arc<dyn AccessStore>,
     sink: mpsc::Sender<Inbound>,
     backoff: Backoff,
+    contacts: Contacts,
     shared: Arc<Shared>,
     rx: mpsc::Receiver<Out>,
 }
@@ -351,17 +365,44 @@ impl Job {
             .lock()
             .unwrap()
             .insert(self.relay.name.clone(), address);
+        let mut mine = vec![address];
+        self.hold_contacts(link.as_mut(), &mut mine)?;
         self.set(RelayState::Connected {
             outer: link.outer().clone(),
         });
-        self.pump(link.as_mut(), &address)
+        self.pump(link.as_mut(), &address, &mut mine)
     }
 
-    fn pump(&self, link: &mut dyn RelayLink, address: &Addr) -> Result<(), LinkError> {
+    /// Registers the contact addresses that are not held yet. Addresses of devices that were
+    /// blocked or removed meanwhile end with this connection (the relay forgets them then).
+    fn hold_contacts(
+        &self,
+        link: &mut dyn RelayLink,
+        mine: &mut Vec<Addr>,
+    ) -> Result<(), LinkError> {
+        for key in (self.contacts)(&self.relay) {
+            if !mine.contains(&key.address().0) {
+                mine.push(link.register(&key)?);
+            }
+        }
+        Ok(())
+    }
+
+    fn pump(
+        &self,
+        link: &mut dyn RelayLink,
+        address: &Addr,
+        mine: &mut Vec<Addr>,
+    ) -> Result<(), LinkError> {
         let mut quiet = Instant::now();
+        let mut refreshed = Instant::now();
         loop {
             if self.stopping() {
                 return Ok(());
+            }
+            if refreshed.elapsed() >= REFRESH {
+                self.hold_contacts(link, mine)?;
+                refreshed = Instant::now();
             }
             while let Ok(out) = self.rx.try_recv() {
                 match out {
@@ -370,7 +411,7 @@ impl Job {
                 quiet = Instant::now();
             }
             match link.recv(POLL)? {
-                Some(Event::Deliver { from, to, payload }) if to == *address => {
+                Some(Event::Deliver { from, to, payload }) if mine.contains(&to) => {
                     quiet = Instant::now();
                     let via = Via::Relay {
                         relay: self.relay.name.clone(),
@@ -471,7 +512,7 @@ pub(crate) mod tests {
         relay: String,
         generation: u64,
         outer: OuterLayer,
-        mine: Option<Addr>,
+        mine: Vec<Addr>,
     }
 
     impl FakeLink {
@@ -496,7 +537,8 @@ pub(crate) mod tests {
             // What the relay sees: the address and the public half of its key.
             let addr = key.address().0;
             self.net.record(&self.relay, addr.to_vec());
-            self.net.record(&self.relay, key.public().as_bytes().to_vec());
+            self.net
+                .record(&self.relay, key.public().as_bytes().to_vec());
             self.net
                 .relays
                 .lock()
@@ -506,13 +548,15 @@ pub(crate) mod tests {
                 .boxes
                 .entry(addr)
                 .or_default();
-            self.mine = Some(addr);
+            if !self.mine.contains(&addr) {
+                self.mine.push(addr);
+            }
             Ok(addr)
         }
 
         fn send(&mut self, from: &Addr, to: &Addr, payload: &[u8]) -> Result<(), LinkError> {
             self.alive()?;
-            if Some(*from) != self.mine {
+            if !self.mine.contains(from) {
                 return Err(LinkError::Protocol);
             }
             let mut record = from.to_vec();
@@ -541,9 +585,11 @@ pub(crate) mod tests {
             let next = {
                 let mut relays = self.net.relays.lock().unwrap();
                 let r = relays.get_mut(&self.relay).unwrap();
-                self.mine
-                    .and_then(|m| r.boxes.get_mut(&m))
-                    .and_then(|b| (!b.is_empty()).then(|| b.remove(0)))
+                let full = self
+                    .mine
+                    .iter()
+                    .find(|m| r.boxes.get(*m).is_some_and(|b| !b.is_empty()));
+                full.map(|m| r.boxes.get_mut(m).unwrap().remove(0))
             };
             if next.is_none() {
                 std::thread::sleep(wait.min(Duration::from_millis(5)));
@@ -588,7 +634,7 @@ pub(crate) mod tests {
                     pq,
                     bound: true,
                 },
-                mine: None,
+                mine: Vec::new(),
             }))
         }
 
@@ -653,6 +699,7 @@ pub(crate) mod tests {
             store,
             sink,
             backoff: fast(),
+            contacts: crate::remote::paths::contact::none(),
         });
         (pool, rx)
     }
@@ -837,6 +884,7 @@ pub(crate) mod tests {
             store: Arc::new(MemoryStore::default()),
             sink,
             backoff: fast(),
+            contacts: crate::remote::paths::contact::none(),
         });
         wait_for("down", || {
             matches!(
