@@ -10522,7 +10522,7 @@ impl Pane {
     }
 
     /// Follows the program in the foreground of a shell pane at each wake-up (one `tcgetpgrp`;
-    /// the command line is read once when a program comes to the front). When it has ended
+    /// the command line is read until it shows an ssh/tsh connection). When it has ended
     /// and the shell is back, a pane without the shell integration's prompt marks gets the
     /// mouse, focus, cursor and screen modes the program left behind reset, and its kitty
     /// keyboard flags (with the marks the shell's prompt does it, see `shell_modes.rs`; the
@@ -10533,7 +10533,10 @@ impl Pane {
             return false;
         }
         match (self.session.shell_in_front(), self.foreground) {
-            (Some(false), None) => {
+            // Looked at again until it is a connection: the first look may come before the
+            // program runs (the shell's child between fork and exec still reads as the shell)
+            // or while a wrapper (`env`, a script) has yet to start ssh.
+            (Some(false), None | Some(false)) => {
                 self.foreground = Some(self.foreground_connection().is_some());
                 false
             }
