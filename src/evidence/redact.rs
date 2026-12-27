@@ -572,16 +572,37 @@ fn ipv6_address(text: &str, range: Range<usize>) -> Option<Range<usize>> {
     {
         trimmed = rest;
     }
-    let range = start..start + trimmed.len();
     let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-    let before = text[..range.start].chars().next_back();
-    let after = text[range.end..].chars().next();
-    let usable = trimmed.len() <= 45
-        && trimmed.bytes().any(|b| b.is_ascii_hexdigit())
-        && !word(before)
-        && !word(after)
-        && trimmed.parse::<std::net::Ipv6Addr>().is_ok();
-    usable.then_some(range)
+    let usable = |range: &Range<usize>| {
+        let address = &text[range.clone()];
+        let before = text[..range.start].chars().next_back();
+        let after = text[range.end..].chars().next();
+        address.len() <= 45
+            && address.bytes().any(|b| b.is_ascii_hexdigit())
+            && !word(before)
+            && !word(after)
+            && address.parse::<std::net::Ipv6Addr>().is_ok()
+    };
+    let range = start..start + trimmed.len();
+    // tcpdump's port after a dot (`2001:db8::1.443`) is no part of the address.
+    let without_port = trimmed
+        .rsplit_once('.')
+        .filter(|(_, port)| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
+        .map(|(address, _)| start..start + address.len());
+    // A name ending in hex letters before a colon (`src:2001:db8::5`): the address follows
+    // the colon.
+    let after_name = trimmed
+        .split_once(':')
+        .filter(|(name, rest)| {
+            !name.is_empty()
+                && name.bytes().all(|b| b.is_ascii_alphabetic())
+                && !rest.starts_with(':')
+        })
+        .map(|(name, _)| start + name.len() + 1..range.end);
+    std::iter::once(range)
+        .chain(without_port)
+        .chain(after_name)
+        .find(usable)
 }
 
 fn host_char(c: char) -> bool {
@@ -705,6 +726,25 @@ mod tests {
                 "a :: b",
                 "at 10:30:",
             ],
+        );
+    }
+
+    #[test]
+    fn ipv6_addresses_with_a_port_or_a_name_before_them() {
+        check(
+            Category::Ip,
+            &[
+                // tcpdump writes the port after a dot.
+                (
+                    "IP6 2001:db8::1.443 > 2001:db8::2.55012: Flags [S]",
+                    "IP6 [IP-1].443 > [IP-2].55012: Flags [S]",
+                ),
+                ("IP ::ffff:10.1.2.3.80 > x", "IP [IP-1].80 > x"),
+                // A name whose last letters are hex digits, with a colon.
+                ("src:2001:db8::5 dst:2001:db8::6", "src:[IP-1] dst:[IP-2]"),
+                ("peeraddr:fe80::1", "peeraddr:[IP-1]"),
+            ],
+            &["use self::abc::def;", "Vec::new()", "x.1:2:3"],
         );
     }
 
