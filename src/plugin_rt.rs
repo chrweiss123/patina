@@ -1141,15 +1141,28 @@ mod tests {
     fn a_call_queued_behind_another_plugin_is_given_up_and_not_the_plugins_fault() {
         let runtime = loaded(memset_wasm());
         runtime.load("ok", fixtures::answer_wasm("{}"), T).unwrap();
-        let worker = runtime.clone();
-        let slow = std::thread::spawn(move || worker.call("p", Vec::new(), T));
-        // Wait until the slow call runs.
-        std::thread::sleep(Duration::from_millis(300));
+        // The slow call, queued as `call` does it, so the test sees when the worker takes it.
+        let (reply, slow) = mpsc::sync_channel(1);
+        let state = Arc::new(AtomicU8::new(WAITING));
+        runtime
+            .send(Job::Call {
+                name: "p".to_owned(),
+                input: Vec::new(),
+                reply,
+                state: state.clone(),
+            })
+            .unwrap();
+        // Wait until the slow call runs (a fixed pause is too short on a busy machine).
+        let until = std::time::Instant::now() + T;
+        while state.load(Ordering::SeqCst) != RUNNING {
+            assert!(std::time::Instant::now() < until, "the slow call never ran");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let waited = runtime.call("ok", Vec::new(), Duration::from_millis(100));
         assert_eq!(waited, Err(CallError::Queued));
         assert!(!CallError::Queued.is_plugin_failure());
         // The slow one ran into its own limit; the one given up never ran (nothing is in the way).
-        assert_eq!(slow.join().unwrap(), Err(CallError::OutOfFuel));
+        assert_eq!(Runtime::wait(&slow, T).unwrap(), Err(CallError::OutOfFuel));
         assert_eq!(runtime.call("ok", Vec::new(), T).unwrap(), b"{}");
     }
 
