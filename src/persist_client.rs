@@ -186,7 +186,9 @@ impl Link {
         })
     }
 
-    /// Keeps `json` as the layout (in the service's memory only).
+    /// Keeps `json` as the layout (in the service's memory only). Returns once the service has
+    /// taken it: a request on another connection (the next window's, a moment later) could
+    /// otherwise be answered before the service has read this one.
     pub fn set_layout(&self, json: &[u8]) -> io::Result<()> {
         if json.len() > proto::MAX_LAYOUT {
             return Err(io::Error::new(
@@ -194,17 +196,21 @@ impl Link {
                 "layout too large",
             ));
         }
-        let sock = self.sock.lock().unwrap_or_else(|p| p.into_inner());
-        for (more, chunk) in proto::layout_chunks(json) {
-            send(
-                &sock,
-                &ToDaemon::SetLayout {
-                    more,
-                    chunk: chunk.to_vec(),
-                },
-            )?;
+        {
+            let sock = self.sock.lock().unwrap_or_else(|p| p.into_inner());
+            for (more, chunk) in proto::layout_chunks(json) {
+                send(
+                    &sock,
+                    &ToDaemon::SetLayout {
+                        more,
+                        chunk: chunk.to_vec(),
+                    },
+                )?;
+            }
         }
-        Ok(())
+        // The service answers the requests of one connection in order: when this one is
+        // answered, the layout is in place.
+        self.list().map(drop)
     }
 
     /// The layout kept last (`None`: none).
