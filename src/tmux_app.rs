@@ -337,12 +337,12 @@ impl App {
     /// The stop of a suspect shared connection ended (`sshmux_app.rs`): the link `id` that
     /// waited for it starts now, unless it was closed or started meanwhile.
     pub(crate) fn tmux_start_after_stop(&mut self, id: LinkId) -> Task<Message> {
-        if !self
+        let waiting = self
             .tmux
             .links
             .get(&id)
-            .is_some_and(|state| state.live().is_none())
-        {
+            .is_some_and(|state| state.live().is_none());
+        if !waiting {
             return Task::none();
         }
         let task = self.tmux_start(id);
