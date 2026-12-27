@@ -592,7 +592,7 @@ impl App {
                     return Task::none();
                 };
                 self.show_toast(tr("Result copied.").to_owned());
-                return iced::clipboard::write(report);
+                return iced::clipboard::write(self.present_copy(report));
             }
             compare_card::Msg::SelectOutliers => return self.select_outliers(),
             compare_card::Msg::Jump(pane) => {

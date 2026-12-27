@@ -462,11 +462,12 @@ pub fn overlay(state: &State, anim: f32) -> Element<'_, Message> {
     })
 }
 
-/// The check box of a member: a check mark in a filled box, or an empty box.
-fn check_box<'a>(checked: bool) -> Element<'a, Message> {
+/// The check box of a member: a check mark in a filled box, or an empty box (the
+/// presentation mode menu uses it too).
+pub(crate) fn check_box<'a, M: 'a>(checked: bool) -> Element<'a, M> {
     let t = theme::tokens();
     let side = dim::scaled(15.0);
-    let mark: Element<'a, Message> = if checked {
+    let mark: Element<'a, M> = if checked {
         icons::icon(Glyph::Check, t.copper_text_strong, dim::scaled(11.0))
     } else {
         iced::widget::Space::new().into()

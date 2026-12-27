@@ -1060,7 +1060,7 @@ impl App {
                 &[("count", &count.to_string())],
             )
         });
-        iced::clipboard::write(rendered.text.clone())
+        iced::clipboard::write(self.present_copy(rendered.text.clone()))
     }
 
     /// Saves the export into a new file in the folder of the logs (never over another file;

@@ -105,6 +105,9 @@ mod plugin_rt;
 mod plugin_tool;
 mod policy;
 mod portal;
+mod present;
+mod present_app;
+mod present_menu;
 mod profile_menu;
 mod profiles;
 mod progress;
@@ -981,6 +984,8 @@ struct App {
     link_opener: fn(&str) -> Result<(), String>,
     /// The palette entries run most recently (kept while Patina runs).
     palette_mru: palette::Mru,
+    /// Presentation mode: on or off, its masking, its menu (see `present_app.rs`).
+    present: present_app::State,
     /// `PATINA_NO_ANIMATIONS=1` was set at startup.
     anim_env_off: bool,
     /// What the system says about animations (`None`: not asked yet or no answer: allowed).
@@ -1077,6 +1082,8 @@ enum Message {
     ProfileMenu(profile_menu::Message),
     /// A choice in (or a click outside) the broadcast menu at the broadcast button.
     BroadcastMenu(broadcast_menu::Message),
+    /// A choice in (or a click outside) the menu of the presentation mode button.
+    PresentMenu(present_menu::Message),
     /// A message of the card that chooses the panes of a broadcast.
     BroadcastPick(broadcast_pick::Msg),
     /// A message of a broadcast card ("Save selection…", the comparison's result).
@@ -1713,6 +1720,7 @@ impl App {
             compare: compare_app::Compare::default(),
             link_opener: links::open,
             palette_mru: palette::Mru::default(),
+            present: present_app::State::default(),
             anim_env_off: anim::env_disabled(std::env::var("PATINA_NO_ANIMATIONS").ok().as_deref()),
             system_animations: None,
             system_checked: None,
@@ -2828,6 +2836,8 @@ impl App {
             Bar::NewTabMenu => self.open_profile_menu(),
             Bar::OpenSettings => self.open_settings(),
             Bar::ToggleBroadcast => return self.open_broadcast_menu(),
+            Bar::TogglePresentation => return self.present_toggle(),
+            Bar::PresentationMenu => return self.present_open_menu(),
             Bar::OpenSearch => return self.open_search(),
             Bar::BarPress => {
                 let now = Instant::now();
@@ -2891,6 +2901,7 @@ impl App {
         // Programs learn about focus changes in any window.
         self.sync_focus_reports();
         self.sync_tunnel_page();
+        self.present_sync();
         self.render_check();
         task
     }
@@ -3342,6 +3353,7 @@ impl App {
             || self.w.profile_menu.take().is_some()
             || self.w.broadcast_menu.take().is_some()
             || self.w.tab_menu.take().is_some()
+            || self.present.menu.take().is_some()
         {
             return Task::none();
         }
@@ -3804,6 +3816,7 @@ impl App {
             Message::Menu(message) => return self.menu_message(message),
             Message::ProfileMenu(message) => return self.profile_menu_message(message),
             Message::BroadcastMenu(message) => return self.broadcast_menu_message(message),
+            Message::PresentMenu(message) => return self.present_menu_message(message),
             Message::BroadcastPick(message) => return self.broadcast_pick_message(message),
             Message::BroadcastCard(message) => return self.broadcast_card_message(message),
             Message::Compare(message) => return self.compare_message(message),
@@ -3815,7 +3828,9 @@ impl App {
     /// cells only: nothing, the clipboard keeps what it has, as the greyed-out "Copy" says).
     fn copy_selection(&self) -> Task<Message> {
         match self.focused().session.copy_text(self.strip_prompts()) {
-            Some(text) if !text.trim().is_empty() => iced::clipboard::write(text),
+            Some(text) if !text.trim().is_empty() => {
+                iced::clipboard::write(self.present_copy(text))
+            }
             _ => Task::none(),
         }
     }
@@ -3828,7 +3843,7 @@ impl App {
         pane.cache.clear();
         match pane.session.copy_text(self.strip_prompts()) {
             Some(text) if !text.is_empty() => {
-                terminal_settings::publish_selection(text, self.copy_on_select())
+                terminal_settings::publish_selection(self.present_copy(text), self.copy_on_select())
             }
             _ => Task::none(),
         }
@@ -3869,7 +3884,7 @@ impl App {
         };
         match op {
             menu::BlockOp::CopyCommand => match pane.session.block_command(target.block) {
-                Some(text) if !text.is_empty() => iced::clipboard::write(text),
+                Some(text) if !text.is_empty() => iced::clipboard::write(self.present_copy(text)),
                 _ => Task::none(),
             },
             menu::BlockOp::CopyOutput => match pane
@@ -3880,7 +3895,7 @@ impl App {
                     if cut {
                         self.add_notice(tr("The output is larger than 10 MB; only the first 10 MB were copied.").to_owned());
                     }
-                    iced::clipboard::write(text)
+                    iced::clipboard::write(self.present_copy(text))
                 }
                 None => Task::none(),
             },
@@ -3898,7 +3913,9 @@ impl App {
                 pane.cache.clear();
                 // Like a mouse selection: into the primary selection, Ctrl+Shift+C copies it.
                 match pane.session.copy_text(strip) {
-                    Some(text) => terminal_settings::publish_selection(text, copy_on_select),
+                    Some(text) => {
+                        terminal_settings::publish_selection(self.present_copy(text), copy_on_select)
+                    }
                     None => Task::none(),
                 }
             }
@@ -3956,6 +3973,7 @@ impl App {
             | Action::NextBookmark => return self.run_comfort_action(action),
             Action::ToggleEvidenceLog => return self.toggle_evidence_log_key(),
             Action::PauseAutomatic => return self.toggle_automatic_pause(),
+            Action::TogglePresentation => return self.present_toggle(),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_block(false, false),
             Action::NextPrompt => self.jump_block(true, false),
@@ -4651,7 +4669,9 @@ impl App {
             return Task::none();
         }
         if !is_modifier
-            && (self.w.profile_menu.take().is_some() || self.w.tab_menu.take().is_some())
+            && (self.w.profile_menu.take().is_some()
+                || self.w.tab_menu.take().is_some()
+                || self.present.menu.take().is_some())
         {
             return Task::none();
         }
@@ -5543,7 +5563,10 @@ impl App {
                     // Selected text lands in the primary selection as usual. Blank cells only
                     // replace nothing there (as "Copy" is greyed out for them).
                     Some(text) if !text.trim().is_empty() => {
-                        return terminal_settings::publish_selection(text, copy_on_select)
+                        return terminal_settings::publish_selection(
+                            self.present_copy(text),
+                            copy_on_select,
+                        )
                     }
                     Some(_) => {}
                     // Plain click without dragging: clear the selection.
@@ -5796,6 +5819,7 @@ impl App {
                 strip_offset: win.tab_scroll,
                 automatic: self.automatic_pill(),
                 tunnels: self.tunnel_pill(),
+                presenting: self.present.on,
             },
             &self.logo,
         )
@@ -5857,6 +5881,7 @@ impl App {
             pane_zoom: self.settings.extras.pane_zoom,
             selected_block: pane.blocks.selected,
             ligatures: self.settings.appearance.ligatures,
+            present: self.present_masker(),
         };
         let id = pane.id;
         let canvas = Element::from(
@@ -5899,7 +5924,8 @@ impl App {
                     user_host: pane
                         .prompt
                         .header(&self.settings.broadcast.live_pattern, pane.live)
-                        .filter(|_| ctx.show_user_host),
+                        .filter(|_| ctx.show_user_host)
+                        .map(|(label, kind)| (self.present_text(label), kind)),
                     copy_host: Some(Message::CopyPromptHost(id)),
                     note: pane.note.as_deref(),
                     shared: pane.shared && pane.status.is_running(),
@@ -5938,7 +5964,13 @@ impl App {
             .launch
             .as_ref()
             .and_then(|launch| {
-                connection::bar(id, pane.status, &launch.title(), ctx.connect_all, bar_width)
+                connection::bar(
+                    id,
+                    pane.status,
+                    &self.present_text(launch.title()),
+                    ctx.connect_all,
+                    bar_width,
+                )
             })
             .or_else(|| {
                 // An ended tmux connection: Reconnect attaches again.
@@ -5946,7 +5978,7 @@ impl App {
                 connection::bar(
                     id,
                     pane.status,
-                    &self.tmux_title(tmux.link),
+                    &self.present_text(self.tmux_title(tmux.link)),
                     false,
                     bar_width,
                 )
@@ -6079,7 +6111,10 @@ impl App {
             .map(|(slot, &(index, left))| (slot, &win.tabs[index], left))
             .map(|(slot, tab, left)| TabLabel {
                 id: tab.id,
-                title: Self::tab_label(tab, self.settings.extras.tab_name_from_host),
+                title: self.present_text(Self::tab_label(
+                    tab,
+                    self.settings.extras.tab_name_from_host,
+                )),
                 live: tab.panes.iter().any(|(_, pane)| pane.live),
                 grouped: tab.group.is_some(),
                 broadcast: broadcast_app::receiving(tab),
@@ -6142,6 +6177,9 @@ impl App {
             layers.push(
                 broadcast_menu::overlay(state, appear(anim::Key::Menu)).map(Message::BroadcastMenu),
             );
+        }
+        if let Some(menu) = self.present_menu(win, appear(anim::Key::Menu)) {
+            layers.push(menu);
         }
         if let Some(card) = self.meter_card(win) {
             layers.push(card);
@@ -8909,7 +8947,10 @@ impl App {
             .enumerate()
             .map(|(index, tab)| palette_entries::TabInfo {
                 id: tab.id,
-                title: Self::tab_label(tab, self.settings.extras.tab_name_from_host),
+                title: self.present_text(Self::tab_label(
+                    tab,
+                    self.settings.extras.tab_name_from_host,
+                )),
                 detail: tab
                     .group
                     .as_ref()

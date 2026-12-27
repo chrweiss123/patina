@@ -82,7 +82,7 @@ impl App {
         if names.is_empty() {
             return Task::none();
         }
-        iced::clipboard::write(hostcopy::clipboard_text(&names))
+        iced::clipboard::write(self.present_copy(hostcopy::clipboard_text(&names)))
     }
 
     /// The `user@host` in pane `id`'s header row was clicked: the host of that label (the
@@ -96,6 +96,8 @@ impl App {
         let Some(host) = host.filter(|host| crate::hosts::validate_host(host)) else {
             return Task::none();
         };
+        // Presentation mode: the hint and the copy show the host masked.
+        let host = self.present_copy(host);
         self.show_toast(hostcopy::copied_one_hint(&host));
         iced::clipboard::write(host)
     }

@@ -88,6 +88,8 @@ pub struct Settings {
     pub shell: ShellSettings,
     pub notifications: Notifications,
     pub recording: RecordingSettings,
+    /// Presentation mode: what it masks (see `present.rs`).
+    pub presentation: Presentation,
     /// The input editor under the terminal (see `editor/`).
     pub editor: EditorSettings,
     /// The dropdown window (`patina --toggle`, see `dropdown.rs`).
@@ -196,6 +198,23 @@ impl Default for RecordingSettings {
             auto_hosts: String::new(),
             redact: vec![Category::Secret],
             redact_patterns: Vec::new(),
+        }
+    }
+}
+
+/// Presentation mode (`[presentation]`, see `present.rs`). Whether it is on is not saved:
+/// every start begins with it off.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Presentation {
+    /// What is masked (in the order of `Category::ALL`, no repeats; default: everything).
+    /// The own patterns are `recording.redact_patterns`.
+    pub mask: Vec<Category>,
+}
+
+impl Default for Presentation {
+    fn default() -> Self {
+        Self {
+            mask: Category::ALL.to_vec(),
         }
     }
 }
@@ -1402,6 +1421,7 @@ fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
                         | "shell"
                         | "notifications"
                         | "recording"
+                        | "presentation"
                         | "editor"
                         | "dropdown"
                         | "meter"
@@ -1889,6 +1909,11 @@ impl Reader<'_> {
             ("recording", "redact") => {
                 self.out.recording.redact =
                     self.redact_categories(&name, value, &base.recording.redact);
+                true
+            }
+            ("presentation", "mask") => {
+                self.out.presentation.mask =
+                    self.redact_categories(&name, value, &base.presentation.mask);
                 true
             }
             ("recording", "redact_patterns") => {
@@ -2795,6 +2820,14 @@ pub fn serialize(settings: &Settings) -> String {
         .cloned()
         .collect();
     out.push_str(&format!("redact_patterns = {}\n\n", array(&patterns)));
+
+    out.push_str("[presentation]\n");
+    let mask: Vec<String> = Category::ALL
+        .into_iter()
+        .filter(|category| settings.presentation.mask.contains(category))
+        .map(|category| category.id().to_owned())
+        .collect();
+    out.push_str(&format!("mask = {}\n\n", array(&mask)));
 
     let editor = &settings.editor;
     out.push_str("[editor]\n");

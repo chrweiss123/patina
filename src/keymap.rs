@@ -133,11 +133,13 @@ pub enum Action {
     ToggleEvidenceLog,
     /// Pause or resume the rules that run commands without asking (only while automatic is on).
     PauseAutomatic,
+    /// Switch presentation mode on or off (see `present_app.rs`).
+    TogglePresentation,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 54] = [
+    pub const ALL: [Action; 55] = [
         Action::NewTab,
         Action::NewWindow,
         Action::NextTab,
@@ -192,6 +194,7 @@ impl Action {
         Action::NextBookmark,
         Action::ToggleEvidenceLog,
         Action::PauseAutomatic,
+        Action::TogglePresentation,
     ];
 
     /// Stable id used as key in the config map.
@@ -251,6 +254,7 @@ impl Action {
             Action::NextBookmark => "next_bookmark",
             Action::ToggleEvidenceLog => "toggle_evidence_log",
             Action::PauseAutomatic => "pause_automatic",
+            Action::TogglePresentation => "toggle_presentation",
         }
     }
 
@@ -315,6 +319,7 @@ impl Action {
             Action::NextBookmark => "Next bookmark",
             Action::ToggleEvidenceLog => "Start or stop the evidence log",
             Action::PauseAutomatic => "Pause or resume automatic rules",
+            Action::TogglePresentation => "Presentation mode on or off",
         }
     }
 
@@ -405,6 +410,8 @@ impl Action {
             // Free in every default; taken only while automatic rules are on (see
             // `App::shortcut_applies`), otherwise the key reaches the program.
             Action::PauseAutomatic => ctrl_shift('z'),
+            // "P as in presentation", like Ctrl+Shift+Alt+L (Ctrl+Shift+P is the palette).
+            Action::TogglePresentation => Chord::new(true, true, true, ChordKey::Char('p')),
         }
     }
 
@@ -865,7 +872,7 @@ const MOVED_DEFAULTS: [(Action, &str); 1] = [
 
 /// Actions that came with a release, with a default chord a config of an earlier release
 /// may already give to another action (see `Keymap::release_added_defaults`).
-const ADDED_DEFAULTS: [Action; 13] = [
+const ADDED_DEFAULTS: [Action; 14] = [
     // 0.7.1: Shift+F10 opens the context menu.
     Action::ContextMenu,
     // 0.8.0: Ctrl+Shift+M opens a new window.
@@ -888,6 +895,8 @@ const ADDED_DEFAULTS: [Action; 13] = [
     Action::ToggleEditor,
     // 0.13.0: Ctrl+Shift+Alt+L starts or stops the evidence log.
     Action::ToggleEvidenceLog,
+    // 2.0.0: Ctrl+Shift+Alt+P switches presentation mode.
+    Action::TogglePresentation,
 ];
 
 /// The current assignment of chords to actions.

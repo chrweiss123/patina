@@ -423,6 +423,8 @@ pub struct TerminalView<'a> {
     pub selected_block: Option<BlockId>,
     /// Letter combinations are drawn as the font's ligatures (`=>`, `==`).
     pub ligatures: bool,
+    /// Presentation mode is on: what it finds is drawn masked (see `present.rs`).
+    pub present: Option<&'a crate::present::Masker>,
 }
 
 #[derive(Default)]
@@ -779,6 +781,9 @@ impl Program<ViewEvent> for TerminalView<'_> {
             let tints = self.prompt.map_or_else(Vec::new, |prompt| {
                 prompt.tints(&term, self.live_pattern, self.live)
             });
+            let masked = self
+                .present
+                .map_or_else(Vec::new, |masker| masker.rows(&term));
             paint(
                 frame,
                 bounds.size(),
@@ -794,6 +799,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 self.images,
                 self.dim,
                 self.ligatures,
+                &masked,
             );
             if let Some(Ok(mut marks)) = self.bookmarks.map(std::cell::RefCell::try_borrow_mut) {
                 let rows = marks.rows_in_view(&term);
@@ -1670,6 +1676,7 @@ fn paint(
     images: &graphics::Shared,
     dim: f32,
     ligatures: bool,
+    masked: &[Vec<std::ops::Range<usize>>],
 ) {
     let content = term.renderable_content();
     let overrides = content.colors;
@@ -1782,13 +1789,18 @@ fn paint(
             bold: flags.intersects(Flags::BOLD) || tint.is_some(),
             italic: flags.contains(Flags::ITALIC),
         };
-        let extra = cell.zerowidth();
+        // Presentation mode: a masked cell shows the mask in its own place.
+        let hidden = masked
+            .get(row as usize)
+            .is_some_and(|ranges| ranges.iter().any(|range| range.contains(&col)));
+        let extra = if hidden { None } else { cell.zerowidth() };
+        let shown = if hidden { crate::present::MASK } else { cell.c };
         let at_cursor =
             split_at_cursor && cursor_covers((cursor_row, cursor_col), cursor_wide, row, col);
         if at_cursor {
             painter.flush_run(frame);
         }
-        match cell.c {
+        match shown {
             ' ' | '\0' => painter.push_space(),
             c if c.is_ascii_graphic() && extra.is_none() => painter.push_char(frame, col, c, style),
             c if painter.draw_box(frame, col, c, fg) => {}
@@ -2462,6 +2474,7 @@ mod tests {
             pane_zoom: false,
             selected_block: None,
             ligatures: false,
+            present: None,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, _, status) = action.into_inner();
@@ -2722,6 +2735,7 @@ mod tests {
             pane_zoom: false,
             selected_block: None,
             ligatures,
+            present: None,
         };
         let renderer = software_renderer();
         DRAWN.with(|drawn| *drawn.borrow_mut() = Some(Vec::new()));
@@ -2812,6 +2826,7 @@ mod tests {
             pane_zoom: false,
             selected_block: None,
             ligatures: false,
+            present: None,
         };
         let mut st = state();
         st.ctrl = true;
@@ -2904,6 +2919,7 @@ mod tests {
             pane_zoom: false,
             selected_block: None,
             ligatures: false,
+            present: None,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, redraw, status) = action.into_inner();

@@ -29,7 +29,8 @@ use iced::{
 /// Identifier of a tab; stays the same when tabs are reordered.
 pub type TabId = u64;
 
-/// Buttons on the right: search, broadcast, settings and the three window buttons.
+/// Buttons on the right: search, broadcast, settings and the three window buttons (the
+/// presentation mode button comes where there is room, see `presentation_space`).
 const HEADER_BUTTONS: f32 = 3.0;
 const WINDOW_BUTTONS: f32 = 3.0;
 
@@ -41,6 +42,18 @@ fn controls_width() -> f32 {
         + (dim::border_width() + 2.0 * dim::bar_divider_margin())
         + WINDOW_BUTTONS * dim::window_button()
         + 6.0 * dim::bar_gap()
+}
+
+/// The width the presentation mode button takes (with its gap) in a window `window_width`
+/// wide: 0 where it would take the room of the one tab the smallest window keeps (there the
+/// search button's place shows it while the mode is on, see `view`).
+pub fn presentation_space(window_width: f32) -> f32 {
+    let width = dim::header_button() + dim::bar_gap();
+    if window_width - chrome_width() - dim::tab_min_width() >= width {
+        width
+    } else {
+        0.0
+    }
 }
 
 /// What the wide broadcast button needs beyond the narrow one. The tab strip
@@ -70,7 +83,12 @@ fn chrome_width() -> f32 {
 /// Room the meter may take in a window `window_width` wide: what the header leaves besides
 /// its fixed parts, two tabs at their smallest and the gap before the meter.
 pub fn meter_room(window_width: f32) -> f32 {
-    window_width - chrome_width() - 2.0 * dim::tab_min_width() - dim::tab_gap() - dim::bar_gap()
+    window_width
+        - chrome_width()
+        - presentation_space(window_width)
+        - 2.0 * dim::tab_min_width()
+        - dim::tab_gap()
+        - dim::bar_gap()
 }
 
 /// The meter items that fit into a window `window_width` wide (from the start of the order).
@@ -152,6 +170,16 @@ pub fn broadcast_anchor(window_width: f32, wide: bool) -> iced::Point {
     )
 }
 
+/// Where the presentation mode menu opens (window coordinates): below the left edge of its
+/// button, which stands left of the broadcast button (`wide`: that shows the broadcast's pill).
+pub fn presentation_anchor(window_width: f32, wide: bool) -> iced::Point {
+    let broadcast = broadcast_anchor(window_width, wide);
+    iced::Point::new(
+        (broadcast.x - dim::bar_gap() - dim::header_button()).max(0.0),
+        broadcast.y,
+    )
+}
+
 /// Identifier of the scrollable tab strip of the window `window` (each window has its own: a
 /// scroll operation reaches every window).
 fn strip_id(window: u64) -> iced::widget::Id {
@@ -207,6 +235,10 @@ pub enum Event {
     OpenSettings,
     /// The broadcast button: switch broadcast for the active tab (or its group).
     ToggleBroadcast,
+    /// The presentation mode button: switch the mode on or off.
+    TogglePresentation,
+    /// Right click on the presentation mode button: the menu of what is masked.
+    PresentationMenu,
     /// Press on free space of the bar: drag the window, maximize on double click.
     BarPress,
     Minimize,
@@ -331,6 +363,8 @@ pub struct Bar<'a> {
     pub automatic: Option<bool>,
     /// The SSH tunnels, while there are any (the pill).
     pub tunnels: Option<TunnelPill>,
+    /// Presentation mode is on (its button is filled).
+    pub presenting: bool,
 }
 
 /// The SSH tunnels as the header pill shows them.
@@ -540,7 +574,8 @@ pub fn strip_layout(window_width: f32, tab_count: usize, pinned: usize, meter: f
     let pinned = pinned.min(tab_count);
     let count = tab_count as f32;
     let gaps = (count - 1.0) * dim::tab_gap();
-    let available = (window_width - chrome_width() - meter).max(0.0);
+    let available =
+        (window_width - chrome_width() - presentation_space(window_width) - meter).max(0.0);
     let pinned_width = dim::tab_pinned_width();
     let pinned_room = pinned as f32 * pinned_width;
     let others = (tab_count - pinned) as f32;
@@ -728,6 +763,38 @@ fn icon_button(
         .on_press(event)
         .style(theme::button_style_with_radius(kind, radius));
     tip::tip(button, help, tip::Position::Bottom)
+}
+
+/// The presentation mode button: a plain icon button while the mode is off, filled in
+/// verdigris while it is on (the indicator that the screen is masked). A click switches the
+/// mode, a right click opens the menu of what is masked.
+fn presentation_button(on: bool, keymap: &Keymap) -> Element<'static, Event> {
+    let t = theme::tokens();
+    let (kind, color, help) = if on {
+        (
+            ButtonKind::Primary,
+            t.on_verdigris,
+            "Presentation mode is on: addresses, names and secrets are masked on the screen and in copies. Right click: what is masked",
+        )
+    } else {
+        (
+            ButtonKind::Ghost,
+            t.text_tertiary,
+            "Presentation mode (right click: what is masked)",
+        )
+    };
+    let button = icon_button(
+        Glyph::Eye,
+        dim::header_button(),
+        kind,
+        dim::radius_button_large(),
+        color,
+        Event::TogglePresentation,
+        tip::for_action(help, keymap, Action::TogglePresentation),
+    );
+    mouse_area(button)
+        .on_right_press(Event::PresentationMenu)
+        .into()
 }
 
 /// The pill's text: "Broadcast · 5" when every member receives, else "Broadcast · 3 of 4"
@@ -1366,12 +1433,22 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         .as_ref()
         .filter(|_| tunnel_width > 0.0)
         .map(tunnel_pill);
+    // The presentation mode button where there is room for it; else, while the mode is on,
+    // in the search button's place (the indicator must show).
+    let presentation = (presentation_space(bar.window_width) > 0.0)
+        .then(|| presentation_button(bar.presenting, bar.keymap));
+    let search = if presentation.is_none() && bar.presenting {
+        presentation_button(true, bar.keymap)
+    } else {
+        search
+    };
     let controls = row![
         tunnels,
         automatic,
         hint,
         search,
         meter,
+        presentation,
         broadcast_button(bar.broadcast, bar.keymap),
         settings,
         divider,
@@ -1898,6 +1975,7 @@ mod tests {
                 + dim::new_tab_button()
                 + dim::new_tab_menu_button())
             + dim::bar_gap()
+            + presentation_space(width)
             + wide_controls
             + dim::bar_pad_right();
         assert!(

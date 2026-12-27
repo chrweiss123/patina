@@ -100,7 +100,7 @@ impl App {
             .and_then(|pane| pane.session.copy_text(self.strip_prompts()));
         match text {
             Some(text) if !text.trim().is_empty() => {
-                iced::clipboard::write(copyfmt::markdown_block(&text, ""))
+                iced::clipboard::write(self.present_copy(copyfmt::markdown_block(&text, "")))
             }
             _ => Task::none(),
         }
@@ -124,7 +124,7 @@ impl App {
                 tr("The output is larger than 10 MB; only the first 10 MB were copied.").to_owned(),
             );
         }
-        iced::clipboard::write(block_text(markdown, &command, &output))
+        iced::clipboard::write(self.present_copy(block_text(markdown, &command, &output)))
     }
 
     /// Ctrl+click on a host in a pane's output: the quick connect opens with it typed in. It

@@ -248,8 +248,9 @@ pub struct Redactor {
     numbering: HashMap<(Category, String), usize>,
     /// The numbers given so far, per category.
     numbered: BTreeMap<Category, usize>,
-    /// Inside a private key block (its lines are replaced whole).
-    in_private_key: bool,
+    /// Inside a private key block (its lines are replaced whole). Presentation mode sets it
+    /// for the line it starts a search at (see `present.rs`).
+    pub(crate) in_private_key: bool,
     counts: BTreeMap<Category, usize>,
 }
 
@@ -303,17 +304,46 @@ impl Redactor {
 
     /// The line redacted (the finds are merged first, so no byte of any find is left).
     pub fn line(&mut self, text: &str) -> String {
+        let spans = match self.plan(text) {
+            Plan::Whole(category) => return self.whole(category),
+            Plan::Spans(spans) => spans,
+        };
+        let mut out = String::with_capacity(text.len());
+        let mut at = 0;
+        for (range, category) in spans {
+            out += &text[at..range.start];
+            out += &self.replacement(category, &text[range.clone()]);
+            *self.counts.entry(category).or_default() += 1;
+            at = range.end;
+        }
+        out += &text[at..];
+        out
+    }
+
+    /// Where `line` would replace text (sorted, disjoint byte ranges), without replacing it:
+    /// presentation mode masks these places in place (see `present.rs`). A line `line` would
+    /// replace whole comes back as one range over all of it. Keeps the private key state as
+    /// `line` does.
+    pub(crate) fn ranges(&mut self, text: &str) -> Vec<Range<usize>> {
+        match self.plan(text) {
+            Plan::Whole(_) => vec![0..text.len()],
+            Plan::Spans(spans) => spans.into_iter().map(|(range, _)| range).collect(),
+        }
+    }
+
+    /// What `line` does with `text`: replace it whole, or replace these finds.
+    fn plan(&mut self, text: &str) -> Plan {
         if self.wants(Category::Secret) && self.in_private_key {
             if text.contains("-----END ") || !(pem_body_line(text) || prefixed_pem_body(text)) {
                 // The key ended (or what follows is no part of one).
                 self.in_private_key = false;
             } else if !text.trim().is_empty() {
-                return self.whole(Category::Secret);
+                return Plan::Whole(Category::Secret);
             }
         }
         let mut spans = match self.spans(text) {
             Ok(spans) => spans,
-            Err(TooSlow) => return self.whole(Category::Custom),
+            Err(TooSlow) => return Plan::Whole(Category::Custom),
         };
         if self.wants(Category::Secret) {
             match private_key_on_line(text) {
@@ -325,19 +355,10 @@ impl Redactor {
                     }
                     self.in_private_key = true;
                 }
-                Err(TooSlow) => return self.whole(Category::Custom),
+                Err(TooSlow) => return Plan::Whole(Category::Custom),
             }
         }
-        let mut out = String::with_capacity(text.len());
-        let mut at = 0;
-        for (range, category) in spans {
-            out += &text[at..range.start];
-            out += &self.replacement(category, &text[range.clone()]);
-            *self.counts.entry(category).or_default() += 1;
-            at = range.end;
-        }
-        out += &text[at..];
-        out
+        Plan::Spans(spans)
     }
 
     /// The whole line replaced (a private key's line, or a line that took too long).
@@ -457,6 +478,18 @@ fn private_key_on_line(text: &str) -> Result<KeyOnLine, TooSlow> {
     }
     let after = (!rest.trim().is_empty()).then_some(begin.end..text.len());
     Ok(KeyOnLine::Starts(after))
+}
+
+/// What [`Redactor::line`] does with one line.
+enum Plan {
+    Whole(Category),
+    Spans(Vec<(Range<usize>, Category)>),
+}
+
+/// Whether a line can stand inside a PEM key's body (presentation mode looks back over such
+/// lines for the key's start above the rows it shows).
+pub(crate) fn pem_line(text: &str) -> bool {
+    pem_body_line(text) || prefixed_pem_body(text)
 }
 
 /// Whether a line can be part of a PEM key's body: base64 (also inside quotes, with a `\n`,
