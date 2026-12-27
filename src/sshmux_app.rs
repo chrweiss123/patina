@@ -2,16 +2,18 @@
 //! Shared ssh connections in the app (see `sshmux.rs`): the shell of a host pane with Patina's
 //! options when the decision allows them, "Disconnect shared connection" (context menu,
 //! palette), and "Reconnect" after a network warning, which first stops the shared connection
-//! from taking new panes.
+//! from taking new panes. Any later connection to a host whose shared connection was in use
+//! when the network went away (Connect, a group's "Reconnect all", a tmux link) stops it first
+//! the same way.
 //!
 //! Patina never creates, reads or deletes the control sockets: ssh does. It only runs
-//! `ssh -O exit` (Disconnect) and `ssh -O stop` (Reconnect after a network warning), short and
-//! time-limited, on a background thread.
+//! `ssh -O exit` (Disconnect) and `ssh -O stop` (after a network loss), short and time-limited,
+//! on a background thread.
 
 use std::cell::Cell;
 #[cfg(test)]
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -65,6 +67,11 @@ pub(crate) struct State {
     /// and the pane connects when the stop ends only while it is still marked (a new session or
     /// Disconnect meanwhile takes the mark away, see `State::settled`).
     stopping: HashSet<PaneId>,
+    /// Shared connections (by `sshmux::key`) that were in use when the network went away: they
+    /// may be dead, so the next connection to them stops them first.
+    suspect: HashSet<Key>,
+    /// The `ssh -O stop` of a suspect connection that runs, and what connects when it ended.
+    stops: HashMap<Key, Vec<Waiter>>,
     /// Tests: the fake ssh started instead of the real one (panes and control commands).
     #[cfg(test)]
     pub(crate) fake_ssh: Option<PathBuf>,
@@ -135,6 +142,18 @@ impl State {
     }
 }
 
+/// A shared connection: `sshmux::key`.
+type Key = (String, Option<String>);
+
+/// What waits for the stop of a suspect shared connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Waiter {
+    /// A host pane; `forced`: it still runs (see `App::connect_pane_as`).
+    Pane { id: PaneId, forced: bool },
+    /// A tmux link.
+    Link(crate::tmux_app::LinkId),
+}
+
 /// What connection sharing hears from the menus and from its background work.
 #[derive(Clone, Debug)]
 pub(crate) enum Msg {
@@ -149,6 +168,8 @@ pub(crate) enum Msg {
     /// `ssh -O stop` ended (its answer does not matter): the pane connects again now, unless it
     /// got a new session or was disconnected meanwhile.
     Stopped(PaneId),
+    /// `ssh -O stop` of a suspect shared connection ended: what waited for it connects now.
+    StoppedSuspect(Key),
 }
 
 /// Why Patina leaves sharing to ssh or cannot share here, for the settings and notices; `None`
@@ -246,7 +267,80 @@ impl App {
                 });
                 task
             }
+            Msg::StoppedSuspect(key) => {
+                let Some(waiting) = self.mux.stops.remove(&key) else {
+                    return Task::none();
+                };
+                let mut tasks = Vec::new();
+                for waiter in waiting {
+                    match waiter {
+                        // In whatever window the pane is now; one disconnected meanwhile that
+                        // still ran when it asked stays so.
+                        Waiter::Pane { id, forced } => self.for_each_window(|app| {
+                            let go = app.pane_by_id(id).is_some_and(|pane| {
+                                !forced || pane.status != crate::connection::Status::Disconnected
+                            });
+                            if go {
+                                tasks.push(app.connect_pane_as(id, forced));
+                            }
+                        }),
+                        Waiter::Link(id) => tasks.push(self.tmux_start_after_stop(id)),
+                    }
+                }
+                Task::batch(tasks)
+            }
         }
+    }
+
+    /// The network or a VPN went away: every shared connection in use now may be dead (its
+    /// master notices only minutes later), so the next connection to it stops it first.
+    pub(crate) fn suspect_shared_connections(&mut self) {
+        let mut keys: Vec<Key> = self
+            .windows()
+            .flat_map(|win| &win.tabs)
+            .flat_map(|tab| tab.panes.iter().map(|(_, pane)| pane))
+            .filter(|pane| pane.shared && pane.status.is_running())
+            .filter_map(|pane| pane.launch.as_ref().map(sshmux::key))
+            .collect();
+        keys.extend(self.tmux_shared_launches().iter().map(sshmux::key));
+        self.mux.suspect.extend(keys);
+    }
+
+    /// Before `waiter` connects to `launch` over a shared connection that may be dead (see
+    /// [`Self::suspect_shared_connections`]): `ssh -O stop` first, once per connection; it
+    /// connects when the stop ended (`Msg::StoppedSuspect`). `None`: it connects now.
+    pub(crate) fn stop_suspect_first(
+        &mut self,
+        waiter: Waiter,
+        launch: &Launch,
+    ) -> Option<Task<Message>> {
+        let key = sshmux::key(launch);
+        if let Some(waiting) = self.mux.stops.get_mut(&key) {
+            if !waiting.contains(&waiter) {
+                waiting.push(waiter);
+            }
+            return Some(Task::none());
+        }
+        if !self.mux.suspect.contains(&key)
+            || !matches!(self.sharing_decision(launch), Decision::Share(_))
+        {
+            return None;
+        }
+        self.mux.suspect.remove(&key);
+        let (program, args) = self.control(ControlOp::Stop, launch).ok()?;
+        self.mux.stops.insert(key.clone(), vec![waiter]);
+        Some(Task::perform(
+            crate::updater::blocking(move || sshmux::run_control(&program, &args)),
+            move |_| Message::Sharing(Msg::StoppedSuspect(key)),
+        ))
+    }
+
+    /// Whether `waiter` waits for the stop of a suspect shared connection.
+    pub(crate) fn waits_for_stop(&self, waiter: Waiter) -> bool {
+        self.mux
+            .stops
+            .values()
+            .any(|waiting| waiting.contains(&waiter))
     }
 
     /// "Disconnect shared connection" for pane `id`: every pane that may be over the same
@@ -346,9 +440,11 @@ impl App {
             .pane_by_id(id)
             .filter(|pane| pane.shared && pane.status.is_running())
             .and_then(|pane| pane.launch.clone());
-        if let Some(Ok((program, args))) =
-            launch.map(|launch| self.control(ControlOp::Stop, &launch))
-        {
+        if let Some(Ok((program, args))) = launch.map(|launch| {
+            // This stop is the one a suspect connection needs.
+            self.mux.suspect.remove(&sshmux::key(&launch));
+            self.control(ControlOp::Stop, &launch)
+        }) {
             self.mux.stopping.insert(id);
             if let Some(pane) = self.any_pane_mut(id) {
                 pane.net_warning = None;
@@ -852,6 +948,100 @@ exec sleep 600
         let _ = app.update(Message::Sharing(Msg::Stopped(shared)));
         assert_eq!(app.mux.started.borrow().len(), started + 3);
         assert_eq!(app.any_pane(shared).unwrap().status, Status::Running);
+    }
+
+    /// After a network loss every way back to a host whose shared connection was in use stops
+    /// that connection first (it may be dead): a group's "Reconnect all", and Disconnect, then
+    /// Connect. One stop per connection; the panes connect when it ended.
+    #[test]
+    fn after_a_network_loss_every_reconnect_stops_the_shared_connection_first() {
+        let setup = Setup::new(&[]);
+        let mut app = setup.app();
+        let hosts = vec![host("web01", Connect::Ssh), host("web02", Connect::Ssh)];
+        let _ = app.open_hosts("g".to_owned(), hosts, None);
+        let index = app.w.active;
+        let ids = app.group_action_panes(index);
+        assert_eq!(ids.len(), 2);
+        assert!(ids.iter().all(|id| app.any_pane(*id).unwrap().shared));
+        let net = |vpns: &[&str]| {
+            Message::NetProbed(Some(crate::netwatch::NetState {
+                online: true,
+                vpns: vpns.iter().map(|name| (*name).to_owned()).collect(),
+            }))
+        };
+        let loss = |app: &mut App| {
+            let _ = app.update(net(&["wg0"]));
+            let _ = app.update(net(&[]));
+        };
+        let key_of =
+            |app: &App, id| sshmux::key(app.any_pane(id).unwrap().launch.as_ref().unwrap());
+        loss(&mut app);
+        assert!(ids
+            .iter()
+            .all(|id| app.any_pane(*id).unwrap().net_warning.is_some()));
+        let started = app.mux.started.borrow().len();
+        let tab = app.w.tabs[index].id;
+        let _ = app.update(Message::TabMenu(crate::tabmenu::Message::Choose(
+            tab,
+            crate::tabmenu::Choice::Group(GroupAction::ReconnectAll),
+        )));
+        let _ = app.update(Message::GroupConfirm(CloseMsg::Confirm));
+        assert_eq!(
+            app.mux.started.borrow().len(),
+            started,
+            "the stops run first"
+        );
+        for id in &ids {
+            let pane = app.any_pane(*id).unwrap();
+            assert!(app.waits_for_stop(Waiter::Pane {
+                id: *id,
+                forced: false
+            }));
+            assert!(
+                pane.net_warning.is_some(),
+                "the warning stays until it connects"
+            );
+        }
+        for id in &ids {
+            let key = key_of(&app, *id);
+            let _ = app.update(Message::Sharing(Msg::StoppedSuspect(key.clone())));
+            let _ = app.update(Message::Sharing(Msg::StoppedSuspect(key)));
+        }
+        assert_eq!(app.mux.started.borrow().len(), started + 2);
+        for id in &ids {
+            let pane = app.any_pane(*id).unwrap();
+            assert_eq!(pane.status, Status::Running);
+            assert!(pane.net_warning.is_none());
+        }
+        // Without another loss nothing is stopped again.
+        let _ = app.disconnect_pane(ids[0]);
+        let _ = app.update(Message::Connection(crate::connection::Msg::Connect(ids[0])));
+        assert_eq!(app.mux.started.borrow().len(), started + 3);
+        // Another loss; Disconnect, then Connect (twice): one stop, one new session.
+        loss(&mut app);
+        let _ = app.disconnect_pane(ids[0]);
+        let connect = |app: &mut App| {
+            let _ = app.update(Message::Connection(crate::connection::Msg::Connect(ids[0])));
+        };
+        connect(&mut app);
+        connect(&mut app);
+        assert_eq!(
+            app.mux.started.borrow().len(),
+            started + 3,
+            "the stop runs first"
+        );
+        let _ = app.update(Message::Sharing(Msg::StoppedSuspect(key_of(&app, ids[0]))));
+        assert_eq!(app.mux.started.borrow().len(), started + 4);
+        assert_eq!(app.any_pane(ids[0]).unwrap().status, Status::Running);
+        // The other pane's connection is still suspect: its Reconnect button stops it itself,
+        // and nothing stops it a second time afterwards.
+        let _ = app.update(Message::Connection(
+            crate::connection::Msg::ReconnectRunning(ids[1]),
+        ));
+        let _ = app.update(Message::Sharing(Msg::Stopped(ids[1])));
+        assert_eq!(app.mux.started.borrow().len(), started + 5);
+        assert!(app.mux.stops.is_empty());
+        assert!(!app.mux.suspect.contains(&key_of(&app, ids[1])));
     }
 
     #[test]

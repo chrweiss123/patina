@@ -8487,6 +8487,15 @@ impl App {
         let Some(launch) = pane.launch.clone() else {
             return Task::none();
         };
+        // Its shared connection may have died with the network: it is stopped first.
+        if let Some(task) =
+            self.stop_suspect_first(sshmux_app::Waiter::Pane { id, forced }, &launch)
+        {
+            return task;
+        }
+        let Some(pane) = self.pane_by_id(id) else {
+            return Task::none();
+        };
         let size = grid_size_of(&pane.session);
         let old_live = pane.session.has_process();
         // A process (a PTY) for an idle pane needs a free slot; an ended one gives its own.

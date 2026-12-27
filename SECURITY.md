@@ -345,8 +345,9 @@ A second host pane to the same host and user reuses the open ssh connection
   built). Tunnels and Teleport panes never share.
 - **Control commands only on request.** Patina runs `ssh -O exit` or
   `ssh -O stop` (local control socket, 5 s time limit, bounded output) only on
-  "Disconnect shared connection" and on Reconnect after a network warning; no
-  polling. Logs name only the reason sharing was not used, never host, user or
+  "Disconnect shared connection" and on the first connection to a host after
+  a network loss while its shared connection was in use (Reconnect, Connect,
+  "Reconnect all", tmux); no polling. Logs name only the reason sharing was not used, never host, user or
   path.
 
 ## tmux integration

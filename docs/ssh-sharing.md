@@ -60,7 +60,10 @@ with `[ssh] connection_sharing = false` (see [System policy](policy.md)).
   end up on the same connection; their panes then end together (Reconnect
   starts them again).
 - **Reconnect** after a network warning first stops the shared connection, so
-  the pane logs in anew instead of waiting on a dead connection.
+  the pane logs in anew instead of waiting on a dead connection. Any other way
+  back to that host after the network went away (Connect after Disconnect, a
+  group's **Reconnect all**, connecting or reconnecting tmux) stops it first
+  the same way, once.
 
 ## How long a connection lives
 
