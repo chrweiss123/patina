@@ -1172,7 +1172,8 @@ forward secret.
   or shown, learn a device's identity, keys, name or rights, link a device's
   addresses at two relays, connect to a device, or get a recorded handshake
   answered again. It learns how many paired devices may reach a device (the
-  number of contact addresses), not which.
+  number of contact addresses), not which, and it can link the contact
+  addresses a device uses at that relay, also across days.
 - **A network attacker** between a device and a relay, or on the direct path,
   can do what a relay can, plus attack the outer TLS. The outer layer is
   TLS 1.3 with a hybrid post-quantum group; the end-to-end layer does not
@@ -1190,7 +1191,8 @@ forward secret.
 - **An unpaired device or a scanner** gets no answer at all, on a relay and on
   the direct path: no error, no dialog, nothing that shows the device is
   there. Repeated attempts are braked (from 1 second up to 15 minutes per
-  source, with bounded memory). A pairing code serves one attempt, and CPace
+  source, with bounded memory); the brake guards handshakes only, so frames
+  of an established session are never refused by it. A pairing code serves one attempt, and CPace
   allows one guess per attempt; a wrong guess uses the code up.
 - **A paired device that turns malicious** gets only what its grant allows,
   and the target alone decides: rights are clamped to the trust level, every
@@ -1284,7 +1286,9 @@ the network.
   volume (never the client address), bounds every connection's buffers,
   limits connections and bandwidth per key and per address (IPv6 per /64),
   and brakes failed attempts. Behind a reverse proxy it reads the client address only from the
-  one configured header. Revoking a key ends its connections within seconds,
+  one configured header. A held address is taken over only by a connection
+  with the same access key (a device back from sleep), so nobody can take
+  over a pairing rendezvous. Revoking a key ends its connections within seconds,
   even when the device stops reading. It refuses a state folder that others
   can read and makes its changes durable. The container runs distroless as
   user 65532, read-only, without capabilities and with a seccomp profile; its
@@ -1307,15 +1311,17 @@ the network.
   it passes the live host guard and paste cleaning like your own. A paired
   device can keep at most 8 offers waiting. A new peer key or an outer layer
   without post-quantum key exchange turns the connection red and holds
-  sharing until the user answers; with "Outer layer post-quantum only" such
+  sharing, and every key or paste across it, until the user answers; with "Outer layer post-quantum only" such
   connections end at once. A hint comes before sharing a pane on a flagged
   host or with a VPN. The emergency stop ends every connection, share, offer
   and guest code at once, whatever the policy says.
 - **Direct path and session service.** The direct path is off by default and
   binds only the addresses the user approves, checked in canonical form
   (`0.0.0.0`, `::` and `::ffff:0.0.0.0` are refused); it sends nothing on its
-  own and does not answer unknown devices. Only one process holds the device
-  key: the window, or the session service while no window is open. The
+  own and does not answer unknown devices. Connections that have not passed
+  the handshake take at most 16 of its 32 slots, 4 per IPv4 address or IPv6
+  /64, for 20 seconds each. Only one process holds the device key: the window
+  that holds the window lock, or the session service while no window is open. The
   session service admits only your own devices (nobody is there to confirm
   others) and writes the evidence log too.
 - **Policy keys.** The system policy's `[remote]` table can switch remote

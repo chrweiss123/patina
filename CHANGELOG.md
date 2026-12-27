@@ -49,6 +49,7 @@ nothing is fetched from the network.
 - The relay bounds every connection's buffers and ends a revoked key's connections within seconds, even when the device stops reading. It counts IPv6 clients per /64, reads the client address behind a proxy only from the configured header and refuses a state folder others can read. The container's base images are pinned by digest.
 - Live sharing sends the screen as rows after presentation masking, never program output. A viewer's keys count only after an explicit release in that share and a check of the connection's current rights for every frame; a guest's right to type is a ceiling only.
 - Patina contacts only relays you registered or the policy presets. The outer layer must be post-quantum by default, and the access key is never sent to a relay without a hybrid post-quantum TLS group. Listen addresses of the direct path are checked in canonical form, so `::ffff:0.0.0.0` is refused like `0.0.0.0`.
+- The brake on failed attempts guards handshakes only, so a flood never drops an open session's frames; on the direct path, connections that have not passed the handshake take at most 16 of 32 slots (4 per IPv4 address or IPv6 /64, 20 s each). While a deviation question is open, nothing typed crosses that connection. A relay address is taken over only by a connection with the same access key.
 - The CPace code uses curve25519-dalek 5.1.1 (fixes RUSTSEC-2026-0620) and refuses to build with its AVX-512 backend.
 
 ## [2.0.0-alpha.5] - 2026-12-27
