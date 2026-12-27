@@ -287,9 +287,12 @@ fn held_shells_get_the_users_umask_and_not_the_launch_variables() {
         panic!("the shell did not start");
     };
     guard.pids.push(pid as i32);
+    // The kernel names the process during `exec` before it gives it its environment (which
+    // reads empty until then): both must be there.
     eventually("the shell runs `sleep`", || {
         std::fs::read_to_string(format!("/proc/{pid}/comm"))
             .is_ok_and(|comm| comm.trim() == "sleep")
+            && std::fs::read(format!("/proc/{pid}/environ")).is_ok_and(|env| !env.is_empty())
     });
     // As a local shell: the user's umask, none of the service's own.
     let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
