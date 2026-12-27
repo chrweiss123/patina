@@ -525,10 +525,16 @@ impl App {
             self.plugins.repos.error = Some(RepoError::NotFound.message());
             return None;
         };
-        let installed = self
+        let (installed, installed_key) = self
             .plugins
             .find(name)
-            .map(|plugin| plugin.installed.manifest.version.clone());
+            .map(|plugin| {
+                (
+                    Some(plugin.installed.manifest.version.clone()),
+                    plugin.installed.key.clone(),
+                )
+            })
+            .unwrap_or_default();
         let policy = crate::policy::current().clone();
         let log = self.repo_log();
         let net = self.plugins.repos.net.clone();
@@ -545,8 +551,14 @@ impl App {
                 policy: &policy,
                 now: crate::clock::now_secs(),
             };
-            let bytes = repo_client::download(&ctx, &view, &entry, installed.as_deref())
-                .map_err(|error| error.message())?;
+            let bytes = repo_client::download(
+                &ctx,
+                &view,
+                &entry,
+                installed.as_deref(),
+                installed_key.as_deref(),
+            )
+            .map_err(|error| error.message())?;
             let mut review = install::inspect_bytes(&bytes, &source, dir)?;
             review.origin = origin;
             Ok(review)
