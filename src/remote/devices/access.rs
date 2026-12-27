@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use patina_link::{
     DeviceIdentity, Fingerprint, Grant, KnownPeer, PairSecret, PairingRecord, PublicIdentity,
@@ -1141,6 +1141,15 @@ impl AccessGate for Registry {
     }
 
     fn seen(&self, fingerprint: &Fingerprint, timestamp: u64) -> bool {
+        // A timestamp far ahead of this clock (a peer's clock set to the future once) would
+        // lock that device out until then: more than an hour ahead is refused, not stored.
+        let limit = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos() as u64)
+            .saturating_add(3_600_000_000_000);
+        if timestamp > limit {
+            return false;
+        }
         let mut inner = self.lock();
         match inner.book.find_mut(fingerprint) {
             Some(device) if timestamp > device.last_handshake => {
@@ -1384,6 +1393,9 @@ pub(crate) mod tests {
         // is stored, and a handshake older than it is no longer let in.
         assert!(!registry.seen(&own, 10));
         assert!(registry.seen(&own, 11));
+        // A timestamp more than an hour ahead of this clock is never stored (no lockout).
+        assert!(!registry.seen(&own, u64::MAX));
+        assert!(registry.seen(&own, 12));
         assert!(matches!(
             registry.admit(b"a", admitted(1, 10, Rights::VIEW)),
             Admission::Refused

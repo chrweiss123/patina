@@ -283,8 +283,13 @@ impl Endpoint {
         }
         let registry = self.registry.clone();
         // Any error: no answer at all (patina-link's rule for message 1).
-        let (responder, reply) =
-            Responder::accept(&self.identity, frame, |fp| registry.lookup(fp)).ok()?;
+        let (responder, reply) = Responder::accept(
+            &self.identity,
+            frame,
+            |fp| registry.lookup(fp),
+            |fp, ts| registry.seen(fp, ts),
+        )
+        .ok()?;
         self.pending.insert(
             responder.local_index(),
             Pending {
