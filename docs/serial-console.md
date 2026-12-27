@@ -44,6 +44,10 @@ When the device goes away (the adapter is unplugged, an I/O error), the pane say
 it is back. A pane for a console that cannot be opened stays disconnected and a notice says
 why.
 
+The same happens when the device takes no output for 30 seconds (the far end holds the flow
+control, XOFF or RTS/CTS): typing never hangs the console, and closing the pane always frees
+the device.
+
 ## Permission denied
 
 Serial devices belong to a group: `uucp` on Arch Linux, `dialout` on Debian and Ubuntu.
