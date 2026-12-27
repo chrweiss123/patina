@@ -138,8 +138,9 @@ the steps.
 ## Limits
 
 All in `[limits]` (see `examples/relay.toml`): connections in total, per access key and per
-client address; addresses per connection; largest frame; bandwidth per access key (bytes per
-second, over all its connections); handshake and idle timeouts. Failed attempts (unknown access
+client address; addresses per connection; bandwidth per access key (bytes per second, over all
+its connections); handshake and idle timeouts (at most a year). The largest frame is fixed by the
+protocol (128 KiB plus the envelope). Failed attempts (unknown access
 key or invitation) brake the client address: the answer comes only after a wait that doubles on
 each failure (`brake_base_secs` up to `brake_max_secs`), and for as long again the address gets
 no answer at all.
