@@ -13012,7 +13012,11 @@ mod tests {
         };
         let _ = app.update(Message::Picker(picker::Msg::Loaded(
             load_id,
-            Ok((vec![host], vec!["Teleport: offline".into()])),
+            Ok((
+                vec![host],
+                vec!["Teleport: offline".into()],
+                Default::default(),
+            )),
         )));
         let _ = app.update(Message::Picker(picker::Msg::Query(String::new())));
         let _ = app.update(Message::Picker(picker::Msg::User(
@@ -13046,7 +13050,7 @@ mod tests {
         // A late result for a closed picker is ignored.
         let _ = app.update(Message::Picker(picker::Msg::Loaded(
             load_id,
-            Ok((Vec::new(), Vec::new())),
+            Ok((Vec::new(), Vec::new(), Default::default())),
         )));
         assert!(app.w.picker.is_none());
         enter(&mut app);

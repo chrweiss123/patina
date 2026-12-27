@@ -13,6 +13,7 @@
 - [Rights](rights.md)
 - [Calls and answers](calls.md)
 - [API reference (Rust SDK)](api-reference.md)
+- [Host extras: subtitle and badge](host-extras.md)
 - [Data channels](channels.md)
 - [Network](network.md)
 - [Network in API 3](network-v3.md)

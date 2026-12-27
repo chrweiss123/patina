@@ -13,6 +13,7 @@ use super::actlog::{self, Outcome};
 use super::api::{self, Call, Output};
 use super::channels::{self, Channels, SharedBoard};
 use super::{Caller, Right};
+use crate::hosts::extra::Extras;
 use crate::hosts::{Host, HostSource};
 
 /// How long a host source waits for its plugin.
@@ -97,6 +98,10 @@ impl HostSource for PluginSource {
     }
 
     fn load(&self) -> Result<Vec<Host>, String> {
+        self.load_with_extras().map(|(hosts, _)| hosts)
+    }
+
+    fn load_with_extras(&self) -> Result<(Vec<Host>, Extras), String> {
         let request = api::request_fitted_with(
             &Call::Hosts,
             self.api,
@@ -112,14 +117,22 @@ impl HostSource for PluginSource {
                 err.message()
             })?;
         match api::parse_output(&Call::Hosts, &answer, &self.plugin, &self.label, self.api) {
-            Ok(Output::Hosts { hosts, dropped }) => {
+            Ok(Output::Hosts {
+                hosts,
+                dropped,
+                mut extras,
+            }) => {
                 self.record(Outcome::Ok, Some(hosts.len()));
                 if dropped > 0 {
                     self.record(Outcome::Refused, Some(dropped));
                 }
-                Ok(hosts)
+                // Subtitles and badges are API 3: an older plugin's hosts stay as they were.
+                if self.api < 3 {
+                    extras.clear();
+                }
+                Ok((hosts, extras))
             }
-            Ok(_) => Ok(Vec::new()),
+            Ok(_) => Ok((Vec::new(), Extras::new())),
             Err(err) => {
                 self.record(Outcome::Failed, None);
                 Err(err.message())
@@ -237,6 +250,27 @@ mod tests {
             .map(|e| (e.outcome, e.count))
             .collect();
         assert_eq!(reads, vec![(Outcome::Ok, Some(1))]);
+    }
+
+    #[test]
+    fn extras_reach_quick_connect_from_an_api_3_plugin_only() {
+        let answer = br#"{"hosts":[{"name":"db1","subtitle":"3 open alarms","severity":"warning"},{"name":"db2"}]}"#;
+        for (api, with) in [(1, false), (2, false), (3, true)] {
+            let fake = Arc::new(Fake {
+                answer: Ok(answer.to_vec()),
+                requests: Mutex::new(Vec::new()),
+            });
+            let source = PluginSource::new("alarms", api, "Alarms", fake, None);
+            let (hosts, extras) = source.load_with_extras().unwrap();
+            assert_eq!(hosts.len(), 2, "api {api}");
+            assert_eq!(hosts, source.load().unwrap());
+            let extra = extras.get(&hosts[0]);
+            assert_eq!(extra.is_some(), with, "api {api}");
+            assert_eq!(extras.len(), usize::from(with));
+            if let Some(extra) = extra {
+                assert_eq!(extra.subtitle.as_deref(), Some("3 open alarms"));
+            }
+        }
     }
 
     #[test]
