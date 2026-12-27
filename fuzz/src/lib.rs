@@ -80,6 +80,7 @@ mod patina {
     pub mod keys;
     pub mod kitty_keys;
     pub mod layouts;
+    pub mod library;
     pub mod linkcard;
     pub mod links;
     pub mod listwindow;
@@ -139,6 +140,7 @@ mod patina {
     pub mod settings_index;
     pub mod settings_keys;
     pub mod settings_layouts;
+    pub mod settings_library;
     pub mod settings_meter;
     pub mod settings_pages;
     pub mod settings_plugins;
@@ -201,6 +203,7 @@ mod images;
 mod input;
 mod ioc_lists;
 mod keyboard;
+mod library_files;
 mod plugin_files;
 mod plugin_forms;
 mod plugin_stores;
@@ -233,6 +236,7 @@ pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
 pub use ioc_lists::ioc_list;
 pub use keyboard::kitty_keys;
+pub use library_files::{library_conflict, library_manifest};
 pub use plugin_files::{
     plugin_archive, plugin_fetch, plugin_index, plugin_manifest, plugin_output, plugin_settings,
     plugin_ui_tree,

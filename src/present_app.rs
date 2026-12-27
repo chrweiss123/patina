@@ -545,6 +545,8 @@ mod tests {
             ("serial_app.rs", include_str!("serial_app.rs")),
             ("vpn_app.rs", include_str!("vpn_app.rs")),
             ("settings_vpn.rs", include_str!("settings_vpn.rs")),
+            ("library_app.rs", include_str!("library_app.rs")),
+            ("settings_library.rs", include_str!("settings_library.rs")),
             (
                 "plugin_display_app.rs",
                 include_str!("plugin_display_app.rs"),
