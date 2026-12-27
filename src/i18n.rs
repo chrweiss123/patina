@@ -57,6 +57,7 @@ mod de_palette;
 mod de_panes;
 mod de_password;
 mod de_picker;
+mod de_plugin_display;
 mod de_plugin_net;
 mod de_plugin_repos;
 mod de_plugin_ui;
@@ -89,7 +90,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 78] = [
+const TABLES: [&[(&str, &str)]; 79] = [
     de_agent::ENTRIES,
     de_ai::ENTRIES,
     de_docs::ENTRIES,
@@ -168,6 +169,7 @@ const TABLES: [&[(&str, &str)]; 78] = [
     de_password::ENTRIES,
     de_conn::ENTRIES,
     de_vpn::ENTRIES,
+    de_plugin_display::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -593,6 +595,8 @@ pub(crate) mod tests {
             include_str!("plugin_app/repos.rs"),
             include_str!("plugin/settings.rs"),
             include_str!("plugin/mod.rs"),
+            include_str!("plugin_display.rs"),
+            include_str!("plugin_display_app.rs"),
             include_str!("hostcopy.rs"),
             include_str!("broadcast_menu.rs"),
             include_str!("compare_card.rs"),

@@ -37,6 +37,7 @@ use std::collections::BTreeMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+pub mod display;
 mod hidden;
 pub mod limits;
 mod rules;
@@ -390,6 +391,12 @@ pub enum Action {
         channel: String,
         data: serde_json::Value,
     },
+    /// A notice at the bottom of the window (API 3, from any call).
+    Notice(display::Notice),
+    /// The plugin's element in the header, or `None` to take it away (API 3, right `status`).
+    Header(Option<display::Header>),
+    /// A desktop notification (API 3, right `notify`).
+    Notify(display::Desktop),
 }
 
 /// A request for Patina to make (API 2, right `network`): HTTPS to a server of the manifest's
@@ -563,6 +570,16 @@ impl Response {
         }
     }
 
+    /// One notice (API 3).
+    pub fn notice(notice: display::Notice) -> Self {
+        Self::actions(vec![Action::Notice(notice)])
+    }
+
+    /// Sets the header element, or takes it away with `None` (API 3).
+    pub fn header(header: Option<display::Header>) -> Self {
+        Self::actions(vec![Action::Header(header)])
+    }
+
     /// Publishes `data` in the plugin's channel `channel` (API 2).
     pub fn publish(channel: &str, data: serde_json::Value) -> Self {
         Self::actions(vec![Action::Publish {
@@ -731,6 +748,46 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&send).unwrap(),
             serde_json::json!({"actions":[{"send":{"to":"next","text":"ls"}}]})
+        );
+    }
+
+    #[test]
+    fn api_three_answers_show_notices_header_elements_and_notifications() {
+        use display::{Click, Desktop, Header, Level, Notice, Tone};
+        let answer = Response::actions(vec![
+            Action::Notice(
+                Notice::new("3 new alarms", Level::Warning)
+                    .secs(10)
+                    .command("Show", "show"),
+            ),
+            Action::Header(Some(
+                Header::new("3 alarms", Tone::Error)
+                    .icon("bell")
+                    .tip("Open alarms")
+                    .click(Click::Panel("alarms".into())),
+            )),
+            Action::Notify(Desktop {
+                title: "Alarm".into(),
+                body: String::new(),
+            }),
+        ]);
+        assert_eq!(
+            serde_json::to_value(&answer).unwrap(),
+            serde_json::json!({"actions":[
+                {"notice":{"text":"3 new alarms","level":"warning","secs":10,
+                    "action":{"label":"Show","command":"show"}}},
+                {"header":{"text":"3 alarms","icon":"bell","level":"error","tip":"Open alarms",
+                    "click":{"panel":"alarms"}}},
+                {"notify":{"title":"Alarm"}}
+            ]})
+        );
+        assert_eq!(
+            serde_json::to_value(Response::header(None)).unwrap(),
+            serde_json::json!({"actions":[{"header":null}]})
+        );
+        assert_eq!(
+            serde_json::to_value(Response::notice(Notice::new("x", Level::Info))).unwrap(),
+            serde_json::json!({"actions":[{"notice":{"text":"x","level":"info"}}]})
         );
     }
 

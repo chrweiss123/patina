@@ -10,7 +10,7 @@ refused and written to the action log as "refused".
 | Right | API | At install | What the plugin gets |
 |---|---|---|---|
 | `palette` | 1 | on | its `[[command]]`s in the command palette (always shown with the plugin's name) |
-| `status` | 1 | on | a short hint in the header |
+| `status` | 1 | on | a short hint in the header; with API 3 an element of its own there ([Notices, header element](display.md)) |
 | `hosts` | 1 | on | a host source for quick connect and the host lists |
 | `snippets` | 1 | on | snippets in the palette (they never press Enter) |
 | `screen.read` | 1 | **off** | in command calls only: the visible text and the selection of the active pane, whether it is live and its host |
@@ -21,6 +21,7 @@ refused and written to the action log as "refused".
 | `rule.events` | 2 | **off** | events of the user's rules whose action names the plugin |
 | `rule.suggest` | 2 | on | suggest rules; the user accepts each one, and they never run without asking |
 | `pane.git` | 2 (Patina 2.0) | **off** | the Git repository of the focused local pane: branch, upstream, remote host and path |
+| `notify` | 3 | on | desktop notifications, named with the plugin ([Desktop notifications](display.md#desktop-notifications)) |
 | `files` | – | never | known, always refused in this version |
 | `programs` | – | never | known, always refused in this version |
 

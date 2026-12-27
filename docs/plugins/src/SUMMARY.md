@@ -18,6 +18,7 @@
 - [Secrets](secrets.md)
 - [Rules](rules.md)
 - [Settings fields](settings.md)
+- [Notices, header element and desktop notifications](display.md)
 - [Limits](limits.md)
 - [The module (other languages)](module.md)
 

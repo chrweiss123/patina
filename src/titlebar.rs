@@ -123,6 +123,35 @@ pub fn hint_space(hint: Option<&str>, window_width: f32, meter_space: f32) -> f3
     pill_space(&hint_label(text), window_width, meter_space)
 }
 
+/// How many of the plugins' header elements fit beside the `taken` room (in their order), and
+/// the width they take with their gaps; each takes the room of a pill with its icon.
+pub fn items_space(
+    items: &[crate::plugin_display::HeaderItem],
+    window_width: f32,
+    taken: f32,
+) -> (usize, f32) {
+    let padding = theme::pill_padding();
+    let mut width = 0.0;
+    for (count, item) in items.iter().enumerate() {
+        let label = crate::plugin_display::item_label(item);
+        let mut own = padding.left + padding.right + dim::bar_gap();
+        if !label.is_empty() {
+            own += text_width(&label, dim::font_caption());
+        }
+        if item.icon.is_some() {
+            own += crate::plugin_display::item_icon_size();
+            if !label.is_empty() {
+                own += dim::space_xs();
+            }
+        }
+        if meter_room(window_width) - taken - width < own {
+            return (count, width);
+        }
+        width += own;
+    }
+    (items.len(), width)
+}
+
 /// The width a header pill showing `label` takes (with the gap before it) beside the `taken`
 /// room; 0 when it would take the room of the last two tabs.
 fn pill_space(label: &str, window_width: f32, taken: f32) -> f32 {
@@ -256,6 +285,8 @@ pub enum Event {
     AutomaticPause,
     /// The tunnels pill: open the list of SSH tunnels.
     OpenTunnels,
+    /// The header element of a plugin (its name).
+    PluginItem(String),
 }
 
 /// A tab as the bar shows it.
@@ -357,6 +388,8 @@ pub struct Bar<'a> {
     pub meter: Option<BarMeter<'a>>,
     /// The newest plugin hint (`text`, and the tooltip `tip` naming the plugin).
     pub hint: Option<(&'a str, &'a str)>,
+    /// The header elements of plugins of API 3 (as many as there is room for).
+    pub items: &'a [crate::plugin_display::HeaderItem],
     /// Horizontal scroll offset of the tab strip (for the fades at its edges).
     pub strip_offset: f32,
     /// Automatic rules: `Some(paused)` while automatic is active (the pill), `None` otherwise.
@@ -1269,18 +1302,22 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         bar.window_width,
         meter_width,
     );
+    let (item_count, items_width) =
+        items_space(bar.items, bar.window_width, meter_width + hint_width);
+    // The legacy hint and the plugins' elements.
+    let hints_width = hint_width + items_width;
     let automatic_width =
-        automatic_space(bar.automatic, bar.window_width, meter_width + hint_width);
+        automatic_space(bar.automatic, bar.window_width, meter_width + hints_width);
     let tunnel_width = tunnel_space(
         bar.tunnels.as_ref(),
         bar.window_width,
-        meter_width + hint_width + automatic_width,
+        meter_width + hints_width + automatic_width,
     );
     let layout = strip_layout(
         bar.window_width,
         bar.tabs.len(),
         pinned,
-        meter_width + hint_width + automatic_width + tunnel_width,
+        meter_width + hints_width + automatic_width + tunnel_width,
     );
     let logo = Canvas::new(logo).width(dim::logo()).height(dim::logo());
     let mut tabs = row![]
@@ -1424,6 +1461,12 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
             .style(theme::pill_style(theme::PillKind::Info));
             tip::tip(pill, tip.to_owned(), tip::Position::Bottom)
         });
+    // The plugins' own elements (API 3), each with its plugin in the tooltip.
+    let items = row(bar.items[..item_count].iter().map(|item| {
+        crate::plugin_display::item_view(item, Event::PluginItem(item.plugin.clone()))
+    }))
+    .spacing(dim::bar_gap())
+    .align_y(iced::Alignment::Center);
     let automatic = bar
         .automatic
         .filter(|_| automatic_width > 0.0)
@@ -1446,6 +1489,7 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         tunnels,
         automatic,
         hint,
+        (item_count > 0).then_some(items),
         search,
         meter,
         presentation,

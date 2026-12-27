@@ -23,6 +23,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::channels::{self, Channels};
+use super::display;
 use super::net::{self, FetchError, RawRequest, SecretRef};
 use crate::hosts::{self, Connect, Host, SourceId};
 use crate::i18n::{fill, tr, Lang};
@@ -575,6 +576,12 @@ pub enum Action {
         channel: String,
         data: serde_json::Value,
     },
+    /// A notice at the bottom of the window (API 3, no right needed).
+    Notice(display::Notice),
+    /// The plugin's element in the header, or `None` to take it away (API 3, right `status`).
+    Header(Option<display::Header>),
+    /// A desktop notification (API 3, right `notify`).
+    Notify(display::Desktop),
 }
 
 /// A checked answer.
@@ -774,6 +781,20 @@ enum RawAction {
     Send(RawSend),
     Status(RawStatus),
     Publish(RawPublish),
+    Notice(display::RawNotice),
+    Header(Option<display::RawHeader>),
+    Notify(display::RawNotify),
+}
+
+impl RawAction {
+    /// Whether the action is one of API 3 (an older plugin's answer with it is refused as
+    /// before: it is no action of its API).
+    fn api3(&self) -> bool {
+        matches!(
+            self,
+            RawAction::Notice(_) | RawAction::Header(_) | RawAction::Notify(_)
+        )
+    }
 }
 
 #[derive(Deserialize)]
@@ -811,12 +832,14 @@ fn invalid(what: &'static str) -> OutputError {
     OutputError::Invalid(tr(what).to_owned())
 }
 
-/// Checks the answer of plugin `plugin` (its name; `label`: its title, for host sources) to `call`.
+/// Checks the answer of plugin `plugin` (its name; `label`: its title, for host sources; `api`:
+/// its manifest API) to `call`.
 pub fn parse_output(
     call: &Call,
     bytes: &[u8],
     plugin: &str,
     label: &str,
+    api: u32,
 ) -> Result<Output, OutputError> {
     if bytes.len() > MAX_OUTPUT {
         return Err(invalid("the answer is too large"));
@@ -851,9 +874,21 @@ pub fn parse_output(
             if raw_actions.len() > MAX_ACTIONS {
                 return Err(invalid("too many actions"));
             }
+            if api < 3 && raw_actions.iter().any(RawAction::api3) {
+                return Err(invalid("the answer is not valid JSON of the plugin API"));
+            }
             let mut actions = Vec::with_capacity(raw_actions.len());
             for action in raw_actions {
                 actions.push(match action {
+                    RawAction::Notice(notice) => {
+                        Action::Notice(display::notice(notice).map_err(invalid)?)
+                    }
+                    RawAction::Header(header) => {
+                        Action::Header(display::header(header).map_err(invalid)?)
+                    }
+                    RawAction::Notify(notify) => {
+                        Action::Notify(display::desktop(notify).map_err(invalid)?)
+                    }
                     RawAction::Send(send) => {
                         // Background calls never type anything.
                         if !call.may_send() {
@@ -1015,6 +1050,12 @@ fn snippets_of(raw: Vec<serde_json::Value>) -> Output {
 #[path = "../../examples/plugins/sdk/src/hidden.rs"]
 mod sdk_hidden;
 
+/// The SDK's copy of the icon names (examples/plugins/sdk), checked below.
+#[cfg(test)]
+#[path = "../../examples/plugins/sdk/src/display.rs"]
+#[allow(dead_code, reason = "only the icon names are compared")]
+mod sdk_display;
+
 /// The SDK's copy of the limits (examples/plugins/sdk), checked below.
 #[cfg(test)]
 #[path = "../../examples/plugins/sdk/src/limits.rs"]
@@ -1036,6 +1077,11 @@ mod tests {
                 c as u32
             );
         }
+    }
+
+    #[test]
+    fn the_sdk_knows_the_icons() {
+        assert_eq!(sdk_display::ICONS, display::ICONS);
     }
 
     /// A plugin built with the SDK keeps to the SDK's limits: they must be this version's.
@@ -1064,10 +1110,25 @@ mod tests {
         assert_eq!(sdk::MAX_STATE, net::MAX_STATE);
         assert_eq!(sdk::MAX_CHANNEL_DATA, channels::MAX_DATA);
         assert_eq!(sdk::PUBLISH_SECONDS, channels::PUBLISH_WINDOW.as_secs());
+        assert_eq!(sdk::MAX_NOTICE_CHARS, display::MAX_NOTICE_CHARS);
+        assert_eq!(sdk::MAX_LABEL_CHARS, display::MAX_LABEL_CHARS);
+        assert_eq!(sdk::MAX_HEADER_CHARS, display::MAX_HEADER_CHARS);
+        assert_eq!(sdk::MAX_TIP_CHARS, display::MAX_TIP_CHARS);
+        assert_eq!(sdk::MAX_NOTIFY_TITLE, display::MAX_NOTIFY_TITLE);
+        assert_eq!(sdk::MAX_NOTIFY_BODY, display::MAX_NOTIFY_BODY);
+        assert_eq!(
+            crate::plugin_display::ITEM_CHARS,
+            48,
+            "the SDK's documentation says so"
+        );
     }
 
     fn parse(call: &Call, json: &str) -> Result<Output, OutputError> {
-        parse_output(call, json.as_bytes(), "demo", "Demo")
+        parse_output(call, json.as_bytes(), "demo", "Demo", 2)
+    }
+
+    fn parse3(call: &Call, json: &str) -> Result<Output, OutputError> {
+        parse_output(call, json.as_bytes(), "demo", "Demo", 3)
     }
 
     fn command() -> Call {
@@ -1326,6 +1387,66 @@ mod tests {
                 dropped: 0
             })
         );
+    }
+
+    #[test]
+    fn api_3_answers_may_show_notices_a_header_element_and_desktop_notifications() {
+        let json = r#"{"actions":[
+            {"notice":{"text":"3 new alarms","level":"warning","secs":10,"action":{"label":"Show","command":"show"}}},
+            {"header":{"text":"3 alarms","icon":"bell","level":"error","click":{"panel":"alarms"}}},
+            {"notify":{"title":"Alarm","body":"Rack 4"}},
+            {"header":null}
+        ]}"#;
+        for call in [
+            command(),
+            Call::Status,
+            Call::Refresh,
+            Call::RuleEvent(Box::default()),
+        ] {
+            let Ok(Output::Actions(actions)) = parse3(&call, json) else {
+                panic!("refused for {call:?}");
+            };
+            assert_eq!(actions.len(), 4);
+            assert!(matches!(&actions[0], Action::Notice(n) if n.secs == 10
+                && n.action == Some(("Show".into(), display::Click::Command("show".into())))));
+            assert!(matches!(&actions[1], Action::Header(Some(h)) if h.icon == Some("bell")));
+            assert!(matches!(&actions[2], Action::Notify(d) if d.title == "Alarm"));
+            assert_eq!(actions[3], Action::Header(None));
+        }
+        for bad in [
+            r#"{"actions":[{"notice":{"text":""}}]}"#,
+            r#"{"actions":[{"notice":{"text":"x","level":"loud"}}]}"#,
+            r#"{"actions":[{"header":{"icon":"unknown"}}]}"#,
+            r#"{"actions":[{"notify":{"title":""}}]}"#,
+            r#"{"actions":[{"notice":5}]}"#,
+        ] {
+            assert!(
+                matches!(parse3(&command(), bad), Err(OutputError::Invalid(_))),
+                "{bad}"
+            );
+        }
+    }
+
+    /// API 1 and 2 plugins get exactly the answers of before: the new actions are no actions of
+    /// their API (refused whole, with the same message).
+    #[test]
+    fn older_plugins_keep_their_answers() {
+        for json in [
+            r#"{"actions":[{"notice":{"text":"x"}}]}"#,
+            r#"{"actions":[{"header":{"text":"x"}}]}"#,
+            r#"{"actions":[{"header":null}]}"#,
+            r#"{"actions":[{"status":{"text":"x"}},{"notify":{"title":"x"}}]}"#,
+        ] {
+            for api in [1, 2] {
+                assert_eq!(
+                    parse_output(&command(), json.as_bytes(), "demo", "Demo", api),
+                    Err(OutputError::Invalid(
+                        tr("the answer is not valid JSON of the plugin API").to_owned()
+                    )),
+                    "{json}"
+                );
+            }
+        }
     }
 
     #[test]
