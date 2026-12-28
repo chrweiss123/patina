@@ -97,7 +97,8 @@ pub struct Ai {
     pub levels_path: Option<PathBuf>,
     /// The levels given to panes (by "AI level for this pane…"), for as long as Patina runs.
     pub pane_levels: BTreeMap<crate::session::PaneId, String>,
-    /// The keyring work of the providers' keys, in order (see [`keys::Queue`]).
+    /// The keyring work of the providers' keys and the wiki tokens, in order (see
+    /// [`keys::Queue`]).
     pub key_queue: Arc<keys::Queue>,
     /// How many key changes were asked for, and the number of each provider's latest: a
     /// reading of the keyring started before a change never overwrites what it shows.
