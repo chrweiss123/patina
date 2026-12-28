@@ -1,4 +1,4 @@
-# alarm-list: a template for a real Patina plugin (API 3)
+# alarm-list: a template for a real Patina plugin (API 4)
 
 The open alarms of a monitoring server in a Patina sidebar, with a filter editor. Copy this
 folder when you write a plugin for your own system: it has the parts a real plugin needs and
@@ -12,9 +12,12 @@ keeps each of them small. `alarms.example.com` stands for your server.
 | one HTTPS request with the API token from the keyring; gzip, up to 32 MiB, 90 s (manifest `[network]`) | `src/lib.rs`: `fetch`; `manifest.toml` |
 | parsing a large answer (a megabyte and more) into typed structs | `src/alarms.rs` |
 | the key-value store: the last list, the alarms already seen, the filters | `src/lib.rs`: `keep`, `fresh_critical`, `load_*` |
-| the header element: counts, colour by the worst alarm, tooltip, click opens the sidebar | `src/view.rs`: `header` |
+| the header element: coloured counters, colour by the worst alarm, tooltip, click opens the sidebar | `src/view.rs`: `header` |
+| an entry in Patina's header bar: when the list was fetched (API 4, right `status.bar`) | `src/view.rs`: `fetch_entry` |
+| a card on host names in panes with the host's alarms (API 4, right `hover.host`) | `src/lib.rs`: `handle`; `src/view.rs`: `card` |
+| a context menu entry on host names, "Alarms of this host" (API 4, `[[menu]]`, right `menu.host`) | `src/lib.rs`: `host_menu` |
 | a notice for new critical alarms, with a button that opens the list | `src/view.rs`: `notice` |
-| a sidebar with a table: columns, sorting, filter field, groups by severity, badges and colours, details | `src/view.rs`: `list`, `table` |
+| a sidebar with a tile per severity and a table: columns, sorting, filter field, groups by severity, badges and colours, rows that unfold their details and actions | `src/view.rs`: `list`, `table` |
 | row actions: open a pane to the host (`open_host`), put a command into the input line (`input`) | `src/lib.rs`: `row_action` |
 | a second sidebar with a form: a list of filter rules with an eye and an invert toggle each, select, text and number fields | `src/filters.rs`: `FilterSet::form`, `from_form` |
 | export and import of the filters through Patina's file dialog | `src/lib.rs`: `filters_event`, `file`; `src/filters.rs`: `export`, `import` |
@@ -53,7 +56,7 @@ patina --check-plugin alarm-list.patina-plugin  # never sends a request
 ```
 
 Install the file in Settings → Plugins → "Install from file", confirm the rights and the server
-once, then enter the API token in the plugin's details. Open the sidebar from the command
+once (tick `hover.host` for the cards: it is off by default), then enter the API token in the plugin's details. Open the sidebar from the command
 palette ("Alarms", "Alarm filters") or with a click on the header element. In a company, put the
 plugin into your own repository and mark it as trusted: updates then install without the rights
 dialog.

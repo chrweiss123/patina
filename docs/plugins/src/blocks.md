@@ -45,7 +45,7 @@ of such a plugin cannot hold what a pane shows).
 SDK 0.7 has the types: `panel::Tile`, `Look`, `Variant`, `CellStyle`, `HostTarget`,
 `Element::Tiles`, `Element::button_with`, `Badge::id`, `Cell::style`, `Cell::second_line`,
 `Table::expandable`, `RowAction::look`, `Action::OpenSettings`, `Action::Copy`,
-`display::Counter`, `form::Field::multiselect`, `segment` and `inline`.
+`display::Counter` (`Header::counter`), `form::Field::multiselect`, `segment` and `inline`.
 
 ```rust
 use patina_plugin_sdk::panel::{Cell, CellStyle, Color, Column, Element, Look, Row, Table, Tile, Variant};
