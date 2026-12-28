@@ -4,13 +4,12 @@
 //!
 //! Not listed here because other catalogs translate them already: "Allow list", "Cancel",
 //! "Put into input", "Skip", "Run…", "Stopped", "Stopped.", "Pane: {pane}", "All panes",
-//! "1 pane", "{count} panes".
+//! "1 pane", "{count} panes", "Rights" (de_plugin_ui).
 
 pub const ENTRIES: &[(&str, &str)] = &[
     // Context menu
     ("AI assistance for this pane", "KI-Assistenz für dieses Pane"),
     // Rights
-    ("Rights", "Rechte"),
     ("Read only", "Nur lesen"),
     ("Suggest", "Vorschlagen"),
     ("Run after approval", "Ausführen nach Freigabe"),
