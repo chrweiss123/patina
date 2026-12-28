@@ -10,7 +10,7 @@
 //!
 //! Plain Rust (compiled in the fuzz crate too).
 
-use crate::clock::{civil, unix_from_civil};
+use crate::clock::{civil, month_days, unix_from_civil};
 
 /// The largest TZif file read (the biggest in the database are about 3 KiB "slim", 10 KiB "fat").
 const MAX_FILE: u64 = 256 * 1024;
@@ -395,26 +395,12 @@ impl Rule {
     }
 }
 
-fn leap(year: u64) -> bool {
-    year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
-}
-
-/// Days in `month` of `year`.
-pub fn month_days(year: u64, month: u64) -> u64 {
-    match month {
-        2 if leap(year) => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    }
-}
-
 /// The local wall-clock time of a change in `year`, as seconds since the epoch counted as if
 /// local time were UTC.
 fn change_at(year: u64, change: Change) -> i64 {
     let new_year = unix_from_civil(year, 1, 1, 0, 0, 0).unwrap_or(0) as i64;
     let day_of_year = match change.day {
-        Day::Julian(n) => i64::from(n) - 1 + i64::from(leap(year) && n >= 60),
+        Day::Julian(n) => i64::from(n) - 1 + i64::from(month_days(year, 2) == 29 && n >= 60),
         Day::Zero(n) => i64::from(n),
         Day::Month(month, week, weekday) => {
             let month = u64::from(month);
@@ -577,14 +563,5 @@ pub(crate) mod tests {
             assert_eq!(berlin.at(1_782_907_200), (7200, "CEST"));
             assert_eq!(berlin.at(4_100_000_000), (3600, "CET"));
         }
-    }
-
-    #[test]
-    fn month_lengths() {
-        assert_eq!(month_days(2024, 2), 29);
-        assert_eq!(month_days(2100, 2), 28);
-        assert_eq!(month_days(2000, 2), 29);
-        assert_eq!(month_days(2026, 4), 30);
-        assert_eq!(month_days(2026, 12), 31);
     }
 }

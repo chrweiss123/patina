@@ -17,7 +17,7 @@
 
 use std::ops::Range;
 
-use crate::clock::{civil_at, unix_from_civil};
+use crate::clock::{civil_at, month_days, unix_from_civil};
 
 /// Unix seconds of the first and the last moment a bare number counts as a time (2001-09-09,
 /// the first 10-digit second, to 2100-01-01).
@@ -217,7 +217,7 @@ fn month(cursor: &mut Cursor) -> Option<u64> {
 
 /// Unix seconds of a date and seconds of the day, the date checked.
 fn civil_secs(year: u64, month: u64, day: u64, secs: u64) -> Option<i64> {
-    if !(1..=12).contains(&month) || day == 0 || day > crate::tzif::month_days(year, month) {
+    if !(1..=month_days(year, month)).contains(&day) {
         return None;
     }
     Some(unix_from_civil(year, month, day, 0, 0, 0)? as i64 + secs as i64)
@@ -315,17 +315,6 @@ fn epoch(chars: &[char]) -> Option<Stamp> {
         millis,
         zone: Zone::Epoch,
     })
-}
-
-/// `2024-05-01 10:20:30` (with `.123` when there are milliseconds) of `unix` shifted by
-/// `offset` seconds.
-pub fn fmt(unix: u64, millis: Option<u16>, offset: i32) -> String {
-    let (year, month, day, hour, minute, second) = civil_at(unix, offset);
-    let mut out = format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}");
-    if let Some(millis) = millis {
-        out.push_str(&format!(".{millis:03}"));
-    }
-    out
 }
 
 #[cfg(test)]
@@ -495,11 +484,5 @@ mod tests {
         assert_eq!(at(&row, 20, NOW, &local), None);
         // A time alone is coloured by log highlighting but names no moment.
         assert_eq!(at(&chars("10:20:30 x"), 2, NOW, &local), None);
-    }
-
-    #[test]
-    fn moments_are_written_with_their_date() {
-        assert_eq!(fmt(NOW, None, 0), "2026-12-24 03:15:00");
-        assert_eq!(fmt(NOW, Some(7), -4 * 3600), "2026-12-23 23:15:00.007");
     }
 }
