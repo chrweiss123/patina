@@ -173,7 +173,8 @@ impl App {
             Msg::Open(pane) => {
                 // A pane already shared gets more viewers this way.
                 let pane = pane.unwrap_or_else(|| self.focused().id);
-                if self.share.is_view(pane) {
+                // Nor a shell of a paired device: its sharing is that device's decision.
+                if self.share.is_view(pane) || self.remote_shells_shows(pane) {
                     self.show_toast(tr("A watched pane cannot be shared again.").to_owned());
                     return Task::none();
                 }
@@ -354,8 +355,10 @@ impl App {
 
     /// The pane menu's entry: `Some(shared)` while sharing is possible for `pane`.
     pub(crate) fn share_menu_entry(&self, pane: PaneId) -> Option<bool> {
-        (crate::policy::current().sharing.sharing && !self.share.is_view(pane))
-            .then(|| self.share.hub.share_of(pane).is_some())
+        (crate::policy::current().sharing.sharing
+            && !self.share.is_view(pane)
+            && !self.remote_shells_shows(pane))
+        .then(|| self.share.hub.share_of(pane).is_some())
     }
 
     pub(crate) fn share_subscription(&self) -> iced::Subscription<Message> {

@@ -174,6 +174,7 @@ impl App {
         !self.closed.muted
             && pane.tmux.is_none()
             && !self.share.is_view(pane.id)
+            && !self.remote_shells_shows(pane.id)
             && reopen::worth_keeping(
                 pane.launch.is_some(),
                 pane.launched,

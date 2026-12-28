@@ -60,6 +60,9 @@ What does not come back:
 
 Output is wrapped again at the window's current width.
 
+Your paired devices can open the kept shells too, as far as you allow it (see
+[Shells of a paired device](remote-devices.md#shells-of-a-paired-device)).
+
 Kept shells start with the environment of the Patina that started the
 service (for example the `PATH` of a virtual environment it was launched
 from), not with that of a later start.

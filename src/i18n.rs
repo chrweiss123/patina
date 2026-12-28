@@ -78,6 +78,7 @@ mod de_polish;
 mod de_present;
 mod de_profiles;
 mod de_recording;
+mod de_remote_shells;
 mod de_rule_editor;
 mod de_rules;
 mod de_runbooks;
@@ -104,7 +105,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 93] = [
+const TABLES: [&[(&str, &str)]; 94] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
@@ -191,6 +192,7 @@ const TABLES: [&[(&str, &str)]; 93] = [
     de_link_devices::ENTRIES,
     de_link_paths::ENTRIES,
     de_link_share::ENTRIES,
+    de_remote_shells::ENTRIES,
     de_library::ENTRIES,
     de_plugin_display::ENTRIES,
     de_hostinfo::ENTRIES,

@@ -264,7 +264,7 @@ impl App {
     }
 
     /// Every pane of every window (hidden ones too).
-    fn all_panes(&self) -> impl Iterator<Item = &Pane> {
+    pub(crate) fn all_panes(&self) -> impl Iterator<Item = &Pane> {
         self.windows()
             .flat_map(|win| &win.tabs)
             .flat_map(|tab| tab.panes.iter().map(|(_, pane)| pane))

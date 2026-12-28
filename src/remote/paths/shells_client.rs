@@ -282,7 +282,7 @@ fn step(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::Path;
     use std::sync::Arc;
     use std::time::Instant;
@@ -299,7 +299,7 @@ mod tests {
     use crate::remote::paths::shells::ShellService;
 
     /// Generous: the German CI job is slow.
-    fn wait(what: &str, mut done: impl FnMut() -> bool) {
+    pub(crate) fn wait(what: &str, mut done: impl FnMut() -> bool) {
         let end = Instant::now() + Duration::from_secs(60);
         while !done() {
             assert!(Instant::now() < end, "timed out waiting for {what}");
@@ -372,9 +372,9 @@ mod tests {
 
     /// The PC keeps shells and lets the laptop in (at `rights` of the level "own device"); the
     /// laptop dials once, so the relay knows both before a view connects.
-    struct World {
+    pub(crate) struct World {
         _tmp: crate::test_dir::TempDir,
-        daemon: crate::persist_daemon::Handle,
+        pub(crate) daemon: crate::persist_daemon::Handle,
         socket: std::path::PathBuf,
         pc_registry: crate::remote::devices::access::Registry,
         _pc: RemoteEnd,
@@ -382,11 +382,20 @@ mod tests {
     }
 
     impl World {
-        fn new(rights: Rights) -> World {
+        pub(crate) fn new(rights: Rights) -> World {
+            let (pc_registry, laptop_registry) = paired(TrustLevel::Own);
+            World::of(pc_registry, laptop_registry, rights)
+        }
+
+        /// [`World::new`] on registries paired before.
+        pub(crate) fn of(
+            pc_registry: crate::remote::devices::access::Registry,
+            laptop_registry: crate::remote::devices::access::Registry,
+            rights: Rights,
+        ) -> World {
             let (tmp, daemon, socket) = crate::persist_daemon::serve_for_test();
             let net = Arc::new(FakeNet::default());
             net.add("a", true);
-            let (pc_registry, laptop_registry) = paired(TrustLevel::Own);
             pc_registry
                 .set_grant(
                     &identities()[1].fingerprint(),
@@ -416,11 +425,11 @@ mod tests {
             }
         }
 
-        fn view(&self) -> RemoteShells {
+        pub(crate) fn view(&self) -> RemoteShells {
             RemoteShells::connect(self.laptop.dialer(), identities()[0].fingerprint())
         }
 
-        fn kept(&self) -> Vec<crate::persist_proto::ShellInfo> {
+        pub(crate) fn kept(&self) -> Vec<crate::persist_proto::ShellInfo> {
             crate::persist_client::Link::connect(&self.socket)
                 .unwrap()
                 .list()
