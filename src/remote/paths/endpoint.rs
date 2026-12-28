@@ -33,8 +33,7 @@ use std::time::{Duration, Instant};
 
 use patina_link::frame::FrameHeader;
 use patina_link::{
-    Control, DeviceIdentity, FrameKind, Incoming, PublicIdentity, Responder, Rights, Session,
-    SessionInfo,
+    Control, FrameKind, Incoming, PublicIdentity, Responder, Rights, Session, SessionInfo,
 };
 use zeroize::Zeroizing;
 
@@ -194,7 +193,6 @@ pub type Waiting = Arc<Mutex<HashMap<u32, mpsc::Sender<Inbound>>>>;
 
 /// The responder state of this device.
 pub struct Endpoint {
-    identity: Arc<DeviceIdentity>,
     registry: Registry,
     pending: HashMap<u32, Pending>,
     sessions: HashMap<u32, Peer>,
@@ -221,12 +219,11 @@ impl Endpoint {
     /// The endpoint for `registry` (registers its [`Controls`] there); `None` while the
     /// registry has no device identity (not set up, or the keyring is locked).
     pub fn new(registry: Registry, attended: bool) -> Option<Self> {
-        let identity = registry.identity()?;
+        registry.identity()?;
         let (tx, commands) = mpsc::channel();
         let control: Arc<dyn ConnectionControl> = Arc::new(Controls { tx: Mutex::new(tx) });
         registry.add_control(Arc::clone(&control));
         Some(Self {
-            identity,
             registry,
             pending: HashMap::new(),
             sessions: HashMap::new(),
@@ -323,9 +320,11 @@ impl Endpoint {
             return None;
         }
         let registry = self.registry.clone();
+        // The identity as it is now (renewed keys answer at once).
+        let identity = registry.identity()?;
         // Any error: no answer at all (patina-link's rule for message 1).
         let (responder, reply) = Responder::accept(
-            &self.identity,
+            &identity,
             frame,
             |fp| registry.lookup(fp),
             |fp, ts| registry.seen(fp, ts),
@@ -789,7 +788,7 @@ pub fn run(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use patina_link::{Grant, Initiator, PairSecret, TrustLevel};
+    use patina_link::{DeviceIdentity, Grant, Initiator, PairSecret, TrustLevel};
 
     use super::*;
     use crate::remote::devices::access::tests::{pair, registry};
@@ -899,6 +898,26 @@ pub(crate) mod tests {
             })]
         );
         (session, index)
+    }
+
+    #[test]
+    fn handshakes_are_answered_with_the_identity_the_registry_holds_now() {
+        let r = target(TrustLevel::Own);
+        let mut ep = Endpoint::new(r.clone(), true).unwrap();
+        // The identity is renewed while the endpoint runs.
+        let mut renewed = copy(0);
+        renewed.rotate_kem_key(crate::clock::now_secs()).unwrap();
+        let public = renewed.public().clone();
+        r.install_identity(renewed).unwrap();
+        // The laptop knows the new identity already (from a connection the target made).
+        let secret = PairSecret::from_bytes(&[1; 32]);
+        let (init, m1) = Initiator::start(laptop(), &public, &secret, timestamp()).unwrap();
+        let now = Instant::now();
+        let m2 = sends(&ep.handle(inbound(&via(), m1), now))
+            .pop()
+            .expect("answered with the new key");
+        let done = init.read_response(&m2, now).unwrap();
+        assert_eq!(done.peer_identity, public);
     }
 
     #[test]
