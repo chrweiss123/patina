@@ -12,17 +12,17 @@ or built.
 
 ## Supported versions
 
-| Version       | Supported |
-|---------------|-----------|
-| 2.0.0-beta.2  | beta for testing (not signed with the release key, not in the package repositories; reports welcome, fixes go into the next beta) |
-| 2.0.0-alpha.N | no        |
-| 1.0.x         | yes       |
-| < 1.0         | no        |
+| Version                          | Supported |
+|----------------------------------|-----------|
+| 2.0.x                            | yes       |
+| 2.0.0-alpha.N, 2.0.0-beta.N      | no        |
+| 1.0.x                            | no (the update check offers 2.0; it reads the files of 1.x unchanged) |
+| < 1.0                            | no        |
 
 Only the latest release gets fixes. Please update before reporting. Alpha,
 beta and release candidate versions (`X.Y.Z-alpha.N`, `-beta.N`, `-rc.N`) are
-not releases: they are for testing, and the release candidates of 1.0
-(`1.0.0-rc.N`) count as `< 1.0`: update to 1.0.x.
+not releases: they are for testing. An installed pre-release of 2.0 is
+offered 2.0.0 by the update check: update to 2.0.x.
 
 ## Reporting a vulnerability
 
@@ -304,8 +304,10 @@ keep their old limits and behave as before.
   presentation-mode masking. Actions from a sidebar take the normal paths:
   opening a host is validated like the host picker, and live-host protection
   applies; text goes into the input editor and is never run without the user
-  pressing Enter; a plugin command runs only in answer to something the user
-  did in the sidebar, and only with the rights confirmed at install. At most
+  pressing Enter; a host or another sidebar opens, a line goes into the editor
+  and a plugin command runs only in answer to something the user did in the
+  sidebar (never to a selection or typing), and only with the rights confirmed
+  at install. At most
   8 such actions per sidebar answer. Notices, the header element, desktop
   notifications and timers in a sidebar answer take the same paths, rights
   and rate limits as in any other answer. The `panel` right is confirmed once
@@ -888,17 +890,20 @@ every key.
   saved, and nothing in a row is a link.
 - **Git info and the GitHub plugin.** For local panes Patina reads the Git
   state of the pane's folder with exactly three read-only commands
-  (`git status --porcelain=v2`, `git log -1`, `git config -z --get-regexp`),
-  started without a shell, with fixed arguments, `--no-optional-locks` /
-  `GIT_OPTIONAL_LOCKS=0` (no index rewrite), `GIT_NO_LAZY_FETCH=1` (no fetch of
-  missing objects in partial clones), `GIT_TERMINAL_PROMPT=0`,
-  `core.fsmonitor=false` and `--no-show-signature`, each with a time limit and
-  an output cap, on a background thread. It never fetches, pulls, pushes or
+  (`git config -z --show-scope --list`, `git status --porcelain=v2`,
+  `git log -1`), started without a shell, with fixed arguments,
+  `--no-optional-locks` / `GIT_OPTIONAL_LOCKS=0` (no index rewrite),
+  `GIT_NO_LAZY_FETCH=1` and an empty `GIT_ALLOW_PROTOCOL` (no fetch of missing
+  objects in partial clones, also with older Git), `GIT_TERMINAL_PROMPT=0` and
+  `--no-show-signature`, each with a time limit and an output cap, on a
+  background thread. Nothing the repository's own configuration names runs:
+  `core.fsmonitor=false`, an empty `clean` and `process` command for every
+  filter driver the repository defines (a driver name with `=` makes Patina
+  skip the folder), and `safe.bareRepository=explicit` against a bare
+  repository checked in as plain files. It never fetches, pulls, pushes or
   writes, never looks at panes of hosts, tmux panes or panes with ssh in the
   foreground, skips folders the user cannot read and relies on Git's
-  `safe.directory` for repositories of other users. Like every Git prompt,
-  `git status` may run a clean filter configured in the repository's own
-  `.git/config`. Plugins only get the branch and the remote's host and path
+  `safe.directory` for repositories of other users. Plugins only get the branch and the remote's host and path
   (never credentials from the URL) with the right `pane.git`, which is off at
   install and logged at every hand-over. The official GitHub plugin contacts
   only `api.github.com` (an approved server, off until the user approves it),
@@ -941,19 +946,20 @@ every key.
   provider. Each provider (Ollama or an OpenAI-compatible API) is a network
   target you approve for its exact URL. Only HTTPS is allowed, or plain HTTP to
   this computer (localhost, 127.0.0.1, ::1), with no redirects. A changed URL
-  needs approval again. Every request passes one gate in the code that checks
-  the policy (`[ai] enabled = false` forbids the assistant entirely), the master
-  switch and the approval before any connection is made. Only what you attach by
-  hand (output lines, a command block, a selection) is sent, together with your
-  question. The chat shows it before sending, and pane and host names are not
-  added. Answers are treated as untrusted text: commands from them are only put
-  into the input line, never with Enter. Multi-line commands are offered only
-  without control or hidden characters and only where the shell cannot run them
-  line by line. API keys are kept in the system keyring and sent only in the
-  Authorization header to their provider, and only to the URL they were saved
-  for (a fingerprint of it is kept with the key; a changed URL drops the key,
-  and a key saved for another URL is refused). They never go into files or logs, and
-  a provider error that repeats the key is shown with it masked. The request log
+  needs approval again and drops the provider's classification level. Every
+  request passes one gate in the code that checks the policy (`[ai] enabled =
+  false` forbids the assistant entirely), the master switch and the approval
+  before any connection is made. Only what you attach by hand (output lines, a
+  command block, a selection) is sent, together with your question. The chat
+  shows it before sending, and pane and host names are not added. Answers are
+  treated as untrusted text: commands from them are only put into the input
+  line, never with Enter. Multi-line commands are offered only without control
+  or hidden characters and only where the shell cannot run them line by line.
+  API keys are kept in the system keyring and sent only in the Authorization
+  header to their provider, and only to the URL they were saved for (a
+  fingerprint of it is kept with the key; a changed URL drops the key, and a key
+  saved for another URL is refused). They never go into files or logs, and a
+  provider error that repeats the key is shown with it masked. The request log
   (`ai-requests.log`, mode 600, folder 700) records time, provider, model,
   purpose, sizes and result, never content. Data sent to a cloud provider leaves
   your computer under that provider's terms; use a local model for sensitive
@@ -1071,7 +1077,10 @@ every key.
 - **VPN for a pane.** A pane VPN runs that pane's shell in an unprivileged user,
   network and mount namespace (no root, no setuid helper). Inside it there are
   only the loopback device and the tunnel device with the routes of the
-  profile's AllowedIPs, so nothing leaves the pane while the tunnel is down. The
+  profile's AllowedIPs, so nothing leaves the pane while the tunnel is down. It
+  separates the network, not local services: socket files of programs outside
+  (an ssh ControlMaster opened outside the pane, D-Bus, `systemd-run --user`)
+  stay reachable and send over the normal network. The
   WireGuard packets are encrypted by Patina (boringtun) and sent only to the
   endpoints of the profile the user started. DNS inside the pane uses the
   profile's servers through a `resolv.conf` mounted only inside the namespace;

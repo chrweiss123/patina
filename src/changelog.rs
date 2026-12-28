@@ -808,6 +808,7 @@ This version also contains 0.5.0.
                             | "Removed"
                             | "Fixed"
                             | "Security"
+                            | "Known limitations"
                     ),
                     "{}: unknown section {:?}",
                     release.version,

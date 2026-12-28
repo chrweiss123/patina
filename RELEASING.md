@@ -33,6 +33,8 @@ On a work branch, before merging into `main`:
   Keep a Changelog headings only (Added, Changed, Deprecated, Removed, Fixed, Security), each
   with at least one entry; leave out the ones you do not need. `### Highlights` is optional
   and comes first; Patina shows it in "What's new", and it opens the release description.
+  A major release ends with `### Known limitations`, one line each; the release
+  description lists them too.
   A test checks the file: the current version must be the first section, versions descend,
   every section has a date and entries.
 - README, SECURITY.md and docs/ for what changed.
@@ -208,9 +210,10 @@ ones under "After the release" right after it.
 ### Version
 
 - [ ] `Cargo.toml` and `Cargo.lock`: `X.0.0-rc.N` (or `-beta.N`) becomes `X.0.0`.
-- [ ] `CHANGELOG.md`: the pre-release sections become one `## [X.0.0] - <date>` with
-  `### Highlights` first and a `### Known limitations` section; no pre-release section stays
-  (section 1; the changelog test refuses two sections of the same release).
+- [ ] `CHANGELOG.md`: a new `## [X.0.0] - <date>` above the pre-release sections, which stay
+  as they are (an installed pre-release shows only what came after it). It has
+  `### Highlights` over the whole major version first, the entries since the last
+  pre-release, and `### Known limitations` last (section 1).
 - [ ] `SECURITY.md`, "Supported versions": `X.0.x` yes, older majors as decided.
 - [ ] `ROADMAP.md`: everything done for `X.0` is ticked.
 

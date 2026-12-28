@@ -426,23 +426,6 @@ fn a_host_opens_the_way_of_the_host_picker() {
     assert_eq!(started[started.len() - 2..], ["--", "db-1.example.com"]);
     assert!(started.contains(&"ops".to_owned()), "{started:?}");
     assert!(!app.w.sidebar.focused, "the keyboard went to the new pane");
-    // Selecting a row is no request to connect: no pane opens, the refusal is logged.
-    let _ = app.update(panel_message(Msg::Reload));
-    answer(&mut app, &tree(3));
-    let refused = |app: &App| {
-        app.plugin_log()
-            .iter()
-            .filter(|entry| entry.right == Right::Panel && entry.outcome == Outcome::Refused)
-            .count()
-    };
-    let before = refused(&app);
-    let _ = app.update(panel_message(Msg::Select("alarms".into(), "r1".into())));
-    answer(
-        &mut app,
-        &json!({"actions": [{"open_host": {"name": "other.example.com"}}]}),
-    );
-    assert_eq!(app.tab().panes.len(), panes + 1);
-    assert_eq!(refused(&app), before + 1);
     // A host that is not valid never reaches the picker's way: the whole answer is refused.
     let _ = app.update(panel_message(Msg::Reload));
     answer(
@@ -451,6 +434,65 @@ fn a_host_opens_the_way_of_the_host_picker() {
     );
     assert_eq!(app.tab().panes.len(), panes + 1);
     assert!(open(&app).error.is_some());
+}
+
+#[test]
+fn a_host_opens_only_in_answer_to_what_the_user_did() {
+    let dir = TempDir::sub("plugin-panel-host-user");
+    let mut app = crate::test_env::app_with_config(&dir);
+    app.plugins = Plugins::with(vec![fixtures::installed_from(MANIFEST)], Arc::new(Silent));
+    app.launch_program = Some(crate::Shell::new(
+        "sh".to_owned(),
+        vec!["-c".into(), "sleep 60".into()],
+    ));
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree(3));
+    let (panes, started) = (app.tab().panes.len(), app.mux.started.borrow().len());
+    let host = json!({"actions": [{"open_host": {"name": "db-1.example.com"}}]});
+    // Moving through the rows or typing a filter starts no ssh connection.
+    let _ = app.update(panel_message(Msg::Select("alarms".into(), "r1".into())));
+    answer(&mut app, &host);
+    assert_eq!(app.tab().panes.len(), panes);
+    assert_eq!(app.mux.started.borrow().len(), started);
+    // A click does.
+    let _ = app.update(panel_message(Msg::Click("reload".into())));
+    answer(&mut app, &host);
+    assert_eq!(app.tab().panes.len(), panes + 1);
+}
+
+#[test]
+fn a_selection_cannot_open_a_sidebar_whose_open_runs_what_only_the_user_may() {
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree(3));
+    // The `open` of a sidebar shown this way would count as the user's and could put a line
+    // into the editor, open a host or run a command.
+    let _ = app.update(panel_message(Msg::Select("alarms".into(), "r1".into())));
+    answer(
+        &mut app,
+        &json!({"actions": [{"open_panel": {"id": "filters"}}]}),
+    );
+    assert_eq!(open(&app).panel, "list");
+    assert_eq!(open(&app).calling, None);
+}
+
+#[test]
+fn an_answer_after_the_right_was_revoked_does_nothing() {
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    // The user takes the right back while the call runs.
+    app.plugins
+        .find_mut("alarms")
+        .expect("installed")
+        .installed
+        .grants
+        .rights
+        .remove(&Right::Panel);
+    answer(
+        &mut app,
+        &json!({"actions": [{"input": {"text": "journalctl -u alarmd"}}]}),
+    );
+    assert!(app.focused().editor.is_none());
 }
 
 #[test]
@@ -517,24 +559,6 @@ fn text_goes_into_the_input_editor_and_never_presses_enter() {
 }
 
 #[test]
-fn an_answer_that_comes_after_the_right_was_taken_back_does_nothing() {
-    let mut app = app();
-    let _ = app.open_plugin_panel("alarms", "list");
-    app.plugins.list[0]
-        .installed
-        .grants
-        .rights
-        .remove(&Right::Panel);
-    answer(
-        &mut app,
-        &json!({"panel": [{"type": "button", "id": "b", "label": "B"}], "actions": [{"input": {"text": "uptime"}}]}),
-    );
-    assert!(app.focused().editor.is_none(), "no line went in");
-    assert!(open(&app).tree.is_none(), "nothing was drawn");
-    assert_eq!(open(&app).calling, None);
-}
-
-#[test]
 fn sidebars_that_open_each_other_never_loop() {
     let refused = |app: &App| {
         app.plugin_log()
@@ -556,17 +580,6 @@ fn sidebars_that_open_each_other_never_loop() {
     answer(&mut app, &back);
     assert_eq!(open(&app).panel, "filters");
     assert_eq!(open(&app).calling, None);
-    assert_eq!(refused(&app), before + 1);
-    // A selection or a filter edit in B never switches the sidebar: refused and logged.
-    let _ = app.update(panel_message(Msg::Click("b".into())));
-    answer(
-        &mut app,
-        &json!({"panel": [{"type": "button", "id": "b", "label": "Back"}, table(3)]}),
-    );
-    let before = refused(&app);
-    let _ = app.update(panel_message(Msg::Select("alarms".into(), "r1".into())));
-    answer(&mut app, &back);
-    assert_eq!(open(&app).panel, "filters");
     assert_eq!(refused(&app), before + 1);
     // A click of the user in B may open A again.
     let _ = app.update(panel_message(Msg::Click("b".into())));

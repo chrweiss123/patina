@@ -43,6 +43,11 @@ The first release with the new engine.
 - Security eight.
 - Security nine.
 
+### Known limitations
+
+- Limit one: the rest is left out. Second sentence.
+- Limit two.
+
 ## [2.0.0-rc.2] - 2030-01-25
 
 ### Fixed

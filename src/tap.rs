@@ -522,6 +522,14 @@ impl<R: Read, S: Sink> TapReader<R, S> {
                             // Nothing more to read right now (see `next_mark`).
                             self.drained = true;
                         }
+                        // The program ended while the loop still holds bytes it has not parsed
+                        // (the terminal was busy): the core drops them on any error but "would
+                        // block", which would cost the program's last output. Once parsed, the
+                        // hang-up is reported.
+                        if err.raw_os_error() == Some(libc::EIO) && buf.len() < self.full {
+                            self.sink.wait_for_terminal();
+                            return Err(io::ErrorKind::WouldBlock.into());
+                        }
                         return Err(err);
                     }
                 };
@@ -1130,6 +1138,43 @@ impl EventedReadWrite for TapPty {
     }
 }
 
+/// A local child that is still there when its pane closes gets SIGKILL this long after SIGHUP.
+const END_GRACE: Duration = Duration::from_secs(5);
+
+impl Drop for TapPty {
+    fn drop(&mut self) {
+        // The core's PTY sends SIGHUP to the child when dropped and then waits for it: one that
+        // ignores SIGHUP would keep running, and this thread waiting, forever.
+        if let PtyBackend::Local(pty) = &mut self.pty {
+            if !self.reader.exited {
+                end_child(pty);
+            }
+        }
+    }
+}
+
+/// SIGHUP to the group of a child that has not exited, SIGKILL after [`END_GRACE`] if it is
+/// still there. The child is not reaped before, so its group id cannot be another's.
+fn end_child(pty: &mut Pty) {
+    let Ok(pid) = libc::pid_t::try_from(pty.child().id()) else {
+        return;
+    };
+    if pid <= 1 {
+        return;
+    }
+    // SAFETY: kill only sends a signal; a negative id names the child's own group.
+    unsafe { libc::kill(-pid, libc::SIGHUP) };
+    let until = Instant::now() + END_GRACE;
+    while Instant::now() < until {
+        if matches!(pty.next_child_event(), Some(ChildEvent::Exited(_))) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // SAFETY: as above.
+    unsafe { libc::kill(-pid, libc::SIGKILL) };
+}
+
 impl EventedPty for TapPty {
     fn next_child_event(&mut self) -> Option<ChildEvent> {
         let event = self.pty.next_child_event();
@@ -1490,6 +1535,39 @@ mod tests {
             pass(&mut reader, &world, 0);
         }
         assert_eq!(world.borrow().marks, [(Mark::PromptStart, 13 + 8)]);
+    }
+
+    /// A PTY whose program has ended: the queued output, then EIO (how Linux reports it).
+    struct HungUp(Pipe);
+
+    impl Read for HungUp {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.0.read(buf).map_err(|err| {
+                if err.kind() == io::ErrorKind::WouldBlock {
+                    io::Error::from_raw_os_error(libc::EIO)
+                } else {
+                    err
+                }
+            })
+        }
+    }
+
+    #[test]
+    fn the_hang_up_does_not_cost_the_output_the_loop_has_not_parsed() {
+        let world = Rc::new(RefCell::new(World::default()));
+        let pipe = HungUp(Pipe(VecDeque::from([b"bye-42\r\n".to_vec()])));
+        let mut reader = TapReader::new(pipe, TestSink(world.clone()));
+        let mut buf = [0u8; FULL];
+        let got = reader.read(&mut buf).unwrap();
+        assert_eq!(&buf[..got], b"bye-42\r\n");
+        // The terminal is busy: the core reads on into the rest of its buffer before it parses,
+        // and drops what it read on any error but "would block".
+        let err = reader.read(&mut buf[got..]).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(world.borrow().waits, 1);
+        // Parsed: now the hang-up is reported.
+        let err = reader.read(&mut buf).unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(libc::EIO));
     }
 
     #[test]

@@ -8,6 +8,59 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [2.0.0] - 2026-12-28
+
+### Highlights
+
+- Remote access and live sharing between your devices, end-to-end encrypted with a triple-hybrid post-quantum key exchange (ML-KEM-1024, FrodoKEM-1344, X25519), over your own relay (`patina-relay`) or directly on the LAN or WireGuard.
+- Pair devices by QR code or typed code with digit comparison; rights per device, an emergency stop, the kept shells of a paired device in a tab, and optionally the touch of a security key before every connection.
+- Persistent sessions, shared ssh connections and tmux: shells keep running when Patina closes, one login per host, the host's tmux windows as tabs.
+- Analysis and comfort: runbooks, watch mode, log highlighting, tables, case files with a hash chain, workspaces, presentation mode, a file browser and a host cockpit.
+- AI assistant (off by default) with classification levels and an agent that asks before every command.
+- Networking: a VPN per pane, a password filler, drag and drop to SFTP, serial consoles, mosh and telnet.
+- Plugin API 3 with sidebars, forms, timers and a store; a team library over git; documentation to BookStack and Confluence.
+- One TLS stack with the hybrid post-quantum key exchange first. Settings, hosts, snippets, rules and plugins of 1.x are read unchanged, and `patina --check-config` checks them.
+
+### Added
+
+- Remote access: a paired device can require the touch of a security key (YubiKey or another FIDO key on USB) before every connection with it, in both directions ("Change" → "Security key"). A missing key, no touch within 30 seconds or another key refuses the connection with a clear notice.
+- Policy: `[remote] require_security_key = true` lets only devices with a security key connect.
+- `patina --check-config` reads your settings, lists, colour schemes and plugins as a start does and prints any problem (exit code 1); it changes none of your files.
+- CI: the job "Upgrade from 1.x" installs the last 1.x release from the project's apt, dnf and pacman repositories on Ubuntu 24.04, Debian 12, Fedora, AlmaLinux 9 and Arch, puts the files of 1.0.1 in place and upgrades to the new package, which must read them without a problem and change none.
+
+### Changed
+
+- One TLS stack: the update check, plugin network access, plugin repositories, AI providers and documentation uploads use rustls with AWS-LC like the relay and offer X25519MLKEM768 first; classical TLS only for servers without a hybrid group. ring is no longer a TLS provider; it remains only inside boringtun (pane VPN), and `cargo deny` refuses it anywhere else.
+- Relay connections are always post-quantum: Patina offers only hybrid groups (SECP384R1MLKEM1024, X25519MLKEM768) to relays and reverse proxies in every mode and refuses any without one. The "Outer layer post-quantum only" setting and the policy key `outer_pq_only` are gone; older settings and policy files still load and the key is ignored.
+- patina-relay always requires a hybrid post-quantum key exchange; a relay.toml with `pq_only = false` no longer starts (remove the line). A reverse proxy in front of a relay must offer X25519MLKEM768.
+- An installed plugin this version cannot read is named in a notice that says it stays off and what to do, not only on the plugins page.
+- Error messages that end with a reason no longer get a second final period; "A new shell could not be started" and the ai-levels.toml read error name the reason after a colon. The context menu entry is now "Save output to a file", like "Save scrollback to a file".
+- Handbook, README and SECURITY.md checked against the code: wrong or outdated statements fixed, repeated text replaced by links, a release checklist for every major version.
+
+### Fixed
+
+- The plugin action log shows response sizes with a decimal comma in German.
+
+### Security
+
+- Documentation upload: BookStack error messages now hide the token's secret half and an echoed Authorization header too, as the Confluence upload already did.
+
+### Known limitations
+
+- The post-quantum and signature crates of remote access are before 1.0 and not independently audited (libcrux 0.0.x, frodo-kem, slh-dsa); the CPace code of the pairing is Patina's own, checked against the draft's test vectors.
+- The clocks of paired devices must stay within an hour of each other.
+- HTTPS servers without a hybrid post-quantum group (still many plugin targets, AI providers and wikis) get classical TLS; updates and plugin repositories are signed.
+- ring is still in the build, only inside boringtun (pane VPN) for one constant-time comparison; it is no TLS or crypto provider.
+- Security key: ECDSA P-256 (U2F) only, no PIN, attestation and signature counter not checked; the touch proves presence at this device only, not a second factor of the other device.
+- A relay sees which contact addresses belong to the same device and how many pairings it serves; contact addresses are unlinkable only across relays.
+- A relay and the network see the sizes and timing of remote access and live sharing (frames are not padded); a relay can drop frames.
+- The container and seccomp profile of patina-relay are tested only on x86_64.
+- Whoever later gets a device's static KEM key can learn which devices started recorded handshakes with it, not what the sessions carried.
+- A client can squat a free relay address whose key it knows; a pairing then fails visibly.
+- Any program in a pane can write shell integration marks (OSC 133) and print the text an output rule waits for: keep the allow list of rules to harmless commands.
+- Evidence logs are not tamper-evident (case files are), and redaction finds typical patterns only.
+- The live host warning while typing directly into a pane and the input editor's password detection over ssh are best effort.
+
 ## [2.0.0-beta.2] - 2026-12-28
 
 ### Highlights

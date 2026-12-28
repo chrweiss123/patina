@@ -242,6 +242,9 @@ impl Fs {
                 Ok((data, more))
             }
             Fs::Local => {
+                if special(Path::new(path)) {
+                    return Err(tr("No preview for this kind of file.").to_owned());
+                }
                 let file = open_local(Path::new(path)).map_err(|err| io_text(&err))?;
                 if !file.metadata().is_ok_and(|meta| meta.is_file()) {
                     return Err(tr("No preview for this kind of file.").to_owned());
@@ -335,12 +338,19 @@ fn list_local(dir: &Path) -> io::Result<Listing> {
     Ok(listing)
 }
 
+/// Whether `path` is neither a file nor a link: callers never open it, as opening a device can
+/// act (a serial port resets the board on it).
+fn special(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| !meta.is_file() && !meta.is_symlink())
+}
+
 /// Opens a local file for reading, never through a link, and without waiting: a FIFO would
-/// block the open until a writer comes (callers check that it is a file).
+/// block the open until a writer comes, and a terminal never becomes Patina's (callers check
+/// [`special`] before and that it is a file after).
 fn open_local(path: &Path) -> io::Result<fs::File> {
     fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
         .open(path)
 }
 
@@ -423,7 +433,12 @@ pub fn download(
 
 /// A new private file beside the target: `.<name>.<pid>-<n>.part`, 0600, never through a link.
 fn temp_file(dir: &Path, name: &str) -> io::Result<(PathBuf, fs::File)> {
-    let short: String = name.chars().take(100).collect();
+    // Cut by bytes: the whole name must stay within the 255 bytes of a file name.
+    let mut end = name.len().min(100);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    let short = &name[..end];
     for n in 0..100u32 {
         let temp = dir.join(format!(".{short}.{}-{n}.part", std::process::id()));
         match fs::OpenOptions::new()
@@ -525,6 +540,9 @@ pub fn upload_until(
     progress: &mut dyn FnMut(u64),
     stop: &AtomicBool,
 ) -> Result<Copied, String> {
+    if special(local) {
+        return Err(tr("Only files can be copied.").to_owned());
+    }
     let input = open_local(local).map_err(|err| io_text(&err))?;
     let meta = input.metadata().map_err(|err| io_text(&err))?;
     if !meta.is_file() {
@@ -806,6 +824,53 @@ mod tests {
             .expect("the preview of a FIFO on a host answers");
         assert!(answer.is_err());
         assert!(Fs::Remote(shared).preview("/big.txt").is_ok());
+    }
+
+    #[test]
+    fn a_local_preview_or_upload_never_opens_what_is_no_file() {
+        // Opening a device can act (a serial port resets the board on it); a FIFO shows whether
+        // it was opened: its writer waits in the open until a reader comes.
+        let dir = TempDir::sub("files-special");
+        let fifo = dir.join("fifo");
+        crate::config::make_fifo(&fifo);
+        let opened = Arc::new(AtomicBool::new(false));
+        let writer = {
+            let (fifo, opened) = (fifo.clone(), opened.clone());
+            std::thread::spawn(move || {
+                let file = fs::OpenOptions::new().write(true).open(&fifo);
+                opened.store(true, Ordering::SeqCst);
+                drop(file);
+            })
+        };
+        let path = fifo.display().to_string();
+        assert!(Fs::Local.preview(&path).is_err());
+        let shared = remote(dir.path());
+        assert!(upload(&shared, &fifo, "/", "copy", false, &mut |_| {}).is_err());
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!opened.load(Ordering::SeqCst), "the FIFO was opened");
+        // Lets the writer go.
+        drop(open_local(&fifo));
+        writer.join().unwrap();
+    }
+
+    #[test]
+    fn a_download_with_a_long_name_of_wide_characters_works() {
+        let host = TempDir::sub("files-host-long");
+        let here = TempDir::sub("files-here-long");
+        // 240 bytes: a valid name, too long for the temporary name if cut by characters.
+        let name = "日".repeat(80);
+        std::fs::write(host.join(&name), b"data").unwrap();
+        let shared = remote(host.path());
+        let copied = download(
+            &shared,
+            &join("/", &name),
+            here.path(),
+            &name,
+            false,
+            &mut |_| {},
+        );
+        assert_eq!(copied, Ok(Copied::Done(4)));
+        assert_eq!(std::fs::read(here.join(&name)).unwrap(), b"data");
     }
 
     #[test]

@@ -233,6 +233,8 @@ fn split(line: &str) -> Result<Vec<Vec<Vec<Word>>>, Refusal> {
                 loop {
                     match chars.next() {
                         Some('\'') => break,
+                        // fish ends no quote at `\'`: the words would differ from the check's.
+                        Some('\\') => return Err(Refusal::Backslash),
                         Some(c) => current.text.push(c),
                         None => return Err(Refusal::UnclosedQuote),
                     }
@@ -809,6 +811,17 @@ mod tests {
         // Quotes around a program change nothing.
         assert_eq!(check("'rm' x"), Err(Refusal::NotListed("rm".into())));
         assert!(check("\"find\" . -delete").is_err());
+    }
+
+    #[test]
+    fn a_backslash_in_single_quotes_is_refused() {
+        // fish reads `\'` inside single quotes as a quote that does not end them: there the
+        // quoted words below run `touch` between two `cat`s, while a POSIX shell sees text.
+        assert_eq!(
+            check("cat 'a\\' ' ; touch /tmp/x ; cat \\'"),
+            Err(Refusal::Backslash)
+        );
+        assert_eq!(check("grep 'a\\.b' f"), Err(Refusal::Backslash));
     }
 
     #[test]

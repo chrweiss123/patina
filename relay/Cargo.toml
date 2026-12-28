@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "patina-relay"
-version = "2.0.0-beta.2"
+version = "2.0.0"
 edition = "2021"
 rust-version = "1.90"
 description = "The relay of Patina: forwards end-to-end encrypted traffic between paired devices"
