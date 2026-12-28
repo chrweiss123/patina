@@ -218,10 +218,6 @@ mod tests {
     use super::*;
     use crate::remote::paths::relays::tests::FP;
 
-    fn hex(a: &super::super::relays::Addr) -> String {
-        a.iter().map(|b| format!("{b:02x}")).collect()
-    }
-
     #[test]
     fn credentials_round_trip_and_addresses_are_fresh() {
         let mut c = Credentials::new(Zeroizing::new("prk1-00ff".into()));
@@ -233,7 +229,10 @@ mod tests {
         let old = c.address();
         c.new_address();
         assert_ne!(old, c.address());
-        assert!(!text.contains(&hex(&old)), "the address itself is not kept");
+        assert!(
+            !text.contains(&patina_relay::codes::hex(&old)),
+            "the address itself is not kept"
+        );
         assert!(Credentials::from_text("key=a\nother=b\n").is_none());
         assert!(Credentials::from_text("key=a\n").is_none());
         assert_eq!(format!("{c:?}"), "Credentials { .. }");

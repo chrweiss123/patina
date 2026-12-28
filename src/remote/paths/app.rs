@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iced::{Subscription, Task};
+use patina_relay::codes::hex;
 use zeroize::Zeroizing;
 
 use super::access::{AccessStore, Credentials};
@@ -84,10 +85,6 @@ fn allowed(paths: &Paths, rules: &RemoteRules) -> Vec<Relay> {
         .into_iter()
         .filter(|r| rules.check_relay(r).is_ok())
         .collect()
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 impl State {

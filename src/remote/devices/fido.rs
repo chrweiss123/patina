@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{digest, SHA256};
 use aws_lc_rs::signature::{UnparsedPublicKey, ECDSA_P256_SHA256_ASN1};
+use patina_relay::codes::{hex, unhex};
 
 use crate::i18n::tr;
 
@@ -46,20 +47,6 @@ pub struct SecurityKey {
     pub handle: Vec<u8>,
     /// The uncompressed P-256 public key (`04 ‖ x ‖ y`).
     pub public: [u8; 65],
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) || !text.is_ascii() {
-        return None;
-    }
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
-        .collect()
 }
 
 impl SecurityKey {

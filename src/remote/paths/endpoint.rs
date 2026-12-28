@@ -716,15 +716,6 @@ impl Paths {
     }
 }
 
-/// Seconds since the Unix epoch (grants are in these).
-#[cfg(test)]
-pub fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
 /// Runs `endpoint` with `paths` and `service` until `stop` is set: frames from `inbound`, the
 /// service's output, ticks. Ends every session when it stops.
 pub fn run(
@@ -826,7 +817,7 @@ pub(crate) mod tests {
     /// A handshake timestamp that grows with every call.
     pub(crate) fn timestamp() -> u64 {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        unix_now() * 1_000_000_000 + NEXT.fetch_add(1, Ordering::SeqCst)
+        crate::clock::now_secs() * 1_000_000_000 + NEXT.fetch_add(1, Ordering::SeqCst)
     }
 
     fn via() -> Via {

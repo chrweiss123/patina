@@ -39,6 +39,7 @@ use super::evidence::{self, Event, Side, Who};
 use super::fido::{self, KeyError, SecurityKey, TOUCH_TIMEOUT};
 use super::keys::{self, Vault};
 use super::policy::DeviceRules;
+use crate::clock::now_secs;
 use crate::i18n::{fill, tr};
 use crate::plugin::secret::SecretError;
 
@@ -246,10 +247,6 @@ enum Action {
 #[derive(Clone)]
 pub struct Registry {
     inner: Arc<Mutex<Inner>>,
-}
-
-fn now_unix() -> u64 {
-    crate::clock::now_secs()
 }
 
 fn who(device: &Device) -> Who {
@@ -530,7 +527,7 @@ impl Registry {
         let actions = {
             let mut inner = self.lock();
             inner.rules = rules;
-            inner.reconcile(now_unix())
+            inner.reconcile(now_secs())
         };
         self.run(actions);
     }
@@ -627,7 +624,7 @@ impl Registry {
         let mut renewed =
             DeviceIdentity::from_parts(&current.secret_bytes(), current.public().clone())
                 .map_err(failed)?;
-        renewed.rotate_device_key(now_unix()).map_err(failed)?;
+        renewed.rotate_device_key(now_secs()).map_err(failed)?;
         self.install_identity(renewed)
     }
 
@@ -638,7 +635,7 @@ impl Registry {
     /// The devices for the management page.
     pub fn list(&self) -> Vec<Listed> {
         let inner = self.lock();
-        let now = now_unix();
+        let now = now_secs();
         inner
             .book
             .devices
@@ -702,7 +699,7 @@ impl Registry {
             {
                 return Err(crate::i18n::tr("Too many paired devices.").to_owned());
             }
-            let now = now_unix();
+            let now = now_secs();
             let device = Device {
                 name,
                 grant: Grant {
@@ -757,7 +754,7 @@ impl Registry {
                 inner.log.record(&event);
             }
             inner.save();
-            inner.reconcile(now_unix())
+            inner.reconcile(now_secs())
         };
         self.run(actions);
     }
@@ -779,7 +776,7 @@ impl Registry {
                 return None;
             }
             device.grant = grant;
-            device.granted = now_unix();
+            device.granted = now_secs();
             Some(Event::RightsChanged {
                 who: who(device),
                 side: Side::Incoming,
@@ -823,7 +820,7 @@ impl Registry {
                 .retain(|known| !known.fingerprint().ct_eq(fingerprint));
             inner.secrets.remove(&fingerprint.0);
             inner.save();
-            inner.reconcile(now_unix())
+            inner.reconcile(now_secs())
         };
         self.run(actions);
         let vault = self.lock().vault.clone();
@@ -840,7 +837,7 @@ impl Registry {
     /// removed, or its time is up. Ask for every frame that acts.
     pub fn rights(&self, id: ConnectionId) -> Rights {
         let inner = self.lock();
-        let now = now_unix();
+        let now = now_secs();
         inner
             .live
             .iter()
@@ -883,7 +880,7 @@ impl Registry {
         let granted = inner
             .book
             .find(peer)
-            .and_then(|device| inner.effective(device, now_unix()))
+            .and_then(|device| inner.effective(device, now_secs()))
             .is_some_and(|grant| grant.rights.contains(right));
         granted
             && live.is_none_or(|live| {
@@ -953,7 +950,7 @@ impl Registry {
     /// Ends what ran out of time and refuses questions nobody answered (the application's
     /// timer, about once a second).
     pub fn sweep(&self) {
-        let actions = self.lock().reconcile(now_unix());
+        let actions = self.lock().reconcile(now_secs());
         self.run(actions);
     }
 
@@ -1246,7 +1243,7 @@ impl Registry {
         if device.identity.check_update(target).ok()? {
             device.identity = target.clone();
         }
-        device.last_contact = Some(now_unix());
+        device.last_contact = Some(now_secs());
         let who = who(device);
         let name = device.name.clone();
         let level = device.grant.level;
@@ -1319,7 +1316,7 @@ impl AccessGate for Registry {
     fn lookup(&self, fingerprint: &Fingerprint) -> Option<KnownPeer> {
         let inner = self.lock();
         let device = inner.book.find(fingerprint)?;
-        inner.effective(device, now_unix())?;
+        inner.effective(device, now_secs())?;
         Some(KnownPeer {
             identity: device.identity.clone(),
             secret: inner.secrets.get(&fingerprint.0)?.clone(),
@@ -1353,7 +1350,7 @@ impl AccessGate for Registry {
     }
 
     fn admit(&self, source: &[u8], admitted: Admitted) -> Admission {
-        let now = now_unix();
+        let now = now_secs();
         let mut inner = self.lock();
         let fingerprint = admitted.peer.fingerprint();
         let Some(device) = inner.book.find(&fingerprint) else {
@@ -1519,7 +1516,7 @@ pub(crate) mod tests {
             secret: PairSecret::from_bytes(&[index as u8; 32]),
             sas: sas(),
         };
-        let expires_at = (level == TrustLevel::Guest).then(|| now_unix() + 3600);
+        let expires_at = (level == TrustLevel::Guest).then(|| now_secs() + 3600);
         registry
             .store_pairing(
                 &record,
@@ -1811,7 +1808,7 @@ pub(crate) mod tests {
         let registry = registry();
         let guest = pair(&registry, 2, TrustLevel::Guest);
         // Granted two hours ago for three hours; the policy allows guests one hour at most.
-        registry.lock().book.devices[0].granted = now_unix() - 7200;
+        registry.lock().book.devices[0].granted = now_secs() - 7200;
         registry.set_rules(DeviceRules {
             max_level: Some(TrustLevel::Own),
             max_guest_minutes: 60,
@@ -1845,7 +1842,7 @@ pub(crate) mod tests {
                 Grant {
                     level: TrustLevel::Guest,
                     rights: Rights::VIEW,
-                    expires_at: Some(now_unix() - 1),
+                    expires_at: Some(now_secs() - 1),
                 },
             )
             .unwrap();
@@ -1895,7 +1892,7 @@ pub(crate) mod tests {
         assert_eq!(known.secret.as_bytes(), &[1; 32]);
         let peer = identities()[1].public().clone();
         let id = registry
-            .outgoing_as(None, &peer, "direct", Rights::VIEW, Some(now_unix() + 60))
+            .outgoing_as(None, &peer, "direct", Rights::VIEW, Some(now_secs() + 60))
             .unwrap();
         registry.outgoing_changed(id, Rights::NONE, None);
         registry.closed(id, "closed by the other device");
