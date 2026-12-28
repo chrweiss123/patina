@@ -1563,12 +1563,16 @@ impl App {
                     }
                 }
                 // API 4: the badges it names for hosts (a broken one refuses the answer).
-                let badges = if plugin_api >= 4 {
-                    crate::plugin::extend::parse_badges(&bytes)?
+                // and its entries for the title bar.
+                let (badges, status_bar) = if plugin_api >= 4 {
+                    (
+                        crate::plugin::extend::parse_badges(&bytes)?,
+                        crate::plugin::extend::parse_status_bar(&bytes)?,
+                    )
                 } else {
-                    None
+                    (None, None)
                 };
-                Ok((output, ask, badges))
+                Ok((output, ask, badges, status_bar))
             }),
             // The user took back a server or the token meanwhile: no failure, nothing to tell.
             Err(CallError::Cancelled) => {
@@ -1582,13 +1586,16 @@ impl App {
             }
         };
         match answer {
-            Ok((output, ask, badges)) => {
+            Ok((output, ask, badges, status_bar)) => {
                 if let Some(plugin) = self.plugins.find_mut(name) {
                     plugin.failures.record(false);
                 }
                 self.plugin_output(name, kind, pane, output);
                 if let Some(badges) = badges {
                     self.plugin_badges(name, badges);
+                }
+                if let Some(entries) = status_bar {
+                    self.plugin_status_bar(name, entries);
                 }
                 match ask {
                     Some(ask) => self.plugin_file_ask(name, pane, ask),

@@ -37,6 +37,8 @@ pub enum Msg {
 pub struct HeaderItem {
     pub plugin: String,
     pub text: String,
+    /// Longest text shown, in characters (cut after the masking).
+    pub text_chars: usize,
     pub icon: Option<Glyph>,
     pub tone: Tone,
     /// The tooltip: the plugin's name, then on a line of its own the element's tooltip or its
@@ -149,7 +151,10 @@ pub fn level_kind(level: Level) -> PillKind {
 /// The text of a header element as the header shows it: masked while presenting (before it is
 /// cut, so a cut name is still found), then cut.
 pub fn item_label(item: &HeaderItem) -> String {
-    crate::plugin::shown(&crate::present_view::shown(item.text.as_str()), ITEM_CHARS)
+    crate::plugin::shown(
+        &crate::present_view::shown(item.text.as_str()),
+        item.text_chars,
+    )
 }
 
 /// Side of a header element's icon.
@@ -282,6 +287,7 @@ mod tests {
         let item = HeaderItem {
             plugin: "alarms".into(),
             text: "2 alarms".into(),
+            text_chars: ITEM_CHARS,
             icon: Some(Glyph::Bell),
             tone: Tone::Error,
             tip: "Plugin: Alarms".into(),

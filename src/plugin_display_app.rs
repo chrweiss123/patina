@@ -207,6 +207,7 @@ impl App {
             items.push(HeaderItem {
                 plugin: plugin.name().to_owned(),
                 text: header.text.clone(),
+                text_chars: plugin_display::ITEM_CHARS,
                 icon: header.icon.and_then(plugin_display::glyph),
                 tone: header.tone,
                 tip: if detail.is_empty() {
@@ -218,6 +219,31 @@ impl App {
                 clickable: header.click.is_some(),
                 counters: header.counters.clone(),
             });
+        }
+        // API 4: the entries of plugins with `status.bar` the user has not hidden.
+        let hidden = &self.settings.meter.hidden_plugins;
+        for plugin in &self.plugins.list {
+            if plugin.installed.manifest.api < 4
+                || !plugin.may(Right::StatusBar)
+                || hidden.iter().any(|name| name == plugin.name())
+            {
+                continue;
+            }
+            let named = fill(tr("Plugin: {plugin}"), &[("plugin", plugin.title())]);
+            for entry in &plugin.ext.status_bar {
+                let detail = entry.tip.as_deref().unwrap_or(&entry.text);
+                items.push(HeaderItem {
+                    plugin: plugin.name().to_owned(),
+                    text: entry.text.clone(),
+                    text_chars: crate::plugin::extend::MAX_STATUS_CHARS,
+                    icon: None,
+                    tone: entry.tone,
+                    tip: format!("{named}\n{detail}"),
+                    tip_chars: crate::plugin::display::MAX_TIP_CHARS,
+                    clickable: false,
+                    counters: Vec::new(),
+                });
+            }
         }
         for win in self.windows_mut() {
             if win.plugin_items != items {

@@ -1651,7 +1651,7 @@ impl State {
             Category::Terminal => {
                 settings_pages::terminal(settings, &self.edits, &self.hosts, &self.editor, keymap)
             }
-            Category::Meter => settings_meter::view(&self.meter, settings),
+            Category::Meter => settings_meter::view(&self.meter, settings, &self.plugins.data.rows),
             Category::Profiles => settings_profiles::view(&self.profiles, settings),
             Category::Snippets => settings_snippets::view(&self.snippets, settings),
             Category::Layouts => settings_layouts::view(

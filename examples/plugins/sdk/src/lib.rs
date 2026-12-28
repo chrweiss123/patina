@@ -740,6 +740,10 @@ pub struct Response {
     /// The card for a `hover` call (API 4): see [`Response::card`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub card: Option<extend::Card>,
+    /// Its entries in the header bar (API 4, right `status.bar`; `None`: the old ones stay,
+    /// empty: none): see [`Response::status_bar`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_bar: Option<Vec<extend::StatusEntry>>,
 }
 
 /// A timer of the plugin (API 3): every `every_secs` seconds Patina calls the plugin with a
@@ -834,6 +838,13 @@ impl Response {
             card: Some(card),
             ..Self::default()
         }
+    }
+
+    /// Its entries in Patina's header bar (API 4, right `status.bar`; at most
+    /// [`extend::MAX_STATUS`]), replacing the ones before; an empty list takes them away.
+    pub fn status_bar(mut self, entries: Vec<extend::StatusEntry>) -> Self {
+        self.status_bar = Some(entries);
+        self
     }
 
     /// Also starts or changes the timer `name` (API 3): a `timer` call every `every_secs`
@@ -1039,6 +1050,17 @@ mod tests {
         assert_eq!(
             serde_json::to_value(badges).unwrap(),
             serde_json::json!({"pane_badges": [{"host": "web01", "text": "2 alarms", "level": "warning"}]})
+        );
+        let bar = Response::empty().status_bar(vec![
+            extend::StatusEntry::new("3 open", display::Tone::Warning).tip("Open alarms"),
+            extend::StatusEntry::new("ok", display::Tone::Ok),
+        ]);
+        assert_eq!(
+            serde_json::to_value(bar).unwrap(),
+            serde_json::json!({"status_bar": [
+                {"text": "3 open", "level": "warning", "tip": "Open alarms"},
+                {"text": "ok", "level": "ok"}
+            ]})
         );
         let host: Request = serde_json::from_str(
             r#"{"api":4,"call":"menu","menu":"ping","on":"host","live":true,"host":"web01","lang":"en"}"#,

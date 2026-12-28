@@ -10,6 +10,8 @@
 //! * badges in the header row of panes (`pane.badge`): a background answer names hosts and their
 //!   badge (`{"pane_badges": [...]}`); Patina puts them on the panes to those hosts, so the
 //!   plugin never learns which panes are open;
+//! * entries in the header bar (`status.bar`): an answer carries up to two short entries
+//!   (`{"status_bar": [...]}`), shown beside the meter with the plugin named in the tooltip;
 //! * default shortcuts of its commands (`shortcut` in a `[[command]]`, the right `shortcut`).
 //!
 //! Plain Rust without the interface (the fuzz crate compiles it): answers are read and cut to
@@ -35,6 +37,9 @@ pub const MAX_CARD_TITLE: usize = 60;
 /// Lines of a card, and the longest line shown, in characters.
 pub const MAX_CARD_LINES: usize = 8;
 pub const MAX_CARD_LINE: usize = 120;
+/// Title bar entries one plugin may have, and the longest text shown, in characters.
+pub const MAX_STATUS: usize = 2;
+pub const MAX_STATUS_CHARS: usize = 24;
 /// Longest host name a badge may name (as `hosts::validate_host`).
 const MAX_HOST: usize = 253;
 
@@ -95,6 +100,14 @@ pub struct Badge {
     pub tone: Tone,
 }
 
+/// An entry of a plugin in the title bar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusEntry {
+    pub text: String,
+    pub tone: Tone,
+    pub tip: Option<String>,
+}
+
 /// A card on a host name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Card {
@@ -116,6 +129,18 @@ struct RawAnswer {
     pane_badges: Option<serde_json::Value>,
     #[serde(default)]
     card: Option<serde_json::Value>,
+    #[serde(default)]
+    status_bar: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawStatus {
+    text: String,
+    #[serde(default)]
+    level: Option<String>,
+    #[serde(default)]
+    tip: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -190,6 +215,36 @@ pub fn parse_badges(bytes: &[u8]) -> Result<Option<Vec<Badge>>, OutputError> {
     Ok(Some(badges))
 }
 
+/// The title bar entries of an answer (`None` without `status_bar`: the old ones stay; an empty
+/// list takes them away). At most [`MAX_STATUS`]; a broken entry refuses the answer.
+pub fn parse_status_bar(bytes: &[u8]) -> Result<Option<Vec<StatusEntry>>, OutputError> {
+    let Some(value) = raw(bytes).and_then(|raw| raw.status_bar) else {
+        return Ok(None);
+    };
+    let list: Vec<RawStatus> = serde_json::from_value(value)
+        .map_err(|_| invalid("the header bar entries are not in the format of the plugin API"))?;
+    if list.len() > MAX_STATUS {
+        return Err(invalid("too many header bar entries"));
+    }
+    let mut entries = Vec::with_capacity(list.len());
+    for entry in list {
+        let text = super::shown(&entry.text, MAX_STATUS_CHARS * RAW_FACTOR);
+        if text.is_empty() {
+            return Err(invalid("an empty header bar entry"));
+        }
+        let tip = entry
+            .tip
+            .map(|tip| super::shown(&tip, super::display::MAX_TIP_CHARS * RAW_FACTOR))
+            .filter(|tip| !tip.is_empty());
+        entries.push(StatusEntry {
+            text,
+            tone: tone(entry.level.as_deref())?,
+            tip,
+        });
+    }
+    Ok(Some(entries))
+}
+
 /// The card of a `hover` answer (`None`: the plugin has none for the host).
 pub fn parse_card(bytes: &[u8]) -> Result<Option<Card>, OutputError> {
     let Some(value) = raw(bytes).and_then(|raw| raw.card) else {
@@ -222,6 +277,34 @@ pub fn parse_card(bytes: &[u8]) -> Result<Option<Card>, OutputError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn title_bar_entries_are_short_plain_and_at_most_two() {
+        let answer = br#"{"status_bar":[{"text":"3 open\u202e","level":"warning","tip":"Open alarms"},{"text":"ok"}]}"#;
+        let entries = parse_status_bar(answer).unwrap().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].text, "3 open", "hidden characters go");
+        assert_eq!(entries[0].tone, Tone::Warning);
+        assert_eq!(entries[0].tip.as_deref(), Some("Open alarms"));
+        assert_eq!(entries[1].tone, Tone::Info);
+        let long = format!(r#"{{"status_bar":[{{"text":"{}"}}]}}"#, "x".repeat(500));
+        let cut = parse_status_bar(long.as_bytes()).unwrap().unwrap();
+        assert_eq!(cut[0].text.chars().count(), MAX_STATUS_CHARS * RAW_FACTOR);
+        assert_eq!(parse_status_bar(br#"{"actions":[]}"#), Ok(None));
+        assert_eq!(
+            parse_status_bar(br#"{"status_bar":[]}"#),
+            Ok(Some(Vec::new()))
+        );
+        for broken in [
+            r#"{"status_bar":[{"text":"a"},{"text":"b"},{"text":"c"}]}"#,
+            r#"{"status_bar":[{"text":"  "}]}"#,
+            r#"{"status_bar":[{"text":"a","level":"pink"}]}"#,
+            r#"{"status_bar":[{"text":"a","click":"x"}]}"#,
+            r#"{"status_bar":"a"}"#,
+        ] {
+            assert!(parse_status_bar(broken.as_bytes()).is_err(), "{broken}");
+        }
+    }
 
     #[test]
     fn badges_name_valid_hosts_and_a_text() {
