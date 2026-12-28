@@ -29,7 +29,7 @@ use iced::{Element, Length, Task};
 use super::folder::{Excerpt, Folder, Listing, Refused as FolderRefused};
 use super::{
     files_message, first_message, output_message, proposals, read_requests, readonly, stop, tokens,
-    Output, Phase, Proposal, ProposalState, Reach, ReplyState, Run, State, Step, StepRef, Target,
+    Output, Phase, Proposal, ProposalState, Reach, ReplyState, Run, Step, StepRef, Target,
     MAX_FILES, MAX_FILE_BYTES, MAX_INPUT_CHARS, MAX_OUTPUT_BYTES, MAX_PANES, MAX_ROUNDS,
     OUTPUT_LINES, SYSTEM_PROMPT,
 };
@@ -167,6 +167,7 @@ impl App {
                 if rights != Rights::Autonomous {
                     state.rights = rights;
                     state.autonomous_until = None;
+                    state.autonomous_since = None;
                 }
                 return self.agent_advance();
             }
@@ -179,6 +180,7 @@ impl App {
                 if on && state.confirm_autonomous && allowed {
                     state.rights = Rights::Autonomous;
                     state.autonomous_until = Some(Instant::now() + rights::AUTONOMOUS_FOR);
+                    state.autonomous_since = Some(std::time::SystemTime::now());
                     if let Some(run) = state.run.as_mut() {
                         run.steps.push(Step::Note(tr(
                             "Autonomous mode is on for 15 minutes: read-only commands run without asking, but never on a live host.",
@@ -712,6 +714,7 @@ impl App {
             state.rights = Rights::Confirm;
         }
         state.autonomous_until = None;
+        state.autonomous_since = None;
         state.confirm_autonomous = false;
         if let Some(cancel) = state.cancel.take() {
             cancel.store(true, Ordering::Relaxed);
@@ -1177,12 +1180,12 @@ impl App {
                         level: level.clone(),
                     }),
                 };
-                if proposal.auto {
-                    advance.push(Task::done(Message::For(
-                        key,
-                        Box::new(panel_message(Msg::Advance)),
-                    )));
-                }
+                // Goes on with the commands that run alone (and sends their outputs once
+                // none runs), also after one the user approved.
+                advance.push(Task::done(Message::For(
+                    key,
+                    Box::new(panel_message(Msg::Advance)),
+                )));
             }
         }
         Task::batch(advance)
@@ -1282,12 +1285,13 @@ impl App {
         Content {
             title: tr("AI agent").to_owned(),
             buttons,
-            body: self.agent_body(state),
+            body: self.agent_body(win),
             hint: hint.to_owned(),
         }
     }
 
-    fn agent_body<'a>(&'a self, state: &'a State) -> Element<'a, Message> {
+    fn agent_body<'a>(&'a self, win: &'a Win) -> Element<'a, Message> {
+        let state = &win.agent;
         let t = theme::tokens();
         let mut top: Vec<Element<'a, Message>> = Vec::new();
         if let Some(why) = self.agent_blocked() {
@@ -1369,7 +1373,7 @@ impl App {
                 .into(),
             );
             if state.reach == Reach::Several {
-                bottom.push(self.agent_pane_choice(state));
+                bottom.push(agent_pane_choice(win));
             }
             bottom.push(
                 text_input(tr("Folder the agent may read (optional)"), &state.folder)
@@ -1433,29 +1437,6 @@ impl App {
             .into()
     }
 
-    /// The panes of the window to tick for [`Reach::Several`].
-    fn agent_pane_choice<'a>(&'a self, state: &'a State) -> Element<'a, Message> {
-        let rows = self.agent_window_panes().filter_map(|id| {
-            let pane = self.pane_by_id(id)?;
-            let on = state.chosen.contains(&id);
-            let line = row![
-                overlay::checkbox_mark(on),
-                text(shown_short(&Self::pane_label(pane))).size(dim::font_small())
-            ]
-            .spacing(dim::space_xs())
-            .align_y(iced::Alignment::Center);
-            Some(
-                iced::widget::button(line)
-                    .padding([dim::space_xxs(), dim::space_xs()])
-                    .width(Length::Fill)
-                    .on_press(panel_message(Msg::Choose(id, !on)))
-                    .style(theme::button_style(ButtonKind::Ghost))
-                    .into(),
-            )
-        });
-        column(rows).spacing(dim::space_xxs()).into()
-    }
-
     /// Whether the pane of `proposal` is a live host.
     fn agent_live(&self, run: &Run, proposal: &Proposal) -> bool {
         run.target_of(proposal)
@@ -1469,12 +1450,13 @@ impl App {
         for win in self.windows_mut() {
             let state = &mut win.agent;
             if state.rights != Rights::Autonomous
-                || state.autonomous_until.is_some_and(|until| now < until)
+                || state.rights_now(&[], now) == Rights::Autonomous
             {
                 continue;
             }
             state.rights = Rights::Confirm;
             state.autonomous_until = None;
+            state.autonomous_since = None;
             if let Some(run) = state.run.as_mut() {
                 run.steps.push(Step::Note(
                     tr("Autonomous mode has ended; every command needs your approval again.")
@@ -1685,7 +1667,7 @@ impl App {
                         )
                     }
                 }));
-                if run.phase != Phase::Stopped && !proposal.auto {
+                if run.phase != Phase::Stopped {
                     parts.push(action(
                         tr("Send output to the agent"),
                         ButtonKind::Secondary,
@@ -1733,6 +1715,30 @@ fn run_header<'a>(run: &'a Run) -> Element<'a, Message> {
     lines.push(overlay::hint(shown_short(&run.task)));
     lines.push(overlay::hint(run.provider_label.clone()));
     column(lines).spacing(dim::space_xxs()).into()
+}
+
+/// The panes of the window to tick for [`Reach::Several`].
+fn agent_pane_choice<'a>(win: &'a Win) -> Element<'a, Message> {
+    let rows = win
+        .tabs
+        .iter()
+        .flat_map(|tab| tab.panes.iter().map(|(_, pane)| pane))
+        .map(|pane| {
+            let on = win.agent.chosen.contains(&pane.id);
+            let line = row![
+                overlay::checkbox_mark(on),
+                text(shown_short(&App::pane_label(pane))).size(dim::font_small())
+            ]
+            .spacing(dim::space_xs())
+            .align_y(iced::Alignment::Center);
+            iced::widget::button(line)
+                .padding([dim::space_xxs(), dim::space_xs()])
+                .width(Length::Fill)
+                .on_press(panel_message(Msg::Choose(pane.id, !on)))
+                .style(theme::button_style(ButtonKind::Ghost))
+                .into()
+        });
+    column(rows).spacing(dim::space_xxs()).into()
 }
 
 /// What the run does, its requests of the most, and about how many tokens went both ways.

@@ -308,6 +308,9 @@ pub struct State {
     pub rights: Rights,
     /// Until when autonomous mode lasts (set only by the warning's "Switch on").
     pub autonomous_until: Option<Instant>,
+    /// When it was switched on, by the wall clock: `Instant` stands still while the computer
+    /// sleeps, so this keeps it from lasting past its time after a suspend.
+    pub autonomous_since: Option<std::time::SystemTime>,
     /// The warning before autonomous mode is open.
     pub confirm_autonomous: bool,
     pub reach: Reach,
@@ -340,7 +343,14 @@ impl State {
     /// (`forbidden`); autonomous only until its time is up, then as "Run after approval".
     pub fn rights_now(&self, forbidden: &[Rights], now: Instant) -> Rights {
         let mut rights = self.rights;
-        if rights == Rights::Autonomous && self.autonomous_until.is_none_or(|until| now >= until) {
+        let wall_ok = self.autonomous_since.is_some_and(|since| {
+            std::time::SystemTime::now()
+                .duration_since(since)
+                .is_ok_and(|passed| passed < super::rights::AUTONOMOUS_FOR)
+        });
+        if rights == Rights::Autonomous
+            && (!wall_ok || self.autonomous_until.is_none_or(|until| now >= until))
+        {
             rights = Rights::Confirm;
         }
         Rights::allowed(rights, forbidden)
@@ -685,6 +695,13 @@ mod tests {
         // Chosen but never switched on with the warning: as "Run after approval".
         assert_eq!(state.rights_now(&[], now), Rights::Confirm);
         state.autonomous_until = Some(now + std::time::Duration::from_secs(60));
+        // Without the wall clock's start (or with one past the limit, as after a suspend):
+        // over.
+        assert_eq!(state.rights_now(&[], now), Rights::Confirm);
+        state.autonomous_since =
+            std::time::SystemTime::now().checked_sub(super::super::rights::AUTONOMOUS_FOR);
+        assert_eq!(state.rights_now(&[], now), Rights::Confirm);
+        state.autonomous_since = Some(std::time::SystemTime::now());
         assert_eq!(state.rights_now(&[], now), Rights::Autonomous);
         assert_eq!(
             state.rights_now(&[], now + std::time::Duration::from_secs(60)),

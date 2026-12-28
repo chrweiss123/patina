@@ -992,7 +992,7 @@ fn autonomous_needs_the_warning_ends_in_time_and_shows_red() {
         .is_err());
 
     // Its time is up: nothing more runs alone, and the tick ends it in the panel.
-    let until = app.w.agent.autonomous_until;
+    let (until, since) = (app.w.agent.autonomous_until, app.w.agent.autonomous_since);
     app.w.agent.autonomous_until = Instant::now().checked_sub(Duration::from_secs(1));
     assert_eq!(app.agent_rights(), Rights::Confirm);
     assert!(!app.ai_indicator_text(pane).unwrap().contains("autonomous"));
@@ -1003,6 +1003,7 @@ fn autonomous_needs_the_warning_ends_in_time_and_shows_red() {
     // Stop ends it at once, too.
     app.w.agent.rights = Rights::Autonomous;
     app.w.agent.autonomous_until = until;
+    app.w.agent.autonomous_since = since;
     assert_eq!(app.agent_rights(), Rights::Autonomous);
     ui(&mut app, Msg::Stop);
     assert_eq!(app.agent_rights(), Rights::Confirm);
