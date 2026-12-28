@@ -429,6 +429,62 @@ mod tests {
     }
 
     #[test]
+    fn the_host_picker_opens_documentation_links_on_a_click() {
+        use crate::picker;
+        let mut app = app_with_info();
+        let _ = app.open_picker(None);
+        let host = |name: &str| hosts::Host {
+            name: name.into(),
+            user: None,
+            source: hosts::SourceId::History,
+            connect: hosts::Connect::Ssh,
+        };
+        let id = app.w.picker.as_ref().unwrap().load_id;
+        let found = (
+            vec![host("db1"), host("web-7"), host("mail1")],
+            Vec::new(),
+            Arc::default(),
+        );
+        let _ = app.update(Message::Picker(picker::Msg::Loaded(id, Ok(found))));
+        let row = |app: &App, name: &str| {
+            let picker = app.w.picker.as_ref().unwrap();
+            picker.rows().iter().position(|h| h.name == name).unwrap()
+        };
+        let _ = app.view();
+        assert!(opened().is_empty(), "nothing opens before a click");
+        // One link: the pill opens it; the picker stays.
+        let db = row(&app, "db1");
+        let _ = app.update(Message::Picker(picker::Msg::Docs(db)));
+        assert_eq!(opened(), ["https://wiki.example.org/db"]);
+        assert!(app.w.picker.is_some());
+        // Several: listed to pick one.
+        let web = row(&app, "web-7");
+        let _ = app.update(Message::Picker(picker::Msg::Docs(web)));
+        assert!(opened().is_empty());
+        assert!(app.w.picker.as_ref().unwrap().docs_shown().is_some());
+        let _ = app.view();
+        let open = |app: &mut App, text: &str, url: &str| {
+            let message = picker::Msg::OpenDoc(text.into(), url.into());
+            let _ = app.update(Message::Picker(message));
+        };
+        open(&mut app, "Wiki", "https://wiki.example.org/web");
+        assert_eq!(opened(), ["https://wiki.example.org/web"]);
+        // Checked again: no other scheme reaches the opener.
+        open(&mut app, "Wiki", "file:///etc/passwd");
+        assert!(opened().is_empty());
+        assert!(app.w.picker.is_some());
+        // A label that names another host asks first: the picker closes so the question shows.
+        open(
+            &mut app,
+            "https://bank.example.com",
+            "https://wiki.example.org/web",
+        );
+        assert!(opened().is_empty());
+        assert!(app.w.link_confirm.is_some());
+        assert!(app.w.picker.is_none());
+    }
+
+    #[test]
     fn open_documentation_opens_the_one_link_or_shows_them_all() {
         let mut app = app_with_info();
         let right_click = |app: &mut App| {

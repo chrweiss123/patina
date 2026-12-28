@@ -1448,6 +1448,65 @@ mod tests {
     }
 
     #[test]
+    fn the_file_browser_follows_the_folder_a_host_pane_reports() {
+        let host = TempDir::sub("files-follow-host");
+        let local = TempDir::sub("files-follow-local");
+        for dir in ["logs", "etc", "other"] {
+            std::fs::create_dir(host.join(dir)).unwrap();
+        }
+        std::fs::write(host.join("logs/today.log"), b"x").unwrap();
+        let mut app = app_with_host(host.path(), local.path());
+        let report = |app: &mut App, host: &str, path: &str| {
+            app.focused().session.report_cwd_for_test(crate::osc7::Cwd {
+                host: host.into(),
+                path: path.into(),
+            });
+            ui(app, Msg::FollowTick);
+            run_jobs(app);
+        };
+        let dir = |app: &App| app.w.files.at.as_ref().map(|at| at.dir.clone());
+        // Before the panel is connected to the host, nothing is followed (and nothing connects).
+        shortcut(&mut app);
+        report(&mut app, "web01", "/logs");
+        assert!(app.w.files.at.is_none());
+        assert!(app.w.files.jobs.is_empty());
+        key(&mut app, Named::ArrowDown, Modifiers::empty());
+        key(&mut app, Named::Enter, Modifiers::empty());
+        run_jobs(&mut app);
+        assert_eq!(dir(&app).as_deref(), Some("/"));
+        // Connected: the report is followed at the next look.
+        ui(&mut app, Msg::FollowTick);
+        run_jobs(&mut app);
+        assert_eq!(dir(&app).as_deref(), Some("/logs"));
+        assert_eq!(names(&app), ["today.log"]);
+        // A folder moved to by hand stays until the pane's folder changes.
+        ui(&mut app, Msg::Up);
+        run_jobs(&mut app);
+        ui(&mut app, Msg::FollowTick);
+        run_jobs(&mut app);
+        assert_eq!(dir(&app).as_deref(), Some("/"));
+        // Another host in the report (a hop from the pane): ignored.
+        report(&mut app, "db1", "/etc");
+        assert_eq!(dir(&app).as_deref(), Some("/"));
+        // While a question is open the change waits, then it is taken.
+        select(&mut app, "other");
+        let other = app.w.files.selected;
+        ui(&mut app, Msg::Delete(other));
+        report(&mut app, "web01.example.org", "/etc");
+        assert_eq!(dir(&app).as_deref(), Some("/"));
+        assert!(app.w.files.ask.is_some());
+        ui(&mut app, Msg::Cancel);
+        ui(&mut app, Msg::FollowTick);
+        run_jobs(&mut app);
+        assert_eq!(dir(&app).as_deref(), Some("/etc"));
+        // Switched off: nothing follows.
+        app.settings.terminal.files_follow = false;
+        report(&mut app, "web01", "/other");
+        assert_eq!(dir(&app).as_deref(), Some("/etc"));
+        assert!(host.join("other").exists());
+    }
+
+    #[test]
     fn the_file_browser_asks_before_deleting() {
         let host = TempDir::sub("files-app-host");
         let local = TempDir::sub("files-app-local");

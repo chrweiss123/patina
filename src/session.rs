@@ -1334,6 +1334,16 @@ impl Session {
             .clone()
     }
 
+    #[cfg(test)]
+    /// Tests: the shell reported `cwd` with OSC 7.
+    pub fn report_cwd_for_test(&self, cwd: crate::osc7::Cwd) {
+        *self
+            .signals
+            .cwd
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(cwd);
+    }
+
     /// Forgets the progress (the command ended, or the extra was switched off).
     pub fn clear_progress(&self) {
         *self.signals.progress_slot() = (None, false);
