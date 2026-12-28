@@ -5,10 +5,11 @@
 //! An allow-list, never a deny-list: a line passes only when Patina understands all of it.
 //! The line is split the way a POSIX shell would split it, as far as that is needed to refuse
 //! what is not plain: no redirections (`<`, `>`), no command substitution or variables (`$`,
-//! backquotes), no history expansion (`!`), no background jobs, subshells or groups (`&`,
-//! parentheses, braces), no backslashes, no comments, no word that starts with `^` (older fish
-//! redirects with it), no assignments before a command, a single line. Pipes are allowed between allowed programs; `;`, `&&` and `||` join commands
-//! that must each pass. Every program must be on the list by its bare name (no path, so no
+//! backquotes), no history expansion (`!`, also in single quotes: csh and tcsh expand it there),
+//! no background jobs, subshells or groups (`&`, parentheses, braces), no backslashes (also in
+//! single quotes: fish reads `\'` there), no comments, no word that starts with `^` (older fish
+//! redirects with it), no assignments before a command, a single line. Pipes are allowed
+//! between allowed programs; `;`, `&&` and `||` join commands that must each pass. Every program must be on the list by its bare name (no path, so no
 //! `sudo`, no `/tmp/ls`), and some programs only with the options that cannot change
 //! anything (`find` without `-exec` or `-delete`, `sort` without `-o`, `journalctl` and
 //! `systemctl` only to read and with `--no-pager`, `ip` only to show, `ss` only with its
@@ -235,6 +236,8 @@ fn split(line: &str) -> Result<Vec<Vec<Vec<Word>>>, Refusal> {
                         Some('\'') => break,
                         // fish ends no quote at `\'`: the words would differ from the check's.
                         Some('\\') => return Err(Refusal::Backslash),
+                        // csh and tcsh expand history even inside single quotes.
+                        Some('!') => return Err(Refusal::Expansion),
                         Some(c) => current.text.push(c),
                         None => return Err(Refusal::UnclosedQuote),
                     }
@@ -852,7 +855,7 @@ mod tests {
 
     #[test]
     fn quoted_operators_are_text_and_never_split() {
-        // Inside single quotes everything is text; the program is still `grep`.
+        // Inside single quotes everything but `!` and `\\` is text; the program is still `grep`.
         assert_eq!(check("grep 'a; rm -rf / | sh > x' f"), Ok(()));
         assert_eq!(check("grep '$(id)' f"), Ok(()));
         // A quoted name is no assignment, but still no listed program.
@@ -887,6 +890,13 @@ mod tests {
         ] {
             assert_eq!(check(line), Ok(()), "{line}");
         }
+    }
+
+    #[test]
+    fn history_expansion_is_refused_inside_single_quotes_too() {
+        // csh and tcsh expand `!` even inside single quotes (`!rm` runs the last `rm` again).
+        assert_eq!(check("grep '!rm' f"), Err(Refusal::Expansion));
+        assert_eq!(check("grep -v 'a!b' f"), Err(Refusal::Expansion));
     }
 
     #[test]
