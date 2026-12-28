@@ -567,6 +567,10 @@ pub fn migrated_log(kind: Kind, old: u32) -> String {
 mod fixtures;
 
 #[cfg(test)]
+#[path = "upgrade_fixtures.rs"]
+mod upgrade;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_dir::TempDir;
