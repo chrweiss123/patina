@@ -71,6 +71,8 @@ pub enum Kind {
     Info,
     /// A row of the shortcut overview (F1); only listed there, never in the full palette.
     Shortcut,
+    /// A copy of the clipboard history; only listed there (see `cliphistory_app.rs`).
+    Clipboard,
 }
 
 impl Kind {
@@ -90,7 +92,7 @@ impl Kind {
             Kind::Bookmark => Some(tr("Bookmark")),
             Kind::Settings => Some(tr("Settings")),
             Kind::HostList => Some(tr("Host list")),
-            Kind::Info | Kind::Shortcut => None,
+            Kind::Info | Kind::Shortcut | Kind::Clipboard => None,
         }
     }
 
@@ -110,7 +112,7 @@ impl Kind {
             Kind::Bookmark => Some("Bookmark"),
             Kind::Settings => Some("Settings"),
             Kind::HostList => Some("Host list"),
-            Kind::Info | Kind::Shortcut => None,
+            Kind::Info | Kind::Shortcut | Kind::Clipboard => None,
         }
     }
 }
@@ -136,6 +138,10 @@ pub enum Command {
     ClearBookmarks,
     /// The palette with only the focused pane's bookmarks.
     ShowBookmarks,
+    /// Copy the clipboard history's entry with this number again (see `cliphistory_app.rs`).
+    PickClip(u64),
+    /// Forget every entry of the clipboard history.
+    ClearClips,
     /// The settings dialog on one page.
     SettingsPage(Category),
     /// The kept shells of a paired device (on the "Remote access" page).
@@ -511,8 +517,14 @@ pub struct BookmarkInfo {
 
 /// ID prefixes of entries left out of the "recently used" order: they come and go (the
 /// broadcast history has its own order; closed tabs, bookmarks and the shortcut overview's
-/// rows are no commands to repeat).
-const NOT_RECENT: [&str; 4] = [HISTORY_ID_PREFIX, "reopen:", "bookmark:", "shortcut:"];
+/// rows are no commands to repeat; the clipboard history has its own order).
+const NOT_RECENT: [&str; 5] = [
+    HISTORY_ID_PREFIX,
+    "reopen:",
+    "bookmark:",
+    "shortcut:",
+    "clip:",
+];
 
 /// Whether running the entry `id` leaves the "recently used" order alone.
 pub fn skips_recent(id: &str) -> bool {
@@ -1631,7 +1643,7 @@ fn info(out: &mut Vec<PaletteEntry>) {
 
 /// An entry with its title in both languages; `value` fills one placeholder of the title:
 /// `(key, value)` puts `value` in place of `{key}`.
-fn bilingual_entry(
+pub(crate) fn bilingual_entry(
     id: String,
     kind: Kind,
     english: &'static str,

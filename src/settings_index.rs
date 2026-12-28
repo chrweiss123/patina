@@ -194,6 +194,12 @@ pub const ENTRIES: &[Entry] = &[
     .keywords(&["history", "verlauf"]),
     row(Terminal, Some("Scrollback and selection"), "Copy on select")
         .keywords(&["clipboard", "zwischenablage"]),
+    row(
+        Terminal,
+        Some("Scrollback and selection"),
+        "Clipboard history",
+    )
+    .keywords(&["clipboard", "zwischenablage", "verlauf", "history"]),
     part(Terminal, "Images"),
     row(Terminal, Some("Images"), IMAGES).keywords(&["sixel", "kitty", "bilder"]),
     row(Terminal, Some("Images"), "Also in ssh panes").at(Anchor::Row(IMAGES)),

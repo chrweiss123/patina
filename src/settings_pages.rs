@@ -1240,6 +1240,34 @@ pub fn general<'a>(
     ])
 }
 
+/// "Clipboard history": how long Patina keeps its copies (see `cliphistory.rs`); off and locked
+/// when the policy forbids it.
+fn clipboard_history_row(settings: &Settings) -> Element<'_, Message> {
+    let label = tr("Clipboard history").to_owned();
+    if crate::policy::current().locked(crate::policy::Locked::ClipboardHistory) {
+        return setting(label, Some(policy_hint()), locked_switch(false));
+    }
+    let minutes = |count: u32| fill(tr("{count} min"), &[("count", &count.to_string())]);
+    let options = vec![
+        (0, tr("Off").to_owned()),
+        (5, minutes(5)),
+        (15, minutes(15)),
+        (60, minutes(60)),
+    ];
+    setting(
+        label,
+        Some(
+            tr("Patina's own copies, kept only in memory for this long. Copies with a password or key are never kept.")
+                .to_owned(),
+        ),
+        segmented(
+            options,
+            settings.terminal.clipboard_history_minutes,
+            Change::ClipboardHistory,
+        ),
+    )
+}
+
 /// "Keep shells running in the background" (persistent sessions); off and locked when the
 /// policy forbids it.
 fn persistent_sessions_row(settings: &Settings) -> Element<'_, Message> {
@@ -2139,6 +2167,7 @@ pub fn terminal<'a>(
         Some(tr("Also copy to the clipboard when text is selected (the primary selection is always set).").to_owned()),
         switch(settings.terminal.copy_on_select, Change::CopyOnSelect),
     ));
+    history.push(clipboard_history_row(settings));
     page(vec![
         section(
             Some(tr("Cursor")),

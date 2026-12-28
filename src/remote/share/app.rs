@@ -209,7 +209,7 @@ impl App {
                     .and_then(|s| s.invites.iter().find(|i| i.id == invite))
                     .map(|i| i.code.to_string());
                 if let Some(code) = code {
-                    return self.copy_to_clipboard(code);
+                    return self.copy_code_to_clipboard(code);
                 }
             }
             Msg::ConfirmInvite(invite, matches) => {

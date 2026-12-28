@@ -217,6 +217,8 @@ pub enum Change {
     CursorBlink(bool),
     ScrollbackLines(u32),
     CopyOnSelect(bool),
+    /// Minutes copies stay in the clipboard history (0: none).
+    ClipboardHistory(u32),
     /// Programs may show images (kitty graphics, Sixel) ...
     Images(bool),
     /// ... also in ssh panes.
@@ -335,6 +337,7 @@ impl Change {
             Change::CursorBlink(value) => settings.terminal.cursor_blink = value,
             Change::ScrollbackLines(value) => settings.terminal.scrollback_lines = value,
             Change::CopyOnSelect(value) => settings.terminal.copy_on_select = value,
+            Change::ClipboardHistory(value) => settings.terminal.clipboard_history_minutes = value,
             Change::Opacity(value) => settings.appearance.background_opacity = value,
             Change::Blur(value) => settings.appearance.blur = value,
             Change::SoftwareRendering(value) => settings.appearance.software_rendering = value,
@@ -1750,6 +1753,10 @@ mod tests {
             (
                 Change::CopyOnSelect(true),
                 Box::new(|s| s.terminal.copy_on_select = true),
+            ),
+            (
+                Change::ClipboardHistory(60),
+                Box::new(|s| s.terminal.clipboard_history_minutes = 60),
             ),
             (
                 Change::Opacity(85),

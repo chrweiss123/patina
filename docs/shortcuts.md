@@ -37,6 +37,7 @@ Defaults; all of them can be changed (see [Changing shortcuts](#changing-shortcu
 | Ctrl+Shift+Alt+A        | Show or hide the [AI assistant](ai-assistant.md) in the sidebar | `toggle_ai` |
 | Ctrl+Shift+Alt+G        | Show or hide a [plugin sidebar](plugin-sidebars.md) (the one shown last) | `toggle_plugin_panel` |
 | Ctrl+Shift+Alt+K        | Insert the saved password offered at a [password prompt](password-filler.md) (only there; elsewhere the key reaches the program) | `insert_password` |
+| Ctrl+Shift+Alt+V        | Choose one of Patina's recent copies to copy again ([clipboard history](clipboard-history.md)) | `clipboard_history` |
 | Ctrl+Backspace          | Delete the word to the left                    | `delete_word_left` |
 | Ctrl+Delete             | Delete the word to the right                   | `delete_word_right` |
 | Ctrl+Left / Right       | Move one word left / right                     | `word_left`, `word_right` |
