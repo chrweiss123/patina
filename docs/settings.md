@@ -8,98 +8,57 @@ the rows near the visible part, so thousands of entries stay smooth.
 
 | Page               | Option                 | Values (default first)                              |
 |--------------------|------------------------|-----------------------------------------------------|
-| General            | Language               | Automatic, English, Deutsch                         |
-| General            | Check for updates automatically | on / off                                   |
-| General            | Check for updates now  | button: one check at once, the result shows below it (also with the automatic check off) |
-| General            | Restore session        | on / off                                            |
+| General            | Language               | Automatic, English, Deutsch (see [Languages](#languages)) |
+| General            | Check for updates automatically | on / off; "Check for updates now" checks once, also with the automatic check off |
+| General            | Restore session at startup | on / off                                        |
 | General            | Keep shells running in the background | off / on (see [Persistent sessions](persistent-sessions.md)) |
-| General            | One Patina for all windows | on / off (see [One Patina, dropdown window](windows.md#one-patina-dropdown-window)) |
-| General            | Dropdown window        | height, width, screen, always on top, hide when another app gets the focus |
 | General            | Animations             | on / off (subtle fades; also off when GNOME animations are off or `PATINA_NO_ANIMATIONS=1`) |
-| Appearance         | Colour scheme          | Patina Dark, Patina Light, Follow system, the other built-in schemes and your own (see [Colour schemes](colour-schemes.md)) |
+| General            | Dropdown window        | height, width, screen, always on top, hide when another app is focused (see [windows](windows.md#one-patina-dropdown-window)) |
+| General            | One Patina for all windows | on / off                                        |
 | General            | Log level              | info (error, warn, info, debug, trace; `PATINA_LOG` wins) |
-| Appearance         | Font                   | bundled JetBrains Mono, or DejaVu Sans Mono / an installed monospace font |
-| Appearance         | Font size              | 14 (8 to 32)                                        |
-| Appearance         | Ligatures              | off / on (`=>`, `==`, `<=` as one symbol where the font has them; see [Font](fonts.md#ligatures)) |
-| Appearance         | Interface size         | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size (HiDPI scaling comes from the desktop). − and + step by 10; a typed value applies on Enter or when the field is left (Escape or an invalid value keeps the old one) |
-| Appearance         | Background opacity     | 100 % (30 to 100 %): below 100 the terminal area is see-through, see [Transparency](colour-schemes.md#transparency) |
-| Appearance         | Blur behind the terminal | off / on (KDE Plasma on Wayland only)             |
+| Appearance         | Color scheme           | Patina Dark, Patina Light, Follow system, the other built-in schemes and your own (see [Colour schemes](colour-schemes.md)) |
+| Appearance         | Font                   | bundled JetBrains Mono, DejaVu Sans Mono or an installed monospace font; size 14 (8 to 32); ligatures off / on (see [Font](fonts.md)) |
+| Appearance         | Interface size         | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size. − and + step by 10 |
+| Appearance         | Transparency           | background opacity 100 % (30 to 100 %); blur behind the terminal off / on (see [Transparency](colour-schemes.md#transparency)) |
 | Appearance         | Software rendering     | off / on: draw without the graphics card (after a restart; see [Troubleshooting](troubleshooting.md#drawing-is-slow-or-the-window-stays-empty)) |
-| Terminal           | Cursor shape           | Block, Beam, Underline                              |
-| Terminal           | Cursor blink           | off / on                                            |
-| Terminal           | Scrollback lines       | 10000 (0 to 100000)                                 |
-| Terminal           | Shell integration      | on / off (command blocks; takes effect for new panes) |
-| Terminal           | Notify when long commands finish | on / off: a notice in the window and a tab mark (see [Notifications](notifications.md)), and the minimum duration in seconds (10; 1 to 3600) |
-| Terminal           | Also as a desktop notification | off / on (`notify-send`; local panes with the shell integration only) |
-| Terminal           | Copy on select         | off / on (also copies to the clipboard; the primary selection is always set) |
-| Terminal           | Highlight user@host    | on / off (see [user@host in the prompt](user-host.md)) |
-| Terminal           | Show images            | on / off (kitty graphics, Sixel; see [Images](images.md)) |
-| Terminal           | Also in ssh panes      | off / on (only with images on)                      |
-| Terminal           | Input editor           | off / on; suggestions on / off; input history: Kept on disk, This session only, Off; commands kept per host (1000; 10 to 10000); delete one host's history or all (see [Input editor](input-editor.md)) |
-| Terminal           | Saved evidence logs    | button "Show evidence logs…": search, read and export (see [Evidence log](evidence-log.md)) |
-| Terminal           | Start automatically for hosts | empty (never); host patterns separated by commas, as for live hosts |
-| Terminal           | Redact by default      | tokens and passwords; also IP addresses, host names, user names, e-mail addresses, own patterns (see [Redaction](evidence-log.md#redaction)) |
-| Terminal           | Own patterns           | empty; regular expressions, one per line, at most 16 |
-| Terminal           | Folder for evidence logs | in "Advanced": empty = `$XDG_DOCUMENTS_DIR/patina-protokolle`; or an absolute path |
-| Terminal           | Delete evidence logs after | in "Advanced": off / 1 to 365 days |
-| Terminal           | Kitty keyboard protocol | in "Advanced": on / off (programs that ask for it get every key with its modifiers unambiguously; off: classic xterm keys for all programs) |
-| Profiles           | list, editor           | new, duplicate, delete; name, shell, arguments, start directory, colour scheme, variables; use for new tabs (see [Profiles](profiles.md)) |
-| Snippets           | list, editor           | new, duplicate, move, delete; name, description, text with `{{placeholders}}`, send Enter; show in: host names, host lists or groups, profiles, local panes (see [Snippets](snippets.md)) |
-| Hosts & Broadcast  | Sources                | SSH config, host lists, history, Teleport: each on / off (Teleport is only asked when `tsh` is installed and logged in) |
-| Hosts & Broadcast  | Hosts per tab          | 12 (1 to 64)                                        |
-| Hosts & Broadcast  | Layout                 | Grid, spread over tabs; All in one tab              |
-| Hosts & Broadcast  | Keep panes open when a connection ends | on / off (off: a host pane closes when ssh/tsh ends) |
-| Hosts & Broadcast  | Shared ssh connections | Share one connection per host: on / off; Keep an unused connection open for: 5 min (30 s to 1 h); Not for these hosts: host patterns; read only when the system policy forbids it (see [Shared ssh connections](ssh-sharing.md)) |
-| Hosts & Broadcast  | Broadcast on for opened groups | on / off                                    |
-| Hosts & Broadcast  | Live host pattern      | `-live-`, comma-separated (see [Live hosts](live-hosts.md)); a test field shows whether a name counts as live |
-| Hosts & Broadcast  | Commands that need confirmation | built-in list, one per line; "Reset to defaults" |
-| Hosts & Broadcast  | History                | number of entries; "Clear history" (asks first)     |
-| Hosts & Broadcast  | Host lists             | new, edit (name, user: none / own / other, hosts with optional `user@host`, only on this device), delete (asks first) |
-| Hosts & Broadcast  | Host notes             | one per line, "Save notes" / "Revert notes" (see [Host notes](hosts.md#host-notes)) |
-| Hosts & Broadcast  | Saved broadcast selections | add, edit (name, hosts, patterns), delete (see [Saved selections and the broadcast history](broadcast.md#saved-selections-and-the-broadcast-history)) |
-| Hosts & Broadcast  | Broadcast input line   | Compare outputs after input line commands: on / off (see [Comparing the outputs](broadcast.md#comparing-the-outputs)); Keep the broadcast history after a restart: off / on; "Clear broadcast history" |
-| Tunnels            | list, editor           | add, delete; name, kind, SSH host (or choose from your hosts), user, SSH port, jump hosts, listen address and port, target host and port; read only when the system policy allows no tunnels (see [SSH tunnels](tunnels.md)) |
-| VPN                | Import, Profiles       | import a WireGuard `.conf` file (keys into the keyring), remove a profile (asks first); read only when the system policy forbids the VPN (see [VPN for a pane](vpn.md)) |
-| Performance meter  | values, order, thresholds, interval, VPN by type, VPN names | off; see [Performance meter](performance-meter.md) |
-| Extras             | copy, paste, hosts, display and control | each off / on (see [Extras](extras.md)) |
-| Extras             | Context menu           | a tick per entry of the pane menu and the command block menu; "Show all again" (see [Context menu](extras.md#context-menu)) |
+| Terminal           | Cursor                 | Block, Beam, Underline; blink off / on              |
+| Terminal           | Scrollback and selection | 10000 lines (0 to 100000); copy on select off / on (the primary selection is always set) |
+| Terminal           | Images                 | on / off; also in ssh panes off / on (see [Images](images.md)) |
+| Terminal           | Log highlighting       | off / on (see [Log highlighting](log-highlighting.md)) |
+| Terminal           | Notifications          | notify when long commands finish on / off, only for commands that ran at least 10 s (1 to 3600); also as a desktop notification off / on (see [Notifications](notifications.md)) |
+| Terminal           | Input editor           | off / on; suggestions on / off; input history: Kept on disk, This session only, Off; commands kept per host 1000 (10 to 10000); delete a host's history (see [Input editor](input-editor.md)) |
+| Terminal           | Evidence log           | start automatically for hosts, "Show evidence logs…", redact by default, own patterns, folder, delete after (see [Evidence log](evidence-log.md#settings-and-config)) |
+| Terminal           | Presentation mode      | what is masked; all ticked (see [Presentation mode](presentation-mode.md)) |
+| Terminal           | Shell                  | shell integration on / off (for new panes); highlight user@host in the prompt on / off; git info in the pane header on / off; guard CSV copies against formulas on / off |
+| Terminal           | Keyboard               | kitty keyboard protocol on / off (off: classic xterm keys for all programs) |
+| Performance meter  | values, order, clock, thresholds, interval, sources, VPN names | off (see [Performance meter](performance-meter.md)) |
+| Profiles           | list, editor           | name, shell, start directory, color scheme, arguments, environment variables; use for new tabs (see [Profiles](profiles.md)) |
+| Snippets           | list, editor           | name, description, text with `{{placeholders}}`, send Enter, show in (see [Snippets](snippets.md)) |
+| Layouts            | When Patina starts, saved layouts, workspaces | on start: Last session, Start layout, Both (see [Layouts](layouts.md), [Workspaces](workspaces.md)) |
+| Hosts & Broadcast  | Groups                 | 12 hosts per tab (1 to 64); layout: grid spread over tabs, or all in one tab; keep panes open when a connection ends on / off |
+| Hosts & Broadcast  | Shared ssh connections | on / off; keep an unused connection open for 5 min (30 s to 1 h); not for these hosts (see [Shared ssh connections](ssh-sharing.md)) |
+| Hosts & Broadcast  | Live hosts             | pattern `-live-`, a test field, the commands that need confirmation (see [Live hosts](live-hosts.md)) |
+| Hosts & Broadcast  | History, host lists, host notes, saved broadcast selections | see [Hosts](hosts.md) and [Broadcast](broadcast.md) |
+| Hosts & Broadcast  | Sources                | SSH config, host lists, history, Teleport: each on / off (Teleport only with `tsh` installed and logged in) |
+| Hosts & Broadcast  | Broadcast, broadcast input line | broadcast on for opened groups on / off; compare outputs on / off; keep the broadcast history after a restart off / on |
+| Tunnels            | list, editor           | see [SSH tunnels](tunnels.md)                       |
+| VPN                | Import, Profiles       | import a WireGuard `.conf` file, remove a profile (see [VPN for a pane](vpn.md)) |
+| Remote access      | this device, pairing, devices, relays, reachability, paths, sharing | see [Paired devices](remote-devices.md), [Relays and the direct path](remote-paths.md), [Live sharing](sharing.md) |
+| Extras             | copy and paste, hosts and groups, display and control, context menu | each off / on (see [Extras](extras.md)) |
 | Keyboard shortcuts | all actions ([list](shortcuts.md)) | change by pressing the new keys (Backspace: no shortcut); conflicts are reported; reset one or all |
-| Rules              | Automatic runs, allow list, rules, rule log | automatic runs off; rule list with form editor and dry run, suggestions of plugins (see [Rules](rules.md)) |
-| Plugins            | Plugins                | on / off (off: no plugin is loaded); install from file, installed plugins as tiles, the page of a plugin (its settings, rights, servers, channels and token, about), remove, activity (see [Plugins](plugins.md)) |
-| Plugins            | Repositories           | Fetch, available plugins (install, update, replace), the repositories (add with Check, switch off, remove), check for plugin updates once a day: off / on (see [Plugin repositories](plugins.md#plugin-repositories)) |
-| Export & Import    | Export, Import         | areas and file; preview of the changes, Merge or Replace per area (see [Export and import](export-import.md)) |
+| Rules              | automatic runs, allow list, rules, rule log | automatic runs off (see [Rules](rules.md)) |
+| Team library       | libraries, add a library | see [Team library](team-library.md)               |
+| Plugins            | plugins, repositories, install from file | see [Plugins](plugins.md)                  |
+| AI assistant       | assistant, providers, classification levels, redaction, semantic search | all off (see [AI assistant](ai-assistant.md), [Semantic search](semantic-search.md)) |
+| Export & Import    | Export, Import         | see [Export and import](export-import.md)           |
 | Policy             | –                      | read only: what the [system policy](policy.md) holds, or that there is none |
 
-The live host pattern and the command list are applied after a short pause
-in typing, when you switch pages or when you close the dialog. Host lists and
-notes (`$XDG_CONFIG_HOME/patina/hosts.toml`) and the history
-(`$XDG_STATE_HOME/patina/host-history.json`) are separate files, mode 600:
-Save, Delete and Clear write them at once. Before a save rewrites a
-`hosts.toml` with content Patina cannot keep (comments, unknown keys or
-tables, lists without a name or with a duplicate name, notes it drops), the file is first
-copied to `hosts.toml.bak`, as for `config.toml`. Every file Patina keeps is listed in
-[Files and formats](formats.md).
+Rows the system policy holds are read only and say so. The live host pattern and the command
+list apply after a short pause in typing. Host lists and notes (`hosts.toml`) and the history
+(`host-history.json`) are files of their own: Save, Delete and Clear write them at once. Every
+file Patina keeps is listed in [Files and formats](formats.md).
 
-"Follow system" reads the desktop's `color-scheme` from the XDG desktop
-portal (`org.freedesktop.portal.Settings`, namespace `org.freedesktop.appearance`:
-dark, light or no preference) and then listens to its change signal, so a
-switch on the desktop shows at once. Both go through `gdbus` (part of GLib; a
-local process with a fixed argument list, no shell), which runs only while
-something follows the system. "No preference" (what GNOME reports for its
-light style) is decided like `default` below. Without a portal (or without
-`gdbus`) Patina asks `gsettings` for `color-scheme` (`prefer-dark`,
-`prefer-light`), then looks at `$GTK_THEME`. If `color-scheme` is `default`
-(what GNOME Settings writes for "Light"), the `gtk-theme` setting decides: a
-name containing "dark" means dark, any other name light. Without any of these
-hints it falls back to dark. Without a portal Patina asks again every 30
-seconds in the background while "Follow system" is selected; a failed or slow
-call changes nothing. With a fixed scheme nothing is checked.
-
-A shortcut must include Ctrl or Alt (F1 to F12 are exempt). Not assignable:
-Escape, Enter, Alt+C (search bar) and, without Shift/Alt, Ctrl plus a letter,
-Space, 2 to 8 or one of `@ [ \ ] ^ / ?` (terminal control codes such as
-Ctrl+C). Ctrl+Shift with a symbol that produces a control code (Ctrl+Shift+-
-is Ctrl+_, undo in readline) always goes to the terminal.
+Which keys a shortcut may use: see [Keyboard shortcuts](shortcuts.md#changing-shortcuts).
 
 ## Searching the settings
 
@@ -131,7 +90,7 @@ security always stay outside the block.
 |-------------------|------------------------------------------------------------------|
 | General           | One Patina for all windows, log level                            |
 | Appearance        | Blur behind the terminal, software rendering                     |
-| Terminal          | Shell integration, highlight user@host, the minimum duration of "Notify when long commands finish", folder for evidence logs, delete evidence logs after, kitty keyboard protocol |
+| Terminal          | Shell (shell integration, highlight user@host, git info, CSV guard), the minimum duration of notifications, folder for evidence logs, delete evidence logs after, kitty keyboard protocol |
 | Performance meter | Interval, thresholds, sources (VPN, network, disk, mount point, temperature, graphics card), VPN names |
 | Profiles          | Arguments and environment variables of each profile              |
 | Snippets          | "Show in" of each snippet                                        |

@@ -14,23 +14,20 @@ Plugins and their rights, SSH tunnels, Workspaces, VPN profiles (without keys)),
 `workspaces.toml` and `vpn.toml`). It is
 written with mode 600, never over an existing file and never through a link;
 the folder must exist and is left as it is. An export is at most 64 MB.
-An export with VPN profiles is written in format 5, which Patina 2.0.0-alpha.3 or
-newer reads; one with workspaces (but no VPN profiles) in format 4, which Patina 2.0 or
-newer reads; one with SSH tunnels (but no workspaces) in format 3, which Patina 0.12
-or newer reads; without them the format stays as before (2 with rules, else 1), so
-older versions can still read it. The files inside start with the `version`
-line of 1.0; the import preview of 0.9 to 0.13 reports it once per area as an
-unknown setting, which is harmless. All formats: [Files and formats](formats.md).
+The export gets the lowest format that holds its areas, so older versions can still read
+it: 5 with VPN profiles, 4 with workspaces (both need Patina 2.0), 3 with SSH tunnels
+(Patina 0.12), 2 with rules, else 1. All formats: [Files and formats](formats.md).
 
 Never exported: the session, histories, secrets (also the keys of VPN profiles: import
 their `.conf` file again on the other computer), host lists marked "Only on
 this device" (and the notes of hosts only those lists hold), the signing keys
-you trusted, the plugins' action log, the rule log, the settings of plugins,
-the plugin repositories you added and the settings that belong to this
-computer: font size, interface size, blur, software rendering, log level, evidence log folder,
-dropdown screen, meter hardware, VPN names, the switch of automatic rule runs
-(always written as off) and the environment variables of profiles and of
-workspaces.
+you trusted, the plugins' action log and data, the rule log, the settings of plugins,
+the plugin repositories you added, paired devices and relays, the AI assistant's settings,
+team libraries, serial consoles, evidence logs and case files, and the settings that belong
+to this computer: font size, interface size, blur, software rendering, log level, evidence
+log folder, IOC lists, dropdown screen, meter hardware and VPN interfaces, VPN names, the
+switch of automatic rule runs (always written as off) and the environment variables of
+profiles and of workspaces.
 The hosts of lists marked "Only on this device" stay out of the other areas
 too: a layout with a pane on such a host is left out, so is a rule that names
 such a host or list and an SSH tunnel via such a host (as SSH host, jump host
