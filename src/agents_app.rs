@@ -26,7 +26,7 @@ use crate::present_view::text;
 use iced::widget::container;
 use iced::{Element, Length, Subscription, Task};
 
-use crate::agents::{self, State, Tracker};
+use crate::agents::{self, AgentInfo, State, Tracker};
 use crate::broadcast::Origin;
 use crate::i18n::{fill, tr};
 use crate::notify::{self, TabMark};
@@ -125,48 +125,6 @@ impl Pane {
         if let Some(tracker) = &mut self.agent.tracker {
             tracker.typed(now);
         }
-    }
-}
-
-/// The text of an agent's state.
-fn state_text(state: State) -> &'static str {
-    match state {
-        State::Working => tr("working"),
-        State::Waiting => tr("waiting for input"),
-    }
-}
-
-/// An agent as the palette lists it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AgentInfo {
-    pub pane: PaneId,
-    pub program: &'static str,
-    pub state: State,
-    /// Where it runs (window, tab, pane name), already masked in presentation mode.
-    pub place: String,
-    /// How long it is in its state, as text.
-    pub since: String,
-}
-
-/// The palette entries of the running agents: "Coding agent: claude · waiting for input", the
-/// place and since when as the hint. Choosing one shows the pane.
-pub fn palette_entries(agents: &[AgentInfo], out: &mut Vec<crate::palette_entries::PaletteEntry>) {
-    use crate::palette_entries::{Command, Kind, PaletteEntry};
-    for agent in agents {
-        out.push(PaletteEntry {
-            dimmed: false,
-            id: format!("agent:{}", agent.pane),
-            kind: Kind::Agent,
-            title: format!(
-                "{} · {}",
-                fill(tr("Coding agent: {program}"), &[("program", agent.program)]),
-                state_text(agent.state)
-            ),
-            alt_title: None,
-            hint: Some(format!("{} · {}", agent.place, agent.since)),
-            shortcut: None,
-            command: Command::ShowPane(agent.pane),
-        });
     }
 }
 
@@ -634,22 +592,5 @@ mod tests {
             panic!("one pane");
         };
         assert_eq!(*agent, None);
-    }
-
-    #[test]
-    fn palette_entries_name_the_program_and_show_the_pane() {
-        let infos = [AgentInfo {
-            pane: 7,
-            program: "claude",
-            state: State::Waiting,
-            place: "2: build".into(),
-            since: "since 0:42".into(),
-        }];
-        let mut out = Vec::new();
-        palette_entries(&infos, &mut out);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].title, "Coding agent: claude · waiting for input");
-        assert_eq!(out[0].hint.as_deref(), Some("2: build · since 0:42"));
-        assert_eq!(out[0].command, crate::palette_entries::Command::ShowPane(7));
     }
 }

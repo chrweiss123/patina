@@ -422,7 +422,7 @@ pub struct Snapshot<'a> {
     pub comfort: ComfortInfo,
     pub tabs: Vec<TabInfo>,
     /// The coding agents running in panes, those that wait first.
-    pub agents: Vec<crate::agents_app::AgentInfo>,
+    pub agents: Vec<crate::agents::AgentInfo>,
     pub lists: Vec<ListInfo>,
     /// The focused pane has command marks to jump between.
     pub can_jump_prompts: bool,
@@ -713,7 +713,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     vpn(snapshot, &mut entries);
     tmux(snapshot, &mut entries);
     tabs(snapshot, &mut entries);
-    crate::agents_app::palette_entries(&snapshot.agents, &mut entries);
+    crate::agents::palette_entries(&snapshot.agents, &mut entries);
     reopen(snapshot, &mut entries);
     bookmarks(snapshot, &mut entries);
     editor_history(snapshot, &mut entries);

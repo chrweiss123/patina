@@ -33,6 +33,7 @@ mod patina {
         pub mod levels;
         pub mod provider;
     }
+    pub mod agents;
     pub mod anim;
     pub mod blocks;
     pub mod bookmarks;
@@ -186,6 +187,7 @@ mod patina {
     pub mod settings_search;
     pub mod settings_selections;
     pub mod settings_snippets;
+    pub mod settings_tools;
     pub mod settings_transfer;
     pub mod settings_tunnels;
     pub mod settings_ui;
@@ -212,6 +214,7 @@ mod patina {
     pub mod tmux_cm;
     pub mod tmux_layout;
     pub mod toast;
+    pub mod toolcheck;
     pub mod transfer;
     pub mod tunnel_list;
     pub mod tunnels;
