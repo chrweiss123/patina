@@ -1179,7 +1179,11 @@ fn menu_widget<'a>(
         }
         for extra in extras {
             row_index += 1;
-            rows.push(extra_widget(extra, plugins, highlight == Some(row_index - 1)));
+            rows.push(extra_widget(
+                extra,
+                plugins,
+                highlight == Some(row_index - 1),
+            ));
         }
     }
     overlay::card(column(rows).spacing(0), CardKind::Menu, anim)

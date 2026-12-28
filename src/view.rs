@@ -1476,7 +1476,11 @@ impl TerminalView<'_> {
             let head = if card.title.is_empty() {
                 shown_card.plugin.clone()
             } else {
-                format!("{} · {}", shown_card.plugin, shown(&card.title, MAX_CARD_TITLE))
+                format!(
+                    "{} · {}",
+                    shown_card.plugin,
+                    shown(&card.title, MAX_CARD_TITLE)
+                )
             };
             rows.push((head, crate::plugin_display::tone_color(card.tone)));
             for line in card.lines.iter().filter(|line| !line.is_empty()) {
@@ -1495,8 +1499,14 @@ impl TerminalView<'_> {
         if room < size * 4.0 || height + 2.0 * margin > frame.height() {
             return;
         }
-        let on_left =
-            hyperlinks::pill_on_left(pointer.x, pointer.y, frame.width(), frame.height(), width, height);
+        let on_left = hyperlinks::pill_on_left(
+            pointer.x,
+            pointer.y,
+            frame.width(),
+            frame.height(),
+            width,
+            height,
+        );
         let origin = Point::new(
             if on_left {
                 margin
@@ -2788,7 +2798,8 @@ mod tests {
             loghl: None,
             present: None,
             time_hover: true,
-            host_watch: false,
+            // A plugin watching host names (API 4) goes with the Ctrl+click extra here.
+            host_watch: host_links,
             host_cards: None,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
@@ -3514,6 +3525,39 @@ mod tests {
             panic!("{result:?}");
         };
         assert_eq!(url, "https://plain.example/x");
+    }
+
+    #[test]
+    fn host_names_under_the_pointer_are_reported_only_while_plugins_watch() {
+        let pane = pane_with("ping root@web01.example.com https://www.example.org/\r\n");
+        let hover = |state: &mut ViewState, watch, x| {
+            mouse_event_with(
+                &pane,
+                state,
+                true,
+                (false, watch),
+                moved(at(x, 10.0)),
+                at(x, 10.0),
+            )
+            .and_then(|(event, _)| match event {
+                Some(ViewEvent::HostHover(host)) => Some(host),
+                _ => None,
+            })
+        };
+        let mut state = super::tests::state();
+        // Without the user, which no plugin gets.
+        assert_eq!(
+            hover(&mut state, true, 105.0),
+            Some(Some("web01.example.com".to_owned()))
+        );
+        // Another position on the same name: nothing new.
+        assert_eq!(hover(&mut state, true, 115.0), None);
+        // A host inside a URL is none.
+        assert_eq!(hover(&mut state, true, 335.0), Some(None));
+        assert_eq!(hover(&mut state, true, 590.0), None);
+        // Nobody watches: nothing is reported.
+        let mut state = super::tests::state();
+        assert_eq!(hover(&mut state, false, 105.0), None);
     }
 
     #[test]

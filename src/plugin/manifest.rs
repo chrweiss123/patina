@@ -588,13 +588,19 @@ fn menu_defs(manifest: &Manifest, drafts: Vec<TableDraft>) -> Result<Vec<MenuDef
     for mut draft in drafts {
         let id = match take(&mut draft.values, "id") {
             None => return Err(ManifestError::Missing("menu.id")),
-            Some(Value::Str(id)) if valid_name(&id) && !menus.iter().any(|known| known.id == id) => {
+            Some(Value::Str(id))
+                if valid_name(&id) && !menus.iter().any(|known| known.id == id) =>
+            {
                 id
             }
             Some(_) => return Err(ManifestError::Invalid("menu.id")),
         };
         let title = required_line(take(&mut draft.values, "title"), "menu.title", MAX_TITLE)?;
-        let title_de = one_line_text(take(&mut draft.values, "title_de"), "menu.title_de", MAX_TITLE)?;
+        let title_de = one_line_text(
+            take(&mut draft.values, "title_de"),
+            "menu.title_de",
+            MAX_TITLE,
+        )?;
         let on = match take(&mut draft.values, "on") {
             None => return Err(ManifestError::Missing("menu.on")),
             Some(Value::Str(on)) => On::from_id(&on).ok_or(ManifestError::Invalid("menu.on"))?,

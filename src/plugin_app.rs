@@ -1203,7 +1203,12 @@ impl App {
 
     /// Calls plugin `name` in the background; the answer comes back as `Msg::Reply`. A command,
     /// status or refresh call of an API 2 plugin runs as a fetch exchange.
-    pub(crate) fn call_plugin(&self, name: &str, call: Call, pane: Option<PaneId>) -> Task<Message> {
+    pub(crate) fn call_plugin(
+        &self,
+        name: &str,
+        call: Call,
+        pane: Option<PaneId>,
+    ) -> Task<Message> {
         let kind = match &call {
             Call::Command { .. } => Kind::Command,
             Call::Snippets => Kind::Snippets,

@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 use iced::Task;
 
 use crate::i18n::{fill, tr};
+use crate::keymap::{self, PluginCommand};
 use crate::plugin::actlog::Outcome;
 use crate::plugin::api::Call;
 use crate::plugin::extend::{self, Badge, Card, On};
@@ -392,7 +393,10 @@ impl App {
     }
 
     /// The pills of the badges for a pane to `host`, for its header row (`None`: none).
-    pub(crate) fn pane_badges_view(&self, host: Option<&str>) -> Option<iced::Element<'_, Message>> {
+    pub(crate) fn pane_badges_view(
+        &self,
+        host: Option<&str>,
+    ) -> Option<iced::Element<'_, Message>> {
         let badges = self.pane_badges(host);
         if badges.is_empty() {
             return None;
@@ -415,5 +419,356 @@ impl App {
                 .align_y(iced::Alignment::Center)
                 .into(),
         )
+    }
+
+    /// The commands with a default shortcut of the plugins that may have shortcuts (`shortcut`)
+    /// and commands (`palette`), for the keymap.
+    fn plugin_key_commands(&self) -> Vec<PluginCommand> {
+        let lang = crate::i18n::language();
+        self.plugins
+            .list
+            .iter()
+            .filter(|plugin| {
+                plugin.installed.manifest.api >= 4
+                    && plugin.may(Right::Shortcut)
+                    && plugin.may(Right::Palette)
+            })
+            .flat_map(|plugin| {
+                plugin
+                    .installed
+                    .manifest
+                    .commands
+                    .iter()
+                    .filter_map(move |command| {
+                        let default = keymap::Chord::parse(command.shortcut.as_deref()?).ok()?;
+                        Some(PluginCommand {
+                            id: keymap::plugin_id(plugin.name(), &command.id),
+                            label: fill(
+                                tr("{plugin}: {entry}"),
+                                &[
+                                    ("plugin", plugin.title()),
+                                    ("entry", command.title_in(lang)),
+                                ],
+                            ),
+                            default,
+                        })
+                    })
+            })
+            .collect()
+    }
+
+    /// Hands the keymap the plugin commands with shortcuts (after plugins loaded or their
+    /// rights changed, and after the keymap was built anew).
+    pub(crate) fn sync_plugin_keys(&mut self) {
+        let commands = self.plugin_key_commands();
+        if self.keymap.plugin_commands() != commands.as_slice() {
+            self.keymap.set_plugin_commands(commands);
+        }
+    }
+
+    /// A key that is the shortcut of a plugin command: the command runs as from the palette.
+    pub(crate) fn plugin_shortcut_key(
+        &mut self,
+        key: &iced::keyboard::Key,
+        modifiers: iced::keyboard::Modifiers,
+        text: Option<&str>,
+    ) -> Option<Task<Message>> {
+        let id = self.keymap.plugin_for(key, modifiers, text)?.to_owned();
+        let (plugin, command) = id.strip_prefix(keymap::PLUGIN_PREFIX)?.split_once('.')?;
+        Some(self.run_plugin_command(plugin, command))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use iced::keyboard::{Key, Modifiers};
+
+    use crate::plugin::actlog::Outcome;
+    use crate::plugin::{fixtures, CallError, Caller, Right};
+    use crate::plugin_app::{Kind, Msg as PluginMsg, Plugins};
+    use crate::view::ViewEvent;
+    use crate::{menu, App, Message};
+
+    /// Every extension of API 4.
+    const MANIFEST: &str = r#"api = 4
+name = "alarms"
+title = "Alarms"
+version = "1"
+author = "a"
+description = "d"
+rights = ["palette", "status", "menu.pane", "menu.selection", "menu.host", "hover.host", "pane.badge", "shortcut"]
+
+[[command]]
+id = "show"
+title = "Show alarms"
+shortcut = "ctrl+alt+j"
+
+[[menu]]
+id = "pane-alarms"
+title = "Alarms of this pane"
+on = "pane"
+
+[[menu]]
+id = "look-up"
+title = "Look up"
+on = "selection"
+
+[[menu]]
+id = "host-alarms"
+title = "Alarms of this host"
+on = "host"
+"#;
+
+    /// Answers nothing (the calls of these tests are never run).
+    struct Silent;
+
+    impl Caller for Silent {
+        fn call(&self, _: &str, _: Vec<u8>, _: Duration) -> Result<Vec<u8>, CallError> {
+            Err(CallError::Stopped)
+        }
+    }
+
+    fn app_with(manifest: &str) -> App {
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::with(vec![fixtures::installed_from(manifest)], Arc::new(Silent));
+        app.sync_plugin_keys();
+        app
+    }
+
+    fn revoke(app: &mut App, right: Right) {
+        let plugin = app.plugins.find_mut("alarms").expect("installed");
+        plugin.installed.grants.rights.remove(&right);
+    }
+
+    /// The labels of the plugin entries of a right click into the focused pane.
+    fn right_click(app: &mut App) -> Vec<String> {
+        let id = app.focused().id;
+        let _ = app.update(Message::View(
+            id,
+            ViewEvent::ContextMenu {
+                position: iced::Point::new(10.0, 20.0),
+                block: None,
+            },
+        ));
+        let state = app.w.menu.expect("the menu opens");
+        let rows = menu::choices(&state, &app.keymap);
+        let plugin_rows = rows
+            .iter()
+            .filter(|row| matches!(row, Some(menu::Message::Plugin(_))))
+            .count();
+        assert_eq!(plugin_rows, app.w.menu_plugins.len());
+        app.w
+            .menu_plugins
+            .iter()
+            .map(|entry| entry.label.clone())
+            .collect()
+    }
+
+    fn busy(app: &App) -> bool {
+        app.plugins.find("alarms").is_some_and(|plugin| plugin.busy)
+    }
+
+    #[test]
+    fn menu_entries_show_with_the_plugin_name_and_only_with_their_right_and_target() {
+        let mut app = app_with(MANIFEST);
+        // No selection, no host: the pane entry only, named after the plugin.
+        assert_eq!(right_click(&mut app), ["Alarms: Alarms of this pane"]);
+        // A host name under the pointer brings the host entry.
+        let id = app.focused().id;
+        app.w.hover_host = Some((id, "web01".into()));
+        let labels = right_click(&mut app);
+        assert_eq!(labels.len(), 2, "{labels:?}");
+        let host = &app.w.menu_plugins[1];
+        assert_eq!(host.host.as_deref(), Some("web01"));
+        assert!(
+            app.w.menu_plugins[0].host.is_none(),
+            "a pane entry gets no host"
+        );
+        // With a selection the selection entry too.
+        let mut state = menu::State {
+            can_copy: true,
+            ..menu::State::at(iced::Point::ORIGIN)
+        };
+        app.finish_plugin_menu(id, &mut state);
+        assert_eq!(state.plugin_entries, 3);
+        // A click on the host entry calls the plugin (it is busy until the answer).
+        assert_eq!(app.w.menu_plugins[2].on, crate::plugin::extend::On::Host);
+        let _ = app.run_plugin_menu(2);
+        assert!(busy(&app));
+        let _ = app.update(Message::Plugin(PluginMsg::Reply {
+            plugin: "alarms".into(),
+            load: app.plugins.generation,
+            kind: Kind::Menu(crate::plugin::extend::On::Host),
+            pane: Some(id),
+            result: Ok(br#"{"actions":[]}"#.to_vec()),
+        }));
+        assert!(!busy(&app));
+        assert_eq!(
+            fixtures::outcomes(&app, Right::MenuHost).last(),
+            Some(&Outcome::Ok)
+        );
+        // Without a selection the selection entry calls nothing.
+        app.w.menu_plugins = app.plugin_menu_entries(id, true);
+        let _ = app.run_plugin_menu(1);
+        assert!(!busy(&app), "nothing selected");
+        // An index from nowhere does nothing.
+        let _ = app.run_plugin_menu(9);
+        assert!(!busy(&app));
+        // Without the rights: nothing.
+        for right in [Right::MenuPane, Right::MenuHost] {
+            revoke(&mut app, right);
+        }
+        assert!(right_click(&mut app).is_empty());
+        // A right taken away after the menu opened refuses the click.
+        let mut app = app_with(MANIFEST);
+        let _ = right_click(&mut app);
+        revoke(&mut app, Right::MenuPane);
+        let _ = app.run_plugin_menu(0);
+        assert!(!busy(&app));
+        assert_eq!(
+            fixtures::outcomes(&app, Right::MenuPane).last(),
+            Some(&Outcome::Refused)
+        );
+    }
+
+    #[test]
+    fn cards_come_once_per_host_are_cached_and_limited() {
+        let mut app = app_with(MANIFEST);
+        assert!(app.plugins_watch_hosts());
+        let id = app.focused().id;
+        let _ = app.plugin_hover(id, Some("Web01".into()));
+        assert_eq!(
+            fixtures::outcomes(&app, Right::HoverHost),
+            [Outcome::Ok],
+            "asked once"
+        );
+        // While it is asked, another name asks nothing.
+        let _ = app.plugin_hover(id, Some("db1".into()));
+        assert_eq!(fixtures::outcomes(&app, Right::HoverHost).len(), 1);
+        let card = r#"{"card":{"title":"web01","lines":["2 alarms"],"level":"warning"}}"#;
+        let answer = |app: &mut App, host: &str, json: &str| {
+            let _ = app.update(Message::Plugin(PluginMsg::Hovered {
+                plugin: "alarms".into(),
+                load: app.plugins.generation,
+                host: host.into(),
+                result: Arc::new(Ok(json.as_bytes().to_vec())),
+            }));
+        };
+        answer(&mut app, "web01", card);
+        // Shown only in that pane, for that name, with the plugin's title.
+        let _ = app.plugin_hover(id, Some("web01".into()));
+        let (host, cards) = app.plugin_cards(id).expect("a card");
+        assert_eq!(host, "web01");
+        assert_eq!(cards[0].plugin, "Alarms");
+        assert_eq!(cards[0].card.lines, ["2 alarms"]);
+        assert_eq!(app.plugin_cards(crate::session::PaneId::default()), None);
+        // Cached: hovering it again asks nothing.
+        assert_eq!(fixtures::outcomes(&app, Right::HoverHost).len(), 1);
+        let _ = app.plugin_hover(id, None);
+        assert_eq!(app.plugin_cards(id), None);
+        // A broken card counts as the plugin's failure.
+        let _ = app.plugin_hover(id, Some("db1".into()));
+        answer(&mut app, "db1", r#"{"card":{"html":"<b>"}}"#);
+        assert_eq!(
+            fixtures::outcomes(&app, Right::HoverHost).last(),
+            Some(&Outcome::Failed)
+        );
+        // At most HOVER_MAX calls a minute.
+        for n in 0..super::HOVER_MAX {
+            let host = format!("h{n}");
+            let _ = app.plugin_hover(id, Some(host.clone()));
+            answer(&mut app, &host, "{}");
+        }
+        assert_eq!(
+            fixtures::outcomes(&app, Right::HoverHost).last(),
+            Some(&Outcome::RateLimited)
+        );
+        // Without the right: no card, no call.
+        revoke(&mut app, Right::HoverHost);
+        let _ = app.plugin_hover(id, Some("web01".into()));
+        assert_eq!(app.plugin_cards(id), None);
+    }
+
+    #[test]
+    fn badges_go_to_the_panes_of_the_hosts_they_name() {
+        let mut app = app_with(MANIFEST);
+        let status = |app: &mut App, json: &str| {
+            let _ = app.update(Message::Plugin(PluginMsg::Reply {
+                plugin: "alarms".into(),
+                load: app.plugins.generation,
+                kind: Kind::Status,
+                pane: None,
+                result: Ok(json.as_bytes().to_vec()),
+            }));
+        };
+        status(
+            &mut app,
+            r#"{"pane_badges":[{"host":"web01","text":"2 alarms","level":"error"}]}"#,
+        );
+        let badges = app.pane_badges(Some("WEB01"));
+        assert_eq!(badges.len(), 1);
+        assert_eq!(badges[0].0, "Alarms");
+        assert!(app.pane_badges(Some("db1")).is_empty());
+        assert!(app.pane_badges(None).is_empty());
+        assert!(app.pane_badges_view(Some("web01")).is_some());
+        // An answer without badges keeps them; an empty list takes them away.
+        status(&mut app, r#"{"actions":[]}"#);
+        assert_eq!(app.pane_badges(Some("web01")).len(), 1);
+        // Without the right they are not shown and new ones are refused.
+        revoke(&mut app, Right::PaneBadge);
+        assert!(app.pane_badges(Some("web01")).is_empty());
+        status(&mut app, r#"{"pane_badges":[]}"#);
+        assert_eq!(
+            fixtures::outcomes(&app, Right::PaneBadge).last(),
+            Some(&Outcome::Refused)
+        );
+    }
+
+    #[test]
+    fn a_command_shortcut_runs_the_command_only_with_its_rights() {
+        let mut app = app_with(MANIFEST);
+        assert_eq!(app.keymap.plugin_commands().len(), 1);
+        let key = Key::Character("j".into());
+        let mods = Modifiers::CTRL | Modifiers::ALT;
+        assert!(app.plugin_shortcut_key(&key, mods, None).is_some());
+        assert!(busy(&app), "the command runs");
+        // A rebuilt keymap knows it again.
+        let keys = app.settings.keys.clone();
+        let _ = app.rebuild_keymap(&keys);
+        assert_eq!(app.keymap.plugin_commands().len(), 1);
+        revoke(&mut app, Right::Shortcut);
+        app.sync_plugin_keys();
+        assert!(app.keymap.plugin_commands().is_empty());
+        assert!(app.plugin_shortcut_key(&key, mods, None).is_none());
+    }
+
+    /// Mandatory: an API 3 plugin runs as before and gets none of it.
+    #[test]
+    fn an_api_three_plugin_gets_nothing_of_api_four() {
+        let three = "api = 3\nname = \"alarms\"\ntitle = \"Alarms\"\nversion = \"1\"\nauthor = \"a\"\ndescription = \"d\"\nrights = [\"palette\", \"status\"]\n\n[[command]]\nid = \"show\"\ntitle = \"Show alarms\"\n";
+        let mut app = app_with(three);
+        assert!(!app.plugins_watch_hosts());
+        assert!(right_click(&mut app).is_empty());
+        assert!(app.keymap.plugin_commands().is_empty());
+        // Its answers are read as before: `pane_badges` is no key of API 3.
+        let _ = app.update(Message::Plugin(PluginMsg::Reply {
+            plugin: "alarms".into(),
+            load: app.plugins.generation,
+            kind: Kind::Status,
+            pane: None,
+            result: Ok(br#"{"pane_badges":[{"host":"web01","text":"x"}],"actions":[{"header":{"text":"3"}}]}"#.to_vec()),
+        }));
+        assert!(app.pane_badges(Some("web01")).is_empty());
+        assert_eq!(
+            app.w.plugin_items.len(),
+            1,
+            "the header element still shows"
+        );
+        // A command runs as before.
+        let _ = app.run_plugin_command("alarms", "show");
+        assert!(busy(&app));
     }
 }

@@ -245,9 +245,10 @@ mod tests {
 
     #[test]
     fn cards_are_plain_lines_within_limits() {
-        let card = parse_card(br#"{"card":{"title":"web01","lines":["CPU high","\u001b[31mred"]}}"#)
-            .unwrap()
-            .unwrap();
+        let card =
+            parse_card(br#"{"card":{"title":"web01","lines":["CPU high","\u001b[31mred"]}}"#)
+                .unwrap()
+                .unwrap();
         assert_eq!(card.title, "web01");
         assert_eq!(card.lines.len(), 2);
         assert!(!card.lines[1].contains('\u{1b}'), "no control characters");

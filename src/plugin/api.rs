@@ -1259,6 +1259,45 @@ mod tests {
     /// A plugin built with the SDK cleans its text with the SDK's set; if that set missed a
     /// character Patina refuses, the whole answer would be refused and the plugin suspended.
     #[test]
+    fn menu_and_hover_calls_carry_only_what_their_kind_hands_over() {
+        use super::super::extend::On;
+        let json = |call: &Call| -> serde_json::Value {
+            serde_json::from_slice(&request_json(call, 4, Lang::En)).unwrap()
+        };
+        let menu = |on, selection: Option<&str>, host: Option<&str>| Call::Menu {
+            id: "look-up".into(),
+            on,
+            live: true,
+            selection: selection.map(str::to_owned),
+            host: host.map(str::to_owned),
+        };
+        let pane = json(&menu(On::Pane, None, None));
+        assert_eq!(pane["call"], "menu");
+        assert_eq!(pane["menu"], "look-up");
+        assert_eq!(pane["on"], "pane");
+        assert_eq!(pane["live"], true);
+        for key in ["selection", "host", "screen", "pane"] {
+            assert!(pane.get(key).is_none(), "{key}");
+        }
+        let selection = json(&menu(On::Selection, Some("error 42"), None));
+        assert_eq!(selection["selection"], "error 42");
+        assert!(selection.get("host").is_none());
+        let host = json(&menu(On::Host, None, Some("web01")));
+        assert_eq!(host["host"], "web01");
+        assert!(host.get("selection").is_none());
+        let hover = json(&Call::Hover {
+            host: "web01".into(),
+        });
+        assert_eq!(hover["call"], "hover");
+        assert_eq!(hover["host"], "web01");
+        assert!(hover.get("live").is_none() && hover.get("menu").is_none());
+        // Neither makes requests; a menu answer may type (a command's rules), a hover one not.
+        assert_eq!(menu(On::Pane, None, None).fetch_origin(), None);
+        assert!(menu(On::Pane, None, None).may_send() && !menu(On::Pane, None, None).may_publish());
+        assert!(!Call::Hover { host: "x".into() }.may_send());
+    }
+
+    #[test]
     fn the_sdk_removes_exactly_the_characters_a_send_may_not_hold() {
         for c in (0..=0x10_FFFF).filter_map(char::from_u32) {
             assert_eq!(

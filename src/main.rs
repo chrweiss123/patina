@@ -2363,6 +2363,7 @@ impl App {
     ) -> Vec<String> {
         let (keymap, notices) = Keymap::from_overrides(overrides);
         self.keymap = keymap;
+        self.sync_plugin_keys();
         notices
     }
 
@@ -5063,6 +5064,12 @@ impl App {
             }
             return self.run_action(action);
         }
+        // The shortcut of a plugin command (API 4), only while no input field is open.
+        if self.open_field().is_none() {
+            if let Some(task) = self.plugin_shortcut_key(key, modifiers, text) {
+                return task;
+            }
+        }
         // While an input field is open, nothing reaches the shell. If the field lost
         // the focus (a click on the title bar or a search button, another pane), the
         // key puts it back. Keys a field does not take (Ctrl+D, Tab, Up) end here too.
@@ -6571,7 +6578,10 @@ impl App {
                     &self.keymap,
                     appear(anim::Key::Menu),
                     win.menu_highlight,
-                    win.menu_plugins.iter().map(|entry| entry.label.clone()).collect(),
+                    win.menu_plugins
+                        .iter()
+                        .map(|entry| entry.label.clone())
+                        .collect(),
                 )
                 .map(Message::Menu),
             );
