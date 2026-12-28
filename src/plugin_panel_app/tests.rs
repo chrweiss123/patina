@@ -557,6 +557,17 @@ fn sidebars_that_open_each_other_never_loop() {
     assert_eq!(open(&app).panel, "filters");
     assert_eq!(open(&app).calling, None);
     assert_eq!(refused(&app), before + 1);
+    // A selection or a filter edit in B never switches the sidebar: refused and logged.
+    let _ = app.update(panel_message(Msg::Click("b".into())));
+    answer(
+        &mut app,
+        &json!({"panel": [{"type": "button", "id": "b", "label": "Back"}, table(3)]}),
+    );
+    let before = refused(&app);
+    let _ = app.update(panel_message(Msg::Select("alarms".into(), "r1".into())));
+    answer(&mut app, &back);
+    assert_eq!(open(&app).panel, "filters");
+    assert_eq!(refused(&app), before + 1);
     // A click of the user in B may open A again.
     let _ = app.update(panel_message(Msg::Click("b".into())));
     answer(&mut app, &back);

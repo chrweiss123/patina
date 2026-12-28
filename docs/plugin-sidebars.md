@@ -28,9 +28,8 @@ sidebar stays open), a click into the sidebar takes it again.
   invert for filter rules) send what you did to the plugin; see the plugin's own description.
 - **F5** or the clock button in the title reads the sidebar again.
 
-What a plugin may do from its sidebar, the first three only after something you did in the
-sidebar (opening it, a button, a row action, submitting a form; never on a selection or while
-you type):
+What a plugin may do from its sidebar, only after something you did in the sidebar (opening
+it, a button, a row action, submitting a form; never on a selection or while you type):
 
 - open a pane to a host, the same way as the host picker: Patina checks the host name and
   the user again and starts ssh or tsh without a shell; the protection of live hosts applies
