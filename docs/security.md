@@ -25,6 +25,11 @@
   pane you [share](sharing.md), to the devices you share it with; a plugin
   with screen reading and network access could, which is why it is marked as
   powerful.
+- All HTTPS of Patina (update check, plugins, plugin repositories, AI
+  providers) uses one TLS stack, rustls with AWS-LC, and offers the hybrid
+  post-quantum key exchange X25519MLKEM768 first; servers without it get
+  classical TLS. Relays get only the hybrid groups (unless you turn "Outer
+  layer post-quantum only" off).
 - A [VPN for a pane](vpn.md) runs that pane's shell in a user and network
   namespace of its own, without root: only the tunnel's routes, no way out while
   it is down, its own DNS only inside the namespace. Its keys are only in the

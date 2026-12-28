@@ -1357,10 +1357,17 @@ the network.
 - `curve25519-dalek` 5.1: ristretto255 for CPace in pairing. The CPace code is
   our own (draft-irtf-cfrg-cpace, checked against its test vectors); the
   AVX-512 backend is refused at build time.
-- `rustls` with `aws-lc-rs` (AWS): TLS 1.3 to relays and in the relay, with
-  the hybrid post-quantum groups; AWS-LC is always built from the locked
-  source. `rcgen` makes the relay's throwaway ML-DSA-87 certificate.
-- `rustls` with `ring`: TLS for the update check and plugin network access.
+- `rustls` with `aws-lc-rs` (AWS): Patina's only TLS stack, its provider
+  always set explicitly. TLS 1.3 to relays and in the relay with the hybrid
+  post-quantum groups (only those, with "Outer layer post-quantum only");
+  every other HTTPS client (update check, plugin network access and
+  repositories, AI providers) offers X25519MLKEM768 first, then
+  SECP384R1MLKEM1024, and classical groups only for servers without a hybrid
+  one. AWS-LC is always built from the locked source. `rcgen` makes the
+  relay's throwaway ML-DSA-87 certificate.
+- `ring` is in the build only because `boringtun` needs it for one
+  constant-time comparison; it is no TLS or crypto provider anywhere, and
+  `cargo deny` refuses it everywhere else.
 - `minisign-verify`: the Ed25519 signature check of updates and plugin
   repositories.
 - `getrandom`, `zeroize`, `subtle`: randomness of the operating system, wiping
@@ -1597,6 +1604,11 @@ See also the [Security](docs/security.md) page of the documentation.
   (a text match on the prompt).
 - Remote access needs the clocks of paired devices within an hour of each
   other; with a larger difference they may not reach each other.
+- HTTPS servers without a hybrid post-quantum group (still many plugin
+  targets and some AI providers) get classical TLS: such a connection could
+  be recorded now and broken by a future quantum computer. The update check
+  and the plugin repositories carry signed data, so this exposes contents,
+  not integrity.
 - A relay and the network see the sizes and timing of remote access and
   live sharing (frames are not padded); a relay can drop frames. Register
   several relays to route around one.
@@ -1619,7 +1631,7 @@ CI runs on every push to `main`, every pull request and every release tag:
 - `cargo clippy` and `cargo fmt --check` (also of the fuzz crate); findings
   fail the run.
 - `cargo deny` (licences, sources, duplicate crates, known vulnerabilities,
-  unsound and unmaintained crates; configuration and exceptions with reasons in
+  unsound and unmaintained crates, OpenSSL and a second TLS stack; configuration and exceptions with reasons in
   `deny.toml`) and `cargo audit`. Both also run once a week, so new advisories
   show up without a code change. The plugin SDK and examples are checked with
   their own `examples/plugins/deny.toml`, which allows only permissive
