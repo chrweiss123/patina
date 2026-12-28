@@ -176,16 +176,29 @@ An offer without an acceptable suite is refused, never answered with a weaker on
   (below) followed by the address. The relay checks that the address is the hash of the public
   key and verifies the signature; otherwise it answers *access denied* after the brake's wait,
   counts a failed attempt for the client address and closes the connection. Nobody can claim an
-  address without its key, and a registration cannot be replayed on another connection. A valid
-  registration of an address that another connection **with the same access key** holds takes
-  it over (a device back from sleep whose old connection has not timed out yet): frames go to the
-  new connection, the old one can no longer send from the address, and its *Unregister* or its
-  end never frees it. A connection with another access key gets *address in use* (code 5), even
-  with a valid proof: the first holder keeps the address. That matters for a typed pairing code,
-  whose address key anyone can derive from the rendezvous id: another client of the relay cannot
-  take an active rendezvous over. It can still squat a rendezvous address before the responder
-  registers it; the responder then gets *address in use* and the pairing fails visibly, without
-  a guess at the secret. The pairing rendezvous is an address like any other: a typed code
+  address without its key, and a registration cannot be replayed on another connection.
+- A registration also carries a **takeover guard**: a second hybrid public key and its signature
+  (context `patina-relay takeover guard v1`) over the same transcript and address. Its seed is
+  `HKDF-SHA-512(salt = "patina-relay guard key v1", ikm = the device's own address key at that
+  relay, info = "guard seed" ‖ address)`, 64 bytes; the own address key is random per relay and
+  known only to the device, so the guard is different for every address and every relay, and a
+  peer that can derive a contact or rendezvous address key cannot derive it. The relay checks the
+  guard's signature like the address key's (a bad one is denied and braked) and keeps
+  `SHA3-256("patina-relay guard v1" ‖ guard key)` with the route, in memory only. A valid
+  registration of an address that another connection holds takes it over only when its guard is
+  the holder's (compared in constant time), whatever access key either connection uses: the same
+  device back from sleep, or with a newly redeemed access key (Patina keeps the address key when
+  it redeems an invitation for a relay it knows). The old connection is then closed at once, so
+  its other addresses are free for the new one too. Without the same guard the answer is
+  *address in use* (code 5): the first holder keeps the address, also against a paired device
+  with the same access key that can derive a contact address key, and against anyone who knows a
+  typed pairing code, whose address key can be derived from the rendezvous id. A registration
+  without a guard (from a client before 2.0.0-beta.2; the field is simply missing at the end) is
+  accepted, but such an address is never taken over; such a client waits for its old connection
+  to time out. A client can still squat a free address whose key it knows: a rendezvous before
+  the responder registers it (the responder then gets *address in use* and the pairing fails
+  visibly, without a guess at the secret), or a contact address while its device is offline,
+  which only the squatting paired device itself sends to. The pairing rendezvous is an address like any other: a typed code
   derives its key from the 20-bit rendezvous id, a QR code carries the address of a random key
   that only the showing device holds.
 - The relay has an **identity key** (hybrid Ed25519 + ML-DSA-87, as device keys) that devices
@@ -242,7 +255,7 @@ mode one binary message each):
 | 2 | Auth | device → relay | public key [2624], signature [4691] |
 | 12 | Redeem | device → relay | code (u32 length, ≤ 64 bytes), public key [2624], signature [4691] |
 | 3 | AuthOk | relay → device | – |
-| 4 | Register | device → relay | address [16], public key [2624], signature [4691] |
+| 4 | Register | device → relay | address [16], public key [2624], signature [4691], optional guard: public key [2624], signature [4691] |
 | 5 | Unregister | device → relay | address [16] |
 | 13 | Registered | relay → device | address [16] |
 | 6 | Send | device → relay | from [16], to [16], payload (u32 length, ≤ 128 KiB) |

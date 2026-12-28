@@ -362,26 +362,29 @@ impl Job {
         if self.pq_only && !link.outer().pq {
             return Err(LinkError::NotPq);
         }
-        let address = link.register(&credentials.address_key)?;
+        let own = credentials.address_key.clone();
         drop(credentials);
+        let address = link.register(&own, &own)?;
         self.shared
             .addresses
             .lock()
             .unwrap()
             .insert(self.relay.name.clone(), address);
         let mut mine = vec![address];
-        self.hold_contacts(link.as_mut(), &mut mine)?;
+        self.hold_contacts(link.as_mut(), &own, &mut mine)?;
         self.set(RelayState::Connected {
             outer: link.outer().clone(),
         });
-        self.pump(link.as_mut(), &address, &mut mine)
+        self.pump(link.as_mut(), &own, &mut mine)
     }
 
     /// Registers the contact addresses that are not held yet and gives back those no longer
-    /// wanted (a blocked or removed device, a past day); `mine[0]` is this device's own address.
+    /// wanted (a blocked or removed device, a past day); `mine[0]` is this device's own address,
+    /// the one of `own`.
     fn hold_contacts(
         &self,
         link: &mut dyn RelayLink,
+        own: &patina_link::AddressKey,
         mine: &mut Vec<Addr>,
     ) -> Result<(), LinkError> {
         let wanted = (self.contacts)(&self.relay);
@@ -397,7 +400,7 @@ impl Job {
         *mine = kept;
         for (key, addr) in wanted.iter().zip(&addresses) {
             if !mine.contains(addr) {
-                mine.push(link.register(key)?);
+                mine.push(link.register(key, own)?);
             }
         }
         Ok(())
@@ -406,9 +409,10 @@ impl Job {
     fn pump(
         &self,
         link: &mut dyn RelayLink,
-        address: &Addr,
+        own: &patina_link::AddressKey,
         mine: &mut Vec<Addr>,
     ) -> Result<(), LinkError> {
+        let address = mine[0];
         let mut quiet = Instant::now();
         let mut refreshed = Instant::now();
         loop {
@@ -416,12 +420,12 @@ impl Job {
                 return Ok(());
             }
             if refreshed.elapsed() >= REFRESH {
-                self.hold_contacts(link, mine)?;
+                self.hold_contacts(link, own, mine)?;
                 refreshed = Instant::now();
             }
             while let Ok(out) = self.rx.try_recv() {
                 match out {
-                    Out::Send { to, payload } => link.send(address, &to, &payload)?,
+                    Out::Send { to, payload } => link.send(&address, &to, &payload)?,
                 }
                 quiet = Instant::now();
             }
@@ -547,7 +551,12 @@ pub(crate) mod tests {
             &self.outer
         }
 
-        fn register(&mut self, key: &patina_link::AddressKey) -> Result<Addr, LinkError> {
+        fn register(
+            &mut self,
+            key: &patina_link::AddressKey,
+            // The guard comes from the own key, which differs per relay (link's tests).
+            _own: &patina_link::AddressKey,
+        ) -> Result<Addr, LinkError> {
             self.alive()?;
             // What the relay sees: the address and the public half of its key.
             let addr = key.address().0;

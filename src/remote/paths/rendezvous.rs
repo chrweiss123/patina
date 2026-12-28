@@ -153,6 +153,7 @@ impl RelayRendezvous {
                         pq_only,
                         &credentials.access_key,
                         &address_key,
+                        &credentials.address_key,
                         leg,
                         &out_rx,
                         &inbox_tx,
@@ -194,6 +195,7 @@ fn run_leg(
     pq_only: bool,
     access_key: &str,
     address_key: &AddressKey,
+    own: &AddressKey,
     leg: usize,
     out: &mpsc::Receiver<(Addr, Vec<u8>)>,
     inbox: &mpsc::Sender<Arrived>,
@@ -203,7 +205,7 @@ fn run_leg(
     if pq_only && !link.outer().pq {
         return Err(LinkError::NotPq);
     }
-    let me = link.register(address_key)?;
+    let me = link.register(address_key, own)?;
     while !stop.load(Ordering::SeqCst) {
         loop {
             match out.try_recv() {

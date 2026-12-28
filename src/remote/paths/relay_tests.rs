@@ -133,8 +133,12 @@ fn an_invitation_gives_an_access_key_and_frames_pass_the_relay() {
     // The outer layer: the strongest hybrid group, bound to this connection.
     assert!(a.outer().pq && a.outer().bound);
     assert_eq!(a.outer().group.as_deref(), Some("secp384r1MLKEM1024"));
-    assert_eq!(a.register(&pc.address_key).unwrap(), pc.address());
-    b.register(&laptop.address_key).unwrap();
+    assert_eq!(
+        a.register(&pc.address_key, &pc.address_key).unwrap(),
+        pc.address()
+    );
+    b.register(&laptop.address_key, &laptop.address_key)
+        .unwrap();
     a.send(&pc.address(), &laptop.address(), b"sealed").unwrap();
     let got = loop {
         if let Some(e) = b.recv(Duration::from_millis(50)).unwrap() {
@@ -199,7 +203,7 @@ fn websocket_mode_works_too() {
     let c = store.get(&entry.fingerprint, false).unwrap().unwrap();
     let mut link = RelayConnector.connect(&entry, true, &c.access_key).unwrap();
     assert!(link.outer().pq);
-    link.register(&c.address_key).unwrap();
+    link.register(&c.address_key, &c.address_key).unwrap();
     link.ping().unwrap();
     let got = loop {
         if let Some(e) = link.recv(Duration::from_millis(50)).unwrap() {
@@ -371,6 +375,6 @@ fn only_post_quantum_refuses_a_relay_without_a_hybrid_group() {
             bound: true
         }
     );
-    link.register(&patina_link::AddressKey::generate().unwrap())
-        .unwrap();
+    let own = patina_link::AddressKey::generate().unwrap();
+    link.register(&own, &own).unwrap();
 }

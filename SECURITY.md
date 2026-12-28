@@ -1273,7 +1273,8 @@ the network.
   leave the device, and the relay stores only a hash of their public half, so
   a leaked relay configuration or state folder grants nobody access.
   Addresses are derived from a key of their owner: nobody can register or take
-  over another device's address without a valid proof of that key. Contact
+  over another device's address without a valid proof of that key (and a
+  held address also needs its holder's takeover guard, see below). Contact
   addresses can only be computed by the two devices of a pairing; they change
   daily, differ per relay, and are given back within 30 seconds when a device
   is blocked or removed. With "Outer layer post-quantum only" (on by default)
@@ -1286,9 +1287,13 @@ the network.
   volume (never the client address), bounds every connection's buffers,
   limits connections and bandwidth per key and per address (IPv6 per /64),
   and brakes failed attempts. Behind a reverse proxy it reads the client address only from the
-  one configured header. A held address is taken over only by a connection
-  with the same access key (a device back from sleep), so nobody can take
-  over a pairing rendezvous. Revoking a key ends its connections within seconds,
+  one configured header. A held address is taken over only with a proof of the
+  holder's takeover guard, a key derived from the device's own address key
+  at that relay (the same device back from sleep or with a new access key;
+  its old connection is closed then). An address key alone or a shared
+  access key is not enough, so neither a paired device nor anyone who knows
+  a typed pairing code can take over a contact address or a rendezvous.
+  Addresses of clients before 2.0.0-beta.2 (no guard) are never taken over. Revoking a key ends its connections within seconds,
   even when the device stops reading. It refuses a state folder that others
   can read and makes its changes durable. The container runs distroless as
   user 65532, read-only, without capabilities and with a seccomp profile; its

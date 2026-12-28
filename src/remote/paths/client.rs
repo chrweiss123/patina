@@ -84,9 +84,14 @@ impl LinkError {
 /// One connection to a relay, after its identity was checked and the access key accepted.
 pub trait RelayLink: Send {
     fn outer(&self) -> &OuterLayer;
-    /// Claims the address of `key` at this relay (the relay checks a signature by the key);
-    /// returns the address.
-    fn register(&mut self, key: &patina_link::AddressKey) -> Result<Addr, LinkError>;
+    /// Claims the address of `key` at this relay (the relay checks a signature by the key and
+    /// one by the address's takeover guard, which comes from `own`, this device's own address
+    /// key there); returns the address.
+    fn register(
+        &mut self,
+        key: &patina_link::AddressKey,
+        own: &patina_link::AddressKey,
+    ) -> Result<Addr, LinkError>;
     /// Gives an address of this connection back (the relay drops frames for it from then on).
     fn unregister(&mut self, addr: &Addr) -> Result<(), LinkError>;
     /// Passes a sealed frame from our address to `to`.

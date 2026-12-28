@@ -149,9 +149,13 @@ impl RelayLink for Link {
         &self.outer
     }
 
-    fn register(&mut self, key: &patina_link::AddressKey) -> Result<Addr, LinkError> {
+    fn register(
+        &mut self,
+        key: &patina_link::AddressKey,
+        own: &patina_link::AddressKey,
+    ) -> Result<Addr, LinkError> {
         self.client
-            .register(key)
+            .register(key, own)
             .map(|a| a.0)
             .map_err(|e| error(e, self.pq_only))
     }
