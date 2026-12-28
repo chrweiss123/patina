@@ -66,6 +66,8 @@ mod graphics;
 mod group;
 mod group_app;
 mod guard;
+mod host_info;
+mod host_info_app;
 mod hostcopy;
 mod hostcopy_app;
 mod hostdialog;
@@ -625,6 +627,8 @@ struct Pane {
     host: Option<String>,
     /// The user's note about `host`, shown in the header row (see `notes_app.rs`).
     note: Option<String>,
+    /// The host info card over the pane while it is open (see `host_info_app.rs`).
+    info: Vec<host_info::Entry>,
     /// Best-effort copy of the command line typed into this pane, fed with the
     /// bytes actually sent to it (see `guard::LineBuffer`).
     line: guard::LineBuffer,
@@ -1139,6 +1143,11 @@ struct App {
     case: Option<case_card::Open>,
     /// The user's host notes from `hosts.toml`, shown beside the hosts (see `notes_app.rs`).
     host_notes: Arc<hosts::lists::Notes>,
+    /// Host info: notes and documentation links (see `host_info_app.rs`).
+    host_info: Arc<Vec<host_info::Entry>>,
+    /// `host-info.toml` (next to the config file), watched for hand edits; no path: none
+    /// (tests).
+    info_file: WatchedFile,
     /// Export and import of the settings (see `transfer_app.rs`).
     transfer: transfer_app::State,
     /// The SSH tunnels that run, and their hidden consoles (see `tunnel_app.rs`).
@@ -1347,6 +1356,8 @@ enum Message {
     Picker(picker::Msg),
     /// The host notes were read again (see `notes_app.rs`).
     HostNotes(Arc<hosts::lists::Notes>),
+    /// The host info card or a link of it (see `host_info_app.rs`).
+    HostInfo(host_info_app::Msg),
     /// Message from the command palette.
     Palette(palette::Msg),
     /// Message from the "Search in all panes" card.
@@ -1803,6 +1814,9 @@ impl App {
         );
         // The saved layouts too (the name of the start layout is in the config file).
         let layouts_path = config_path.as_deref().map(layouts::path_beside);
+        let info_path = config_path
+            .as_deref()
+            .map(|path| path.with_file_name(host_info::FILE));
         if let Some(path) = &layouts_path {
             match layouts::reload_from(path) {
                 layouts::Reload::Loaded(loaded) => {
@@ -1945,6 +1959,8 @@ impl App {
             failures: failures::Failures::default(),
             case: None,
             host_notes: Arc::new(notes_app::read()),
+            host_info: Arc::new(host_info_app::read(info_path.as_deref()).0),
+            info_file: WatchedFile::new(info_path),
             transfer: transfer_app::State::new(),
             tunnels: tunnel_app::Tunnels::default(),
             // Tests never reach the real runtime folder: they set a socket of their own.
@@ -3842,6 +3858,7 @@ impl App {
             Message::HostDialog(message) => return self.host_dialog_message(message),
             Message::Picker(message) => return self.picker_message(message),
             Message::HostNotes(notes) => self.set_host_notes(&notes),
+            Message::HostInfo(msg) => return self.host_info_message(msg),
             Message::Palette(message) => return self.palette_message(message),
             Message::AllSearch(message) => return self.all_search_message(message),
             Message::AllSearchRun(generation) => return self.all_search_run(generation),
@@ -3883,6 +3900,7 @@ impl App {
                 self.reload_workspaces();
                 self.reload_layouts();
                 self.reload_selections();
+                self.reload_host_info();
                 return self.sync_plugins_setting();
             }
             Message::NoticesDismiss => {
@@ -6282,6 +6300,12 @@ impl App {
         } else {
             canvas
         };
+        // The host info card over the top of the terminal while it is open.
+        let canvas: Element<'_, Message> = if pane.info.is_empty() {
+            canvas
+        } else {
+            iced::widget::stack![canvas, host_info_app::card(id, &pane.info)].into()
+        };
         // The input editor's list of suggestions over the terminal, right above its bar.
         let canvas: Element<'_, Message> = match editor_app::list_overlay(pane, metrics) {
             Some(list) => iced::widget::stack![
@@ -7038,6 +7062,7 @@ impl App {
             .chain(self.layouts_file.path.iter())
             .chain(self.selections.path.iter())
             .chain(self.themes_dir.path.iter())
+            .chain(self.info_file.path.iter())
             .cloned()
             .collect();
         if !watched.is_empty() {
@@ -8108,6 +8133,7 @@ impl App {
             let mut pane = self.spawn_disconnected(size, launch, Some(member.title))?;
             pane.live = member.live;
             pane.note = self.note_for(member.host.as_deref());
+            pane.info = self.host_info_card(member.host.as_deref());
             pane.host = member.host;
             self.connect_after_stop(pane.id);
             return Some(pane);
@@ -8135,6 +8161,7 @@ impl App {
         pane.launched = true;
         pane.live = member.live;
         pane.note = self.note_for(member.host.as_deref());
+        pane.info = self.host_info_card(member.host.as_deref());
         pane.host = member.host;
         pane.launch = member.launch;
         if pane.launch.is_some() {
@@ -9152,6 +9179,7 @@ impl App {
         pane.launched = true;
         pane.live = guard::is_live(&launch.host, &self.settings.broadcast.live_pattern);
         pane.note = self.note_for(Some(launch.host.as_str()));
+        pane.info = self.host_info_card(Some(launch.host.as_str()));
         pane.host = Some(launch.host.clone());
         pane.status = connection::Status::Disconnected;
         pane.launch = Some(launch);
@@ -10688,6 +10716,7 @@ impl Pane {
             live: false,
             host: None,
             note: None,
+            info: Vec::new(),
             line: guard::LineBuffer::new(),
             ring: None,
             broadcast_excluded: false,

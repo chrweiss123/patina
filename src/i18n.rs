@@ -45,6 +45,7 @@ mod de_guard;
 mod de_hostdialog;
 mod de_hostinfo;
 mod de_hostlists;
+mod de_hostnotes;
 mod de_hosts;
 mod de_images;
 mod de_jobs;
@@ -106,7 +107,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 95] = [
+const TABLES: [&[(&str, &str)]; 96] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
@@ -198,6 +199,7 @@ const TABLES: [&[(&str, &str)]; 95] = [
     de_library::ENTRIES,
     de_plugin_display::ENTRIES,
     de_hostinfo::ENTRIES,
+    de_hostnotes::ENTRIES,
     de_runtime::ENTRIES,
     de_trust::ENTRIES,
     de_panels::ENTRIES,

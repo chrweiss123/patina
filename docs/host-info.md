@@ -1,0 +1,60 @@
+# Host info: notes and documentation links
+
+Host info keeps longer notes and documentation links for hosts, host name
+patterns and host lists or groups. (The short one-line [host notes](hosts.md#host-notes)
+beside a host stay as they are.)
+
+## Where it shows
+
+- **When a host pane opens:** a card at the top right of the pane with every
+  entry that fits the host, warnings first. The × closes it; it does not come
+  back by itself.
+- **[Host cockpit](host-cockpit.md):** a host with host info has an "Info" or
+  "Warning" badge; the highlighted host (its host card) shows the notes and the
+  link buttons.
+
+The browser opens only when you click a link (a link in the text or a link button), only for `http` and `https` addresses, and never
+through a shell. In [presentation mode](presentation-mode.md) the texts and links
+are hidden; only the level and the name show.
+
+## The file
+
+Host info lives in `host-info.toml` next to `config.toml`
+(`~/.config/patina/host-info.toml`). Edit it with any editor; Patina reads it
+again within two seconds of a change.
+
+```toml
+version = 1
+
+[[info]]
+name = "Web servers"
+hosts = ["web01", "web-*"]          # host names or globs (* and ?)
+lists = ["Production"]              # host lists (their hosts) and groups (their tabs)
+level = "warning"                   # "info" (the default) or "warning"
+text = '''
+Maintenance window **Tuesdays 6:00**: ask in `#ops` first.
+- Restart: [runbook](https://wiki.example.org/web/restart)
+'''
+links = ["Wiki https://wiki.example.org/web", "https://bookstack.example.org/books/web"]
+```
+
+- `name` (at most 80 characters) is required and must be unique (case does
+  not matter). An entry needs at least one entry in `hosts` or `lists` and a
+  `text` or a link. Matching works as for [snippet scopes](snippets.md).
+- `text` is Markdown: `#` headings, paragraphs, list items (`-`, `*`, `+`,
+  `1.`), fenced code blocks, `**bold**`, `*italic*`, `` `code` `` and
+  `[label](https://…)`. Everything else shows as written. At most 8000
+  characters; control and invisible characters are removed.
+- `links`: at most 16, each an `http` or `https` address, optionally after a
+  label (`"Wiki https://…"`).
+- An entry that breaks a rule is left out and a notice says how many were;
+  Patina never rewrites such a file. The file is read up to 256 KiB and 500
+  entries.
+
+## Team library
+
+Host info is a content type of the [team library](team-library.md): each entry
+is one file `host-info/<name>.toml` in the format above. "Add to library"
+offers your entries; a fetch shows what would change and applies only after
+your review, with conflicts per entry. A library never writes over a
+`host-info.toml` that has entries Patina cannot read.

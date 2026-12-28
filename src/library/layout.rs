@@ -8,6 +8,7 @@
 //! runbooks/<slug>.md            one runbook each (Markdown, as in the runbooks folder)
 //! hosts/<slug>.toml             one host list each, in the format of hosts.toml
 //! rules/<slug>.toml             one rule each, in the format of rules.toml (always off)
+//! host-info/<slug>.toml         one host info entry each, in the format of host-info.toml
 //! plugin-data/<plugin>/<key>.txt  one value of a plugin's store (a key under `shared/`)
 //! ```
 //!
@@ -52,15 +53,17 @@ pub enum Kind {
     HostList,
     Rule,
     PluginData,
+    HostInfo,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [
+    pub const ALL: [Kind; 6] = [
         Kind::Snippet,
         Kind::Runbook,
         Kind::HostList,
         Kind::Rule,
         Kind::PluginData,
+        Kind::HostInfo,
     ];
 
     /// The folder of the kind in the repository.
@@ -71,6 +74,7 @@ impl Kind {
             Kind::HostList => "hosts",
             Kind::Rule => "rules",
             Kind::PluginData => "plugin-data",
+            Kind::HostInfo => "host-info",
         }
     }
 
@@ -78,7 +82,7 @@ impl Kind {
         match self {
             Kind::Runbook => ".md",
             Kind::PluginData => ".txt",
-            Kind::Snippet | Kind::HostList | Kind::Rule => ".toml",
+            Kind::Snippet | Kind::HostList | Kind::Rule | Kind::HostInfo => ".toml",
         }
     }
 
@@ -90,6 +94,7 @@ impl Kind {
             Kind::HostList => tr("Host list"),
             Kind::Rule => tr("Rule"),
             Kind::PluginData => tr("Plugin data"),
+            Kind::HostInfo => tr("Host info"),
         }
     }
 }

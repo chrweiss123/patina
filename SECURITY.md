@@ -1162,6 +1162,21 @@ every key.
   clone inside is written by git under that folder. Only counts and kinds are
   logged.
 
+## Host info (2.1)
+
+- **Text from others is only shown.** `host-info.toml` may come from a team
+  library. It is read with a size cap (256 KiB, 500 entries); an entry that
+  breaks a rule is left out and the file is then never rewritten. Texts keep only
+  line breaks and tabs: control and invisible (direction) characters are removed.
+  The Markdown subset renders headings, lists, emphasis, code and links; nothing
+  in a note runs or is sent anywhere.
+- **Links open only on a click.** Only `http` and `https` addresses are kept
+  (`links::validate_link`, checked again before opening); they open through the
+  same opener as other links, as one argument without a shell. Nothing opens when
+  a card shows.
+- **Presentation mode** hides the texts and links of every entry (a note may hold
+  anything); only the level and the name, masked as usual, show.
+
 ## Remote access, relays and live sharing (2.0)
 
 Remote access lets your other Patina devices reach this one, to watch, type or
