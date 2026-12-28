@@ -31,33 +31,59 @@ fn fingerprint(url: &str) -> String {
 }
 
 /// `secret` as the keyring keeps it, bound to `url`; `None` when it gets too long.
-pub fn bind(url: &str, secret: &Token) -> Option<Token> {
+fn bind(url: &str, secret: &Token) -> Option<Token> {
     Token::new(&format!("{}#{}", fingerprint(url), secret.expose()))
 }
 
 /// What the keyring kept, read for `url`: the secret when it was saved for `url`, `None` when
 /// it was saved for another address or without one.
-pub fn unbind(url: &str, kept: &Token) -> Option<Token> {
+fn unbind(url: &str, kept: &Token) -> Option<Token> {
     kept.expose()
         .split_once('#')
         .filter(|(print, _)| *print == fingerprint(url))
         .and_then(|(_, secret)| Token::new(secret))
 }
 
-/// A key of this provider is saved, but for another address.
-fn other_address() -> SecretError {
-    SecretError::Failed(
-        tr("The API key was saved for another address of this provider; enter it again in Settings → AI assistant.")
-            .to_owned(),
-    )
+/// The secret in `slot` for `url`, if one is saved; one saved for another address (or without
+/// one) is the error `other_address`, never handed out.
+pub fn get_bound(
+    store: &dyn SecretStore,
+    slot: &str,
+    attr: &str,
+    url: &str,
+    other_address: &str,
+) -> Result<Option<Token>, SecretError> {
+    match store.get(slot, attr)? {
+        None => Ok(None),
+        Some(kept) => unbind(url, &kept)
+            .map(Some)
+            .ok_or_else(|| SecretError::Failed(other_address.to_owned())),
+    }
+}
+
+/// Saves `secret` in `slot`, bound to `url` (named `label` in the keyring's list).
+pub fn set_bound(
+    store: &dyn SecretStore,
+    slot: &str,
+    attr: &str,
+    label: &str,
+    url: &str,
+    secret: &Token,
+) -> Result<(), SecretError> {
+    let bound = bind(url, secret)
+        .ok_or_else(|| SecretError::Failed(tr("The key is too long to be saved.").to_owned()))?;
+    store.set(slot, attr, label, &bound)
 }
 
 /// The key of provider `id` for its URL `url`, if one is saved (for another address: an error).
 pub fn get(store: &dyn SecretStore, id: &str, url: &str) -> Result<Option<Token>, SecretError> {
-    match store.get(&slot(id), KEY_ATTR)? {
-        None => Ok(None),
-        Some(kept) => unbind(url, &kept).map(Some).ok_or_else(other_address),
-    }
+    get_bound(
+        store,
+        &slot(id),
+        KEY_ATTR,
+        url,
+        tr("The API key was saved for another address of this provider; enter it again in Settings → AI assistant."),
+    )
 }
 
 /// Whether a key for `url` is saved (one for another address counts as none).
@@ -79,9 +105,7 @@ pub fn set(
     key: &Token,
 ) -> Result<(), SecretError> {
     let label = format!("Patina AI provider “{name}”: API key");
-    let bound = bind(url, key)
-        .ok_or_else(|| SecretError::Failed(tr("The key is too long to be saved.").to_owned()))?;
-    store.set(&slot(id), KEY_ATTR, &label, &bound)
+    set_bound(store, &slot(id), KEY_ATTR, &label, url, key)
 }
 
 pub fn delete(store: &dyn SecretStore, id: &str) -> Result<(), SecretError> {

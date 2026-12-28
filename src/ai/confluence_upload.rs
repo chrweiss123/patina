@@ -15,7 +15,6 @@
 //! - The address must be HTTPS, or plain HTTP to this computer ([`provider::check_url`]); no
 //!   redirect is followed. Only [`check`] makes the [`Ready`] target that [`send`] takes.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
@@ -133,15 +132,13 @@ pub fn save(path: &Path, target: &Target) -> std::io::Result<()> {
 /// The credential in the keyring for the site at `url` (one saved for another address, or
 /// without one, is an error: it is never sent, see `ai::keys::bind`).
 pub fn token(store: &dyn SecretStore, url: &str) -> Result<Option<Token>, SecretError> {
-    match store.get(SLOT, KEY_ATTR)? {
-        None => Ok(None),
-        Some(kept) => super::keys::unbind(url, &kept).map(Some).ok_or_else(|| {
-            SecretError::Failed(
-                tr("The Confluence token was saved for another address; enter it again in the Confluence settings.")
-                    .to_owned(),
-            )
-        }),
-    }
+    super::keys::get_bound(
+        store,
+        SLOT,
+        KEY_ATTR,
+        url,
+        tr("The Confluence token was saved for another address; enter it again in the Confluence settings."),
+    )
 }
 
 /// The credential from the e-mail (Cloud; empty for Data Center) and the token; `None` if the
@@ -180,14 +177,8 @@ pub fn authorization(token: &Token) -> String {
 
 /// Saves `token` for the site at `url`.
 pub fn set_token(store: &dyn SecretStore, url: &str, token: &Token) -> Result<(), SecretError> {
-    let bound = super::keys::bind(url, token)
-        .ok_or_else(|| SecretError::Failed(tr("The key is too long to be saved.").to_owned()))?;
-    store.set(
-        SLOT,
-        KEY_ATTR,
-        "Patina Confluence upload: API token",
-        &bound,
-    )
+    let label = "Patina Confluence upload: API token";
+    super::keys::set_bound(store, SLOT, KEY_ATTR, label, url, token)
 }
 
 pub fn delete_token(store: &dyn SecretStore) -> Result<(), SecretError> {
@@ -247,50 +238,18 @@ pub fn send(ready: &Ready, token: &Token, title: &str, storage: &str) -> Result<
     let url = format!("{}/rest/api/content", ready.endpoint.base);
     let body = page_body(&ready.space, ready.parent, title, storage);
     let auth = authorization(token);
-    let result = super::client::agent(ready.endpoint.secure, upload::TIMEOUTS)
-        .post(&url)
-        .header("Content-Type", "application/json")
-        .header("Accept", "application/json")
-        .header("Authorization", &auth)
-        // Confluence Data Center refuses writes without it (its XSRF check).
-        .header("X-Atlassian-Token", "no-check")
-        .send(body.as_bytes());
-    let mut response = result.map_err(|error| {
-        fill(
-            tr("The wiki could not be reached: {error}"),
-            &[("error", &shown(&error.to_string(), token))],
-        )
-    })?;
-    let status = response.status().as_u16();
-    let mut answer = Vec::new();
-    let _ = response
-        .body_mut()
-        .with_config()
-        .limit(upload::MAX_ANSWER)
-        .reader()
-        .take(upload::MAX_ANSWER)
-        .read_to_end(&mut answer);
-    let value = serde_json::from_slice::<Value>(&answer).ok();
-    if !(200..300).contains(&status) {
-        let text = value
-            .as_ref()
-            .and_then(|value| value.get("message"))
-            .and_then(Value::as_str)
-            .map(|text| shown(text, token))
-            .unwrap_or_default();
-        return Err(if text.is_empty() {
-            fill(
-                tr("The wiki answered with error {status}."),
-                &[("status", &status.to_string())],
-            )
-        } else {
-            fill(
-                tr("The wiki answered with error {status}: {text}"),
-                &[("status", &status.to_string()), ("text", &text)],
-            )
-        });
-    }
-    let value = value.unwrap_or(Value::Null);
+    // Confluence Data Center refuses writes without it (its XSRF check).
+    let extra = [("X-Atlassian-Token", "no-check")];
+    let error_text = |value: &Value| value.get("message")?.as_str().map(str::to_owned);
+    let value = upload::post_json(
+        &ready.endpoint,
+        &url,
+        &auth,
+        &extra,
+        &body,
+        token,
+        error_text,
+    )?;
     if let Some(path) = value
         .pointer("/_links/webui")
         .and_then(Value::as_str)
@@ -317,55 +276,11 @@ fn valid_path(path: &str) -> bool {
             .all(|b| b.is_ascii_graphic() && !matches!(b, b'"' | b'<' | b'>' | b'\\'))
 }
 
-/// A text from the site or the transport, on one line, without the credential: neither as
-/// typed, nor its secret half, nor in base64 (as `Basic` sends it), nor the word after an echoed
-/// `Basic` or `Bearer`.
-fn shown(text: &str, token: &Token) -> String {
-    let mut text = text.replace(token.expose(), "***");
-    if let Some((_, secret)) = token.expose().split_once(':') {
-        text = text.replace(secret, "***");
-    }
-    let encoded = crate::plugin::file::encode_base64(token.expose().as_bytes());
-    text = text.replace(&encoded, "***");
-    text = text.replace(encoded.trim_end_matches('='), "***");
-    upload::shown(&mask_schemes(&text), token)
-}
-
-/// `text` with the word after `Basic ` or `Bearer ` (any case) as `***`.
-fn mask_schemes(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let (mut last, mut i) = (0, 0);
-    while i < bytes.len() {
-        let after = [&b"basic "[..], b"bearer "].iter().find_map(|scheme| {
-            let at = bytes.get(i..i + scheme.len())?;
-            let word = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
-            (word && at.eq_ignore_ascii_case(scheme)).then_some(i + scheme.len())
-        });
-        let Some(after) = after else {
-            i += 1;
-            continue;
-        };
-        // ASCII up to here, so every index is on a character boundary.
-        let start = after + bytes[after..].iter().take_while(|&&b| b == b' ').count();
-        let end = text[start..]
-            .find(char::is_whitespace)
-            .map_or(text.len(), |len| start + len);
-        if end > start {
-            out.push_str(&text[last..start]);
-            out += "***";
-            last = end;
-        }
-        i = end.max(after);
-    }
-    out.push_str(&text[last..]);
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ai::provider::UrlError;
+    use crate::ai::upload::shown;
     use crate::plugin::secret::MemoryStore;
 
     #[test]
