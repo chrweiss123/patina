@@ -559,7 +559,8 @@ impl App {
     }
 
     /// Does what a sidebar's answer asks for; `user`: the answer is to an event the user
-    /// started (only then may it run a command or put a line into the input editor);
+    /// started (only then may it open a pane to a host, run a command or put a line into the
+    /// input editor);
     /// `redirect`: the answer is to an `open` that an `open_panel` asked for (it may not send the
     /// user on again, so two sidebars never open each other without end).
     fn plugin_panel_actions(
@@ -574,9 +575,15 @@ impl App {
             tasks.push(match action {
                 PanelAction::OpenHost {
                     name,
-                    user,
+                    user: login,
                     connect,
-                } => self.plugin_panel_open_host(plugin, name, user, connect),
+                } if user => self.plugin_panel_open_host(plugin, name, login, connect),
+                // Selecting or typing in the sidebar never starts a connection.
+                PanelAction::OpenHost { .. } => {
+                    self.plugins
+                        .record(plugin, Right::Panel, None, Outcome::Refused);
+                    Task::none()
+                }
                 PanelAction::Input(text) if user => self.plugin_panel_input(plugin, &text),
                 // Selecting or typing in the sidebar never replaces what the user typed.
                 PanelAction::Input(_) => {

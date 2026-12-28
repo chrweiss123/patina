@@ -422,6 +422,23 @@ fn a_host_opens_the_way_of_the_host_picker() {
     assert_eq!(started[started.len() - 2..], ["--", "db-1.example.com"]);
     assert!(started.contains(&"ops".to_owned()), "{started:?}");
     assert!(!app.w.sidebar.focused, "the keyboard went to the new pane");
+    // Selecting a row is no request to connect: no pane opens, the refusal is logged.
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(&mut app, &tree(3));
+    let refused = |app: &App| {
+        app.plugin_log()
+            .iter()
+            .filter(|entry| entry.right == Right::Panel && entry.outcome == Outcome::Refused)
+            .count()
+    };
+    let before = refused(&app);
+    let _ = app.update(panel_message(Msg::Select("alarms".into(), "r1".into())));
+    answer(
+        &mut app,
+        &json!({"actions": [{"open_host": {"name": "other.example.com"}}]}),
+    );
+    assert_eq!(app.tab().panes.len(), panes + 1);
+    assert_eq!(refused(&app), before + 1);
     // A host that is not valid never reaches the picker's way: the whole answer is refused.
     let _ = app.update(panel_message(Msg::Reload));
     answer(

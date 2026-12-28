@@ -28,15 +28,16 @@ sidebar stays open), a click into the sidebar takes it again.
   invert for filter rules) send what you did to the plugin; see the plugin's own description.
 - **F5** or the clock button in the title reads the sidebar again.
 
-What a plugin may do from its sidebar:
+What a plugin may do from its sidebar, the first three only after something you did in the
+sidebar (opening it, a button, a row action, submitting a form; never on a selection or while
+you type):
 
 - open a pane to a host, the same way as the host picker: Patina checks the host name and
   the user again and starts ssh or tsh without a shell; the protection of live hosts applies
   to everything typed there;
 - put one line into the input editor of the focused pane (the editor is switched on for it).
   It never presses Enter: nothing runs until you send it yourself, with the editor's checks;
-- run one of its own palette commands, with the rights of that command, and only after
-  something you did in the sidebar (opening it, a button, a row action, submitting a form);
+- run one of its own palette commands, with the rights of that command;
 - show another of its own sidebars.
 
 ## Rights and limits
