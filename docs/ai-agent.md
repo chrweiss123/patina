@@ -118,7 +118,7 @@ offered. The check is an allow-list:
   `sort`, `uniq`, `cut`, `tr`, `lsblk`, `journalctl`, `systemctl`, `ip`, `ss`. By bare name
   only (no path), never with `sudo`, `su` or `doas`.
 - Options: `find` without `-exec`, `-ok`, `-delete` or `-fprint…`; `sort` without `-o` or
-  `--compress-program`; `uniq` with one file only; `date` and `hostname` only to show;
+  `--compress-program` (nor `/O` or `/T`, the options of Windows' `sort` that write); `uniq` with one file only; `date` and `hostname` only to show;
   `journalctl --no-pager` (an option of its own, not the value of `-u` or the like) without
   `--vacuum-…`, `--rotate`, `--flush` and the like;
   `systemctl --no-pager` only with `status`, `is-active`, `is-enabled`, `is-failed`,

@@ -408,10 +408,15 @@ fn check_program(program: &str, args: &[&str]) -> Result<(), Refusal> {
                 "temporary-directory",
                 "random-source",
             ];
-            match args
-                .iter()
-                .find(|arg| long_forbidden(arg, &LONG) || short_holds(arg, &['o', 'T']))
-            {
+            // cmd.exe's `sort` (an ssh host on Windows) writes with `/O[UTPUT]` and
+            // `/T[EMPORARY]`, abbreviated at will and in any case.
+            let windows = |arg: &str| {
+                let arg = arg.to_ascii_lowercase();
+                arg.len() > 1 && ["/output", "/temporary"].iter().any(|o| o.starts_with(&arg))
+            };
+            match args.iter().find(|arg| {
+                long_forbidden(arg, &LONG) || short_holds(arg, &['o', 'T']) || windows(arg)
+            }) {
                 Some(arg) => Err(option(program, arg)),
                 None => Ok(()),
             }
@@ -739,6 +744,7 @@ mod tests {
             "hostname -f",
             "zcat old.log.gz | grep -c error",
             "ls *.log",
+            "sort /var/log/app.log /opt/app/out.log",
         ] {
             assert_eq!(check(line), Ok(()), "{line}");
         }
@@ -794,6 +800,13 @@ mod tests {
             "sort --output=out in",
             "sort --out=out in",
             "sort --compress-program=sh in",
+            // The `sort` of Windows' cmd.exe (an ssh host may run it) writes with `/O`.
+            "sort in /O out",
+            "sort in /o out",
+            "sort /OUTPUT out in",
+            "sort /out out in",
+            "sort in /T x",
+            "sort in /temporary x",
             "uniq in out",
             "uniq -f 1 in",
             "date -s 2020-01-01",
