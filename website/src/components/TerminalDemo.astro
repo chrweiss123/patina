@@ -60,7 +60,7 @@ const scenes = [
 
 <style>
   .demo { width: 100%; max-width: 1080px; margin-top: 36px; border-radius: 18px; background: #1a1614; border: 1px solid var(--line-strong); box-shadow: 0 40px 120px rgb(0 0 0 / 0.55), 0 0 0 1px rgb(79 162 142 / 0.08); overflow: hidden; text-align: left; animation: float 7s ease-in-out infinite; }
-  .demo.paused, .demo:focus-within { animation-play-state: paused; }
+  .demo.paused, .demo:hover, .demo:focus-within { animation-play-state: paused; }
   @keyframes float { 50% { transform: translateY(-10px); } }
   .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 16px; background: var(--bg-raised); border-bottom: 1px solid var(--line-soft); }
   .dots { display: flex; gap: 7px; }
