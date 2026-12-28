@@ -154,10 +154,6 @@ impl State {
     }
 
     /// Makes outgoing connections, while the remote end runs.
-    #[allow(
-        dead_code,
-        reason = "the remote shells view and the sharing viewer take it"
-    )]
     pub(crate) fn dialer(&self) -> Option<Dialer> {
         self.end.as_ref().map(RemoteEnd::dialer)
     }

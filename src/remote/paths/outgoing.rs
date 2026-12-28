@@ -12,13 +12,6 @@
 //! connection, pins a rotated identity and keeps the rights; `RightsChanged`, `Revoked` and the
 //! close reach it at once.
 
-// The consumers of outgoing connections (the view of a paired device's kept shells, the
-// sharing's viewer) bring their own views; until then the tests are the only callers.
-#![allow(
-    dead_code,
-    reason = "the remote shells view and the sharing viewer call it"
-)]
-
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -271,7 +264,6 @@ impl Dialer {
             index,
             id,
             rights: decision.0,
-            expires_at: decision.1,
             peer_key_changed: done.peer_rotated,
             ended: false,
         })
@@ -312,7 +304,6 @@ pub struct Outgoing {
     index: u32,
     id: ConnectionId,
     rights: Rights,
-    expires_at: Option<u64>,
     /// The other device presented another device key than the pinned one (a valid rotation).
     peer_key_changed: bool,
     ended: bool,
@@ -322,15 +313,6 @@ impl Outgoing {
     /// The rights the other device granted (narrower after `RightsChanged`).
     pub fn rights(&self) -> Rights {
         self.rights
-    }
-
-    pub fn expires_at(&self) -> Option<u64> {
-        self.expires_at
-    }
-
-    /// The registry's id of this connection.
-    pub fn id(&self) -> ConnectionId {
-        self.id
     }
 
     pub fn info(&self) -> patina_link::SessionInfo {
@@ -351,6 +333,7 @@ impl Outgoing {
     }
 
     /// The relay name or "direct".
+    #[cfg(test)]
     pub fn route(&self) -> String {
         match &self.via {
             Via::Relay { relay, .. } => relay.clone(),
@@ -409,7 +392,6 @@ impl Outgoing {
                 Ok(Incoming::Data(d)) => match Control::decode(&d) {
                     Ok(Some(Control::RightsChanged { rights, expires_at })) => {
                         self.rights = rights;
-                        self.expires_at = expires_at;
                         self.dialer
                             .registry
                             .outgoing_changed(self.id, rights, expires_at);
@@ -502,6 +484,13 @@ pub(crate) mod tests {
     /// The PC (identity 0) and the laptop (identity 1), paired with each other for real; the
     /// laptop is an own device of the PC at `level`.
     pub(crate) fn paired(level: TrustLevel) -> (Registry, Registry) {
+        let (pc, laptop) = (registry(), registry());
+        pair(&pc, &laptop, level);
+        (pc, laptop)
+    }
+
+    /// [`paired`] on the registries `pc` and `laptop`.
+    pub(crate) fn pair(pc: &Registry, laptop: &Registry, level: TrustLevel) {
         let ids = identities();
         let invite = PairingInvite::new_short().unwrap();
         let responder = PairingResponder::new(invite.clone());
@@ -509,7 +498,6 @@ pub(crate) mod tests {
         let (wait, p2) = responder.accept(&ids[0], &p1).unwrap();
         let done = initiator.read_response(&ids[1], &p2).unwrap();
         let at_pc = wait.finish(&ids[0], &done.finish).unwrap();
-        let (pc, laptop) = (registry(), registry());
         pc.install_identity(copy(0)).unwrap();
         laptop.install_identity(copy(1)).unwrap();
         let grant = |level: TrustLevel| Grant {
@@ -521,7 +509,6 @@ pub(crate) mod tests {
         laptop
             .store_pairing(&done.record, "PC", grant(TrustLevel::Own))
             .unwrap();
-        (pc, laptop)
     }
 
     /// Echoes data with a prefix; counts opened sessions.

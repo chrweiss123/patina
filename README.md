@@ -196,7 +196,8 @@ A short tour: [First steps](docs/getting-started.md). More in
   sessions](docs/ai-docs.md) for BookStack and Confluence
 - **Remote access** (2.0 beta): reach this Patina from your other devices,
   end to end encrypted with post-quantum keys; pairing by QR code or typed
-  code with digit comparison, trust levels with rights, an immediate block –
+  code with digit comparison, trust levels with rights, an immediate block;
+  open the kept shells of a paired device in a tab –
   [Pairing and devices](docs/remote-devices.md),
   [Relays and the direct path](docs/remote-paths.md)
 - **Own relay** (2.0 beta): `patina-relay` connects your devices across NAT on

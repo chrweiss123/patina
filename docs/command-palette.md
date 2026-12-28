@@ -18,3 +18,5 @@ query the entries you ran last come first.
 - With [SSH tunnels](tunnels.md) set up: "SSH tunnels…" opens their list, and
   "Start tunnel “…”", "Stop tunnel “…”" and "Reconnect tunnel “…”" act on one
   directly (a tunnel the system policy does not allow is not offered).
+- Per paired device: "Kept shells on “…”…" lists that device's kept shells on the
+  Remote access page (see [Shells of a paired device](remote-devices.md#shells-of-a-paired-device)).

@@ -722,8 +722,9 @@ struct Tab {
     /// The tmux window it shows (see `tmux_app.rs`): tmux arranges its panes, and it is kept
     /// nowhere (session, layouts, closed tabs).
     tmux: Option<tmux_app::TabRef>,
-    /// The read-only tab of a pane another device shares (see `remote/share/app.rs`): kept
-    /// nowhere either.
+    /// A tab of another device: the read-only tab of a pane it shares (see
+    /// `remote/share/app.rs`) or one of its kept shells (`remote/shells_app.rs`). Kept nowhere
+    /// either.
     shared_view: bool,
 }
 
@@ -1144,6 +1145,8 @@ struct App {
     remote_devices: remote::devices::app::State,
     /// The relays, the direct path and this window's remote end (`relays.toml`).
     remote_paths: remote::paths::app::State,
+    /// The kept shells of paired devices (see `remote/shells_app.rs`).
+    remote_shells: remote::shells_app::State,
     /// The team libraries (see `library_app.rs`).
     library: library_app::State,
     /// Shells kept in the session service (persistent sessions, see `persist_app.rs`).
@@ -1350,6 +1353,7 @@ enum Message {
     /// Remote access: paired devices (see `remote/devices/app.rs`).
     RemoteDevices(remote::devices::app::Msg),
     RemotePaths(remote::paths::app::Msg),
+    RemoteShells(remote::shells_app::Msg),
     Library(library_app::Msg),
     /// `message` for the window `key` (the answer of work it started); dropped if it is gone.
     For(windows::WinKey, Box<Message>),
@@ -1946,6 +1950,7 @@ impl App {
             share,
             remote_devices,
             remote_paths,
+            remote_shells: remote::shells_app::State::default(),
             library: library_app::State::at_start(),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
@@ -3833,6 +3838,7 @@ impl App {
             Message::Share(message) => return self.share_message(message),
             Message::RemoteDevices(message) => return self.remote_devices_message(message),
             Message::RemotePaths(message) => return self.remote_paths_message(message),
+            Message::RemoteShells(message) => return self.remote_shells_message(message),
             Message::Library(message) => return self.library_message(message),
             Message::SnippetCard(message) => return self.snippet_card_message(message),
             Message::Sidebar(message) => return self.sidebar_message(message),
@@ -6965,6 +6971,7 @@ impl App {
         subscriptions.push(self.share_subscription());
         subscriptions.push(self.remote_devices_subscription());
         subscriptions.push(self.remote_paths_subscription());
+        subscriptions.push(self.remote_shells_subscription());
         if self.windows().any(|win| win.toast.is_some()) {
             subscriptions.push(Subscription::run(toast_ticks));
         }
@@ -9528,6 +9535,7 @@ impl App {
             editor_history: self.palette_editor_history(),
             shared_connection: self.palette_shared_connection(),
             watch: self.palette_watch(),
+            remote_devices: self.remote_shells_devices(),
             tab: palette_entries::TabState {
                 pinned: self.tab().pinned,
                 protected: self.tab().protected,
@@ -9715,6 +9723,13 @@ impl App {
             Command::SettingsPage(category) => {
                 self.open_settings();
                 self.settings_message(settings_ui::Message::Select(category))
+            }
+            Command::RemoteShells(device) => {
+                self.open_settings();
+                let task = self
+                    .settings_message(settings_ui::Message::Select(settings_ui::Category::Remote));
+                self.remote_shells_list(Some(device));
+                task
             }
             Command::OpenHostList(name) => self.open_host_dialog_with_list(&name),
             Command::WhatsNew => self.open_whats_new(),

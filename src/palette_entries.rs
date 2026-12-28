@@ -138,6 +138,8 @@ pub enum Command {
     ShowBookmarks,
     /// The settings dialog on one page.
     SettingsPage(Category),
+    /// The kept shells of a paired device (on the "Remote access" page).
+    RemoteShells(patina_link::Fingerprint),
     /// The "Open hosts" dialog, filled with a saved host list (the user still presses "Open").
     OpenHostList(String),
     /// Show a tab.
@@ -470,6 +472,8 @@ pub struct Snapshot<'a> {
     pub shared_connection: Option<String>,
     /// The focused pane can have a watch: `Some(true)` while it has a running one.
     pub watch: Option<bool>,
+    /// The paired devices whose kept shells can be asked for (not blocked), with their names.
+    pub remote_devices: Vec<(patina_link::Fingerprint, String)>,
 }
 
 /// What the comfort features offer (see `comfort_app.rs`).
@@ -686,6 +690,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     layouts(snapshot, &mut entries);
     workspaces(snapshot, &mut entries);
     tunnels(snapshot, &mut entries);
+    remote_shells(snapshot, &mut entries);
     vpn(snapshot, &mut entries);
     tmux(snapshot, &mut entries);
     tabs(snapshot, &mut entries);
@@ -1421,6 +1426,21 @@ fn remote(out: &mut Vec<PaletteEntry>) {
     }
 }
 
+/// Per paired device: "Kept shells on “x”…" (its list on the "Remote access" page).
+fn remote_shells(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    for (fingerprint, name) in &snapshot.remote_devices {
+        let name = plain(name);
+        out.push(bilingual_entry(
+            format!("remote-shells:{fingerprint}"),
+            Kind::Action,
+            "Kept shells on “{name}”…",
+            Some(("name", &name)),
+            None,
+            Command::RemoteShells(*fingerprint),
+        ));
+    }
+}
+
 /// "SSH tunnels…", then per tunnel "Start tunnel “x”", "Reconnect tunnel “x”" (it failed) or
 /// "Stop tunnel “x”" (starting or active), with what it does as the hint. A tunnel that may not
 /// start is not offered (the list shows why).
@@ -1923,6 +1943,7 @@ mod tests {
             editor_history: None,
             shared_connection: None,
             watch: None,
+            remote_devices: Vec::new(),
         }
     }
 

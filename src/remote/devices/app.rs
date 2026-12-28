@@ -353,6 +353,15 @@ impl App {
                     Err(why) => Task::done(Message::RemoteDevices(Msg::Done(Err(why)))),
                 }
             }
+            Request::Shells(device) => {
+                self.remote_shells_list(device);
+                Task::none()
+            }
+            Request::RefreshShells => {
+                self.remote_shells_refresh();
+                Task::none()
+            }
+            Request::OpenShell(id) => return self.remote_shells_open(id),
             Request::Remove(fingerprint) => Task::perform(
                 crate::updater::blocking(move || {
                     registry.remove(&fingerprint)?;

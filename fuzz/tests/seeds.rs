@@ -387,6 +387,11 @@ fn share_messages() {
 }
 
 #[test]
+fn shell_messages() {
+    run("shell_messages", patina_fuzz::shell_messages);
+}
+
+#[test]
 fn confluence_storage() {
     run("confluence_storage", patina_fuzz::confluence_storage);
 }

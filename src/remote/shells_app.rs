@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The kept shells of paired devices in the window (the connection is
+//! `paths/shells_client.rs`): the list under a device on the "Remote access" page (also from
+//! the command palette), and the tabs that show one of them.
+//!
+//! Such a tab is a pane without a process (`Session::virtual_pane`), kept nowhere (like the tab
+//! of a shared pane). Closing it detaches the shell, which keeps running on the other device.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use iced::widget::pane_grid;
+use iced::{Subscription, Task};
+use patina_link::Fingerprint;
+
+use crate::i18n::{fill, tr};
+use crate::remote::devices::page::Shells;
+use crate::remote::paths::shells_client::{refusal_text, Event, RemoteShells};
+use crate::session::{PaneId, Session};
+use crate::{App, Message, Pane};
+
+/// How often the list and the tabs are looked at (events, sizes, closed tabs).
+const TICK: Duration = Duration::from_millis(100);
+
+#[derive(Clone, Debug)]
+pub(crate) enum Msg {
+    Tick,
+}
+
+/// The list of one device's shells.
+struct Listing {
+    /// `None`: there is no connection (remote access does not run, or it failed).
+    view: Option<RemoteShells>,
+    shown: Shells,
+    /// The device's name.
+    name: String,
+}
+
+#[derive(Default)]
+pub(crate) struct State {
+    listing: Option<Listing>,
+    /// The panes that show a shell of a paired device, with the size last sent.
+    panes: Vec<(PaneId, RemoteShells, (u16, u16))>,
+}
+
+fn ticks() -> impl iced::futures::Stream<Item = Message> {
+    crate::ticker::every(TICK, || Message::RemoteShells(Msg::Tick))
+}
+
+/// What a tab of a listed shell is called after: its name, its host, else its number.
+fn shell_title(shells: &Shells, id: Option<u64>) -> String {
+    let Some(id) = id else {
+        return tr("New shell").to_owned();
+    };
+    match shells.list.iter().find(|shell| shell.id == id) {
+        Some(shell) if !shell.name.is_empty() => shell.name.clone(),
+        Some(shell) if !shell.host.is_empty() => shell.host.clone(),
+        _ => fill(tr("Shell {id}"), &[("id", &id.to_string())]),
+    }
+}
+
+impl App {
+    pub(crate) fn remote_shells_subscription(&self) -> Subscription<Message> {
+        if self.remote_shells.listing.is_some() || !self.remote_shells.panes.is_empty() {
+            Subscription::run(ticks)
+        } else {
+            Subscription::none()
+        }
+    }
+
+    pub(crate) fn remote_shells_message(&mut self, msg: Msg) -> Task<Message> {
+        match msg {
+            Msg::Tick => self.remote_shells_tick(),
+        }
+    }
+
+    /// Whether `pane` shows a shell of a paired device (it is kept nowhere and shared with
+    /// nobody else).
+    pub(crate) fn remote_shells_shows(&self, pane: PaneId) -> bool {
+        self.remote_shells.panes.iter().any(|(id, ..)| *id == pane)
+    }
+
+    /// The paired devices that are not blocked, for the palette.
+    pub(crate) fn remote_shells_devices(&self) -> Vec<(Fingerprint, String)> {
+        self.remote_devices
+            .registry()
+            .list()
+            .into_iter()
+            .filter(|device| !device.blocked)
+            .map(|device| (device.fingerprint, device.name))
+            .collect()
+    }
+
+    /// Connects to `device` and shows its kept shells (`None`: closes the list).
+    pub(crate) fn remote_shells_list(&mut self, device: Option<Fingerprint>) {
+        self.remote_shells.listing = device.map(|device| {
+            let name = self
+                .remote_shells_devices()
+                .into_iter()
+                .find(|(fingerprint, _)| *fingerprint == device)
+                .map(|(_, name)| name)
+                .unwrap_or_default();
+            let shown = Shells {
+                device,
+                rights: None,
+                list: Vec::new(),
+                problem: None,
+            };
+            match self.remote_paths.dialer() {
+                Some(dialer) => Listing {
+                    view: Some(RemoteShells::connect(dialer, device)),
+                    shown,
+                    name,
+                },
+                None => Listing {
+                    view: None,
+                    shown: Shells {
+                        problem: Some(
+                            tr("Remote access is not running: add a relay or turn on the direct path first.")
+                                .to_owned(),
+                        ),
+                        ..shown
+                    },
+                    name,
+                },
+            }
+        });
+        self.remote_shells_show();
+    }
+
+    pub(crate) fn remote_shells_refresh(&mut self) {
+        if let Some(view) = self
+            .remote_shells
+            .listing
+            .as_ref()
+            .and_then(|listing| listing.view.as_ref())
+        {
+            view.list();
+        }
+    }
+
+    /// Opens the listed shell `id` (`None`: a new one) in a new tab; the list's connection
+    /// carries it from now on.
+    pub(crate) fn remote_shells_open(&mut self, id: Option<u64>) -> Task<Message> {
+        let Some(listing) = self.remote_shells.listing.take() else {
+            return Task::none();
+        };
+        self.remote_shells_show();
+        let Some(view) = listing.view else {
+            return Task::none();
+        };
+        if self.pane_limit_reached() {
+            return Task::none();
+        }
+        let pane_id = self.next_id;
+        let size = crate::grid_size_of(&self.focused().session);
+        let made = Session::virtual_pane(
+            pane_id,
+            size,
+            crate::cell_pixels(self.metrics),
+            self.tx.clone(),
+            self.fx.options.clone(),
+        );
+        let (session, port) = match made {
+            Ok(made) => made,
+            Err(error) => {
+                log::warn!(
+                    "a remote shell's pane could not be opened: {}",
+                    error.kind()
+                );
+                return Task::none();
+            }
+        };
+        self.next_id += 1;
+        let mut pane = Pane::new(pane_id, session);
+        pane.name = Some(fill(
+            tr("{shell} on {device}"),
+            &[
+                ("shell", &shell_title(&listing.shown, id)),
+                ("device", &listing.name),
+            ],
+        ));
+        let (panes, focus) = pane_grid::State::new(pane);
+        let mut tab = self.new_tab_of(panes, focus);
+        tab.shared_view = true;
+        self.w.tabs.push(tab);
+        self.select_tab(self.w.tabs.len() - 1);
+        let cells = (
+            u16::try_from(size.columns).unwrap_or(u16::MAX),
+            u16::try_from(size.lines).unwrap_or(u16::MAX),
+        );
+        view.open(id, cells.0, cells.1, port);
+        self.remote_shells.panes.push((pane_id, view, cells));
+        self.close_settings()
+    }
+
+    /// The page shows the list as it stands.
+    fn remote_shells_show(&mut self) {
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.remote_devices.shells = self
+                .remote_shells
+                .listing
+                .as_ref()
+                .map(|listing| listing.shown.clone());
+        }
+    }
+
+    fn remote_shells_tick(&mut self) -> Task<Message> {
+        // The settings closed: the list's connection ends with it.
+        if self.settings_dialog.is_none() {
+            self.remote_shells.listing = None;
+        }
+        if let Some(listing) = &mut self.remote_shells.listing {
+            let events = listing.view.as_ref().map(RemoteShells::events);
+            for event in events.into_iter().flatten() {
+                let shown = &mut listing.shown;
+                match event {
+                    Event::Connected(rights) => shown.rights = Some(rights),
+                    Event::Shells(list) => {
+                        shown.list = list;
+                        shown.problem = None;
+                    }
+                    Event::Refused(refusal) => {
+                        shown.list.clear();
+                        shown.problem = Some(refusal_text(refusal).to_owned());
+                    }
+                    Event::Failed(error) => {
+                        shown.list.clear();
+                        shown.rights = None;
+                        shown.problem = Some(error.message().to_owned());
+                        listing.view = None;
+                    }
+                }
+            }
+        }
+        self.remote_shells_show();
+        // A tab that is gone (closed, its window closed) lets its shell go; the others tell
+        // their new size.
+        let sizes: HashMap<PaneId, (u16, u16)> = self
+            .all_panes()
+            .filter(|pane| {
+                self.remote_shells
+                    .panes
+                    .iter()
+                    .any(|(id, ..)| *id == pane.id)
+            })
+            .map(|pane| {
+                let size = crate::grid_size_of(&pane.session);
+                (
+                    pane.id,
+                    (
+                        u16::try_from(size.columns).unwrap_or(u16::MAX),
+                        u16::try_from(size.lines).unwrap_or(u16::MAX),
+                    ),
+                )
+            })
+            .collect();
+        self.remote_shells.panes.retain_mut(|(id, view, sent)| {
+            let Some(&size) = sizes.get(id) else {
+                return false;
+            };
+            // What the connection tells shows in the pane itself.
+            drop(view.events());
+            if size != *sent {
+                view.resize(size.0, size.1);
+                *sent = size;
+            }
+            true
+        });
+        Task::none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use patina_link::{Rights, TrustLevel};
+
+    use super::*;
+    use crate::palette_entries::Command;
+    use crate::remote::devices::access::tests::registry;
+    use crate::remote::devices::book::tests::identities;
+    use crate::remote::devices::page::Request;
+    use crate::remote::paths::outgoing::tests::pair;
+    use crate::remote::paths::shells_client::tests::{wait, World};
+
+    fn shown(app: &App) -> Option<Shells> {
+        app.settings_dialog
+            .as_ref()
+            .and_then(|dialog| dialog.remote_devices.shells.clone())
+    }
+
+    #[test]
+    fn a_paired_devices_shell_opens_in_a_tab_and_closing_the_tab_detaches_it() {
+        let mut app = crate::test_env::app();
+        let pc = registry();
+        pair(&pc, app.remote_devices.registry(), TrustLevel::Own);
+        let pc_fp = identities()[0].fingerprint();
+        // The palette offers the device's shells; without remote access the page says why.
+        let entries = crate::palette_entries::build(&app.palette_snapshot());
+        assert!(entries
+            .iter()
+            .any(|entry| entry.command == Command::RemoteShells(pc_fp)));
+        let _ = app.run_command(Command::RemoteShells(pc_fp));
+        let page = shown(&app).expect("the list on the page");
+        assert_eq!(page.device, pc_fp);
+        assert!(page.problem.is_some_and(|p| p.contains("not running")));
+        let _ = app.remote_devices_request(Request::Shells(None));
+        assert_eq!(shown(&app), None);
+        // Closing the settings closes the list too.
+        app.remote_shells_list(Some(pc_fp));
+        let _ = app.close_settings();
+        let _ = app.remote_shells_tick();
+        assert!(app.remote_shells.listing.is_none());
+        app.open_settings();
+
+        // Over the paths (this window's registry is the laptop's).
+        let world = World::of(pc, app.remote_devices.registry().clone(), Rights::ALL);
+        app.remote_shells.listing = Some(Listing {
+            view: Some(world.view()),
+            shown: Shells {
+                device: pc_fp,
+                rights: None,
+                list: Vec::new(),
+                problem: None,
+            },
+            name: "PC".into(),
+        });
+        wait("the list", || {
+            let _ = app.remote_shells_tick();
+            shown(&app).is_some_and(|s| s.rights.is_some() && s.problem.is_none())
+        });
+        let tabs = app.w.tabs.len();
+        let _ = app.remote_devices_request(Request::OpenShell(None));
+        assert!(app.settings_dialog.is_none());
+        assert_eq!(app.w.tabs.len(), tabs + 1);
+        assert!(app.tab().shared_view, "kept nowhere");
+        let pane = app.focused().id;
+        assert!(app.focused().session.is_virtual());
+        assert_eq!(app.focused().name.as_deref(), Some("New shell on PC"));
+        assert!(app.remote_shells_shows(pane));
+        assert_eq!(app.share_menu_entry(pane), None, "not shared onwards");
+        wait("the shell", || world.kept().iter().any(|s| s.attached));
+        app.focused().session.write(b"echo re''mote\n".to_vec());
+        wait("its output", || {
+            app.focused().session.visible_text().contains("remote")
+        });
+        // Closing the tab lets the shell go; it keeps running on the PC.
+        let _ = app.close_tab(app.w.active);
+        let _ = app.remote_shells_tick();
+        assert!(app.remote_shells.panes.is_empty());
+        assert!(!app.remote_shells_shows(pane));
+        wait("detached", || {
+            let kept = world.kept();
+            kept.len() == 1 && !kept[0].attached
+        });
+        world.daemon.shutdown();
+    }
+}

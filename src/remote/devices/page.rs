@@ -18,6 +18,7 @@ use super::pairing::Phase;
 use super::policy::{level_label, right_names, rights_label, DeviceRules};
 use crate::focus::{self, Spec};
 use crate::i18n::{count_text, fill, tr};
+use crate::remote::paths::shell_proto::Listed as ListedShell;
 use crate::settings_pages::{
     button_of, confirm_row, error_hint, field_button, muted, note_hint, path_row, secret_row,
     section, segmented_of, setting, tick,
@@ -62,6 +63,11 @@ pub enum Request {
     Block(Fingerprint, bool),
     SetGrant(Fingerprint, Grant),
     Remove(Fingerprint),
+    /// Show the kept shells of a paired device (`None`: close the list).
+    Shells(Option<Fingerprint>),
+    RefreshShells,
+    /// Open the listed shell `id` in a new tab (`None`: start a new shell there).
+    OpenShell(Option<u64>),
 }
 
 /// How long a grant lasts, as the page offers it.
@@ -98,6 +104,22 @@ pub enum Msg {
     AskRemove(Fingerprint),
     Remove,
     CancelRemove,
+    /// The device's kept shells: show them, or close them when they are shown.
+    Shells(Fingerprint),
+    RefreshShells,
+    CloseShells,
+    OpenShell(Option<u64>),
+}
+
+/// The kept shells of a paired device, as the application shows them under its row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shells {
+    pub device: Fingerprint,
+    /// What the other device granted this device; `None` while connecting.
+    pub rights: Option<Rights>,
+    pub list: Vec<ListedShell>,
+    /// Why there is no list: refused, or no connection.
+    pub problem: Option<String>,
 }
 
 /// A level, rights and duration being chosen.
@@ -193,6 +215,7 @@ pub struct State {
     pub confirm_rotate: bool,
     /// The outcome of the last action; `true`: an error.
     pub result: Option<(String, bool)>,
+    pub shells: Option<Shells>,
 }
 
 impl Default for State {
@@ -217,6 +240,7 @@ impl Default for State {
             confirm_remove: None,
             confirm_rotate: false,
             result: None,
+            shells: None,
         }
     }
 }
@@ -447,6 +471,15 @@ impl State {
                 None
             }
             Msg::Remove => self.confirm_remove.take().map(Request::Remove),
+            Msg::Shells(fingerprint) => {
+                let shown = self.shells.as_ref().map(|shells| shells.device);
+                Some(Request::Shells(
+                    (shown != Some(fingerprint)).then_some(fingerprint),
+                ))
+            }
+            Msg::RefreshShells => Some(Request::RefreshShells),
+            Msg::CloseShells => Some(Request::Shells(None)),
+            Msg::OpenShell(id) => Some(Request::OpenShell(id)),
         }
     }
 
@@ -798,6 +831,96 @@ fn pairing(state: &State) -> Element<'_, Message> {
     section(Some(tr("Pair a device")), rows)
 }
 
+/// The line under a kept shell's name.
+pub fn shell_detail(shell: &ListedShell) -> String {
+    let mut parts = Vec::new();
+    if !shell.host.is_empty() {
+        parts.push(shell.host.clone());
+    }
+    parts.push(format!("{}×{}", shell.cols, shell.rows));
+    parts.push(if shell.last_active > 0 {
+        fill(
+            tr("active {time}"),
+            &[("time", &local_time(shell.last_active))],
+        )
+    } else {
+        fill(
+            tr("started {time}"),
+            &[("time", &local_time(shell.created))],
+        )
+    });
+    if shell.attached {
+        parts.push(tr("open elsewhere").to_owned());
+    }
+    parts.join(" · ")
+}
+
+/// The kept shells of a paired device under its row: each to open, a new one, or why not.
+fn shells_view(shells: &Shells) -> Element<'_, Message> {
+    let mut block = column![].spacing(dim::space_s());
+    match (&shells.problem, shells.rights) {
+        (Some(problem), _) => block = block.push(error_hint(problem.clone())),
+        (None, None) => block = block.push(muted(tr("Connecting…").to_owned())),
+        (None, Some(_)) if shells.list.is_empty() => {
+            block = block.push(muted(tr("No kept shells on this device.").to_owned()));
+        }
+        _ => {}
+    }
+    let rights = shells.rights.unwrap_or(Rights::NONE);
+    let may = |right| rights.contains(Rights::VIEW) && rights.contains(right);
+    for shell in &shells.list {
+        let title = if shell.name.is_empty() {
+            fill(tr("Shell {id}"), &[("id", &shell.id.to_string())])
+        } else {
+            shell.name.clone()
+        };
+        block = block.push(
+            row![
+                column![
+                    text(title).size(dim::font_ui()),
+                    crate::overlay::hint(shell_detail(shell))
+                ]
+                .spacing(dim::space_xxs())
+                .width(Length::Fill),
+                button_of(
+                    tr("Open"),
+                    ButtonKind::Secondary,
+                    may(Rights::EXISTING_SESSIONS).then_some(msg(Msg::OpenShell(Some(shell.id))))
+                ),
+            ]
+            .spacing(dim::space_m())
+            .align_y(Alignment::Center),
+        );
+    }
+    block = block.push(
+        row![
+            button_of(
+                tr("New shell"),
+                ButtonKind::Primary,
+                may(Rights::NEW_SESSIONS).then_some(msg(Msg::OpenShell(None)))
+            ),
+            button_of(
+                tr("Refresh"),
+                ButtonKind::Secondary,
+                shells.rights.is_some().then_some(msg(Msg::RefreshShells))
+            ),
+            button_of(
+                tr("Close"),
+                ButtonKind::Secondary,
+                Some(msg(Msg::CloseShells))
+            ),
+        ]
+        .spacing(dim::space_m()),
+    );
+    block
+        .padding(iced::Padding {
+            bottom: dim::space_m(),
+            left: dim::space_xl(),
+            ..iced::Padding::ZERO
+        })
+        .into()
+}
+
 fn devices(state: &State) -> Element<'_, Message> {
     let mut list: Vec<Element<'_, Message>> = Vec::new();
     if state.rows.is_empty() {
@@ -839,6 +962,11 @@ fn devices(state: &State) -> Element<'_, Message> {
                 ]
                 .spacing(dim::space_xxs())
                 .width(Length::Fill),
+                button_of(
+                    tr("Shells"),
+                    ButtonKind::Secondary,
+                    (!device.blocked).then_some(msg(Msg::Shells(fingerprint)))
+                ),
                 block,
                 button_of(
                     tr("Change"),
@@ -856,6 +984,9 @@ fn devices(state: &State) -> Element<'_, Message> {
             .padding([dim::scaled(10.0), 0.0])
             .into(),
         );
+        if let Some(shells) = state.shells.as_ref().filter(|s| s.device == fingerprint) {
+            list.push(shells_view(shells));
+        }
         if let Some((editing, draft)) = &state.editing {
             if *editing == fingerprint {
                 let mut editor = column![].spacing(dim::space_s());
@@ -1047,6 +1178,55 @@ mod tests {
         assert!(crate::present_view::take_shown()
             .iter()
             .any(|t| t.contains("WXYZ")));
+    }
+
+    #[test]
+    fn the_shells_of_a_device_open_close_and_show_what_the_rights_allow() {
+        let mut state = State {
+            rows: vec![listed(TrustLevel::Own)],
+            ..State::default()
+        };
+        let device = state.rows[0].fingerprint;
+        assert_eq!(
+            state.update(Msg::Shells(device)),
+            Some(Request::Shells(Some(device)))
+        );
+        let shell = ListedShell {
+            id: 3,
+            cols: 80,
+            rows: 24,
+            created: 1_700_000_000,
+            last_active: 0,
+            attached: true,
+            name: String::new(),
+            host: "web01".into(),
+        };
+        state.shells = Some(Shells {
+            device,
+            rights: Some(Rights::VIEW.union(Rights::NEW_SESSIONS)),
+            list: vec![shell.clone()],
+            problem: None,
+        });
+        let _ = sections(&state);
+        let line = shell_detail(&shell);
+        assert!(
+            line.starts_with("web01 · 80×24 · started ") && line.ends_with(" · open elsewhere"),
+            "{line}"
+        );
+        // Shown: the same button closes it.
+        assert_eq!(
+            state.update(Msg::Shells(device)),
+            Some(Request::Shells(None))
+        );
+        assert_eq!(state.update(Msg::CloseShells), Some(Request::Shells(None)));
+        assert_eq!(
+            state.update(Msg::OpenShell(Some(3))),
+            Some(Request::OpenShell(Some(3)))
+        );
+        assert_eq!(
+            state.update(Msg::RefreshShells),
+            Some(Request::RefreshShells)
+        );
     }
 
     #[test]

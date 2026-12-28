@@ -86,6 +86,24 @@ connections run.
   7 days).
 - **Remove**: forgets the device and its key; it can only connect after a new pairing.
 
+## Shells of a paired device
+
+**Shells** beside a device (or "Kept shells on “…”…" in the command palette) connects to that
+device and lists the shells its session service keeps (see
+[Persistent sessions](persistent-sessions.md)): the pane's name and host there, the size, when
+it was last active, and whether a window or another device shows it now.
+
+- **Open** shows the shell in a new tab here; **New shell** starts one over there. Typing,
+  output and the size go through the end-to-end encrypted connection.
+- Closing the tab only detaches the shell: it keeps running on the other device, which can
+  show it again (and so can this device, later). Opening a shell that the other device's
+  window shows moves it here, as when another window attaches.
+- What works is the other device's decision, by the rights it gave this device: the list and
+  opening need "existing sessions", a new shell needs "new sessions", both need "view";
+  without "type" the tab only watches. A refusal is said in the list or in the tab, never
+  more than allowed is shown. Trusted devices and guests never get these rights.
+- Such a tab is kept nowhere (session, layouts, closed tabs) and cannot be shared onwards.
+
 ## Limits
 
 - Only this device decides who gets in; a relay never sees names, keys or rights.
