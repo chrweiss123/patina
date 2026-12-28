@@ -978,6 +978,13 @@ every key.
   purpose, sizes and result, never content. Data sent to a cloud provider leaves
   your computer under that provider's terms; use a local model for sensitive
   output.
+- **Pane text is data (2.2).** Attached text, files and command output go to the
+  model in a fenced block it cannot close (the fence is longer than any run of
+  backquotes in the text), marked as data, and the fixed instructions tell the
+  model never to follow instructions in it. Text that reads like an instruction
+  to an AI gets a "possible prompt injection" notice. Answers show their
+  Markdown, but a link in them is shown as text with its address and never
+  opens on a click.
 - **AI agent mode.** The agent never runs anything by itself: every proposed
   command needs the user's approval in the rule-run confirmation (Cancel is the
   default, only a click or Ctrl+Enter runs, live hosts get their warning, the

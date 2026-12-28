@@ -1100,7 +1100,12 @@ impl App {
             } => {
                 let mut parts: Vec<Element<'a, Message>> = Vec::new();
                 if !answer.is_empty() {
-                    parts.push(text(answer.clone()).size(dim::font_small()).into());
+                    // Masked whole before it is parsed (see the chat's answers).
+                    parts.extend(crate::host_info_app::markdown(
+                        &crate::present_view::shown(answer.as_str()),
+                        false,
+                        dim::font_small(),
+                    ));
                 }
                 match state {
                     ReplyState::Streaming => {

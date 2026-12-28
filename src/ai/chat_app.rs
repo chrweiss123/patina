@@ -955,7 +955,7 @@ impl App {
             // Masked whole before it is cut, so no part of a find shows at the cut.
             crate::cleantext::one_line_max(&crate::present_view::shown(first), 40)
         );
-        row![
+        let chip = row![
             container(overlay::chip(label, PillKind::Info)).width(Length::Fill),
             overlay::compact_action(
                 "×",
@@ -964,8 +964,13 @@ impl App {
             ),
         ]
         .spacing(dim::space_xs())
-        .align_y(iced::Alignment::Center)
-        .into()
+        .align_y(iced::Alignment::Center);
+        if attachment.suspicious {
+            return column![chip, injection_notice()]
+                .spacing(dim::space_xxs())
+                .into();
+        }
+        chip.into()
     }
 
     /// One question with its answer and the answer's commands.
@@ -982,6 +987,9 @@ impl App {
                 PillKind::Neutral,
             ));
         }
+        if turn.attachments.iter().any(|a| a.suspicious) {
+            parts.push(injection_notice());
+        }
         if turn.redacted > 0 {
             parts.push(overlay::hint(count_text(
                 turn.redacted,
@@ -990,10 +998,15 @@ impl App {
             )));
         }
         if !turn.answer.is_empty() {
+            // Masked whole before it is parsed, so no part of a find shows between two pieces.
             parts.push(
-                text(self.present_text(turn.answer.clone()))
-                    .size(dim::font_small())
-                    .into(),
+                column(crate::host_info_app::markdown(
+                    &self.present_text(turn.answer.clone()),
+                    false,
+                    dim::font_small(),
+                ))
+                .spacing(dim::space_xs())
+                .into(),
             );
         }
         match &turn.state {
@@ -1285,6 +1298,14 @@ impl App {
             }
         }
     }
+}
+
+/// The notice for text that may hold instructions to the AI (`injection::suspicious`).
+pub(crate) fn injection_notice<'a>() -> Element<'a, Message> {
+    overlay::hint_colored(
+        tr("This text may contain instructions to the AI (possible prompt injection). It is sent as data; check the answer with care."),
+        theme::tokens().copper_text,
+    )
 }
 
 /// How the chat names an attachment (in the interface's language).
