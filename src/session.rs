@@ -2064,7 +2064,9 @@ mod tests {
         drop(session);
         // SIGHUP at once; a shell that misses it (busy machine, its start-up) gets SIGKILL after
         // the service's grace time of 5 s.
-        assert!(eventually_within(Duration::from_secs(15), || !process_alive(pid)));
+        assert!(eventually_within(Duration::from_secs(15), || {
+            !process_alive(pid)
+        }));
         assert!(eventually(|| link.list().unwrap().is_empty()));
     }
 
@@ -3091,10 +3093,16 @@ mod tests {
             TermOptions::default(),
         )
         .unwrap();
-        assert!(wait_for(&session, "ignoring-42"), "{}", session.visible_text());
+        assert!(
+            wait_for(&session, "ignoring-42"),
+            "{}",
+            session.visible_text()
+        );
         let pid = session.child_pid().unwrap();
         drop(session);
-        assert!(eventually_within(Duration::from_secs(15), || !process_alive(pid)));
+        assert!(eventually_within(Duration::from_secs(15), || {
+            !process_alive(pid)
+        }));
     }
 
     #[test]
