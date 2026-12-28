@@ -13,10 +13,13 @@
 //! `${ }` and an array subscript `name[ ]` (also `[ ]=` in an array assignment `name=( )`), in
 //! the arguments of commands that take variable names (`let`, `declare`, `read`, `unset`, … and
 //! `test`/`printf` after `-v`, `wait` after `-p`, also right after the option), after a `case`
-//! and in a command whose command word is a substitution. The arguments of `trap` (its action
-//! runs as code) and the value of a variable the shell runs as code later (`PS1`,
-//! `PROMPT_COMMAND`, … see [`CODE_VARIABLES`]) are refused the same way. A plain assignment to
-//! a variable the shell already declared as an integer is not known here.
+//! and in a command whose command word is a substitution. The arguments of commands that run
+//! one as code, now or later (`trap`, `eval`, `alias`, `source`, `watch`, … see
+//! [`CODE_COMMANDS`]), what follows `-c` in a command that names a shell (`sh -c`,
+//! `sudo bash -lc`, also `su -c` and `flock -c`, see [`SHELLS`]) and the value of a variable
+//! the shell runs as code later (`PS1`, `PROMPT_COMMAND`, … see [`CODE_VARIABLES`]) are refused
+//! the same way. A plain assignment to a variable the shell already declared as an integer is
+//! not known here.
 //!
 //! The lexer does not follow `$( )`, backticks or `${ }` inside double quotes (a new quoting
 //! level starts there), so a placeholder after such a construct is refused as well.
@@ -58,6 +61,30 @@ const NAME_COMMANDS: [&str; 11] = [
 ];
 /// Commands that take a variable name after `-v`.
 const V_COMMANDS: [&str; 3] = ["test", "[", "printf"];
+/// Commands that run an argument as code, now or later (`watch` joins its arguments for
+/// `sh -c`, `sched` and `zstyle -e` keep one to run, `compgen -W` expands its word list).
+const CODE_COMMANDS: [&str; 13] = [
+    "trap", "eval", "alias", "bind", "compgen", "complete", "emulate", "fc", "sched", "source",
+    ".", "zstyle", "watch",
+];
+/// Commands whose `-c` option takes a command string: the shells, `su`, `runuser`, `flock`,
+/// `script`.
+const SHELLS: [&str; 12] = [
+    "sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "su", "runuser", "flock", "script",
+];
+
+/// Whether `word` is the `-c` option (alone or among short options, `-lc`) or fish's
+/// `--command`.
+fn command_option(word: &str) -> bool {
+    word == "--command"
+        || word.starts_with("--command=")
+        || word.strip_prefix('-').is_some_and(|flags| {
+            !flags.starts_with('-')
+                && flags.contains('c')
+                && flags.chars().all(|c| c.is_ascii_alphabetic())
+        })
+}
+
 /// Words in front of the command word that leave the next word the command word (zsh's
 /// precommand modifiers `noglob` and `nocorrect` too).
 const PREFIX_WORDS: [&str; 14] = [
@@ -156,6 +183,9 @@ struct Lexer {
     evaluates: Option<usize>,
     /// A `case` came: its patterns end in `)`, which the lexer does not follow.
     unsure: bool,
+    /// The parenthesis depth of a command with a word that names one of [`SHELLS`]: its `-c`
+    /// takes code.
+    shell: Option<usize>,
 }
 
 /// Whether the option `word` of `command` takes a variable name (`printf -v`, `wait -p`,
@@ -172,7 +202,7 @@ fn takes_name(command: &str, word: &str) -> bool {
 
 /// Variables whose value the shell runs as code later (the prompts, `PROMPT_COMMAND`, the file
 /// a new shell reads): single quotes do not protect a value put into them.
-const CODE_VARIABLES: [&str; 7] = [
+const CODE_VARIABLES: [&str; 13] = [
     "PS0",
     "PS1",
     "PS2",
@@ -180,6 +210,13 @@ const CODE_VARIABLES: [&str; 7] = [
     "PROMPT_COMMAND",
     "BASH_ENV",
     "ENV",
+    // zsh's hook arrays: their entries are run as commands.
+    "precmd_functions",
+    "preexec_functions",
+    "chpwd_functions",
+    "periodic_functions",
+    "zshaddhistory_functions",
+    "zshexit_functions",
 ];
 
 /// Whether the word read so far assigns one of [`CODE_VARIABLES`] (`PS1=`, `PROMPT_COMMAND+=`),
@@ -187,6 +224,11 @@ const CODE_VARIABLES: [&str; 7] = [
 fn runs_later(word: &str) -> bool {
     word.split_once('=')
         .is_some_and(|(name, _)| CODE_VARIABLES.contains(&name.strip_suffix('+').unwrap_or(name)))
+}
+
+/// Whether `word` names one of [`SHELLS`], also by its path (`/bin/sh`).
+fn names_shell(word: &str) -> bool {
+    SHELLS.contains(&word.rsplit('/').next().unwrap_or(word))
 }
 
 /// Whether `word` starts with `name=` (an assignment in front of a command).
@@ -225,8 +267,11 @@ impl Lexer {
             if self.command == "function" && word == "{" {
                 self.at_command = true;
             }
-            if takes_name(&self.command, &word) {
+            if takes_name(&self.command, &word) || (self.shell.is_some() && command_option(&word)) {
                 self.evaluating();
+            }
+            if !odd && names_shell(&word) {
+                self.shell.get_or_insert(self.outer.len());
             }
             return;
         }
@@ -245,8 +290,12 @@ impl Lexer {
         // A command word with a placeholder is the quoted value itself; one with `$x` is not
         // known (a substitution in it was refused already).
         self.command = if odd { String::new() } else { word };
-        // `trap`'s action is run as code, its other arguments are fixed words.
-        if NAME_COMMANDS.contains(&self.command.as_str()) || self.command == "trap" {
+        if names_shell(&self.command) {
+            self.shell.get_or_insert(self.outer.len());
+        }
+        if NAME_COMMANDS.contains(&self.command.as_str())
+            || CODE_COMMANDS.contains(&self.command.as_str())
+        {
             self.evaluating();
         }
         if self.command == "case" {
@@ -340,6 +389,9 @@ impl Lexer {
                 }
                 self.end_word();
                 self.at_command = true;
+                if self.shell.is_some_and(|depth| depth >= self.outer.len()) {
+                    self.shell = None;
+                }
                 if c == ';'
                     && self
                         .evaluates
@@ -446,6 +498,7 @@ impl Lexer {
             || self.evaluates.is_some()
             || self.unsure
             || (!self.at_command && takes_name(&self.command, &self.word))
+            || (self.shell.is_some() && command_option(&self.word))
             || runs_later(&self.word)
             || self
                 .arrays
@@ -804,6 +857,30 @@ mod tests {
             "time -p let x={{g1}}",
             "noglob trap {{g1}} EXIT",
             "nocorrect let x={{g1}}",
+            // Commands that run an argument as code, now or later.
+            "alias ll={{g1}}",
+            "bind -x {{g1}}",
+            "compgen -W {{g1}}",
+            "complete -W {{g1}} foo",
+            "emulate sh -c {{g1}}",
+            "eval {{g1}}",
+            "fc -e {{g1}}",
+            "sched +1 {{g1}}",
+            "source {{g1}}",
+            ". {{g1}}",
+            "zstyle -e ':x' y {{g1}}",
+            "watch df {{g1}}",
+            "precmd_functions+=({{g1}})",
+            "preexec_functions=(x {{g1}})",
+            // A shell's (or su's, flock's) command string after -c.
+            "bash -c {{g1}}",
+            "sh -c 'ls \"$1\"' {{g1}}",
+            "sudo bash -lc {{g1}}",
+            "/bin/zsh -c{{g1}}",
+            "fish --command {{g1}}",
+            "su -c {{g1}} root",
+            "flock /tmp/lock -c {{g1}}",
+            "find . -exec sh -c {{g1}} \\;",
         ] {
             assert_eq!(contexts(text), Ok(vec![Arithmetic]), "{text}");
         }
@@ -831,6 +908,11 @@ mod tests {
             "PS1X={{g1}} make",
             "trap -l; ls {{g1}}",
             "command -v {{g1}}",
+            "bash script.sh {{g1}}",
+            "bash --norc script.sh {{g1}}",
+            "eval x; ls {{g1}}",
+            "sh -c 'ls'; ls {{g1}}",
+            "echo sh {{g1}}",
         ] {
             assert_eq!(contexts(text), Ok(vec![Unquoted]), "{text}");
         }

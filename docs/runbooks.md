@@ -69,16 +69,18 @@ Each value is put in and checked like the value of a [rule placeholder](rules.md
 cleaned (no line breaks or control characters, at most 256 characters) and quoted for the
 shell as one word. `echo {{word}}` with the value `a b; reboot` sends `echo 'a b; reboot'`.
 Patina does not run a step that a rule would refuse (a value with a backslash, a single
-quote, a backtick, `$(` or `${`, or a leading dash; a variable inside quotes, in arithmetic, among the arguments of
-`trap` and the other places listed there), and also not when:
+quote, a backtick, `$(` or `${`, or a leading dash; a variable inside quotes, in arithmetic,
+among the arguments of `trap`, `eval` or `sh -c` and the other places listed there), and also
+not when:
 
 - a line with a variable does not close its quotes (quotes over several lines work only in
   steps without variables),
 - a variable stands in the text of a here-document (`<<EOF`): the shell expands `$(…)` there,
   quotes or not.
 
-As with rules, `eval`, `sh -c` and the remote command of ssh parse a value again, so the
-quotes do not protect it there: check such steps before you run them.
+As with rules, the remote command of ssh and other programs that hand a string to a shell
+parse a value again, so the quotes do not protect it there: check such steps before you run
+them.
 
 A step without variables is sent exactly as written.
 

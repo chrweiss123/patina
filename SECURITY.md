@@ -556,9 +556,14 @@ text, the output is treated as hostile:
   arithmetic or variable names (`$(( ))`, `(( ))`, `$[ ]`, `[[ ]]`, `${ }`,
   array subscripts, `let`, `declare`, `read`, `unset` and the like, `test -v`,
   `printf -v`, `wait -p`, `case`, a substitution as the command word), in the
-  arguments of `trap` (its action runs as code), in the value of a variable
-  the shell runs as code later (`PS0`, `PS1`, `PS2`, `PS4`, `PROMPT_COMMAND`,
-  `BASH_ENV`, `ENV`, also after `export` or `env`), and after `$( )`,
+  arguments of commands that run one as code, now or later (`trap`, `eval`,
+  `source`, `.`, `alias`, `bind`, `compgen`, `complete`, `emulate`, `fc`,
+  `sched`, `zstyle`, `watch`), after the `-c` of a command that names a shell
+  (`sh -c`, `sudo bash -lc`, `find … -exec sh -c`, also `su -c`, `flock -c`,
+  `script -c`), in the value of a variable the shell runs as code later
+  (`PS0`, `PS1`, `PS2`, `PS4`, `PROMPT_COMMAND`, `BASH_ENV`, `ENV`, zsh's
+  `precmd_functions` and the other hook arrays, also after `export` or
+  `env`), and after `$( )`,
   backticks or `${ }` inside double quotes. Since the pane's shell is not
   known for sure and fish reads `\` and `\'` inside single quotes, a value
   holding a backslash or a single quote builds no command at all. Neither does
@@ -570,12 +575,13 @@ text, the output is treated as hostile:
   command reads it as an option (`ssh {{g1}}` with `-oProxyCommand=…` would
   run a command locally).
   This holds for a placeholder in the middle of a word (`--x={{g1}}`) too, and
-  a negative number is refused the same way. Not covered: aliases, commands
-  such as `eval` or `sh -c` that visibly run their argument, a remote command
-  of ssh (`ssh host cmd {{g1}}`: the remote shell parses the joined string
-  again, so the quotes do not hold there), and commands that take a later
-  plain argument as an option or as code (for example `find … -exec`); those
-  are up to the template's author.
+  a negative number is refused the same way. Not covered: the user's own
+  aliases and functions that wrap such commands, a remote command of ssh
+  (`ssh host cmd {{g1}}`: the remote shell parses the joined string again, so
+  the quotes do not hold there), other programs that hand a string to a shell
+  (`tmux new-window`, `xargs`), and commands that take a later plain argument
+  as an option (for example `find … -exec`); those are up to the template's
+  author.
 - **Patterns.** Regular expressions run on an engine without backtracking
   (linear time), with limits on pattern size (256 KiB compiled), cache and
   scanned output (the first 256 KiB of a block); each search stops after
