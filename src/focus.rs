@@ -602,7 +602,6 @@ pub fn control<'a, M: Clone + 'static>(
 /// Wraps `element` in the focus ring: a frame of constant size (so the layout does not
 /// move when the ring appears) with a 2 px outline in the ring colour while `focused`,
 /// one pixel away from the element. `radius` is the radius of the element.
-#[cfg(test)]
 pub fn ring<'a, M: 'a>(
     element: impl Into<Element<'a, M>>,
     focused: bool,
