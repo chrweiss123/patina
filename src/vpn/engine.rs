@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use boringtun::noise::{errors::WireGuardError, Tunn, TunnResult};
 use boringtun::x25519::{PublicKey, StaticSecret};
+use zeroize::Zeroize;
 
 use super::{Cidr, Profile, Secrets};
 
@@ -54,10 +55,10 @@ pub struct Config {
 
 impl Drop for Config {
     fn drop(&mut self) {
-        super::wipe(&mut self.private_key);
+        self.private_key.zeroize();
         for peer in &mut self.peers {
             if let Some(key) = peer.preshared.as_mut() {
-                super::wipe(key);
+                key.zeroize();
             }
         }
     }
@@ -419,8 +420,10 @@ fn run(
 #[cfg(test)]
 pub(crate) mod tests {
     use std::io::{Read, Write};
+    use std::os::fd::AsFd;
 
     use super::*;
+    use crate::persist_sock::SeqSocket;
     use crate::vpn::ns::{self, Setup};
 
     fn keypair(seed: u8) -> ([u8; 32], [u8; 32]) {
@@ -482,7 +485,7 @@ pub(crate) mod tests {
         };
         // The fake peer's side: a child that sets up its namespace, hands over its device,
         // then serves one TCP connection on 10.99.0.1:7000 inside it.
-        let (patina_s, helper_s) = ns::socket_pair().unwrap();
+        let (patina_s, helper_s) = SeqSocket::pair().unwrap();
         let server = std::thread::spawn(move || {
             ns::in_child(move || {
                 let Ok((device, _)) = ns::enter(&server_setup) else {
@@ -491,7 +494,7 @@ pub(crate) mod tests {
                 let Ok(listener) = std::net::TcpListener::bind("10.99.0.1:7000") else {
                     return 21;
                 };
-                if ns::send_with_fd(&helper_s, b"ok", Some(device.as_raw_fd())).is_err() {
+                if helper_s.send_with_fd(b"ok", device.as_fd()).is_err() {
                     return 22;
                 }
                 drop(device);
@@ -528,13 +531,13 @@ pub(crate) mod tests {
         )
         .unwrap();
         // The shell's side.
-        let (patina_c, helper_c) = ns::socket_pair().unwrap();
+        let (patina_c, helper_c) = SeqSocket::pair().unwrap();
         let client = std::thread::spawn(move || {
             ns::in_child(move || {
                 let Ok((device, _)) = ns::enter(&client_setup) else {
                     return 30;
                 };
-                if ns::send_with_fd(&helper_c, b"ok", Some(device.as_raw_fd())).is_err() {
+                if helper_c.send_with_fd(b"ok", device.as_fd()).is_err() {
                     return 31;
                 }
                 drop(device);
@@ -621,9 +624,9 @@ pub(crate) mod tests {
             answered
         });
         // A stand-in device (a socket) that never delivers packets; `_theirs` keeps it open.
-        let (ours, _theirs) = ns::socket_pair().unwrap();
+        let (ours, _theirs) = std::os::unix::net::UnixDatagram::pair().unwrap();
         let engine = start(
-            ours,
+            ours.into(),
             Config {
                 private_key: client_private,
                 peers: vec![PeerConfig {

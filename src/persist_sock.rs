@@ -33,6 +33,12 @@ impl AsFd for SeqSocket {
     }
 }
 
+impl From<OwnedFd> for SeqSocket {
+    fn from(fd: OwnedFd) -> Self {
+        Self(fd)
+    }
+}
+
 impl AsRawFd for SeqSocket {
     fn as_raw_fd(&self) -> RawFd {
         self.0.as_raw_fd()
@@ -148,7 +154,6 @@ impl SeqSocket {
     }
 
     /// Two connected sockets.
-    #[cfg(test)]
     pub fn pair() -> io::Result<(Self, Self)> {
         let mut fds = [0; 2];
         // SAFETY: `fds` has room for the two descriptors `socketpair` writes.

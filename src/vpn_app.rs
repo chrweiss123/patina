@@ -9,13 +9,14 @@
 //! always runs in Patina (never in the session service): the tunnel ends with the pane or
 //! with Patina. New panes and splits never inherit a VPN.
 
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use iced::{Element, Task};
 
 use crate::i18n::{count_text, fill, tr};
+use crate::persist_sock::SeqSocket;
 use crate::session::{PaneId, Shell};
 use crate::theme::PillKind;
 use crate::vpn::engine::{self, Config, State as EngineState};
@@ -48,7 +49,7 @@ pub(crate) struct State {
 }
 
 struct Launch {
-    helper: OwnedFd,
+    helper: SeqSocket,
     setup: String,
 }
 
@@ -531,7 +532,7 @@ impl App {
             self.add_notice(why.to_owned());
             return Task::none();
         }
-        let (patina, helper) = match ns::socket_pair() {
+        let (patina, helper) = match SeqSocket::pair() {
             Ok(pair) => pair,
             Err(error) => {
                 self.add_notice(error.to_string());
@@ -1125,7 +1126,7 @@ mod tests {
         let mut state = State::at(None, &mut notices);
         let plain = Shell::new("bash".into(), vec!["-l".into()]);
         assert!(!wrap(&state, Some(plain.clone())).1);
-        let (_patina, helper) = ns::socket_pair().unwrap();
+        let (_patina, helper) = SeqSocket::pair().unwrap();
         let fd = helper.as_raw_fd().to_string();
         state.launch = Some(Launch {
             helper,

@@ -25,6 +25,8 @@ pub mod ns;
 use std::fmt;
 use std::net::IpAddr;
 
+use zeroize::Zeroize;
+
 /// The most peers of a profile.
 pub const MAX_PEERS: usize = 16;
 /// The most addresses, DNS entries or allowed networks of one list.
@@ -149,20 +151,11 @@ impl fmt::Debug for Secrets {
 
 impl Drop for Secrets {
     fn drop(&mut self) {
-        wipe(&mut self.private_key);
+        self.private_key.zeroize();
         for key in self.preshared.iter_mut().flatten() {
-            wipe(key);
+            key.zeroize();
         }
     }
-}
-
-/// Zeros that the compiler does not leave out as dead stores.
-pub fn wipe(bytes: &mut [u8]) {
-    for byte in bytes.iter_mut() {
-        // SAFETY: `byte` is a valid, aligned, exclusive reference.
-        unsafe { std::ptr::write_volatile(byte, 0) };
-    }
-    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
 impl Secrets {

@@ -19,13 +19,14 @@
 use std::ffi::{CString, OsString};
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::Cidr;
 use crate::i18n::tr;
+use crate::persist_sock::SeqSocket;
 
 /// The first argument that makes Patina the helper.
 pub const ARG: &str = "--vpn-shell";
@@ -255,7 +256,7 @@ pub fn run_from_args(mut args: impl Iterator<Item = OsString>) -> Option<i32> {
         .and_then(|fd| fd.to_str()?.parse::<RawFd>().ok())
         .filter(|fd| *fd > 2);
     // SAFETY: Patina passes the descriptor of the socket for this helper; it is owned from here.
-    let socket = fd.map(|fd| unsafe { OwnedFd::from_raw_fd(fd) });
+    let socket = fd.map(|fd| SeqSocket::from(unsafe { OwnedFd::from_raw_fd(fd) }));
     let setup = args.next().and_then(|arg| Setup::from_arg(arg.to_str()?));
     let separator = args.next();
     let program = args.next();
@@ -278,7 +279,10 @@ pub fn run_from_args(mut args: impl Iterator<Item = OsString>) -> Option<i32> {
                     Warning::Dns => " dns",
                 });
             }
-            if send_with_fd(&socket, report.as_bytes(), Some(device.as_raw_fd())).is_err() {
+            if socket
+                .send_with_fd(report.as_bytes(), device.as_fd())
+                .is_err()
+            {
                 return Some(fail(None, Failure::NoReport));
             }
             drop(device);
@@ -295,9 +299,9 @@ pub fn run_from_args(mut args: impl Iterator<Item = OsString>) -> Option<i32> {
 }
 
 /// Reports `failure` to Patina and in the terminal, waits for Enter and gives the exit code.
-fn fail(socket: Option<&OwnedFd>, failure: Failure) -> i32 {
+fn fail(socket: Option<&SeqSocket>, failure: Failure) -> i32 {
     if let Some(socket) = socket {
-        let _ = send_with_fd(socket, format!("err {}", failure.id()).as_bytes(), None);
+        let _ = socket.send(format!("err {}", failure.id()).as_bytes(), true);
     }
     let _ = writeln!(
         io::stdout(),
@@ -715,113 +719,15 @@ impl Socket {
     }
 }
 
-/// A connected pair of packet sockets: Patina keeps the first, the helper gets the second.
-pub fn socket_pair() -> io::Result<(OwnedFd, OwnedFd)> {
-    let mut fds = [0; 2];
-    // SAFETY: `fds` has room for the two descriptors.
-    let result = unsafe {
-        libc::socketpair(
-            libc::AF_UNIX,
-            libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
-            0,
-            fds.as_mut_ptr(),
-        )
-    };
-    if result != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: both were just created and are owned from here.
-    Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
-}
-
-/// Sends `bytes`, with the descriptor `fd` attached (`SCM_RIGHTS`) if given.
-pub fn send_with_fd(socket: &OwnedFd, bytes: &[u8], fd: Option<RawFd>) -> io::Result<()> {
-    let mut iov = libc::iovec {
-        iov_base: bytes.as_ptr() as *mut libc::c_void,
-        iov_len: bytes.len(),
-    };
-    // Room for one descriptor, aligned for `cmsghdr`.
-    let mut control = [0u64; 4];
-    // SAFETY: an all-zero msghdr is valid (no name, no control yet).
-    let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
-    message.msg_iov = &mut iov;
-    message.msg_iovlen = 1;
-    if let Some(fd) = fd {
-        // SAFETY: CMSG_SPACE only computes a size.
-        let space = unsafe { libc::CMSG_SPACE(std::mem::size_of::<RawFd>() as u32) } as usize;
-        message.msg_control = control.as_mut_ptr().cast();
-        message.msg_controllen = space;
-        // SAFETY: the control buffer holds `space` bytes (32 ≥ CMSG_SPACE(4)); the header
-        // and data pointers stay inside it.
-        unsafe {
-            let header = libc::CMSG_FIRSTHDR(&message);
-            (*header).cmsg_level = libc::SOL_SOCKET;
-            (*header).cmsg_type = libc::SCM_RIGHTS;
-            (*header).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<RawFd>() as u32) as usize;
-            std::ptr::write_unaligned(libc::CMSG_DATA(header).cast::<RawFd>(), fd);
-        }
-    }
-    // SAFETY: `message` points to buffers that live for the call.
-    let sent = unsafe { libc::sendmsg(socket.as_raw_fd(), &message, libc::MSG_NOSIGNAL) };
-    if sent < 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
-}
-
-/// Receives one message of at most 256 bytes and the descriptor attached to it, if any.
-pub fn recv_with_fd(socket: &OwnedFd) -> io::Result<(Vec<u8>, Option<OwnedFd>)> {
-    let mut buffer = [0u8; 256];
-    let mut iov = libc::iovec {
-        iov_base: buffer.as_mut_ptr().cast(),
-        iov_len: buffer.len(),
-    };
-    let mut control = [0u64; 4];
-    // SAFETY: an all-zero msghdr is valid; the buffers are set below.
-    let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
-    message.msg_iov = &mut iov;
-    message.msg_iovlen = 1;
-    message.msg_control = control.as_mut_ptr().cast();
-    message.msg_controllen = std::mem::size_of_val(&control);
-    // SAFETY: `message` points to buffers that live for the call.
-    let got = unsafe { libc::recvmsg(socket.as_raw_fd(), &mut message, libc::MSG_CMSG_CLOEXEC) };
-    if got < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let mut fd = None;
-    // SAFETY: the kernel filled the control buffer; CMSG_* walk it within `msg_controllen`.
-    unsafe {
-        let mut header = libc::CMSG_FIRSTHDR(&message);
-        while !header.is_null() {
-            if (*header).cmsg_level == libc::SOL_SOCKET && (*header).cmsg_type == libc::SCM_RIGHTS {
-                let raw = std::ptr::read_unaligned(libc::CMSG_DATA(header).cast::<RawFd>());
-                fd = Some(OwnedFd::from_raw_fd(raw));
-            }
-            header = libc::CMSG_NXTHDR(&message, header);
-        }
-    }
-    Ok((buffer[..got as usize].to_vec(), fd))
-}
-
 /// Patina's side: waits up to [`REPORT_TIMEOUT`] for the helper's report on `socket`.
-pub fn receive_report(socket: &OwnedFd) -> Result<(OwnedFd, Vec<Warning>), Failure> {
-    let timeout = libc::timeval {
-        tv_sec: REPORT_TIMEOUT.as_secs() as libc::time_t,
-        tv_usec: 0,
-    };
-    // SAFETY: `timeout` is a valid timeval for the call.
-    unsafe {
-        libc::setsockopt(
-            socket.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_RCVTIMEO,
-            (&timeout as *const libc::timeval).cast(),
-            std::mem::size_of::<libc::timeval>() as libc::socklen_t,
-        );
-    }
-    let (bytes, fd) = recv_with_fd(socket).map_err(|_| Failure::NoReport)?;
-    let text = String::from_utf8_lossy(&bytes);
+pub fn receive_report(socket: &SeqSocket) -> Result<(OwnedFd, Vec<Warning>), Failure> {
+    let mut buffer = [0u8; 256];
+    let (len, fd) = socket
+        .set_timeouts(Some(REPORT_TIMEOUT), None)
+        .and_then(|()| socket.recv_with_fd(&mut buffer, true))
+        .map_err(|_| Failure::NoReport)?;
+    let bytes = &buffer[..len];
+    let text = String::from_utf8_lossy(bytes);
     let mut words = text.split(' ');
     match (words.next(), fd) {
         (Some("ok"), Some(fd)) => {
@@ -921,15 +827,15 @@ mod tests {
 
     #[test]
     fn reports_carry_the_device_or_the_reason() {
-        let (patina, helper) = socket_pair().unwrap();
-        let (file, _) = socket_pair().unwrap();
-        send_with_fd(&helper, b"ok dns", Some(file.as_raw_fd())).unwrap();
+        let (patina, helper) = SeqSocket::pair().unwrap();
+        let (file, _) = SeqSocket::pair().unwrap();
+        helper.send_with_fd(b"ok dns", file.as_fd()).unwrap();
         let (fd, warnings) = receive_report(&patina).unwrap();
         assert_ne!(fd.as_raw_fd(), file.as_raw_fd());
         assert_eq!(warnings, [Warning::Dns]);
-        send_with_fd(&helper, b"err apparmor", None).unwrap();
+        helper.send(b"err apparmor", true).unwrap();
         assert_eq!(receive_report(&patina).unwrap_err(), Failure::AppArmor);
-        send_with_fd(&helper, b"ok", None).unwrap();
+        helper.send(b"ok", true).unwrap();
         assert_eq!(receive_report(&patina).unwrap_err(), Failure::NoReport);
         drop(helper);
         assert_eq!(receive_report(&patina).unwrap_err(), Failure::NoReport);
