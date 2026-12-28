@@ -1138,6 +1138,43 @@ impl EventedReadWrite for TapPty {
     }
 }
 
+/// A local child that is still there when its pane closes gets SIGKILL this long after SIGHUP.
+const END_GRACE: Duration = Duration::from_secs(5);
+
+impl Drop for TapPty {
+    fn drop(&mut self) {
+        // The core's PTY sends SIGHUP to the child when dropped and then waits for it: one that
+        // ignores SIGHUP would keep running, and this thread waiting, forever.
+        if let PtyBackend::Local(pty) = &mut self.pty {
+            if !self.reader.exited {
+                end_child(pty);
+            }
+        }
+    }
+}
+
+/// SIGHUP to the group of a child that has not exited, SIGKILL after [`END_GRACE`] if it is
+/// still there. The child is not reaped before, so its group id cannot be another's.
+fn end_child(pty: &mut Pty) {
+    let Ok(pid) = libc::pid_t::try_from(pty.child().id()) else {
+        return;
+    };
+    if pid <= 1 {
+        return;
+    }
+    // SAFETY: kill only sends a signal; a negative id names the child's own group.
+    unsafe { libc::kill(-pid, libc::SIGHUP) };
+    let until = Instant::now() + END_GRACE;
+    while Instant::now() < until {
+        if matches!(pty.next_child_event(), Some(ChildEvent::Exited(_))) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // SAFETY: as above.
+    unsafe { libc::kill(-pid, libc::SIGKILL) };
+}
+
 impl EventedPty for TapPty {
     fn next_child_event(&mut self) -> Option<ChildEvent> {
         let event = self.pty.next_child_event();

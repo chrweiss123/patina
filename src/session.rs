@@ -1968,8 +1968,12 @@ mod tests {
         !stat.is_empty() && state != Some("Z")
     }
 
-    fn eventually(mut check: impl FnMut() -> bool) -> bool {
-        let end = Instant::now() + Duration::from_secs(5);
+    fn eventually(check: impl FnMut() -> bool) -> bool {
+        eventually_within(Duration::from_secs(5), check)
+    }
+
+    fn eventually_within(limit: Duration, mut check: impl FnMut() -> bool) -> bool {
+        let end = Instant::now() + limit;
         while Instant::now() < end {
             if check() {
                 return true;
@@ -3059,6 +3063,36 @@ mod tests {
                 "{event:?}"
             );
         }
+    }
+
+    #[test]
+    fn closing_a_pane_ends_a_program_that_ignores_the_hang_up() {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let program = Shell::new(
+            crate::test_env::sh(),
+            vec![
+                "-c".to_owned(),
+                "trap '' HUP; echo ignoring-$((6*7)); sleep 600; :".to_owned(),
+            ],
+        );
+        let size = GridSize {
+            columns: 40,
+            lines: 5,
+        };
+        let session = Session::new(
+            9,
+            Some(program),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .unwrap();
+        assert!(wait_for(&session, "ignoring-42"), "{}", session.visible_text());
+        let pid = session.child_pid().unwrap();
+        drop(session);
+        assert!(eventually_within(Duration::from_secs(15), || !process_alive(pid)));
     }
 
     #[test]
