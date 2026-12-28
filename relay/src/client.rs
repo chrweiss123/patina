@@ -504,7 +504,8 @@ pub struct Invitation {
     pub mode: InviteMode,
     /// In the form of [`identity::fingerprint`].
     pub fingerprint: String,
-    pub code: String,
+    /// The one-time code (wiped when dropped).
+    pub code: zeroize::Zeroizing<String>,
 }
 
 // The one-time code is a secret: never in a debug text.
@@ -536,7 +537,10 @@ impl Invitation {
                 ("mode", "wss") => mode = Some(InviteMode::Wss),
                 ("mode", "proxy") => mode = Some(InviteMode::Proxy),
                 ("fp", v) => fingerprint = normalize_fingerprint(v),
-                ("code", v) => code = crate::codes::invite_hash(v).map(|_| v.to_string()),
+                ("code", v) => {
+                    code =
+                        crate::codes::invite_hash(v).map(|_| zeroize::Zeroizing::new(v.to_owned()))
+                }
                 _ => return None,
             }
         }
@@ -626,7 +630,7 @@ mod tests {
             ("relay.example.org", 7443, InviteMode::Tls)
         );
         assert_eq!(inv.fingerprint, normalize_fingerprint(&fp).unwrap());
-        assert_eq!(inv.code, code);
+        assert_eq!(inv.code.as_str(), code);
         assert!(
             !format!("{inv:?}").contains("abcd"),
             "the code in a debug text"

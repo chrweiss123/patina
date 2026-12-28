@@ -1270,7 +1270,10 @@ the network.
   (Ed25519 + ML-DSA-87, bound as in the composite signatures draft) signed by
   the root key, and a hybrid KEM key signed by the device key. Keys can be
   renewed (the KEM key weekly by itself); an older chain is refused. Expanded signing keys are wiped after
-  each use, and copies of one-time codes are wiped too.
+  each use. Patina's own copies of one-time codes (pairing codes, relay
+  invitations, guest codes) are wiped when dropped; the copies the toolkit
+  keeps while it draws or edits them (input fields, shown text) and the
+  clipboard are not.
 - **Sessions.** ChaCha20-Poly1305 with 256-bit keys, a replay window of 4096
   frames, and key updates with fresh post-quantum key material after 10
   minutes, 1 GiB or 2³¹ frames; data stops at 15 minutes, 2 GiB or 2³² frames

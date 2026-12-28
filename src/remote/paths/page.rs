@@ -10,6 +10,7 @@
 use crate::present_view::text;
 use iced::widget::{column, row};
 use iced::{Alignment, Element, Length};
+use zeroize::{Zeroize, Zeroizing};
 
 use super::relays::Mode;
 use crate::i18n::{fill, tr};
@@ -48,7 +49,8 @@ pub struct Hand {
     pub port: String,
     pub mode: Mode,
     pub path: String,
-    pub code: String,
+    /// The one-time code (every copy is wiped).
+    pub code: Zeroizing<String>,
 }
 
 impl Default for Hand {
@@ -59,7 +61,7 @@ impl Default for Hand {
             port: "7443".into(),
             mode: Mode::Tls,
             path: "/".into(),
-            code: String::new(),
+            code: Zeroizing::default(),
         }
     }
 }
@@ -68,7 +70,7 @@ impl Default for Hand {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     /// Redeem an invitation line (pinned by the fingerprint in it).
-    AddInvite(String),
+    AddInvite(Zeroizing<String>),
     /// Fetch the fingerprint of a relay added by hand.
     Probe(Hand),
     /// The user confirmed the fingerprint shown: redeem the code with it pinned.
@@ -138,7 +140,7 @@ pub struct State {
     pub only_preset: bool,
     /// Where the remote end stands (running, or why not).
     pub status: Option<(String, bool)>,
-    pub invite: String,
+    pub invite: Zeroizing<String>,
     pub hand: Hand,
     pub hand_open: bool,
     pub probed: Option<Probed>,
@@ -150,7 +152,7 @@ pub struct State {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Msg {
-    Invite(String),
+    Invite(Zeroizing<String>),
     AddInvite,
     OpenHand(bool),
     HandName(String),
@@ -158,7 +160,7 @@ pub enum Msg {
     HandPort(String),
     HandMode(Mode),
     HandPath(String),
-    HandCode(String),
+    HandCode(Zeroizing<String>),
     Probe,
     Pin,
     CancelProbe,
@@ -188,7 +190,7 @@ impl State {
         match msg {
             Msg::Invite(text) => self.invite = text,
             Msg::AddInvite => {
-                let line = self.invite.trim().to_owned();
+                let line = Zeroizing::new(self.invite.trim().to_owned());
                 if line.is_empty() || self.busy {
                     return None;
                 }
@@ -309,7 +311,7 @@ impl State {
         self.busy = false;
         self.result = Some((text, error));
         if !error {
-            self.invite.clear();
+            self.invite.zeroize();
         }
     }
 }
@@ -405,7 +407,7 @@ fn relays(state: &State) -> Element<'_, Message> {
         "patina-relay://…",
         &state.invite,
         crate::present_view::active(),
-        |t| msg(Msg::Invite(t)),
+        |t| msg(Msg::Invite(Zeroizing::new(t))),
         can.then_some(msg(Msg::AddInvite)),
         field_button(
             if state.busy {
@@ -477,7 +479,7 @@ fn hand(state: &State, can: bool) -> Element<'_, Message> {
         CODE_FIELD,
         tr("One-time code from patina-relay invite"),
         &h.code,
-        |t| msg(Msg::HandCode(t)),
+        |t| msg(Msg::HandCode(Zeroizing::new(t))),
         Length::Fill,
     ));
     match &state.probed {
@@ -684,10 +686,12 @@ mod tests {
             ..State::default()
         };
         assert_eq!(state.update(Msg::AddInvite), None);
-        state.update(Msg::Invite(" patina-relay://x ".into()));
+        state.update(Msg::Invite(Zeroizing::new(" patina-relay://x ".into())));
         assert_eq!(
             state.update(Msg::AddInvite),
-            Some(Request::AddInvite("patina-relay://x".into()))
+            Some(Request::AddInvite(Zeroizing::new(
+                "patina-relay://x".into()
+            )))
         );
         // Busy: a second click does nothing.
         assert_eq!(state.update(Msg::AddInvite), None);
@@ -719,14 +723,34 @@ mod tests {
     }
 
     #[test]
+    fn every_copy_of_a_relay_code_is_wiped() {
+        fn wiped(_: &impl zeroize::ZeroizeOnDrop) {}
+        let mut state = State::default();
+        wiped(&state.invite);
+        wiped(&state.hand.code);
+        state.update(Msg::Invite(Zeroizing::new("patina-relay://x".into())));
+        match state.update(Msg::AddInvite) {
+            Some(Request::AddInvite(line)) => wiped(&line),
+            other => panic!("{other:?}"),
+        }
+        let invite = crate::remote::paths::relays::parse_invite(&format!(
+            "patina-relay://relay.example.org?mode=tls&fp={}&code={}",
+            "ab".repeat(32),
+            crate::remote::paths::relays::tests::CODE
+        ))
+        .unwrap();
+        wiped(&invite.code);
+    }
+
+    #[test]
     fn relay_codes_are_not_shown_in_presentation_mode() {
         let masker = crate::present::Masker::new(&[], &[], vec![], vec![]);
         let mut state = State {
-            invite: "patina-relay://myrelay.de:7443?mode=tls&code=wxyz-efgh".into(),
+            invite: Zeroizing::new("patina-relay://myrelay.de:7443?mode=tls&code=wxyz-efgh".into()),
             hand_open: true,
             ..State::default()
         };
-        state.hand.code = "wxyz-efgh".into();
+        state.hand.code = Zeroizing::new("wxyz-efgh".into());
         let shown = |state: &State| {
             crate::present_view::start_recording();
             let _ = sections(state);

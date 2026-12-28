@@ -138,7 +138,7 @@ fn line_of(inv: &Invitation) -> String {
         inv.port,
         inv.path,
         mode_key(&inv.mode),
-        inv.code,
+        inv.code.as_str(),
         inv.fingerprint
     )
 }

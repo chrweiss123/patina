@@ -12,6 +12,7 @@ use iced::widget::{column, row};
 use iced::{Alignment, Element, Length};
 
 use patina_link::{Fingerprint, Grant, Rights, TrustLevel};
+use zeroize::{Zeroize, Zeroizing};
 
 use super::access::Listed;
 use super::pairing::Phase;
@@ -50,7 +51,7 @@ pub enum Request {
     },
     /// Pair with the code of the other device (`direct`: at this address, without a relay).
     EnterCode {
-        code: String,
+        code: Zeroizing<String>,
         direct: Option<std::net::SocketAddr>,
     },
     /// The digits match on both screens: store the device with this name and grant.
@@ -90,7 +91,7 @@ pub enum Msg {
     Time(Duration),
     ShowCode(bool),
     ShowDirectCode,
-    Code(String),
+    Code(Zeroizing<String>),
     Address(String),
     EnterCode,
     PairName(String),
@@ -180,9 +181,9 @@ impl Draft {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Pairing {
     pub phase: Option<Phase>,
-    /// The code shown (`PATINA-PAIR1:…` or `ABCD-EFGH-JKMN`).
-    pub qr: Option<String>,
-    pub typed: Option<String>,
+    /// The code shown (`PATINA-PAIR1:…` or `ABCD-EFGH-JKMN`); every copy of a code is wiped.
+    pub qr: Option<Zeroizing<String>>,
+    pub typed: Option<Zeroizing<String>>,
     /// Where the other device connects (direct pairing).
     pub addresses: Vec<String>,
 }
@@ -206,7 +207,7 @@ pub struct State {
     /// ... and the direct path has approved addresses to listen on.
     pub direct_listen: bool,
     pub draft: Draft,
-    pub code: String,
+    pub code: Zeroizing<String>,
     /// The other device's address for a direct pairing (empty: through a relay).
     pub address: String,
     pub pair_name: String,
@@ -232,7 +233,7 @@ impl Default for State {
             direct: false,
             direct_listen: false,
             draft: Draft::new(TrustLevel::Trusted),
-            code: String::new(),
+            code: Zeroizing::default(),
             address: String::new(),
             pair_name: String::new(),
             pairing: Pairing::default(),
@@ -384,7 +385,7 @@ impl State {
                 None
             }
             Msg::EnterCode => {
-                let code = self.code.trim().to_owned();
+                let code = Zeroizing::new(self.code.trim().to_owned());
                 if code.is_empty() {
                     return None;
                 }
@@ -420,7 +421,7 @@ impl State {
                     self.pair_name.trim().to_owned()
                 };
                 self.pair_name.clear();
-                self.code.clear();
+                self.code.zeroize();
                 self.address.clear();
                 Some(Request::Matches {
                     name,
@@ -720,7 +721,7 @@ fn pairing(state: &State) -> Element<'_, Message> {
                     rows.push(code);
                 }
                 rows.push(
-                    text(payload.clone())
+                    text(payload.as_str())
                         .size(dim::font_small())
                         .font(crate::fonts::TERMINAL_FONT)
                         .into(),
@@ -728,7 +729,7 @@ fn pairing(state: &State) -> Element<'_, Message> {
             } else if let Some(code) = &state.pairing.typed {
                 rows.push(muted(tr("Enter this code on the other device:").to_owned()));
                 rows.push(
-                    text(code.clone())
+                    text(code.as_str())
                         .size(dim::scaled(28.0))
                         .font(crate::fonts::TERMINAL_FONT)
                         .into(),
@@ -832,7 +833,7 @@ fn pairing(state: &State) -> Element<'_, Message> {
         "ABCD-EFGH-JKMN",
         &state.code,
         presenting,
-        |code| msg(Msg::Code(code)),
+        |code| msg(Msg::Code(Zeroizing::new(code))),
         can_enter.then_some(msg(Msg::EnterCode)),
         enter,
     ));
@@ -1137,11 +1138,11 @@ mod tests {
         assert_eq!(grant.expires_at, Some(1000 + 3600));
         // Codes and the comparison.
         assert_eq!(state.update(Msg::EnterCode), None, "no code yet");
-        state.update(Msg::Code(" ABCD-EFGH-JKMN ".into()));
+        state.update(Msg::Code(Zeroizing::new(" ABCD-EFGH-JKMN ".into())));
         assert_eq!(
             state.update(Msg::EnterCode),
             Some(Request::EnterCode {
-                code: "ABCD-EFGH-JKMN".into(),
+                code: Zeroizing::new("ABCD-EFGH-JKMN".into()),
                 direct: None
             })
         );
@@ -1153,7 +1154,7 @@ mod tests {
         assert_eq!(
             state.update(Msg::EnterCode),
             Some(Request::EnterCode {
-                code: "ABCD-EFGH-JKMN".into(),
+                code: Zeroizing::new("ABCD-EFGH-JKMN".into()),
                 direct: Some("[fd00::2]:7450".parse().unwrap())
             })
         );
@@ -1211,7 +1212,7 @@ mod tests {
         state.pairing = Pairing {
             phase: Some(Phase::Waiting),
             qr: None,
-            typed: Some("ABCD-EFGH-JKMN".into()),
+            typed: Some(Zeroizing::new("ABCD-EFGH-JKMN".into())),
             addresses: vec!["192.168.1.20:7450".into()],
         };
         present(true);
@@ -1232,11 +1233,28 @@ mod tests {
     }
 
     #[test]
+    fn every_copy_of_a_pairing_code_is_wiped() {
+        fn wiped(_: &impl zeroize::ZeroizeOnDrop) {}
+        let mut state = State::default();
+        wiped(&state.code);
+        state.update(Msg::Code(Zeroizing::new("ABCD-EFGH-JKMN".into())));
+        match state.update(Msg::EnterCode) {
+            Some(Request::EnterCode { code, .. }) => wiped(&code),
+            other => panic!("{other:?}"),
+        }
+        let shown = Pairing {
+            qr: Some(Zeroizing::new("PATINA-PAIR1:x".into())),
+            ..Pairing::default()
+        };
+        wiped(shown.qr.as_ref().unwrap());
+    }
+
+    #[test]
     fn a_shown_pairing_code_hides_as_soon_as_presentation_mode_is_on() {
         let state = State {
             pairing: Pairing {
                 phase: Some(Phase::Waiting),
-                qr: Some("PATINA-PAIR1:SECRETPAYLOAD".into()),
+                qr: Some(Zeroizing::new("PATINA-PAIR1:SECRETPAYLOAD".into())),
                 typed: None,
                 addresses: Vec::new(),
             },
@@ -1256,7 +1274,7 @@ mod tests {
     #[test]
     fn a_typed_pairing_code_is_not_shown_in_presentation_mode() {
         let mut state = State::default();
-        state.update(Msg::Code("WXYZ-EFGH-JKMN".into()));
+        state.update(Msg::Code(Zeroizing::new("WXYZ-EFGH-JKMN".into())));
         present(true);
         crate::present_view::start_recording();
         let _ = sections(&state);

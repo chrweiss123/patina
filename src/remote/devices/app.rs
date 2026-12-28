@@ -208,8 +208,8 @@ impl App {
             let shown = job.shown.as_ref();
             page.pairing = page::Pairing {
                 phase: Some(job.phase()),
-                qr: shown.and_then(|shown| shown.qr.as_ref().map(|qr| qr.to_string())),
-                typed: shown.and_then(|shown| shown.typed.as_ref().map(|code| code.to_string())),
+                qr: shown.and_then(|shown| shown.qr.clone()),
+                typed: shown.and_then(|shown| shown.typed.clone()),
                 addresses: shown
                     .map(|shown| shown.addresses.iter().map(|a| a.to_string()).collect())
                     .unwrap_or_default(),
