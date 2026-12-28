@@ -161,7 +161,16 @@ impl App {
         if !space.layout.is_empty() {
             tasks.push(self.open_layout(&space.layout));
         }
-        let hosts = workspace_hosts(&space, &hosts::lists::saved(), hosts::launch::own_user());
+        let lists = hosts::lists::saved();
+        for name in &space.host_lists {
+            if !lists.iter().any(|list| same_name(&list.name, name)) {
+                self.add_notice(fill(
+                    tr("The host list “{name}” no longer exists."),
+                    &[("name", &crate::palette_entries::plain(name))],
+                ));
+            }
+        }
+        let hosts = workspace_hosts(&space, &lists, hosts::launch::own_user());
         if !hosts.is_empty() {
             tasks.push(self.open_workspace_hosts(&space.name, hosts));
         }
@@ -437,6 +446,27 @@ mod tests {
         let _ = app.update(Message::settings_changed(settings));
         assert_eq!(app.workspace, None);
         assert!(app.workspace_env().is_empty());
+    }
+
+    /// A host list the workspace names that is gone is said, like a layout that is gone.
+    #[test]
+    fn switching_names_a_host_list_that_is_gone() {
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        let mut app = test_env::app();
+        app.settings.workspaces.list.push(Workspace {
+            name: "Lab".into(),
+            host_lists: vec!["Gone list".into()],
+            ..Workspace::default()
+        });
+        let _ = app.run_command(Command::SwitchWorkspace("Lab".into()));
+        assert_eq!(app.workspace.as_deref(), Some("Lab"));
+        assert!(
+            app.notices
+                .iter()
+                .any(|notice| notice == "The host list “Gone list” no longer exists."),
+            "{:?}",
+            app.notices
+        );
     }
 
     #[test]

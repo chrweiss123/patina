@@ -17,7 +17,8 @@ local shells.
   of the layout open disconnected.
 * Its hosts (its own entries and the hosts of the host lists it names) fill the
   "Open hosts" dialog. **Nothing connects before you press Open**; the usual
-  host checks apply.
+  host checks apply. A host list or layout that no longer exists is named in a
+  notice.
 * While a workspace is active, the palette and "Snippets…" offer only its
   snippets (if it names none: all of them; snippets of plugins always), and
   every new local shell gets its environment variables.
