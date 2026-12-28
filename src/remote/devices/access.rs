@@ -208,6 +208,20 @@ struct Live {
     side: Side,
 }
 
+impl Live {
+    /// The evidence log's entry for its end.
+    fn ended(&self, why: &'static str) -> Event {
+        Event::Ended {
+            who: Who {
+                name: self.connection.name.clone(),
+                fingerprint: self.connection.fingerprint,
+            },
+            side: self.side,
+            why,
+        }
+    }
+}
+
 struct Inner {
     book: Book,
     path: Option<PathBuf>,
@@ -294,14 +308,7 @@ impl Inner {
         let mut ended = Vec::new();
         let mut keep = Vec::new();
         let mut end = |live: &Live, why: Ending, actions: &mut Vec<Action>| {
-            ended.push(Event::Ended {
-                who: Who {
-                    name: live.connection.name.clone(),
-                    fingerprint: live.connection.fingerprint,
-                },
-                side: live.side,
-                why: why.text(),
-            });
+            ended.push(live.ended(why.text()));
             actions.push(Action::End(live.connection.id, why));
         };
         for mut live in std::mem::take(&mut self.live) {
@@ -901,15 +908,7 @@ impl Registry {
     pub fn closed(&self, id: ConnectionId, why: &'static str) {
         let mut inner = self.lock();
         if let Some(index) = inner.live.iter().position(|live| live.connection.id == id) {
-            let live = inner.live.remove(index);
-            let event = Event::Ended {
-                who: Who {
-                    name: live.connection.name.clone(),
-                    fingerprint: live.connection.fingerprint,
-                },
-                side: live.side,
-                why,
-            };
+            let event = inner.live.remove(index).ended(why);
             inner.log.record(&event);
         }
     }
@@ -932,14 +931,7 @@ impl Registry {
             }
             gone.iter()
                 .map(|live| {
-                    inner.log.record(&Event::Ended {
-                        who: Who {
-                            name: live.connection.name.clone(),
-                            fingerprint: live.connection.fingerprint,
-                        },
-                        side: live.side,
-                        why: Ending::Stopped.text(),
-                    });
+                    inner.log.record(&live.ended(Ending::Stopped.text()));
                     Action::End(live.connection.id, Ending::Stopped)
                 })
                 .collect()
