@@ -6515,12 +6515,8 @@ impl App {
                 broadcast_menu::overlay(state, appear(anim::Key::Menu)).map(Message::BroadcastMenu),
             );
         }
-        if let Some(menu) = self.present_menu(win, appear(anim::Key::Menu)) {
-            layers.push(menu);
-        }
-        if let Some(card) = self.meter_card(win) {
-            layers.push(card);
-        }
+        layers.extend(self.present_menu(win, appear(anim::Key::Menu)));
+        layers.extend(self.meter_card(win));
         if let Some(state) = win.tab_menu {
             layers.push(
                 tabmenu::overlay(
@@ -6562,11 +6558,9 @@ impl App {
                 .map(Message::LinkCard),
             );
         }
-        if let Some(card) =
-            self.remote_confirm_card(appear(anim::Key::RemoteConfirm), win.confirm_focus.shown())
-        {
-            layers.push(card);
-        }
+        layers.extend(
+            self.remote_confirm_card(appear(anim::Key::RemoteConfirm), win.confirm_focus.shown()),
+        );
         if let Some(pending) = &win.snippet_scope_confirm {
             layers.push(
                 Element::from(snippet_scope::dialog(
@@ -6590,18 +6584,10 @@ impl App {
                     .map(Message::SnippetCard),
             );
         }
-        if let Some(card) = self.watch_card_layer(win, appear(anim::Key::Watch), now) {
-            layers.push(card);
-        }
-        if let Some(card) = self.runbook_card_layer(win, appear(anim::Key::RunbookCard)) {
-            layers.push(card);
-        }
-        if let Some(card) = self.dnd_card_layer(win, appear(anim::Key::DropCard)) {
-            layers.push(card);
-        }
-        if let Some(dialog) = self.plugin_file_layer(win, appear(anim::Key::PluginFile)) {
-            layers.push(dialog);
-        }
+        layers.extend(self.watch_card_layer(win, appear(anim::Key::Watch), now));
+        layers.extend(self.runbook_card_layer(win, appear(anim::Key::RunbookCard)));
+        layers.extend(self.dnd_card_layer(win, appear(anim::Key::DropCard)));
+        layers.extend(self.plugin_file_layer(win, appear(anim::Key::PluginFile)));
         if let Some(picker) = &win.picker {
             layers.push(picker.view(appear(anim::Key::Picker)).map(Message::Picker));
         }
@@ -6669,9 +6655,7 @@ impl App {
         if let Some(card) = &win.table {
             layers.push(table_card::view(card, appear(anim::Key::Table)).map(Message::Table));
         }
-        if let Some(card) = self.docs_layer(win, appear(anim::Key::Docs)) {
-            layers.push(card);
-        }
+        layers.extend(self.docs_layer(win, appear(anim::Key::Docs)));
         if let Some(card) = &win.case_card {
             layers.push(
                 case_card::view(card, self.case.as_ref(), appear(anim::Key::Case))
