@@ -298,15 +298,8 @@ fn civil_seconds(text: &str) -> Option<u64> {
         number(&text[14..16]),
         number(&text[17..19]),
     );
-    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-    let days = match month {
-        2 if leap => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        1..=12 => 31,
-        _ => return None,
-    };
-    if day == 0 || day > days || hour > 23 || minute > 59 || second > 59 {
+    let date_ok = (1..=crate::clock::month_days(year, month)).contains(&day);
+    if !date_ok || hour > 23 || minute > 59 || second > 59 {
         return None;
     }
     crate::clock::unix_from_civil(year, month, day, hour, minute, second)

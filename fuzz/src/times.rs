@@ -44,7 +44,7 @@ pub fn timestamp(data: &[u8]) {
             assert_eq!(stamps::parse(&chars[range], now, &local), Some(stamp));
             assert!(stamp.unix < LATEST, "{stamp:?}");
             assert!(stamp.millis.is_none_or(|ms| ms < 1000));
-            let written = stamps::fmt(stamp.unix, stamp.millis, offset);
+            let written = crate::clock::fmt_date_time(stamp.unix, stamp.millis, offset);
             assert!(written.len() >= 19 && written.is_ascii(), "{written}");
         }
         if let Some(stamp) = stamps::parse(&chars, now, &local) {

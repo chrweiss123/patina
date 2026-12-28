@@ -231,8 +231,8 @@ fn closes(line: &str, fence: char, length: usize) -> bool {
     rest.len() >= length && rest.chars().all(|c| c == fence)
 }
 
-/// An ATX heading: its level and text.
-fn heading(line: &str) -> Option<(u8, &str)> {
+/// An ATX heading: its level and text (also for host notes, `host_info.rs`).
+pub fn heading(line: &str) -> Option<(u8, &str)> {
     let indent = line.len() - line.trim_start_matches(' ').len();
     if indent > 3 {
         return None;

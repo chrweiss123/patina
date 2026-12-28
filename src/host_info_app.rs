@@ -16,6 +16,7 @@ use iced::widget::{button, column, container, rich_text, row};
 use iced::{Element, Length, Task};
 
 use crate::host_info::{self, Block, Entry, Level, Link, Style};
+use crate::hosts::lists::HostList;
 use crate::i18n::{count_text, tr};
 use crate::icons::{self, Glyph};
 use crate::overlay::{self, CardKind};
@@ -59,19 +60,35 @@ pub fn host_target(host: &str) -> Target {
     target
 }
 
+/// The saved host lists when an entry of `entries` names one (else none: no file read).
+pub fn lists_for(entries: &[Entry]) -> Vec<HostList> {
+    if host_info::needs_lists(entries) {
+        crate::hosts::lists::saved()
+    } else {
+        Vec::new()
+    }
+}
+
+/// The entries of `entries` that fit `target` (`lists`: see [`lists_for`]).
+pub fn matching(entries: &[Entry], target: &Target, lists: &[HostList]) -> Vec<Entry> {
+    host_info::matching(entries, target, lists)
+        .into_iter()
+        .cloned()
+        .collect()
+}
+
+/// The tag of an entry's level.
+pub fn level_tag<'a>(level: Level) -> Element<'a, Message> {
+    match level {
+        Level::Info => overlay::tag(tr("Info"), PillKind::Info),
+        Level::Warning => overlay::tag(tr("Warning"), PillKind::Copper),
+    }
+}
+
 impl App {
-    /// The entries that fit `target` (the saved host lists are read only when an entry names
-    /// one).
+    /// The entries that fit `target`.
     pub(crate) fn host_info_for(&self, target: &Target) -> Vec<Entry> {
-        let lists = if host_info::needs_lists(&self.host_info) {
-            crate::hosts::lists::saved()
-        } else {
-            Vec::new()
-        };
-        host_info::matching(&self.host_info, target, &lists)
-            .into_iter()
-            .cloned()
-            .collect()
+        matching(&self.host_info, target, &lists_for(&self.host_info))
     }
 
     /// The entries of a pane: its host, the ssh/tsh in it, the host its prompt shows, its
@@ -199,12 +216,8 @@ pub fn entries_view(entries: &[Entry]) -> Element<'_, Message> {
 }
 
 fn entry_view(entry: &Entry) -> Element<'_, Message> {
-    let (level, kind) = match entry.level {
-        Level::Info => (tr("Info"), PillKind::Info),
-        Level::Warning => (tr("Warning"), PillKind::Copper),
-    };
     let head = row![
-        overlay::tag(level, kind),
+        level_tag(entry.level),
         text(entry.name.as_str())
             .size(dim::font_ui())
             .font(fonts::UI_SEMIBOLD)

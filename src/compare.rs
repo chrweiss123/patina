@@ -1063,8 +1063,7 @@ pub fn special_heading(kind: Special) -> &'static str {
 
 /// `2026-12-23 19:49:00 UTC` (the report's time never depends on the time zone).
 pub fn utc_time(unix: u64) -> String {
-    let (year, month, day, hour, minute, second) = crate::clock::civil(unix);
-    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
+    format!("{} UTC", crate::clock::fmt_date_time(unix, None, 0))
 }
 
 /// A label as the report shows it: one line, without hidden or reordering characters.

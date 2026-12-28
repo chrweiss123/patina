@@ -1537,11 +1537,14 @@ fn pill_metrics() -> (f32, f32, Size, f32) {
 /// The texts of a timestamp's pill: the moment in UTC and in local time, and a hint when the
 /// text gave no zone or was a Unix time.
 fn stamp_texts(stamp: &timestamp::Stamp, local: i32) -> (String, Option<&'static str>) {
-    let utc = timestamp::fmt(stamp.unix, stamp.millis, 0);
+    let utc = crate::clock::fmt_date_time(stamp.unix, stamp.millis, 0);
     let here = fill(
         tr("{time} local ({offset})"),
         &[
-            ("time", &timestamp::fmt(stamp.unix, stamp.millis, local)),
+            (
+                "time",
+                &crate::clock::fmt_date_time(stamp.unix, stamp.millis, local),
+            ),
             ("offset", &crate::clock::offset_caption(local)),
         ],
     );
