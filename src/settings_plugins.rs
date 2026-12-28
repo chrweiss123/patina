@@ -1985,7 +1985,7 @@ fn size_text(bytes: u32) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
     } else {
-        format!("{:.1} KiB", f64::from(bytes) / 1024.0)
+        crate::i18n::decimal(format!("{:.1} KiB", f64::from(bytes) / 1024.0))
     }
 }
 
@@ -2538,6 +2538,14 @@ mod tests {
         );
         assert_eq!(size_text(1023), "1023 B");
         assert_eq!(size_text(64 << 10), "64.0 KiB");
+    }
+
+    #[test]
+    fn a_logged_size_has_a_decimal_comma_in_german() {
+        crate::i18n::set_language(crate::i18n::Lang::De);
+        let german = size_text(1536);
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        assert_eq!(german, "1,5 KiB");
     }
 
     #[test]
