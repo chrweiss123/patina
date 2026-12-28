@@ -39,12 +39,19 @@ nothing is fetched from the network.
 ### Fixed
 
 - Plugin sidebars: a sidebar named like its plugin shows the name once; forms and nested tables take their content height instead of a fixed share; badges never wrap; table columns fit their content, the last text column takes the rest, and long texts end in "…"; buttons that follow each other stand side by side.
+- Patina could abort (SIGABRT) on quit, or when plugins were switched off just before quitting: the plugin runtime no longer registers native unwind info that had to be removed again while the process exits.
+- In presentation mode a host card masks the plugin's title too.
+- Hiding a plugin's header bar entries could silently fail once many removed plugins had been hidden.
+- After output or scrolling moved a host name away from a resting pointer, a right click no longer hands the old host to a plugin's menu entry, and its card disappears.
 
 ### Security
 
 - Plugin API 4 hands the selection only to selection entries and the host name only to host entries. Cards, badges and entries are plain text with length limits and are masked in presentation mode. Hover calls are cached and rate-limited and never block the UI.
 - Plugin copy only after a click, through the clipboard history that keeps no secrets; open_host `live` can only add live protection, never remove it; plugins of API 1–3 parse exactly as before.
 - AI: pane text, files and command output go to the model in a fence they cannot close, marked as untrusted data; after a possible prompt injection no agent command runs without the dialog; live hosts and broadcasts always need the dialog; the allow list never matches commands with shell operators; autonomous mode never outlasts 15 minutes, also across a suspend.
+- Plugins with `hover.host` got host names under the pointer in an SSH tunnel's console; tunnel consoles hand nothing to plugins.
+- A plugin's default shortcut must use Ctrl together with Shift or Alt. Alt+letter, F-keys and Ctrl+arrows stay with terminal programs unless you assign them in Settings → Keyboard.
+- Plugins that combine `menu.selection` or `hover.host` with network, `pane.send` or `channel.publish` are marked powerful, like those with `screen.read`.
 
 ## [2.1.0] - 2026-12-28
 
