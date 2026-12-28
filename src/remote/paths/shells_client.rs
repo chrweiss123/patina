@@ -294,7 +294,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::remote::devices::book::tests::identities;
-    use crate::remote::paths::outgoing::tests::paired;
+    use crate::remote::paths::outgoing::tests::{paired, up};
     use crate::remote::paths::policy::RemoteRules;
     use crate::remote::paths::pool::tests::{relays_with_keys, FakeConnector, FakeNet};
     use crate::remote::paths::relays::Paths;
@@ -411,6 +411,7 @@ pub(crate) mod tests {
             let pc = end(&net, pc_registry.clone(), true, &socket);
             let laptop = end(&net, laptop_registry, false, Path::new("/nonexistent"));
             let dialer = laptop.dialer();
+            wait("the relay", || up(&pc) && up(&laptop));
             wait("the paths", || {
                 dialer
                     .connect(&identities()[0].fingerprint(), Rights::VIEW)
