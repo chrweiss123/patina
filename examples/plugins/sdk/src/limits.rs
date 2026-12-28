@@ -5,7 +5,7 @@
 
 /// The most actions one answer may hold (API 1 and 2).
 pub const MAX_ACTIONS: usize = 4;
-/// The most actions one answer of an API 3 plugin may hold.
+/// The most actions one answer of a plugin of API 3 or later may hold.
 pub const MAX_ACTIONS_V3: usize = 64;
 /// The longest text one send action may type, in bytes.
 pub const MAX_SEND: usize = 4096;
@@ -19,7 +19,7 @@ pub const MAX_RULE_SUGGESTIONS: usize = 8;
 pub const MAX_STATUS_CHARS: usize = 80;
 /// The largest answer Patina reads, in bytes (API 1 and 2).
 pub const MAX_OUTPUT: usize = 256 << 10;
-/// The largest answer Patina reads from an API 3 plugin, in bytes.
+/// The largest answer Patina reads from a plugin of API 3 or later, in bytes.
 pub const MAX_OUTPUT_V3: usize = 16 << 20;
 /// The largest request Patina writes, in bytes (it leaves out the largest channels first).
 pub const MAX_INPUT: usize = 256 << 10;
@@ -31,7 +31,7 @@ pub const MAX_FETCHES: usize = 2;
 pub const MAX_ROUNDS: usize = 3;
 /// The most requests one plugin makes in a minute (refused ones count too).
 pub const MAX_REQUESTS_PER_MINUTE: usize = 10;
-/// The same for an API 3 plugin.
+/// The same for a plugin of API 3 or later.
 pub const MAX_REQUESTS_PER_MINUTE_V3: usize = 120;
 /// Path and query of a request, in bytes.
 pub const MAX_URL: usize = 2048;
