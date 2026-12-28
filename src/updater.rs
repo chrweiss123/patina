@@ -2064,6 +2064,49 @@ mod tests {
     }
 
     #[test]
+    fn a_1_0_install_is_offered_2_0_0_and_never_a_pre_release_of_it() {
+        let release = release_json("v2.0.0", "");
+        for installed in ["1.0.0", "1.0.1"] {
+            for (kind, package) in [
+                (InstallKind::Deb, "patina_2.0.0_amd64.deb"),
+                (InstallKind::Rpm, "patina-2.0.0-1.x86_64.rpm"),
+                (InstallKind::Pacman, "patina-2.0.0-1-x86_64.pkg.tar.zst"),
+                (
+                    InstallKind::AppImage("/x/P.AppImage".into()),
+                    "Patina-2.0.0-x86_64.AppImage",
+                ),
+            ] {
+                let found = parse_release(&release, installed, kind).unwrap().unwrap();
+                assert_eq!(found.version, "2.0.0", "{installed}");
+                assert_eq!(found.asset.unwrap().name, package, "{installed}");
+            }
+            let hint = parse_release(&release, installed, InstallKind::Arch)
+                .unwrap()
+                .unwrap();
+            assert_eq!(hint.version, "2.0.0");
+            assert!(!hint.installable());
+            // A pre-release of 2.0.0 is never offered to a 1.0 install, flagged or not.
+            for tag in ["v2.0.0-beta.2", "v2.0.0-alpha.1", "v2.0.0-rc.1"] {
+                for extra in ["", r#","prerelease":true"#] {
+                    assert_eq!(
+                        parse_release(&release_json(tag, extra), installed, InstallKind::Deb),
+                        Ok(None),
+                        "{installed} {tag} {extra}"
+                    );
+                }
+            }
+        }
+        // An installed beta gets 2.0.0 as well; 2.0.0 itself is offered nothing older.
+        assert!(parse_release(&release, "2.0.0-beta.2", InstallKind::Rpm)
+            .unwrap()
+            .is_some());
+        assert_eq!(
+            parse_release(&release_json("v1.0.1", ""), "2.0.0", InstallKind::Deb),
+            Ok(None)
+        );
+    }
+
+    #[test]
     fn pre_releases_sort_alpha_beta_rc_then_the_release() {
         let order = [
             "1.0.0",
