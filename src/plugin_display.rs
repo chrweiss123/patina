@@ -104,6 +104,11 @@ pub fn tone_kind(tone: Tone) -> PillKind {
     }
 }
 
+/// The text colour of a level drawn without a pill (the head of a plugin's card).
+pub fn tone_color(tone: Tone) -> iced::Color {
+    theme::pill_colors(tone_kind(tone)).1
+}
+
 /// The theme's colours for a notice's level.
 pub fn level_kind(level: Level) -> PillKind {
     match level {

@@ -735,6 +735,8 @@ pub enum Conflict {
     Reserved(Reserved),
     /// Already used by this other action.
     Taken(Action),
+    /// Already used by the shortcut of a plugin command.
+    TakenByPlugin,
 }
 
 impl Conflict {
@@ -753,6 +755,7 @@ impl Conflict {
             Conflict::Taken(action) => {
                 tr("Already used by \"{action}\".").replace("{action}", action.label())
             }
+            Conflict::TakenByPlugin => tr("Already used by a plugin command.").to_owned(),
         }
     }
 }
@@ -994,6 +997,24 @@ const ADDED_DEFAULTS: [Action; 24] = [
     Action::ClipboardHistory,
 ];
 
+/// The `[keys]` ids of plugin commands start with this: `plugin.<plugin>.<command>`.
+pub const PLUGIN_PREFIX: &str = "plugin.";
+
+/// A plugin command with a default shortcut (plugin API 4), as the app hands it over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginCommand {
+    /// `plugin.<plugin>.<command>` (see [`plugin_id`]).
+    pub id: String,
+    /// What the settings list shows ("<plugin>: <command>").
+    pub label: String,
+    pub default: Chord,
+}
+
+/// The `[keys]` id of command `command` of plugin `plugin`.
+pub fn plugin_id(plugin: &str, command: &str) -> String {
+    format!("{PLUGIN_PREFIX}{plugin}.{command}")
+}
+
 /// The current assignment of chords to actions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Keymap {
@@ -1003,6 +1024,13 @@ pub struct Keymap {
     /// empty value in `[keys]`). An action can also be without a chord when a newer default is
     /// taken by the user's own shortcuts; that one is not stored.
     removed: [bool; Action::ALL.len()],
+    /// The user's own shortcuts of plugin commands by id (`None`: removed). Kept for plugins
+    /// that are not loaded now as well, so saving loses none of them.
+    plugin_overrides: BTreeMap<String, Option<Chord>>,
+    /// The plugin commands with a default shortcut, in the order of the plugins (the app sets
+    /// them as plugins load and rights change). Patina's own actions always win a chord; of
+    /// two commands with the same one the first keeps it.
+    plugin_commands: Vec<PluginCommand>,
 }
 
 impl Default for Keymap {
@@ -1010,8 +1038,19 @@ impl Default for Keymap {
         Keymap {
             chords: Action::ALL.map(|action| Some(action.default_chord())),
             removed: [false; Action::ALL.len()],
+            plugin_overrides: BTreeMap::new(),
+            plugin_commands: Vec::new(),
         }
     }
+}
+
+/// Where a plugin command's shortcut stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginShortcut {
+    /// The chord that runs it (`None`: none, removed or taken).
+    pub chord: Option<Chord>,
+    /// The chord it wants is taken: by this action or plugin command (its label).
+    pub taken_by: Option<String>,
 }
 
 /// The position of `action` in `Action::ALL` (the enum is declared in that order; a test checks it).
@@ -1025,7 +1064,28 @@ impl Keymap {
     pub fn from_overrides(overrides: &BTreeMap<String, String>) -> (Keymap, Vec<String>) {
         let mut notices = Vec::new();
         let mut keymap = Keymap::default();
-        for id in overrides.keys().filter(|id| Action::from_id(id).is_none()) {
+        for (id, text) in overrides
+            .iter()
+            .filter(|(id, _)| id.starts_with(PLUGIN_PREFIX))
+        {
+            if text.trim().is_empty() {
+                keymap.plugin_overrides.insert(id.clone(), None);
+                continue;
+            }
+            match Chord::parse(text) {
+                Ok(chord) if chord.check_assignable().is_ok() => {
+                    keymap.plugin_overrides.insert(id.clone(), Some(chord));
+                }
+                _ => notices.push(fill(
+                    tr("Invalid shortcut for \"{id}\"; using the default."),
+                    &[("id", id)],
+                )),
+            }
+        }
+        for id in overrides
+            .keys()
+            .filter(|id| Action::from_id(id).is_none() && !id.starts_with(PLUGIN_PREFIX))
+        {
             notices.push(fill(
                 tr("Unknown shortcut action \"{id}\" ignored."),
                 &[("id", id)],
@@ -1181,17 +1241,128 @@ impl Keymap {
     }
 
     pub fn reset_all(&mut self) {
+        let commands = std::mem::take(&mut self.plugin_commands);
         *self = Keymap::default();
+        self.plugin_commands = commands;
+    }
+
+    /// Sets the plugin commands with a default shortcut (see [`PluginCommand`]).
+    pub fn set_plugin_commands(&mut self, commands: Vec<PluginCommand>) {
+        self.plugin_commands = commands;
+    }
+
+    pub fn plugin_commands(&self) -> &[PluginCommand] {
+        &self.plugin_commands
+    }
+
+    /// The chord plugin command `index` wants: the user's own, else its default.
+    fn plugin_wanted(&self, index: usize) -> Option<Chord> {
+        let command = self.plugin_commands.get(index)?;
+        match self.plugin_overrides.get(&command.id) {
+            Some(own) => *own,
+            None => Some(command.default),
+        }
+    }
+
+    /// Where the shortcuts of the plugin commands stand, in their order: an action or an
+    /// earlier plugin command with the same chord takes it.
+    pub fn plugin_shortcuts(&self) -> Vec<PluginShortcut> {
+        let mut out: Vec<PluginShortcut> = Vec::with_capacity(self.plugin_commands.len());
+        for index in 0..self.plugin_commands.len() {
+            let Some(chord) = self.plugin_wanted(index) else {
+                out.push(PluginShortcut {
+                    chord: None,
+                    taken_by: None,
+                });
+                continue;
+            };
+            let taken_by = Action::ALL
+                .into_iter()
+                .find(|action| self.chord(*action) == Some(chord))
+                .map(|action| action.label().to_owned())
+                .or_else(|| {
+                    out.iter()
+                        .position(|earlier| earlier.chord == Some(chord))
+                        .map(|earlier| self.plugin_commands[earlier].label.clone())
+                });
+            out.push(PluginShortcut {
+                chord: taken_by.is_none().then_some(chord),
+                taken_by,
+            });
+        }
+        out
+    }
+
+    /// Whether plugin command `index` has its default shortcut (no own one of the user).
+    pub fn plugin_is_default(&self, index: usize) -> bool {
+        self.plugin_commands
+            .get(index)
+            .is_none_or(|command| !self.plugin_overrides.contains_key(&command.id))
+    }
+
+    /// Gives plugin command `index` the chord; refuses reserved chords and chords an action
+    /// or another plugin command has.
+    pub fn set_plugin(&mut self, index: usize, chord: Chord) -> Result<(), Conflict> {
+        chord.check_assignable().map_err(Conflict::Reserved)?;
+        if let Some(action) = Action::ALL
+            .into_iter()
+            .find(|action| self.chord(*action) == Some(chord))
+        {
+            return Err(Conflict::Taken(action));
+        }
+        let Some(command) = self.plugin_commands.get(index) else {
+            return Ok(());
+        };
+        if self
+            .plugin_shortcuts()
+            .iter()
+            .enumerate()
+            .any(|(other, shortcut)| other != index && shortcut.chord == Some(chord))
+        {
+            return Err(Conflict::TakenByPlugin);
+        }
+        let id = command.id.clone();
+        if chord == command.default {
+            self.plugin_overrides.remove(&id);
+        } else {
+            self.plugin_overrides.insert(id, Some(chord));
+        }
+        Ok(())
+    }
+
+    /// Takes the shortcut of plugin command `index` away (kept as an empty value).
+    pub fn remove_plugin(&mut self, index: usize) {
+        if let Some(command) = self.plugin_commands.get(index) {
+            self.plugin_overrides.insert(command.id.clone(), None);
+        }
+    }
+
+    /// Back to the default shortcut of plugin command `index`.
+    pub fn reset_plugin(&mut self, index: usize) {
+        if let Some(command) = self.plugin_commands.get(index) {
+            self.plugin_overrides.remove(&command.id);
+        }
+    }
+
+    /// The plugin command (its id) whose shortcut a key event is.
+    pub fn plugin_for(&self, key: &Key, modifiers: Modifiers, text: Option<&str>) -> Option<&str> {
+        let chord = self.event_chord(key, modifiers, text)?;
+        let index = self
+            .plugin_shortcuts()
+            .iter()
+            .position(|shortcut| shortcut.chord == Some(chord))?;
+        Some(self.plugin_commands[index].id.as_str())
     }
 
     /// Only the non-default entries, as stored in the config: a removed shortcut is an empty
     /// value; an action without a chord for another reason has no entry.
     /// Whether `overrides()` would name anything, without building its strings.
     pub fn has_overrides(&self) -> bool {
-        Action::ALL.into_iter().any(|action| {
-            !self.is_default(action)
-                && (self.removed[index(action)] || self.chord(action).is_some())
-        })
+        !self.plugin_overrides.is_empty()
+            || Action::ALL.into_iter().any(|action| {
+                !self.is_default(action)
+                    && (self.removed[index(action)] || self.chord(action).is_some())
+            })
     }
 
     pub fn overrides(&self) -> BTreeMap<String, String> {
@@ -1205,6 +1376,10 @@ impl Keymap {
                 let chord = self.chord(action)?;
                 Some((action.id().to_owned(), chord.to_config_string()))
             })
+            .chain(self.plugin_overrides.iter().map(|(id, chord)| {
+                let text = chord.map(Chord::to_config_string).unwrap_or_default();
+                (id.clone(), text)
+            }))
             .collect()
     }
 
@@ -1215,6 +1390,14 @@ impl Keymap {
         modifiers: Modifiers,
         text: Option<&str>,
     ) -> Option<Action> {
+        let chord = self.event_chord(key, modifiers, text)?;
+        Action::ALL
+            .into_iter()
+            .find(|action| self.chord(*action) == Some(chord))
+    }
+
+    /// The chord of a key event, if it can be a shortcut.
+    fn event_chord(&self, key: &Key, modifiers: Modifiers, text: Option<&str>) -> Option<Chord> {
         let chord = Chord::from_event(key, modifiers)?;
         // Shift is dropped for symbols, so Ctrl+Shift+- would match Ctrl+Minus. If
         // the shifted key gives a control code (Ctrl+_ = 0x1f, the readline undo;
@@ -1226,9 +1409,7 @@ impl Keymap {
         if shifted_symbol && crate::keys::control_char(text).is_some() {
             return None;
         }
-        Action::ALL
-            .into_iter()
-            .find(|action| self.chord(*action) == Some(chord))
+        Some(chord)
     }
 }
 
@@ -1774,6 +1955,85 @@ mod tests {
         );
         assert!(keymap.is_default(Action::Copy));
         assert!(!Conflict::Reserved(Reserved::FixedKey).message().is_empty());
+    }
+
+    fn plugin_commands() -> Vec<PluginCommand> {
+        ["refresh", "show", "other"]
+            .into_iter()
+            .zip(["ctrl+alt+j", "ctrl+shift+t", "ctrl+alt+j"])
+            .map(|(command, default)| PluginCommand {
+                id: plugin_id("alarms", command),
+                label: format!("Alarms: {command}"),
+                default: chord(default),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn plugin_commands_get_their_shortcuts_unless_taken_and_the_user_can_change_them() {
+        let mut keymap = Keymap::default();
+        keymap.set_plugin_commands(plugin_commands());
+        let shortcuts = keymap.plugin_shortcuts();
+        assert_eq!(shortcuts[0].chord, Some(chord("ctrl+alt+j")));
+        // Patina's own action keeps its chord, and the first plugin command keeps its one.
+        assert_eq!(shortcuts[1].chord, None);
+        assert_eq!(
+            shortcuts[1].taken_by.as_deref(),
+            Some(Action::NewTab.label())
+        );
+        assert_eq!(shortcuts[2].taken_by.as_deref(), Some("Alarms: refresh"));
+        let key = Key::Character("j".into());
+        let mods = Modifiers::CTRL | Modifiers::ALT;
+        assert_eq!(
+            keymap.plugin_for(&key, mods, None),
+            Some("plugin.alarms.refresh")
+        );
+        assert_eq!(keymap.action_for(&key, mods, None), None);
+        // The user's own chord: taken ones are refused, a free one is kept and saved.
+        assert_eq!(
+            keymap.set_plugin(2, chord("ctrl+shift+t")),
+            Err(Conflict::Taken(Action::NewTab))
+        );
+        assert_eq!(
+            keymap.set_plugin(2, chord("ctrl+alt+j")),
+            Err(Conflict::TakenByPlugin)
+        );
+        assert!(keymap.set_plugin(2, chord("ctrl+c")).is_err(), "reserved");
+        keymap.set_plugin(2, chord("ctrl+alt+k")).unwrap();
+        keymap.remove_plugin(0);
+        assert!(!keymap.plugin_is_default(0) && !keymap.plugin_is_default(2));
+        assert!(keymap.has_overrides());
+        let saved = keymap.overrides();
+        assert_eq!(
+            saved.get("plugin.alarms.other").map(String::as_str),
+            Some("ctrl+alt+k")
+        );
+        assert_eq!(
+            saved.get("plugin.alarms.refresh").map(String::as_str),
+            Some("")
+        );
+        // Read back: no notice, the same shortcuts, also for a plugin not loaded now.
+        let mut with_gone = saved.clone();
+        with_gone.insert("plugin.gone.x".into(), "ctrl+alt+g".into());
+        let (mut back, notices) = Keymap::from_overrides(&with_gone);
+        assert!(notices.is_empty(), "{notices:?}");
+        back.set_plugin_commands(plugin_commands());
+        assert_eq!(back.plugin_shortcuts()[2].chord, Some(chord("ctrl+alt+k")));
+        assert_eq!(back.plugin_shortcuts()[0].chord, None);
+        assert!(back.overrides().contains_key("plugin.gone.x"));
+        // A broken one says so and uses the default.
+        let broken = [("plugin.alarms.refresh".to_owned(), "ctrl+q+z".to_owned())].into();
+        assert_eq!(Keymap::from_overrides(&broken).1.len(), 1);
+        // Reset: one, then all (the commands stay known).
+        back.reset_plugin(2);
+        assert_eq!(
+            back.plugin_shortcuts()[2].chord,
+            Some(chord("ctrl+alt+j")),
+            "free while the first command has none"
+        );
+        back.reset_all();
+        assert!(!back.has_overrides());
+        assert_eq!(back.plugin_commands().len(), 3);
     }
 
     #[test]
