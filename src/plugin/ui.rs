@@ -1470,6 +1470,12 @@ impl Event {
         }
     }
 
+    /// A click in the sidebar itself: a button, tile or badge, a row action or a submit (not
+    /// its opening). Only then may an answer put text into the clipboard.
+    pub fn clicked(&self) -> bool {
+        self.user_started() && !matches!(self, Event::Open)
+    }
+
     /// Events that a newer one of the same kind replaces while they wait (the latest selection,
     /// filter text or form values count, not each step).
     pub fn replaces(&self, older: &Event) -> bool {

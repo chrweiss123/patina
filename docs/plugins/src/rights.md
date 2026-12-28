@@ -143,9 +143,11 @@ See [Sidebars](panels.md).
 
 ### `clipboard`
 
-API 4: a sidebar's answer may put a text into the clipboard (`copy`), only after something the
-user started (opening, a click, a row action, a submit). It goes through Patina's clipboard
-history, which keeps no secrets, and presentation mode masks it.
+API 4: a sidebar's answer may put a text into the clipboard (`copy`), only after a click in the
+sidebar: a button, a tile or badge with an `id`, a row action or a form submit. In the answer to
+the sidebar's `open` (also one an `open_panel` led to), a selection, a filter text or typing it is
+refused and logged. It goes through Patina's clipboard history, which keeps no secrets, and
+presentation mode masks it.
 
 ### `pane.git`
 

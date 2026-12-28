@@ -1553,6 +1553,64 @@ fn an_api_3_sidebar_renders_and_runs_unchanged() {
     }
 }
 
+/// The clipboard only after a click in the sidebar, as the consent text says: not in the answer
+/// to its opening (also one an `open_panel` led to), a selection, a filter or typing.
+#[test]
+fn api_4_copies_only_after_a_click_a_row_action_or_a_submit() {
+    let mut app = app_with(MANIFEST_4);
+    let copy = json!({"actions": [{"copy": {"text": "db-1.example.com"}}]});
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &copy);
+    assert!(app.present.copies.borrow().is_empty(), "not when it opens");
+    assert_eq!(
+        fixtures::outcomes(&app, Right::Clipboard),
+        [Outcome::Refused]
+    );
+    let form = json!({"panel": [{"type": "form", "id": "f", "live": true, "fields": [{"id": "q", "type": "text"}]}],
+        "actions": [{"copy": {"text": "db-1.example.com"}}]});
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(&mut app, &form);
+    // Typing (after its pause) copies nothing; the submit does.
+    let _ = app.update(panel_message(Msg::Form(
+        "f".into(),
+        FormMessage(FormMsg::Edit(vec![0], "db".into())),
+    )));
+    let _ = app.update(panel_message(Msg::FormDue(open(&app).form_edit)));
+    answer(&mut app, &copy);
+    assert!(app.present.copies.borrow().is_empty(), "not after typing");
+    let _ = app.update(panel_message(Msg::Form(
+        "f".into(),
+        FormMessage(FormMsg::Submit),
+    )));
+    answer(&mut app, &copy);
+    assert_eq!(app.present.copies.borrow().len(), 1, "after the submit");
+    // A row action copies too.
+    answer_tree_then(&mut app, &tree_4(3));
+    let _ = app.update(panel_message(Msg::RowAction(
+        "alarms".into(),
+        "r0".into(),
+        "connect".into(),
+    )));
+    answer(&mut app, &copy);
+    assert_eq!(app.present.copies.borrow().len(), 2, "after a row action");
+    assert_eq!(
+        fixtures::outcomes(&app, Right::Clipboard),
+        [
+            Outcome::Refused,
+            Outcome::Refused,
+            Outcome::Refused,
+            Outcome::Ok,
+            Outcome::Ok
+        ]
+    );
+}
+
+/// Reads the sidebar again and answers with `tree`.
+fn answer_tree_then(app: &mut App, tree: &Value) {
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(app, tree);
+}
+
 #[test]
 fn api_4_answers_copy_open_the_settings_publish_and_place_hosts() {
     let dir = TempDir::sub("plugin-panel-v4-actions");

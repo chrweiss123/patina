@@ -576,8 +576,8 @@ pub enum Action {
     #[serde(rename = "open_settings")]
     OpenSettings {},
     /// Text to the clipboard, through Patina's clipboard history (API 4, right `clipboard`,
-    /// only in answers to `panel` calls the user started): at most 64 KiB, no control
-    /// characters but line breaks and tabs.
+    /// only in answers to a click in the sidebar: a button, tile or badge, a row action or a
+    /// submit, never to `open`): at most 64 KiB, no control characters but line breaks and tabs.
     Copy { text: String },
     /// Put one line into the input editor of the focused pane, never Enter (only in answers to
     /// `panel` calls, API 3): no control characters, at most [`MAX_SEND`] bytes.

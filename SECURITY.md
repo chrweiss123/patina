@@ -313,9 +313,10 @@ keep their old limits and behave as before.
   and rate limits as in any other answer. The `panel` right is confirmed once
   with the other rights at install and can be denied with `deny_rights`.
   Plugin API 4 adds, only in answer to something the user started: opening
-  the plugin's own settings page, and copying a text to the clipboard (right
-  `clipboard`), which goes through the clipboard history (no secrets kept) and
-  presentation-mode masking. `open_host` may choose a tab or a split and may
+  the plugin's own settings page; and only after a click in the sidebar (a
+  button, tile or badge, a row action or a submit, not its opening): copying a
+  text to the clipboard (right `clipboard`), which goes through the clipboard
+  history (no secrets kept) and presentation-mode masking. `open_host` may choose a tab or a split and may
   mark the pane live; it can never lift the live-host protection. Sidebar
   answers may publish to the plugin's own channels (a sidebar call never
   carries screen content), and so may commands of a plugin without

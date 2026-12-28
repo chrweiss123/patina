@@ -100,6 +100,8 @@ pub struct Open {
     pub calling: Option<u64>,
     /// The event of that call was started by the user (`Event::user_started`).
     pub calling_user: bool,
+    /// That event was a click in the sidebar (`Event::clicked`): only then may it copy.
+    calling_click: bool,
     /// The waiting `open` comes from an `open_panel` in an answer.
     redirected: bool,
     /// The call that runs is that `open`: its answer may not send the user on again.
@@ -478,6 +480,7 @@ impl App {
         open.sent.push(event.clone());
         open.calling = Some(number);
         open.calling_user = event.user_started();
+        open.calling_click = event.clicked();
         open.calling_redirect =
             matches!(event, Event::Open) && std::mem::take(&mut open.redirected);
         let call = Call::Panel {
@@ -535,6 +538,7 @@ impl App {
         }
         open.calling = None;
         let user = open.calling_user;
+        let click = open.calling_click;
         let redirect = open.calling_redirect;
         let running = self.plugins.find_running(plugin);
         let Some((api, min)) = running
@@ -584,7 +588,7 @@ impl App {
                 None => open.error = None,
             }
         }
-        let actions = self.plugin_panel_actions(plugin, answer.actions, user, redirect);
+        let actions = self.plugin_panel_actions(plugin, answer.actions, user, click, redirect);
         let ask = match ask {
             Some(ask) => self.plugin_file_ask(plugin, None, ask),
             None => Task::none(),
@@ -595,12 +599,14 @@ impl App {
     /// Does what a sidebar's answer asks for; `user`: the answer is to an event the user
     /// started (only then may it open a host or a sidebar, run a command or put a line into the
     /// input editor); `redirect`: the answer is to an `open` that an `open_panel` asked for (it
-    /// may not send the user on again, so two sidebars never open each other without end).
+    /// may not send the user on again, so two sidebars never open each other without end);
+    /// `click`: to a click in the sidebar (only then may it copy, not when it opens).
     fn plugin_panel_actions(
         &mut self,
         plugin: &str,
         actions: Vec<PanelAction>,
         user: bool,
+        click: bool,
         redirect: bool,
     ) -> Task<Message> {
         let mut tasks = Vec::new();
@@ -663,7 +669,8 @@ impl App {
                     self.plugin_notify(plugin, desktop);
                     Task::none()
                 }
-                // API 4. Its own settings page and the clipboard only after a click.
+                // API 4. Its own settings page only after something the user started, the
+                // clipboard only after a click in the sidebar (as its consent text says).
                 PanelAction::OpenSettings if user => {
                     self.plugins.record(plugin, Right::Panel, None, Outcome::Ok);
                     self.open_settings();
@@ -678,7 +685,7 @@ impl App {
                     ])
                 }
                 PanelAction::Copy(text)
-                    if user
+                    if click
                         && self
                             .plugins
                             .find(plugin)
@@ -694,6 +701,7 @@ impl App {
                     Task::none()
                 }
                 PanelAction::Copy(_) => {
+                    log::info!("plugins: {plugin} asked to copy without a click in its sidebar or the right; refused");
                     self.plugins
                         .record(plugin, Right::Clipboard, None, Outcome::Refused);
                     Task::none()
