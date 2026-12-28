@@ -410,8 +410,8 @@ struct Io {
 }
 
 impl Session {
-    /// Starts a shell in a PTY, optionally in a working directory. Without `shell`,
-    /// `$SHELL` is used (fallback: the shell from the user database).
+    /// Like [`Session::start`], without more environment variables (tests).
+    #[cfg(test)]
     pub fn new(
         id: PaneId,
         shell: Option<Shell>,
@@ -424,8 +424,10 @@ impl Session {
         Self::start(id, shell, working_directory, size, cell, tx, options, &[])
     }
 
-    /// Like [`Session::new`], with more environment variables for the program (the
-    /// shell integration passes its settings this way, see `shellint.rs`).
+    /// Starts a shell in a PTY, optionally in a working directory. Without `shell`,
+    /// `$SHELL` is used (fallback: the shell from the user database). `extra_env` adds
+    /// environment variables for the program (the shell integration passes its settings this
+    /// way, see `shellint.rs`).
     #[allow(
         clippy::too_many_arguments,
         reason = "few call sites that pass the values straight through; a parameter struct would only repeat the names"

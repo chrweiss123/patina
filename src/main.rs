@@ -2524,35 +2524,9 @@ impl App {
             return None;
         }
         let id = self.next_id;
-        let (cell, tx, options) = (
-            cell_pixels(self.metrics),
-            self.tx.clone(),
-            self.fx.options.clone(),
-        );
-        // With persistent sessions the shell runs in the session service; a local one if not.
         // A VPN shell always runs here: its tunnel lives in this process.
         let (program, vpn) = vpn_app::wrap(&self.vpn, program);
-        let link = if vpn { None } else { self.persist_link() };
-        let held = link.and_then(|link| {
-            Session::start_held(
-                id,
-                program.clone(),
-                cwd.clone(),
-                size,
-                cell,
-                tx.clone(),
-                options.clone(),
-                &env,
-                &link,
-            )
-            .map_err(|err| self.persist_start_failed(&err))
-            .ok()
-        });
-        let started = match held {
-            Some(session) => Ok(session),
-            None => Session::start(id, program, cwd, size, cell, tx, options, &env),
-        };
-        match started {
+        match self.start_session(id, program, cwd, size, &env, !vpn) {
             Ok(session) => {
                 self.next_id += 1;
                 let mut pane = Pane::new(id, session);
@@ -2564,6 +2538,44 @@ impl App {
                 self.shell_start_failed(&err);
                 None
             }
+        }
+    }
+
+    /// Starts the session of pane `id`. With persistent sessions (and `held`) it runs in the
+    /// session service; a local one if not, or when the service fails.
+    fn start_session(
+        &mut self,
+        id: PaneId,
+        program: Option<Shell>,
+        cwd: Option<std::path::PathBuf>,
+        size: GridSize,
+        env: &[(String, String)],
+        held: bool,
+    ) -> std::io::Result<Session> {
+        let (cell, tx, options) = (
+            cell_pixels(self.metrics),
+            self.tx.clone(),
+            self.fx.options.clone(),
+        );
+        let link = if held { self.persist_link() } else { None };
+        let session = link.and_then(|link| {
+            Session::start_held(
+                id,
+                program.clone(),
+                cwd.clone(),
+                size,
+                cell,
+                tx.clone(),
+                options.clone(),
+                env,
+                &link,
+            )
+            .map_err(|err| self.persist_start_failed(&err))
+            .ok()
+        });
+        match session {
+            Some(session) => Ok(session),
+            None => Session::start(id, program, cwd, size, cell, tx, options, env),
         }
     }
 
@@ -9036,32 +9048,9 @@ impl App {
             command().and_then(|(program, args)| {
                 let (program, sharing) = self.host_shell(&launch, program, args);
                 shared = sharing;
-                let (cell, tx, options) = (
-                    cell_pixels(self.metrics),
-                    self.tx.clone(),
-                    self.fx.options.clone(),
-                );
                 // With persistent sessions the connection runs in the session service too.
-                let held = self.persist_link().and_then(|link| {
-                    Session::start_held(
-                        id,
-                        Some(program.clone()),
-                        None,
-                        size,
-                        cell,
-                        tx.clone(),
-                        options.clone(),
-                        &[],
-                        &link,
-                    )
-                    .map_err(|err| self.persist_start_failed(&err))
-                    .ok()
-                });
-                match held {
-                    Some(session) => Ok(session),
-                    None => Session::new(id, Some(program), None, size, cell, tx, options),
-                }
-                .map_err(|err| hosts::printable(&err.to_string()))
+                self.start_session(id, Some(program), None, size, &[], true)
+                    .map_err(|err| hosts::printable(&err.to_string()))
             })
         });
         let session = match started {
