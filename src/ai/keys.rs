@@ -11,6 +11,9 @@
 //! saved for another address (or by an older Patina, without one) is never sent: the user
 //! enters it again. The wiki token of the documentation upload is bound the same way.
 
+use std::collections::BTreeSet;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+
 use crate::i18n::tr;
 use crate::plugin::secret::{SecretError, SecretStore, Token, TokenState};
 
@@ -96,6 +99,78 @@ pub fn state(store: &dyn SecretStore, id: &str, url: &str) -> Result<TokenState,
     }
 }
 
+/// The keyring work of the providers' keys, run one job after another in the order it was
+/// queued (each still on a thread of its own, never the window's): a removal queued before a
+/// save never ends after it, and a reading sees every change queued before it.
+#[derive(Default)]
+pub struct Queue {
+    state: Mutex<Turns>,
+    turned: Condvar,
+}
+
+#[derive(Default)]
+struct Turns {
+    /// The number the next ticket gets.
+    next: u64,
+    /// The ticket whose job may run now.
+    turn: u64,
+    /// Tickets done (or dropped without running) before their turn came.
+    done: BTreeSet<u64>,
+}
+
+/// A place in the [`Queue`]; dropped (run or not), it lets the next one go.
+pub struct Ticket {
+    queue: Arc<Queue>,
+    number: u64,
+}
+
+impl Queue {
+    pub fn ticket(self: &Arc<Self>) -> Ticket {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let number = state.next;
+        state.next += 1;
+        Ticket {
+            queue: Arc::clone(self),
+            number,
+        }
+    }
+}
+
+impl Ticket {
+    /// Waits for this ticket's turn and runs `work`.
+    pub fn run<T>(self, work: impl FnOnce() -> T) -> T {
+        let queue = &self.queue;
+        let mut state = queue.state.lock().unwrap_or_else(PoisonError::into_inner);
+        while state.turn != self.number {
+            state = queue
+                .turned
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        drop(state);
+        work()
+    }
+}
+
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        let mut state = self
+            .queue
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        state.done.insert(self.number);
+        loop {
+            let turn = state.turn;
+            if !state.done.remove(&turn) {
+                break;
+            }
+            state.turn += 1;
+        }
+        self.queue.turned.notify_all();
+    }
+}
+
 /// Saves `key` for provider `id` at `url` (named `name` in the keyring's list).
 pub fn set(
     store: &dyn SecretStore,
@@ -146,6 +221,19 @@ mod tests {
             get(&MemoryStore::missing(), "p1", url),
             Err(SecretError::Unavailable)
         );
+    }
+
+    #[test]
+    fn the_queue_runs_in_order_and_a_dropped_ticket_holds_nothing_up() {
+        let queue = Arc::new(Queue::default());
+        let (first, second, third) = (queue.ticket(), queue.ticket(), queue.ticket());
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&order);
+        let last = std::thread::spawn(move || third.run(|| seen.lock().unwrap().push(3)));
+        drop(first);
+        second.run(|| order.lock().unwrap().push(2));
+        last.join().unwrap();
+        assert_eq!(*order.lock().unwrap(), [2, 3]);
     }
 
     #[test]

@@ -469,9 +469,18 @@ pub fn read_chat(
         if cancel.load(Ordering::Relaxed) {
             return Err(AiError::Cancelled);
         }
+        // Nothing more is kept: the rest is not read.
+        if collected.cut {
+            break;
+        }
         let line = match next_line(&mut reader) {
             Ok(Some(line)) => line,
             Ok(None) => break,
+            // A streamed answer whose JSON outgrows the raw limit keeps its text, cut.
+            Err(error) if read_error(&error) == AiError::TooLarge && !collected.text.is_empty() => {
+                collected.cut = true;
+                break;
+            }
             Err(error) => return Err(read_error(&error)),
         };
         let line = String::from_utf8_lossy(&line);
@@ -761,6 +770,70 @@ mod tests {
         assert_eq!(
             read_models(Kind::OpenAi, &mut "{}".as_bytes()),
             Err(AiError::BadReply)
+        );
+    }
+
+    /// Ends with the error of ureq's limit on what is read, like a body over [`MAX_RAW`].
+    struct OverLimit;
+
+    impl Read for OverLimit {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(ureq::Error::BodyExceedsLimit(MAX_RAW).into_io())
+        }
+    }
+
+    /// A connection that must not be read any more.
+    struct NotRead;
+
+    impl Read for NotRead {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            panic!("read after the answer was cut");
+        }
+    }
+
+    #[test]
+    fn a_streamed_answer_over_the_read_limit_keeps_its_text() {
+        // Server-sent events carry far more JSON than text: the raw limit comes first.
+        let event = "data: {\"choices\":[{\"delta\":{\"content\":\"word \"}}]}\n\n";
+        let body = event.repeat(100);
+        let mut seen = String::new();
+        let result = read_chat(
+            Kind::OpenAi,
+            &mut body.as_bytes().chain(OverLimit),
+            &AtomicBool::new(false),
+            &mut |piece| seen.push_str(piece),
+            None,
+        );
+        assert_eq!(
+            result,
+            Ok(Answer::Text {
+                text: "word ".repeat(100),
+                cut: true
+            })
+        );
+        assert_eq!(seen, "word ".repeat(100));
+        // Once the text is cut, nothing more is read (here: not the error behind it).
+        let piece = "x".repeat(100_000);
+        let line = format!("{{\"message\":{{\"content\":\"{piece}\"}}}}\n");
+        let body = line.repeat(3);
+        let result = read_chat(
+            Kind::Ollama,
+            &mut body.as_bytes().chain(NotRead),
+            &AtomicBool::new(false),
+            &mut |_| {},
+            None,
+        );
+        assert!(matches!(result, Ok(Answer::Text { cut: true, .. })));
+        // A body that never streamed stays an error.
+        assert_eq!(
+            read_chat(
+                Kind::OpenAi,
+                &mut "{\"choices\"".as_bytes().chain(OverLimit),
+                &AtomicBool::new(false),
+                &mut |_| {},
+                None,
+            ),
+            Err(AiError::TooLarge)
         );
     }
 

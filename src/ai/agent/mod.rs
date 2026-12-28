@@ -139,6 +139,8 @@ pub enum ProposalState {
 pub struct Output {
     pub text: String,
     pub exit: Option<i32>,
+    /// The classification level of the pane when the command ended (see `Run::levels`).
+    pub level: Option<String>,
 }
 
 /// A run: the task, where it reads and runs, the conversation and the step log.
@@ -166,6 +168,10 @@ pub struct Run {
     /// The block the shell integration marked for the newest command written (`None`: the
     /// shell marks no commands, so its end cannot be seen and Stop leaves the pane alone).
     pub ran_block: Option<crate::blocks::BlockId>,
+    /// The levels the pane had when the outputs in `messages` were taken (`None`:
+    /// unclassified or levels off): every later request counts them, whatever the pane is by
+    /// then.
+    pub levels: Vec<Option<String>>,
 }
 
 impl Run {

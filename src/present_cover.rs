@@ -945,6 +945,7 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                             output: Some(Output {
                                 text: SAMPLE.into(),
                                 exit: Some(0),
+                                level: None,
                             }),
                         },
                     ),
@@ -961,6 +962,7 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                 files_read: 1,
                 file_bytes: 12,
                 ran_block: None,
+                levels: Vec::new(),
             });
             // The folder goes with the test (the panel only shows its path).
             std::mem::forget(dir);

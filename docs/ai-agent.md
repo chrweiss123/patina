@@ -112,5 +112,6 @@ The check runs when the model proposes a command and again right before it is ty
 - Commands: nothing runs without the approval dialog; the agent installs or changes
   nothing on a host.
 - With [classification levels](ai-assistant.md#classification-levels) on, a run counts its
-  pane's level; a run with a folder counts as the highest level and only goes to a provider
-  of the highest level; otherwise the step log says why.
+  pane's level, and for every output sent the level the pane had when the command ended (also
+  after the pane left that host); a run with a folder counts as the highest level and only
+  goes to a provider of the highest level; otherwise the step log says why.

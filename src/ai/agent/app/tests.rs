@@ -360,6 +360,42 @@ fn files_of_the_folder_count_as_the_highest_level() {
     assert_eq!(app.ai.jobs.len(), 1, "sent");
 }
 
+#[test]
+fn output_keeps_the_level_its_pane_had_when_the_command_ran() {
+    let server = Server::start();
+    server.set_reply(PROPOSING);
+    let dir = TempDir::new();
+    let mut app = app_with(&server, &dir.join("state"));
+    app.ai.levels.on = true;
+    let pane = app.focused().id;
+    app.ai.pane_levels.insert(pane, "public".into());
+    ui(&mut app, Msg::Open);
+    ui(&mut app, Msg::Folder(String::new()));
+    ui(&mut app, Msg::Input("why is the disk full?".into()));
+    ui(&mut app, Msg::Submit);
+    run_once(&mut app);
+    let df = proposal_steps(&app)[0];
+    ui(&mut app, Msg::Review(df));
+    key(&mut app, Named::Enter, Modifiers::CTRL);
+    assert!(wait_for(&app, "df -h"), "{}", screen(&app));
+    // The command runs while the pane holds secret data (say, on a secret host) ...
+    app.ai.pane_levels.insert(pane, "secret".into());
+    prompt(&mut app, "df -h", "/dev/sda1 99% /srv/secret\r\n");
+    // ... and its output is sent after the pane went back to public.
+    app.ai.pane_levels.insert(pane, "public".into());
+    ui(&mut app, Msg::SendOutput(df));
+    assert!(app.ai.jobs.is_empty(), "nothing is sent");
+    assert!(
+        matches!(run(&app).steps.last(), Some(Step::Note(note)) if note.contains("secret")),
+        "{:?}",
+        run(&app).steps.last()
+    );
+    // Nor later, with the next message of the run.
+    ui(&mut app, Msg::Input("and now?".into()));
+    ui(&mut app, Msg::Submit);
+    assert!(app.ai.jobs.is_empty(), "nothing is sent");
+}
+
 /// Runs the agent's work once and returns the body of the request it sent.
 fn server_body_after(app: &mut App, server: &Server) -> String {
     let before = server.seen().len();

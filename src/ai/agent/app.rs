@@ -244,6 +244,7 @@ impl App {
             files_read: 0,
             file_bytes: 0,
             ran_block: None,
+            levels: Vec::new(),
         });
         if path.is_empty() {
             return self.agent_listed(self.w.agent.gen, None);
@@ -369,7 +370,11 @@ impl App {
             if run.folder.is_some() {
                 return None;
             }
-            self.ai_level_of_panes(&self.ai_level_rules(), &[run.pane], std::iter::empty())
+            self.ai_level_of_panes(
+                &self.ai_level_rules(),
+                &[run.pane],
+                run.levels.iter().map(Option::as_deref),
+            )
         });
         let request = gate::Request {
             provider,
@@ -846,6 +851,7 @@ impl App {
             .and_then(|p| p.session.block_output(info.block.id, 4 * MAX_OUTPUT_BYTES))
             .map(|(text, _)| text)
             .unwrap_or_default();
+        let level = self.ai_level_of_panes(&self.ai_level_rules(), &[pane], std::iter::empty());
         for win in self.windows_mut() {
             let Some(run) = win.agent.run.as_mut().filter(|run| run.pane == pane) else {
                 continue;
@@ -863,6 +869,7 @@ impl App {
                     output: Some(Output {
                         text: text.clone(),
                         exit: info.exit,
+                        level: level.clone(),
                     }),
                 };
             }
@@ -886,14 +893,16 @@ impl App {
             return Task::none();
         };
         let command = proposal.command.clone();
-        let (text, exit) = match output {
-            Some(output) => (output.text.clone(), output.exit),
+        let (text, exit, level) = match output {
+            Some(output) => (output.text.clone(), output.exit, output.level.clone()),
             None => {
                 let lines = self
                     .any_pane(run.pane)
                     .map(|pane| pane.session.tail_lines(OUTPUT_LINES))
                     .unwrap_or_default();
-                (lines.join("\n"), None)
+                let level =
+                    self.ai_level_of_panes(&self.ai_level_rules(), &[run.pane], std::iter::empty());
+                (lines.join("\n"), None, level)
             }
         };
         let message = output_message(&command, &text, exit);
@@ -903,6 +912,7 @@ impl App {
         if let Some(proposal) = run.proposal_mut(index) {
             proposal.state = ProposalState::OutputSent(message.len());
         }
+        run.levels.push(level);
         run.push_user(message);
         self.w.agent.notice = None;
         self.agent_send()
@@ -1161,7 +1171,7 @@ impl App {
                         tr("Ran in {pane}."),
                         &[("pane", &shown_short(&run.pane_label))],
                     ),
-                    Some(Output { text, exit }) => {
+                    Some(Output { text, exit, .. }) => {
                         let exit = exit.map_or_else(|| "?".to_owned(), |code| code.to_string());
                         fill(
                             tr("Ran in {pane} (exit code {exit}, {bytes} bytes of output)."),

@@ -495,6 +495,80 @@ fn a_key_only_goes_to_the_address_it_was_saved_for() {
     }
 }
 
+/// Saves provider p1 (as `save_provider`) without running the keyring work it starts.
+fn save_provider_queued(app: &mut App, url: &str, key: Option<&str>) {
+    page(app, PageMsg::Select("p1".into()));
+    page(app, PageMsg::Edit(Field::Url, url.into()));
+    if let Some(key) = key {
+        page(
+            app,
+            PageMsg::Key(crate::plugin::secret::SecretText::new(key.into())),
+        );
+    }
+    page(app, PageMsg::Save);
+    let _ = app.view();
+    page(app, PageMsg::Confirm);
+}
+
+#[test]
+fn keyring_work_runs_in_the_order_it_was_asked_for() {
+    let dir = TempDir::new();
+    let (mut app, store) = app_with_page(dir.path());
+    save_provider(&mut app, "http://127.0.0.1:9/v1", Some("sk-old-1"));
+    // A new address drops the old key, and right after, a key for it is saved.
+    save_provider_queued(&mut app, "http://127.0.0.1:10/v1", None);
+    save_provider_queued(&mut app, "http://127.0.0.1:10/v1", Some("sk-new-2"));
+    let mut jobs = std::mem::take(&mut app.ai.jobs);
+    assert_eq!(jobs.len(), 2, "removal, then saving");
+    let save = jobs.pop().unwrap();
+    let remove = jobs.pop().unwrap();
+    // The threads start the other way round: the save still waits for the removal.
+    let saving = std::thread::spawn(move || {
+        let mut messages = Vec::new();
+        save(&mut |message| messages.push(message));
+        messages
+    });
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let mut messages = Vec::new();
+    remove(&mut |message| messages.push(message));
+    messages.extend(saving.join().unwrap());
+    for message in messages {
+        let _ = app.update(message);
+    }
+    assert_eq!(
+        crate::ai::keys::get(store.as_ref(), "p1", "http://127.0.0.1:10/v1"),
+        Ok(crate::plugin::secret::Token::new("sk-new-2")),
+        "the key is saved"
+    );
+    assert_eq!(app.ai.key_states.get("p1"), Some(&Ok(TokenState::Set)));
+}
+
+#[test]
+fn an_older_reading_of_the_keyring_never_hides_a_newer_change() {
+    let dir = TempDir::new();
+    let (mut app, _store) = app_with_page(dir.path());
+    save_provider(&mut app, "http://127.0.0.1:9/v1", None);
+    // The page reads the keyring (no key yet), then a key is saved.
+    let _ = app.ai_settings_opened();
+    let reading = std::mem::take(&mut app.ai.jobs);
+    assert_eq!(reading.len(), 1);
+    let mut messages = Vec::new();
+    for job in reading {
+        job(&mut |message| messages.push(message));
+    }
+    save_provider(&mut app, "http://127.0.0.1:9/v1", Some("sk-new-3"));
+    assert_eq!(app.ai.key_states.get("p1"), Some(&Ok(TokenState::Set)));
+    // The reading's answer arrives late, from before the save: it changes nothing.
+    for message in messages {
+        let _ = app.update(message);
+    }
+    assert_eq!(app.ai.key_states.get("p1"), Some(&Ok(TokenState::Set)));
+    // A new reading counts.
+    let _ = app.ai_settings_opened();
+    run_jobs(&mut app);
+    assert_eq!(app.ai.key_states.get("p1"), Some(&Ok(TokenState::Set)));
+}
+
 #[test]
 fn a_new_address_drops_the_providers_level() {
     use crate::ai::levels::Kind as Of;
