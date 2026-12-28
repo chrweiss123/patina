@@ -1235,7 +1235,7 @@ the network.
   (its hash is the fingerprint peers pin at pairing), a hybrid device key
   (Ed25519 + ML-DSA-87, bound as in the composite signatures draft) signed by
   the root key, and a hybrid KEM key signed by the device key. Keys can be
-  renewed; an older chain is refused. Expanded signing keys are wiped after
+  renewed (the KEM key weekly by itself); an older chain is refused. Expanded signing keys are wiped after
   each use, and copies of one-time codes are wiped too.
 - **Sessions.** ChaCha20-Poly1305 with 256-bit keys, a replay window of 4096
   frames, and key updates with fresh post-quantum key material after 10
@@ -1415,7 +1415,11 @@ the network.
 - **Identity hiding of IK.** The initiator's identity is encrypted to the
   responder's static KEM key. Whoever later gets that key can learn which
   devices started recorded handshakes, not what the sessions carried
-  (forward secrecy).
+  (forward secrecy). The window that runs remote access renews the KEM key
+  weekly and deletes the one before, so a stolen key exposes at most the
+  handshakes since the last renewal; but only once every paired device
+  (blocked ones too) holds the current key, so a device that has not
+  connected since then holds the renewal back.
 - **Clocks.** Handshake timestamps must grow per peer, and a timestamp more
   than an hour ahead is refused; contact addresses overlap by an hour around
   midnight UTC. Clocks of paired devices must therefore stay within an hour

@@ -146,6 +146,8 @@ struct Pending {
     responder: Responder,
     via: Via,
     since: Instant,
+    /// The epoch of this device's KEM key the initiator used, if it was the current one.
+    kem: Option<u32>,
 }
 
 /// Where an authenticated session stands.
@@ -330,12 +332,16 @@ impl Endpoint {
             |fp, ts| registry.seen(fp, ts),
         )
         .ok()?;
+        let kem = responder
+            .used_current_kem()
+            .then_some(identity.public().kem.epoch);
         self.pending.insert(
             responder.local_index(),
             Pending {
                 responder,
                 via: via.clone(),
                 since: Instant::now(),
+                kem,
             },
         );
         Some(vec![Action::Send {
@@ -354,6 +360,10 @@ impl Endpoint {
         let peer = pending.responder.peer().clone();
         let timestamp = pending.responder.timestamp();
         let session = pending.responder.finish(frame, now).ok()?;
+        // Authenticated: the peer holds this device's KEM key of that epoch.
+        if let Some(epoch) = pending.kem {
+            self.registry.knows_kem(&peer.fingerprint(), epoch);
+        }
         self.sessions.insert(
             index,
             Peer {
@@ -898,6 +908,31 @@ pub(crate) mod tests {
             })]
         );
         (session, index)
+    }
+
+    #[test]
+    fn a_handshake_with_the_current_kem_key_is_noted_for_its_renewal() {
+        let r = target(TrustLevel::Own);
+        let mut ep = Endpoint::new(r.clone(), true).unwrap();
+        let fp = laptop().fingerprint();
+        let old = identities()[0].public().clone();
+        let mut renewed = copy(0);
+        renewed.rotate_kem_key(crate::clock::now_secs()).unwrap();
+        let new = renewed.public().clone();
+        r.install_identity(renewed).unwrap();
+        let secret = PairSecret::from_bytes(&[1; 32]);
+        // With the previous key it is answered, but the laptop does not hold the current one.
+        for (to, known) in [(&old, 0), (&new, new.kem.epoch)] {
+            let (init, m1) = Initiator::start(laptop(), to, &secret, timestamp()).unwrap();
+            let now = Instant::now();
+            let m2 = sends(&ep.handle(inbound(&via(), m1), now))
+                .pop()
+                .expect("answered");
+            let done = init.read_response(&m2, now).unwrap();
+            assert_eq!(r.kem_known(&fp), 0, "noted only once authenticated");
+            ep.handle(inbound(&via(), done.finish), now);
+            assert_eq!(r.kem_known(&fp), known);
+        }
     }
 
     #[test]

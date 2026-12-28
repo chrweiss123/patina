@@ -398,6 +398,7 @@ fn identity_rotation_spreads_through_the_handshake() {
     let (resp, m2) =
         Responder::accept(bob(), &m1, |_| Some(known(alice(), 0)), |_, _| true).unwrap();
     assert!(resp.peer_rotated());
+    assert!(resp.used_current_kem());
     assert_eq!(resp.peer(), a2.public());
     let done = init.read_response(&m2, now).unwrap();
     resp.finish(&done.finish, now).unwrap();
@@ -407,6 +408,8 @@ fn identity_rotation_spreads_through_the_handshake() {
     b2.rotate_kem_key(1_700_000_600).unwrap();
     let (init, m1) = Initiator::start(alice(), bob().public(), &psk(), 31).unwrap();
     let (resp, m2) = Responder::accept(&b2, &m1, |_| Some(known(alice(), 0)), |_, _| true).unwrap();
+    // Bob sees that alice does not hold his current key yet.
+    assert!(!resp.used_current_kem());
     let done = init.read_response(&m2, now).unwrap();
     assert!(done.peer_rotated);
     assert_eq!(&done.peer_identity, b2.public());

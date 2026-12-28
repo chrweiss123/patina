@@ -39,6 +39,8 @@ pub struct Who {
 pub enum Event {
     IdentityCreated,
     DeviceKeyRotated,
+    /// The static KEM key was renewed (every paired device held the previous one).
+    KemKeyRenewed,
     Paired {
         who: Who,
         level: TrustLevel,
@@ -151,6 +153,9 @@ impl Event {
             Event::IdentityCreated => "remote access: identity of this device created".to_owned(),
             Event::DeviceKeyRotated => {
                 "remote access: device key renewed, signed by the root key".to_owned()
+            }
+            Event::KemKeyRenewed => {
+                "remote access: key exchange key renewed, the one before it is deleted".to_owned()
             }
             Event::Paired { who, level } => format!(
                 "remote access: paired with {} as {}",

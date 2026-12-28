@@ -276,6 +276,7 @@ pub struct Responder {
     suite: Suite,
     peer: PublicIdentity,
     peer_rotated: bool,
+    current_kem: bool,
     timestamp: u64,
     local_index: u32,
     remote_index: u32,
@@ -326,7 +327,7 @@ impl Responder {
 
         // Try the current static KEM key, then the previous one (grace after a rotation).
         let mut found = None;
-        for key in me.kem_keys() {
+        for (index, key) in me.kem_keys().enumerate() {
             let mut sym = Symmetric::new(PROTOCOL_NAME);
             prologue(&mut sym, &offered);
             sym.mix_hash(key.public_key().as_bytes());
@@ -336,11 +337,11 @@ impl Responder {
             let ss1 = key.decapsulate(&ct1)?;
             sym.mix_key(ss1.as_ref());
             if let Ok(s) = sym.decrypt_and_hash(enc_s) {
-                found = Some((sym, s));
+                found = Some((sym, s, index == 0));
                 break;
             }
         }
-        let (mut sym, s_bytes) = found.ok_or(Error::Decrypt)?;
+        let (mut sym, s_bytes, current_kem) = found.ok_or(Error::Decrypt)?;
         let claimed = PublicIdentity::from_bytes(&s_bytes).map_err(|_| Error::UnknownPeer)?;
         let known = lookup(&claimed.fingerprint()).ok_or(Error::UnknownPeer)?;
         let peer_rotated = known.identity.check_update(&claimed).map_err(|e| match e {
@@ -380,6 +381,7 @@ impl Responder {
                 suite,
                 peer: claimed,
                 peer_rotated,
+                current_kem,
                 timestamp,
                 local_index,
                 remote_index,
@@ -398,6 +400,12 @@ impl Responder {
     /// [`Responder::peer`] after `finish` succeeded.
     pub fn peer_rotated(&self) -> bool {
         self.peer_rotated
+    }
+
+    /// Whether the initiator used this device's current static KEM key (not the previous one
+    /// of a rotation): it holds the current public identity.
+    pub fn used_current_kem(&self) -> bool {
+        self.current_kem
     }
 
     /// The timestamp of message 1 (already stored through `remember` in [`Responder::accept`]).

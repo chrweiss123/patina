@@ -43,7 +43,10 @@ root key            SLH-DSA-SHA2-256s (FIPS 205)        long-lived, its hash is 
   device-key signature) at any time; certificates carry an epoch. Peers pin only the root key
   and accept a new chain when it verifies up to that root and its epochs are newer; an older
   chain is refused (no rollback to a replaced key). After a KEM key rotation the previous KEM
-  key keeps answering handshakes for a grace period.
+  key keeps answering handshakes for a grace period. Patina renews its KEM key weekly (in the
+  window that runs remote access) and deletes the previous one, each only once every paired
+  device is known to hold the current key: it started a handshake with that key, or it granted
+  a connection whose message 1 carried it. So no paired device is ever left with a deleted key.
 - **SLH-DSA-SHA2-256s** signs only certificates: signing takes about a second, so it never runs
   per connection. Verification is fast.
 - **Hybrid signatures**: a signature is valid only when both halves verify. The halves are bound

@@ -245,7 +245,14 @@ struct Inner {
     security_keys: Arc<dyn fido::Keys>,
     /// Held while a security key is asked: one touch at a time.
     touching: Arc<Mutex<()>>,
+    /// Held while this device's identity is renewed: one renewal at a time, so none builds on
+    /// keys another one just replaced.
+    renewing: Arc<Mutex<()>>,
 }
+
+/// How old this device's static KEM key gets before it is renewed (once every paired device
+/// holds it; see [`Registry::renew_kem_key`]).
+pub const KEM_RENEW_AFTER: Duration = Duration::from_secs(7 * 24 * 3600);
 
 /// This device's identity and the pair secrets, as read from the keyring.
 type Keys = (Option<DeviceIdentity>, HashMap<[u8; 32], PairSecret>);
@@ -429,6 +436,7 @@ impl Registry {
                 notices: Vec::new(),
                 security_keys: fido::system(),
                 touching: Arc::new(Mutex::new(())),
+                renewing: Arc::new(Mutex::new(())),
             })),
         }
     }
@@ -624,6 +632,8 @@ impl Registry {
     /// Renews the device key; the root key signs the new one (slow: a background thread).
     /// Peers learn the new chain with the next handshake; the fingerprint stays.
     pub fn rotate_device_key(&self) -> Result<(), String> {
+        let renewing = Arc::clone(&self.lock().renewing);
+        let _one = renewing.lock().unwrap_or_else(|p| p.into_inner());
         let current = self.identity().ok_or_else(|| {
             crate::i18n::tr("The keys of this device are not available.").to_owned()
         })?;
@@ -633,6 +643,88 @@ impl Registry {
                 .map_err(failed)?;
         renewed.rotate_device_key(now_secs()).map_err(failed)?;
         self.install_identity(renewed)
+    }
+
+    /// `fingerprint` holds this device's identity up to KEM epoch `epoch`: it started a
+    /// handshake with that key, or it took that identity in a connection it granted.
+    pub fn knows_kem(&self, fingerprint: &Fingerprint, epoch: u32) {
+        let mut inner = self.lock();
+        let Some(device) = inner.book.find_mut(fingerprint) else {
+            return;
+        };
+        if device.kem_known < epoch {
+            device.kem_known = epoch;
+            inner.save();
+        }
+    }
+
+    /// The newest KEM epoch of this device that `fingerprint` is known to hold (tests).
+    #[cfg(test)]
+    pub fn kem_known(&self, fingerprint: &Fingerprint) -> u32 {
+        self.lock()
+            .book
+            .find(fingerprint)
+            .map_or(0, |device| device.kem_known)
+    }
+
+    /// Renews this device's static KEM key once it is [`KEM_RENEW_AFTER`] old, and deletes the
+    /// one before it, but only when every paired device (blocked ones too) holds the current
+    /// one: so the deleted key is one nobody needs, and every device reaches this one with the
+    /// key it has. Without a renewal due, the previous key is deleted once nobody needs it.
+    /// Handshakes recorded with a deleted key no longer show who started them (identity
+    /// hiding). Writes the keyring: a background thread. Whether anything changed.
+    pub fn renew_kem_key(&self, now: u64) -> Result<bool, String> {
+        let renewing = Arc::clone(&self.lock().renewing);
+        let _one = renewing.lock().unwrap_or_else(|p| p.into_inner());
+        let (current, vault, due) = {
+            let inner = self.lock();
+            let Some(current) = inner.identity.clone() else {
+                return Ok(false);
+            };
+            let kem = &current.public().kem;
+            if inner.book.devices.iter().any(|d| d.kem_known < kem.epoch) {
+                return Ok(false);
+            }
+            let due = now.saturating_sub(kem.created) >= KEM_RENEW_AFTER.as_secs();
+            if !due && !current.has_previous_kem_key() {
+                return Ok(false);
+            }
+            (current, inner.vault.clone(), due)
+        };
+        let failed = |_| "the key exchange key could not be renewed".to_owned();
+        let mut renewed =
+            DeviceIdentity::from_parts(&current.secret_bytes(), current.public().clone())
+                .map_err(failed)?;
+        if due {
+            // The current key becomes the previous one; the one before it is gone.
+            renewed.rotate_kem_key(now).map_err(failed)?;
+        } else {
+            renewed.forget_previous_kem_key();
+        }
+        // The keyring first: secrets of a renewal whose public part was not stored still give
+        // the identity before it (`DeviceIdentity::from_parts`).
+        vault
+            .set_identity(&renewed.secret_bytes())
+            .map_err(|error| keys::message(&error))?;
+        let mut inner = self.lock();
+        if due {
+            let before = inner.book.identity.replace(renewed.public().clone());
+            if let Some(path) = inner.path.clone() {
+                match book::save(&path, &inner.book) {
+                    Ok(notice) => inner.notices.extend(notice),
+                    Err(error) => {
+                        // Never a key peers could learn that the file does not have.
+                        inner.book.identity = before;
+                        drop(inner);
+                        let _ = vault.set_identity(&current.secret_bytes());
+                        return Err(error);
+                    }
+                }
+            }
+            inner.log.record(&Event::KemKeyRenewed);
+        }
+        inner.identity = Some(Arc::new(renewed));
+        Ok(true)
     }
 
     // -------------------------------------------------------------------------------------
@@ -719,6 +811,7 @@ impl Registry {
                 granted: now,
                 last_contact: None,
                 last_handshake: 0,
+                kem_known: 0,
                 identity: record.peer.clone(),
                 // Paired again: its security key stays.
                 security_key: inner
@@ -1541,6 +1634,70 @@ pub(crate) mod tests {
             route: "relay test".into(),
             attended: true,
         }
+    }
+
+    #[test]
+    fn the_kem_key_is_renewed_only_once_every_device_holds_the_current_one() {
+        let vault = Arc::new(MemoryVault::default());
+        let registry = Registry::open(
+            None,
+            vault.clone(),
+            DeviceRules::unrestricted(),
+            None,
+            &mut Vec::new(),
+        );
+        let own = patina_link::DeviceIdentity::from_parts(
+            &identities()[0].secret_bytes(),
+            identities()[0].public().clone(),
+        )
+        .unwrap();
+        registry.install_identity(own).unwrap();
+        let (laptop, guest) = (
+            pair(&registry, 1, TrustLevel::Own),
+            pair(&registry, 2, TrustLevel::Guest),
+        );
+        registry.set_blocked(&guest, true);
+        let kem = registry.identity().unwrap().public().kem.clone();
+        let due = kem.created + KEM_RENEW_AFTER.as_secs();
+        // Not every device holds the current key (a blocked one counts too).
+        assert_eq!(registry.renew_kem_key(due), Ok(false));
+        registry.knows_kem(&laptop, kem.epoch);
+        assert_eq!(registry.renew_kem_key(due), Ok(false));
+        registry.knows_kem(&guest, kem.epoch);
+        // Every device holds it, but it is not old enough.
+        assert_eq!(registry.renew_kem_key(due - 1), Ok(false));
+        assert_eq!(registry.renew_kem_key(due), Ok(true));
+        let renewed = registry.identity().unwrap();
+        assert_eq!(renewed.public().kem.epoch, kem.epoch + 1);
+        assert_ne!(renewed.public().kem.kem_key, kem.kem_key);
+        // The old key still answers the devices that have not learned the new one.
+        assert!(renewed.has_previous_kem_key());
+        assert!(registry
+            .written()
+            .iter()
+            .any(|line| line.contains("key exchange key renewed")));
+        // The keyring holds the new secrets with the stored public identity.
+        let stored = vault.identity(false).unwrap().unwrap();
+        let back =
+            patina_link::DeviceIdentity::from_parts(&stored, renewed.public().clone()).unwrap();
+        assert_eq!(back.public(), renewed.public());
+        assert!(back.has_previous_kem_key());
+        // Nothing more until every device holds the new key; then the old one is deleted.
+        assert_eq!(registry.renew_kem_key(due * 2), Ok(false));
+        registry.knows_kem(&laptop, kem.epoch + 1);
+        registry.knows_kem(&guest, kem.epoch + 1);
+        // An older epoch never lowers what is known.
+        registry.knows_kem(&laptop, kem.epoch);
+        assert_eq!(registry.kem_known(&laptop), kem.epoch + 1);
+        assert_eq!(registry.renew_kem_key(due + 1), Ok(true));
+        let after = registry.identity().unwrap();
+        assert_eq!(after.public(), renewed.public());
+        assert!(!after.has_previous_kem_key());
+        let stored = vault.identity(false).unwrap().unwrap();
+        let back =
+            patina_link::DeviceIdentity::from_parts(&stored, after.public().clone()).unwrap();
+        assert!(!back.has_previous_kem_key());
+        assert_eq!(registry.renew_kem_key(due + 2), Ok(false));
     }
 
     #[test]
