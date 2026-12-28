@@ -60,7 +60,9 @@ is deleted recursively.
 
 - At most 5000 entries of a folder are listed. Names that are not valid UTF-8 or that
   contain a slash are not shown (the panel counts them).
-- An upload over an existing file is not atomic: the remote file is emptied and written.
+- An upload over an existing file writes a new file beside it first; only the complete copy
+  takes the name, with the old file's permission bits but not its owner. Without
+  `posix-rename@openssh.com` on the host, the old file is removed right before the rename.
 
 ## Security
 

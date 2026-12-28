@@ -423,7 +423,7 @@ pub fn download(
 
 /// A new private file beside the target: `.<name>.<pid>-<n>.part`, 0600, never through a link.
 fn temp_file(dir: &Path, name: &str) -> io::Result<(PathBuf, fs::File)> {
-    let short: String = name.chars().take(100).collect();
+    let short = short_name(name);
     for n in 0..100u32 {
         let temp = dir.join(format!(".{short}.{}-{n}.part", std::process::id()));
         match fs::OpenOptions::new()
@@ -514,8 +514,8 @@ impl<R: Read> Read for Stoppable<'_, R> {
 }
 
 /// [`upload`] that ends early once `stop` is set (a drop's upload, see `dnd_app.rs`). A file
-/// this call created (never `replace`) is removed again then; a replaced file stays as far as
-/// the copy got. Either way the answer is an error that says so.
+/// this call created is removed again then; a file it was to replace stays as it was (see
+/// [`replace_remote`]). Either way the answer is an error that says so.
 pub fn upload_until(
     session: &Shared,
     local: &Path,
@@ -532,27 +532,18 @@ pub fn upload_until(
     }
     let mut input = Stoppable { inner: input, stop };
     let target = join(dir, name);
-    // The server's open follows links: a link someone put in a shared folder would have its
-    // target replaced (SFTP version 3 has no O_NOFOLLOW; the check narrows that to a race).
-    if replace
-        && session
-            .run(|client| client.stat(&target, false))
-            .is_ok_and(|attrs| attrs.kind() == Kind::Link)
-    {
-        return Err(tr("This is a link; it is not followed.").to_owned());
+    if replace {
+        return replace_remote(session, &mut input, dir, name, progress, stop);
     }
-    match session.run(|client| client.write(&target, &mut input, replace, progress)) {
+    match session.run(|client| client.write(&target, &mut input, progress)) {
         Ok(_) if stop.load(Ordering::Relaxed) => {
-            if replace {
-                return Err(tr("Cancelled: the file on the host is incomplete.").to_owned());
-            }
             // Created with O_EXCL by this call: nobody else's file.
             let _ = session.run(|client| client.remove(&target, false));
             Err(tr("Cancelled: the incomplete file was removed from the host.").to_owned())
         }
         Ok(bytes) => Ok(Copied::Done(bytes)),
         // A new file was refused: is the name taken?
-        Err(error) if !replace && !session.broken() => {
+        Err(error) if !session.broken() => {
             match session.run(|client| client.stat(&target, false)) {
                 Ok(_) => Ok(Copied::Exists),
                 Err(_) => Err(error),
@@ -560,6 +551,102 @@ pub fn upload_until(
         }
         Err(error) => Err(error),
     }
+}
+
+/// Replaces `dir/name` on the host without ever losing it: the copy goes to a new file beside
+/// it (`.<name>.<pid>-<n>.part`, created exclusively), which gets the old file's permission
+/// bits (not its owner: a normal user cannot give files away) and only then its name, in one
+/// step with `posix-rename@openssh.com`, else by removing the old file and renaming. Cancelled
+/// or failed before that, the new file is removed and the old one stays as it was.
+fn replace_remote(
+    session: &Shared,
+    input: &mut dyn Read,
+    dir: &str,
+    name: &str,
+    progress: &mut dyn FnMut(u64),
+    stop: &AtomicBool,
+) -> Result<Copied, String> {
+    let target = join(dir, name);
+    let old = session.run(|client| client.stat(&target, false)).ok();
+    // The server's open follows links: a link someone put in a shared folder would have its
+    // target replaced (SFTP version 3 has no O_NOFOLLOW; the check narrows that to a race).
+    if old.as_ref().is_some_and(|attrs| attrs.kind() == Kind::Link) {
+        return Err(tr("This is a link; it is not followed.").to_owned());
+    }
+    let short = short_name(name);
+    // A name nobody uses yet (an older leftover keeps its own); the open is exclusive anyway.
+    let mut free = None;
+    for n in 0..100u32 {
+        let temp = join(dir, &format!(".{short}.{}-{n}.part", std::process::id()));
+        let unused = session.run(|client| match client.stat(&temp, false) {
+            Ok(_) => Ok(false),
+            Err(sftp::Error::Status(sftp::NO_SUCH_FILE, _)) => Ok(true),
+            Err(error) => Err(error),
+        })?;
+        if unused {
+            free = Some(temp);
+            break;
+        }
+    }
+    let temp = free.ok_or_else(|| tr("No free name for the new copy on the host.").to_owned())?;
+    let drop_temp = || {
+        let _ = session.run(|client| client.remove(&temp, false));
+    };
+    let bytes = match session.run(|client| client.write(&temp, input, progress)) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            if !session.broken() {
+                drop_temp();
+            }
+            return Err(error);
+        }
+    };
+    if stop.load(Ordering::Relaxed) {
+        drop_temp();
+        return Err(tr("Cancelled: the file on the host was left as it was.").to_owned());
+    }
+    if let Some(mode) = old.and_then(|attrs| attrs.permissions) {
+        // Without it the copy keeps 0600: stricter, never wider.
+        let _ = session.run(|client| client.set_permissions(&temp, mode & 0o7777));
+    }
+    let atomic = session.run(|client| Ok(client.offers_posix_rename()))?;
+    let placed = session.run(|client| {
+        if atomic {
+            return client.posix_rename(&temp, &target);
+        }
+        match client.remove(&target, false) {
+            Ok(()) | Err(sftp::Error::Status(sftp::NO_SUCH_FILE, _)) => Ok(()),
+            Err(error) => Err(error),
+        }
+    });
+    if let Err(error) = placed {
+        drop_temp();
+        return Err(error);
+    }
+    if atomic {
+        return Ok(Copied::Done(bytes));
+    }
+    // The old file is gone now: the new copy stays where it is if it cannot take the name.
+    session
+        .run(|client| client.rename(&temp, &target))
+        .map(|()| Copied::Done(bytes))
+        .map_err(|error| {
+            fill(
+                tr("The old file was removed, but the new copy could not take its name ({error}); it is on the host as {file}."),
+                &[("error", &error), ("file", &temp)],
+            )
+        })
+}
+
+/// The start of `name` for a temporary name beside it: at most 100 bytes, whole characters.
+fn short_name(name: &str) -> &str {
+    let end = name
+        .char_indices()
+        .map(|(at, c)| at + c.len_utf8())
+        .take_while(|&end| end <= 100)
+        .last()
+        .unwrap_or(0);
+    &name[..end]
 }
 
 /// `dir/name` with one slash.
@@ -952,6 +1039,64 @@ mod tests {
         );
     }
 
+    /// Temporary `.part` files in `dir`.
+    fn leftovers(dir: &Path) -> usize {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".part"))
+            .count()
+    }
+
+    #[test]
+    fn a_replace_keeps_the_old_file_until_the_new_copy_is_complete() {
+        use std::os::unix::fs::PermissionsExt;
+        // With `posix-rename@openssh.com` (one step) and without it (remove, then rename).
+        for atomic in [true, false] {
+            let host = TempDir::sub("files-replace-host");
+            let here = TempDir::sub("files-replace-here");
+            std::fs::write(here.join("a.txt"), b"new content").unwrap();
+            std::fs::write(host.join("a.txt"), b"old").unwrap();
+            std::fs::set_permissions(host.join("a.txt"), std::fs::Permissions::from_mode(0o640))
+                .unwrap();
+            let (reader, writer) = sftp::fake::start_with(host.path(), atomic);
+            let shared = Shared::new(Session::over(reader, writer).expect("hello"));
+            // While the copy runs, the old file is still whole.
+            let mut seen_old = false;
+            let copied = upload(
+                &shared,
+                &here.join("a.txt"),
+                "/",
+                "a.txt",
+                true,
+                &mut |_| seen_old = std::fs::read(host.join("a.txt")).unwrap() == b"old",
+            );
+            assert_eq!(copied, Ok(Copied::Done(11)), "{atomic}");
+            assert!(seen_old, "{atomic}");
+            assert_eq!(std::fs::read(host.join("a.txt")).unwrap(), b"new content");
+            let mode = host.join("a.txt").metadata().unwrap().permissions().mode();
+            assert_eq!(
+                mode & 0o777,
+                0o640,
+                "the old file's permission bits, {atomic}"
+            );
+            assert_eq!(leftovers(host.path()), 0, "{atomic}");
+            // A name that did not exist yet is simply created.
+            assert_eq!(
+                upload(
+                    &shared,
+                    &here.join("a.txt"),
+                    "/",
+                    "b.txt",
+                    true,
+                    &mut |_| {}
+                ),
+                Ok(Copied::Done(11))
+            );
+            assert_eq!(leftovers(host.path()), 0, "{atomic}");
+        }
+    }
+
     #[test]
     fn a_stopped_upload_removes_only_the_file_it_created() {
         let host = TempDir::sub("files-stop-host");
@@ -972,7 +1117,7 @@ mod tests {
         );
         assert!(stopped.is_err_and(|error| error.contains("removed")));
         assert!(!host.join("big.bin").exists(), "the partial file is gone");
-        // A replaced file stays as far as it got (it was the user's choice to replace it).
+        // A file to be replaced stays as it was, and the new copy goes.
         let stop = AtomicBool::new(false);
         let stopped = upload_until(
             &shared,
@@ -983,8 +1128,9 @@ mod tests {
             &mut |_| stop.store(true, Ordering::Relaxed),
             &stop,
         );
-        assert!(stopped.is_err_and(|error| error.contains("incomplete")));
-        assert!(host.join("old.bin").exists());
+        assert!(stopped.is_err_and(|error| error.contains("left as it was")));
+        assert_eq!(std::fs::read(host.join("old.bin")).unwrap(), b"theirs");
+        assert_eq!(leftovers(host.path()), 0);
         // The connection is still good.
         assert!(!shared.broken());
         assert_eq!(shared.is_folder("/"), Ok(true));

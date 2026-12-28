@@ -11,7 +11,8 @@
 //! UTF-8 path component are left out of a listing (and counted), so no later action can be
 //! tricked into another folder by a name like `../x`.
 //!
-//! Only the requests the file browser needs: no symlinks, no attributes set, no extensions.
+//! Only the requests the file browser needs: no symlinks, only permission bits set, and of the
+//! extensions only `posix-rename@openssh.com` (a rename over an existing name in one step).
 
 use std::io::{self, Read, Write};
 
@@ -35,6 +36,7 @@ const CLOSE: u8 = 4;
 const READ: u8 = 5;
 const WRITE: u8 = 6;
 const LSTAT: u8 = 7;
+const SETSTAT: u8 = 9;
 const OPENDIR: u8 = 11;
 const READDIR: u8 = 12;
 const REMOVE: u8 = 13;
@@ -42,6 +44,9 @@ const RMDIR: u8 = 15;
 const REALPATH: u8 = 16;
 const STAT: u8 = 17;
 const RENAME: u8 = 18;
+const EXTENDED: u8 = 200;
+/// The extension that renames over an existing name atomically (OpenSSH's `sftp-server`).
+const POSIX_RENAME: &[u8] = b"posix-rename@openssh.com";
 // Packet types (server to client).
 const VERSION: u8 = 2;
 const STATUS: u8 = 101;
@@ -60,6 +65,7 @@ pub const PERMISSION_DENIED: u32 = 3;
 const OPEN_READ: u32 = 0x01;
 const OPEN_WRITE: u32 = 0x02;
 const OPEN_CREAT: u32 = 0x08;
+#[cfg(test)]
 const OPEN_TRUNC: u32 = 0x10;
 const OPEN_EXCL: u32 = 0x20;
 
@@ -506,6 +512,8 @@ pub struct Client<R, W> {
     reader: R,
     writer: W,
     next: u32,
+    /// The server offers [`POSIX_RENAME`].
+    posix_rename: bool,
 }
 
 impl<R: Read, W: Write> Client<R, W> {
@@ -515,14 +523,46 @@ impl<R: Read, W: Write> Client<R, W> {
             reader,
             writer,
             next: 1,
+            posix_rename: false,
         };
         let mut hello = vec![INIT];
         put_u32(&mut hello, 3);
         client.send(&hello)?;
-        match parse(&read_packet(&mut client.reader)?)? {
-            Response::Version(version) if version >= 3 => Ok(client),
+        let packet = read_packet(&mut client.reader)?;
+        match parse(&packet)? {
+            Response::Version(version) if version >= 3 => {
+                client.posix_rename = offers_posix_rename(&packet);
+                Ok(client)
+            }
             _ => Err(Error::Malformed),
         }
+    }
+
+    /// Whether [`Self::posix_rename`] can be used.
+    pub fn offers_posix_rename(&self) -> bool {
+        self.posix_rename
+    }
+
+    /// Renames `from` to `to`, replacing `to` in one step (only when the server offers it).
+    pub fn posix_rename(&mut self, from: &str, to: &str) -> Result<(), Error> {
+        let mut body = Vec::new();
+        put_string(&mut body, POSIX_RENAME);
+        put_string(&mut body, from.as_bytes());
+        put_string(&mut body, to.as_bytes());
+        self.simple(EXTENDED, &body)
+    }
+
+    /// Sets the permission bits of `path` (nothing else).
+    pub fn set_permissions(&mut self, path: &str, mode: u32) -> Result<(), Error> {
+        let mut body = string_body(path);
+        put_attrs(
+            &mut body,
+            &Attrs {
+                permissions: Some(mode),
+                ..Attrs::default()
+            },
+        );
+        self.simple(SETSTAT, &body)
     }
 
     fn send(&mut self, packet: &[u8]) -> Result<(), Error> {
@@ -684,17 +724,16 @@ impl<R: Read, W: Write> Client<R, W> {
         }
     }
 
-    /// Writes everything of `input` to the file `path`: a new file (mode 0600) unless
-    /// `replace`, which empties an existing one first. `progress` as for [`Self::read`].
+    /// Writes everything of `input` to the new file `path` (mode 0600; refused when the name
+    /// exists). `progress` as for [`Self::read`].
     pub fn write(
         &mut self,
         path: &str,
         input: &mut dyn Read,
-        replace: bool,
         progress: &mut dyn FnMut(u64),
     ) -> Result<u64, Error> {
         let mut body = string_body(path);
-        let flags = OPEN_WRITE | OPEN_CREAT | if replace { OPEN_TRUNC } else { OPEN_EXCL };
+        let flags = OPEN_WRITE | OPEN_CREAT | OPEN_EXCL;
         put_u32(&mut body, flags);
         put_attrs(
             &mut body,
@@ -740,6 +779,24 @@ impl<R: Read, W: Write> Client<R, W> {
     pub fn remove(&mut self, path: &str, dir: bool) -> Result<(), Error> {
         self.simple(if dir { RMDIR } else { REMOVE }, &string_body(path))
     }
+}
+
+/// Whether the VERSION packet (type byte, version, then name and data pairs) names
+/// [`POSIX_RENAME`]; extensions that cannot be read count as not offered.
+fn offers_posix_rename(packet: &[u8]) -> bool {
+    let mut fields = Fields::new(packet.get(5..).unwrap_or_default());
+    while !fields.is_empty() {
+        let Ok(name) = fields.string(MAX_NAME) else {
+            return false;
+        };
+        if fields.string(MAX_NAME).is_err() {
+            return false;
+        }
+        if name == POSIX_RENAME {
+            return true;
+        }
+    }
+    false
 }
 
 fn string_body(text: &str) -> Vec<u8> {
@@ -963,16 +1020,28 @@ mod tests {
         let big = vec![b'z'; 100_000];
         let mut seen = 0;
         client
-            .write("/sub/big", &mut &big[..], false, &mut |done| seen = done)
+            .write("/sub/big", &mut &big[..], &mut |done| seen = done)
             .unwrap();
         assert_eq!(seen, 100_000);
         assert_eq!(std::fs::read(dir.join("sub/big")).unwrap(), big);
         // A new file never replaces one.
         assert!(matches!(
-            client.write("/a.txt", &mut &b"x"[..], false, &mut |_| {}),
+            client.write("/a.txt", &mut &b"x"[..], &mut |_| {}),
             Err(Error::Status(..))
         ));
         assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"hello");
+        // posix-rename replaces in one step; permission bits can be set.
+        assert!(client.offers_posix_rename());
+        client.posix_rename("/sub/big", "/a.txt").unwrap();
+        assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), big);
+        client.set_permissions("/a.txt", 0o640).unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::mode(
+            &dir.join("a.txt").metadata().unwrap().permissions(),
+        );
+        assert_eq!(mode & 0o777, 0o640);
+        client
+            .write("/sub/big", &mut &big[..], &mut |_| {})
+            .unwrap();
         client.rename("/a.txt", "/b.txt").unwrap();
         client.remove("/b.txt", false).unwrap();
         assert!(client.remove("/sub", true).is_err(), "not empty");

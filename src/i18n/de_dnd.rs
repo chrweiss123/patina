@@ -124,8 +124,16 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{count} Dateien wurden hochgeladen.",
     ),
     (
-        "Cancelled: the file on the host is incomplete.",
-        "Abgebrochen: Die Datei auf dem Host ist unvollständig.",
+        "Cancelled: the file on the host was left as it was.",
+        "Abgebrochen: Die Datei auf dem Host blieb unverändert.",
+    ),
+    (
+        "No free name for the new copy on the host.",
+        "Kein freier Name für die neue Kopie auf dem Host.",
+    ),
+    (
+        "The old file was removed, but the new copy could not take its name ({error}); it is on the host as {file}.",
+        "Die alte Datei wurde entfernt, aber die neue Kopie konnte ihren Namen nicht übernehmen ({error}); sie liegt auf dem Host als {file}.",
     ),
     (
         "Cancelled: the incomplete file was removed from the host.",
