@@ -1165,6 +1165,38 @@ fn shown(text: &str) -> String {
     crate::cleantext::one_line_max(text, 40)
 }
 
+/// Sets `into` to the distinct entries of `items` as `check` reads them; false (and `into`
+/// unchanged) when an entry is not one.
+fn distinct_list(
+    items: &[String],
+    check: fn(&str) -> Option<String>,
+    into: &mut Option<Vec<String>>,
+) -> bool {
+    let mut list: Vec<String> = Vec::new();
+    for item in items {
+        let Some(item) = check(item.trim()) else {
+            return false;
+        };
+        if !list.contains(&item) {
+            list.push(item);
+        }
+    }
+    *into = Some(list);
+    true
+}
+
+/// A plugin repository address in its normal form.
+fn repo_url(text: &str) -> Option<String> {
+    repo::RepoUrl::parse(text)
+        .ok()
+        .map(|url| url.as_str().to_owned())
+}
+
+/// A signing key line.
+fn key_line(text: &str) -> Option<String> {
+    repo::key_ok(text).then(|| text.to_owned())
+}
+
 /// Reads `name`, `name:port`, `*.suffix` or `*.suffix:port` (case does not count).
 fn parse_server(text: &str) -> Option<Server> {
     let text = text.trim().to_ascii_lowercase();
@@ -1329,8 +1361,13 @@ impl Reader {
                 self.policy.trust.sources = on;
                 true
             }
-            (Table::Plugins, "trusted_repos", Value::Array(urls)) => self.trusted_repos(&urls),
-            (Table::Plugins, "trusted_keys", Value::Array(keys)) => self.trusted_keys(&keys),
+            // A bad entry leaves the whole list unset: then none may be trusted.
+            (Table::Plugins, "trusted_repos", Value::Array(urls)) => {
+                distinct_list(&urls, repo_url, &mut self.policy.trust.repos)
+            }
+            (Table::Plugins, "trusted_keys", Value::Array(keys)) => {
+                distinct_list(&keys, key_line, &mut self.policy.trust.keys)
+            }
             // Only ever lowers the limit: more than the default is the default.
             (Table::Plugins, "store_mib", Value::Int(mib)) if mib >= 0 => {
                 self.policy.plugin_store = usize::try_from(mib)
@@ -1373,7 +1410,10 @@ impl Reader {
                 self.policy.repos.user_repos = on;
                 true
             }
-            (Table::PluginRepos, "allowed_keys", Value::Array(keys)) => self.allowed_keys(&keys),
+            // A bad entry leaves the list unset: then no key is allowed.
+            (Table::PluginRepos, "allowed_keys", Value::Array(keys)) => {
+                distinct_list(&keys, key_line, &mut self.policy.repos.allowed_keys)
+            }
             // SSH tunnels
             (Table::Tunnels, key, value) => self.policy.tunnels.apply(key, value),
             // Input editor
@@ -1502,54 +1542,6 @@ impl Reader {
             }
             _ => draft.bad = true,
         }
-    }
-
-    /// `allowed_keys`; false if an entry is not a key line (then no key is allowed).
-    fn allowed_keys(&mut self, keys: &[String]) -> bool {
-        let mut list: Vec<String> = Vec::new();
-        for key in keys {
-            let key = key.trim();
-            if !repo::key_ok(key) {
-                return false;
-            }
-            if !list.iter().any(|known| known == key) {
-                list.push(key.to_owned());
-            }
-        }
-        self.policy.repos.allowed_keys = Some(list);
-        true
-    }
-
-    /// `trusted_repos`; false if an entry is not a repository address (then none may be
-    /// trusted).
-    fn trusted_repos(&mut self, urls: &[String]) -> bool {
-        let mut list: Vec<String> = Vec::new();
-        for url in urls {
-            let Ok(url) = repo::RepoUrl::parse(url.trim()) else {
-                return false;
-            };
-            if !list.iter().any(|known| known == url.as_str()) {
-                list.push(url.as_str().to_owned());
-            }
-        }
-        self.policy.trust.repos = Some(list);
-        true
-    }
-
-    /// `trusted_keys`; false if an entry is not a key line (then no key may be trusted).
-    fn trusted_keys(&mut self, keys: &[String]) -> bool {
-        let mut list: Vec<String> = Vec::new();
-        for key in keys {
-            let key = key.trim();
-            if !repo::key_ok(key) {
-                return false;
-            }
-            if !list.iter().any(|known| known == key) {
-                list.push(key.to_owned());
-            }
-        }
-        self.policy.trust.keys = Some(list);
-        true
     }
 
     fn repo_entry(&mut self, key: &str, value: Value) {
