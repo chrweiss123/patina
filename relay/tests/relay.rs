@@ -767,7 +767,9 @@ fn ping_flood(port: u16, pings: usize) -> WebSocket<TcpStream> {
     let mut bulk = ping.repeat(pings);
     bulk.extend_from_slice(&[0x82, 0x80 | hello.len() as u8, 0, 0, 0, 0]);
     bulk.extend_from_slice(&hello);
-    ws.get_mut().write_all(&bulk).unwrap();
+    // On a slow machine the relay may hang up before all of it is written (its handshake time
+    // ran out): that is no failure here; a test that needs the connection finds out on reading.
+    let _ = ws.get_mut().write_all(&bulk);
     ws
 }
 

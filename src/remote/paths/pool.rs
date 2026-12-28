@@ -832,16 +832,21 @@ pub(crate) mod tests {
         wait_for("four attempts", || net.attempts("a").len() >= 4);
         let at = net.attempts("a");
         let gaps: Vec<Duration> = at.windows(2).map(|w| w[1] - w[0]).collect();
-        // 40 ms, 80 ms, 160 ms (+ up to 20 % jitter): every wait longer than the one before.
-        assert!(gaps[0] >= Duration::from_millis(40), "{gaps:?}");
-        assert!(gaps[1] > gaps[0] && gaps[2] > gaps[1], "{gaps:?}");
-        assert!(matches!(
-            pool.status()[0].1,
-            RelayState::Down {
-                error: LinkError::Io(_),
-                retry: Some(_)
-            }
-        ));
+        // 40 ms, 80 ms, 160 ms (+ up to 20 % jitter). Lower bounds only: a busy machine makes a
+        // sleep longer, never shorter, so comparing two waits with each other could fail.
+        for (gap, least) in gaps.iter().zip([40, 80, 160]) {
+            assert!(*gap >= Duration::from_millis(least), "{gaps:?}");
+        }
+        // The fourth attempt is recorded while it runs: its failure is reported right after.
+        wait_for("down with a retry", || {
+            matches!(
+                pool.status()[0].1,
+                RelayState::Down {
+                    error: LinkError::Io(_),
+                    retry: Some(_)
+                }
+            )
+        });
         pool.stop();
         let b = fast();
         assert!(b.wait(30) <= b.max.mul_f64(1.2));

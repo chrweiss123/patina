@@ -978,6 +978,8 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                 score: 0.9,
                 text,
                 target: Target::History(format!("ssh {SAMPLE}")),
+                hosts: Vec::new(),
+                users: Vec::new(),
             };
             let search = &mut app.w.search;
             search.query = format!("when did {SAMPLE} fail?");
