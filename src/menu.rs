@@ -68,6 +68,8 @@ pub enum Message {
     AskAi(PaneId),
     /// "AI level for this pane…": the AI panel with the pane's classification level.
     AiLevel(PaneId),
+    /// "AI assistance for this pane": the AI agent's panel for this pane.
+    AiAssist(PaneId),
     /// "Share pane…" (or the pane's share, while it is shared) in the remote access panel.
     Share(PaneId),
     /// "Open documentation": the documentation links of the pane's host info.
@@ -502,6 +504,13 @@ pub const ENTRIES: &[EntryDef] = &[
         Some("Only with a selection and the AI assistant set up"),
     ),
     def(
+        "ai_assist",
+        "AI assistance for this pane",
+        Place::Pane,
+        Elsewhere::Palette("ai:agent"),
+        Some("Only with the AI assistant set up"),
+    ),
+    def(
         "ai_level",
         "AI level for this pane…",
         Place::Pane,
@@ -683,6 +692,7 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::Watch(_) => Some("watch"),
         Message::AskAi(_) => Some("ask_ai"),
         Message::AiLevel(_) => Some("ai_level"),
+        Message::AiAssist(_) => Some("ai_assist"),
         Message::Vpn(_) => Some("vpn"),
         Message::Share(_) => Some("share"),
         Message::Docs(_) => Some("docs"),
@@ -808,6 +818,14 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 message: Message::AskAi(pane),
             });
         }
+    }
+    // The AI agent for this pane.
+    if let (Some(pane), true, false) = (state.reset, state.setup.ai, state.block_only) {
+        extras.push(Extra {
+            label: "AI assistance for this pane",
+            glyph: Glyph::Sparkle,
+            message: Message::AiAssist(pane),
+        });
     }
     // The pane's classification level for the AI assistant.
     if let (Some(pane), true, false) = (state.reset, state.setup.ai_levels, state.block_only) {

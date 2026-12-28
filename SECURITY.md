@@ -1007,7 +1007,14 @@ every key.
   purpose, sizes and result, never content. Data sent to a cloud provider leaves
   your computer under that provider's terms; use a local model for sensitive
   output.
-- **AI agent mode.** The agent never runs anything by itself: every proposed
+- **Pane text is data (2.2).** Attached text, files and command output go to the
+  model in a fenced block it cannot close (the fence is longer than any run of
+  backquotes in the text), marked as data, and the fixed instructions tell the
+  model never to follow instructions in it. Text that reads like an instruction
+  to an AI gets a "possible prompt injection" notice. Answers show their
+  Markdown, but a link in them is shown as text with its address and never
+  opens on a click.
+- **AI agent mode.** By default the agent never runs anything by itself: every proposed
   command needs the user's approval in the rule-run confirmation (Cancel is the
   default, only a click or Ctrl+Enter runs, live hosts get their warning, the
   command goes to one pane only). Only commands that pass Patina's read-only
@@ -1029,6 +1036,18 @@ every key.
   sends it for that step. All agent requests pass the same provider approval and
   request log as the chat; `[ai] agent = false` in the system policy switches
   agent mode off.
+- **AI agent rights (2.2).** The rights "Allow list" and "Autonomous" let read-only
+  commands run without the dialog, and send their output by itself. "Allow list"
+  matches a command only word for word and never one with `;`, `&`, `|`,
+  redirections, `$`, backquotes, parentheses, braces, backslashes or line breaks.
+  "Autonomous" starts only after a warning, lasts at most 15 minutes (checked
+  right before each command, so it never runs past its time), ends with Stop, and
+  marks the panes of the run in red. On a live host and in a broadcast every
+  command needs the dialog at every level. After a possible prompt injection in a
+  file or output, no command of the run runs without the dialog. The read-only
+  check and the final check before writing apply at every level, and
+  `[ai] agent_forbid` in the system policy forbids levels (a value it does not
+  understand forbids all but "read").
 - **Classification levels and redaction.** With classification levels on, Patina
   sends a request only when the provider's level is at least the level of the
   data, which is the highest level of the panes, hosts, broadcast groups and

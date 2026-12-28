@@ -3966,7 +3966,7 @@ impl App {
             Message::CommandFinished { pane, info } => {
                 self.progress_ended(pane);
                 self.git_command_finished(pane);
-                self.agent_command_finished(pane, &info);
+                let agent = self.agent_command_finished(pane, &info);
                 self.rules.queue(rules_app::Queued::CommandEnd {
                     pane,
                     info: info.clone(),
@@ -3974,7 +3974,7 @@ impl App {
                 // A guessed block's end is no report of the shell: the watch of the done
                 // notice reports such commands (no second notice, no desktop notification).
                 if info.block.estimated {
-                    return Task::none();
+                    return agent;
                 }
                 // The shell reported the end of its command: a watch left from an unmarked
                 // prompt inside it (a remote shell that ended with it) is over too.
@@ -3989,6 +3989,7 @@ impl App {
                     };
                     self.long_command_ended(pane, ended, Some(&info));
                 }
+                return agent;
             }
             Message::BlockHeader { pane, block, op } => {
                 return self.block_header_op(pane, block, op);
@@ -4006,6 +4007,7 @@ impl App {
             }
             Message::Housekeeping => {
                 self.clip_expire();
+                self.agent_expire(Instant::now());
                 self.expire_progress(Instant::now());
                 self.sweep_recordings_if_due(Instant::now());
                 self.auto_record_panes();
@@ -4182,6 +4184,7 @@ impl App {
             menu::Message::Watch(pane) => self.watch_menu(pane),
             menu::Message::AskAi(pane) => self.ai_message(ai::chat_app::Msg::AskSelection(pane)),
             menu::Message::AiLevel(pane) => self.ai_message(ai::chat_app::Msg::ChooseLevel(pane)),
+            menu::Message::AiAssist(pane) => self.agent_message(ai::agent::app::Msg::OpenFor(pane)),
             menu::Message::SaveScrollback(_)
             | menu::Message::ViewScrollback(_)
             | menu::Message::ToggleBookmark(..) => self.scrollback_menu(message),
@@ -7136,6 +7139,7 @@ impl App {
             || self.auto_record_wanted()
             || self.net_watch_wanted()
             || !self.clips.borrow().is_empty()
+            || self.agent_autonomous_any()
     }
 
     /// A pane whose event loop has ended without an exit (a bug, or a PTY that failed, see

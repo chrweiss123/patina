@@ -241,7 +241,7 @@ fn entry_view(entry: &Entry) -> Element<'_, Message> {
         parts.push(overlay::hint(tr("Hidden in presentation mode.")));
         return column(parts).spacing(dim::space_xs()).into();
     }
-    parts.extend(host_info::blocks(&entry.text).into_iter().map(block_view));
+    parts.extend(markdown(&entry.text, true, dim::font_ui()));
     for link in &entry.links {
         parts.push(overlay::compact_action(
             link.shown().to_owned(),
@@ -255,14 +255,24 @@ fn entry_view(entry: &Entry) -> Element<'_, Message> {
     column(parts).spacing(dim::space_xs()).into()
 }
 
-fn block_view<'a>(block: Block) -> Element<'a, Message> {
+/// The Markdown subset of `text` (see `host_info::blocks`) at `size`. With `links` a link
+/// opens on a click; without, it shows as "label (address)" and cannot be clicked (text a
+/// model wrote must not open a browser).
+pub(crate) fn markdown<'a>(text: &str, links: bool, size: f32) -> Vec<Element<'a, Message>> {
+    host_info::blocks(text)
+        .into_iter()
+        .map(|block| block_view(block, links, size))
+        .collect()
+}
+
+fn block_view<'a>(block: Block, links: bool, size: f32) -> Element<'a, Message> {
     let t = theme::tokens();
     match block {
-        Block::Heading(spans) => rich(spans, fonts::UI_SEMIBOLD),
-        Block::Paragraph(spans) => rich(spans, fonts::UI_FONT),
+        Block::Heading(spans) => rich(spans, fonts::UI_SEMIBOLD, links, size),
+        Block::Paragraph(spans) => rich(spans, fonts::UI_FONT, links, size),
         Block::Item(marker, spans) => row![
-            text(marker).size(dim::font_ui()).color(t.text_tertiary),
-            rich(spans, fonts::UI_FONT)
+            text(marker).size(size).color(t.text_tertiary),
+            rich(spans, fonts::UI_FONT, links, size)
         ]
         .spacing(dim::space_xs())
         .into(),
@@ -285,12 +295,22 @@ fn block_view<'a>(block: Block) -> Element<'a, Message> {
     }
 }
 
-/// A paragraph of styled pieces; a link opens on a click.
-fn rich<'a>(spans: Vec<host_info::Span>, font: iced::Font) -> Element<'a, Message> {
+/// A paragraph of styled pieces; with `links` a link opens on a click.
+fn rich<'a>(
+    spans: Vec<host_info::Span>,
+    font: iced::Font,
+    links: bool,
+    size: f32,
+) -> Element<'a, Message> {
     let t = theme::tokens();
     let pieces: Vec<iced::widget::text::Span<'a, (String, String)>> = spans
         .into_iter()
-        .map(|piece| {
+        .map(|mut piece| {
+            if !links {
+                if let Some(url) = piece.link.take() {
+                    piece.text = format!("{} ({url})", piece.text);
+                }
+            }
             let label = piece.link.is_some().then(|| piece.text.clone());
             let shown = span(piece.text);
             let shown = match piece.style {
@@ -311,12 +331,17 @@ fn rich<'a>(spans: Vec<host_info::Span>, font: iced::Font) -> Element<'a, Messag
             }
         })
         .collect();
-    rich_text::<(String, String), Message, iced::Theme, iced::Renderer>(pieces)
-        .on_link_click(|(text, url)| Message::HostInfo(Msg::Open(text, url)))
-        .size(dim::font_ui())
+    let shown = rich_text::<(String, String), Message, iced::Theme, iced::Renderer>(pieces)
+        .size(size)
         .font(font)
-        .color(t.text)
-        .into()
+        .color(t.text);
+    if links {
+        shown
+            .on_link_click(|(text, url)| Message::HostInfo(Msg::Open(text, url)))
+            .into()
+    } else {
+        shown.into()
+    }
 }
 
 #[cfg(test)]

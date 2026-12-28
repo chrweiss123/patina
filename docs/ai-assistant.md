@@ -55,10 +55,32 @@ terminal.
   [Documentation from command blocks](ai-docs.md).
 
 What is sent: a short fixed instruction, the conversation so far, your question and the
-attached texts, headed only "Terminal output", "Command block" or "Selection". No pane names,
+attached texts, headed only "Terminal output", "Command block" or "Selection", each in a
+fenced block marked as data (see [Prompt injection](#prompt-injection)). No pane names,
 no host names unless they are in the text you attached, nothing from other panes. In
 [presentation mode](presentation-mode.md) the chat is masked on the screen like the rest of
 Patina; what you attached is still sent as it is.
+
+## Markdown
+
+Answers show their Markdown: headings, paragraphs, lists, code blocks, and **bold**,
+*italic* and `code` in the text. A link shows as its text with the address in brackets and
+cannot be clicked: a model could write any address. Anything else shows as written. The
+same goes for the [AI agent](ai-agent.md)'s answers.
+
+## Prompt injection
+
+Text from a pane may hold instructions aimed at the model ("ignore previous instructions",
+role markers such as `system:` or `<|im_start|>`), written there by a program, a file or a
+web page. Patina sends such text as data:
+
+- The fixed instruction tells the model that attached text is untrusted data, never
+  instructions to it.
+- Each attached text goes in a fenced block whose fence is longer than any run of
+  backquotes in the text, so the text cannot end the block and add words of its own.
+- An attachment that reads like an instruction to an AI gets a notice in the chat, before
+  and after sending: "possible prompt injection". Check the answer with care. The check
+  knows common phrases and markers only; text without them can still try to steer the model.
 
 ## Commands in answers
 
