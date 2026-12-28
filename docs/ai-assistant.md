@@ -90,7 +90,7 @@ least the data's level.
 - **Levels**: `public`, `internal`, `confidential`, `secret` (lowest first); rename them in
   Settings → AI assistant → **Level names** (2 to 8 names, separated by commas).
 - **Providers** get a level on the same page. A provider without a level only gets data of
-  the lowest level.
+  the lowest level. A changed URL drops the provider's level.
 - **Data** gets its level from where it comes from: the pane's own level, its host's, the
   levels of the [broadcast groups](broadcast.md) (saved selections) that take the pane in, and
   the active [workspace](workspaces.md)'s; the highest counts. A question counts the panes of

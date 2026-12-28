@@ -941,19 +941,20 @@ every key.
   provider. Each provider (Ollama or an OpenAI-compatible API) is a network
   target you approve for its exact URL. Only HTTPS is allowed, or plain HTTP to
   this computer (localhost, 127.0.0.1, ::1), with no redirects. A changed URL
-  needs approval again. Every request passes one gate in the code that checks
-  the policy (`[ai] enabled = false` forbids the assistant entirely), the master
-  switch and the approval before any connection is made. Only what you attach by
-  hand (output lines, a command block, a selection) is sent, together with your
-  question. The chat shows it before sending, and pane and host names are not
-  added. Answers are treated as untrusted text: commands from them are only put
-  into the input line, never with Enter. Multi-line commands are offered only
-  without control or hidden characters and only where the shell cannot run them
-  line by line. API keys are kept in the system keyring and sent only in the
-  Authorization header to their provider, and only to the URL they were saved
-  for (a fingerprint of it is kept with the key; a changed URL drops the key,
-  and a key saved for another URL is refused). They never go into files or logs, and
-  a provider error that repeats the key is shown with it masked. The request log
+  needs approval again and drops the provider's classification level. Every
+  request passes one gate in the code that checks the policy (`[ai] enabled =
+  false` forbids the assistant entirely), the master switch and the approval
+  before any connection is made. Only what you attach by hand (output lines, a
+  command block, a selection) is sent, together with your question. The chat
+  shows it before sending, and pane and host names are not added. Answers are
+  treated as untrusted text: commands from them are only put into the input
+  line, never with Enter. Multi-line commands are offered only without control
+  or hidden characters and only where the shell cannot run them line by line.
+  API keys are kept in the system keyring and sent only in the Authorization
+  header to their provider, and only to the URL they were saved for (a
+  fingerprint of it is kept with the key; a changed URL drops the key, and a key
+  saved for another URL is refused). They never go into files or logs, and a
+  provider error that repeats the key is shown with it masked. The request log
   (`ai-requests.log`, mode 600, folder 700) records time, provider, model,
   purpose, sizes and result, never content. Data sent to a cloud provider leaves
   your computer under that provider's terms; use a local model for sensitive
