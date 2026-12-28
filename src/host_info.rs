@@ -460,7 +460,7 @@ pub fn blocks(text: &str) -> Vec<Block> {
             code = Some(Vec::new());
         } else if trimmed.is_empty() {
             flush(&mut paragraph, &mut out);
-        } else if let Some(heading) = heading(trimmed) {
+        } else if let Some((_, heading)) = crate::runbook::heading(trimmed) {
             flush(&mut paragraph, &mut out);
             out.push(Block::Heading(spans(heading)));
         } else if let Some((marker, rest)) = list_item(trimmed) {
@@ -476,12 +476,6 @@ pub fn blocks(text: &str) -> Vec<Block> {
     }
     out.truncate(MAX_BLOCKS);
     out
-}
-
-fn heading(line: &str) -> Option<&str> {
-    let rest = line.trim_start_matches('#');
-    let level = line.len() - rest.len();
-    ((1..=6).contains(&level) && (rest.is_empty() || rest.starts_with(' '))).then(|| rest.trim())
 }
 
 fn list_item(line: &str) -> Option<(String, &str)> {
