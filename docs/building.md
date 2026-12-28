@@ -16,7 +16,9 @@ cargo run --release
 On slow machines, `cargo build -j 2` limits the load. The shell from `$SHELL`
 is started.
 
-Tests: `cargo test -- --test-threads=1`. The stress tests in `src/stress` (the
+Tests: `cargo nextest run` ([cargo-nextest](https://nexte.st), every test in a process
+of its own, in parallel; `.config/nextest.toml`), or `cargo test -- --test-threads=1`. The
+stress tests in `src/stress` (the
 whole app without a window, fed with large and hostile output, many tabs,
 windows, images and plugins; they fail on leaks, panics and time limits) are
 skipped there; CI runs them with
@@ -28,3 +30,25 @@ branch=target/release/patina --binary old=/usr/bin/patina --gate old`; it uses
 only temporary folders). The CI job "Coverage" runs the tests with
 `cargo llvm-cov` and lists the coverage of the critical files against their
 floors in `.github/coverage-floors.txt`.
+
+## Before a push
+
+`scripts/ci-local.sh` runs the fast checks of CI on your machine: formatting, clippy, the
+tests of the CI scripts, the tests in English and in German (cargo-nextest, with a temporary
+home folder),
+the fuzz targets over their seeds and, when the documentation changed, the two books without
+warnings. Run it before every push and push only when it ends with "all green".
+`--full` adds the documentation, cargo-deny, cargo-audit and the example plugins.
+
+CI runs in stages (`.github/workflows/`):
+
+- every push to a work branch: `checks.yml`, the same fast checks (`docs.yml` when the
+  documentation changed); by hand `gh workflow run checks.yml --ref <branch>`;
+- pull requests to `main`, `main` itself and `v*` tags: `ci.yml`, the full run with the
+  packages, smoke tests, stress, conformance, coverage, performance and fuzzing. By hand:
+  `gh workflow run ci.yml --ref <branch>` (`-f quick=true` only the fast checks and the
+  dependencies, `-f extra='perf soak'` adds groups, `-f release_dry_run=true` everything a
+  tag runs plus the release job without signing or publishing);
+- every night: `nightly.yml`, the full run with every smoke image, the upgrade from 1.x,
+  the three-hour soak test and longer fuzzing;
+- signing and publishing: `release.yml`, called by `ci.yml` for a tag.

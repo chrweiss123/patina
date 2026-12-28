@@ -32,7 +32,12 @@ use crate::remote::devices::access::{ConnectionId, Registry};
 use crate::remote::devices::fido::KeyError;
 
 /// How long one path may take to answer the handshake (messages of about 45 KB, slow links).
-const HANDSHAKE_WAIT: Duration = Duration::from_secs(30);
+const HANDSHAKE_WAIT: Duration = if cfg!(test) {
+    // The fake network of the tests answers within milliseconds.
+    Duration::from_secs(5)
+} else {
+    Duration::from_secs(30)
+};
 /// How long the other device may take to decide (its user may have to confirm: 60 s there).
 const DECISION_WAIT: Duration = Duration::from_secs(75);
 

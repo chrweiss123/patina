@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Every night on main (and by hand): the full CI (ci.yml) with every smoke image, the upgrade
+# from 1.x, the three-hour soak test and 15 minutes of fuzzing per target. New advisories
+# show up here without a push.
+name: Nightly
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nightly:
+    name: Nightly
+    uses: ./.github/workflows/ci.yml
+    with:
+      nightly: true
+    # The release job of ci.yml asks for contents: write and must be allowed it to start the
+    # run at all; it never runs here (no tag), every other job keeps ci.yml's read-only token.
+    permissions:
+      contents: write

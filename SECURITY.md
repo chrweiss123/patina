@@ -1695,12 +1695,14 @@ See also the [Security](docs/security.md) page of the documentation.
 - A relay and the network see the sizes and timing of remote access and
   live sharing (frames are not padded); a relay can drop frames. Register
   several relays to route around one.
-- GitHub turns off the weekly scheduled CI run after 60 days without activity
+- GitHub turns off the nightly CI run after 60 days without activity
   in the repository; new advisories then only show up with the next change.
 
 ## Checks that run
 
-CI runs on every push to `main`, every pull request and every release tag:
+The full CI runs on every push to `main`, every pull request to `main` and every release
+tag, and every night; a push to a work branch runs the fast checks (formatting, clippy,
+the tests in English and German, the fuzz targets over their seeds):
 
 - The test suite (`cargo test`), with zsh and fish installed for the shell
   integration tests, and again on Arch Linux with German as the system
@@ -1715,7 +1717,7 @@ CI runs on every push to `main`, every pull request and every release tag:
   fail the run.
 - `cargo deny` (licences, sources, duplicate crates, known vulnerabilities,
   unsound and unmaintained crates, OpenSSL and a second TLS stack; configuration and exceptions with reasons in
-  `deny.toml`) and `cargo audit`. Both also run once a week, so new advisories
+  `deny.toml`) and `cargo audit`. Both also run every night, so new advisories
   show up without a code change. The plugin SDK and examples are checked with
   their own `examples/plugins/deny.toml`, which allows only permissive
   licences.
@@ -1723,8 +1725,8 @@ CI runs on every push to `main`, every pull request and every release tag:
   configuration, state and import files, plugin archives and answers, the
   system policy, the session service's and tmux's protocols, the end-to-end
   protocol of remote access, and more; the targets are listed in
-  [`fuzz/README.md`](fuzz/README.md)): briefly on every run, longer in the
-  weekly run.
+  [`fuzz/README.md`](fuzz/README.md)): over their seeds on every push, briefly
+  in every full run, longer in the nightly run.
 - The example plugins and their SDK are linted, tested, built for WebAssembly,
   packed (signed and unsigned) and checked with `patina --check-plugin`; the
   official plugin repository is built from them in a dry run with a throwaway
@@ -1744,7 +1746,7 @@ CI runs on every push to `main`, every pull request and every release tag:
   against their signatures first) with fixed targets for start time, key
   latency, output throughput and memory per pane, a check of the software
   rendering fallback and the crash leftovers, and a coverage report. They do
-  not block a release. A weekly three-hour soak test of simulated use fails
+  not block a release. A nightly three-hour soak test of simulated use fails
   on memory growth or leaked files, threads or child processes.
 - The actions used in CI are pinned by commit hash and the build containers by
   digest. Downloaded helper tools (cargo-deny, cargo-audit, cargo-llvm-cov,
