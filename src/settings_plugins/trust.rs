@@ -68,11 +68,11 @@ pub(super) fn update(state: &mut State, message: Msg) -> Option<Request> {
     match message {
         Msg::Ask(ask) => {
             let allowed = match &ask {
-                Ask::Repo(id) => state.data.repos.iter().any(|repo| {
-                    repo.id == *id
-                        && !matches!(repo.state, RepoState::Blocked(_))
-                        && policy::current().repo_trust_allowed(&repo.url)
-                }),
+                Ask::Repo(id) => state
+                    .data
+                    .repos
+                    .iter()
+                    .any(|repo| repo.id == *id && trustable(repo)),
                 Ask::Key { key, .. } => policy::current().key_trust_allowed(key),
             };
             state.trust_ask = allowed.then_some(ask);
@@ -117,6 +117,20 @@ fn question<'a>(what: String) -> Element<'a, Message> {
     .into()
 }
 
+/// Repository `repo` may be trusted: not blocked, and the policy allows it.
+fn trustable(repo: &RepoRow) -> bool {
+    !matches!(repo.state, RepoState::Blocked(_)) && policy::current().repo_trust_allowed(&repo.url)
+}
+
+/// The "Stop trusting" button, sending `message`.
+fn stop_button<'a>(message: Msg) -> Element<'a, Message> {
+    action_button(
+        tr("Stop trusting"),
+        Some(PageMsg::Trust(message)),
+        ButtonKind::Secondary,
+    )
+}
+
 /// The trust mark and button of a repository row: "Trusted" with "Stop trusting", or "Trust…"
 /// (only where the policy allows it).
 pub(super) fn repo_controls<'a>(
@@ -126,16 +140,11 @@ pub(super) fn repo_controls<'a>(
     if state.data.trusted.repo(&repo.id) {
         return (
             Some(overlay::pill(tr("Trusted"), PillKind::Verdigris)),
-            Some(action_button(
-                tr("Stop trusting"),
-                Some(PageMsg::Trust(Msg::UntrustRepo(repo.id.clone()))),
-                ButtonKind::Secondary,
-            )),
+            Some(stop_button(Msg::UntrustRepo(repo.id.clone()))),
         );
     }
-    let blocked = matches!(repo.state, RepoState::Blocked(_));
     let asks = state.trust_ask == Some(Ask::Repo(repo.id.clone()));
-    if blocked || asks || !policy::current().repo_trust_allowed(&repo.url) {
+    if asks || !trustable(repo) {
         return (None, None);
     }
     (
@@ -183,13 +192,9 @@ pub(super) fn keys_rows<'a>(state: &State) -> Vec<Element<'a, Message>> {
                 PillKind::Live,
             ));
         }
-        let controls = row![action_button(
-            tr("Stop trusting"),
-            Some(PageMsg::Trust(Msg::UntrustKey(key.clone()))),
-            ButtonKind::Secondary,
-        )]
-        .spacing(dim::space_m())
-        .align_y(Alignment::Center);
+        let controls = row![stop_button(Msg::UntrustKey(key.clone()))]
+            .spacing(dim::space_m())
+            .align_y(Alignment::Center);
         rows.push(crate::settings_pages::card_row(
             name,
             repo::short_key(key),
@@ -212,24 +217,20 @@ pub(super) fn key_rows<'a>(state: &State, plugin: &Row) -> Vec<Element<'a, Messa
                     .to_owned()
             ),
             space::horizontal(),
-            action_button(
-                tr("Stop trusting"),
-                Some(PageMsg::Trust(Msg::UntrustKey(key.clone()))),
-                ButtonKind::Secondary,
-            ),
+            stop_button(Msg::UntrustKey(key.clone())),
         ]
         .spacing(dim::space_m())
         .align_y(Alignment::Center)
         .into()];
     }
     if !policy::current().key_trust_allowed(key) {
-        return if !policy::current().locked(Locked::TrustedSources) {
-            Vec::new()
-        } else {
+        return if policy::current().locked(Locked::TrustedSources) {
             vec![muted(fill(
                 tr("Trusted sources: {hint}"),
                 &[("hint", &policy_hint())],
             ))]
+        } else {
+            Vec::new()
         };
     }
     let ask = Ask::Key {
@@ -253,19 +254,15 @@ pub(super) fn key_rows<'a>(state: &State, plugin: &Row) -> Vec<Element<'a, Messa
     .into()]
 }
 
-/// The plugin came from a trusted source (its repository or its key is trusted).
-pub(super) fn from_trusted(state: &State, plugin: &Row) -> bool {
-    let by_repo = matches!(&plugin.source, Source::Repo { id, .. } if state.data.trusted.repo(id));
-    by_repo
-        || plugin
-            .key
-            .as_deref()
-            .is_some_and(|key| state.data.trusted.key(key))
-}
-
-/// The "Trusted source" pill of a tile.
+/// The "Trusted source" pill of a tile: the plugin came from a trusted repository or is signed
+/// with a trusted key.
 pub(super) fn tile_pill<'a>(state: &State, plugin: &Row) -> Option<Element<'a, Message>> {
-    from_trusted(state, plugin).then(|| overlay::pill(tr("Trusted source"), PillKind::Verdigris))
+    let by_repo = matches!(&plugin.source, Source::Repo { id, .. } if state.data.trusted.repo(id));
+    let by_key = plugin
+        .key
+        .as_deref()
+        .is_some_and(|key| state.data.trusted.key(key));
+    (by_repo || by_key).then(|| overlay::pill(tr("Trusted source"), PillKind::Verdigris))
 }
 
 #[cfg(test)]
