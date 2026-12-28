@@ -490,52 +490,61 @@ pub(crate) mod tests {
         // The fake peer's side: a child that sets up its namespace, hands over its device,
         // then serves one TCP connection on 10.99.0.1:7000 inside it.
         let (patina_s, helper_s) = SeqSocket::pair().unwrap();
+        patina_s.pass_credentials().unwrap();
+        let (told, pid_s) = std::sync::mpsc::channel();
         let server = std::thread::spawn(move || {
-            ns::in_child(move || {
-                let Ok((device, _)) = ns::enter(&server_setup) else {
-                    return 20;
-                };
-                let Ok(listener) = std::net::TcpListener::bind("10.99.0.1:7000") else {
-                    return 21;
-                };
-                if helper_s.send_with_fd(b"ok", device.as_fd()).is_err() {
-                    return 22;
-                }
-                drop(device);
-                // Bounded: when the other side never comes, the child must still end.
-                if listener.set_nonblocking(true).is_err() {
-                    return 23;
-                }
-                let until = Instant::now() + Duration::from_secs(30);
-                let mut stream = loop {
-                    match listener.accept() {
-                        Ok((stream, _)) => break stream,
-                        Err(e)
-                            if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < until =>
-                        {
-                            std::thread::sleep(Duration::from_millis(20));
-                        }
-                        Err(_) => return 23,
+            ns::in_child_told(
+                move || {
+                    let Ok((device, _)) = ns::enter(&server_setup) else {
+                        return 20;
+                    };
+                    let Ok(listener) = std::net::TcpListener::bind("10.99.0.1:7000") else {
+                        return 21;
+                    };
+                    if helper_s.send_with_fd(b"ok", device.as_fd()).is_err() {
+                        return 22;
                     }
-                };
-                if stream.set_nonblocking(false).is_err()
-                    || stream
-                        .set_read_timeout(Some(Duration::from_secs(10)))
-                        .is_err()
-                {
-                    return 23;
-                }
-                let mut asked = [0u8; 4];
-                if stream.read_exact(&mut asked).is_err() || &asked != b"ping" {
-                    return 24;
-                }
-                if stream.write_all(b"pong").is_err() {
-                    return 25;
-                }
-                0
-            })
+                    drop(device);
+                    // Bounded: when the other side never comes, the child must still end.
+                    if listener.set_nonblocking(true).is_err() {
+                        return 23;
+                    }
+                    let until = Instant::now() + Duration::from_secs(30);
+                    let mut stream = loop {
+                        match listener.accept() {
+                            Ok((stream, _)) => break stream,
+                            Err(e)
+                                if e.kind() == io::ErrorKind::WouldBlock
+                                    && Instant::now() < until =>
+                            {
+                                std::thread::sleep(Duration::from_millis(20));
+                            }
+                            Err(_) => return 23,
+                        }
+                    };
+                    if stream.set_nonblocking(false).is_err()
+                        || stream
+                            .set_read_timeout(Some(Duration::from_secs(10)))
+                            .is_err()
+                    {
+                        return 23;
+                    }
+                    let mut asked = [0u8; 4];
+                    if stream.read_exact(&mut asked).is_err() || &asked != b"ping" {
+                        return 24;
+                    }
+                    if stream.write_all(b"pong").is_err() {
+                        return 25;
+                    }
+                    0
+                },
+                move |pid| {
+                    let _ = told.send(pid);
+                },
+            )
         });
-        let (server_device, _) = ns::receive_report(&patina_s).expect("the fake peer's device");
+        let (server_device, _) =
+            ns::receive_report(&patina_s, pid_s.recv().unwrap()).expect("the fake peer's device");
         // The engine gets the bound socket itself: a port freed and bound again could be taken
         // by another test in between.
         let server_udp = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -557,34 +566,42 @@ pub(crate) mod tests {
         .unwrap();
         // The shell's side.
         let (patina_c, helper_c) = SeqSocket::pair().unwrap();
+        patina_c.pass_credentials().unwrap();
+        let (told, pid_c) = std::sync::mpsc::channel();
         let client = std::thread::spawn(move || {
-            ns::in_child(move || {
-                let Ok((device, _)) = ns::enter(&client_setup) else {
-                    return 30;
-                };
-                if helper_c.send_with_fd(b"ok", device.as_fd()).is_err() {
-                    return 31;
-                }
-                drop(device);
-                // The connection waits for the handshake (TCP retries cover it).
-                let target = SocketAddr::from(([10, 99, 0, 1], 7000));
-                let Ok(mut stream) =
-                    std::net::TcpStream::connect_timeout(&target, Duration::from_secs(10))
-                else {
-                    return 32;
-                };
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-                if stream.write_all(b"ping").is_err() {
-                    return 33;
-                }
-                let mut answer = [0u8; 4];
-                if stream.read_exact(&mut answer).is_err() || &answer != b"pong" {
-                    return 34;
-                }
-                0
-            })
+            ns::in_child_told(
+                move || {
+                    let Ok((device, _)) = ns::enter(&client_setup) else {
+                        return 30;
+                    };
+                    if helper_c.send_with_fd(b"ok", device.as_fd()).is_err() {
+                        return 31;
+                    }
+                    drop(device);
+                    // The connection waits for the handshake (TCP retries cover it).
+                    let target = SocketAddr::from(([10, 99, 0, 1], 7000));
+                    let Ok(mut stream) =
+                        std::net::TcpStream::connect_timeout(&target, Duration::from_secs(10))
+                    else {
+                        return 32;
+                    };
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+                    if stream.write_all(b"ping").is_err() {
+                        return 33;
+                    }
+                    let mut answer = [0u8; 4];
+                    if stream.read_exact(&mut answer).is_err() || &answer != b"pong" {
+                        return 34;
+                    }
+                    0
+                },
+                move |pid| {
+                    let _ = told.send(pid);
+                },
+            )
         });
-        let (client_device, _) = ns::receive_report(&patina_c).expect("the shell side's device");
+        let (client_device, _) =
+            ns::receive_report(&patina_c, pid_c.recv().unwrap()).expect("the shell side's device");
         let client_engine = start(
             client_device,
             Config {
