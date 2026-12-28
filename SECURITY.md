@@ -890,17 +890,20 @@ every key.
   saved, and nothing in a row is a link.
 - **Git info and the GitHub plugin.** For local panes Patina reads the Git
   state of the pane's folder with exactly three read-only commands
-  (`git status --porcelain=v2`, `git log -1`, `git config -z --get-regexp`),
-  started without a shell, with fixed arguments, `--no-optional-locks` /
-  `GIT_OPTIONAL_LOCKS=0` (no index rewrite), `GIT_NO_LAZY_FETCH=1` (no fetch of
-  missing objects in partial clones), `GIT_TERMINAL_PROMPT=0`,
-  `core.fsmonitor=false` and `--no-show-signature`, each with a time limit and
-  an output cap, on a background thread. It never fetches, pulls, pushes or
+  (`git config -z --show-scope --list`, `git status --porcelain=v2`,
+  `git log -1`), started without a shell, with fixed arguments,
+  `--no-optional-locks` / `GIT_OPTIONAL_LOCKS=0` (no index rewrite),
+  `GIT_NO_LAZY_FETCH=1` and an empty `GIT_ALLOW_PROTOCOL` (no fetch of missing
+  objects in partial clones, also with older Git), `GIT_TERMINAL_PROMPT=0` and
+  `--no-show-signature`, each with a time limit and an output cap, on a
+  background thread. Nothing the repository's own configuration names runs:
+  `core.fsmonitor=false`, an empty `clean` and `process` command for every
+  filter driver the repository defines (a driver name with `=` makes Patina
+  skip the folder), and `safe.bareRepository=explicit` against a bare
+  repository checked in as plain files. It never fetches, pulls, pushes or
   writes, never looks at panes of hosts, tmux panes or panes with ssh in the
   foreground, skips folders the user cannot read and relies on Git's
-  `safe.directory` for repositories of other users. Like every Git prompt,
-  `git status` may run a clean filter configured in the repository's own
-  `.git/config`. Plugins only get the branch and the remote's host and path
+  `safe.directory` for repositories of other users. Plugins only get the branch and the remote's host and path
   (never credentials from the URL) with the right `pane.git`, which is off at
   install and logged at every hand-over. The official GitHub plugin contacts
   only `api.github.com` (an approved server, off until the user approves it),
