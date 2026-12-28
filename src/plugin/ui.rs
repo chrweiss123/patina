@@ -14,6 +14,13 @@
 //!
 //! Forms are read by `form.rs` (`{"type": "form"}` is handed over as it is).
 //!
+//! API 4 adds, only for plugins of API 4: the colours yellow, orange and purple; buttons with a
+//! colour, a variant and a dimmed state; tiles and badges that are clicked like buttons; cells
+//! in bold, dimmed or monospace with a second line; tables whose rows unfold their details and
+//! actions in place; and the actions `open_settings`, `copy`, `publish` and the `target` and
+//! `live` of `open_host`. A tree of an older plugin is read exactly as before (the new keys are
+//! not read, the new types and colours are unknown).
+//!
 //! Plain Rust (compiled in the fuzz crate too).
 
 use std::collections::{HashMap, HashSet};
@@ -63,10 +70,15 @@ pub enum Color {
     Warning,
     Danger,
     Info,
+    /// API 4.
+    Yellow,
+    Orange,
+    Purple,
 }
 
 impl Color {
-    fn from_name(name: &str) -> Option<Color> {
+    /// The colour called `name`; the colours of API 4 only for `v4`.
+    pub fn from_name(name: &str, v4: bool) -> Option<Color> {
         Some(match name {
             "default" => Color::Default,
             "dim" => Color::Dim,
@@ -75,9 +87,51 @@ impl Color {
             "warning" => Color::Warning,
             "danger" => Color::Danger,
             "info" => Color::Info,
+            "yellow" if v4 => Color::Yellow,
+            "orange" if v4 => Color::Orange,
+            "purple" if v4 => Color::Purple,
             _ => return None,
         })
     }
+}
+
+/// How a button is filled (API 4; without a colour of its own the style says it).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Variant {
+    #[default]
+    Solid,
+    Soft,
+    Ghost,
+}
+
+/// The look of a button or a row action beyond its style (API 4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    /// A colour of its own instead of the style's.
+    pub color: Option<Color>,
+    pub variant: Variant,
+    /// Shown dimmed, and a click does nothing.
+    pub disabled: bool,
+}
+
+/// The style of a cell's text (API 4); several may be on together.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CellStyle {
+    pub bold: bool,
+    pub dim: bool,
+    pub mono: bool,
+}
+
+/// Where `open_host` opens its pane (API 4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Target {
+    /// A new pane beside the focused one (as in API 3).
+    #[default]
+    Pane,
+    /// A new pane below the focused one.
+    Split,
+    /// A new tab.
+    Tab,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -132,11 +186,18 @@ impl Tree {
         found
     }
 
-    /// Whether a button `id` is in the tree.
+    /// Whether something with the id `id` that a click reaches is in the tree: a button that
+    /// is not dimmed, a tile or a badge (API 4).
     pub fn has_button(&self, id: &str) -> bool {
         let mut found = false;
+        let named = |own: &Option<String>| own.as_deref() == Some(id);
         walk(&self.elements, &mut |element| {
-            found |= matches!(element, Element::Button(button) if button.id == id);
+            found |= match element {
+                Element::Button(button) => button.id == id && !button.look.disabled,
+                Element::Tiles(tiles) => tiles.iter().any(|tile| named(&tile.id)),
+                Element::Badges(badges) => badges.iter().any(|badge| named(&badge.id)),
+                _ => false,
+            };
         });
         found
     }
@@ -172,6 +233,8 @@ pub enum Element {
     },
     Divider,
     Button(Button),
+    /// Tiles side by side, each a value with its label (API 4).
+    Tiles(Vec<Tile>),
     Table(Box<Table>),
     /// A form (`form.rs`), with its id.
     Form {
@@ -183,6 +246,17 @@ pub enum Element {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Badge {
     pub text: String,
+    pub color: Color,
+    /// A click on it is a `click` event with this id (API 4).
+    pub id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tile {
+    /// A click on it is a `click` event with this id.
+    pub id: Option<String>,
+    pub label: String,
+    pub value: String,
     pub color: Color,
 }
 
@@ -198,6 +272,7 @@ pub struct Button {
     pub id: String,
     pub label: String,
     pub style: ButtonStyle,
+    pub look: Look,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -229,6 +304,7 @@ pub struct RowAction {
     pub id: String,
     pub label: String,
     pub style: ButtonStyle,
+    pub look: Look,
 }
 
 /// What a cell is sorted by: a number before any text, texts without case.
@@ -264,6 +340,10 @@ pub struct Cell {
     /// Drawn as a badge.
     pub badge: bool,
     pub sort: SortKey,
+    /// API 4.
+    pub style: CellStyle,
+    /// A second, dimmed line (API 4).
+    pub sub: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -301,6 +381,12 @@ pub struct Table {
     pub empty: Option<String>,
     /// The text of the filter field while it is empty.
     pub placeholder: Option<String>,
+    /// Rows unfold their details and actions in place instead of below the table (API 4).
+    pub expandable: bool,
+    /// The columns of an unfolded row's details, 1 to 4.
+    pub detail_columns: u16,
+    /// A cell has a second line: every line is two high.
+    pub tall: bool,
 }
 
 impl Table {
@@ -396,11 +482,14 @@ pub fn arrange(
 /// What a panel answer asks Patina to do besides drawing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PanelAction {
-    /// Open a pane to a host, the way of the host picker.
+    /// Open a pane to a host, the way of the host picker. `live`: the pane is protected as a
+    /// live host whatever its name (API 4, like `target`).
     OpenHost {
         name: String,
         user: Option<String>,
         connect: Connect,
+        target: Target,
+        live: bool,
     },
     /// Put a line into the input editor of the focused pane (never Enter).
     Input(String),
@@ -414,6 +503,13 @@ pub enum PanelAction {
     Header(Option<display::Header>),
     /// A desktop notification (right `notify`).
     Notify(display::Desktop),
+    /// The plugin's own page in the settings (API 4).
+    OpenSettings,
+    /// A text to the clipboard, through the clipboard history (API 4, right `clipboard`).
+    Copy(String),
+    /// Data in one of its channels (API 4, right `channel.publish`): a sidebar call never
+    /// carries what a pane shows.
+    Publish { channel: String, data: Value },
 }
 
 /// A checked panel answer.
@@ -478,10 +574,13 @@ struct Budget {
     elements: usize,
     rows: usize,
     ids: HashSet<String>,
+    /// The plugin is of API 4 or newer: the parts of API 4 are read.
+    v4: bool,
 }
 
-/// Reads and checks the answer of a `panel` call. An `error` in it is the plugin's own report.
-pub fn parse_answer(bytes: &[u8]) -> Result<Answer, OutputError> {
+/// Reads and checks the answer of a `panel` call of a plugin of API `api`. An `error` in it is
+/// the plugin's own report.
+pub fn parse_answer(bytes: &[u8], api: u32) -> Result<Answer, OutputError> {
     let root = At {
         parent: None,
         seg: Seg::Key("answer"),
@@ -507,8 +606,8 @@ pub fn parse_answer(bytes: &[u8]) -> Result<Answer, OutputError> {
     let mut actions = Vec::new();
     for (key, value) in object {
         match key.as_str() {
-            "panel" => tree = Some(parse_tree(&value)?),
-            "actions" => actions = panel_actions(&value)?,
+            "panel" => tree = Some(parse_tree(&value, api)?),
+            "actions" => actions = panel_actions(&value, api >= 4)?,
             // Anything else may be meant for a newer Patina.
             _ => {}
         }
@@ -516,14 +615,19 @@ pub fn parse_answer(bytes: &[u8]) -> Result<Answer, OutputError> {
     Ok(Answer { tree, actions })
 }
 
-/// Reads the `panel` of an answer (the fuzz target reads trees here too).
-pub fn parse_tree(value: &Value) -> Result<Tree, OutputError> {
+/// Reads the `panel` of an answer of a plugin of API `api` (the fuzz target reads trees here
+/// too).
+pub fn parse_tree(value: &Value, api: u32) -> Result<Tree, OutputError> {
     let at = At {
         parent: None,
         seg: Seg::Key("panel"),
     };
+    let mut budget = Budget {
+        v4: api >= 4,
+        ..Budget::default()
+    };
     Ok(Tree {
-        elements: elements(value, &at, 0, &mut Budget::default())?,
+        elements: elements(value, &at, 0, &mut budget)?,
     })
 }
 
@@ -608,14 +712,67 @@ fn flag(map: &Map<String, Value>, key: &'static str, at: &At<'_>) -> Result<bool
     }
 }
 
-fn color(map: &Map<String, Value>, at: &At<'_>) -> Result<Color, OutputError> {
+fn color(map: &Map<String, Value>, at: &At<'_>, v4: bool) -> Result<Color, OutputError> {
     match field(map, "color") {
         None => Ok(Color::Default),
         Some(Value::String(name)) => {
-            Color::from_name(name).ok_or_else(|| bad(&at.key("color"), "an unknown colour"))
+            Color::from_name(name, v4).ok_or_else(|| bad(&at.key("color"), "an unknown colour"))
         }
         Some(_) => Err(bad(&at.key("color"), "an unknown colour")),
     }
+}
+
+/// The look of a button or a row action (API 4: older plugins keep the default look).
+fn look(map: &Map<String, Value>, at: &At<'_>, v4: bool) -> Result<Look, OutputError> {
+    if !v4 {
+        return Ok(Look::default());
+    }
+    Ok(Look {
+        color: match field(map, "color") {
+            None => None,
+            Some(_) => Some(color(map, at, true)?),
+        },
+        variant: match field(map, "variant").and_then(Value::as_str) {
+            None if field(map, "variant").is_none() => Variant::Solid,
+            Some("solid") => Variant::Solid,
+            Some("soft") => Variant::Soft,
+            Some("ghost") => Variant::Ghost,
+            _ => return Err(bad(&at.key("variant"), "an unknown variant")),
+        },
+        disabled: flag(map, "disabled", at)?,
+    })
+}
+
+/// The style of a cell: one name or a list of them (API 4).
+fn cell_style(map: &Map<String, Value>, at: &At<'_>) -> Result<CellStyle, OutputError> {
+    let at = at.key("style");
+    let names: Vec<&Value> = match field(map, "style") {
+        None => Vec::new(),
+        Some(Value::Array(items)) if items.len() <= 3 => items.iter().collect(),
+        Some(value) => vec![value],
+    };
+    let mut style = CellStyle::default();
+    for name in names {
+        match name.as_str() {
+            Some("bold") => style.bold = true,
+            Some("dim") => style.dim = true,
+            Some("mono") => style.mono = true,
+            _ => return Err(bad(&at, "an unknown style")),
+        }
+    }
+    Ok(style)
+}
+
+/// An optional id for a click (API 4), unique in the tree like the ids of buttons.
+fn click_id(
+    map: &Map<String, Value>,
+    at: &At<'_>,
+    budget: &mut Budget,
+) -> Result<Option<String>, OutputError> {
+    if !budget.v4 || field(map, "id").is_none() {
+        return Ok(None);
+    }
+    unique_id(map, at, budget).map(Some)
 }
 
 fn button_style(map: &Map<String, Value>, at: &At<'_>) -> Result<ButtonStyle, OutputError> {
@@ -698,7 +855,7 @@ fn element(
                 Some("mono") => TextStyle::Mono,
                 _ => return Err(bad(&at.key("style"), "an unknown style")),
             },
-            color: color(map, at)?,
+            color: color(map, at, budget.v4)?,
         },
         "badges" => {
             let list = list_of(map, "items", at)?;
@@ -707,14 +864,34 @@ fn element(
             for (index, item) in list.iter().enumerate() {
                 let at = at.key("items");
                 let at = at.index(index);
-                badges.push(badge(item, &at)?);
+                badges.push(badge(item, &at, budget)?);
             }
             Element::Badges(badges)
         }
         "properties" => {
-            let items = properties(map, "items", at)?;
+            let items = properties(map, "items", at, budget.v4)?;
             count(budget, items.len(), at)?;
             Element::Properties(items)
+        }
+        "tiles" if budget.v4 => {
+            let list = list_of(map, "items", at)?;
+            let items_at = at.key("items");
+            if list.len() > MAX_PROPERTIES {
+                return Err(bad(&items_at, "more than 200 tiles"));
+            }
+            count(budget, list.len(), at)?;
+            let mut tiles = Vec::with_capacity(list.len());
+            for (index, item) in list.iter().enumerate() {
+                let at = items_at.index(index);
+                let map = object(item, &at)?;
+                tiles.push(Tile {
+                    id: click_id(map, &at, budget)?,
+                    label: optional_text(map, "label", &at)?.unwrap_or_default(),
+                    value: required_text(map, "value", &at)?,
+                    color: color(map, &at, true)?,
+                });
+            }
+            Element::Tiles(tiles)
         }
         "row" | "section" => {
             let children = match field(map, "children") {
@@ -735,11 +912,12 @@ fn element(
             id: unique_id(map, at, budget)?,
             label: required_text(map, "label", at)?,
             style: button_style(map, at)?,
+            look: look(map, at, budget.v4)?,
         }),
         "table" => Element::Table(Box::new(table(map, at, budget)?)),
         "form" => {
             let id = unique_id(map, at, budget)?;
-            let form = form::parse(value, 3).map_err(|error| {
+            let form = form::parse(value, if budget.v4 { 4 } else { 3 }).map_err(|error| {
                 OutputError::Invalid(fill(
                     tr("{problem} (at {place})"),
                     &[("problem", &error), ("place", &at.to_string())],
@@ -766,17 +944,19 @@ fn list_of<'v>(
     }
 }
 
-fn badge(value: &Value, at: &At<'_>) -> Result<Badge, OutputError> {
+fn badge(value: &Value, at: &At<'_>, budget: &mut Budget) -> Result<Badge, OutputError> {
     if let Value::String(_) = value {
         return Ok(Badge {
             text: text_of(value, at, false)?,
             color: Color::Default,
+            id: None,
         });
     }
     let map = object(value, at)?;
     Ok(Badge {
         text: required_text(map, "text", at)?,
-        color: color(map, at)?,
+        color: color(map, at, budget.v4)?,
+        id: click_id(map, at, budget)?,
     })
 }
 
@@ -784,6 +964,7 @@ fn properties(
     map: &Map<String, Value>,
     key: &'static str,
     at: &At<'_>,
+    v4: bool,
 ) -> Result<Vec<Property>, OutputError> {
     let list = list_of(map, key, at)?;
     let at = at.key(key);
@@ -800,7 +981,7 @@ fn properties(
                 Some(value) => text_of(value, &at.key("value"), true)?,
                 None => String::new(),
             },
-            color: color(map, &at)?,
+            color: color(map, &at, v4)?,
         });
     }
     Ok(out)
@@ -808,6 +989,7 @@ fn properties(
 
 fn table(map: &Map<String, Value>, at: &At<'_>, budget: &mut Budget) -> Result<Table, OutputError> {
     let id = unique_id(map, at, budget)?;
+    let v4 = budget.v4;
     let raw_columns = list_of(map, "columns", at)?;
     let columns_at = at.key("columns");
     if raw_columns.is_empty() || raw_columns.len() > MAX_COLUMNS {
@@ -859,6 +1041,7 @@ fn table(map: &Map<String, Value>, at: &At<'_>, budget: &mut Budget) -> Result<T
             id,
             label: required_text(map, "label", &at)?,
             style: button_style(map, &at)?,
+            look: look(map, &at, v4)?,
         });
     }
     let raw_rows = list_of(map, "rows", at)?;
@@ -871,7 +1054,7 @@ fn table(map: &Map<String, Value>, at: &At<'_>, budget: &mut Budget) -> Result<T
     let mut rows = Vec::with_capacity(raw_rows.len());
     for (index, item) in raw_rows.iter().enumerate() {
         let at = rows_at.index(index);
-        let row = row(item, &at, &columns, &actions)?;
+        let row = row(item, &at, &columns, &actions, v4)?;
         rows.push(row);
     }
     for (index, row) in rows.iter().enumerate() {
@@ -905,9 +1088,25 @@ fn table(map: &Map<String, Value>, at: &At<'_>, budget: &mut Budget) -> Result<T
         Some(Value::String(key)) => Some(key.clone()),
         Some(_) => return Err(bad(&at.key("selected"), "a text was expected")),
     };
+    let detail_columns = match field(map, "detail_columns").filter(|_| v4) {
+        None => 2,
+        Some(value) => value
+            .as_u64()
+            .filter(|columns| (1..=4).contains(columns))
+            .map(|columns| columns as u16)
+            .ok_or_else(|| {
+                bad(
+                    &at.key("detail_columns"),
+                    "a number from 1 to 4 was expected",
+                )
+            })?,
+    };
     Ok(Table {
         id,
         columns,
+        tall: rows
+            .iter()
+            .any(|row| row.cells.iter().any(|cell| cell.sub.is_some())),
         rows,
         search: flag(map, "search", at)?,
         filter_events: flag(map, "filter_events", at)?,
@@ -916,6 +1115,8 @@ fn table(map: &Map<String, Value>, at: &At<'_>, budget: &mut Budget) -> Result<T
         selected,
         empty: optional_text(map, "empty", at)?,
         placeholder: optional_text(map, "placeholder", at)?,
+        expandable: v4 && flag(map, "expandable", at)?,
+        detail_columns,
     })
 }
 
@@ -924,6 +1125,7 @@ fn row(
     at: &At<'_>,
     columns: &[Column],
     actions: &[RowAction],
+    v4: bool,
 ) -> Result<Row, OutputError> {
     let map = object(value, at)?;
     let key = match field(map, "key") {
@@ -949,6 +1151,8 @@ fn row(
                 color: Color::Default,
                 badge: false,
                 sort: SortKey::Text(String::new()),
+                style: CellStyle::default(),
+                sub: None,
             },
             Some(Value::Object(map)) => {
                 let text = optional_text(map, "text", &at)?.unwrap_or_default();
@@ -962,10 +1166,20 @@ fn row(
                     Some(_) => return Err(bad(&at.key("sort"), "a number or a text was expected")),
                 };
                 Cell {
-                    color: color(map, &at)?,
+                    color: color(map, &at, v4)?,
                     badge: flag(map, "badge", &at)?,
                     text,
                     sort,
+                    style: if v4 {
+                        cell_style(map, &at)?
+                    } else {
+                        CellStyle::default()
+                    },
+                    sub: if v4 {
+                        optional_text(map, "sub", &at)?.filter(|sub| !sub.is_empty())
+                    } else {
+                        None
+                    },
                 }
             }
             Some(value) => {
@@ -975,12 +1189,16 @@ fn row(
                     text,
                     color: Color::Default,
                     badge: false,
+                    style: CellStyle::default(),
+                    sub: None,
                 }
             }
         };
-        if !cell.text.is_empty() {
-            haystack.push_str(&cell.text.to_lowercase());
-            haystack.push('\n');
+        for part in std::iter::once(&cell.text).chain(&cell.sub) {
+            if !part.is_empty() {
+                haystack.push_str(&part.to_lowercase());
+                haystack.push('\n');
+            }
         }
         cells.push(cell);
     }
@@ -1009,9 +1227,9 @@ fn row(
     Ok(Row {
         key,
         cells,
-        color: color(map, at)?,
+        color: color(map, at, v4)?,
         group,
-        detail: properties(map, "detail", at)?,
+        detail: properties(map, "detail", at, v4)?,
         actions: row_actions,
         haystack,
     })
@@ -1027,6 +1245,20 @@ enum RawAction {
     Notice(display::RawNotice),
     Header(Option<display::RawHeader>),
     Notify(display::RawNotify),
+    // API 4:
+    OpenSettings(RawEmpty),
+    Copy(RawText),
+    Publish(RawPublish),
+}
+
+impl RawAction {
+    fn v4(&self) -> bool {
+        match self {
+            RawAction::OpenSettings(_) | RawAction::Copy(_) | RawAction::Publish(_) => true,
+            RawAction::OpenHost(host) => host.target.is_some() || host.live.is_some(),
+            _ => false,
+        }
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -1037,7 +1269,25 @@ struct RawHost {
     user: Option<String>,
     #[serde(default)]
     connect: Option<String>,
+    #[serde(default)]
+    target: Option<String>,
+    #[serde(default)]
+    live: Option<bool>,
 }
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawEmpty {}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPublish {
+    channel: String,
+    data: Value,
+}
+
+/// The longest text a `copy` puts into the clipboard (bytes).
+pub const MAX_COPY: usize = 65_536;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1057,7 +1307,17 @@ pub fn input_text_ok(text: &str) -> bool {
     !text.is_empty() && text.len() <= MAX_SEND && !text.chars().any(crate::cleantext::is_hidden)
 }
 
-fn panel_actions(value: &Value) -> Result<Vec<PanelAction>, OutputError> {
+/// Whether `text` may go into the clipboard: at most [`MAX_COPY`] bytes, no hidden characters
+/// but line breaks and tabs.
+pub fn copy_text_ok(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= MAX_COPY
+        && text
+            .chars()
+            .all(|c| matches!(c, '\n' | '\t') || !crate::cleantext::is_hidden(c))
+}
+
+fn panel_actions(value: &Value, v4: bool) -> Result<Vec<PanelAction>, OutputError> {
     let root = At {
         parent: None,
         seg: Seg::Key("actions"),
@@ -1072,13 +1332,21 @@ fn panel_actions(value: &Value) -> Result<Vec<PanelAction>, OutputError> {
     for (index, item) in items.iter().enumerate() {
         let at = root.index(index);
         let raw: RawAction = serde_json::from_value(item.clone())
-            .map_err(|_| bad(&at, "an unknown action or a field it does not know"))?;
+            .ok()
+            .filter(|raw: &RawAction| v4 || !raw.v4())
+            .ok_or_else(|| bad(&at, "an unknown action or a field it does not know"))?;
         out.push(match raw {
             RawAction::OpenHost(host) => {
                 let connect = match host.connect.as_deref() {
                     None | Some("ssh") => Connect::Ssh,
                     Some("tsh") => Connect::Tsh,
                     Some(_) => return Err(bad(&at, "a host connects with ssh or tsh")),
+                };
+                let target = match host.target.as_deref() {
+                    None | Some("pane") => Target::Pane,
+                    Some("split") => Target::Split,
+                    Some("tab") => Target::Tab,
+                    Some(_) => return Err(bad(&at, "a target is pane, split or tab")),
                 };
                 if !hosts::validate_host(&host.name)
                     || host
@@ -1092,6 +1360,31 @@ fn panel_actions(value: &Value) -> Result<Vec<PanelAction>, OutputError> {
                     name: host.name,
                     user: host.user,
                     connect,
+                    target,
+                    live: host.live.unwrap_or(false),
+                }
+            }
+            RawAction::OpenSettings(RawEmpty {}) => PanelAction::OpenSettings,
+            RawAction::Copy(copy) => {
+                if !copy_text_ok(&copy.text) {
+                    return Err(bad(
+                        &at,
+                        "the text to copy is empty, larger than 64 KiB or holds control characters",
+                    ));
+                }
+                PanelAction::Copy(copy.text)
+            }
+            RawAction::Publish(publish) => {
+                if !super::valid_name(&publish.channel) {
+                    return Err(bad(&at, "the name of a channel is not valid"));
+                }
+                let bytes = serde_json::to_vec(&publish.data).map_or(usize::MAX, |json| json.len());
+                if bytes > super::channels::MAX_DATA {
+                    return Err(bad(&at, "the data of a channel is larger than 16 KiB"));
+                }
+                PanelAction::Publish {
+                    channel: publish.channel,
+                    data: publish.data,
                 }
             }
             RawAction::Input(input) => {
@@ -1116,7 +1409,7 @@ fn panel_actions(value: &Value) -> Result<Vec<PanelAction>, OutputError> {
                 PanelAction::Notice(display::notice(raw).map_err(|what| bad(&at, what))?)
             }
             RawAction::Header(raw) => {
-                PanelAction::Header(display::header(raw).map_err(|what| bad(&at, what))?)
+                PanelAction::Header(display::header(raw, v4).map_err(|what| bad(&at, what))?)
             }
             RawAction::Notify(raw) => {
                 PanelAction::Notify(display::desktop(raw).map_err(|what| bad(&at, what))?)
@@ -1200,7 +1493,7 @@ mod tests {
     use serde_json::json;
 
     fn tree(value: Value) -> Result<Tree, String> {
-        parse_tree(&value).map_err(|error| error.message())
+        parse_tree(&value, 3).map_err(|error| error.message())
     }
 
     fn table_json(rows: usize) -> Value {
@@ -1237,7 +1530,7 @@ mod tests {
             matches!(&tree.elements[0], Element::Text { text, style: TextStyle::Title, .. } if text == "Alarms\nsecond line")
         );
         assert!(tree.has_button("ack-all") && !tree.has_button("nope"));
-        let tree = parse_tree(&table_json(10)).unwrap();
+        let tree = parse_tree(&table_json(10), 3).unwrap();
         let table = tree.table("alarms").unwrap();
         assert_eq!(table.columns.len(), 3);
         assert_eq!(table.rows[1].cells[1].color, Color::Danger);
@@ -1316,6 +1609,7 @@ mod tests {
                 {"header": null},
                 {"notify": {"title": "Alarm", "body": "Rack 4"}}
             ], "timers": [{"name": "poll", "every_secs": 30}]}"#,
+            3,
         )
         .unwrap();
         assert!(answer.tree.is_none());
@@ -1347,7 +1641,7 @@ mod tests {
                 "actions[0]",
             ),
         ] {
-            let error = parse_answer(bad.as_bytes())
+            let error = parse_answer(bad.as_bytes(), 3)
                 .err()
                 .map(|error| error.message());
             assert!(
@@ -1366,6 +1660,7 @@ mod tests {
                 {"command": {"id": "refresh"}},
                 {"open_panel": {"id": "filters"}}
             ], "later": 1}"#,
+            3,
         )
         .unwrap();
         assert!(answer.tree.is_some());
@@ -1375,14 +1670,16 @@ mod tests {
                 PanelAction::OpenHost {
                     name: "db-1.example.com".into(),
                     user: Some("ops".into()),
-                    connect: Connect::Ssh
+                    connect: Connect::Ssh,
+                    target: Target::Pane,
+                    live: false,
                 },
                 PanelAction::Input("systemctl status nginx".into()),
                 PanelAction::Command("refresh".into()),
                 PanelAction::OpenPanel("filters".into()),
             ]
         );
-        assert!(parse_answer(b"{}").unwrap().tree.is_none());
+        assert!(parse_answer(b"{}", 3).unwrap().tree.is_none());
         for bad in [
             r#"{"actions": [{"open_host": {"name": "-oProxyCommand=x"}}]}"#,
             r#"{"actions": [{"open_host": {"name": "h", "user": "a b"}}]}"#,
@@ -1396,7 +1693,10 @@ mod tests {
             "not json",
         ] {
             assert!(
-                matches!(parse_answer(bad.as_bytes()), Err(OutputError::Invalid(_))),
+                matches!(
+                    parse_answer(bad.as_bytes(), 3),
+                    Err(OutputError::Invalid(_))
+                ),
                 "{bad}"
             );
         }
@@ -1404,23 +1704,28 @@ mod tests {
             r#"{{"actions": [{}]}}"#,
             [r#"{"command": {"id": "a"}}"#; 9].join(",")
         );
-        assert!(parse_answer(nine.as_bytes()).is_err());
+        assert!(parse_answer(nine.as_bytes(), 3).is_err());
         assert_eq!(
-            parse_answer(br#"{"error": "server down"}"#).err(),
+            parse_answer(br#"{"error": "server down"}"#, 3).err(),
             Some(OutputError::Reported("server down".into()))
         );
         // `null` is a member left out, as in the answers of every other call (serializers of
         // many languages write it for an empty optional field).
-        let answer =
-            parse_answer(br#"{"panel": [{"type": "divider"}], "actions": null, "error": null}"#)
-                .unwrap();
+        let answer = parse_answer(
+            br#"{"panel": [{"type": "divider"}], "actions": null, "error": null}"#,
+            3,
+        )
+        .unwrap();
         assert!(answer.tree.is_some() && answer.actions.is_empty());
-        assert!(parse_answer(br#"{"panel": null}"#).unwrap().tree.is_none());
+        assert!(parse_answer(br#"{"panel": null}"#, 3)
+            .unwrap()
+            .tree
+            .is_none());
     }
 
     #[test]
     fn rows_sort_filter_and_group() {
-        let tree = parse_tree(&table_json(9)).unwrap();
+        let tree = parse_tree(&table_json(9), 3).unwrap();
         let table = tree.table("alarms").unwrap();
         let none = HashSet::new();
         let lines = arrange(table, None, "", &none);
@@ -1474,7 +1779,7 @@ mod tests {
         let value = table_json(2_000);
         let bytes = serde_json::to_vec(&json!({ "panel": value })).unwrap();
         let start = std::time::Instant::now();
-        let answer = parse_answer(&bytes).unwrap();
+        let answer = parse_answer(&bytes, 3).unwrap();
         let parsed = start.elapsed();
         let tree = answer.tree.unwrap();
         let table = tree.table("alarms").unwrap();
@@ -1511,14 +1816,213 @@ mod tests {
             .collect();
         assert!(tree_err(&Value::Array(lists)).contains("10000"));
         let fits = json!([{"type": "badges", "items": vec!["a"; MAX_ELEMENTS - 1]}]);
-        assert!(parse_tree(&fits).is_ok());
+        assert!(parse_tree(&fits, 3).is_ok());
     }
 
     fn tree_err(value: &Value) -> String {
-        parse_tree(value)
+        parse_tree(value, 3)
             .err()
             .map(|e| e.message())
             .unwrap_or_default()
+    }
+
+    /// A tree with every part of API 4.
+    fn v4_tree() -> Value {
+        json!([
+            {"type": "text", "text": "Alarms", "color": "purple"},
+            {"type": "tiles", "items": [
+                {"id": "critical", "label": "Critical", "value": 3, "color": "orange"},
+                {"label": "Minor", "value": "12", "color": "yellow"},
+            ]},
+            {"type": "badges", "items": [{"text": "open", "id": "only-open", "color": "orange"}, "plain"]},
+            {"type": "row", "children": [
+                {"type": "button", "id": "ack", "label": "Ack all", "color": "purple", "variant": "soft"},
+                {"type": "button", "id": "off", "label": "Off", "disabled": true},
+            ]},
+            {"type": "table", "id": "t", "expandable": true, "detail_columns": 3,
+                "columns": [{"id": "a", "title": "Host"}],
+                "actions": [{"id": "go", "label": "Go", "variant": "ghost", "disabled": true}],
+                "rows": [{"key": "k", "cells": [{"text": "db-1", "style": ["bold", "mono"], "sub": "10.0.0.1"}],
+                    "detail": [{"label": "Since", "value": "10:42", "color": "yellow"}]}]},
+        ])
+    }
+
+    #[test]
+    fn api_4_trees_have_colours_buttons_tiles_cells_and_unfolding_rows() {
+        let tree = parse_tree(&v4_tree(), 4).unwrap();
+        let Element::Tiles(tiles) = &tree.elements[1] else {
+            panic!("no tiles");
+        };
+        assert_eq!(
+            (
+                tiles[0].id.as_deref(),
+                tiles[0].value.as_str(),
+                tiles[0].color
+            ),
+            (Some("critical"), "3", Color::Orange)
+        );
+        assert_eq!(
+            (tiles[1].id.as_deref(), tiles[1].color),
+            (None, Color::Yellow)
+        );
+        // Tiles and badges with an id are clicked like buttons; a dimmed button is not.
+        assert!(tree.has_button("critical") && tree.has_button("only-open"));
+        assert!(tree.has_button("ack") && !tree.has_button("off"));
+        let Element::Row(buttons) = &tree.elements[3] else {
+            panic!("no row");
+        };
+        let Element::Button(ack) = &buttons[0] else {
+            panic!("no button");
+        };
+        assert_eq!(
+            ack.look,
+            Look {
+                color: Some(Color::Purple),
+                variant: Variant::Soft,
+                disabled: false
+            }
+        );
+        let table = tree.table("t").unwrap();
+        assert!(table.expandable && table.tall);
+        assert_eq!(table.detail_columns, 3);
+        assert!(table.actions[0].look.disabled);
+        let cell = &table.rows[0].cells[0];
+        assert_eq!(
+            cell.style,
+            CellStyle {
+                bold: true,
+                dim: false,
+                mono: true
+            }
+        );
+        assert_eq!(cell.sub.as_deref(), Some("10.0.0.1"));
+        // The second line is found by the filter too.
+        let lines = arrange(table, None, "10.0.0", &HashSet::new());
+        assert_eq!(lines, [Line::Row(0)]);
+        // The same tree from an older plugin: an unknown type, and an unknown colour.
+        assert!(tree_err(&v4_tree()).contains("unknown colour"));
+        let tiles = json!([v4_tree()[1].clone()]);
+        assert!(tree_err(&tiles).contains("unknown element type"));
+        let colour = json!([{"type": "text", "text": "x", "color": "yellow"}]);
+        assert!(tree_err(&colour).contains("unknown colour"));
+        // Its new keys are not read there: the tree reads as before.
+        let old = json!([
+            {"type": "badges", "items": [{"text": "open", "id": "x"}]},
+            {"type": "button", "id": "b", "label": "B", "disabled": true, "variant": "nope"},
+            {"type": "table", "id": "t", "expandable": true, "detail_columns": 9,
+                "columns": [{"id": "a"}],
+                "rows": [{"key": "k", "cells": [{"text": "x", "style": "nope", "sub": "y"}]}]},
+        ]);
+        let tree = parse_tree(&old, 3).unwrap();
+        assert!(tree.has_button("b") && !tree.has_button("x"));
+        let table = tree.table("t").unwrap();
+        assert!(!table.expandable && !table.tall && table.rows[0].cells[0].sub.is_none());
+        // Strict in API 4.
+        for (bad, problem) in [
+            (
+                json!([{"type": "button", "id": "b", "label": "B", "variant": "nope"}]),
+                "unknown variant",
+            ),
+            (
+                json!([{"type": "button", "id": "b", "label": "B", "disabled": 1}]),
+                "true or false",
+            ),
+            (
+                json!([{"type": "tiles", "items": [{"label": "no value"}]}]),
+                "required text",
+            ),
+            (
+                json!([{"type": "tiles", "items": [{"id": "a", "value": 1}, {"id": "a", "value": 2}]}]),
+                "same id",
+            ),
+            (
+                json!([{"type": "button", "id": "a", "label": "A"}, {"type": "badges", "items": [{"text": "a", "id": "a"}]}]),
+                "same id",
+            ),
+            (
+                json!([{"type": "tiles", "items": vec![json!({"value": 1}); MAX_PROPERTIES + 1]}]),
+                "200 tiles",
+            ),
+            (
+                json!([{"type": "table", "id": "t", "columns": [{"id": "a"}], "detail_columns": 5}]),
+                "1 to 4",
+            ),
+            (
+                json!([{"type": "table", "id": "t", "columns": [{"id": "a"}], "rows": [{"key": "k", "cells": [{"text": "x", "style": ["bold", "pink"]}]}]}]),
+                "unknown style",
+            ),
+            (
+                json!([{"type": "table", "id": "t", "columns": [{"id": "a"}], "rows": [{"key": "k", "cells": [{"text": "x", "style": ["bold", "dim", "mono", "bold"]}]}]}]),
+                "unknown style",
+            ),
+        ] {
+            let error = parse_tree(&bad, 4)
+                .err()
+                .map(|e| e.message())
+                .unwrap_or_default();
+            assert!(error.contains(problem), "{bad}: {error}");
+        }
+    }
+
+    #[test]
+    fn api_4_answers_open_settings_copy_publish_and_place_hosts() {
+        let actions = br#"{"actions": [
+            {"open_settings": {}},
+            {"copy": {"text": "10.0.0.1\nline two"}},
+            {"publish": {"channel": "alarms", "data": {"count": 2}}},
+            {"open_host": {"name": "db-1.example.com", "target": "tab", "live": true}}
+        ]}"#;
+        let answer = parse_answer(actions, 4).unwrap();
+        assert_eq!(
+            answer.actions,
+            [
+                PanelAction::OpenSettings,
+                PanelAction::Copy(
+                    "10.0.0.1
+line two"
+                        .into()
+                ),
+                PanelAction::Publish {
+                    channel: "alarms".into(),
+                    data: json!({"count": 2})
+                },
+                PanelAction::OpenHost {
+                    name: "db-1.example.com".into(),
+                    user: None,
+                    connect: Connect::Ssh,
+                    target: Target::Tab,
+                    live: true,
+                },
+            ]
+        );
+        // An older plugin knows none of them: the answer is refused whole, as before.
+        for one in [
+            r#"{"open_settings": {}}"#,
+            r#"{"copy": {"text": "x"}}"#,
+            r#"{"publish": {"channel": "alarms", "data": 1}}"#,
+            r#"{"open_host": {"name": "db-1.example.com", "target": "pane"}}"#,
+            r#"{"open_host": {"name": "db-1.example.com", "live": false}}"#,
+        ] {
+            let answer = format!(r#"{{"actions": [{one}]}}"#);
+            assert!(parse_answer(answer.as_bytes(), 3).is_err(), "{one}");
+            assert!(parse_answer(answer.as_bytes(), 4).is_ok(), "{one}");
+        }
+        for bad in [
+            r#"{"open_settings": {"page": "x"}}"#,
+            r#"{"copy": {"text": ""}}"#,
+            r#"{"copy": {"text": "a[31m"}}"#,
+            r#"{"publish": {"channel": "other.alarms", "data": 1}}"#,
+            r#"{"publish": {"channel": "alarms"}}"#,
+            r#"{"open_host": {"name": "db-1.example.com", "target": "window"}}"#,
+            r#"{"open_host": {"name": "db-1.example.com", "live": "yes"}}"#,
+        ] {
+            let answer = format!(r#"{{"actions": [{bad}]}}"#);
+            assert!(parse_answer(answer.as_bytes(), 4).is_err(), "{bad}");
+        }
+        let long = json!({"actions": [{"copy": {"text": "x".repeat(MAX_COPY + 1)}}]}).to_string();
+        assert!(parse_answer(long.as_bytes(), 4).is_err());
+        let fits = json!({"actions": [{"copy": {"text": "x".repeat(MAX_COPY)}}]}).to_string();
+        assert!(parse_answer(fits.as_bytes(), 4).is_ok());
     }
 
     /// A plugin built with the SDK keeps to the SDK's limits: they must be these.
@@ -1538,7 +2042,7 @@ mod tests {
     #[test]
     fn the_fuzz_seed_is_a_good_answer() {
         let seed = include_bytes!("../../fuzz/corpus/plugin_ui_tree/panels-seed");
-        let answer = parse_answer(seed).unwrap();
+        let answer = parse_answer(seed, 3).unwrap();
         assert_eq!(answer.actions.len(), 4);
         let tree = answer.tree.unwrap();
         assert_eq!(tree.table("alarms").unwrap().rows.len(), 3);

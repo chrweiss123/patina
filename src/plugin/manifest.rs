@@ -1153,6 +1153,12 @@ fn build(
     if api < 3 && rights.contains(&Right::Notify) {
         return Err(ManifestError::UnknownRight(Right::Notify.id().to_owned()));
     }
+    // API 4: the clipboard (as above).
+    if api < 4 && rights.contains(&Right::Clipboard) {
+        return Err(ManifestError::UnknownRight(
+            Right::Clipboard.id().to_owned(),
+        ));
+    }
     let reads = reads.unwrap_or_default();
     let channels = channel_defs(channel_drafts)?;
     // API 2: a right to publish comes with channels, a right to read with channels to read.

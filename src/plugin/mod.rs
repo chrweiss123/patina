@@ -83,6 +83,8 @@ pub enum Right {
     /// Sidebars of its own, drawn by Patina from the elements it describes (API 3; see
     /// `ui.rs`).
     Panel,
+    /// Text to the clipboard, from a sidebar after a click (API 4, see `ui.rs`).
+    Clipboard,
     /// Known, never granted in this version.
     Files,
     /// Known, never granted in this version.
@@ -90,7 +92,7 @@ pub enum Right {
 }
 
 impl Right {
-    pub const ALL: [Right; 16] = [
+    pub const ALL: [Right; 17] = [
         Right::Palette,
         Right::Status,
         Right::Hosts,
@@ -105,6 +107,7 @@ impl Right {
         Right::PaneGit,
         Right::Notify,
         Right::Panel,
+        Right::Clipboard,
         Right::Files,
         Right::Programs,
     ];
@@ -126,6 +129,7 @@ impl Right {
             Right::PaneGit => "pane.git",
             Right::Notify => "notify",
             Right::Panel => "panel",
+            Right::Clipboard => "clipboard",
             Right::Files => "files",
             Right::Programs => "programs",
         }
@@ -176,6 +180,7 @@ impl Right {
             Right::PaneGit => tr("Git branch and remote of the active pane"),
             Right::Notify => tr("Desktop notifications"),
             Right::Panel => tr("Sidebars of its own"),
+            Right::Clipboard => tr("Copy text to the clipboard"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Run programs"),
         }
@@ -198,6 +203,7 @@ impl Right {
             Right::PaneGit => tr("Git"),
             Right::Notify => tr("Notify"),
             Right::Panel => tr("Sidebars"),
+            Right::Clipboard => tr("Clipboard"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Programs"),
         }

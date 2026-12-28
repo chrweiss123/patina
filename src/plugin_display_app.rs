@@ -216,6 +216,7 @@ impl App {
                 },
                 tip_chars,
                 clickable: header.click.is_some(),
+                counters: header.counters.clone(),
             });
         }
         for win in self.windows_mut() {

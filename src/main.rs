@@ -8050,6 +8050,19 @@ impl App {
         chosen: Vec<hosts::Host>,
         user: Option<String>,
     ) -> Task<Message> {
+        self.open_hosts_to(name, chosen, user, Some(Axis::Vertical), false)
+    }
+
+    /// [`App::open_hosts`]; a single host opens in a new pane split off along `axis` (`None`:
+    /// in a new tab), and `live` protects every new pane as a live host whatever its name.
+    fn open_hosts_to(
+        &mut self,
+        name: String,
+        chosen: Vec<hosts::Host>,
+        user: Option<String>,
+        axis: Option<Axis>,
+        live: bool,
+    ) -> Task<Message> {
         let user = user
             .as_deref()
             .map(str::trim)
@@ -8084,7 +8097,7 @@ impl App {
                 Some(shown) => format!("{shown}@{}", host.name),
                 None => host.name.clone(),
             };
-            let live = guard::is_live(&host.name, &self.settings.broadcast.live_pattern);
+            let live = live || guard::is_live(&host.name, &self.settings.broadcast.live_pattern);
             members.push(group::Member {
                 title,
                 program,
@@ -8101,9 +8114,9 @@ impl App {
         if let Some(hint) = missing {
             self.add_notice(hint);
         }
-        if members.len() == 1 {
+        if let (1, Some(axis)) = (members.len(), axis) {
             if let Some(member) = members.pop() {
-                self.split_with_member(Axis::Vertical, member);
+                self.split_with_member(axis, member);
             }
             return Task::none();
         }
@@ -8112,7 +8125,8 @@ impl App {
             config::GroupLayout::Distributed => group::Layout::Distributed,
             config::GroupLayout::SingleTab => group::Layout::SingleTab,
         };
-        let broadcast = self.settings.broadcast.groups_default;
+        // A single host in a tab of its own has nobody to broadcast to.
+        let broadcast = self.settings.broadcast.groups_default && members.len() > 1;
         self.open_group(name, members, per_tab, layout, broadcast)
     }
 

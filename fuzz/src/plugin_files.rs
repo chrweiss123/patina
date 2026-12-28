@@ -736,10 +736,17 @@ fn settings_of(manifest: &str, values: &[u8]) {
 /// on (element and row counts, one cell per column, texts without hidden characters, valid
 /// ids), its actions are harmless (valid ssh targets, a line for the input without control
 /// characters), and arranging any table by any column and filter shows each row at most once.
+/// Read as the answer of an API 3 and of an API 4 plugin.
 pub fn plugin_ui_tree(data: &[u8]) {
+    for api in [3, 4] {
+        plugin_ui_tree_of(data, api);
+    }
+}
+
+fn plugin_ui_tree_of(data: &[u8], api: u32) {
     use crate::plugin::ui::{self, Element, Line, PanelAction, Sort};
     use std::collections::HashSet;
-    let Ok(answer) = ui::parse_answer(data) else {
+    let Ok(answer) = ui::parse_answer(data, api) else {
         return;
     };
     let clean_line = |text: &str| {
@@ -773,6 +780,17 @@ pub fn plugin_ui_tree(data: &[u8]) {
                 }
             }
             PanelAction::Notify(desktop) => clean_line(&desktop.title),
+            PanelAction::OpenSettings | PanelAction::Copy(_) | PanelAction::Publish { .. }
+                if api < 4 =>
+            {
+                panic!("an action of API 4 in an older answer")
+            }
+            PanelAction::OpenSettings => {}
+            PanelAction::Copy(text) => assert!(ui::copy_text_ok(text)),
+            PanelAction::Publish { channel, data } => {
+                assert!(crate::plugin::valid_name(channel));
+                assert!(serde_json::to_vec(data).unwrap().len() <= crate::plugin::channels::MAX_DATA);
+            }
         }
     }
     assert!(answer.actions.len() <= ui::MAX_ACTIONS);
@@ -812,6 +830,10 @@ pub fn plugin_ui_tree(data: &[u8]) {
             assert!(keys.insert(row.key.as_str()), "two rows with one key");
             for cell in &row.cells {
                 clean(&cell.text, false);
+                if let Some(sub) = &cell.sub {
+                    assert!(api >= 4);
+                    clean(sub, false);
+                }
             }
             for action in table.actions_of(row) {
                 assert!(ui::valid_id(&action.id));

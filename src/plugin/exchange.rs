@@ -675,7 +675,7 @@ mod tests {
             ..job(&[])
         };
         let bytes = execute(job, &runtime, None, None, None).result.unwrap();
-        let tree = crate::plugin::ui::parse_answer(&bytes)
+        let tree = crate::plugin::ui::parse_answer(&bytes, 3)
             .unwrap()
             .tree
             .unwrap();

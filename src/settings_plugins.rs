@@ -1150,6 +1150,10 @@ fn right_hint(right: Right) -> Option<String> {
             tr("Drawn by Patina in its own style. Hosts open the usual way (a live pane asks first), text goes to the input line without Enter.")
                 .to_owned(),
         ),
+        Right::Clipboard => Some(
+            tr("Only after a click in its sidebar, through the clipboard history (which keeps no secrets).")
+                .to_owned(),
+        ),
         Right::PaneGit => Some(
             tr("Branch and remote (host and repository path, never a password) of a local pane's folder, from the Git info. With network access the plugin can send them to its servers.")
                 .to_owned(),
