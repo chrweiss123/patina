@@ -85,6 +85,9 @@ boringtun = { version = "0.7.1", default-features = false }
 patina-relay = { path = "relay", default-features = false }
 # The public roots for a reverse proxy in front of a relay; already in the tree through ureq.
 webpki-roots = "1.0.12"
+# Checks the signatures of security keys (remote/devices/fido.rs): ECDSA P-256; already in the
+# tree through patina-relay, the same version and features.
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 
 # Remote access (src/remote/): the end-to-end protocol of the workspace (link/), pure
 # computation over byte messages; Patina's paths (src/remote/paths/) carry its frames.

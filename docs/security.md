@@ -130,7 +130,8 @@
   [Protocol of remote access](protocol.md)). Only this device decides who gets
   in: devices that are not paired or are blocked get no answer at all and
   never cause a card, trusted devices and guests need your confirmation every
-  time, and "Block" ends a device's connections at once. Keys and pair
+  time, a device can also need the touch of a security key (YubiKey) before
+  every connection with it, and "Block" ends a device's connections at once. Keys and pair
   secrets are only in the keyring; every connection and decision goes into
   the evidence log of remote access.
 - Relays (see [Relays and the direct path](remote-paths.md) and

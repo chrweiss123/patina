@@ -61,6 +61,7 @@ patina-relay = { path = "../relay", default-features = false }
 # The pairing code as a QR code and wiped secrets (remote/devices/), as in Patina.
 qrcode = { version = "0.14.1", default-features = false }
 zeroize = "1.9.2"
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }

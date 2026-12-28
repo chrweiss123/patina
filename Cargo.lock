@@ -3489,6 +3489,7 @@ name = "patina"
 version = "2.0.0-beta.1"
 dependencies = [
  "alacritty_terminal",
+ "aws-lc-rs",
  "boringtun",
  "flate2",
  "iced",

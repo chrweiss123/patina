@@ -352,6 +352,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
                 rights: patina_link::Rights::VIEW,
                 expires_at: None,
                 route: "relay db-prod-7.example.net".into(),
+                touch: false,
             });
             single(true)
         }

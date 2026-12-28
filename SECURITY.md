@@ -1328,10 +1328,26 @@ the network.
   access off (`enabled`), preset, allow or forbid relays (`preset_relays`,
   `relays`, `forbidden_relays`), forbid the direct path (`direct_path`), lower
   the highest trust level (`max_trust_level`), bound guests
-  (`max_guest_minutes`), forbid sharing, guests or flagged panes (`sharing`,
+  (`max_guest_minutes`), require a security key for every device
+  (`require_security_key`), forbid sharing, guests or flagged panes (`sharing`,
   `guest_sharing`, `share_flagged`) and hold the post-quantum outer layer on
   (`outer_pq_only`). A value that is not understood makes its setting as
   strict as possible.
+- **Security key.** Per paired device, a security key (YubiKey or another
+  FIDO key on USB) can be required before every connection with it, either
+  way. Before an outgoing handshake, and before an incoming one is let in
+  (own devices included, before any rights are given), the key must sign a
+  fresh random 32-byte challenge with its user-presence flag set (the
+  touch); Patina checks the ECDSA P-256 signature against the public key
+  stored at setup in `devices.toml`, and the evidence log names every refusal.
+  No key, no touch within 30 seconds, another key, a missing presence flag
+  or a wrong signature refuses the connection; a key entry that does not read
+  leaves the device out. The card offers only "Deny" while it waits, and an
+  answer cannot skip the touch. The session service (nobody there) refuses
+  such devices without asking the key. Patina speaks FIDO U2F (CTAP1) over
+  `/dev/hidraw` itself (no extra crate): only devices whose
+  HID report descriptor has FIDO's usage page are opened, answers are
+  bounded, and nothing but U2F register and authenticate messages is sent.
 
 ### Cryptographic dependencies
 
@@ -1405,8 +1421,13 @@ the network.
   of each other.
 - **No padding.** Frames are not padded to fixed sizes, so a relay or the
   network sees sizes and timing.
-- **YubiKey/FIDO2** confirmation before a connection is deferred to a later
-  version.
+- **Security key.** The touch proves presence at this device only: it is
+  not a second factor of the connecting device. U2F means ECDSA P-256 only
+  and no user verification (PIN); the attestation and the signature counter
+  are not checked, so a cloned key is not detected. Whoever can write
+  `devices.toml` can take the requirement off (as they can change any
+  device) or put another key in; with the policy's `require_security_key`
+  some key is still needed.
 
 ## Other protections
 

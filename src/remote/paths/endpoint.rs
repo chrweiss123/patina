@@ -389,6 +389,7 @@ impl Endpoint {
                         timestamp: *timestamp,
                         requested,
                         route: route(via),
+                        attended: self.attended,
                     };
                     match self.registry.admit(&source(via), admitted) {
                         Admission::Granted(c) => return Some(self.grant(index, c, now)),

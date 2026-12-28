@@ -14,6 +14,8 @@
 //! 4. [`AccessGate::admit`] once the handshake finished and the initiator asked for rights:
 //!    an own device gets its rights at once; a trusted device or a guest waits for the user of
 //!    this device ([`Ticket`], shown by the confirmation card); everything else is refused.
+//!    A device with a security key waits for its touch first (on a thread of its own), whatever
+//!    its level; outgoing connections to it wait for the touch in [`Registry::confirm_outgoing`].
 //!
 //! Running connections are [`Connection`]s. Whatever changes a device – its rights, its level,
 //! its end, a block, removal, the policy – takes effect at once: [`Registry::rights`] answers
@@ -34,8 +36,10 @@ use patina_link::{
 use super::book::{self, Book, Device};
 use super::brake::Brake;
 use super::evidence::{self, Event, Side, Who};
+use super::fido::{self, KeyError, SecurityKey, TOUCH_TIMEOUT};
 use super::keys::{self, Vault};
 use super::policy::DeviceRules;
+use crate::i18n::{fill, tr};
 use crate::plugin::secret::SecretError;
 
 /// How long a confirmation waits for the user before the connection is refused.
@@ -109,6 +113,8 @@ pub struct Admitted {
     pub requested: Rights,
     /// How it came: "direct" or the relay's name (for the evidence log).
     pub route: String,
+    /// Someone can answer at this device (the window; not the session service).
+    pub attended: bool,
 }
 
 /// The answer to [`AccessGate::admit`].
@@ -168,6 +174,8 @@ pub struct Question {
     pub rights: Rights,
     pub expires_at: Option<u64>,
     pub route: String,
+    /// Waiting for the touch of the device's security key (the user cannot let it in yet).
+    pub touch: bool,
 }
 
 struct Pending {
@@ -189,6 +197,8 @@ pub struct Listed {
     pub expired: bool,
     pub last_contact: Option<u64>,
     pub connections: usize,
+    /// A security key must be touched before every connection with it.
+    pub security_key: bool,
 }
 
 struct Live {
@@ -215,6 +225,10 @@ struct Inner {
     next_id: u64,
     /// Problems for the user (saving failed …), taken by the application.
     notices: Vec<String>,
+    /// The security keys (USB; tests: software keys).
+    security_keys: Arc<dyn fido::Keys>,
+    /// Held while a security key is asked: one touch at a time.
+    touching: Arc<Mutex<()>>,
 }
 
 /// This device's identity and the pair secrets, as read from the keyring.
@@ -261,9 +275,14 @@ impl Inner {
         ConnectionId(self.next_id)
     }
 
+    /// The policy requires a security key and `device` has none.
+    fn keyless(&self, device: &Device) -> bool {
+        self.rules.require_security_key && device.security_key.is_none()
+    }
+
     /// The grant of `device` as it counts now (policy, block, end); `None`: not let in.
     fn effective(&self, device: &Device, now: u64) -> Option<Grant> {
-        if device.blocked {
+        if device.blocked || self.keyless(device) {
             return None;
         }
         let grant = self.rules.clamp(&device.grant, device.granted)?;
@@ -304,7 +323,9 @@ impl Inner {
             };
             let why = if device.blocked {
                 Some(Ending::Blocked)
-            } else if self.rules.clamp(&device.grant, device.granted).is_none() {
+            } else if self.rules.clamp(&device.grant, device.granted).is_none()
+                || self.keyless(device)
+            {
                 Some(Ending::Policy)
             } else {
                 None
@@ -401,6 +422,8 @@ impl Registry {
                 log: evidence::Log::new(log_folder),
                 next_id: 0,
                 notices: Vec::new(),
+                security_keys: fido::system(),
+                touching: Arc::new(Mutex::new(())),
             })),
         }
     }
@@ -624,7 +647,10 @@ impl Registry {
                     name: device.name.clone(),
                     fingerprint,
                     grant: device.grant,
-                    allowed_level: inner.rules.level(device.grant.level),
+                    allowed_level: inner
+                        .rules
+                        .level(device.grant.level)
+                        .filter(|_| !inner.keyless(device)),
                     blocked: device.blocked,
                     // As the policy lets the grant count (a guest's longest time).
                     expired: inner
@@ -639,6 +665,7 @@ impl Registry {
                         .iter()
                         .filter(|live| live.connection.fingerprint.ct_eq(&fingerprint))
                         .count(),
+                    security_key: device.security_key.is_some(),
                 }
             })
             .collect()
@@ -687,6 +714,11 @@ impl Registry {
                 last_contact: None,
                 last_handshake: 0,
                 identity: record.peer.clone(),
+                // Paired again: its security key stays.
+                security_key: inner
+                    .book
+                    .find(&fingerprint)
+                    .and_then(|known| known.security_key.clone()),
             };
             inner.log.record(&Event::Paired {
                 who: who(&device),
@@ -978,6 +1010,10 @@ impl Registry {
         else {
             return;
         };
+        if rights.is_some() && inner.pending[index].question.touch {
+            // Only the touch of the security key lets it on to the user's decision.
+            return;
+        }
         let waiting = inner.pending.remove(index);
         let question = waiting.question;
         let who = Who {
@@ -1017,6 +1053,157 @@ impl Registry {
             // The connection gave up waiting meanwhile.
             inner.live.retain(|live| live.connection.id != id);
         }
+    }
+
+    // -------------------------------------------------------------------------------------
+    // Security keys
+    // -------------------------------------------------------------------------------------
+
+    /// Other security keys (the tests' software keys).
+    #[cfg(test)]
+    pub(crate) fn set_security_keys(&self, keys: Arc<dyn fido::Keys>) {
+        self.lock().security_keys = keys;
+    }
+
+    /// Runs `ask` with the security keys, after the touch being waited for (if any).
+    fn with_keys<T>(
+        &self,
+        ask: impl FnOnce(&dyn fido::Keys) -> Result<T, KeyError>,
+    ) -> Result<T, KeyError> {
+        let (keys, touching) = {
+            let inner = self.lock();
+            (
+                Arc::clone(&inner.security_keys),
+                Arc::clone(&inner.touching),
+            )
+        };
+        let _one = touching
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ask(&*keys)
+    }
+
+    /// Sets up a security key for a device (the user touches it; blocks up to
+    /// [`TOUCH_TIMEOUT`]), or takes it off (`set` false).
+    pub fn set_security_key(&self, fingerprint: &Fingerprint, set: bool) -> Result<(), String> {
+        let key = if set {
+            if self.lock().book.find(fingerprint).is_none() {
+                return Ok(());
+            }
+            Some(
+                self.with_keys(|keys| fido::enroll(keys, TOUCH_TIMEOUT, &|| true))
+                    .map_err(|error| error.message().to_owned())?,
+            )
+        } else {
+            None
+        };
+        self.change(fingerprint, |device| {
+            device.security_key = key;
+            Some(Event::SecurityKey {
+                who: who(device),
+                set,
+            })
+        });
+        Ok(())
+    }
+
+    /// The touch for a waiting incoming connection, on a thread of its own.
+    fn touch_incoming(&self, id: ConnectionId, key: SecurityKey) {
+        let registry = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name("security-key".into())
+            .spawn(move || {
+                let waiting = || {
+                    registry
+                        .lock()
+                        .pending
+                        .iter()
+                        .any(|waiting| waiting.question.id == id)
+                };
+                let result =
+                    registry.with_keys(|keys| fido::confirm(keys, &key, TOUCH_TIMEOUT, &waiting));
+                registry.touched(id, result);
+            });
+        if spawned.is_err() {
+            self.touched(id, Err(KeyError::Failed));
+        }
+    }
+
+    /// The touch for a waiting incoming connection came, or did not: an own device is let in,
+    /// the others go on to the user's decision; without the touch it is refused.
+    fn touched(&self, id: ConnectionId, result: Result<(), KeyError>) {
+        let mut inner = self.lock();
+        let Some(index) = inner
+            .pending
+            .iter()
+            .position(|waiting| waiting.question.id == id && waiting.question.touch)
+        else {
+            return;
+        };
+        match result {
+            Ok(()) => {
+                let waiting = &mut inner.pending[index];
+                waiting.question.touch = false;
+                if waiting.question.level.needs_confirmation() {
+                    // The user gets the whole time to decide.
+                    waiting.asked = Instant::now();
+                    return;
+                }
+                let rights = waiting.question.rights;
+                drop(inner);
+                self.answer(id, Some(rights));
+            }
+            Err(error) => {
+                let waiting = inner.pending.remove(index);
+                inner.log.record(&Event::Refused {
+                    who: Who {
+                        name: waiting.question.name.clone(),
+                        fingerprint: waiting.question.fingerprint,
+                    },
+                    side: Side::Incoming,
+                    why: error.why(),
+                });
+                inner.notices.push(fill(
+                    tr("A paired device was not let in: {reason}"),
+                    &[("reason", error.message())],
+                ));
+                let _ = waiting.answer.send(None);
+            }
+        }
+    }
+
+    /// Before an outgoing connection to a device with a security key: its touch (blocks up to
+    /// [`TOUCH_TIMEOUT`]). Devices without one pass, unless the policy requires one.
+    pub fn confirm_outgoing(&self, fingerprint: &Fingerprint) -> Result<(), KeyError> {
+        let (key, who, required) = {
+            let inner = self.lock();
+            let Some(device) = inner.book.find(fingerprint) else {
+                return Ok(());
+            };
+            (
+                device.security_key.clone(),
+                who(device),
+                inner.rules.require_security_key,
+            )
+        };
+        let result = match key {
+            Some(key) => self.with_keys(|keys| fido::confirm(keys, &key, TOUCH_TIMEOUT, &|| true)),
+            None if required => Err(KeyError::Required),
+            None => return Ok(()),
+        };
+        if let Err(error) = result {
+            let mut inner = self.lock();
+            inner.log.record(&Event::Refused {
+                who,
+                side: Side::Outgoing,
+                why: error.why(),
+            });
+            inner.notices.push(fill(
+                tr("No connection to a paired device: {reason}"),
+                &[("reason", error.message())],
+            ));
+        }
+        result
     }
 
     // -------------------------------------------------------------------------------------
@@ -1253,7 +1440,19 @@ impl AccessGate for Registry {
             });
             return Admission::Refused;
         }
-        if !grant.level.needs_confirmation() {
+        let security_key = inner
+            .book
+            .find(&fingerprint)
+            .and_then(|device| device.security_key.clone());
+        if security_key.is_some() && !admitted.attended {
+            inner.log.record(&Event::Refused {
+                who,
+                side: Side::Incoming,
+                why: "security key: nobody here to touch it",
+            });
+            return Admission::Refused;
+        }
+        if security_key.is_none() && !grant.level.needs_confirmation() {
             let connection = Connection {
                 id,
                 fingerprint,
@@ -1298,10 +1497,15 @@ impl AccessGate for Registry {
                 rights,
                 expires_at: grant.expires_at,
                 route: admitted.route,
+                touch: security_key.is_some(),
             },
             asked: Instant::now(),
             answer,
         });
+        drop(inner);
+        if let Some(key) = security_key {
+            self.touch_incoming(id, key);
+        }
         Admission::Ask(Ticket {
             id,
             answer: receiver,
@@ -1379,6 +1583,7 @@ pub(crate) mod tests {
             timestamp,
             requested,
             route: "relay test".into(),
+            attended: true,
         }
     }
 
@@ -1458,6 +1663,119 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_security_key_is_touched_before_connections_either_way() {
+        use crate::remote::devices::fido::tests::SoftKey;
+        let registry = registry();
+        let key = SoftKey::plugged(1);
+        registry.set_security_keys(Arc::new(key.clone()));
+        let own = pair(&registry, 1, TrustLevel::Own);
+        let trusted = pair(&registry, 2, TrustLevel::Trusted);
+        registry.set_security_key(&own, true).unwrap();
+        assert!(registry
+            .list()
+            .iter()
+            .any(|row| row.fingerprint == own && row.security_key));
+        let wait = Duration::from_secs(20);
+
+        // Incoming from an own device: in only after the touch; a click cannot skip it.
+        let Admission::Ask(ticket) = registry.admit(b"a", admitted(1, 10, Rights::VIEW)) else {
+            panic!("an own device with a key waits for the touch");
+        };
+        let question = registry.questions().pop().unwrap();
+        assert!(question.touch);
+        registry.answer(question.id, Some(Rights::VIEW));
+        assert_eq!(ticket.try_answer(), None);
+        key.touch(1);
+        let connection = ticket.wait(wait).expect("in after the touch");
+        assert_eq!(connection.rights, Rights::VIEW);
+
+        // A trusted device: the touch first, then the user's decision.
+        key.touch(1);
+        registry.set_security_key(&trusted, true).unwrap();
+        let Admission::Ask(ticket) = registry.admit(b"b", admitted(2, 10, Rights::VIEW)) else {
+            panic!("asks");
+        };
+        key.touch(1);
+        let started = Instant::now();
+        while registry.questions().first().is_some_and(|q| q.touch) {
+            assert!(started.elapsed() < wait, "the touch is seen");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let question = registry.questions().pop().unwrap();
+        registry.answer(question.id, Some(Rights::VIEW));
+        assert!(ticket.wait(wait).is_some());
+
+        // Nobody at this device (the session service): refused, the key is not even asked.
+        let asked = key.0.lock().unwrap().requests;
+        let unattended = Admitted {
+            attended: false,
+            ..admitted(1, 11, Rights::VIEW)
+        };
+        assert!(matches!(
+            registry.admit(b"a", unattended),
+            Admission::Refused
+        ));
+        assert_eq!(key.0.lock().unwrap().requests, asked);
+
+        // Denied while waiting for the touch: refused, and the key is no longer asked.
+        let Admission::Ask(ticket) = registry.admit(b"a", admitted(1, 11, Rights::VIEW)) else {
+            panic!("asks");
+        };
+        registry.answer(ticket.id, None);
+        assert_eq!(ticket.wait(wait), None);
+
+        // No key plugged in, or another key: refused, with a hint and in the log.
+        key.0.lock().unwrap().present = false;
+        let Admission::Ask(ticket) = registry.admit(b"a", admitted(1, 12, Rights::VIEW)) else {
+            panic!("asks");
+        };
+        assert_eq!(ticket.wait(wait), None);
+        let notices = registry.take_notices().join("\n");
+        assert!(notices.contains("No security key found"), "{notices}");
+        registry.set_security_keys(Arc::new(SoftKey::plugged(1)));
+        let Admission::Ask(ticket) = registry.admit(b"a", admitted(1, 13, Rights::VIEW)) else {
+            panic!("asks");
+        };
+        assert_eq!(ticket.wait(wait), None);
+        assert!(registry
+            .take_notices()
+            .join("\n")
+            .contains("not the one set up"));
+
+        // Outgoing: the touch before anything goes out; devices without a key pass.
+        registry.set_security_keys(Arc::new(key.clone()));
+        key.0.lock().unwrap().present = true;
+        key.touch(1);
+        assert_eq!(registry.confirm_outgoing(&own), Ok(()));
+        key.0.lock().unwrap().present = false;
+        assert_eq!(registry.confirm_outgoing(&own), Err(KeyError::NoKey));
+        let log = registry.written().join("\n");
+        assert!(log.contains("outgoing “Device 1”"), "{log}");
+        assert!(log.contains("security key: none plugged in"), "{log}");
+        assert!(log.contains("security key set up for"), "{log}");
+
+        // Taken off: no touch any more; the policy can require one again.
+        registry.set_security_key(&own, false).unwrap();
+        assert!(matches!(
+            registry.admit(b"a", admitted(1, 14, Rights::VIEW)),
+            Admission::Granted(_)
+        ));
+        assert_eq!(registry.confirm_outgoing(&own), Ok(()));
+        registry.set_rules(DeviceRules {
+            require_security_key: true,
+            ..DeviceRules::unrestricted()
+        });
+        assert!(registry.lookup(&own).is_none());
+        assert!(registry.lookup(&trusted).is_some());
+        assert_eq!(registry.confirm_outgoing(&own), Err(KeyError::Required));
+        let row = registry
+            .list()
+            .into_iter()
+            .find(|row| row.fingerprint == own);
+        assert_eq!(row.unwrap().allowed_level, None);
+    }
+
+    #[test]
     fn rights_narrow_and_blocking_ends_running_connections_at_once() {
         let registry = registry();
         let spy = Arc::new(Spy::default());
@@ -1533,6 +1851,7 @@ pub(crate) mod tests {
         registry.set_rules(DeviceRules {
             max_level: Some(TrustLevel::Own),
             max_guest_minutes: 60,
+            ..DeviceRules::unrestricted()
         });
         assert!(registry.lookup(&guest).is_none());
         let listed = &registry.list()[0];

@@ -84,6 +84,7 @@ mod de_runbooks;
 mod de_runtime;
 mod de_schemes;
 mod de_search;
+mod de_security_key;
 mod de_sessions;
 mod de_settings;
 mod de_sharing;
@@ -104,7 +105,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 93] = [
+const TABLES: [&[(&str, &str)]; 94] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
@@ -189,6 +190,7 @@ const TABLES: [&[(&str, &str)]; 93] = [
     de_conn::ENTRIES,
     de_vpn::ENTRIES,
     de_link_devices::ENTRIES,
+    de_security_key::ENTRIES,
     de_link_paths::ENTRIES,
     de_link_share::ENTRIES,
     de_library::ENTRIES,

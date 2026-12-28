@@ -157,10 +157,19 @@ impl App {
         let state = &mut self.remote_devices;
         let questions = state.registry.questions();
         if let Some(asked) = &state.asked {
-            if !questions.iter().any(|question| question.id == asked.id) {
-                // Answered elsewhere, timed out, or the device was blocked meanwhile.
-                state.asked = None;
-                crate::focus::clear(crate::focus::Scope::RemoteConfirm);
+            match questions.iter().find(|question| question.id == asked.id) {
+                // The security key was touched: the card now lets the user decide.
+                Some(question) if question != asked => {
+                    state.asked = Some(question.clone());
+                    self.w.confirm_focus = crate::focus::Ring::starting_at(0);
+                    crate::focus::clear(crate::focus::Scope::RemoteConfirm);
+                }
+                Some(_) => {}
+                None => {
+                    // Answered elsewhere, timed out, or the device was blocked meanwhile.
+                    state.asked = None;
+                    crate::focus::clear(crate::focus::Scope::RemoteConfirm);
+                }
             }
         }
         if state.asked.is_none() {
@@ -321,6 +330,18 @@ impl App {
                     Err(why) => Task::done(Message::RemoteDevices(Msg::Done(Err(why)))),
                 }
             }
+            Request::SecurityKey(fingerprint, set) => Task::perform(
+                crate::updater::blocking(move || {
+                    registry.set_security_key(&fingerprint, set)?;
+                    Ok(if set {
+                        tr("Security key set up: it must be touched before every connection with this device.")
+                    } else {
+                        tr("Security key taken off this device.")
+                    }
+                    .to_owned())
+                }),
+                done,
+            ),
             Request::Remove(fingerprint) => Task::perform(
                 crate::updater::blocking(move || {
                     registry.remove(&fingerprint)?;
@@ -418,6 +439,7 @@ mod tests {
                 timestamp: 1,
                 requested: Rights::VIEW,
                 route: "relay home".into(),
+                attended: true,
             },
         ) else {
             panic!("asks");
@@ -439,6 +461,7 @@ mod tests {
                 timestamp: 2,
                 requested: Rights::VIEW,
                 route: "relay home".into(),
+                attended: true,
             },
         ) else {
             panic!("asks again");
