@@ -41,8 +41,19 @@ fit uses it up, and nothing is stored. The QR code also pins this device's finge
 only this device can answer it. While presentation mode is on, codes are not shown.
 
 Pairing meets on a relay that both devices have registered (see
-[Remote access: relays and the direct path](remote-paths.md)); the direct path is not used for
-pairing.
+[Remote access: relays and the direct path](remote-paths.md)), or directly, without a relay:
+
+- **Pair directly** (LAN, WireGuard): "Show code" under "Pair directly" shows a code to type
+  and the addresses this device now listens on: the approved addresses of the direct path
+  (while the direct path itself holds one, a free port on the same address). On the other
+  device, enter the code and one of these addresses (with its port, e.g.
+  `192.168.1.10:7450`) as "Address of the other device", then "Pair".
+- The listener runs only from "Show code" until the pairing ends, at most 10 minutes. It takes
+  one connection and closes at once, so a second device is refused; a connection that sends
+  nothing within 30 seconds ends the attempt. After 3 failed direct pairings within
+  10 minutes no listener starts until the oldest is 10 minutes old.
+- Nothing is discovered or broadcast; the same protocol, digits and one-attempt rule apply.
+  The system policy key `direct_path = false` also forbids pairing directly.
 
 Each side chooses the level of the other: pairing a laptop as "Own device" on the PC does
 not give the PC any rights on the laptop.

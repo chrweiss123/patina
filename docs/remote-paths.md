@@ -48,7 +48,8 @@ and add the relay only if they are the same. Nothing is stored before you confir
   `::` are refused). Unknown devices get no answer at all, not even an error. A connection
   that has not passed the handshake within 20 seconds is closed; such connections take at
   most half of the 32 connection slots, at most 4 per IPv4 address or IPv6 /64 and at most
-  8 per IPv6 /48, so strangers cannot keep paired devices out.
+  8 per IPv6 /48, so strangers cannot keep paired devices out. Pairing directly opens a
+  separate one-time listener on these addresses (see [Pairing](remote-devices.md#pairing)).
 
 ## Paths to paired devices
 

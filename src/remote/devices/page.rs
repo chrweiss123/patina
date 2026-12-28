@@ -29,6 +29,7 @@ use crate::theme::{dim, ButtonKind};
 pub const NAME_FIELD: &str = "remote-device-name";
 pub const CODE_FIELD: &str = "remote-pairing-code";
 pub const PAIR_NAME_FIELD: &str = "remote-pairing-name";
+pub const ADDRESS_FIELD: &str = "remote-pairing-address";
 
 /// What the application has to do for the page.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,12 +41,17 @@ pub enum Request {
     /// Read the keys from the keyring, which may ask to be unlocked.
     Unlock,
     SetName(String),
-    /// Show a code and wait (`typed`: a code to type instead of a QR code).
+    /// Show a code and wait (`typed`: a code to type instead of a QR code; `direct`: listen on
+    /// the direct path's approved addresses instead of meeting on a relay).
     ShowCode {
         typed: bool,
+        direct: bool,
     },
-    /// Pair with the code of the other device.
-    EnterCode(String),
+    /// Pair with the code of the other device (`direct`: at this address, without a relay).
+    EnterCode {
+        code: String,
+        direct: Option<std::net::SocketAddr>,
+    },
     /// The digits match on both screens: store the device with this name and grant.
     Matches {
         name: String,
@@ -75,7 +81,9 @@ pub enum Msg {
     Right(u8, bool),
     Time(Duration),
     ShowCode(bool),
+    ShowDirectCode,
     Code(String),
+    Address(String),
     EnterCode,
     PairName(String),
     Matches,
@@ -150,6 +158,8 @@ pub struct Pairing {
     /// The code shown (`PATINA-PAIR1:…` or `ABCD-EFGH-JKMN`).
     pub qr: Option<String>,
     pub typed: Option<String>,
+    /// Where the other device connects (direct pairing).
+    pub addresses: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -164,12 +174,18 @@ pub struct State {
     /// The devices, as listed by the registry.
     pub rows: Vec<Listed>,
     pub rules: DeviceRules,
-    /// Some way exists to meet another device (a relay or the direct path).
+    /// A relay exists to meet another device on.
     pub reachable: bool,
+    /// The policy allows the direct path: pairing directly at a typed address.
+    pub direct: bool,
+    /// ... and the direct path has approved addresses to listen on.
+    pub direct_listen: bool,
     /// Presentation mode is on: codes are not shown.
     pub presenting: bool,
     pub draft: Draft,
     pub code: String,
+    /// The other device's address for a direct pairing (empty: through a relay).
+    pub address: String,
     pub pair_name: String,
     pub pairing: Pairing,
     pub editing: Option<(Fingerprint, Draft)>,
@@ -189,9 +205,12 @@ impl Default for State {
             rows: Vec::new(),
             rules: DeviceRules::unrestricted(),
             reachable: false,
+            direct: false,
+            direct_listen: false,
             presenting: false,
             draft: Draft::new(TrustLevel::Trusted),
             code: String::new(),
+            address: String::new(),
             pair_name: String::new(),
             pairing: Pairing::default(),
             editing: None,
@@ -317,10 +336,24 @@ impl State {
             }
             Msg::ShowCode(typed) => {
                 self.result = None;
-                Some(Request::ShowCode { typed })
+                Some(Request::ShowCode {
+                    typed,
+                    direct: false,
+                })
+            }
+            Msg::ShowDirectCode => {
+                self.result = None;
+                Some(Request::ShowCode {
+                    typed: true,
+                    direct: true,
+                })
             }
             Msg::Code(code) => {
                 self.code = code;
+                None
+            }
+            Msg::Address(address) => {
+                self.address = address;
                 None
             }
             Msg::EnterCode => {
@@ -328,8 +361,23 @@ impl State {
                 if code.is_empty() {
                     return None;
                 }
+                let address = self.address.trim();
+                let direct = if address.is_empty() {
+                    None
+                } else {
+                    match address.parse() {
+                        Ok(addr) => Some(addr),
+                        Err(_) => {
+                            self.result = Some((
+                                tr("Enter the address with its port, such as 192.168.1.20:7450 or [fd00::2]:7450.").to_owned(),
+                                true,
+                            ));
+                            return None;
+                        }
+                    }
+                };
                 self.result = None;
-                Some(Request::EnterCode(code))
+                Some(Request::EnterCode { code, direct })
             }
             Msg::PairName(name) => {
                 self.pair_name = name;
@@ -346,6 +394,7 @@ impl State {
                 };
                 self.pair_name.clear();
                 self.code.clear();
+                self.address.clear();
                 Some(Request::Matches {
                     name,
                     grant: self.draft.grant(crate::clock::now_secs()),
@@ -634,11 +683,22 @@ fn pairing(state: &State) -> Element<'_, Message> {
                         .font(crate::fonts::TERMINAL_FONT)
                         .into(),
                 );
+                if !state.pairing.addresses.is_empty() {
+                    rows.push(muted(
+                        tr("… and one of these addresses as the other device's address:")
+                            .to_owned(),
+                    ));
+                    rows.push(
+                        text(state.pairing.addresses.join("   "))
+                            .font(crate::fonts::TERMINAL_FONT)
+                            .into(),
+                    );
+                }
             } else {
                 rows.push(muted(tr("Waiting for the other device…").to_owned()));
             }
             let mut buttons = row![].spacing(dim::space_m());
-            if state.pairing.qr.is_some() {
+            if state.pairing.qr.is_some() && state.reachable {
                 buttons = buttons.push(button_of(
                     tr("Show a code to type instead"),
                     ButtonKind::Secondary,
@@ -657,7 +717,7 @@ fn pairing(state: &State) -> Element<'_, Message> {
         None => {}
     }
     rows.push(muted(tr("Pairing connects two of your Patina installations once: one shows a code, the other enters it, then both compare the same digits. Choose first what the other device may do here.").to_owned()));
-    if !state.reachable {
+    if !state.reachable && !state.direct {
         rows.push(note_hint(
             tr("Add a relay or turn on the direct path first (see below).").to_owned(),
         ));
@@ -669,8 +729,14 @@ fn pairing(state: &State) -> Element<'_, Message> {
         Msg::Right,
         Msg::Time,
     ));
-    let can =
-        ready && state.reachable && !state.presenting && state.rules.allows(state.draft.level);
+    let can = ready && !state.presenting && state.rules.allows(state.draft.level);
+    let direct = !state.address.trim().is_empty();
+    let can_enter = can
+        && if direct {
+            state.direct
+        } else {
+            state.reachable
+        };
     if state.presenting {
         rows.push(note_hint(
             tr("The pairing code is hidden while presentation mode is on.").to_owned(),
@@ -682,13 +748,28 @@ fn pairing(state: &State) -> Element<'_, Message> {
         button_of(
             tr("Show code"),
             ButtonKind::Primary,
-            can.then_some(msg(Msg::ShowCode(false))),
+            (can && state.reachable).then_some(msg(Msg::ShowCode(false))),
         ),
     ));
+    if state.direct {
+        rows.push(setting(
+            tr("Pair directly").to_owned(),
+            Some(if state.direct_listen {
+                tr("Without a relay, on the LAN or WireGuard: this device shows a code and listens on the approved addresses of the direct path until the pairing ends.").to_owned()
+            } else {
+                tr("Without a relay, on the LAN or WireGuard: add an address to listen on under “Direct path” first.").to_owned()
+            }),
+            button_of(
+                tr("Show code"),
+                ButtonKind::Secondary,
+                (can && state.direct_listen).then_some(msg(Msg::ShowDirectCode)),
+            ),
+        ));
+    }
     let enter = field_button(
         tr("Pair"),
         ButtonKind::Primary,
-        (can && !state.code.trim().is_empty()).then_some(msg(Msg::EnterCode)),
+        (can_enter && !state.code.trim().is_empty()).then_some(msg(Msg::EnterCode)),
     );
     rows.push(setting(
         tr("Enter a pairing code").to_owned(),
@@ -701,9 +782,19 @@ fn pairing(state: &State) -> Element<'_, Message> {
         &state.code,
         state.presenting,
         |code| msg(Msg::Code(code)),
-        can.then_some(msg(Msg::EnterCode)),
+        can_enter.then_some(msg(Msg::EnterCode)),
         enter,
     ));
+    if state.direct {
+        rows.push(path_row(
+            ADDRESS_FIELD,
+            tr("Address of the other device, only to pair directly (192.168.1.20:7450)"),
+            &state.address,
+            |address| msg(Msg::Address(address)),
+            can_enter.then_some(msg(Msg::EnterCode)),
+            row![].into(),
+        ));
+    }
     section(Some(tr("Pair a device")), rows)
 }
 
@@ -873,8 +964,32 @@ mod tests {
         state.update(Msg::Code(" ABCD-EFGH-JKMN ".into()));
         assert_eq!(
             state.update(Msg::EnterCode),
-            Some(Request::EnterCode("ABCD-EFGH-JKMN".into()))
+            Some(Request::EnterCode {
+                code: "ABCD-EFGH-JKMN".into(),
+                direct: None
+            })
         );
+        // Pairing directly: the address must carry a port.
+        state.update(Msg::Address("192.168.1.20".into()));
+        assert_eq!(state.update(Msg::EnterCode), None);
+        assert!(matches!(state.result, Some((_, true))));
+        state.update(Msg::Address(" [fd00::2]:7450 ".into()));
+        assert_eq!(
+            state.update(Msg::EnterCode),
+            Some(Request::EnterCode {
+                code: "ABCD-EFGH-JKMN".into(),
+                direct: Some("[fd00::2]:7450".parse().unwrap())
+            })
+        );
+        assert_eq!(state.result, None);
+        assert_eq!(
+            state.update(Msg::ShowDirectCode),
+            Some(Request::ShowCode {
+                typed: true,
+                direct: true
+            })
+        );
+        state.update(Msg::Address(String::new()));
         assert_eq!(state.update(Msg::Matches), None, "nothing to compare yet");
         state.pairing.phase = Some(Phase::Compare("1234 5678".into()));
         state.update(Msg::PairName("Phone".into()));
@@ -908,8 +1023,12 @@ mod tests {
             phase: Some(Phase::Waiting),
             qr: None,
             typed: Some("ABCD-EFGH-JKMN".into()),
+            addresses: vec!["192.168.1.20:7450".into()],
         };
         state.presenting = true;
+        let _ = sections(&state);
+        state.presenting = false;
+        state.direct = true;
         let _ = sections(&state);
     }
 

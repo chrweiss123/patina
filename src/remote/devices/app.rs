@@ -19,6 +19,7 @@ use super::page::{self, Request};
 use super::pairing::{Job, Phase, Rendezvous};
 use super::policy::DeviceRules;
 use crate::i18n::{fill, tr};
+use crate::remote::paths::pair_direct::{DirectBrake, DirectRendezvous};
 use crate::{App, Message};
 
 /// How often the timer looks at connections, questions and the pairing.
@@ -43,6 +44,7 @@ fn rules() -> DeviceRules {
 pub(crate) struct State {
     registry: Registry,
     rendezvous: Option<Arc<dyn Rendezvous>>,
+    direct_brake: DirectBrake,
     job: Option<Job>,
     /// The question the confirmation card shows.
     pub(crate) asked: Option<Question>,
@@ -70,6 +72,7 @@ impl State {
                 notices,
             ),
             rendezvous: None,
+            direct_brake: DirectBrake::default(),
             job: None,
             asked: None,
         }
@@ -199,6 +202,7 @@ impl App {
     /// The page shows what the registry holds now.
     pub(crate) fn remote_devices_refresh(&mut self) {
         let presenting = self.present_masker().is_some();
+        let direct = self.remote_direct().ok();
         let state = &self.remote_devices;
         let Some(dialog) = &mut self.settings_dialog else {
             return;
@@ -209,6 +213,8 @@ impl App {
         page.rows = state.registry.list();
         page.rules = state.registry.rules();
         page.reachable = state.rendezvous.is_some();
+        page.direct_listen = direct.as_ref().is_some_and(|l| !l.is_empty());
+        page.direct = direct.is_some();
         page.presenting = presenting;
         if page.name.is_empty() {
             page.name = state.registry.name();
@@ -219,6 +225,9 @@ impl App {
                 phase: Some(job.phase()),
                 qr: shown.and_then(|shown| shown.qr.as_ref().map(|qr| qr.to_string())),
                 typed: shown.and_then(|shown| shown.typed.as_ref().map(|code| code.to_string())),
+                addresses: shown
+                    .map(|shown| shown.addresses.iter().map(|a| a.to_string()).collect())
+                    .unwrap_or_default(),
             };
         } else if matches!(page.pairing.phase, Some(Phase::Waiting | Phase::Compare(_))) {
             page.pairing = page::Pairing::default();
@@ -264,17 +273,40 @@ impl App {
                 registry.set_name(&name);
                 Task::none()
             }
-            Request::ShowCode { .. } | Request::EnterCode(_)
-                if self.remote_devices.rendezvous.is_none() =>
-            {
+            Request::ShowCode {
+                typed,
+                direct: false,
+            } => {
+                let rendezvous = self.remote_devices.rendezvous.clone();
+                self.remote_pairing_start(rendezvous.ok_or(""), |me, rendezvous| {
+                    Job::show(me, rendezvous, typed)
+                });
                 Task::none()
             }
-            Request::ShowCode { typed } => {
-                self.remote_pairing_start(|me, rendezvous| Job::show(me, rendezvous, typed));
+            Request::ShowCode { direct: true, .. } => {
+                let rendezvous = self.remote_direct().and_then(|listen| {
+                    DirectRendezvous::listen_on(
+                        &listen,
+                        super::pairing::CODE_LIFETIME,
+                        &self.remote_devices.direct_brake,
+                    )
+                    .map(|r| Arc::new(r) as Arc<dyn Rendezvous>)
+                });
+                self.remote_pairing_start(rendezvous, |me, rendezvous| {
+                    Job::show(me, rendezvous, true)
+                });
                 Task::none()
             }
-            Request::EnterCode(code) => {
-                self.remote_pairing_start(|me, rendezvous| Job::enter(me, rendezvous, &code));
+            Request::EnterCode { code, direct } => {
+                let rendezvous = match direct {
+                    None => self.remote_devices.rendezvous.clone().ok_or(""),
+                    Some(addr) => self.remote_direct().and_then(|_| {
+                        DirectRendezvous::to(addr).map(|r| Arc::new(r) as Arc<dyn Rendezvous>)
+                    }),
+                };
+                self.remote_pairing_start(rendezvous, |me, rendezvous| {
+                    Job::enter(me, rendezvous, &code)
+                });
                 Task::none()
             }
             Request::Matches { name, grant } => {
@@ -333,19 +365,37 @@ impl App {
         task
     }
 
+    /// The approved addresses of the direct path, if the policy allows pairing directly (may
+    /// be empty: then only to a typed address).
+    fn remote_direct(&self) -> Result<Vec<std::net::SocketAddr>, &'static str> {
+        crate::policy::current()
+            .remote
+            .check_direct()
+            .map(|()| self.remote_paths.paths.direct.listen.clone())
+            .map_err(|refusal| refusal.message())
+    }
+
+    /// Starts a pairing on `rendezvous` (an error text: why there is none; empty: nothing to
+    /// say, the page offered no such button).
     fn remote_pairing_start(
         &mut self,
+        rendezvous: Result<Arc<dyn Rendezvous>, &'static str>,
         start: impl FnOnce(Arc<patina_link::DeviceIdentity>, Arc<dyn Rendezvous>) -> Result<Job, String>,
     ) {
         let state = &mut self.remote_devices;
-        let (Some(me), Some(rendezvous)) = (state.registry.identity(), state.rendezvous.clone())
-        else {
+        let Some(me) = state.registry.identity() else {
             return;
         };
+        if rendezvous.as_ref().is_err_and(|why| why.is_empty()) {
+            return;
+        }
         if let Some(old) = state.job.take() {
             old.abort();
         }
-        match start(me, rendezvous) {
+        match rendezvous
+            .map_err(str::to_owned)
+            .and_then(|rendezvous| start(me, rendezvous))
+        {
             Ok(job) => state.job = Some(job),
             Err(why) => {
                 if let Some(dialog) = &mut self.settings_dialog {
@@ -465,7 +515,10 @@ mod tests {
         let meeting = Arc::new(Meeting::default());
         app.remote_devices
             .set_rendezvous(Some(Arc::new(Shared(meeting.clone()))));
-        let _ = app.remote_devices_request(Request::ShowCode { typed: true });
+        let _ = app.remote_devices_request(Request::ShowCode {
+            typed: true,
+            direct: false,
+        });
         app.remote_devices_refresh();
         let code = app
             .settings_dialog
@@ -513,5 +566,53 @@ mod tests {
         // thread (the keyring may have to be unlocked first).
         assert!(registry.list().is_empty());
         assert!(app.remote_devices.job.is_none());
+    }
+
+    #[test]
+    fn the_page_pairs_directly_without_a_relay() {
+        let mut app = crate::test_env::app();
+        app.open_settings();
+        let id = &identities()[0];
+        app.remote_devices
+            .registry()
+            .install_identity(
+                patina_link::DeviceIdentity::from_parts(&id.secret_bytes(), id.public().clone())
+                    .unwrap(),
+            )
+            .unwrap();
+        let page = |app: &crate::App| app.settings_dialog.as_ref().unwrap().remote_devices.clone();
+        // No relay and no approved address: only entering a code at a typed address.
+        app.remote_devices_refresh();
+        assert!(page(&app).direct && !page(&app).direct_listen && !page(&app).reachable);
+        let _ = app.remote_devices_request(Request::ShowCode {
+            typed: true,
+            direct: true,
+        });
+        assert!(app.remote_devices.job.is_none(), "nothing to listen on");
+        app.remote_paths.paths.direct.listen = vec!["127.0.0.1:0".parse().unwrap()];
+        app.remote_devices_refresh();
+        assert!(page(&app).direct_listen);
+        let _ = app.remote_devices_request(Request::ShowCode {
+            typed: true,
+            direct: true,
+        });
+        app.remote_devices_refresh();
+        let shown = page(&app).pairing;
+        let addr: std::net::SocketAddr = shown.addresses[0].parse().unwrap();
+        assert!(addr.ip().is_loopback() && addr.port() != 0);
+        let other = &identities()[1];
+        let other = Arc::new(
+            patina_link::DeviceIdentity::from_parts(&other.secret_bytes(), other.public().clone())
+                .unwrap(),
+        );
+        let to = crate::remote::paths::pair_direct::DirectRendezvous::to(addr).unwrap();
+        let enterer = Job::enter(other, Arc::new(to), &shown.typed.unwrap()).unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        while !matches!(page(&app).pairing.phase, Some(Phase::Compare(_))) {
+            assert!(std::time::Instant::now() < until, "{:?}", enterer.phase());
+            let _ = app.remote_devices_message(Msg::Tick);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = app.remote_devices_request(Request::CancelPairing);
     }
 }

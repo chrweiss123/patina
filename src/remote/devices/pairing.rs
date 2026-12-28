@@ -2,7 +2,8 @@
 //! A pairing as the user does it: this device shows a code (QR code, or a code to type) and
 //! waits, or the user enters the other device's code. The messages are `patina_link::pairing`
 //! (CPace confirms the code, the hybrid post-quantum KEM gives the keys); this module runs them
-//! on a background thread over a [`Rendezvous`] of the connection layer and hands the result to
+//! on a background thread over a [`Rendezvous`] of the connection layer (the relays, or the
+//! direct path when the user pairs directly) and hands the result to
 //! the page: the short authentication string both users compare. The pairing is stored only
 //! when the user says the digits match on both screens ([`Job::confirm`]); "they differ" or
 //! cancelling throws the result away and burns the code.
@@ -45,6 +46,16 @@ pub trait Rendezvous: Send + Sync {
     fn connect(&self, invite: &PairingInvite) -> io::Result<Box<dyn PairingChannel>>;
     /// The name of the relay to put into QR codes as a hint (`None`: none).
     fn relay_hint(&self) -> Option<String>;
+    /// The addresses the other device may connect to (the direct path; else none).
+    fn listening(&self) -> Vec<std::net::SocketAddr> {
+        Vec::new()
+    }
+    /// What the user reads when the other device cannot be reached.
+    fn unreachable(&self) -> &'static str {
+        tr("No relay could be reached for the pairing.")
+    }
+    /// The pairing of a shown code ended (`ok`: both sides have the result).
+    fn finished(&self, _ok: bool) {}
 }
 
 /// Where a pairing stands.
@@ -74,6 +85,8 @@ pub struct Shown {
     pub qr: Option<Zeroizing<String>>,
     /// `ABCD-EFGH-JKMN`.
     pub typed: Option<Zeroizing<String>>,
+    /// Where the other device connects on the direct path (else empty).
+    pub addresses: Vec<std::net::SocketAddr>,
 }
 
 impl std::fmt::Debug for Job {
@@ -171,20 +184,25 @@ impl Job {
         let shown = Shown {
             qr: (!typed).then(|| invite.qr_payload()),
             typed: invite.short_code(),
+            addresses: rendezvous.listening(),
         };
         let job = Job::new(Some(shown));
         job.spawn(move |cancel| {
-            let mut channel = rendezvous
-                .listen(&invite)
-                .map_err(|_| failed(tr("No relay could be reached for the pairing.")))?;
-            let responder = PairingResponder::new(invite);
-            let p1 = receive(channel.as_mut(), cancel, CODE_LIFETIME)?;
-            let (wait, p2) = responder.accept(&me, &p1).map_err(|_| wrong_code())?;
-            channel
-                .send(&p2)
-                .map_err(|_| failed(tr("The connection to the other device was lost.")))?;
-            let p3 = receive(channel.as_mut(), cancel, STEP_TIMEOUT)?;
-            wait.finish(&me, &p3).map_err(|_| wrong_code())
+            let outcome = (|| {
+                let mut channel = rendezvous
+                    .listen(&invite)
+                    .map_err(|_| failed(rendezvous.unreachable()))?;
+                let responder = PairingResponder::new(invite);
+                let p1 = receive(channel.as_mut(), cancel, CODE_LIFETIME)?;
+                let (wait, p2) = responder.accept(&me, &p1).map_err(|_| wrong_code())?;
+                channel
+                    .send(&p2)
+                    .map_err(|_| failed(tr("The connection to the other device was lost.")))?;
+                let p3 = receive(channel.as_mut(), cancel, STEP_TIMEOUT)?;
+                wait.finish(&me, &p3).map_err(|_| wrong_code())
+            })();
+            rendezvous.finished(outcome.is_ok());
+            outcome
         });
         Ok(job)
     }
@@ -201,7 +219,7 @@ impl Job {
         job.spawn(move |cancel| {
             let mut channel = rendezvous
                 .connect(&invite)
-                .map_err(|_| failed(tr("No relay could be reached for the pairing.")))?;
+                .map_err(|_| failed(rendezvous.unreachable()))?;
             let (initiator, p1) = PairingInitiator::start(invite).map_err(|_| wrong_code())?;
             channel
                 .send(&p1)

@@ -10,7 +10,8 @@
 //! by the pairing protocol (the code is never sent), so a relay sees only addresses and
 //! ciphertext.
 //!
-//! The direct path is not used for pairing: an invite carries no network address.
+//! A pairing on the direct path, without a relay, is [`super::pair_direct`]: an invite carries
+//! no network address, so the user types it.
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
