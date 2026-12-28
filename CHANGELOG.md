@@ -40,6 +40,7 @@ nothing is fetched from the network.
 - AI assistant: tokens and passwords are redacted before anything is sent, by default. Other categories stay your choice, and redaction can still be switched off; an ai-levels.toml that already says `redact = false` keeps it off.
 - A sharing connection turns red only for a renewed device key, not for a renewed key-exchange key.
 - `policy.example.toml` shows `[remote]`, `[library]` and `[ai] agent`.
+- An idle window no longer wakes up every 2 seconds for the Git info: it looks at the panes only after something happened (output, a key, a command's end, a tab switch).
 - A tmux pane's terminal is at most 1000 columns × 1000 lines; larger panes are shown cut to that size.
 
 ### Fixed
