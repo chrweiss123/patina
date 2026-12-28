@@ -5152,6 +5152,31 @@ mod tests {
         );
     }
 
+    /// API 4: a command the user started publishes too, unless the plugin may read the screen.
+    #[test]
+    fn api_4_commands_publish_when_the_plugin_cannot_read_the_screen() {
+        let four = FEED.replace("api = 2", "api = 4");
+        let reader = four
+            .replace("name = \"feed\"", "name = \"reader\"")
+            .replace("\"palette\"]", "\"palette\", \"screen.read\"]");
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::with(
+            vec![
+                fixtures::installed_from(&four),
+                fixtures::installed_from(&reader),
+            ],
+            Arc::new(Fake::default()),
+        );
+        reply_of(&mut app, "feed", Kind::Command, &publish("alarms", 4));
+        assert_eq!(channels_of(&app, "feed")["feed.alarms"]["data"]["count"], 4);
+        reply_of(&mut app, "reader", Kind::Command, &publish("alarms", 5));
+        assert_eq!(channels_of(&app, "reader"), serde_json::Value::Null);
+        assert_eq!(
+            fixtures::outcomes(&app, Right::Palette),
+            [Outcome::Ok, Outcome::Failed]
+        );
+    }
+
     #[test]
     fn channels_carry_what_a_plugin_publishes_to_the_plugins_allowed_to_read_it() {
         let mut app = crate::test_env::app();

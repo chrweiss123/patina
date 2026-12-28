@@ -2049,6 +2049,15 @@ line two"
     }
 
     #[test]
+    fn the_api_4_fuzz_seed_is_a_good_answer_of_api_4_only() {
+        let seed = include_bytes!("../../fuzz/corpus/plugin_ui_tree/v4-seed");
+        let answer = parse_answer(seed, 4).unwrap();
+        assert_eq!(answer.actions.len(), 5);
+        assert!(answer.tree.unwrap().table("t").unwrap().expandable);
+        assert!(parse_answer(seed, 3).is_err());
+    }
+
+    #[test]
     fn events_read_as_the_plugin_api_says() {
         assert_eq!(Event::Open.to_json(), json!({"event": "open"}));
         assert_eq!(

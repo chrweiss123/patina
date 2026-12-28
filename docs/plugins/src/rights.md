@@ -24,6 +24,7 @@ refused and written to the action log as "refused".
 | `pane.git` | 2 (Patina 2.0) | **off** | the Git repository of the focused local pane: branch, upstream, remote host and path |
 | `notify` | 3 | on | desktop notifications, named with the plugin ([Desktop notifications](display.md#desktop-notifications)) |
 | `panel` | 3 | on | sidebars of its own (`[[panel]]`), drawn by Patina; see [Sidebars](panels.md) |
+| `clipboard` | 4 | on | text to the clipboard from a sidebar, after a click ([Sidebars](panels.md#api-4)) |
 | `files` | – | never | known, always refused in this version (a save or open dialog needs no right: [Files](files.md)) |
 | `programs` | – | never | known, always refused in this version |
 
@@ -132,6 +133,12 @@ API 3: sidebars of its own, declared with `[[panel]]` (the right and the tables 
 Patina draws them; their answers may open a pane to a host, put a line into the input editor,
 run one of the plugin's commands (with that command's rights) or show another of its sidebars.
 See [Sidebars](panels.md).
+
+### `clipboard`
+
+API 4: a sidebar's answer may put a text into the clipboard (`copy`), only after something the
+user started (opening, a click, a row action, a submit). It goes through Patina's clipboard
+history, which keeps no secrets, and presentation mode masks it.
 
 ### `pane.git`
 

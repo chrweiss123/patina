@@ -1216,6 +1216,13 @@ mod sdk_hidden;
 #[allow(dead_code, reason = "only the icon names are compared")]
 mod sdk_display;
 
+/// What the SDK's `display.rs` names of its `panel` module (only a colour of a counter).
+#[cfg(test)]
+mod panel {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+    pub struct Color;
+}
+
 /// The SDK's copy of the limits (examples/plugins/sdk), checked below.
 #[cfg(test)]
 #[path = "../../examples/plugins/sdk/src/limits.rs"]

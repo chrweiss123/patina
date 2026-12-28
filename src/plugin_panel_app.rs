@@ -1587,7 +1587,14 @@ fn widest(table: &ui::Table) -> Vec<(f32, f32)> {
     let mut widest = vec![(0.0_f32, 0.0_f32); table.columns.len()];
     for row in &table.rows {
         for (cell, widest) in row.cells.iter().zip(&mut widest) {
-            let em = crate::titlebar::text_width(&cell.text, 1.0);
+            let mut em = crate::titlebar::text_width(&cell.text, 1.0);
+            // API 4: a second line (smaller) and bold text.
+            if let Some(sub) = &cell.sub {
+                em = em.max(crate::titlebar::text_width(sub, 1.0));
+            }
+            if cell.style.bold || cell.style.mono {
+                em *= 1.1;
+            }
             if cell.badge {
                 widest.1 = widest.1.max(em);
             } else {

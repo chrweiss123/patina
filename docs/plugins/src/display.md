@@ -62,6 +62,7 @@ is up, the plugin stops or loses the right.
 | `tip` | no | the tooltip (at most 300 characters), below the plugin's name |
 | `click` | no | `{"command": "<id>"}` or `{"panel": "<id>"}`, as the button of a notice |
 | `secs` | no | 1 to 86400: the element goes after this long; without it, it stays |
+| `counters` | no | API 4: up to 4 numbers after the text, each in a colour of its own: `[{"count": 3, "color": "danger"}]` (colours as in [Sidebars](panels.md#elements)); enough without a text or icon |
 
 `{"header": null}` takes the element away. The element may change twice a second at most.
 Elements that do not fit into the header are left out (the tabs keep their room).

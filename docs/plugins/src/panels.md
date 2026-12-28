@@ -67,7 +67,7 @@ Besides these, the answer may start, change or stop timers (`timers`, see [Timer
 ask for requests (`fetch` and `state`, see above) and, after an event the user started (`open`,
 `click`, `row_action`, `form_submit`), for a save or open dialog (`file`, see
 [Files](files.md)). Other members are ignored; an action of another kind (`send`, `status`,
-`publish`) in `actions` refuses the answer.
+and before API 4 `publish`) in `actions` refuses the answer.
 
 An answer `{"error": "…"}` shows your message in the sidebar. A tree that breaks a rule is
 refused whole with a message that names the place (`panel[1].rows[17].cells[2]: an unknown
@@ -165,6 +165,36 @@ thousand rows stay smooth.
 | `{"command": {"id": "sync"}}` | runs one of your `[[command]]`s, with its rights (`palette`, and `screen.read` / `pane.send` if it uses them); only in answers to `open`, `click`, `row_action` and `form_submit` (what the user started), otherwise refused |
 | `{"open_panel": {"id": "filters"}}` | shows another of your sidebars, only in answers to `open`, `click`, `row_action` and `form_submit` (its `open` counts as the user's); in the answer to the `open` of a sidebar shown this way, a further `open_panel` is not followed (so two sidebars never open each other without end) |
 | `{"notice": {...}}`, `{"header": {...}}`, `{"notify": {...}}` | a notice, the header element (right `status`), a desktop notification (right `notify`), exactly as in the answers of other calls ([Notices, header element and desktop notifications](display.md)) |
+
+## API 4
+
+A plugin with `api = 4` gets more; for an older plugin these keys are not read and the new
+types, colours and actions are unknown (as before).
+
+- **Colours**: `yellow`, `orange` and `purple` too, wherever a `color` goes.
+- **Buttons** and table `actions`: `color` (a colour of its own instead of `style`), `variant`
+  (`solid`, `soft`, `ghost`) and `disabled` (dimmed, a click does nothing).
+- **Tiles**: `{"type": "tiles", "items": [{"id", "label", "value", "color"}]}`, at most 200;
+  a tile with an `id` is clicked like a button (`click`). A badge with an `id` too.
+- **Cells**: `style` (`bold`, `dim`, `mono`, or a list of them) and `sub` (a second, dimmed
+  line, found by the filter too). A table with a `sub` anywhere has lines two high.
+- **Unfolding rows**: with `"expandable": true` a row with `detail` or actions gets ▸; it
+  unfolds its details in `detail_columns` columns (1 to 4, default 2) and its actions in place,
+  instead of below the table.
+- **Forms**: new field types and `inline` ([Forms](forms.md)); typing in a `live` form reaches
+  you 300 ms after the last key, not with every key.
+
+Actions of API 4:
+
+| Action | What Patina does |
+|---|---|
+| `{"open_host": {..., "target": "tab", "live": true}}` | `target`: `pane` (beside the focused one, the default), `split` (below it) or `tab`; `live: true` protects the pane as a live host whatever its name (it never lifts a protection) |
+| `{"open_settings": {}}` | opens your page in Patina's settings; only after something the user started |
+| `{"copy": {"text": "10.0.0.1"}}` | the text into the clipboard, through the clipboard history (right `clipboard`); at most 64 KiB, no control characters but line breaks and tabs; only after something the user started |
+| `{"publish": {"channel": "alarms", "data": {...}}}` | publishes in your channel (right `channel.publish`, its size and rate limits), from any sidebar answer: a sidebar call never carries what a pane shows |
+
+Also in API 4, a `command` answer may publish when the plugin lacks `screen.read` (a command
+of such a plugin cannot hold what a pane shows).
 
 ## Forms
 
