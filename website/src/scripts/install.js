@@ -12,7 +12,7 @@ for (const root of document.querySelectorAll('[data-install]')) {
   for (const button of root.querySelectorAll('[data-copy]')) {
     const label = button.textContent;
     button.addEventListener('click', async () => {
-      const code = button.closest('[data-panel]').querySelector('code').textContent;
+      const code = button.closest('[data-panel]').querySelector('pre code').textContent;
       let text = button.dataset.done;
       try {
         await navigator.clipboard.writeText(code);

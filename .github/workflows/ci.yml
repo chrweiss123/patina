@@ -16,10 +16,14 @@
 name: CI
 
 on:
+  # The website has its own workflow (website.yml): a change to it alone does not run this one.
+  # Path filters do not apply to tag pushes, so releases always run.
   push:
     branches: [main]
     tags: ['v*']
+    paths-ignore: ['website/**', '.github/workflows/website.yml']
   pull_request:
+    paths-ignore: ['website/**', '.github/workflows/website.yml']
   workflow_dispatch:
     inputs:
       quick:

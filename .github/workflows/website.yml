@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Builds the website (website/) and copies it to the server with rsync over SSH; see
+# website/DEPLOY.md. The pages read README, CHANGELOG and ROADMAP, so those trigger it too.
+# Without the four secrets of the environment "website" it only builds and checks.
+name: Website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - '.github/workflows/website.yml'
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'ROADMAP.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deployment at a time; a running one is never cut off.
+concurrency:
+  group: website
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and deploy
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: website
+    defaults:
+      run:
+        working-directory: website
+    env:
+      ASTRO_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - run: npm run check
+      - name: Deploy
+        env:
+          SSH_KEY: ${{ secrets.WEBSITE_SSH_KEY }}
+          SSH_HOST: ${{ secrets.WEBSITE_SSH_HOST }}
+          SSH_PORT: ${{ secrets.WEBSITE_SSH_PORT }}
+          KNOWN_HOSTS: ${{ secrets.WEBSITE_KNOWN_HOSTS }}
+        run: |
+          if [ -z "$SSH_KEY" ] || [ -z "$SSH_HOST" ] || [ -z "$SSH_PORT" ] || [ -z "$KNOWN_HOSTS" ]; then
+            echo "::notice::Deployment skipped: the WEBSITE_* secrets are not set."
+            exit 0
+          fi
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          umask 077
+          printf '%s\n' "$SSH_KEY" > "$dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
+          # The host key is pinned by the secret; an unknown or changed one stops here.
+          rsync -rlt --delete --delay-updates --chmod=D755,F644 \
+            -e "ssh -i $dir/key -p $SSH_PORT -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$dir/known_hosts" \
+            dist/ "patina-deploy@$SSH_HOST:./"
