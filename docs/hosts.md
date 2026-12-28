@@ -20,6 +20,8 @@ settings). Type to filter (fuzzy); each row shows its source.
   [Shared ssh connections](ssh-sharing.md).
 - History: hosts opened this way, and hosts reached with `ssh` or `tsh ssh`
   in a pane (Patina checks the pane's foreground process every 3 seconds).
+- Paired devices are listed as "Kept shells on “…”": such a row opens that device's kept
+  shells (see [Shells of a paired device](remote-devices.md#shells-of-a-paired-device)).
 
 ## Open a host list
 

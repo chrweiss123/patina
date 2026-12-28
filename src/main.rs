@@ -9300,6 +9300,12 @@ impl App {
     }
 
     fn picker_message(&mut self, message: picker::Msg) -> Task<Message> {
+        // The paired devices join the loaded hosts (their rows open their kept shells).
+        let devices = if matches!(message, picker::Msg::Loaded(..)) {
+            self.remote_shells_picker_rows()
+        } else {
+            Vec::new()
+        };
         let Some(picker) = self.w.picker.as_mut() else {
             return Task::none();
         };
@@ -9315,6 +9321,10 @@ impl App {
             }
             picker::Msg::User(user) => picker.user = user,
             picker::Msg::Loaded(id, result) => {
+                let result = result.map(|(mut hosts, errors, extras)| {
+                    hosts.extend(devices);
+                    (hosts, errors, extras)
+                });
                 picker.loaded(id, result);
                 // The plugins' host sources: their failures count as every call's do.
                 self.plugin_host_outcomes();
@@ -9342,7 +9352,20 @@ impl App {
             return Task::none();
         };
         self.w.picker = None;
-        self.open_hosts(open.name, open.hosts, open.user)
+        // A paired device's row opens its kept shells, never a connection to its name.
+        let (devices, hosts): (Vec<_>, Vec<_>) =
+            open.hosts.into_iter().partition(picker::is_device_row);
+        let shells = match devices
+            .first()
+            .and_then(|row| self.remote_shells_picked(row))
+        {
+            Some(device) => self.run_command(palette_entries::Command::RemoteShells(device)),
+            None => Task::none(),
+        };
+        if hosts.is_empty() {
+            return shells;
+        }
+        Task::batch([shells, self.open_hosts(open.name, hosts, open.user)])
     }
 
     /// Looks for ssh/tsh connections started in a pane (the pane's foreground

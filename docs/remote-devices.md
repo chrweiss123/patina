@@ -88,8 +88,8 @@ connections run.
 
 ## Shells of a paired device
 
-**Shells** beside a device (or "Kept shells on “…”…" in the command palette) connects to that
-device and lists the shells its session service keeps (see
+**Shells** beside a device (or "Kept shells on “…”" in the command palette or the host
+picker) connects to that device and lists the shells its session service keeps (see
 [Persistent sessions](persistent-sessions.md)): the pane's name and host there, the size, when
 it was last active, and whether a window or another device shows it now.
 
