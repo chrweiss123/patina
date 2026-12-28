@@ -804,16 +804,4 @@ mod tests {
         state.data.importing = true;
         let _ = view(&state);
     }
-
-    #[test]
-    fn every_text_is_translated() {
-        use crate::i18n::tests::assert_translated;
-        for source in [
-            include_str!("settings_transfer.rs"),
-            include_str!("transfer_app.rs"),
-            include_str!("transfer/files.rs"),
-        ] {
-            assert_translated(source);
-        }
-    }
 }

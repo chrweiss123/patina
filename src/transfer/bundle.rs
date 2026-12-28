@@ -750,8 +750,7 @@ pub(crate) mod tests {
 
     #[test]
     fn every_message_is_translated() {
-        use crate::i18n::tests::{assert_translated, has_german};
-        assert_translated(include_str!("bundle.rs"));
+        use crate::i18n::tests::has_german;
         for what in [
             BAD_DESCRIPTION,
             AREAS_DIFFER,

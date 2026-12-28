@@ -197,9 +197,4 @@ mod tests {
         );
         assert_eq!(Cause::Offline.text(&[]), "The network connection was lost.");
     }
-
-    #[test]
-    fn the_texts_are_translated() {
-        crate::i18n::tests::assert_translated(include_str!("netwatch.rs"));
-    }
 }

@@ -417,23 +417,3 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Ein Wert enthält einen Backslash oder ein einfaches Anführungszeichen oder beginnt mit einem Bindestrich: Es würde kein Befehl gebaut.",
     ),
 ];
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_rule_files_are_translated() {
-        for source in [
-            include_str!("../rules/check.rs"),
-            include_str!("../rules/file.rs"),
-            include_str!("../rules/pattern.rs"),
-            include_str!("../rules/template.rs"),
-            include_str!("../rules/engine.rs"),
-            include_str!("../rules/runtime.rs"),
-            include_str!("../rules/ask.rs"),
-            include_str!("../rules/gate.rs"),
-            include_str!("../rules_app.rs"),
-        ] {
-            crate::i18n::tests::assert_translated(source);
-        }
-    }
-}

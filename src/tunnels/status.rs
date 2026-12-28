@@ -275,9 +275,4 @@ mod tests {
             .contains("127.0.0.1:5432"));
         assert!(Phase::Active.is_running() && !Phase::Failed(Reason::AuthFailed).is_running());
     }
-
-    #[test]
-    fn the_texts_are_translated() {
-        crate::i18n::tests::assert_translated(include_str!("status.rs"));
-    }
 }

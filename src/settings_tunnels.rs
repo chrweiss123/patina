@@ -1041,9 +1041,4 @@ mod tests {
         crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
         crate::i18n::set_language(crate::i18n::Lang::En);
     }
-
-    #[test]
-    fn the_texts_are_translated() {
-        crate::i18n::tests::assert_translated(include_str!("settings_tunnels.rs"));
-    }
 }

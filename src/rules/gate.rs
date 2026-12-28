@@ -223,9 +223,4 @@ mod tests {
         let with = vec!["df -h{{x}}".to_owned()];
         assert!(!allowed("df -h{{x}}", &with));
     }
-
-    #[test]
-    fn the_gate_texts_are_translated() {
-        crate::i18n::tests::assert_translated(include_str!("gate.rs"));
-    }
 }

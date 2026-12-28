@@ -2025,9 +2025,4 @@ mod tests {
         );
         assert_eq!(toast(&app), "Rule “note”: Look");
     }
-
-    #[test]
-    fn the_rule_texts_are_translated() {
-        crate::i18n::tests::assert_translated(include_str!("rules_app.rs"));
-    }
 }

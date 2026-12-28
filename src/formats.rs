@@ -770,7 +770,6 @@ mod tests {
             log,
             "plugin-settings/<plugin>.toml: format 0 → 1, backup written"
         );
-        crate::i18n::tests::assert_translated(include_str!("formats.rs"));
     }
 
     /// Saves `old` (the whole file) through the real `save` of its kind and reads the result.

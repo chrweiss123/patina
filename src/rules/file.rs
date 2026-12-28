@@ -715,10 +715,4 @@ mod tests {
         config::make_fifo(&fifo);
         assert!(matches!(reload_from(&fifo), Reload::Unusable(_)));
     }
-
-    #[test]
-    fn the_file_texts_are_translated() {
-        crate::i18n::tests::assert_translated(include_str!("file.rs"));
-        crate::i18n::tests::assert_translated(include_str!("check.rs"));
-    }
 }

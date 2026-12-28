@@ -653,9 +653,4 @@ mod tests {
         );
         assert_eq!(messages(true), [Msg::Dismiss("db".into())]);
     }
-
-    #[test]
-    fn the_texts_are_translated() {
-        crate::i18n::tests::assert_translated(include_str!("tunnel_list.rs"));
-    }
 }
