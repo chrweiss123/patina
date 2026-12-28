@@ -124,6 +124,24 @@ def gate(env):
     return run.returncode == 0
 
 
+def expression(text, github):
+    """The value of a ${{ }} expression made of github.*, literals, ==, !=, !, && and ||."""
+    code = re.sub(r"github\.([a-z_]+)", r"github['\1']", text)
+    code = code.replace("&&", " and ").replace("||", " or ")
+    code = re.sub(r"!(?!=)", " not ", code)
+    return eval(code, {"__builtins__": {}}, {"github": github})
+
+
+def concurrency(name, github):
+    """(group, cancel-in-progress) of the workflow `name` for a run with the context `github`."""
+    text = read(name)
+    group = re.search(r"(?m)^  group: (.*)$", text).group(1)
+    group = re.sub(r"\$\{\{(.*?)\}\}", lambda m: str(expression(m.group(1), github)), group)
+    cancel = re.search(r"(?m)^  cancel-in-progress: (.*)$", text).group(1)
+    cancel = re.sub(r"^\$\{\{(.*)\}\}$", lambda m: str(expression(m.group(1), github)), cancel)
+    return group, cancel.lower() == "true"
+
+
 class Workflows(unittest.TestCase):
     def test_shared_pins_agree(self):
         seen = {}
@@ -192,6 +210,25 @@ class Workflows(unittest.TestCase):
         self.assertFalse(gate({"RESULTS": "success skipped", "DRY_RUN": "true"}))
         self.assertFalse(gate({"RESULTS": "skipped", "DRY_RUN": "true", "PLAIN": ""}))
         self.assertTrue(gate({"RESULTS": "skipped", "DRY_RUN": "true", "PLAIN": "false"}))
+
+    def test_main_and_tags_are_never_cancelled(self):
+        # A group allows one running and one pending run: a third run cancels the pending one,
+        # whatever cancel-in-progress says. Runs of main and of tags get a group of their own.
+        for name, workflow, caller in (("ci.yml", "CI", "Nightly"), ("checks.yml", "Checks", "CI")):
+            for ref, kind in (("refs/heads/main", "branch"), ("refs/tags/v2.1.0", "tag")):
+                runs = [concurrency(name, {"workflow": workflow, "ref": ref, "ref_type": kind,
+                                           "run_id": run_id}) for run_id in ("1", "2")]
+                self.assertNotEqual(runs[0][0], runs[1][0], f"{name} {ref}")
+            # Called (ci.yml by nightly.yml, checks.yml by ci.yml): a group of its own.
+            caller = {"workflow": caller, "ref": "refs/heads/p27-x", "ref_type": "branch"}
+            self.assertNotEqual(concurrency(name, {**caller, "run_id": "1"})[0],
+                                concurrency(name, {**caller, "run_id": "2"})[0], name)
+            # A new push to a pull request or work branch cancels the outdated run.
+            for ref in ("refs/pull/7/merge", "refs/heads/p27-x"):
+                runs = [concurrency(name, {"workflow": workflow, "ref": ref, "ref_type": "branch",
+                                           "run_id": run_id}) for run_id in ("1", "2")]
+                self.assertEqual(runs[0][0], runs[1][0], f"{name} {ref}")
+                self.assertTrue(runs[1][1], f"{name} {ref}")
 
     def test_the_filter_patterns(self):
         self.assertTrue(glob_regex("**.md").fullmatch("docs/a/b.md"))

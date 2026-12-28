@@ -48,10 +48,11 @@ permissions:
   contents: read
 
 # A new push cancels the outdated run of the same pull request (or a run by hand of the same
-# branch); main and tags are never cancelled. Called by nightly.yml: its own group.
+# branch). Main, tags and the calls by nightly.yml get a group per run: never cancelled (a
+# shared group would also cancel a pending run when a third one starts).
 concurrency:
-  group: ci-${{ github.workflow == 'CI' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref_type != 'tag' }}
+  group: ci-${{ github.workflow == 'CI' && github.ref != 'refs/heads/main' && github.ref_type != 'tag' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 env:
   # RUST_TOOLCHAIN and RUSTUP_* also in checks.yml and docs.yml (ci/test_workflows.py).
