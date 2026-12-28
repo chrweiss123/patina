@@ -1108,3 +1108,22 @@ fn the_context_menu_opens_the_agent_for_its_pane_and_reach_chooses_panes() {
     assert!(app.w.agent.involves(first) && app.w.agent.involves(second));
     let _ = app.view();
 }
+
+#[test]
+fn opening_the_agent_again_works_in_the_focused_pane_not_an_old_context_menu_pane() {
+    let server = Server::start();
+    server.set_reply("Done.");
+    let dir = TempDir::new();
+    let mut app = app_with(&server, &dir.join("state"));
+    let first = app.focused().id;
+    app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+    let second = app.focused().id;
+    let _ = app.update(Message::Menu(crate::menu::Message::AiAssist(first)));
+    ui(&mut app, Msg::NewRun);
+    // Opened again from the palette (or the chat) while `second` has the focus: the run
+    // goes to the focused pane, not to the one of the earlier context menu.
+    start(&mut app, "check");
+    run_once(&mut app);
+    let targets: Vec<PaneId> = run(&app).targets.iter().map(|t| t.pane).collect();
+    assert_eq!(targets, [second]);
+}

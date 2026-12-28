@@ -148,7 +148,19 @@ impl App {
 
     pub(crate) fn agent_message(&mut self, message: Msg) -> Task<Message> {
         match message {
-            Msg::Open => return self.agent_show(),
+            Msg::Open => {
+                // Only the context menu names a pane; opened otherwise, "This pane" is the
+                // focused one again (no pane of an earlier context menu).
+                let state = &mut self.w.agent;
+                if state
+                    .run
+                    .as_ref()
+                    .is_none_or(|run| run.phase == Phase::Stopped)
+                {
+                    state.target = None;
+                }
+                return self.agent_show();
+            }
             Msg::OpenFor(pane) => {
                 let state = &mut self.w.agent;
                 if state
