@@ -216,6 +216,9 @@ fn step(
                 port,
             }) => {
                 *pane = PaneEnd::new(port);
+                if pane.is_none() {
+                    continue;
+                }
                 match id {
                     Some(id) => ShellMsg::Attach { id, cols, rows },
                     None => ShellMsg::Spawn { cols, rows },

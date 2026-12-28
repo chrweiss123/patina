@@ -1201,6 +1201,12 @@ forward secret.
   in both directions at once. A device paired as "Own device" with every right
   can do what you can do in your shells: give that level only to your own
   devices.
+- **The device whose kept shells you open** sends a list and terminal output.
+  The list is parsed with limits (at most 256 shells; a name or host at most
+  48 bytes, refused with a control or invisible character); the output goes
+  into a terminal that answers no queries back to it, as for tmux panes. Such
+  a tab cannot be shared onwards: who may see that shell is the other device's
+  decision.
 - **A guest** pairs with a one-time code and digit comparison, needs a
   confirmation on every connection and only watches. Its right to type is a
   ceiling: it counts only after the sharer allowed it in that share, and it
