@@ -107,6 +107,7 @@ mod netwatch;
 mod notes_app;
 mod notify;
 mod osc133;
+mod outdiff;
 mod overlay;
 mod palette;
 mod palette_entries;
