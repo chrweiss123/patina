@@ -31,6 +31,9 @@ nothing is fetched from the network.
 ### Changed
 
 - Presentation mode and the AI classification levels moved to Security & privacy › Privacy. One instance, log level and software rendering moved to Advanced › System. The AI levels and the semantic search show only once an AI provider is set up.
+- CI: fast checks on every push to a work branch (`checks.yml`, the same as `scripts/ci-local.sh`), the full run for main, tags and pull requests to main, a nightly run with the soak test and longer fuzzing, and the release as its own workflow with a dry run.
+- CI: tests with cargo-nextest in parallel in three parts; every test is ended after 60 seconds and every job has a time limit, so a hanging test can no longer hold a run for hours.
+- CI: fuzzing in four shard jobs, one smoke image per package kind on pull requests (all images on tags and nightly), and a cache for the Rust builds.
 
 ### Security
 
