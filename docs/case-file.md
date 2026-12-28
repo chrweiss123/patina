@@ -109,20 +109,24 @@ incomplete; the entries before it are still shown. A broken case can be read and
 but nothing more is added to it.
 
 The JSON export holds every entry with `prev` and `hash`; without redaction its entries,
-with `"v": "patina-case-1"` added, are again lines of a valid case file.
+with `"v": "patina-case-1"` added, are again lines of a valid case file. An export in which
+something was redacted has no hashes (`head` is empty, the entries have no `prev` and
+`hash`): see the limits below.
 
 ## Limits
 
 - The chain makes changes visible, it does not prevent them: whoever can write the file can
   cut off entries at the end or rewrite it from some entry on with new hashes. Note the
-  **head hash** and the number of entries (shown on the card and in every export) somewhere
-  else — in a ticket, a mail — and compare them later (**Compare** on the card).
+  **head hash** and the number of entries (shown on the card and in every unredacted
+  export) somewhere else — in a ticket, a mail — and compare them later (**Compare** on the card).
 - The lock is advisory: it orders Patina processes, other programs can still write the
   file (the chain shows it).
 - At most 10,000 entries per case, 256 KB of text per entry (longer output is cut and
   marked `[…]`), 64 MB per file.
-- The hashes are those of the file as written. Redacted values no longer match them; only an
-  export without redaction can be checked against its hashes.
+- An export in which something was redacted leaves out every hash and the head hash. Each
+  hash covers a whole entry: with the rest of the entry shown, a redacted value with few
+  candidates (an address, a host of a known inventory) could be found again by hashing each
+  candidate. An export without redaction has them all and can be checked against them.
 - Notes, panes and bookmarks are added only when you add them: nothing is collected on its
   own, and keystrokes are never recorded.
 

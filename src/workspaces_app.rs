@@ -96,7 +96,8 @@ impl App {
                     self.add_notice(notice);
                 }
                 if loaded.workspaces != self.settings.workspaces {
-                    self.settings.workspaces = loaded.workspaces;
+                    let old = std::mem::replace(&mut self.settings.workspaces, loaded.workspaces);
+                    self.follow_active_workspace(&old);
                     self.dialog_reload();
                 }
             }
@@ -160,7 +161,16 @@ impl App {
         if !space.layout.is_empty() {
             tasks.push(self.open_layout(&space.layout));
         }
-        let hosts = workspace_hosts(&space, &hosts::lists::saved(), hosts::launch::own_user());
+        let lists = hosts::lists::saved();
+        for name in &space.host_lists {
+            if !lists.iter().any(|list| same_name(&list.name, name)) {
+                self.add_notice(fill(
+                    tr("The host list “{name}” no longer exists."),
+                    &[("name", &crate::palette_entries::plain(name))],
+                ));
+            }
+        }
+        let hosts = workspace_hosts(&space, &lists, hosts::launch::own_user());
         if !hosts.is_empty() {
             tasks.push(self.open_workspace_hosts(&space.name, hosts));
         }
@@ -188,6 +198,27 @@ impl App {
         let focus = iced::widget::operation::focus(dialog.editor_id.clone());
         self.w.host_dialog = Some(dialog);
         focus
+    }
+
+    /// The workspaces changed (from `old`): the active one follows a rename (the same place in
+    /// a list of the same length, a name `old` did not have) and ends when it is gone, so a
+    /// workspace that gets its name later does not become active unasked.
+    pub(crate) fn follow_active_workspace(&mut self, old: &workspaces::Workspaces) {
+        let Some(name) = self.workspace.as_deref() else {
+            return;
+        };
+        let new = &self.settings.workspaces;
+        if new.get(name).is_some() {
+            return;
+        }
+        self.workspace = old
+            .list
+            .iter()
+            .position(|space| same_name(&space.name, name))
+            .filter(|_| old.list.len() == new.list.len())
+            .and_then(|index| new.list.get(index))
+            .filter(|space| old.get(&space.name).is_none())
+            .map(|space| space.name.clone());
     }
 
     /// No workspace is active any more.
@@ -379,6 +410,63 @@ mod tests {
         let dialog = app.settings_dialog.as_ref().expect("the settings");
         assert_eq!(dialog.category, settings_ui::Category::Layouts);
         assert_eq!(dialog.workspaces.selected, Some(1));
+    }
+
+    /// A workspace that is renamed stays active; one that is deleted ends, so another that
+    /// gets its name later does not become active (with its variables) unasked.
+    #[test]
+    fn the_active_workspace_follows_a_rename_and_ends_when_deleted() {
+        let mut app = test_env::app();
+        let lab = Workspace {
+            name: "Lab".into(),
+            env: vec![("WS_STAGE".into(), "lab".into())],
+            ..Workspace::default()
+        };
+        let mut settings = app.settings.clone();
+        settings.workspaces.list = vec![lab.clone()];
+        let _ = app.update(Message::settings_changed(settings));
+        let _ = app.run_command(Command::SwitchWorkspace("Lab".into()));
+        assert_eq!(app.workspace_env(), [("WS_STAGE".into(), "lab".into())]);
+
+        let mut settings = app.settings.clone();
+        settings.workspaces.list[0].name = "Lab old".into();
+        let _ = app.update(Message::settings_changed(settings));
+        assert_eq!(app.workspace.as_deref(), Some("Lab old"));
+        assert_eq!(app.workspace_env(), [("WS_STAGE".into(), "lab".into())]);
+
+        let mut settings = app.settings.clone();
+        settings.workspaces.list.clear();
+        let _ = app.update(Message::settings_changed(settings));
+        let mut settings = app.settings.clone();
+        settings.workspaces.list.push(Workspace {
+            name: "Lab old".into(),
+            env: vec![("WS_STAGE".into(), "prod".into())],
+            ..Workspace::default()
+        });
+        let _ = app.update(Message::settings_changed(settings));
+        assert_eq!(app.workspace, None);
+        assert!(app.workspace_env().is_empty());
+    }
+
+    /// A host list the workspace names that is gone is said, like a layout that is gone.
+    #[test]
+    fn switching_names_a_host_list_that_is_gone() {
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        let mut app = test_env::app();
+        app.settings.workspaces.list.push(Workspace {
+            name: "Lab".into(),
+            host_lists: vec!["Gone list".into()],
+            ..Workspace::default()
+        });
+        let _ = app.run_command(Command::SwitchWorkspace("Lab".into()));
+        assert_eq!(app.workspace.as_deref(), Some("Lab"));
+        assert!(
+            app.notices
+                .iter()
+                .any(|notice| notice == "The host list “Gone list” no longer exists."),
+            "{:?}",
+            app.notices
+        );
     }
 
     #[test]

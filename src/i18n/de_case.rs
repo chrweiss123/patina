@@ -76,8 +76,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("The case file has no entries.", "Die Fallakte hat keine Einträge."),
     (
-        "The hashes are those of the case file; redacted values no longer match them.",
-        "Die Hashes sind die der Fallakte; geschwärzte Werte passen nicht mehr zu ihnen.",
+        "Hashes left out: redacted values could be found again from them. An export without redaction has them.",
+        "Hashes weggelassen: aus ihnen ließen sich geschwärzte Werte wiederfinden. Ein Export ohne Schwärzung enthält sie.",
     ),
     ("Timeline (UTC)", "Zeitleiste (UTC)"),
     ("Exported", "Exportiert"),

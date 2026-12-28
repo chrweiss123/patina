@@ -86,6 +86,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The workspace “{name}” no longer exists.",
         "Den Arbeitsbereich „{name}“ gibt es nicht mehr.",
     ),
+    (
+        "The host list “{name}” no longer exists.",
+        "Die Hostliste „{name}“ gibt es nicht mehr.",
+    ),
     ("Workspace “{name}” is active.", "Arbeitsbereich „{name}“ ist aktiv."),
     (
         "No workspace is active: all snippets are offered, new shells get no workspace variables.",

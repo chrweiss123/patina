@@ -1353,3 +1353,53 @@ fn presentation_mode_hides_the_images_in_the_terminal() {
     presenting(&mut app, false);
     assert!(image_pixels(&app) > 500, "the image is drawn again");
 }
+
+/// Names only the open case file or a workspace holds (a pane closed since, a host typed into
+/// a workspace) are masked too: in the case card's timeline, the workspace's host field and
+/// the "Open hosts" dialog it fills.
+#[test]
+fn names_of_the_open_case_and_of_workspaces_are_masked() {
+    use crate::case::{store, Draft, Kind};
+    crate::i18n::set_language(crate::i18n::Lang::En);
+    let (mut app, _) = app_with_sample();
+    let dir = crate::test_dir::TempDir::new();
+    app.settings.recording.folder = dir.path().display().to_string();
+    let (path, _) = store::create(
+        &store::folder(dir.path()),
+        "INC-9",
+        "Outage",
+        1_798_192_800_000,
+    )
+    .expect("created");
+    let draft = Draft {
+        kind: Some(Kind::Pane),
+        pane: "pg-seven".into(),
+        host: "pg-seven".into(),
+        user: "carol".into(),
+        ..Draft::default()
+    };
+    let case = store::append(&path, &draft, 1_798_192_801_000).expect("added");
+    app.case = Some(crate::case_card::Open {
+        path,
+        case: std::sync::Arc::new(case),
+    });
+    app.settings
+        .workspaces
+        .list
+        .push(crate::workspaces::Workspace {
+            name: "Lab".into(),
+            hosts: vec!["ops@ws-gate".into()],
+            ..Default::default()
+        });
+    let _ = app.open_case_card(None);
+    let has = |app: &App, name: &str| shown(app).iter().any(|text| text.contains(name));
+    presenting(&mut app, false);
+    assert!(has(&app, "pg-seven"), "the timeline shows the host");
+    presenting(&mut app, true);
+    assert!(!has(&app, "pg-seven"), "the timeline masks the host");
+    let masker = app.present_masker().expect("on");
+    for name in ["pg-seven", "carol", "ws-gate", "ops"] {
+        assert!(masker.text(name).contains(MASK), "{name} is masked");
+    }
+    presenting(&mut app, false);
+}
