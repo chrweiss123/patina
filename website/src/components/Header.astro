@@ -17,7 +17,7 @@ const links = [
 ];
 const langs = [
   ['en', alternates ? bare : '/'],
-  ['de', alternates ? `/de${bare}` : path],
+  ['de', alternates ? `/de${bare}` : lang === 'de' ? path : '/de/'],
 ];
 ---
 <header class="top">

@@ -64,11 +64,13 @@ and send these headers:
 | `Cache-Control` for `/_astro/*` | `public, max-age=31536000, immutable` |
 | `Cache-Control` for the rest | `no-cache` |
 
-Caddy:
+Unknown addresses should answer with status 404 and the content of `/404.html`
+(nginx: `error_page 404 /404.html;`).
+
+Caddy (the snippet is needed because `header` does not apply to error answers):
 
 ```
-patina-cli.eu {
-    root * /var/www/patina-cli.eu
+(secure) {
     header {
         Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
         Strict-Transport-Security "max-age=63072000; includeSubDomains"
@@ -78,8 +80,18 @@ patina-cli.eu {
         Cross-Origin-Opener-Policy same-origin
         Cache-Control no-cache
     }
+}
+
+patina-cli.eu {
+    root * /var/www/patina-cli.eu
+    import secure
     header /_astro/* Cache-Control "public, max-age=31536000, immutable"
     file_server
+    handle_errors 404 {
+        import secure
+        rewrite * /404.html
+        file_server
+    }
 }
 ```
 

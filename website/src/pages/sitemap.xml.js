@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Every built page, taken from the page files, so a new page cannot be forgotten.
-const files = Object.keys(import.meta.glob('./**/*.astro'));
+const files = Object.keys(import.meta.glob(['./**/*.astro', '!./404.astro']));
 
 export function GET({ site }) {
   const paths = files.flatMap((file) => {
