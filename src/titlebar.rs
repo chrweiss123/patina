@@ -928,6 +928,7 @@ fn finished_mark(mark: TabMark, size: f32) -> Element<'static, Event> {
         TabMark::Success => (Glyph::Check, t.verdigris_text, dim::scaled(12.0)),
         TabMark::Failure => (Glyph::Warning, t.live_text, dim::scaled(14.0)),
         TabMark::Ended => (Glyph::Check, t.text_tertiary, dim::scaled(12.0)),
+        TabMark::Waiting => (Glyph::Prompt, t.copper, dim::scaled(13.0)),
     };
     glyph_canvas(glyph, color, Some(icon), size, size).into()
 }

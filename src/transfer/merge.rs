@@ -1640,6 +1640,7 @@ pub(crate) mod tests {
             launch: LaunchSnap::new(host, Some("root"), crate::hosts::Connect::Ssh),
             excluded: false,
             profile: None,
+            agent: None,
         }
     }
 

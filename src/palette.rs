@@ -578,6 +578,7 @@ mod tests {
         palette_entries::build(&Snapshot {
             keymap: &keymap,
             comfort: Default::default(),
+            agents: Vec::new(),
             tabs: vec![
                 TabInfo {
                     id: 1,
@@ -987,6 +988,7 @@ mod tests {
         palette_entries::build(&Snapshot {
             keymap: &keymap,
             comfort: Default::default(),
+            agents: Vec::new(),
             tabs: vec![TabInfo {
                 id: 1,
                 title: "bash".into(),
@@ -1140,6 +1142,7 @@ mod tests {
         let built = palette_entries::build(&Snapshot {
             keymap: &keymap,
             comfort: Default::default(),
+            agents: Vec::new(),
             tabs: Vec::new(),
             lists: vec![ListInfo {
                 name: "L".into(),

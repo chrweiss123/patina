@@ -21,6 +21,7 @@ mod de_broadcast_menu;
 mod de_case;
 mod de_clipboard;
 mod de_cockpit;
+mod de_coding_agents;
 mod de_comfort;
 mod de_compat;
 mod de_config;
@@ -190,6 +191,7 @@ const TABLES: [&[(&str, &str)]; 99] = [
     de_table::ENTRIES,
     de_watch::ENTRIES,
     de_jobs::ENTRIES,
+    de_coding_agents::ENTRIES,
     de_present::ENTRIES,
     de_workspaces::ENTRIES,
     de_git::ENTRIES,

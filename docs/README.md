@@ -58,6 +58,7 @@ for writing plugins.
 - [Input editor](input-editor.md): a text field for the command line, suggestions, history
 - [Notifications](notifications.md) for long commands
 - [Job overview](job-overview.md): the long commands of all panes and windows
+- [Coding agents](coding-agents.md): claude, codex, aider and others in panes: which wait for you, resuming after a restart
 - [Rules](rules.md)
 - [Command palette](command-palette.md)
 - [Snippets](snippets.md)

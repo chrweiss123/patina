@@ -50,6 +50,7 @@
 - [Input editor](input-editor.md)
 - [Notifications](notifications.md)
 - [Job overview](job-overview.md)
+- [Coding agents](coding-agents.md)
 - [Rules](rules.md)
 - [Command palette](command-palette.md)
 - [Snippets](snippets.md)
