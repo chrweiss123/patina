@@ -994,6 +994,37 @@ impl Program<ViewEvent> for TerminalView<'_> {
     }
 }
 
+/// The rows of plugin cards: each card's head (the plugin's title, the card's title) in its
+/// tone, then its lines, masked in presentation mode before they are cut.
+fn card_rows(
+    cards: &[crate::plugin::extend::ShownCard],
+    present: Option<&crate::present::Masker>,
+) -> Vec<(String, Option<crate::plugin::display::Tone>)> {
+    use crate::plugin::extend::{MAX_CARD_LINE, MAX_CARD_TITLE};
+    let shown = |text: &str, max: usize| {
+        let text = match present {
+            Some(masker) => masker.text(text),
+            None => text.to_owned(),
+        };
+        crate::plugin::shown(&text, max)
+    };
+    let mut rows = Vec::new();
+    for shown_card in cards {
+        let card = &shown_card.card;
+        let plugin = shown(&shown_card.plugin, crate::plugin::manifest::MAX_TITLE);
+        let head = if card.title.is_empty() {
+            plugin
+        } else {
+            format!("{plugin} · {}", shown(&card.title, MAX_CARD_TITLE))
+        };
+        rows.push((head, Some(card.tone)));
+        for line in card.lines.iter().filter(|line| !line.is_empty()) {
+            rows.push((shown(line, MAX_CARD_LINE), None));
+        }
+    }
+    rows
+}
+
 impl Modes {
     fn of<T>(term: &Term<T>) -> Self {
         Self {
@@ -1460,33 +1491,15 @@ impl TerminalView<'_> {
         cards: &[crate::plugin::extend::ShownCard],
         pointer: Point,
     ) {
-        use crate::plugin::extend::{MAX_CARD_LINE, MAX_CARD_TITLE};
         let t = theme::tokens();
         let (size, margin, pad, _) = pill_metrics();
-        let shown = |text: &str, max: usize| {
-            let text = match self.present {
-                Some(masker) => masker.text(text),
-                None => text.to_owned(),
-            };
-            crate::plugin::shown(&text, max)
-        };
-        let mut rows: Vec<(String, iced::Color)> = Vec::new();
-        for shown_card in cards {
-            let card = &shown_card.card;
-            let head = if card.title.is_empty() {
-                shown_card.plugin.clone()
-            } else {
-                format!(
-                    "{} · {}",
-                    shown_card.plugin,
-                    shown(&card.title, MAX_CARD_TITLE)
-                )
-            };
-            rows.push((head, crate::plugin_display::tone_color(card.tone)));
-            for line in card.lines.iter().filter(|line| !line.is_empty()) {
-                rows.push((shown(line, MAX_CARD_LINE), t.text));
-            }
-        }
+        let rows: Vec<(String, iced::Color)> = card_rows(cards, self.present)
+            .into_iter()
+            .map(|(text, tone)| {
+                let color = tone.map_or(t.text, crate::plugin_display::tone_color);
+                (text, color)
+            })
+            .collect();
         let line = size * 1.3;
         let room = frame.width() - 2.0 * (margin + pad.width);
         let width = rows
@@ -2470,6 +2483,31 @@ impl RowPainter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn card_rows_mask_the_plugin_title_too() {
+        use crate::evidence::redact::Category;
+        use crate::plugin::display::Tone;
+        use crate::plugin::extend::{Card, ShownCard};
+        let cards = [ShownCard {
+            plugin: "Alarms 10.0.0.1".into(),
+            card: Card {
+                title: "db 10.0.0.2".into(),
+                lines: vec!["disk 10.0.0.3".into(), String::new()],
+                tone: Tone::Warning,
+            },
+        }];
+        let masker = crate::present::Masker::new(&[Category::Ip], &[], Vec::new(), Vec::new());
+        let rows = card_rows(&cards, Some(&masker));
+        assert_eq!(rows.len(), 2, "an empty line is left out");
+        assert_eq!(rows[0].1, Some(Tone::Warning));
+        assert_eq!(rows[1].1, None);
+        for (text, _) in &rows {
+            assert!(!text.contains("10.0.0"), "{text}");
+        }
+        let plain = card_rows(&cards, None);
+        assert_eq!(plain[0].0, "Alarms 10.0.0.1 · db 10.0.0.2");
+    }
 
     thread_local! {
         /// The texts drawn in this thread while a test records them: (row, column, text).
