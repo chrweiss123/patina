@@ -281,14 +281,14 @@ pub fn parse(chars: &[char], now: u64, local: &dyn Fn(u64) -> i32) -> Option<Sta
         let secs = cursor.time(true)?;
         let millis = cursor.fraction();
         let this_year = civil_at(now, local(now)).0;
-        let mut unix = from_local(civil_secs(this_year, month, day, secs)?, local);
-        if unix
-            > i64::try_from(now)
-                .unwrap_or(i64::MAX)
-                .saturating_add(86_400)
-        {
-            unix = from_local(civil_secs(this_year - 1, month, day, secs)?, local);
-        }
+        let latest = i64::try_from(now)
+            .unwrap_or(i64::MAX)
+            .saturating_add(86_400);
+        // February 29 of a year without one is of the year before too.
+        let unix = match civil_secs(this_year, month, day, secs) {
+            Some(wall) if from_local(wall, local) <= latest => from_local(wall, local),
+            _ => from_local(civil_secs(this_year - 1, month, day, secs)?, local),
+        };
         (unix, millis, Zone::Assumed)
     };
     if !cursor.done() {
@@ -400,6 +400,12 @@ mod tests {
             unix(2025, 12, 26, 3, 15, 1)
         );
         assert_eq!(parsed("Dec  5 10:00:00.250").unwrap().millis, Some(250));
+        // February 29 of a year without one: the leap year before.
+        let march = unix(2025, 3, 1, 0, 0, 0);
+        assert_eq!(
+            parse(&chars("Feb 29 10:00:00"), march, &|_| 0).map(|stamp| stamp.unix),
+            Some(unix(2024, 2, 29, 10, 0, 0))
+        );
     }
 
     #[test]
