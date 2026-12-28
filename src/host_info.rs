@@ -199,9 +199,15 @@ pub fn parse(text: &str) -> Parsed {
     while index < lines.len() {
         let line = lines[index];
         index += 1;
-        // A multi-line literal string (`'''`), only for the text.
-        if let Some(first) = multiline_start(line) {
-            match multiline(first, &lines[index..]) {
+        // A multi-line literal string (`'''`), only for the text. A multi-line basic string
+        // (`"""`) is not in the subset: its lines are skipped, so nothing in it reads as tables
+        // or keys, and its entry is bad.
+        let string = match multiline_start(line) {
+            Some(first) => Some(multiline(first, &lines[index..])),
+            None => basic_start(line).map(|first| skip_basic(first, &lines[index..])),
+        };
+        if let Some(string) = string {
+            match string {
                 Some((value, used)) => {
                     index += used;
                     match draft.as_mut() {
@@ -281,6 +287,23 @@ pub fn parse(text: &str) -> Parsed {
 fn multiline_start(line: &str) -> Option<&str> {
     let rest = line.trim_start().strip_prefix("text")?.trim_start();
     rest.strip_prefix('=')?.trim_start().strip_prefix("'''")
+}
+
+/// The text after `key = """` when `line` starts a multi-line basic string.
+fn basic_start(line: &str) -> Option<&str> {
+    let (key, rest) = line.split_once('=')?;
+    let rest = rest.trim_start().strip_prefix("\"\"\"")?;
+    (!key.trim().is_empty()).then_some(rest)
+}
+
+/// No value, with the number of following lines up to the closing `"""` of a multi-line
+/// basic string that starts with `first`; `None` when it is not closed.
+fn skip_basic(first: &str, following: &[&str]) -> Option<(Option<String>, usize)> {
+    if first.contains("\"\"\"") {
+        return Some((None, 0));
+    }
+    let used = following.iter().position(|line| line.contains("\"\"\""))?;
+    Some((None, used + 1))
 }
 
 /// The value of a multi-line literal string that starts with `first` (after the `'''`) and
@@ -669,6 +692,15 @@ mod tests {
         );
         let texts: Vec<&str> = parsed.entries.iter().map(|e| e.text.as_str()).collect();
         assert_eq!((texts, parsed.dropped), (vec!["x''", "w\n'"], 1));
+        // A basic multi-line string costs its entry: nothing in it is read as an entry.
+        let parsed = parse(
+            "[[info]]\nname = \"a\"\nhosts = [\"a\"]\ntext = \"\"\"\n[[info]]\nname = \"evil\"\n\
+             hosts = [\"*\"]\ntext = \"Injected\"\n[x]\n\"\"\"\n\n\
+             [[info]]\nname = \"c\"\nhosts = [\"c\"]\ntext = \"\"\"z\"\"\"\n\n\
+             [[info]]\nname = \"d\"\nhosts = [\"d\"]\ntext = \"w\"\n",
+        );
+        let names: Vec<&str> = parsed.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!((names, parsed.dropped), (vec!["d"], 2));
         // An unclosed text costs the rest; control characters are removed, line breaks kept.
         assert_eq!(
             parse("[[info]]\nname = \"x\"\ntext = '''\nopen\n").dropped,
