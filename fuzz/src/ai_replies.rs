@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Answers of AI providers: the stream as it comes from the network (first byte: bit 0 picks
 //! Ollama's JSON lines or OpenAI's server-sent events, bit 1 a model list instead of a chat),
-//! then the commands extracted from the text, which the chat offers for the input.
+//! then the commands extracted from the text, which the chat offers for the input. The same
+//! text as pane output: the prompt injection check and the fence it is sent in.
 
 use std::sync::atomic::AtomicBool;
 
 use crate::ai::client::{self, Answer, MAX_MODELS, MAX_TEXT};
 use crate::ai::extract::{self, MAX_COMMANDS, MAX_COMMAND_BYTES, MAX_COMMAND_LINES};
+use crate::ai::injection;
 use crate::ai::provider::{valid_model, Kind};
 
 /// An answer stream: read, collect the text, extract the commands.
@@ -45,7 +47,29 @@ pub fn ai_reply(data: &[u8]) {
     // The extraction on the text as it streamed in (also after an error) and on the raw bytes.
     for text in [streamed, String::from_utf8_lossy(body).into_owned()] {
         check_commands(&text);
+        check_framing(&text);
     }
+}
+
+/// The check is deterministic and ignores case; the fence holds the text and no line of the
+/// text closes it.
+fn check_framing(text: &str) {
+    let found = injection::suspicious(text);
+    assert_eq!(injection::suspicious(text), found);
+    if text.is_ascii() {
+        assert_eq!(
+            injection::suspicious(&text.to_uppercase()),
+            found,
+            "{text:?}"
+        );
+    }
+    let fenced = injection::fenced(text);
+    let fence = fenced.split("text\n").next().unwrap_or_default();
+    assert!(fence.len() >= 3 && fence.bytes().all(|b| b == b'`'));
+    assert!(fenced.ends_with(&format!("\n{fence}")));
+    let inner = &fenced[fence.len() + "text\n".len()..fenced.len() - fence.len() - 1];
+    assert_eq!(inner, text);
+    assert!(!inner.lines().any(|line| line.trim().starts_with(fence)));
 }
 
 fn check_commands(text: &str) {

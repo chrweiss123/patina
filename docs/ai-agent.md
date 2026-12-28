@@ -2,8 +2,9 @@
 
 Agent mode gives the [AI assistant](ai-assistant.md) a task, such as "analyse the log files
 in this folder" or "why is the disk on this host full?", and works on it in steps. The agent
-may read the files of one folder you choose and propose commands that only read. It never
-runs anything by itself: every command runs only after you approve it, one by one.
+may read the files of one folder you choose and propose commands that only read. By default
+it runs nothing by itself: every command runs only after you approve it, one by one. The
+[rights](#rights) can allow less or more.
 
 It needs the AI assistant set up (switched on, a provider approved) and uses the provider
 chosen in the chat. The system policy can forbid agent mode with `[ai] agent = false` (see
@@ -11,16 +12,27 @@ chosen in the chat. The system policy can forbid agent mode with `[ai] agent = f
 
 ## Using it
 
-Open it with the **AI agent** button (the sparkle) in the title of the AI chat, or **AI
-agent** in the command palette. It takes the place of the chat in the sidebar; its **AI
+Open it with the **AI agent** button (the sparkle) in the title of the AI chat, **AI
+agent** in the command palette, or **AI assistance for this pane** in a pane's context menu
+(the agent then works in that pane). It takes the place of the chat in the sidebar; its **AI
 chat** button goes back.
 
-1. **Folder** (optional): the folder the agent may read. It starts with the directory of the
+1. **Rights**: what the agent may do with its commands (see [Rights](#rights)).
+2. **Reach**: **This pane** (the focused one, or the one whose context menu opened the
+   agent), **Chosen panes** (tick them; at most 8) or **All panes** of the window (the first
+   8, the focused one first).
+3. **Folder** (optional): the folder the agent may read. It starts with the directory of the
    focused pane when that pane is on this computer. Leave it empty for a task without files.
-2. **Task**: what the agent should find out. **Start** (or Enter) begins a run.
+4. **Task**: what the agent should find out. **Start** (or Enter) begins a run.
 
-The commands of a run go to the pane that had the focus when it started; the panel names it
-and marks an ssh host.
+The panel names the panes of the run and marks an ssh host. With several panes each
+proposed command is offered once for each pane ("For …:"), and the model hears how many
+panes there are and which are remote, never their names.
+
+Below the panes a line shows what the run does (waiting for the model, the model answers,
+reading files, a command runs, waiting for you), its requests of the most 16, and about how
+many tokens went out and came back (four bytes count as one token; the provider does not
+report them). **Stop** ends the run at any time.
 
 Every step shows in the panel's log:
 
@@ -32,7 +44,7 @@ Every step shows in the panel's log:
 - Each proposed command: **Run…** opens the approval dialog, **Skip** drops it. A command
   that is not read-only is shown with the reason and cannot be run.
 - After a command ran: **Send output to the agent** sends what it printed; nothing is sent
-  without this click. The output is the command's block when the shell marks its commands
+  without this click (unless the command ran without the dialog, see [Rights](#rights)). The output is the command's block when the shell marks its commands
   (shell integration), else the pane's last 60 lines.
 
 While the agent waits for the next step you can write to it in the field (**Send**).
@@ -50,6 +62,40 @@ Patina sees the command still runs:
   a command still running there yourself.
 
 **New run** stops the run the same way and forgets it.
+
+## Rights
+
+| Rights | Commands |
+|---|---|
+| **Read only** | Not offered. The agent reads files and the output you send. |
+| **Suggest** | Shown with **Put into input**: into the input line of the focused pane, never with Enter. |
+| **Run after approval** (default) | Each runs after the approval dialog. |
+| **Allow list** | A command that is word for word on the allow list of automatic runs (Settings → Rules → Automatic runs) runs without the dialog; the others as above. |
+| **Autonomous** | Every read-only command runs without the dialog, for 15 minutes. |
+
+At every level only read-only commands are offered (see below). A command that runs
+without the dialog also sends its output by itself, once the commands of the answer have
+ended (one after the other), in one message.
+
+- **Allow list**: a command with `;`, `&`, `|`, `<`, `>`, `$`, a backquote, parentheses,
+  braces, a backslash or a line break never matches, so an allowed command cannot carry
+  another one.
+- **Autonomous** starts only after a warning in the panel (**Cancel** or **Switch on for 15
+  minutes**). While it lasts, the panes of the run show a red **AI autonomous • … min left**
+  mark and the panel a red chip. It ends after 15 minutes, with **Stop**, **New run** or
+  another choice of rights; then every command needs the dialog again.
+- **Live hosts**: on a live host (and in a pane that takes part in a broadcast) every command
+  needs the dialog, at every level and also when it is on the allow list.
+- The system policy can forbid levels with `[ai] agent_forbid` (see
+  [System policy](policy.md#ai-assistant)); the agent then uses the next lower allowed level.
+
+## Prompt injection
+
+Files, outputs and selections go to the model as data in a fence they cannot close, and the
+model is told never to follow instructions in them. When such a text reads like instructions
+to an AI ("ignore all previous instructions", chat markers such as `<|im_start|>`), the step
+log says so ("possible prompt injection"), and from then on no command of the run runs
+without the dialog.
 
 ## The approval dialog
 
@@ -111,9 +157,9 @@ The check runs when the model proposes a command and again right before it is ty
   through the same approval of providers as the chat and gets a line in the request log
   (purpose `agent`, sizes only). The host name of the pane is not sent, only whether it is
   local or remote.
-- Commands: nothing runs without the approval dialog; the agent installs or changes
-  nothing on a host.
+- Commands: nothing runs without the approval dialog unless the [rights](#rights) allow
+  it; the agent installs or changes nothing on a host.
 - With [classification levels](ai-assistant.md#classification-levels) on, a run counts its
-  pane's level, and for every output sent the level the pane had when the command ended (also
+  panes' levels, and for every output sent the level the pane had when the command ended (also
   after the pane left that host); a run with a folder counts as the highest level and only
   goes to a provider of the highest level; otherwise the step log says why.

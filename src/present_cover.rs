@@ -860,6 +860,7 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                 text,
                 cut: false,
                 level: None,
+                suspicious: false,
             };
             app.w.ai.question = format!("why does {SAMPLE} fail?");
             app.w.ai.chat.pending = vec![attachment(format!("ping {SAMPLE}"))];
@@ -886,11 +887,14 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
         (Panel::Agent, 0) => {
             app.w.agent.folder = "/home/alice/10.20.30.40".into();
             app.w.agent.input = format!("why does {SAMPLE} fail?");
+            // The panes to tick show their names.
+            app.w.agent.reach = crate::ai::agent::Reach::Several;
+            app.w.agent.chosen = vec![app.focused().id];
             let _ = app.toggle_sidebar(panel);
         }
         (Panel::Agent, 1) => {
             use crate::ai::agent::{folder, readonly, Output, Phase, Proposal, ProposalState};
-            use crate::ai::agent::{ReplyState, Run, Step};
+            use crate::ai::agent::{ReplyState, Run, Step, Target};
             let _ = app.toggle_sidebar(panel);
             let dir = crate::test_dir::TempDir::new();
             let root = dir.join("10.20.30.40");
@@ -900,6 +904,9 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                     command,
                     verdict,
                     state,
+                    target: 1,
+                    auto: false,
+                    block: None,
                 })
             };
             app.w.agent.input = format!("and {SAMPLE}?");
@@ -908,9 +915,18 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                 id: 0,
                 task: format!("analyse {SAMPLE}"),
                 folder: Some(folder::Folder::open(&root.to_string_lossy()).expect("open")),
-                pane: app.focused().id,
-                pane_label: "alice@bastion".into(),
-                remote: true,
+                targets: vec![
+                    Target {
+                        pane: app.focused().id,
+                        label: "alice@bastion".into(),
+                        remote: true,
+                    },
+                    Target {
+                        pane: app.focused().id,
+                        label: format!("{SAMPLE}.example.org"),
+                        remote: true,
+                    },
+                ],
                 provider: "p1".into(),
                 provider_label: "bastion/llama3".into(),
                 messages: Vec::new(),
@@ -965,7 +981,9 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                 rounds: 1,
                 files_read: 1,
                 file_bytes: 12,
-                ran_block: None,
+                sent: 1200,
+                received: 300,
+                suspect: false,
                 levels: Vec::new(),
             });
             // The folder goes with the test (the panel only shows its path).

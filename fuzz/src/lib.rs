@@ -30,8 +30,10 @@ mod patina {
         pub mod confluence;
         pub mod extract;
         pub mod gate;
+        pub mod injection;
         pub mod levels;
         pub mod provider;
+        pub mod rights;
     }
     pub mod anim;
     pub mod blocks;
