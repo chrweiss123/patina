@@ -504,6 +504,10 @@ impl App {
                 if let Some(problem) = problem {
                     return Task::done(Message::RemotePaths(Msg::Probed(Err(problem.to_owned()))));
                 }
+                if let Err(refusal) = rules.check_probe(&relay) {
+                    let why = refusal.message().to_owned();
+                    return Task::done(Message::RemotePaths(Msg::Probed(Err(why))));
+                }
                 state.probing = Some((relay.clone(), Zeroizing::new(code)));
                 let connector = Arc::clone(&state.connector);
                 Task::perform(
