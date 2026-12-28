@@ -224,9 +224,13 @@ impl App {
             }
         }
         // Names only the open case or a workspace may hold (a pane closed since, a typed host).
+        // Each pair once: this runs after every message, a case has up to 10,000 entries.
+        let mut seen = std::collections::HashSet::new();
         for entry in self.case.iter().flat_map(|open| &open.case.entries) {
-            hosts.push(entry.host.clone());
-            users.push(entry.user.clone());
+            if seen.insert((&entry.host, &entry.user)) {
+                hosts.push(entry.host.clone());
+                users.push(entry.user.clone());
+            }
         }
         for entry in self.settings.workspaces.list.iter().flat_map(|w| &w.hosts) {
             push_target(entry, &mut hosts, &mut users);
