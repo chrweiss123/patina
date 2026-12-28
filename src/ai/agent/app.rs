@@ -1885,9 +1885,9 @@ fn injection_note(what: &str) -> String {
 }
 
 /// Whether `command` reaches the shell of `pane` as it is: ASCII, or the shell takes pasted
-/// text literally (bracketed paste). Else a line editor in a C locale reads each byte above
-/// 127 as a Meta key (bash 4: `M-C-h` kills the word before it, so `-x` + `Ȉ` + `delete`
-/// becomes `-delete`).
+/// text literally (bracketed paste). Else readline with `convert-meta` (on in a C locale in
+/// older versions) reads each byte above 127 as a Meta key: `Ȉ` is `M-H` `M-C-h`, and
+/// `M-C-h` kills the word before it, so `-x` + `Ȉ` + `delete` becomes `-delete`.
 fn pasted_as_is(pane: &crate::Pane, command: &str) -> bool {
     command.is_ascii()
         || pane
