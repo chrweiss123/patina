@@ -26,6 +26,8 @@ nothing is fetched from the network.
 - Plugins with the right `status.bar` can show up to two short entries in the header bar beside the meter, also while the meter is off; hide them per plugin in Settings → Performance meter (`[meter] hidden_plugins`).
 - AI agent rights: read only, suggest, run after approval, allow list, and autonomous for 15 minutes after a warning, with a red mark on the panes; `[ai] agent_forbid` in the system policy forbids levels.
 - AI agent reach: this pane, chosen panes or all panes of the window; a progress line (what it does, requests, about how many tokens); "AI assistance for this pane" in the pane context menu; AI answers show their Markdown (links as text); a "possible prompt injection" notice.
+- The example plugin alarm-list uses plugin API 4: tiles, unfolding rows, header counters, a header bar entry, and a card and a context menu entry on host names.
+- Plugin book: migration from API 3 to API 4; SDK 0.7 with `Header::counter`.
 - `patina --check-config` also checks host-info.toml, serial.toml, ai-levels.toml, the stored data of every plugin and the team libraries, still without changing a file.
 
 ### Changed
