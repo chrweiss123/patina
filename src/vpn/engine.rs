@@ -325,7 +325,8 @@ fn run(
             }
         }
         for (slot, index) in (1..fds.len()).zip(0..) {
-            if fds[slot].revents & libc::POLLIN == 0 {
+            // POLLERR alone is a pending ICMP error: only a read clears it, else poll spins.
+            if fds[slot].revents & (libc::POLLIN | libc::POLLERR) == 0 {
                 continue;
             }
             let peer = &mut peers[index];
@@ -609,6 +610,52 @@ pub(crate) mod tests {
         assert_eq!(status.state, State::Connected);
         assert!(status.sent > 0 && status.received > 0, "{status:?}");
         drop(server_engine);
+    }
+
+    /// CPU time (clock ticks) of this process's threads named `vpn-engine`.
+    fn engine_ticks() -> u64 {
+        std::fs::read_dir("/proc/self/task")
+            .unwrap()
+            .flatten()
+            .filter_map(|task| std::fs::read_to_string(task.path().join("stat")).ok())
+            .filter(|stat| stat.contains("(vpn-engine)"))
+            .map(|stat| {
+                let fields: Vec<&str> = stat.rsplit_once(')').unwrap().1.split(' ').collect();
+                // utime and stime: fields 14 and 15 of the whole line.
+                fields[12].parse::<u64>().unwrap() + fields[13].parse::<u64>().unwrap()
+            })
+            .sum()
+    }
+
+    /// A peer whose port is closed answers with ICMP "port unreachable": the engine reads the
+    /// error off the socket instead of spinning on it until the next send.
+    #[test]
+    fn an_unreachable_peer_does_not_make_the_engine_spin() {
+        let closed = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let endpoint = closed.local_addr().unwrap();
+        drop(closed);
+        let (ours, _theirs) = std::os::unix::net::UnixDatagram::pair().unwrap();
+        let before = engine_ticks();
+        let engine = start(
+            ours.into(),
+            Config {
+                private_key: keypair(7).0,
+                peers: vec![PeerConfig {
+                    public_key: keypair(9).1,
+                    preshared: None,
+                    endpoint: Some(endpoint),
+                    allowed: vec![Cidr::parse("0.0.0.0/0").unwrap()],
+                    keepalive: None,
+                }],
+                bind: None,
+            },
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_secs(2));
+        let used = engine_ticks().saturating_sub(before);
+        drop(engine);
+        // An idle engine wakes ten times a second; a spinning one uses the whole 2 s (200).
+        assert!(used < 50, "the engine used {used} ticks of CPU in 2 s");
     }
 
     /// With a wrong key the peer never answers: the status says so, and nothing reaches the
