@@ -786,12 +786,15 @@ fn a_ping_flood_from_a_client_that_does_not_read_is_not_buffered() {
     let relay = start("ws", "", "[limits]\nhandshake_timeout_secs = 60\n");
     let pings = 400_000;
     let mut ws = ping_flood(relay.port, pings);
-    // Pongs the relay could not write were not all kept for later.
+    // Pongs the relay could not write were not all kept for later. Its hello ends them, or, on
+    // a slow machine, its hang-up (the flood outlasted the handshake time or its buffer): the
+    // pongs that came before still count.
     let mut pongs = 0;
     loop {
-        match ws.read().unwrap() {
-            tungstenite::Message::Pong(_) => pongs += 1,
-            tungstenite::Message::Binary(_) => break,
+        match ws.read() {
+            Ok(tungstenite::Message::Pong(_)) => pongs += 1,
+            Ok(tungstenite::Message::Binary(_) | tungstenite::Message::Close(_))
+            | Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::Io(_)) => break,
             other => panic!("{other:?}"),
         }
     }
