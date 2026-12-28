@@ -667,6 +667,29 @@ pub(crate) fn show_sample(app: &mut App, sample: &str) {
     let _ = app.update(panel_message(Msg::Filter("t".into(), String::new())));
 }
 
+/// [`show_sample`] with the parts of API 4: tiles, clickable badges, coloured buttons, cells
+/// with a second line, an unfolded row and the choices of API 4 forms.
+pub(crate) fn show_sample_4(app: &mut App, sample: &str) {
+    app.plugins = Plugins::with(vec![fixtures::installed_from(MANIFEST_4)], Arc::new(Silent));
+    let _ = app.open_plugin_panel("alarms", "list");
+    let value = json!({"panel": [
+        {"type": "tiles", "items": [{"id": "t1", "label": sample, "value": sample, "color": "purple"}]},
+        {"type": "badges", "items": [{"text": sample, "id": "b1", "color": "orange"}]},
+        {"type": "button", "id": "b2", "label": sample, "color": "yellow", "variant": "soft"},
+        {"type": "form", "id": "f", "fields": [
+            {"id": "s", "type": "segment", "options": [{"value": "a", "label": sample, "color": "danger"}]},
+            {"id": "m", "type": "multiselect", "inline": true, "options": [{"value": "a", "label": sample}], "value": ["a"]},
+        ]},
+        {"type": "table", "id": "t", "expandable": true,
+            "columns": [{"id": "a", "title": sample}, {"id": "b", "title": "State"}],
+            "actions": [{"id": "x", "label": sample, "color": "purple"}],
+            "rows": [{"key": "k", "cells": [{"text": sample, "style": "mono", "sub": sample}, {"text": sample, "badge": true}],
+                "detail": [{"label": sample, "value": sample, "color": "yellow"}]}]},
+    ]});
+    answer(app, &value);
+    let _ = app.update(panel_message(Msg::Expand("t".into(), "k".into())));
+}
+
 /// Lays out the whole window once.
 fn layout(app: &App, renderer: &iced::Renderer) {
     let mut element = app.view();
