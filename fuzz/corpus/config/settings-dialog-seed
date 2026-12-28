@@ -1,0 +1,6 @@
+[general]
+settings_width = 900
+settings_height = 99999
+settings_x = 0
+settings_y = 250
+log_level = "debug"
