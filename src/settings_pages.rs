@@ -2308,6 +2308,14 @@ pub fn terminal<'a>(
                             switch(settings.terminal.git_info, Change::GitInfo),
                         ),
                         setting(
+                            tr("File browser follows the pane's folder").to_owned(),
+                            Some(
+                                tr("While the file browser is open, it shows the folder of the focused pane when that changes: the folder its shell reports (OSC 7) or, for a local shell, the one the system knows. A host's folder is only shown while the file browser is connected to that pane's host; it never connects by itself.")
+                                    .to_owned(),
+                            ),
+                            switch(settings.terminal.files_follow, Change::FilesFollow),
+                        ),
+                        setting(
                             tr("Guard CSV copies against formulas").to_owned(),
                             Some(
                                 tr("The table view's Copy as CSV puts a ' before cells that start with =, +, -, @, a tab or a carriage return, so a spreadsheet shows them as text instead of running them as formulas. Plain numbers stay as they are.")
@@ -2340,6 +2348,7 @@ pub(crate) fn terminal_changed(settings: &Settings) -> usize {
     usize::from(!settings.shell.integration)
         + usize::from(!settings.terminal.highlight_user_host)
         + usize::from(!settings.terminal.git_info)
+        + usize::from(!settings.terminal.files_follow)
         + usize::from(!settings.terminal.csv_formula_guard)
         + usize::from(
             settings.notifications.finished_after_secs

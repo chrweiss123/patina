@@ -10,6 +10,11 @@
 //!
 //! It also holds the rule that turns the foreground process of a pane into a
 //! history entry (`seen_connection`, `connection_to_record`).
+//!
+//! A row whose host has documentation links in the host info (`host_info.rs`, matched like
+//! the card of a host pane) shows a pill: one link opens on a click, several are listed below
+//! the list to pick one. `main.rs` opens them like the card's links (checked again, only on a
+//! click); presentation mode hides them.
 
 use crate::present_view::{text, text_input};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,6 +27,8 @@ use iced::widget::{button, column, container, responsive, row, scrollable};
 use iced::{Element, Length, Padding, Size};
 
 use crate::fonts;
+use crate::host_info::{Entry, Link};
+use crate::hosts::lists::HostList;
 use crate::hosts::{self, Connect, Host, SourceId};
 use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
@@ -45,6 +52,8 @@ pub const SOURCE_TYPED: &str = "typed";
 pub const SOURCE_DEVICE: &str = "paired-device:";
 /// Longest host note shown in a row (cut with "…").
 const NOTE_CHARS: usize = 50;
+/// Longest label of a documentation link shown in a pill (cut with "…").
+const DOC_LABEL_CHARS: usize = 24;
 
 /// Height of the panel (the list scrolls), its distance from the top edge and the
 /// room kept at the other window edges (design pixels).
@@ -79,6 +88,10 @@ pub enum Msg {
     Click(usize),
     /// The list was scrolled: offset and visible height.
     Scrolled { offset: f32, height: f32 },
+    /// The documentation pill of a row (index into the shown rows).
+    Docs(usize),
+    /// A documentation link was clicked: what it shows and its address.
+    OpenDoc(String, String),
     /// The "Connect" button.
     Connect,
     /// "Cancel" or a click beside the panel.
@@ -164,6 +177,13 @@ pub struct Picker {
     available: fn(Connect) -> bool,
     /// Why the typed `mosh://` or `telnet://` host is not offered: its program is missing.
     missing: Option<String>,
+    /// The host info entries and the saved host lists they may name (see `set_docs`).
+    docs: Arc<Vec<Entry>>,
+    doc_lists: Vec<HostList>,
+    /// The documentation links of each shown row (empty: none).
+    row_docs: Vec<Vec<Link>>,
+    /// The row whose several links are listed below the list.
+    docs_shown: Option<usize>,
 }
 
 /// Ids for the background loads.
@@ -195,6 +215,10 @@ impl Picker {
             extras: Arc::default(),
             available: crate::conntype::available,
             missing: None,
+            docs: Arc::default(),
+            doc_lists: Vec::new(),
+            row_docs: Vec::new(),
+            docs_shown: None,
         };
         picker.refilter();
         picker
@@ -220,6 +244,40 @@ impl Picker {
             return None;
         }
         self.notes.get(&host.name)
+    }
+
+    /// The host info entries whose documentation links the rows offer, with the saved host
+    /// lists they may name (`host_info_app::lists_for`).
+    pub fn set_docs(&mut self, docs: Arc<Vec<Entry>>, lists: Vec<HostList>) {
+        self.docs = docs;
+        self.doc_lists = lists;
+        self.refilter();
+    }
+
+    /// The documentation links of the shown row `index` (none for the typed host and a paired
+    /// device).
+    pub fn doc_links(&self, index: usize) -> &[Link] {
+        self.row_docs.get(index).map_or(&[], Vec::as_slice)
+    }
+
+    /// The row whose links are listed below the list, with its links.
+    pub fn docs_shown(&self) -> Option<(usize, &[Link])> {
+        let index = self.docs_shown?;
+        let links = self.doc_links(index);
+        (!links.is_empty()).then_some((index, links))
+    }
+
+    /// A click on the documentation pill of row `index`: its one link (to open), or with
+    /// several the list of them shown below the list (a second click hides it).
+    pub fn docs_click(&mut self, index: usize) -> Option<Link> {
+        match self.doc_links(index) {
+            [] => None,
+            [link] => Some(link.clone()),
+            _ => {
+                self.docs_shown = (self.docs_shown != Some(index)).then_some(index);
+                None
+            }
+        }
     }
 
     /// The subtitle and badge shown in the row of `host` (none for the typed host).
@@ -299,6 +357,18 @@ impl Picker {
             .take(MAX_ROWS)
             .collect();
         self.highlight = self.highlight.min(self.rows.len().saturating_sub(1));
+        self.row_docs = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(index, host)| {
+                if (self.typed_row && index == 0) || is_device_row(host) {
+                    return Vec::new();
+                }
+                doc_links_of(&self.docs, &self.doc_lists, &host.name)
+            })
+            .collect();
+        self.docs_shown = None;
     }
 
     /// Moves the highlight, staying within the rows.
@@ -400,6 +470,31 @@ impl Picker {
             None
         }
     }
+}
+
+/// The documentation links of the host info entries that fit `host` (as the card of a host
+/// pane that opens: the host alone), warnings' links first.
+pub fn doc_links_of(entries: &[Entry], lists: &[HostList], host: &str) -> Vec<Link> {
+    if entries.is_empty() {
+        return Vec::new();
+    }
+    let mut target = crate::snippet_scope::Target::default();
+    target.add_host(host);
+    crate::host_info::matching(entries, &target, lists)
+        .into_iter()
+        .flat_map(|entry| entry.links.iter().cloned())
+        .collect()
+}
+
+/// The label of a documentation link in a pill, cut to [`DOC_LABEL_CHARS`].
+fn doc_label(link: &Link) -> String {
+    let shown = link.shown();
+    if shown.chars().count() <= DOC_LABEL_CHARS {
+        return shown.to_owned();
+    }
+    let mut cut: String = shown.chars().take(DOC_LABEL_CHARS - 1).collect();
+    cut.push('…');
+    cut
 }
 
 /// Name of a group of hosts: the list name when all come from the same host
@@ -718,6 +813,19 @@ impl Picker {
             line = line.push(overlay::tag(host.connect.kind().to_owned(), kind));
         }
         line = line.push(overlay::tag(source, source_kind(&host.source)));
+        // Documentation links: hidden in presentation mode (a link may name anything).
+        let links = self.doc_links(index);
+        if !links.is_empty() && !crate::present_view::active() {
+            let label = match links {
+                [link] => doc_label(link),
+                _ => fill(tr("Docs ({count})"), &[("count", &links.len().to_string())]),
+            };
+            line = line.push(overlay::pill_button(
+                label,
+                PillKind::Info,
+                Msg::Docs(index),
+            ));
+        }
         let row = button(container(line).center_y(Length::Fill))
             .width(Length::Fill)
             .height(Length::Fixed(dim::list_row_height()))
@@ -832,6 +940,9 @@ impl Picker {
                 .padding([dim::space_s(), dim::space_m()])
                 .height(Length::Fill),
         );
+        if let Some(docs) = self.docs_view() {
+            content = content.push(overlay::divider()).push(docs);
+        }
 
         let hints = row![
             overlay::key_hint("↑↓", tr("move")),
@@ -874,6 +985,38 @@ impl Picker {
             .width(Length::Fixed(size.width))
             .height(Length::Fixed(size.height))
             .into()
+    }
+
+    /// The links of the row whose documentation pill was clicked, to pick one (none in
+    /// presentation mode).
+    fn docs_view(&self) -> Option<Element<'_, Msg>> {
+        let (index, links) = self.docs_shown()?;
+        if crate::present_view::active() {
+            return None;
+        }
+        let host = &self.rows.get(index)?.name;
+        let mut items: Vec<Element<'_, Msg>> = vec![overlay::hint(fill(
+            tr("Documentation for {host}:"),
+            &[("host", host)],
+        ))];
+        items.extend(links.iter().map(|link| {
+            overlay::pill_button(
+                doc_label(link),
+                PillKind::Info,
+                Msg::OpenDoc(link.shown().to_owned(), link.url.clone()),
+            )
+        }));
+        Some(
+            container(
+                row(items)
+                    .spacing(dim::space_s())
+                    .align_y(iced::Alignment::Center)
+                    .wrap(),
+            )
+            .padding([dim::space_s(), dim::space_xl()])
+            .width(Length::Fill)
+            .into(),
+        )
     }
 
     /// The modal picker over the whole window.
@@ -1097,6 +1240,129 @@ mod tests {
         for (index, host) in picker.rows().iter().enumerate() {
             let _ = picker.row_view(index, host);
         }
+    }
+
+    /// Host info with links for `web-*` (two, a warning) and `dns-live-01` (one), and a
+    /// note without links for `mail`.
+    const DOCS: &str = "version = 1\n\n[[info]]\nname = \"Web\"\nhosts = [\"web*\"]\n\
+        level = \"warning\"\ntext = \"x\"\n\
+        links = [\"Runbook https://wiki.example.org/web\", \"https://docs.example.org\"]\n\n\
+        [[info]]\nname = \"DNS\"\nhosts = [\"DNS-LIVE-01\"]\ntext = \"y\"\n\
+        links = [\"A very long label for the DNS documentation https://dns.example.org\"]\n\n\
+        [[info]]\nname = \"Mail\"\nhosts = [\"mail\"]\ntext = \"no links\"\n";
+
+    fn docs_picker() -> Picker {
+        let mut picker = loaded_picker(sample());
+        let parsed = crate::host_info::parse(DOCS);
+        assert_eq!(parsed.dropped, 0, "{parsed:?}");
+        picker.set_docs(Arc::new(parsed.entries), Vec::new());
+        picker
+    }
+
+    fn row_index(picker: &Picker, name: &str) -> usize {
+        picker
+            .rows()
+            .iter()
+            .position(|host| host.name == name)
+            .unwrap()
+    }
+
+    #[test]
+    fn rows_offer_the_documentation_links_of_their_host() {
+        let _ = crate::view::measure_cell(14.0);
+        let mut picker = docs_picker();
+        let urls = |picker: &Picker, name: &str| -> Vec<String> {
+            let index = row_index(picker, name);
+            picker
+                .doc_links(index)
+                .iter()
+                .map(|link| link.url.clone())
+                .collect()
+        };
+        assert_eq!(
+            urls(&picker, "web01"),
+            ["https://wiki.example.org/web", "https://docs.example.org"]
+        );
+        assert_eq!(urls(&picker, "dns-live-01"), ["https://dns.example.org"]);
+        assert!(urls(&picker, "dns-live-02").is_empty());
+        assert!(urls(&picker, "mail").is_empty());
+        // One link: the click opens it.
+        let dns = row_index(&picker, "dns-live-01");
+        let link = picker.docs_click(dns).unwrap();
+        assert_eq!(link.url, "https://dns.example.org");
+        assert_eq!(picker.docs_shown(), None);
+        // Several: the click lists them below the list, a second click hides them.
+        let web = row_index(&picker, "web01");
+        assert_eq!(picker.docs_click(web), None);
+        let (shown, links) = picker.docs_shown().unwrap();
+        assert_eq!((shown, links.len()), (web, 2));
+        for (index, host) in picker.rows().iter().enumerate() {
+            let _ = picker.row_view(index, host);
+        }
+        let _ = picker.docs_view();
+        assert_eq!(picker.docs_click(web), None);
+        assert_eq!(picker.docs_shown(), None);
+        // No links: nothing.
+        let mail = row_index(&picker, "mail");
+        assert_eq!(picker.docs_click(mail), None);
+        assert_eq!(picker.docs_shown(), None);
+        // Typing again closes the list (the rows change).
+        assert_eq!(picker.docs_click(web), None);
+        picker.set_query("web".into());
+        assert_eq!(picker.docs_shown(), None);
+    }
+
+    #[test]
+    fn the_typed_row_has_no_documentation_and_labels_are_cut() {
+        let mut picker = docs_picker();
+        picker.set_query("web-99".into());
+        assert!(picker.has_typed_row());
+        assert!(picker.doc_links(0).is_empty());
+        assert_eq!(picker.docs_click(0), None);
+        // Without host info nothing is matched at all.
+        assert!(doc_links_of(&[], &[], "web01").is_empty());
+        let long = crate::host_info::Link {
+            label: "A very long label for the DNS documentation".into(),
+            url: "https://dns.example.org".into(),
+        };
+        let label = doc_label(&long);
+        assert_eq!(label.chars().count(), DOC_LABEL_CHARS);
+        assert!(label.ends_with('…'));
+        let short = crate::host_info::Link {
+            label: String::new(),
+            url: "https://x.org".into(),
+        };
+        assert_eq!(doc_label(&short), "https://x.org");
+    }
+
+    #[test]
+    fn presentation_mode_hides_the_documentation_list() {
+        let _ = crate::view::measure_cell(14.0);
+        let mut picker = docs_picker();
+        let web = row_index(&picker, "web01");
+        assert_eq!(picker.docs_click(web), None);
+        assert!(picker.docs_view().is_some());
+        let masker = crate::present::Masker::new(
+            &crate::evidence::redact::Category::ALL,
+            &[],
+            vec![],
+            vec![],
+        );
+        crate::present_view::set(Some(std::rc::Rc::new(masker)));
+        crate::present_view::start_recording();
+        let hidden = picker.docs_view().is_none();
+        let dns = row_index(&picker, "dns-live-01");
+        let _ = picker.row_view(web, &picker.rows()[web]);
+        let _ = picker.row_view(dns, &picker.rows()[dns]);
+        let shown = crate::present_view::take_shown();
+        crate::present_view::set(None);
+        assert!(hidden);
+        assert!(
+            shown
+                .iter()
+                .all(|text| !text.contains("Docs") && !text.contains("A very long")),
+            "{shown:?}"
+        );
     }
 
     #[test]

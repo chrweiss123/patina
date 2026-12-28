@@ -679,6 +679,9 @@ pub struct Terminal {
     /// Branch, changes and last commit of a local pane's folder in its header row (read-only git
     /// commands, see `git_info.rs`).
     pub git_info: bool,
+    /// The file browser shows the folder of the focused pane when it changes (OSC 7 or the
+    /// kernel's view of a local shell, see `files_follow.rs`).
+    pub files_follow: bool,
     /// The CSV copy of the table view puts a `'` before cells a spreadsheet would run as a
     /// formula (`table::formula_guard`).
     pub csv_formula_guard: bool,
@@ -916,6 +919,7 @@ impl Default for Terminal {
             images_ssh: false,
             kitty_keyboard: true,
             git_info: true,
+            files_follow: true,
             csv_formula_guard: true,
             time_hover: true,
         }
@@ -1946,6 +1950,11 @@ impl Reader<'_> {
             }
             ("terminal", "git_info") => {
                 self.out.terminal.git_info = self.boolean(&name, &value, base.terminal.git_info);
+                true
+            }
+            ("terminal", "files_follow") => {
+                self.out.terminal.files_follow =
+                    self.boolean(&name, &value, base.terminal.files_follow);
                 true
             }
             ("terminal", "csv_formula_guard") => {
@@ -3063,6 +3072,10 @@ pub fn serialize(settings: &Settings) -> String {
         array(&settings.terminal.ioc_files)
     ));
     out.push_str(&format!("git_info = {}\n", settings.terminal.git_info));
+    out.push_str(&format!(
+        "files_follow = {}\n",
+        settings.terminal.files_follow
+    ));
     out.push_str(&format!(
         "csv_formula_guard = {}\n",
         settings.terminal.csv_formula_guard
@@ -4215,6 +4228,7 @@ mod tests {
         settings.terminal.cursor_blink = true;
         settings.terminal.scrollback_lines = 123;
         settings.terminal.git_info = false;
+        settings.terminal.files_follow = false;
         settings.terminal.csv_formula_guard = false;
         settings.terminal.time_hover = false;
         settings.terminal.copy_on_select = true;

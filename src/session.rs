@@ -146,6 +146,8 @@ pub struct Signals {
     bell_pending: AtomicBool,
     /// The pane's progress (see `progress.rs`) and whether it changed since the GUI looked.
     progress: Mutex<(Option<crate::progress::Progress>, bool)>,
+    /// The folder the shell reported last (`OSC 7`, see `osc7.rs`).
+    cwd: Mutex<Option<crate::osc7::Cwd>>,
     /// A title change the GUI has not taken yet (`Some(None)`: the title was reset). While one
     /// waits, newer changes replace it without another event (see `Session::take_title`).
     title: Mutex<Option<Option<String>>>,
@@ -213,6 +215,16 @@ impl Listener {
         if changed {
             self.send_event(Event::Wakeup);
         }
+    }
+
+    /// The shell reported its folder: kept for the GUI, which looks when it needs it (the file
+    /// browser's following, see `files_follow.rs`), so no event.
+    pub fn report_cwd(&self, cwd: crate::osc7::Cwd) {
+        *self
+            .signals
+            .cwd
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(cwd);
     }
 
     /// `len` bytes of input were written to the PTY (see `tap::TapWriter`).
@@ -1310,6 +1322,26 @@ impl Session {
     pub fn take_progress(&self) -> Option<Option<crate::progress::Progress>> {
         let mut slot = self.signals.progress_slot();
         std::mem::take(&mut slot.1).then_some(slot.0)
+    }
+
+    /// The folder the shell reported last with `OSC 7`, if it ever did (untrusted, like all
+    /// output: see `osc7.rs`).
+    pub fn reported_cwd(&self) -> Option<crate::osc7::Cwd> {
+        self.signals
+            .cwd
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    #[cfg(test)]
+    /// Tests: the shell reported `cwd` with OSC 7.
+    pub fn report_cwd_for_test(&self, cwd: crate::osc7::Cwd) {
+        *self
+            .signals
+            .cwd
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(cwd);
     }
 
     /// Forgets the progress (the command ended, or the extra was switched off).

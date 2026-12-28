@@ -59,7 +59,7 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Terminal | Notifications | notify when long commands finish on / off, only for commands that ran at least 10 s (1 to 3600); also as a desktop notification off / on (see [Notifications](notifications.md)); watch coding agents on / off (see [Coding agents](coding-agents.md)) |
 | Terminal | Input editor | off / on; suggestions on / off; input history: Kept on disk, This session only, Off; commands kept per host 1000 (10 to 10000); delete a host's history (see [Input editor](input-editor.md)) |
 | Terminal | Evidence log | start automatically for hosts, "Show evidence logs…", redact by default, own patterns, folder, delete after (see [Evidence log](evidence-log.md#settings-and-config)) |
-| Terminal | Shell | shell integration on / off (for new panes); highlight user@host in the prompt on / off; git info in the pane header on / off; guard CSV copies against formulas on / off |
+| Terminal | Shell | shell integration on / off (for new panes); highlight user@host in the prompt on / off; git info in the pane header on / off; file browser follows the pane's folder on / off; guard CSV copies against formulas on / off |
 | Terminal | Keyboard | kitty keyboard protocol on / off (off: classic xterm keys for all programs) |
 | Terminal › Profiles | list, editor | name, shell, start directory, color scheme, arguments, environment variables; use for new tabs (see [Profiles](profiles.md)) |
 | Terminal › Keyboard shortcuts | all actions ([list](shortcuts.md)) | change by pressing the new keys (Backspace: no shortcut); conflicts are reported; reset one or all |
@@ -124,7 +124,7 @@ security always stay outside the block.
 | Page              | In "Advanced"                                                    |
 |-------------------|------------------------------------------------------------------|
 | Appearance        | Blur behind the terminal                                         |
-| Terminal          | Shell (shell integration, highlight user@host, git info, CSV guard), the minimum duration of notifications, folder for evidence logs, delete evidence logs after, kitty keyboard protocol |
+| Terminal          | Shell (shell integration, highlight user@host, git info, file browser follows, CSV guard), the minimum duration of notifications, folder for evidence logs, delete evidence logs after, kitty keyboard protocol |
 | Performance meter | Interval, thresholds, sources (VPN, network, disk, mount point, temperature, graphics card), VPN names |
 | Profiles          | Arguments and environment variables of each profile              |
 | Snippets          | "Show in" of each snippet                                        |

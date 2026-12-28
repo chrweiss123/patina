@@ -94,6 +94,7 @@ mod patina {
     pub mod mouse_report;
     pub mod notify;
     pub mod osc133;
+    pub mod osc7;
     pub mod overlay;
     pub mod palette;
     pub mod palette_entries;

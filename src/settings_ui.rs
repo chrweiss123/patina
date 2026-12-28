@@ -339,6 +339,8 @@ pub enum Change {
     LogHighlight(bool),
     /// Git info in the header row of local panes.
     GitInfo(bool),
+    /// The file browser follows the focused pane's folder.
+    FilesFollow(bool),
     CsvFormulaGuard(bool),
     TimeHover(bool),
     ShellIntegration(bool),
@@ -458,6 +460,7 @@ impl Change {
             Change::HighlightUserHost(value) => settings.terminal.highlight_user_host = value,
             Change::LogHighlight(value) => settings.terminal.log_highlight = value,
             Change::GitInfo(value) => settings.terminal.git_info = value,
+            Change::FilesFollow(value) => settings.terminal.files_follow = value,
             Change::CsvFormulaGuard(value) => settings.terminal.csv_formula_guard = value,
             Change::TimeHover(value) => settings.terminal.time_hover = value,
             Change::ShellIntegration(value) => settings.shell.integration = value,
@@ -2238,6 +2241,10 @@ mod tests {
             (
                 Change::GitInfo(false),
                 Box::new(|s| s.terminal.git_info = false),
+            ),
+            (
+                Change::FilesFollow(false),
+                Box::new(|s| s.terminal.files_follow = false),
             ),
             (
                 Change::CsvFormulaGuard(false),
