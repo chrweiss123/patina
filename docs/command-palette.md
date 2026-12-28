@@ -1,10 +1,12 @@
 # Command palette
 
 Ctrl+Shift+P opens one search over everything Patina can do: all actions
-(with their current shortcuts, also rebound ones), the settings pages, your
-open tabs, your saved host lists, your [snippets](snippets.md) and the profiles. Type to filter: a fuzzy match on the
-title in English and German alike, matched letters are highlighted. Without a
-query the entries you ran last come first.
+(with their current shortcuts, also rebound ones), broadcast, evidence log,
+profiles, [snippets](snippets.md), plugin commands, layouts, workspaces, SSH
+tunnels, VPN profiles, tmux, open and recently closed tabs, bookmarks, the
+settings pages, colour schemes and saved host lists. Type to filter: a fuzzy
+match on the title in English and German alike, matched letters are
+highlighted. Without a query the entries you ran last come first.
 
 - Up / Down (wrapping), PageUp / PageDown, Home / End move, Enter or a click
   runs the entry, Esc closes. The palette closes first, then the entry runs.

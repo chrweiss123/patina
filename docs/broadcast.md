@@ -27,7 +27,6 @@ Enter chooses, Esc closes it:
 - Several broadcasts can run side by side, for example one per tab; a pane
   takes part in one at most. A pane split off a participating pane joins its
   broadcast.
-
 - Participating panes have a copper border with a soft glow and a "Broadcast"
   pill. Click the pill (or use the context menu) to exclude a pane; it then
   shows "Broadcast off", is dimmed and only gets what you type into it directly.
@@ -56,11 +55,8 @@ Enter chooses, Esc closes it:
   pane of its group. Shell panes still close on `exit`; to close host panes
   the same way, switch off "Keep panes open when a connection ends".
 
-When a session is restored, group tabs keep their title, layout and group,
-and every host pane keeps its name and broadcast exclusion. The panes come
-back disconnected ("Disconnected – host"): nothing connects by itself.
-"Connect" (Enter) connects one pane, "Connect all" every pane of the group
-across all its tabs. Broadcast starts off.
+A restored [session](session.md) brings groups back with their tabs, names
+and broadcast exclusions, but disconnected and with broadcast off.
 
 ## Choosing panes for a broadcast
 
@@ -174,7 +170,7 @@ the result card.
   "Apply" there; then those panes are the broadcast and the next command of
   the input line goes only to them.
 - The output is kept for one command at a time, at most 64 KiB per pane (less
-  with more than 200 panes), and is dropped with the next command of the
+  with more than 227 panes), and is dropped with the next command of the
   input line (also one that is not compared) or when the broadcast ends; it
   is never written anywhere (only a report you copy reaches the clipboard).
   At most 2000 lines of 4096 characters are compared; a longer output is

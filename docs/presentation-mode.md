@@ -8,15 +8,13 @@ and in everything you copy.
 ## Switching it on and off
 
 - the **eye button** in the header bar, left of the broadcast button,
-- **Ctrl+Shift+Alt+P** (changeable under Settings → Shortcuts, `toggle_presentation`),
+- **Ctrl+Shift+Alt+P** (`toggle_presentation`),
 - the command palette: "Presentation mode on or off".
 
-While the mode is on, the eye button is filled in green. That is the sign that the screen is
-masked. A short notice confirms each switch. Every start of Patina begins with the mode off.
-
-In a window too narrow for the eye button (about 680 pixels at 100 % interface size), the
-button is left out while the mode is off. While the mode is on, it takes the place of the
-search button, so the sign is always there.
+While the mode is on, the eye button is filled in the accent colour: the sign that the screen
+is masked. A short notice confirms each switch. Every start of Patina begins with the mode off.
+In a window too narrow for the eye button, it is left out while the mode is off; while the mode
+is on, it takes the place of the search button, so the sign is always there.
 
 ## What is masked
 
@@ -43,13 +41,14 @@ a value still shows. Blanks inside a find stay blank. A wide character (CJK, emo
 Masked places on the screen:
 
 - the text of every terminal pane, also the scrollback and full-screen programs;
-- every text of Patina's own interface: the host picker, the quick connect, the host
-  cockpit, the job overview, the watch card and its history, the case file card, the file
-  browser, the SSH tunnel list, the evidence logs and their export preview, the table view,
-  the comparison of broadcast outputs, the overview of failed connections, the broadcast
-  selection and menu, the search in all panes, the command palette, the settings, the
-  questions and confirmations, menus, pane headers (names, `user@host`, notes), the
-  connection, watch and tunnel bars, the input line, notices and banners;
+- every text of Patina's own interface: cards, lists and dialogs (the host picker with the
+  kept shells of paired devices, the job overview, the case file card, the evidence logs, the
+  table view, the command palette, the settings, …), every sidebar (runbooks, host cockpit,
+  file browser, AI assistant and agent, semantic search, plugin sidebars, remote access),
+  menus, pane headers (names, `user@host`, notes), bars, the input line, notices and banners.
+  A pairing code is hidden;
+- images: pictures programs show in the terminal (kitty graphics, Sixel) and the image
+  preview of the file browser show as a box "Image hidden (presentation mode)";
 - the tab titles, the window title (task bars and the pickers of screen sharing tools show
   it), the link and host pills over the terminal, the label of a pane being dragged, and the
   desktop notification of a finished command.
@@ -76,8 +75,6 @@ Masked copies (a notice says that the copy is masked):
   recordings, saved scrollback and saved block output still have the real text. Saving to a
   file is not masked: it is not a display.
 - Plugins that read the screen or the selection get the real text.
-- Images are not masked: those that programs show in the terminal (sixel, kitty) and the
-  image preview of the file browser.
 - Short host and user names are only found when Patina knows them (see the table above). A
   name it does not know and that has fewer than two dots (`bastion`, typed into a note or
   shown by a program) is shown.

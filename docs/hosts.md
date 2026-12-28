@@ -3,8 +3,10 @@
 ## Host quick picker
 
 Ctrl+Shift+H opens a search over all hosts Patina knows: `~/.ssh/config`,
-your host lists, the history and Teleport (each can be switched off in the
-settings). Type to filter (fuzzy); each row shows its source.
+your host lists, the history and Teleport (each can be switched off in
+Settings → Hosts & Broadcast), your [serial consoles](serial-console.md) and
+hosts from [plugins](plugins.md). Type to filter (fuzzy); each row shows its
+source.
 
 - Up / Down move, Tab (Shift+Tab) selects a row and moves on, a click
   selects too. Enter opens the selection, or the highlighted host without one.
@@ -15,7 +17,9 @@ settings). Type to filter (fuzzy); each row shows its source.
   all hosts.
 - A host name no source knows (also `user@host`) is offered as "Connect to
   ...", so any host can be reached.
-- ssh/tsh start directly, without a shell; names are checked strictly first.
+- Connections start directly, without a shell; names are checked strictly first.
+  `mosh://`, `telnet://` and `ssh://` in front of a host choose the
+  [connection type](connection-types.md).
 - A second pane to the same host reuses the open ssh connection, see
   [Shared ssh connections](ssh-sharing.md).
 - History: hosts opened this way, and hosts reached with `ssh` or `tsh ssh`
@@ -69,9 +73,9 @@ from the "Open hosts" dialog keeps that mark.
 Notes and the mark live in `hosts.toml` (`[[note]]` tables with `host` and
 `text`, `device_only = true` in a `[[list]]`), as do a list's user (`user =
 "root"`, or `own_user = true` for "Own user") and hosts with their own user
-(`hosts = ["web01", "admin@web02"]`). An older Patina still reads the lists
-of such a file (it skips `user@host` entries and treats an "Own user" list as
-one without a user) and backs it up to `hosts.toml.bak` before it rewrites it.
+(`hosts = ["web01", "admin@web02"]`). An older Patina reads such a file too
+(without the `user@host` entries; "Own user" becomes no user) and backs it up
+to `hosts.toml.bak` before it rewrites it.
 
 ## tmux on a host
 

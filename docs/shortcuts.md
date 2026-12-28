@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-Defaults; all of them can be changed (see [Settings](settings.md)).
+Defaults; all of them can be changed (see [Changing shortcuts](#changing-shortcuts)).
 
 | Shortcut                | Action                                         | Id              |
 |-------------------------|------------------------------------------------|-----------------|
@@ -97,3 +97,15 @@ goes there (window, tab, pane) and opens that pane's search bar on the match.
 Alt+C toggles case sensitivity. At most 500 matches per pane and 2000 in all
 are listed. On Wayland, a match in another window makes that window ask for
 attention instead of taking the focus.
+
+## Changing shortcuts
+
+Settings → Keyboard shortcuts: press the new keys on a row (Backspace: no shortcut);
+conflicts are reported, one or all can be reset. In `config.toml` the `[keys]` table maps the
+ids above to chords (see [Configuration file](configuration.md)).
+
+A shortcut must include Ctrl or Alt (F1 to F12 are exempt). Not assignable:
+Escape, Enter, Alt+C (search bar) and, without Shift/Alt, Ctrl plus a letter,
+Space, 2 to 8 or one of `@ [ \ ] ^ / ?` (terminal control codes such as
+Ctrl+C). Ctrl+Shift with a symbol that produces a control code (Ctrl+Shift+-
+is Ctrl+_, undo in readline) always goes to the terminal.

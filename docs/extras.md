@@ -30,7 +30,7 @@ Hosts and groups:
   click opens the quick connect with the host typed in. Nothing connects until
   you press Enter there. URLs win over host names inside them; file names
   (`main.rs`, `nginx.conf`), versions and times are left alone.
-- **Word boundaries for double click**: "Standard" (as before), "Hosts" (`@`,
+- **Word boundaries for double click**: "Standard", "Hosts" (`@`,
   `/`, `=` and similar also end a word, so a double click on
   `root@web-01.example.com:/var` selects the host name) or your own characters.
 - **Name tabs after the ssh host**: a tab without a name of its own shows the
@@ -42,8 +42,9 @@ Display and control:
 - **Dim inactive panes**: in a tab with several panes, the text of the panes
   without the focus fades toward the background (strength 10 to 70 %).
 - **Start time at command blocks**: the time each command started, at the right
-  end of its prompt line (with its duration when it ran long), in the zone of
-  the meter's clock (`[meter] clock`, UTC or local). Needs the shell integration.
+  end of its prompt line (with its duration when it ran long), in the time zone
+  of the row below it, UTC or local (the same as the meter's clock, `[meter] clock`).
+  Needs the shell integration.
 - **Progress in the tab**: programs that report progress with `OSC 9;4` (as
   for Windows Terminal and ConEmu) show a thin bar at the top of their tab:
   green with the share done, red after an error, copper while paused, faint
@@ -69,17 +70,15 @@ blanks, with or without the extras.
 
 ## Context menu
 
-The pane menu and the command block menu leave out what is not set up:
-"Snippets…" without snippets (your own or a plugin's), "SSH tunnels…" without
-[tunnels](tunnels.md), "Plugin commands…" while no plugin offers commands,
-"Exclude from or include in broadcast" outside a broadcast, "Copy selection as
-Markdown" and the block's "Copy command and output" while their extra above is
-off, and "Create rule from this block" without [rules](rules.md).
+The pane menu and the command block menu leave out what is not set up or does not apply
+(no snippets, no [tunnels](tunnels.md), no [rules](rules.md), no broadcast, an extra above
+that is off, …).
 
 The list **Context menu** on this page hides any other entry as well: untick
 it. Each row names the other way to it, its shortcut or the command palette,
 and when it is left out anyway. "Settings" always stays in the menu (its tick cannot
-be taken away), so the way back is never lost. "Show all again" brings every entry back (ids written by another version stay stored). Hiding only tidies the menu: the
+be taken away), so the way back is never lost. "Show all again" brings every entry back.
+Hiding only tidies the menu: the
 action still works from the palette and its shortcut, and every safeguard
 (live hosts, paste confirmation, broadcast) stays as it is. The ids are stored
 in `[menu] hidden` (see [Configuration file](configuration.md#context-menu-entries)).

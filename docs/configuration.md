@@ -6,6 +6,7 @@ is created when a setting is first changed; you can also write it by hand. It
 uses a small subset of TOML: `[tables]`, `[[arrays of tables]]` (for
 [profiles](profiles.md)), strings, booleans, numbers, arrays
 of strings (also over several lines, trailing comma allowed) and `#` comments.
+The values below are the defaults; comments marked "e.g." show an example.
 
 ```toml
 version = 1
@@ -86,7 +87,7 @@ hide_on_unfocus = false    # hide when another app gets the focus
 enabled = true             # false: no plugin is loaded
 
 [sharing]                  # live sharing of panes (see Live sharing)
-hint_hosts = "prod-*, *.prod.example.net"   # sharing a pane on a matching host shows a hint first
+hint_hosts = ""            # host patterns: sharing a pane there shows a hint first; e.g. "prod-*, *.prod.example.net"
 hint_vpn = true            # the same for panes with a VPN
 guest_minutes = 60         # a guest's one-time code and access, 5 to 480
 idle_minutes = 15          # guests end after this long without typing in Patina, 1 to 240
@@ -100,19 +101,18 @@ items = ["cpu", "load1", "ram", "net", "vpn", "clock"]   # order = shown order
 clock = "utc"              # "utc" or "local"; clock_other shows the other one
 vpn_interfaces = ["cscotun*", "tun*", "vpn*", "wg*"]
 vpn_by_type = true         # also tun/tap and WireGuard interfaces, whatever their name
-vpn_names = ["wg0=Firma"]  # display names "<interface or pattern>=<name>" (this computer only)
+vpn_names = []             # display names "<interface or pattern>=<name>" (this computer only); e.g. ["wg0=Firma"]
 net_interfaces = []        # for "net"; empty = the physical interfaces
 disk_device = ""           # for "disk", e.g. "nvme0n1"; empty = all physical disks
 mount = "/"                # for disk_fill
 temp_sensor = ""           # for "temp", "<hwmon name>/<label>"; empty = the CPU package
 gpu_card = ""              # for "gpu", e.g. "card0"; empty = found automatically
-thresholds = ["cpu=70,90"] # "<item>=<warn>,<critical>"; only the ones you change
+thresholds = []            # "<item>=<warn>,<critical>", only the ones you change; e.g. ["cpu=70,90"]
 
 # [[profile]] entries and general.default_profile: see the Profiles page
 
 [keys]                     # only overrides; chord = ctrl/shift/alt + key
-new_tab = "ctrl+shift+t"
-open_settings = "ctrl+comma"
+new_tab = "ctrl+shift+t"   # e.g.
 
 [hosts]
 ssh_config = true
@@ -186,8 +186,7 @@ hidden = []                # ids of context menu entries to leave out; see below
 - `version` is the format version (currently `1`); see [Files and formats](formats.md).
 - `[keys]` maps an action id (last column of the shortcut table) to a chord
   such as `"ctrl+shift+t"`, `"ctrl+pageup"`, `"alt+left"`, `"ctrl+comma"`;
-  an empty value (`""`) means no shortcut (versions before 0.8 read it as an
-  invalid chord and use the default). Case-insensitive. Modifiers: `ctrl`, `shift`, `alt`. Keys: letters, digits,
+  an empty value (`""`) means no shortcut. Case-insensitive. Modifiers: `ctrl`, `shift`, `alt`. Keys: letters, digits,
   `comma`, `period`, `plus`, `minus`, `slash`, `backslash`, `semicolon`,
   `quote`, `bracketleft`, `bracketright`, `backtick`, `left`, `right`, `up`,
   `down`, `pageup`, `pagedown`, `home`, `end`, `insert`, `delete`,
@@ -197,6 +196,8 @@ hidden = []                # ids of context menu entries to leave out; see below
   for other versions, also when the shortcut page changes or resets shortcuts.
 - Changes made to the file while Patina runs take effect within about two
   seconds, no restart needed.
+- `patina --check-config` reads this file and the other files beside it as a start
+  does and prints every problem, without changing any file.
 - Patina never crashes on a bad file. A missing or invalid value falls back
   to its default (when the file is reloaded while running, an invalid value
   keeps its current value), numbers out of range are limited, and a hint
@@ -221,12 +222,11 @@ hidden = []                # ids of context menu entries to leave out; see below
 ## Relays and the direct path
 
 The relays, which relays each paired device is reached through, reachability and the direct
-path are not in `config.toml` but in their own file `relays.toml` next to it (Settings, Remote
-access, Relays). Its keys are described in
-[Remote access: relays and the direct path](remote-paths.md#relaystoml); access keys and
-address keys are in the keyring, never in a file. A relay or reverse proxy without a
-post-quantum TLS key exchange is always refused; an `outer_pq_only` key of older versions is
-ignored.
+path are not in `config.toml` but in `relays.toml` next to it (Settings, Remote access), see
+[Remote access: relays and the direct path](remote-paths.md#relaystoml). Keys are in the
+keyring, never in a file. A relay (or a reverse proxy in front of it) without a hybrid
+post-quantum TLS key exchange is refused; an `outer_pq_only` key in `[sharing]` of older
+versions is ignored.
 
 ## Context menu entries
 
@@ -259,15 +259,19 @@ and change nothing. `open_settings` cannot be hidden.
 | `reset_terminal`      | Reset terminal                           | pane          |
 | `bookmark`            | Toggle bookmark                          | pane          |
 | `tunnels`             | SSH tunnels…                             | pane          |
+| `disconnect_shared`   | Disconnect shared connection             | pane          |
 | `plugin_commands`     | Plugin commands…                         | pane          |
+| `watch`               | Watch command or stop the watch          | pane          |
 | `ask_ai`              | Ask AI about the selection               | pane          |
 | `ai_level`            | AI level for this pane…                  | pane          |
+| `vpn`                 | VPN for this pane or turn it off         | pane          |
+| `share`               | Share pane                               | pane          |
 | `block.copy_command`  | Copy command                             | command block |
 | `block.copy_output`   | Copy output                              | command block |
 | `block.copy_block`    | Copy command and output                  | command block |
 | `block.copy_markdown` | Copy as Markdown                         | command block |
 | `block.copy_evidence` | Copy block as evidence                   | command block |
-| `block.add_to_case`  | Add to case                              | command block |
+| `block.add_to_case`   | Add to case                              | command block |
 | `block.select_output` | Select output                            | command block |
 | `block.save_output`   | Save output to file                      | command block |
 | `block.open_table`    | Open as table                            | command block |
@@ -289,7 +293,7 @@ id = "p1"                  # Patina's own id, also the key's slot in the keyring
 name = "Ollama here"
 kind = "ollama"            # "ollama" or "openai" (any OpenAI-compatible API)
 url = "http://localhost:11434"
-model = "llama3:8b"
+model = "llama3.1:8b"
 approved = "http://localhost:11434" # the URL you approved; requests go nowhere else
 ```
 

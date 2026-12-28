@@ -1,8 +1,9 @@
 # Remote access: pairing, trust levels, devices
 
 Remote access lets your other Patina installations reach this one – to watch, type or open
-sessions – end to end encrypted with post-quantum keys. This page covers the devices part:
-this device's keys, pairing, trust levels and the device list. The protocol is described in
+sessions – end to end encrypted with post-quantum keys. This page covers this device's keys,
+pairing, trust levels and the device list. Relays and the direct path are in
+[Remote access: relays and the direct path](remote-paths.md), the protocol in
 [Protocol of remote access](protocol.md).
 
 Everything is on Settings → **Remote access**.
@@ -94,7 +95,8 @@ in the keyring). The key needs no PIN (FIDO U2F, which FIDO2 keys speak too). Th
 proves that someone with the key is at this device, so set it up only for devices you
 connect to or from while you are here. "Take off" removes the requirement; a lost key is
 taken off the same way. Linux gives the logged-in user access to FIDO keys through udev
-(systemd 244 and newer do this by themselves); without it the notice says so.
+(systemd 244 and newer do this by themselves; otherwise install your distribution's udev rules
+for FIDO keys, e.g. the libfido2 package); without it the notice says so.
 
 ## Devices
 
@@ -103,8 +105,8 @@ connections run.
 
 - **Block**: one click; the device cannot connect any more and every running connection of
   it ends at once. "Unblock" lets it in again.
-- **Change**: level, rights and end ("No end", 1 hour, 1 day, 7 days; guests 15 min to
-  7 days), and the security key.
+- **Change**: level, rights and end ("No end", 1 hour, 1 day, 7 days; guests always have an
+  end, from 15 min), and the security key.
 - **Remove**: forgets the device and its key; it can only connect after a new pairing.
 
 ## Shells of a paired device
@@ -134,7 +136,7 @@ it was last active, and whether a window or another device shows it now.
   only: a connection that is already open is never slowed down by it.
 - At most 64 paired devices; at most 4 questions wait at once.
 - The system policy can lower the highest level, bound guests and require a security key
-  (see [Policy](policy.md), `[remote]`).
+  (see [System policy](policy.md#remote-access)).
 
 ## Security notes
 

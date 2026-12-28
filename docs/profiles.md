@@ -3,13 +3,13 @@
 A profile is a named way to start a local shell: the shell and its
 arguments, the start directory, a colour scheme for the terminal text area and
 a few environment variables. The built-in profile **Default** (not stored,
-cannot be changed) starts your usual shell, exactly as Patina always did.
+cannot be changed) starts your usual shell.
 
 * **+** (and Ctrl+Shift+T) opens a tab with the **default profile**. The small
   arrow next to **+**, or a right click on it, opens a menu of all profiles;
   Up/Down, Home/End, Enter or Space, Esc work like in the context menu. The
   [command palette](command-palette.md) has "New tab: &lt;profile&gt;" for each one.
-* Manage them under **Settings, Profiles**: add, duplicate, delete (asks
+* Manage them under **Settings → Profiles** (at most 64): add, duplicate, delete (asks
   first), edit, and **Use for new tabs**. Changes are saved in the
   [configuration file](configuration.md) after a short pause in typing;
   hand-edits take effect within about two seconds.
@@ -38,8 +38,9 @@ cannot be changed) starts your usual shell, exactly as Patina always did.
   are stored in plain text in the config file.** Variables that would change
   how Patina starts the shell or load code into programs at start-up are refused
   (`LD_*`, `BASH_ENV`, `ENV`, `PROMPT_COMMAND`, `SHELLOPTS`, `BASHOPTS`, `PS0`,
-  `PS1`, `PS2`, `PS4`, `BASH_FUNC_*`, `ZDOTDIR`, `TERM_PROGRAM*`, `PATINA_*`, `HOME`, `SHELL`,
-  `XDG_CONFIG_HOME`, `XDG_DATA_DIRS`, `INPUTRC`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`,
+  `PS1`, `PS2`, `PS4`, `BASH_FUNC_*`, `ZDOTDIR`, `TERM_PROGRAM`, `TERM_PROGRAM_VERSION`,
+  `PATINA_*`, `HOME`, `SHELL`, `XDG_CONFIG_HOME`, `XDG_RUNTIME_DIR`, `XDG_DATA_DIRS`,
+  `INPUTRC`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`,
   `GLIBC_TUNABLES`, `PYTHONSTARTUP`, `PERL5OPT`, `NODE_OPTIONS`, `RUBYOPT`,
   `JAVA_TOOL_OPTIONS`) with a notice; `PATH` is fine. This guards against mistakes;
   the file belongs to you.

@@ -4,9 +4,6 @@ Watch mode runs one command again and again in a pane, every few seconds,
 and shows what changed since the run before, like `watch -d`, but inside the
 pane you already have open (also over ssh, in the remote shell).
 
-Nothing runs before you press **Start watch**, and you can stop it at any
-time.
-
 ## Starting a watch
 
 Open it with **Watch command…** in the context menu of a pane or in the
@@ -46,8 +43,8 @@ next run is due one interval after the last one was sent.
 
 ## Requirements
 
-Watch mode needs the [shell integration](command-blocks.md) (the command
-marks, OSC 133) in the pane: they tell where a run's output starts and ends
+Watch mode needs the [shell integration](command-blocks.md#shell-integration) (the
+command marks, OSC 133) in the pane: they tell where a run's output starts and ends
 and give its exit code. Without them the form says so and does not start.
 Full-screen programs (vim, less) hold the screen: no run is sent then.
 
@@ -70,5 +67,5 @@ Full-screen programs (vim, less) hold the screen: no run is sent then.
 - If the pane goes to a live host later (for example you start ssh to one
   between two runs), a watch that was not confirmed for a live host stops
   before its next run.
-- A watch never starts by itself: not at launch, not from a session, a layout,
-  a rule or a plugin.
+- Nothing runs before you press **Start watch**. A watch never starts by
+  itself: not at launch, not from a session, a layout, a rule or a plugin.

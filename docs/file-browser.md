@@ -61,7 +61,6 @@ is deleted recursively.
 - At most 5000 entries of a folder are listed. Names that are not valid UTF-8 or that
   contain a slash are not shown (the panel counts them).
 - An upload over an existing file is not atomic: the remote file is emptied and written.
-- Image previews: PNG only.
 
 ## Security
 

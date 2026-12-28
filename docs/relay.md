@@ -108,11 +108,13 @@ location /patina {
 }
 ```
 
-Notes: the outer layer is then the proxy's TLS, and Patina offers only hybrid post-quantum
-groups there too: the proxy must support X25519MLKEM768 (for example nginx built with OpenSSL
-3.5 or newer, or Caddy built with Go 1.24 or newer; check your proxy's documentation), otherwise
-Patina refuses the connection with "The relay's outer layer is not post-quantum (refused)." The relay's identity proof cannot be bound to
-the proxy's TLS; it is still signed and checked. Plain `ws` refuses addresses other than
+Notes: the outer layer is then the proxy's TLS, and Patina offers the same there as to the
+relay itself: TLS 1.3, only the hybrid groups SECP384R1MLKEM1024 and X25519MLKEM768, only
+AES-256-GCM or ChaCha20-Poly1305. Most proxies support X25519MLKEM768 (for example nginx built
+with OpenSSL 3.5 or newer, or Caddy built with Go 1.24 or newer; check your proxy's
+documentation). Otherwise Patina refuses the connection with "The relay's outer layer is not
+post-quantum (refused)." The relay's identity proof cannot be bound to the proxy's TLS; it is
+still signed and checked. Plain `ws` refuses addresses other than
 loopback unless `allow_plain_remote = true` (proxy in another container): access keys then cross
 that network without TLS. With `trusted_proxies` the relay takes the client address from
 `X-Forwarded-For` (its last entry) for its per-address limits and the brake, or from
@@ -164,23 +166,15 @@ no answer at all.
 
 ## Protocol (outer layer)
 
-Specified in [protocol](protocol.md#addressing-and-the-relay), implemented in
-`link/src/relay.rs`. In short: frames have a 4-byte length in front (mode `tls`) or are one
-binary WebSocket message. The device sends a nonce; the relay answers with a challenge and
-signs both and the TLS exporter value with its pinned identity key; the device checks the
-fingerprint and the signature, then signs the same with its access key (or redeems an
-invitation). Then it registers 16-byte addresses, each the hash of an address key's public half
-and signed by that key for this connection (nobody can claim an address without its key), and
-with a takeover guard: a second key derived from the device's own address key there. An address
-another connection holds is taken over only with the holder's guard (the same device back from
-sleep or with a new access key; the old connection is closed then), never with the address key
-alone or with a shared access key; the relay keeps the guard's hash in memory only. Then the
-device sends sealed link frames to the addresses of its peers; the relay delivers them or
-answers *unreachable*. Frames are at most 128 KiB plus the envelope. Patina uses the blocking
-client in `relay/src/client.rs` (crate `patina-relay` without default features).
+Specified in [Protocol: addressing and the relay](protocol.md#addressing-and-the-relay),
+implemented in `link/src/relay.rs`; Patina uses the blocking client in `relay/src/client.rs`.
+In short: the relay proves its pinned identity first (bound to its own TLS connection), then
+the device proves its access key. Each address belongs to a key of the device, so nobody can
+claim an address without its key, and a held address is taken over only by the same device
+(back from sleep or with a new access key). Frames are at most 128 KiB plus the envelope.
 
-Update the relay together with Patina: a relay before 2.0.0-beta.2 refuses the guard
-(*malformed*), and a relay from 2.0.0-beta.2 on still serves older Patina versions, but never
+Update the relay together with Patina: a relay before 2.0.0-beta.2 refuses the registrations of
+newer Patina versions (*malformed*). A newer relay still serves older Patina versions, but never
 lets their addresses be taken over (they wait for the old connection to time out).
 
 ## Limits of the relay

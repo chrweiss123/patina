@@ -1,7 +1,7 @@
 # Files and formats
 
 Where Patina keeps its files, which format each one has, how a file moves to a newer format
-and what stays stable from 1.0 on.
+and what stays stable.
 
 ## Where Patina keeps its files
 
@@ -9,20 +9,22 @@ and what stays stable from 1.0 on.
 |---|---|---|
 | config | `~/.config/patina/` (`$XDG_CONFIG_HOME`) | your settings and lists |
 | state | `~/.local/state/patina/` (`$XDG_STATE_HOME`) | session, histories, log, crash reports |
-| data | `~/.local/share/patina/` (`$XDG_DATA_HOME`) | installed plugins, plugin keys, repository cache |
+| data | `~/.local/share/patina/` (`$XDG_DATA_HOME`) | installed plugins and their data, plugin keys, repository cache, team libraries |
 | cache | `~/.cache/patina/` (`$XDG_CACHE_HOME`) | update downloads (emptied before and after) |
 | runtime | `$XDG_RUNTIME_DIR/patina/` | the instance socket, temporary files |
 | recording folder | `~/Documents/patina-protokolle/` or the folder set in the settings | evidence logs, scrollback saves, exports of the log |
 | system | `/etc/patina/policy.toml` | the policy of your administrator (read only) |
-| keyring | the Secret Service of your desktop | plugin tokens and secret plugin settings |
+| keyring | the Secret Service of your desktop | every secret: plugin tokens and secret plugin settings, API keys and tokens, saved passwords, VPN, relay and device keys |
 
 Patina's folders get mode 700 and its files mode 600. Patina never follows a link when it
-writes a file, reads every file with a size limit and writes nothing anywhere else. It never
-changes anything on remote hosts.
+writes a file, reads every file with a size limit and writes nowhere else unless you choose
+the place (an export, a download). On remote hosts it changes files only when you upload,
+rename or delete one (see [Drag and drop](drag-and-drop.md) and the
+[file browser](file-browser.md)).
 
 ## All files
 
-"Stable" means the format is kept for all 1.x versions (see [Stable from 1.0](#stable-from-10)).
+"Stable" means the format is kept within a major version (see [Stable from 1.0](#stable-from-10)).
 "Exported" means [Export and import](export-import.md) can carry it to another computer.
 
 | File | Folder | What it holds | Format version | Stable | Exported | Since |
@@ -36,7 +38,7 @@ changes anything on remote hosts.
 | `workspaces.toml` | config | workspaces (layout, hosts, snippets, environment) | `version = 1` | yes | yes | 2.0.0 |
 | `serial.toml` | config | serial consoles (device, speed, framing) | `version = 1` | yes | no | 2.0.0 |
 | `vpn.toml` | config | WireGuard profiles for the VPN of a pane, without keys (those are in the keyring) | `version = 1` | yes | yes | 2.0.0 |
-| `relays.toml` | config | registered relays, the relays of each paired device, the direct path; no keys (those are in the keyring) | `version = 1` | yes | yes | 2.0.0 |
+| `relays.toml` | config | registered relays, the relays of each paired device, the direct path; no keys (those are in the keyring) | `version = 1` | yes | no | 2.0.0 |
 | `devices.toml` | config | paired devices of the remote access and this device's public keys (the private keys and pair secrets are in the keyring) | `version = 1` | no | no | 2.0.0 |
 | `broadcast-selections.json` | config | saved broadcast selections | `"version": 1` | yes | yes | 0.9.0 |
 | `plugin-repos.toml` | config | registered plugin repositories | `version = 1` | yes | no | 0.12.0 |
@@ -46,6 +48,8 @@ changes anything on remote hosts.
 | `confluence.toml` | config | the Confluence site [documentation](ai-docs.md#confluence) is uploaded to, without the token | none | internal | no | 2.0.0 |
 | `ai-levels.toml` | config | the [classification levels and redaction](ai-assistant.md#classification-levels) of the AI assistant | none | internal | no | 2.0.0 |
 | `themes/<name>.toml` | config | your own colour schemes (Patina never writes them) | optional `version = 1` | yes | yes | 0.6.0 |
+| `runbooks/<name>.md` | config | your [runbooks](runbooks.md) (Markdown) | none | – | no | 2.0.0 |
+| `host-tags.txt` | config | the tags of the [host cockpit](host-cockpit.md) | first line `# Patina host tags` | internal | no | 2.0.0 |
 | `/etc/patina/policy.toml` | system | the policy of your administrator | `version = 1` | yes | no | 0.11.0 |
 | `<name>.patina-export` | where you save it | an export | `format = 1` to `5` | yes | – | 0.9.0 |
 | `<label>-<time>.log` | recording folder | an evidence log (never rewritten) | first line `# Patina evidence log 1` | yes | no | 0.13.0 |
@@ -60,9 +64,11 @@ changes anything on remote hosts.
 | `plugins/<plugin>/origin.toml` | data | where a plugin was installed from | `version = 1` | internal | no | 0.12.0 |
 | `plugin-keys.toml` | data | the public keys of plugin authors you trusted | `version = 1` | internal | no | 0.8.0 |
 | `repos/<id>/state.toml` (+ `index.json`) | data | the cache of a plugin repository | `version = 1` | internal | no | 0.12.0 |
+| `plugin-data/<plugin>/store.json` | data | what a plugin stores between runs | `"version": 1` | internal | no | 2.0.0 |
 | `library/<id>/library.json` (+ `repo.git/`) | data | a [team library](team-library.md): name, URL, branch, what was last synced, the bare clone | `"version": 1` | internal | no | 2.0.0 |
 | `patina.log`, `plugins.log`, `rules.log`, `crash-<time>.txt` | state | logs and crash reports (text for people) | none | – | no | 0.6.0 to 0.11.0 |
 | `ai-requests.log` | state | the [AI request log](ai-assistant.md#request-log): one tab-separated line per request, no content | none | – | no | 2.0.0 |
+| `search/index.jsonl`, `search/vectors.f32` | state | the index of the [semantic search](semantic-search.md) (vectors and pointers, no text) | `"v": 1` in the head line | internal | no | 2.0.0 |
 
 Plugin archives (`.patina-plugin`), plugin manifests and the repository `index.json` belong to
 the [plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/), which describes
@@ -138,22 +144,25 @@ exported.
 | 0.12.0 | `tunnels.toml`, `plugin-repos.toml`, `plugin-settings/<plugin>.toml`, `origin.toml`, `repos/<id>/state.toml`, export format 3 |
 | 0.13.0 | `input-history.json`; evidence logs (`# Patina evidence log 1`) replace the plain output logs, which are still read, never rewritten |
 | 1.0.0 | format version lines in every TOML file Patina writes; `.format-<N>.bak` backups; `running` and `recovery.json` for the restore offer after a crash |
-| 2.0.0 | `workspaces.toml`, export format 4; `vpn.toml`, export format 5; `relays.toml` |
+| 2.0.0 | the files marked 2.0.0 above; export formats 4 (workspaces) and 5 (VPN profiles); new keys in `config.toml` |
 
-Every change from 0.4.0 to 1.0 added keys or files; nothing was renamed or removed, so every
+Every change from 0.4.0 to 2.0 added keys or files; nothing was renamed or removed, so every
 older file is read in full. The test files in `testdata/formats/` hold what each version wrote
 and are read by the tests of every build.
 
 ## Stable from 1.0
 
-These formats stay readable and writable by every 1.x version: `config.toml` (with the ids it
+2.0 reads and writes every stable format of 1.x unchanged (still format version 1); what 2.0
+added are new keys and files. These formats stay readable and writable within a major
+version: `config.toml` (with the ids it
 uses: shortcut actions, context menu entries, colour scheme ids, extras, meter items, redaction
 categories), `hosts.toml`, `snippets.toml`, `layouts.toml`, `rules.toml`, `tunnels.toml`,
-`workspaces.toml` and `vpn.toml` (from 2.0), `broadcast-selections.json`, `plugin-repos.toml`, `plugin-settings/<plugin>.toml`,
+`workspaces.toml`, `serial.toml`, `vpn.toml`, `relays.toml`, `broadcast-selections.json`,
+`plugin-repos.toml`, `plugin-settings/<plugin>.toml`,
 `themes/<name>.toml`, `/etc/patina/policy.toml`, export files (formats 1 to 5), evidence logs
 (format 1 and the older plain logs), the keyring entries, and the plugin formats of the plugin
-documentation. The command line options (`--toggle`, `--plugin-tool`, `--check-plugin` and the
-others in [Installation](install.md)) are stable too.
+documentation. The command line options (`--toggle`, `--check-config`, `--plugin-tool`,
+`--check-plugin` and the others in [Installation](install.md)) are stable too.
 
 Internal files may change in any release: the session, the run marker `running`, the crash
 recovery snapshot `recovery.json`, the histories, `last-seen-version`,
@@ -173,7 +182,7 @@ trusted plugin keys) still comes with a migration.
    goes up by one, and Patina gets a step from the old to the new version that the reader
    applies to older files (steps chain, so every older version stays readable). The migration
    backup is written on the next save. For a stable format this happens only in a major
-   version (2.0); a removed key is first read and ignored for at least one minor version.
+   version; a removed key is first read and ignored for at least one minor version.
 3. Patina's comment lines at the top of a file may get new lines; existing lines are never
    removed or reworded.
 4. A new file gets a format version (a JSON or TOML `version`, or a versioned name), mode 600
@@ -183,7 +192,8 @@ trusted plugin keys) still comes with a migration.
 
 ## Going back to an older version
 
-A file in the 1.0 format is read by 0.13 and older too: they may report the `version` line as an
+Going back from 2.0 to 1.x works the same way: 1.x reports the keys of 2.0 it does not know
+and keeps a `.bak` copy before it rewrites the file. A file in the 1.0 format is read by 0.13 and older too: they may report the `version` line as an
 unknown setting and keep a `.bak` copy before they rewrite the file (the same holds for the
 files inside an export of 1.0, see [Export and import](export-import.md)). Plugin files are
 the exception: 0.13 and older rewrite them without a backup, and an older 1.x version backs a

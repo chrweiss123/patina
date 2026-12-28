@@ -1,7 +1,7 @@
 # Updates
 
-On startup and every 24 hours after that (unless turned off in the settings), Patina asks GitHub whether a newer
-version exists and shows a notice. Nothing is downloaded until you click
+On startup and every 24 hours after that (unless turned off in the settings),
+Patina asks GitHub whether a newer version exists and shows a notice. Nothing is downloaded until you click
 "Update now". Only packages carrying a valid signature from the key built into
 Patina are installed. Running shells stay open; the new version takes effect
 after a restart.
@@ -30,11 +30,8 @@ Disable with the setting "Check for updates automatically" (Settings, General)
 or with `PATINA_NO_UPDATE=1`.
 "Check for updates now" (Settings, General) checks once at any time, also with
 the setting off (not with `PATINA_NO_UPDATE=1`), and shows the result right
-there. Besides requests of plugins to servers you approved, plugin
-repositories (only when you fetch, check, install or update from them, or with
-the daily check you turned on; see [Plugins](plugins.md#plugin-repositories))
-and the SSH connections and [tunnels](tunnels.md) you start, this is Patina's
-only network connection; there is no telemetry.
+there. Patina's other network connections are listed under
+[Security](security.md#network); there is no telemetry.
 
 ## Upgrading from 1.x
 

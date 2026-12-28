@@ -80,8 +80,8 @@ there only while profiles exist and the system policy allows them.
 
 The pane's shell is started anew in the same folder, now inside the VPN (the old
 one must wait at its prompt: finish a running program first). The pane header
-shows **VPN: office**, while it starts "· connecting…", and as tooltip what is
-going on and how much went through the tunnel. **Turn off VPN for this pane**
+shows **VPN: office** with its state (see [Status and errors](#status-and-errors)),
+and as tooltip what is going on and how much went through the tunnel. **Turn off VPN for this pane**
 (context menu or palette) starts a plain shell in its place again; closing the
 pane ends the tunnel too.
 
@@ -111,10 +111,12 @@ programs that change the user do not work inside (the namespace maps only your u
 
 ## Status and errors
 
+- **starting…**: the namespace and the tunnel are being set up.
 - **connecting…**: waiting for the first handshake.
 - **no answer**: no handshake for 10 seconds. The endpoint is wrong, UDP is
   blocked, or the peer does not know the keys. Nothing leaves the pane meanwhile;
   the tunnel keeps trying.
+- **stopped**: the tunnel ended; the pane has no network.
 - **error**: the tunnel could not start (no keys in the keyring, an endpoint
   whose name could not be resolved, the namespace could not be set up). The
   tooltip and a notice say why. When the namespace cannot be set up, the pane

@@ -5,13 +5,14 @@ their tags, a search, a reachability check and Connect.
 
 ## What it lists
 
-The hosts of every source that is switched on in **Settings → Hosts & Broadcast**, the same
-as the [host picker](hosts.md):
+The same hosts as the [host picker](hosts.md), from the sources switched on in
+**Settings → Hosts & Broadcast**:
 
 - your own host lists,
 - `~/.ssh/config` (only read, never written),
 - the hosts you opened before,
 - Teleport (`tsh ls`, when you are logged in),
+- your [serial consoles](serial-console.md),
 - hosts that [plugins](plugins.md) deliver.
 
 A host that comes from several sources is one row; the row names all its sources.
@@ -28,7 +29,7 @@ A host that comes from several sources is one row; the row names all its sources
    the host picker does.
 5. **F3** or **Check** checks whether the host is reachable (see below).
 6. **F2** or **Tags…** edits the host's tags; **Enter** or **Save** stores them.
-7. **F5** or the clock button reads the hosts and the tags again.
+7. **F5** or **Read again** (the clock button) reads the hosts and the tags again.
 
 **Esc** gives the keyboard back to the terminal (the sidebar stays open); the shortcut closes
 the sidebar.
@@ -39,7 +40,7 @@ Tags are separated by spaces or commas. A tag has at most 32 letters, digits, `-
 `.`; a leading `#` is dropped and upper case becomes lower case. A host has at most 16 tags.
 Save an empty field to remove a host's tags.
 
-Patina keeps the tags in its own file next to the config file, only you can read it:
+Patina keeps the tags in its own file next to the config file:
 
 ```
 ~/.config/patina/host-tags.txt      ($XDG_CONFIG_HOME/patina/host-tags.txt)
@@ -62,7 +63,7 @@ nothing. With `hosts.auto_check = true` in the [configuration](configuration.md)
 checks the first 20 hosts it shows whenever it reads the hosts (off by default).
 
 Patina has no ping (ICMP needs special rights). The check opens a TCP connection to the host's
-ssh port and closes it again at once; it sends nothing and tries no login. Address and port are
+ssh port (a telnet host: its telnet port) and closes it again at once; it sends nothing and tries no login. Address and port are
 the ones ssh would use: Patina reads `~/.ssh/config` and `/etc/ssh/ssh_config` itself
 (`HostName` with `%h`, `Port`, `ProxyJump`, `ProxyCommand`, `Host` patterns with `*`, `?` and
 `!`, `Include`; the first value wins, as in ssh). It never runs `ssh -G` by itself, because
@@ -70,8 +71,9 @@ the ones ssh would use: Patina reads `~/.ssh/config` and `/etc/ssh/ssh_config` i
 
 - **reachable** with the time the connection took,
 - **unreachable** with the reason (no answer within 3 seconds, refused, unknown name),
-- **not checked**: Teleport hosts (reached through the Teleport proxy only) and hosts that ssh
-  reaches through `ProxyJump` or `ProxyCommand`, where a direct connection says nothing,
+- **not checked**: Teleport hosts (reached through the Teleport proxy only), mosh hosts (UDP
+  after an ssh login), serial consoles, and hosts that ssh reaches through `ProxyJump` or
+  `ProxyCommand`, where a direct connection says nothing,
 - **not checked · needs ssh -G**: Patina cannot tell for sure where ssh connects, and says
   why. The highlighted host then offers **Resolve with ssh -G**: only this click runs
   `ssh -G` for this one host (never the automatic check).
@@ -90,9 +92,6 @@ variables, `~user`), or a file it cannot read.
 
 ## Security notes
 
-- `~/.ssh/config` is only read.
-- Connect validates the host name again and starts ssh or tsh with an argument list, never
-  through a shell.
-- The check connects only to the host you chose (or, with `hosts.auto_check`, to the first
-  hosts shown), only to its ssh port, and closes the connection at once.
+- Connect validates the host name again and starts the connection with an argument list,
+  never through a shell.
 - The tags file holds host names and tags only (mode 600, folder 700).

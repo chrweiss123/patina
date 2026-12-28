@@ -1,15 +1,10 @@
 # System policy (administrators)
 
 An administrator can limit Patina for every user of a machine with
-`/etc/patina/policy.toml`: switch plugins off or allow only plugins signed
-with certain keys, never grant some plugin rights (for example network or
-screen reading), limit the servers plugins may reach, forbid running rule
-commands without asking, forbid rules from plugins, limit plugin repositories
-(the official one, the user's own, only certain keys, repositories every user
-gets), limit SSH tunnels (all, by kind, loopback listen addresses only), keep
-the input editor's history off the disk or switch it off, forbid shared ssh
-connections, switch off evidence logs or the tmux integration, and let Patina
-only announce updates (or not check at all). The policy wins over the user's
+`/etc/patina/policy.toml`. Each section below covers one area: plugins and
+their repositories, rules, updates, SSH tunnels, the input editor, evidence
+logs, persistent sessions, shared ssh connections, tmux, the AI assistant, the
+pane VPN, remote access and team libraries. The policy wins over the user's
 settings; what it holds is greyed out with "Set by the system policy", and
 Settings → Policy shows what applies.
 
@@ -20,8 +15,10 @@ Settings → Policy shows what applies.
   so must `/etc` and `/etc/patina`; no symbolic links (on NixOS set
   `mode = "0644"` for the `environment.etc` entry, which copies the file).
   Otherwise Patina ignores it and says so.
-- If the file cannot be read or a line is not understood, Patina uses its
-  strictest settings until it is fixed.
+- If the file cannot be read or a line cannot be parsed, every setting is at
+  its strictest until it is fixed. A value that is not understood, or a key
+  given twice, makes only that setting strictest; an unknown key is ignored.
+  `patina --check-policy` reports each of them.
 - Run `patina --check-policy` after every change: it prints what applies and
   every problem (exit code 1 if there is one). `patina --check-policy draft.toml`
   checks a draft before it goes to `/etc`.
@@ -41,7 +38,8 @@ it.
 enabled = true            # false: no plugin is installed or loaded
 # Rights no plugin gets, whatever the user allows. Known rights: palette,
 # status, hosts, snippets, screen.read, pane.send, network, channel.publish,
-# channel.read, rule.events, rule.suggest, pane.git, notify, panel
+# channel.read, rule.events, rule.suggest, pane.git, notify, panel, files,
+# programs
 deny_rights = ["screen.read"]
 # Servers plugins may reach (without the line: any the user approves)
 allowed_servers = ["api.example.com", "*.corp.example.com"]
@@ -81,9 +79,6 @@ A value that is not understood (not a whole number, negative) turns the stores
 off. Stores that already hold more keep what they hold; they only cannot grow.
 
 ## Plugin repositories and SSH tunnels
-
-The keys as Patina reads them (Patina 0.12; the commented example has them
-too):
 
 ```toml
 [plugin_repos]
@@ -145,6 +140,24 @@ trusted_sources = true   # false: nothing can be trusted, every install shows th
 More in [Plugins](plugins.md#trusted-sources) and
 [SSH tunnels](tunnels.md#system-policy).
 
+## Rules and updates
+
+```toml
+[rules]
+allow_automatic = true      # false: rules never run a command without asking
+allow_plugin_rules = true   # false: plugins cannot suggest rules; rules from a plugin do not run
+
+[updates]
+mode = "auto"               # "auto", "notice" (shown; the administrator installs) or "off"
+```
+
+- `allow_automatic = false` holds every rule run behind its question, whatever
+  the user chose ([Rules](rules.md)).
+- `mode = "notice"` shows new versions but Patina installs nothing; `"off"`
+  does not check at all ([Updates](updates.md)).
+- A value that is not understood counts as `false` (rules) or `"off"`
+  (updates).
+
 ## Input editor
 
 ```toml
@@ -196,6 +209,7 @@ persistent = true     # false: Patina never keeps shells running in the backgrou
   kept shells, never force them on.
 
 More in [Persistent sessions](persistent-sessions.md).
+
 ## Shared ssh connections
 
 ```toml
@@ -262,6 +276,7 @@ redact_categories = ["ip", "host", "user", "secret", "email", "custom"]
   `redact_categories`).
 
 More in [AI assistant](ai-assistant.md).
+
 ## VPN for panes
 
 ```toml
@@ -280,27 +295,7 @@ endpoints = ["vpn.corp.example"]     # only peers at these hosts (exact, any por
 
 More in [VPN for a pane](vpn.md).
 
-## Remote access: paired devices
-
-```toml
-[remote]
-max_trust_level = "trusted"   # own, trusted, guest or none (no device is let in)
-max_guest_minutes = 60        # a guest's access ends after this at the latest (0: no guests)
-require_security_key = true   # only devices with a security key connect, either way
-```
-
-- A device whose level is above `max_trust_level` counts as a device of that level: it
-  needs that level's confirmation and gets at most its rights. Its own level stays and
-  counts again once the policy allows it. Pairing and "Change" offer only allowed levels.
-- With `none`, no paired device is answered and running connections end.
-- With `require_security_key = true`, a device without a security key gets no answer, is
-  not dialled and its running connections end; "Change" → "Security key" sets one up.
-- A value that is not understood makes that setting as strict as possible (`none`, no
-  guests, a security key required).
-
-More in [Remote access: pairing and devices](remote-devices.md).
-
-## Remote access: relays and the direct path
+## Remote access
 
 ```toml
 [remote]
@@ -308,37 +303,36 @@ enabled = true                # false: no remote access at all (no relay, no dir
 preset_relays = ["office=patina-relay://relay.corp.example:7443?mode=tls&fp=ab12…"]
 relays = ["ab12…", "relay.corp.example"]   # only relays with these fingerprints or hosts
 forbidden_relays = ["relay.other.example"] # never these
-direct_path = false           # false: no direct path
-```
-
-- Preset relays (at most 16, `name=` followed by an invitation line without the code) appear
-  in every user's relay list and cannot be edited or removed there; each user still needs an
-  access key (an invitation) for them.
-- `relays` allows only the relays it names, `forbidden_relays` never allows those it names
-  (by fingerprint or host); a forbidden relay is never contacted.
-- These keys share the `[remote]` table with the device and sharing keys.
-- A value that is not understood makes that setting as strict as possible (no remote access,
-  no relay, no direct path).
-
-More in [Remote access: relays and the direct path](remote-paths.md).
-
-## Remote access: live sharing
-
-```toml
-[remote]
+direct_path = false           # false: no direct path and no pairing directly
+max_trust_level = "trusted"   # own, trusted, guest or none (no device is let in)
+max_guest_minutes = 60        # a guest's access ends after this at the latest (0: no guests)
+require_security_key = true   # only devices with a security key connect, either way
 sharing = true                # false: no pane can be shared, offers from others are declined
 guest_sharing = true          # false: no one-time codes for guests
 share_flagged = true          # false: panes on hosts of the hint patterns or with a VPN cannot be shared
 ```
 
-- These keys share the `[remote]` table with the device keys above.
-- A value that is not understood makes that setting as strict as possible (no sharing, no
-  guests, no flagged panes).
+- Preset relays (at most 16, `name=` followed by an invitation line without the code) appear
+  in every user's relay list and cannot be edited or removed there; each user still needs an
+  access key (an invitation) for them.
+- `relays` allows only the relays it names (preset relays are always allowed);
+  `forbidden_relays` names relays that are never contacted, presets included. Both take
+  fingerprints or hosts.
+- A device whose level is above `max_trust_level` counts as a device of that level: it needs
+  that level's confirmation and gets at most its rights. Its own level counts again once the
+  policy allows it. Pairing and "Change" offer only allowed levels. With `none`, no paired
+  device is answered and running connections end.
+- `max_guest_minutes` is at most 7 days (10080).
+- With `require_security_key = true`, a device without a security key gets no answer, is not
+  dialled and its running connections end; "Change" → "Security key" sets one up.
+- A value that is not understood makes that setting as strict as possible: no remote access,
+  no relay, no direct path, level `none`, no guests, a security key required, no sharing.
 - The outer TLS layer of relay connections is always post-quantum; an `outer_pq_only` key of
   older policies is accepted and ignored.
 - The emergency stop is always available, whatever the policy says.
 
-More in [Live sharing](sharing.md).
+More in [Remote access: pairing and devices](remote-devices.md),
+[relays and the direct path](remote-paths.md) and [Live sharing](sharing.md).
 
 ## Team libraries
 

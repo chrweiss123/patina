@@ -18,7 +18,7 @@ persistent_sessions = true
 ```
 
 It applies to shells opened from then on. Shells that were already open stay
-in the window and end with it, as before. An import that switches it on is
+in the window and end with it. An import that switches it on is
 marked "Check" in the import preview.
 
 ## Closing Patina
@@ -97,8 +97,10 @@ connected.
 
 ## Security
 
-The service runs as you, opens no network connection and writes nothing to
-disk: the kept output stays in its memory. Its socket
+The service runs as you and writes nothing to disk: the kept output stays in
+its memory. It opens no network connection, unless **Also while Patina is
+closed** is on (see [Reachability](remote-paths.md#reachability)): then, while
+no window is open, it lets your own paired devices reach the kept shells. Its socket
 `$XDG_RUNTIME_DIR/patina/sessions.sock` is only open to your user. Like tmux
 or screen, any program running as your user can attach to the kept shells.
 Keep the feature off if that matters. More in [Security](security.md).

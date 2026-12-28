@@ -51,8 +51,9 @@ English and German.
   their own and only get the rights you confirm once at install; they reach
   only the servers their manifest names.
 - **A policy for companies.** Administrators can switch plugins off, limit
-  their rights, servers and repositories, restrict SSH tunnels and control
-  updates with `/etc/patina/policy.toml`.
+  their rights, servers and repositories, restrict SSH tunnels, the AI
+  assistant, VPNs and remote access, and control updates with
+  `/etc/patina/policy.toml`.
 - **No account, no telemetry.** Nothing to sign up for, nothing is sent home.
 
 ## Installation
@@ -196,8 +197,9 @@ A short tour: [First steps](docs/getting-started.md). More in
   sessions](docs/ai-docs.md) for BookStack and Confluence
 - **Remote access** (2.0 beta): reach this Patina from your other devices,
   end to end encrypted with post-quantum keys; pairing by QR code or typed
-  code with digit comparison, trust levels with rights, an immediate block;
-  open the kept shells of a paired device in a tab –
+  code with digit comparison, on a relay or directly; trust levels with
+  rights, an optional security key per device, an immediate block; open the
+  kept shells of a paired device in a tab –
   [Pairing and devices](docs/remote-devices.md),
   [Relays and the direct path](docs/remote-paths.md)
 - **Own relay** (2.0 beta): `patina-relay` connects your devices across NAT on
@@ -263,7 +265,7 @@ requests to the servers you approved at install, for plugin repositories (the
 official one and those you or your administrator added: only when you press
 Fetch or Check, install or update from one, or turn on the daily check), for
 team libraries over git and wiki uploads (only on your click, only to the
-addresses you entered), for remote access and live sharing (only through the
+addresses you entered), for the AI providers you set up (off by default), for remote access and live sharing (only through the
 relays you registered or your administrator preset, and the direct path on
 the addresses you approved; end to end encrypted), and for the connections and
 tunnels you start. Patina itself never sends screen contents anywhere, except

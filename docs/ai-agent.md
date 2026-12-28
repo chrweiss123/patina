@@ -6,7 +6,8 @@ may read the files of one folder you choose and propose commands that only read.
 runs anything by itself: every command runs only after you approve it, one by one.
 
 It needs the AI assistant set up (switched on, a provider approved) and uses the provider
-chosen in the chat.
+chosen in the chat. The system policy can forbid agent mode with `[ai] agent = false` (see
+[System policy](policy.md)); the chat stays available.
 
 ## Using it
 
@@ -35,16 +36,20 @@ Every step shows in the panel's log:
   (shell integration), else the pane's last 60 lines.
 
 While the agent waits for the next step you can write to it in the field (**Send**).
+
 **Stop** cancels the request under way and every pending step, closes an open approval
-dialog of the agent, and ends the agent's command if it still runs in the pane; the step log
-says so ("Stopped: the running command was ended."). This needs the shell integration: only
-when the shell marks its commands does Patina see that the agent's command still runs. On
-this computer the command's process group gets SIGTERM, and SIGKILL two seconds later if it
-is still running; only a command that runs a program of the agent's command line is ended,
-never something you started in the pane after it. In a pane on an ssh host Stop types Ctrl+C
-instead (ending the ssh connection is not an option). In a pane whose shell marks no
-commands, Stop ends the run but leaves the pane alone: the command may still be running, and
-you end it there yourself. **New run** stops the run the same way and forgets it.
+dialog of the agent, and ends the agent's command if it still runs in the pane ("Stopped:
+the running command was ended."). Ending the command needs the shell integration, so that
+Patina sees the command still runs:
+
+- On this computer the command's process group gets SIGTERM, and SIGKILL two seconds later.
+  Only a program of the agent's command line is ended, never something you started in the
+  pane after it.
+- On an ssh host Stop types Ctrl+C (the ssh connection stays).
+- In a pane whose shell marks no commands, Stop ends the run but leaves the pane alone; end
+  a command still running there yourself.
+
+**New run** stops the run the same way and forgets it.
 
 ## The approval dialog
 
@@ -104,11 +109,8 @@ The check runs when the model proposes a command and again right before it is ty
   through the same approval of providers as the chat and gets a line in the request log
   (purpose `agent`, sizes only). The host name of the pane is not sent, only whether it is
   local or remote.
-- Commands: nothing runs without the approval dialog; nothing is installed or changed on a
-  host by the agent.
+- Commands: nothing runs without the approval dialog; the agent installs or changes
+  nothing on a host.
 - With [classification levels](ai-assistant.md#classification-levels) on, a run counts its
-  pane's level; a run with a folder counts as the highest level, since the folder's files
-  are unclassified. Such a run only goes to a provider of the highest level; otherwise the
-  step log says why.
-- The system policy can forbid agent mode with `[ai] agent = false` (see
-  [System policy](policy.md)); the chat stays available.
+  pane's level; a run with a folder counts as the highest level and only goes to a provider
+  of the highest level; otherwise the step log says why.

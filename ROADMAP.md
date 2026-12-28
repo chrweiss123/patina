@@ -22,7 +22,7 @@ Networking and SSH
 - [x] tmux integration (control mode)
 - [x] Persistent sessions
 - [x] Shared live sessions (end-to-end encrypted, post-quantum): share a pane with paired devices or a guest, view only until you allow typing, security status per connection, emergency stop, hints for flagged hosts and VPNs
-- [x] Remote access: pairing by QR code or typed code with digit comparison, trust levels with rights and an end, device list with an immediate block, optionally a security key (YubiKey/FIDO) touch before every connection with a device
+- [x] Remote access: pairing by QR code or typed code with digit comparison, on a relay or directly, trust levels with rights and an end, device list with an immediate block, optionally a security key (YubiKey/FIDO) touch before every connection with a device
 - [x] Own relay (`patina-relay`): own port with post-quantum TLS, behind a reverse proxy, or only inside WireGuard; several relays with failover, a direct path in the LAN or WireGuard, reachable through the session service while Patina is closed, `[remote]` policy
 - [x] Serial console, Mosh, Telnet
 
@@ -50,7 +50,7 @@ Comfort and organisation
 
 Plugins
 - [x] Plugin API v3: timers, a key-value store, the clock and time zone, answers of up to 64 MiB with gzip, notices, a header element, desktop notifications, host subtitles and badges, a save/open dialog, trusted plugin sources
-- [x] Plugin UI panels (pulled forward from after 2.0 into 2.0.0-alpha.4): declarative plugin sidebars with tables, filters, groups, details, row actions and forms
+- [x] Plugin UI panels: declarative plugin sidebars with tables, filters, groups, details, row actions and forms
 - [x] Host cockpit
 
 ## Release scope guideline

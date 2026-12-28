@@ -70,7 +70,7 @@ The format is plain UTF-8 text, one record per line:
 # Pane: web-1
 # Host: db-live-1.example.com
 # User: root
-# Patina: 0.13.0
+# Patina: 2.0.0
 2026-12-25T10:00:01.123Z $ ls -la /etc
 2026-12-25T10:00:01.130Z | total 120
 2026-12-25T10:00:01.300Z = 0 177
@@ -87,7 +87,7 @@ The format is plain UTF-8 text, one record per line:
 | `+`  | More of the previous output line (it was longer than 8 KiB) |
 | `=`  | The command ended: exit code and milliseconds (`-` if unknown) |
 | `@`  | The host, user or pane changed (`host`, `user` or `pane` and the value) |
-| `!`  | A note: a full-screen program, a left-out password input, why the log stopped early |
+| `!`  | A note: a full-screen program, a left-out password input, a [runbook](runbooks.md) step sent, why the log stopped early |
 
 Times never go back: if the clock does, the last time is kept. Texts hold no
 control characters other than tab and no characters that reorder text. The
@@ -100,8 +100,8 @@ day, logs in the folder that were last written longer ago are deleted. Only
 files with a log's name that start with an evidence log's first line (or are
 empty), never links, other files or running logs.
 
-Files of "Record output" (Patina 0.12 and older) stay readable: they are listed
-as "Older format" and exported without times.
+Plain output logs of Patina 0.12 and older stay readable: they are listed as "Older
+format" and exported without times.
 
 ## Finding logs
 

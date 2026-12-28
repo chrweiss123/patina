@@ -33,8 +33,6 @@ nothing connects.
 User and host must pass the same checks as hosts Patina connects to, and are
 length-limited. A program can print something that looks like a prompt, or
 set a mid-grey terminal background on which the colours fade, so the label
-is a hint, not a proof; the header row keeps its colours. The confirmation
-before dangerous commands follows what Patina shows as live: after a typed
-`ssh db-live-01` the red prompt host (or the ssh in the shell) makes the pane
-ask like one opened as a live host, the same panes the input line counts as
-live in red.
+is a hint, not a proof; the header row keeps its colours. A pane whose
+prompt shows a live host (after a typed `ssh db-live-01`) counts as live for
+the confirmation before dangerous commands, see [Live hosts](live-hosts.md).
