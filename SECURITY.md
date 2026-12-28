@@ -1044,7 +1044,10 @@ every key.
   right before each command, so it never runs past its time), ends with Stop, and
   marks the panes of the run in red. On a live host and in a broadcast every
   command needs the dialog at every level. After a possible prompt injection in a
-  file or output, no command of the run runs without the dialog. The read-only
+  file or output (also one hidden with invisible characters or lookalike letters,
+  in English or German), no command of the run runs without the dialog. With
+  `[rules] allow_automatic = false` "Allow list" is not offered, and a run that
+  stops at its limits ends "Autonomous" as Stop does. The read-only
   check and the final check before writing apply at every level, and
   `[ai] agent_forbid` in the system policy forbids levels (a value it does not
   understand forbids all but "read").
