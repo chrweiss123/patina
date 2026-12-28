@@ -189,6 +189,8 @@ enabled = true        # false: no evidence logs can be started (by hand or autom
   are, and users can still search, read and export them.
 - A value that is not understood counts as `false`. The policy can only switch
   evidence logs off, never force them on.
+- The record of remote access (`remote-access-<time>.log`, who connected and
+  shared what, never screen contents) is written whatever this key says.
 
 More in [Evidence log](evidence-log.md).
 
