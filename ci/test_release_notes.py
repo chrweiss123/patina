@@ -67,13 +67,15 @@ class Notes(unittest.TestCase):
             "The old engine.",
             "Settings live in `settings.toml` now; the old file is converted once.",
         ])
-        # The order: highlights, security, changes, install, link.
+        self.assertEqual(part(notes, "Known limitations"),
+                         ["Limit one: the rest is left out.", "Limit two."])
+        # The order: highlights, security, changes, limitations, install, link.
         order = [notes.index(text) for text in ("### Highlights", "### Security",
-                                                 "### Notes and changes", "### Install / verify",
-                                                 "**Full changelog**")]
+                                                 "### Notes and changes", "### Known limitations",
+                                                 "### Install / verify", "**Full changelog**")]
         self.assertEqual(order, sorted(order))
         # Highlights are not counted as entries.
-        self.assertIn("(2 added, 1 changed, 1 removed, 9 security)", notes)
+        self.assertIn("(2 added, 1 changed, 1 removed, 9 security, 2 known limitations)", notes)
 
     def test_a_small_section_tops_up_its_highlights(self):
         code, notes, _ = run("1.0.1")

@@ -12,13 +12,15 @@ The version may be written 0.11.0 or v0.11.0. Prints Markdown, in this order:
 3. Security: the entries of "### Security", cut to their first sentence (at most 8).
 4. Notes and changes: the entries of "### Removed", "### Deprecated" and "### Changed" that
    are not a highlight already, cut to their first sentence (at most 8).
-5. Install / verify: the package commands for this version, the minisign check with the key
+5. Known limitations: the entries of "### Known limitations" (a major release), cut to their
+   first sentence (at most 16).
+6. Install / verify: the package commands for this version, the minisign check with the key
    in assets/minisign.pub and the setup of the package repositories. A pre-release
    (X.Y.Z-alpha.N, X.Y.Z-beta.N or X.Y.Z-rc.N) gets the file names of its packages (X.Y.Z~rc.N
    for deb and rpm, X.Y.Zrc.N for Arch, as packaging/pkg-version.sh makes them) and a pointer
    to its CI artifacts instead of the signature check and the package repositories: a
    pre-release is never signed with the release key and never in the repositories.
-6. A link to the whole section in CHANGELOG.md at the tag (on main for releases before 0.6.0,
+7. A link to the whole section in CHANGELOG.md at the tag (on main for releases before 0.6.0,
    whose tags hold no CHANGELOG.md, and for pre-releases, whose tag may not exist), with
    the number of entries.
 
@@ -47,6 +49,7 @@ MAX_HIGHLIGHTS = 8
 AUTO_HIGHLIGHTS = 5
 MIN_HIGHLIGHTS = 3
 MAX_LISTED = 8
+MAX_LIMITS = 16
 # A first sentence longer than this is cut further.
 MAX_CHARS = 180
 
@@ -219,10 +222,10 @@ def highlights(section):
     return [shorten(entry) for entry in chosen], chosen
 
 
-def listed(entries, one, many):
-    """Markdown bullets, at most MAX_LISTED, then a line naming how many more there are."""
-    lines = [f"- {shorten(entry)}" for entry in entries[:MAX_LISTED]]
-    rest = len(entries) - MAX_LISTED
+def listed(entries, one, many, most=MAX_LISTED):
+    """Markdown bullets, at most `most`, then a line naming how many more there are."""
+    lines = [f"- {shorten(entry)}" for entry in entries[:most]]
+    rest = len(entries) - most
     if rest > 0:
         lines.append(f"- … and {rest} more {one if rest == 1 else many} in the full changelog.")
     return lines
@@ -354,6 +357,10 @@ def notes(section, numbers, version, tag, pubkey):
                for entry in section.entries(kind) if entry not in used]
     if changes:
         lines += ["### Notes and changes", ""] + listed(changes, "change", "changes") + [""]
+    limits = section.entries("Known limitations")
+    if limits:
+        lines += ["### Known limitations", ""] + listed(
+            limits, "known limitation", "known limitations", MAX_LIMITS) + [""]
     lines += install(numbers, version, pubkey) + [""]
     counts = ", ".join(f"{len(items)} {kind.lower()}" for kind, items in section.parts.items()
                        if kind != "Highlights")

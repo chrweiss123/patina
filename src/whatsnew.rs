@@ -223,6 +223,7 @@ fn kind_label(kind: &str) -> String {
         "Removed" => tr("Removed").to_owned(),
         "Fixed" => tr("Fixed").to_owned(),
         "Security" => tr("Security").to_owned(),
+        "Known limitations" => tr("Known limitations").to_owned(),
         other => other.to_owned(),
     }
 }
@@ -585,6 +586,7 @@ mod tests {
         assert_eq!(kind_label("Added"), "Hinzugefügt");
         assert_eq!(kind_label("Fixed"), "Behoben");
         assert_eq!(kind_label("Highlights"), "Das Wichtigste");
+        assert_eq!(kind_label("Known limitations"), "Bekannte Einschränkungen");
         assert_eq!(kind_label("Custom"), "Custom");
         i18n::set_language(i18n::Lang::En);
         assert_eq!(kind_label("Added"), "Added");

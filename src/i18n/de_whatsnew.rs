@@ -20,4 +20,5 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Removed", "Entfernt"),
     ("Fixed", "Behoben"),
     ("Security", "Sicherheit"),
+    ("Known limitations", "Bekannte Einschränkungen"),
 ];
