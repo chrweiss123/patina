@@ -1165,6 +1165,10 @@ fn right_hint(right: Right) -> Option<String> {
             tr("Patina puts them on the panes to the hosts the plugin names; the plugin does not learn which panes are open.")
                 .to_owned(),
         ),
+        Right::StatusBar => Some(
+            tr("Up to two short entries beside the meter, the plugin named in the tooltip. You can hide them in Settings → Performance meter.")
+                .to_owned(),
+        ),
         Right::Shortcut => Some(
             tr("You can change or remove them in Settings → Keyboard shortcuts; Patina's own shortcuts win.")
                 .to_owned(),
@@ -2043,7 +2047,7 @@ fn log_section(state: &State) -> Element<'_, Message> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::plugin::actlog::Outcome;
 
@@ -2089,7 +2093,7 @@ mod tests {
         }
     }
 
-    fn row(name: &str) -> Row {
+    pub(crate) fn row(name: &str) -> Row {
         Row {
             name: name.into(),
             api: 2,

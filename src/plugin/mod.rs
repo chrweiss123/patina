@@ -100,6 +100,8 @@ pub enum Right {
     PaneBadge,
     /// Default shortcuts for its commands, which the user can change (API 4).
     Shortcut,
+    /// Up to two short entries in the title bar, beside the meter (API 4).
+    StatusBar,
     /// Known, never granted in this version.
     Files,
     /// Known, never granted in this version.
@@ -107,7 +109,7 @@ pub enum Right {
 }
 
 impl Right {
-    pub const ALL: [Right; 22] = [
+    pub const ALL: [Right; 23] = [
         Right::Palette,
         Right::Status,
         Right::Hosts,
@@ -128,6 +130,7 @@ impl Right {
         Right::HoverHost,
         Right::PaneBadge,
         Right::Shortcut,
+        Right::StatusBar,
         Right::Files,
         Right::Programs,
     ];
@@ -155,6 +158,7 @@ impl Right {
             Right::HoverHost => "hover.host",
             Right::PaneBadge => "pane.badge",
             Right::Shortcut => "shortcut",
+            Right::StatusBar => "status.bar",
             Right::Files => "files",
             Right::Programs => "programs",
         }
@@ -213,6 +217,7 @@ impl Right {
             Right::HoverHost => tr("Cards on host names under the pointer"),
             Right::PaneBadge => tr("Badges in the header of panes"),
             Right::Shortcut => tr("Shortcuts for its commands"),
+            Right::StatusBar => tr("Entries in the header bar beside the meter"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Run programs"),
         }
@@ -241,6 +246,7 @@ impl Right {
             Right::HoverHost => tr("Host cards"),
             Right::PaneBadge => tr("Badges"),
             Right::Shortcut => tr("Shortcuts"),
+            Right::StatusBar => tr("Header bar"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Programs"),
         }

@@ -30,6 +30,7 @@ refused and written to the action log as "refused".
 | `hover.host` | 4 | **off** | the host name under the pointer, answered with a card ([Cards](extensions.md#cards-on-host-names)) |
 | `pane.badge` | 4 | on | badges in the header row of panes to the hosts it names |
 | `shortcut` | 4 | on | default shortcuts of its commands, which the user can change |
+| `status.bar` | 4 | on | up to two short entries in the header bar beside the meter ([Header bar](extensions.md#entries-in-the-header-bar)) |
 | `files` | – | never | known, always refused in this version (a save or open dialog needs no right: [Files](files.md)) |
 | `programs` | – | never | known, always refused in this version |
 

@@ -11,6 +11,9 @@
 //! - badges in the header row of panes (right `pane.badge`): a background answer names hosts
 //!   and their badge ([`Response::pane_badges`](crate::Response::pane_badges)); Patina puts them
 //!   on the panes to those hosts;
+//! - up to two short entries in Patina's header bar (right `status.bar`): an answer carries
+//!   them ([`Response::status_bar`](crate::Response::status_bar)), shown beside the meter with
+//!   the plugin named in the tooltip;
 //! - default shortcuts of commands (`shortcut` in a `[[command]]`, right `shortcut`).
 //!
 //! Every text is plain text in one line; Patina cuts it to the limits below.
@@ -27,6 +30,34 @@ pub const MAX_BADGES: usize = 64;
 pub const MAX_CARD_TITLE: usize = 60;
 pub const MAX_CARD_LINE: usize = 120;
 pub const MAX_CARD_LINES: usize = 8;
+
+/// Entries in the header bar a plugin may have, and the longest text shown.
+pub const MAX_STATUS: usize = 2;
+pub const MAX_STATUS_CHARS: usize = 24;
+
+/// An entry in the header bar: a short text, its level and an optional tooltip.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct StatusEntry {
+    pub text: String,
+    pub level: Tone,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tip: Option<String>,
+}
+
+impl StatusEntry {
+    pub fn new(text: &str, level: Tone) -> Self {
+        Self {
+            text: text.to_owned(),
+            level,
+            tip: None,
+        }
+    }
+
+    pub fn tip(mut self, tip: &str) -> Self {
+        self.tip = Some(tip.to_owned());
+        self
+    }
+}
 
 /// A badge for the panes to `host` (compared without case).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

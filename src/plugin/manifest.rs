@@ -569,13 +569,14 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
 }
 
 /// The rights of API 4: an older manifest does not know them (as before).
-const API4_RIGHTS: [Right; 6] = [
+const API4_RIGHTS: [Right; 7] = [
     Right::MenuPane,
     Right::MenuSelection,
     Right::MenuHost,
     Right::HoverHost,
     Right::PaneBadge,
     Right::Shortcut,
+    Right::StatusBar,
 ];
 
 /// The `[[menu]]` tables (API 4): an id (a command name's rules, each once), a title and what
@@ -1478,7 +1479,7 @@ name = "alarms"
 version = "1.0.0"
 author = "Example"
 description = "Alarms of the monitoring."
-rights = ["palette", "menu.pane", "menu.selection", "menu.host", "hover.host", "pane.badge", "shortcut"]
+rights = ["palette", "menu.pane", "menu.selection", "menu.host", "hover.host", "pane.badge", "shortcut", "status.bar"]
 
 [[command]]
 id = "refresh"

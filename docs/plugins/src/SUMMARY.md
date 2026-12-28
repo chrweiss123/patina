@@ -35,7 +35,7 @@
 
 # API 4
 
-- [Menu entries, host cards, badges and shortcuts](extensions.md)
+- [Menu entries, host cards, badges, header bar entries and shortcuts](extensions.md)
 
 # Shipping
 

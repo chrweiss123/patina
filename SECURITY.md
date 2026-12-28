@@ -334,9 +334,10 @@ keep their old limits and behave as before.
 ## Plugin API v4 (2.2)
 
 API 4 lets a plugin add context menu entries, cards on host names, badges in
-pane headers and shortcuts for its commands. Each is declared in the
+pane headers, entries in the header bar and shortcuts for its commands. Each is declared in the
 manifest and is a right of its own (`menu.pane`, `menu.selection`,
-`menu.host`, `hover.host`, `pane.badge`, `shortcut`) in the install review;
+`menu.host`, `hover.host`, `pane.badge`, `shortcut`, `status.bar`) in the
+install review;
 an API 3 manifest does not know them. A plugin gets only what the entry is
 for: the selection only for a selection entry (`menu.selection`, off at
 first), a host name only for a host entry or a card (`hover.host`, off at
@@ -347,7 +348,9 @@ requests. Every text is plain text in one line with length limits, prefixed
 with the plugin's title where it could pass for Patina's, and masked in
 presentation mode before it is cut. Hover calls run on a background thread,
 one at a time per plugin, at most 20 a minute, with cards cached for a minute.
-Plugin shortcuts never take a chord from Patina's own actions.
+Plugin shortcuts never take a chord from Patina's own actions. Header bar
+entries are at most two per plugin, name the plugin in the tooltip and can be
+hidden by the user.
 
 ## SSH tunnels
 

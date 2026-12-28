@@ -32,8 +32,9 @@ enabled = true
 #   channel.publish, channel.read, rule.events, rule.suggest, pane.git,
 #   notify, panel (plugin API 3: desktop notifications, sidebars), files, programs
 #   (files and programs are refused in this version anyway),
-#   menu.pane, menu.selection, menu.host, hover.host, pane.badge, shortcut
-#   (plugin API 4: menu entries, host cards, pane badges, shortcuts)
+#   menu.pane, menu.selection, menu.host, hover.host, pane.badge, shortcut,
+#   status.bar (plugin API 4: menu entries, host cards, pane badges, shortcuts,
+#   header bar entries)
 # Example: deny_rights = ["screen.read", "network"]
 deny_rights = []
 

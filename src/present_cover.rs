@@ -1061,7 +1061,7 @@ type Surface = (&'static str, fn(&mut App, BlockRef) -> bool);
 fn presentation_mode_masks_bars_headers_menus_and_notices() {
     use crate::view::ViewEvent;
     crate::i18n::set_language(crate::i18n::Lang::En);
-    let surfaces: [Surface; 18] = [
+    let surfaces: [Surface; 19] = [
         ("notice", |app, _| {
             app.show_toast(format!("Command finished in {SAMPLE}"));
             true
@@ -1092,11 +1092,26 @@ fn presentation_mode_masks_bars_headers_menus_and_notices() {
             app.w.plugin_items = vec![crate::plugin_display::HeaderItem {
                 plugin: "alarms".into(),
                 text: SAMPLE.into(),
+                text_chars: crate::plugin_display::ITEM_CHARS,
                 icon: Some(crate::icons::Glyph::Bell),
                 tone: crate::plugin::display::Tone::Error,
                 tip: format!("Plugin: Alarms\n{SAMPLE}"),
                 tip_chars: crate::plugin::display::MAX_TIP_CHARS,
                 clickable: true,
+            }];
+            true
+        }),
+        ("plugin header bar entry", |app, _| {
+            app.w.window_width = 3000.0;
+            app.w.plugin_items = vec![crate::plugin_display::HeaderItem {
+                plugin: "alarms".into(),
+                text: SAMPLE.into(),
+                text_chars: crate::plugin::extend::MAX_STATUS_CHARS,
+                icon: None,
+                tone: crate::plugin::display::Tone::Warning,
+                tip: format!("Plugin: Alarms\n{SAMPLE}"),
+                tip_chars: crate::plugin::display::MAX_TIP_CHARS,
+                clickable: false,
             }];
             true
         }),

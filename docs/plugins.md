@@ -165,6 +165,8 @@ own in the install review:
 * **Host cards**: while the pointer rests on a host name in the output, a card of the plugin
   shows at the bottom of the pane (asked once a minute at most per name).
 * **Badges** in the header row of panes to the hosts the plugin names, such as "2 alarms".
+* **Header bar entries**: up to two short texts beside the meter, the plugin named in the
+  tooltip. They show also while the meter is off; hide them in Settings → Performance meter.
 * **Shortcuts** for its commands, which you change in Settings → Keyboard shortcuts.
 
 Presentation mode masks host names and users in all of them.

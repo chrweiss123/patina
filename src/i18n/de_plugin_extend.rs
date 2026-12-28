@@ -22,6 +22,17 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Badges in the header of panes", "Abzeichen im Kopf von Panes"),
     ("Shortcuts for its commands", "Tastenkürzel für seine Befehle"),
+    ("Entries in the header bar beside the meter", "Einträge in der Kopfleiste neben der Leistungsanzeige"),
+    ("Header bar", "Kopfleiste"),
+    ("Plugin entries", "Plugin-Einträge"),
+    (
+        "Entries of plugins beside the meter; they show also while the meter is off.",
+        "Einträge von Plugins neben der Leistungsanzeige; sie erscheinen auch, wenn die Leistungsanzeige aus ist.",
+    ),
+    (
+        "Up to two short entries beside the meter, the plugin named in the tooltip. You can hide them in Settings → Performance meter.",
+        "Bis zu zwei kurze Einträge neben der Leistungsanzeige, das Plugin steht im Tooltip. Sie lassen sich unter Einstellungen → Leistungsanzeige ausblenden.",
+    ),
     ("Selection menu", "Auswahlmenü"),
     ("Host menu", "Hostmenü"),
     ("Host cards", "Hostkarten"),
@@ -71,6 +82,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "die Abzeichen entsprechen nicht dem Format der Plugin-API",
     ),
     ("too many badges", "zu viele Abzeichen"),
+    (
+        "the header bar entries are not in the format of the plugin API",
+        "die Einträge der Kopfleiste entsprechen nicht dem Format der Plugin-API",
+    ),
+    ("too many header bar entries", "zu viele Einträge in der Kopfleiste"),
+    ("an empty header bar entry", "ein leerer Eintrag in der Kopfleiste"),
     ("a badge names no valid host", "ein Abzeichen nennt keinen gültigen Host"),
     ("an empty badge", "ein leeres Abzeichen"),
     (
