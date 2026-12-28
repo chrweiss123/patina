@@ -401,33 +401,33 @@ pub(crate) fn setting<'a>(
         target_hit(RecordKind::Row, &label)
     };
     let changed = changed_key(&label);
-    let mut name = row![text(label.clone()).size(dim::font_ui())]
-        .spacing(dim::space_s())
-        .align_y(Alignment::Center);
     if changed.is_some() {
         record(RecordKind::Changed, &label);
-        name = name.push(changed_dot());
     }
+    let name = row![text(label).size(dim::font_ui())]
+        .push(changed.map(|_| changed_dot()))
+        .spacing(dim::space_s())
+        .align_y(Alignment::Center);
     let mut texts = column![name].spacing(dim::space_xxs());
     if let Some(hint) = hint {
         texts = texts.push(overlay::hint(hint));
     }
-    let mut line = row![container(texts).width(Length::Fill), control]
+    // "Reset" after the control: the keyboard focus reaches it after the control, as it is shown.
+    let line = row![container(texts).width(Length::Fill), control]
+        .push(changed.map(|key| {
+            tip::tip(
+                button_of(
+                    tr("Reset"),
+                    ButtonKind::Secondary,
+                    Some(Message::Reset(key)),
+                ),
+                tr("Back to the default value"),
+                tip::Position::Bottom,
+            )
+        }))
         .spacing(dim::space_xl())
         .align_y(Alignment::Center)
         .padding([dim::scaled(10.0), 0.0]);
-    if let Some(key) = changed {
-        // After the control: the keyboard focus reaches it after the control, as it is shown.
-        line = line.push(tip::tip(
-            button_of(
-                tr("Reset"),
-                ButtonKind::Secondary,
-                Some(Message::Reset(key)),
-            ),
-            tr("Back to the default value"),
-            tip::Position::Bottom,
-        ));
-    }
     let line: Element<'a, Message> = line.into();
     if hit {
         highlighted(line)
