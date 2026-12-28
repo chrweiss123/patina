@@ -132,6 +132,10 @@ offered. The check is an allow-list:
   (patterns of zsh's `extended_glob`): the shell
   would turn it into other words, such as a second file for `uniq` or a file named
   `-delete` for `find`. Quote patterns (`find . -name '*.log'`).
+- Devices: no path with a `dev` segment (`/dev/…`, `../dev/…`, `dev/…`, also `~/dev/…`) and no
+  glob whose folder part could match `dev` (`/d*/x`, `*/x`), since opening some devices changes
+  the system (`/dev/watchdog` arms the watchdog). In a pane on this computer whose shell is in
+  `/dev` or below, only commands without operands pass.
 - The line: one line without tabs (a shell without bracketed paste completes at a tab and
   may join two words into one, such as `-` and `delete`), no redirections (`<`, `>`), no `$` or backquotes, no `!` and no
   backslashes (not even in quotes: csh and tcsh expand `!` there, fish reads `\'`), no `&`,
@@ -152,6 +156,8 @@ locale could read those bytes as editing keys, so the step says so and nothing i
 - The listing holds up to 400 files, three folder levels deep.
 - The check knows the programs, not the host: an alias or a changed program on the host is
   not seen.
+- A symbolic link to a device, or the working directory of a shell on another host (Patina
+  only knows it for panes on this computer), cannot be seen by the check.
 
 ## Security
 

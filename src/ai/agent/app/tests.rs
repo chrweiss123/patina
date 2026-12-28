@@ -639,7 +639,7 @@ fn shell_app(server: &Server, dir: &TempDir) -> App {
 #[test]
 fn stop_ends_the_command_the_agent_ran() {
     let server = Server::start();
-    server.set_reply("Follow it:\n\n```sh\ntail -f /dev/null\n```\n");
+    server.set_reply("Follow it:\n\n```sh\ntail -f Cargo.toml\n```\n");
     let dir = TempDir::new();
     let mut app = shell_app(&server, &dir);
     ui(&mut app, Msg::Input("watch".into()));
@@ -1301,4 +1301,34 @@ fn nothing_is_typed_at_a_continuation_prompt() {
     // A new prompt: the pane takes commands again.
     feed_session(&app.focused().session, "\r\n\x1b]133;A\x07$ \x1b]133;B\x07");
     assert!(app.focused().rule_prompt_ready());
+}
+
+#[test]
+fn in_a_pane_whose_shell_is_in_dev_no_command_with_an_operand_goes() {
+    let server = Server::start();
+    server.set_reply("```sh\ncat watchdog\n```\n```sh\nuptime\n```\n");
+    let dir = TempDir::new();
+    let shell = crate::session::Shell::new(
+        "/bin/sh".to_owned(),
+        vec!["-c".to_owned(), "cd /dev && exec sleep 600".to_owned()],
+    );
+    let mut app = app_with_shell(&server, &dir.join("state"), shell);
+    let end = Instant::now() + Duration::from_secs(5);
+    while app.focused().session.working_directory() != Some("/dev".into()) && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    start(&mut app, "check");
+    run_once(&mut app);
+    let found = proposal_steps(&app);
+    // `cat watchdog` passed the check without the pane; in it, it names a device.
+    assert!(run(&app).proposal(found[0]).unwrap().verdict.is_ok());
+    ui(&mut app, Msg::Review(found[0]));
+    assert!(app.w.pending_run.is_none());
+    let ProposalState::NotSent(why) = state_of(&app, found[0]) else {
+        panic!("not sent");
+    };
+    assert!(why.contains("/dev"), "{why}");
+    // Without an operand it may run.
+    ui(&mut app, Msg::Review(found[1]));
+    assert!(app.w.pending_run.is_some());
 }

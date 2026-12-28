@@ -959,6 +959,12 @@ impl App {
             }
             return None;
         };
+        if let Err(refusal) = readonly::check_in(&command, in_dev(pane)) {
+            if let Some(proposal) = self.agent_proposal_mut(step) {
+                proposal.state = ProposalState::NotSent(refusal.message());
+            }
+            return None;
+        }
         if !pasted_as_is(pane, &command) {
             if let Some(proposal) = self.agent_proposal_mut(step) {
                 proposal.state = ProposalState::NotSent(
@@ -1152,9 +1158,10 @@ impl App {
             let Some(target) = run.target_of(proposal) else {
                 return false;
             };
-            let pasted = self
-                .any_pane(target.pane)
-                .is_some_and(|pane| pasted_as_is(pane, &proposal.command));
+            let pasted = self.any_pane(target.pane).is_some_and(|pane| {
+                pasted_as_is(pane, &proposal.command)
+                    && readonly::check_in(&proposal.command, in_dev(pane)).is_ok()
+            });
             pasted
                 && proposal.state == ProposalState::Asked
                 && proposal.verdict.is_ok()
@@ -1894,6 +1901,17 @@ fn pasted_as_is(pane: &crate::Pane, command: &str) -> bool {
             .session
             .mode()
             .contains(alacritty_terminal::term::TermMode::BRACKETED_PASTE)
+}
+
+/// Whether the working directory of `pane`'s shell is known to be under `/dev` (a pane on this
+/// computer: the kernel knows it; on another host it is not known).
+fn in_dev(pane: &crate::Pane) -> bool {
+    pane.host.is_none()
+        && pane.foreground_connection().is_none()
+        && pane
+            .session
+            .working_directory()
+            .is_some_and(|dir| dir.starts_with("/dev"))
 }
 
 /// `value` masked (presentation mode) before it is cut to one line.

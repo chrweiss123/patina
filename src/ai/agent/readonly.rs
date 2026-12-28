@@ -113,6 +113,9 @@ pub enum Refusal {
     Systemctl,
     /// `ip` with something else than showing.
     Ip,
+    /// A path that may name a device (a `dev` segment, a glob that could match one, or any
+    /// operand in a working directory under `/dev`).
+    Device,
 }
 
 impl Refusal {
@@ -169,12 +172,22 @@ impl Refusal {
             .to_owned(),
             Refusal::Ip => tr("ip only to show addresses, routes, rules, links and neighbours.")
                 .to_owned(),
+            Refusal::Device => tr(
+                "Paths that may lead to a device (/dev) are not allowed: opening some devices changes the system.",
+            )
+            .to_owned(),
         }
     }
 }
 
 /// `Ok` if `line` only reads (see the module docs), else why not.
 pub fn check(line: &str) -> Result<(), Refusal> {
+    check_in(line, false)
+}
+
+/// [`check`] for a pane whose working directory is known to be under `/dev` (`in_dev`): there
+/// any operand may name a device, so only commands without one pass.
+pub fn check_in(line: &str, in_dev: bool) -> Result<(), Refusal> {
     // Before trimming: a tab at the end completes too (`find . -del` + tab: `-delete`).
     if line.contains('\t') {
         return Err(Refusal::Hidden);
@@ -199,9 +212,41 @@ pub fn check(line: &str) -> Result<(), Refusal> {
     for pipeline in commands {
         for command in pipeline {
             check_command(&command)?;
+            if in_dev && command.len() > 1 {
+                return Err(Refusal::Device);
+            }
         }
     }
     Ok(())
+}
+
+/// Whether `word` may name a device: a path with a `dev` segment, or a glob with a segment
+/// that could match `dev` before another one (`/d*/x`, `*/x`). A single glob segment (`*`)
+/// names files of the working directory: see [`check_in`].
+fn names_device(word: &Word) -> bool {
+    let segments: Vec<&str> = word.text.split('/').collect();
+    if segments.len() < 2 {
+        return false;
+    }
+    let last = segments.len() - 1;
+    segments.iter().enumerate().any(|(index, segment)| {
+        *segment == "dev"
+            || (word.glob
+                && index < last
+                && could_be_dev(&segment.chars().collect::<Vec<_>>(), &['d', 'e', 'v']))
+    })
+}
+
+/// Whether the glob `pattern` could match `name` (`*`, `?`; a class or a zsh pattern is
+/// taken as matching).
+fn could_be_dev(pattern: &[char], name: &[char]) -> bool {
+    match pattern.split_first() {
+        None => name.is_empty(),
+        Some(('*', rest)) => (0..=name.len()).any(|at| could_be_dev(rest, &name[at..])),
+        Some(('?', rest)) => !name.is_empty() && could_be_dev(rest, &name[1..]),
+        Some(('[' | '#' | '^' | '~', _)) => true,
+        Some((c, rest)) => name.first() == Some(c) && could_be_dev(rest, &name[1..]),
+    }
 }
 
 /// A word as the shell passes it on: its text without the quotes, whether any part of it
@@ -361,6 +406,9 @@ fn check_command(words: &[Word]) -> Result<(), Refusal> {
     }
     if !PROGRAMS.contains(&program) {
         return Err(Refusal::NotListed(program.to_owned()));
+    }
+    if words[1..].iter().any(names_device) {
+        return Err(Refusal::Device);
     }
     // The options and operands of these programs are checked: a glob would expand to others.
     if CHECKED.contains(&program) {
@@ -972,6 +1020,48 @@ mod tests {
         assert_eq!(check("uniq -c 'a*.log'"), Ok(()));
         assert_eq!(check("grep -c error *.log"), Ok(()));
         assert_eq!(check("ls -la /var/log/*.gz"), Ok(()));
+    }
+
+    #[test]
+    fn paths_that_may_name_a_device_are_refused() {
+        // Opening some devices changes the system (`/dev/watchdog` arms the watchdog, a tape
+        // rewinds, a serial port drops DTR).
+        for line in [
+            "cat /dev/watchdog",
+            "head -c 10 /dev/st0",
+            "cat ../dev/ttyS0",
+            "cat ../../dev/x",
+            "cat dev/watchdog",
+            "grep -f /dev/watchdog app.log",
+            "wc --files0-from=/dev/watchdog",
+            "ls -l /dev/",
+            "cat ~/dev/notes.txt",
+            // Globs that could reach one.
+            "cat /d*/watchdog",
+            "cat /?ev/x",
+            "cat /[d]ev/x",
+            "cat */watchdog",
+            "head ../*/st0",
+            "cat /var/*/x.log",
+        ] {
+            assert_eq!(check(line), Err(Refusal::Device), "{line}");
+        }
+        for line in [
+            "grep dev app.log",
+            "cat /var/log/devices.log",
+            "cat /srv/development/x",
+            "grep -c error *.log",
+            "ls -la /var/log/*.gz",
+            "ls *",
+        ] {
+            assert_eq!(check(line), Ok(()), "{line}");
+        }
+        // With the working directory under /dev, no operand at all.
+        assert_eq!(check_in("cat watchdog", true), Err(Refusal::Device));
+        assert_eq!(check_in("ls -l", true), Err(Refusal::Device));
+        assert_eq!(check_in("uptime", true), Ok(()));
+        assert_eq!(check_in("cat x", false), Ok(()));
+        assert_eq!(check_in("rm x", true), Err(Refusal::NotListed("rm".into())));
     }
 
     #[test]
