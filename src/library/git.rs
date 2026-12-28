@@ -701,6 +701,22 @@ pub(crate) mod tests {
         ])
     }
 
+    /// Runs git in the working copy `work` as a committer "T"; the call must succeed.
+    pub fn commit_git(work: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(work)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "T")
+            .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+            .env("GIT_COMMITTER_NAME", "T")
+            .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+            .status()
+            .unwrap();
+        assert!(status.success(), "{args:?}");
+    }
+
     /// Whether git is missing (a test then says so and skips; CI's main test job has it).
     pub fn no_git() -> bool {
         let missing = Command::new("git").arg("--version").output().is_err();
@@ -803,20 +819,7 @@ pub(crate) mod tests {
         let remote = remote(dir.path());
         // A working copy that commits a link, a README and an item, pushed to the remote.
         let work = dir.path().join("work");
-        let run = |args: &[&str]| {
-            let status = Command::new("git")
-                .arg("-C")
-                .arg(&work)
-                .args(args)
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_AUTHOR_NAME", "T")
-                .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
-                .env("GIT_COMMITTER_NAME", "T")
-                .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
-                .status()
-                .unwrap();
-            assert!(status.success(), "{args:?}");
-        };
+        let run = |args: &[&str]| commit_git(&work, args);
         std::fs::create_dir_all(work.join("snippets")).unwrap();
         run(&["init", "-q", "-b", "main"]);
         std::fs::write(work.join("README.md"), "hi").unwrap();
@@ -899,7 +902,7 @@ mod ssh_tests {
 
 #[cfg(test)]
 mod size_tests {
-    use super::tests::{git, no_git, remote};
+    use super::tests::{commit_git, git, no_git, remote};
     use super::*;
 
     #[test]
@@ -928,18 +931,7 @@ mod size_tests {
             &["commit", "-q", "-m", "big"],
             &["push", "-q", remote.to_str().unwrap(), "main"],
         ] {
-            let status = Command::new("git")
-                .arg("-C")
-                .arg(&work)
-                .args(args)
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env("GIT_AUTHOR_NAME", "T")
-                .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
-                .env("GIT_COMMITTER_NAME", "T")
-                .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
-                .status()
-                .unwrap();
-            assert!(status.success());
+            commit_git(&work, args);
         }
         let mut git = git();
         git.max_repo = 512 << 10;
