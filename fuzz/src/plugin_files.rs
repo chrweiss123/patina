@@ -789,7 +789,9 @@ fn plugin_ui_tree_of(data: &[u8], api: u32) {
             PanelAction::Copy(text) => assert!(ui::copy_text_ok(text)),
             PanelAction::Publish { channel, data } => {
                 assert!(crate::plugin::valid_name(channel));
-                assert!(serde_json::to_vec(data).unwrap().len() <= crate::plugin::channels::MAX_DATA);
+                assert!(
+                    serde_json::to_vec(data).unwrap().len() <= crate::plugin::channels::MAX_DATA
+                );
             }
         }
     }

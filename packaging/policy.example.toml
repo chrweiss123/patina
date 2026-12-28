@@ -30,7 +30,8 @@ enabled = true
 # Rights no plugin gets, whatever the user allows. Known rights:
 #   palette, status, hosts, snippets, screen.read, pane.send, network,
 #   channel.publish, channel.read, rule.events, rule.suggest, pane.git,
-#   notify, panel (plugin API 3: desktop notifications, sidebars), files, programs
+#   notify, panel (plugin API 3: desktop notifications, sidebars),
+#   clipboard (plugin API 4: copying from a sidebar), files, programs
 #   (files and programs are refused in this version anyway)
 # Example: deny_rights = ["screen.read", "network"]
 deny_rights = []
