@@ -1483,8 +1483,9 @@ impl State {
                     }
                 });
                 let build = settings_pages::BuildCtx {
+                    target,
                     changed: self.changed_rows(settings),
-                    ..build.with_target(target)
+                    ..build
                 };
                 let (page, ctx) =
                     settings_pages::with_build(build, || self.page(settings, keymap, update_check));

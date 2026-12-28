@@ -163,24 +163,7 @@ impl BuildCtx {
     pub(crate) fn opened(open: BTreeSet<Category>) -> Self {
         Self {
             open,
-            target: None,
-            changed: Vec::new(),
-            found: false,
-            #[cfg(test)]
-            record: None,
-            #[cfg(test)]
-            inside: false,
-        }
-    }
-}
-
-impl BuildCtx {
-    /// The same with `target` to highlight.
-    pub(crate) fn with_target(self, target: Option<Target>) -> Self {
-        Self {
-            target,
-            found: false,
-            ..self
+            ..Self::default()
         }
     }
 }
