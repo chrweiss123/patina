@@ -25,7 +25,7 @@
 //!
 //! Reading is bounded and never panics: a device whose identity does not verify, whose level
 //! or rights are unknown, or that is listed twice, is left out and counted (the file is copied
-//! to `devices.toml.bak` before Patina rewrites it then).
+//! to a new `devices.toml.bak[.N]` before Patina rewrites it then).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -372,15 +372,14 @@ pub fn load(path: &Path) -> Result<Parsed, String> {
 }
 
 /// Writes `book` (atomic, mode 600, folder 700). A file with something the rewrite would drop
-/// is copied to `devices.toml.bak` first: `Ok(Some(notice))` then says so. A file that cannot
-/// be read is never overwritten.
+/// is copied to a new `devices.toml.bak[.N]` first: `Ok(Some(notice))` then says so. A file
+/// that cannot be read is never overwritten.
 pub fn save(path: &Path, book: &Book) -> Result<Option<String>, String> {
     let mut notice = None;
     match crate::hosts::files::read_bounded(path, MAX_FILE_BYTES) {
         Ok(Some(text)) if parse(&text).dropped > 0 => {
-            let backup = path.with_file_name(format!("{FILE_NAME}.bak"));
-            config::write_atomic(&backup, |out| out.write_all(text.as_bytes()))
-                .map_err(|err| crate::hosts::write_error(&backup, err))?;
+            let backup = crate::formats::lossy_backup(path, text.as_bytes())
+                .map_err(|(backup, err)| crate::hosts::write_error(&backup, err))?;
             notice = Some(fill(
                 tr("The paired devices file had content Patina could not keep; the previous version was saved as {path}."),
                 &[("path", &backup.display().to_string())],
@@ -486,6 +485,16 @@ pub(crate) mod tests {
         assert!(parsed.book.devices.is_empty() && parsed.dropped > 0);
         assert!(save(&path, &parsed.book).unwrap().is_some());
         assert!(dir.join("devices.toml.bak").is_file());
+        // A link at the next name is never followed, and no older backup is overwritten.
+        let elsewhere = dir.join("elsewhere");
+        std::os::unix::fs::symlink(&elsewhere, dir.join("devices.toml.bak.2")).unwrap();
+        let first = std::fs::read(dir.join("devices.toml.bak")).unwrap();
+        std::fs::write(&path, format!("{broken}# second\n")).unwrap();
+        let parsed = load(&path).unwrap();
+        let notice = save(&path, &parsed.book).unwrap().expect("backed up");
+        assert!(notice.contains("devices.toml.bak.3"), "{notice}");
+        assert_eq!(std::fs::read(dir.join("devices.toml.bak")).unwrap(), first);
+        assert!(!elsewhere.exists());
         // A changed identity does not verify: the device is left out.
         let mut bytes = ids[2].public().to_bytes();
         bytes[100] ^= 1;

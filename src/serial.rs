@@ -22,7 +22,8 @@
 //! Reading is bounded (size, number of profiles, length of every value) and never panics. A
 //! profile with a problem (an invalid name or device, a speed Linux has no constant for, a name
 //! used before) is left out and counted; so are unknown keys and tables. Before Patina rewrites
-//! a file with something it would drop, the file is copied to `serial.toml.bak`.
+//! a file with something it would drop, the file is copied to `serial.toml.bak` (or the next
+//! free `.bak.N`, never over an older backup).
 //!
 //! A profile holds no secret: a serial console has no password of its own (the device behind it
 //! may ask for one, typed into the pane like any other input).
@@ -430,15 +431,14 @@ pub fn load(path: &Path) -> Result<Parsed, String> {
 }
 
 /// Writes `profiles` (atomic, mode 600, folder 700). A file with something the rewrite would
-/// drop is copied to `serial.toml.bak` first: `Ok(Some(notice))` then says so. A file that
-/// cannot be read is never overwritten.
+/// drop is copied to a new `serial.toml.bak[.N]` first: `Ok(Some(notice))` then says so. A
+/// file that cannot be read is never overwritten.
 pub fn save(path: &Path, profiles: &[Profile]) -> Result<Option<String>, String> {
     let mut notice = None;
     match hosts::files::read_bounded(path, MAX_FILE_BYTES) {
         Ok(Some(text)) if parse(&text).dropped > 0 => {
-            let backup = path.with_file_name(format!("{FILE_NAME}.bak"));
-            config::write_atomic(&backup, |out| out.write_all(text.as_bytes()))
-                .map_err(|err| hosts::write_error(&backup, err))?;
+            let backup = crate::formats::lossy_backup(path, text.as_bytes())
+                .map_err(|(backup, err)| hosts::write_error(&backup, err))?;
             notice = Some(fill(
                 tr("The serial consoles file had content Patina could not keep; the previous version was saved as {path}."),
                 &[("path", &backup.display().to_string())],
@@ -734,6 +734,21 @@ parity = \"odd\"
         let backup =
             std::fs::read_to_string(temp.0.join("patina").join("serial.toml.bak")).unwrap();
         assert!(backup.contains("x = 1"));
+        // A second such save never overwrites that backup: the next free name.
+        std::fs::write(
+            &path,
+            "version = 1\n[[serial]]\nname = \"a\"\ndevice = \"/dev/ttyS0\"\ny = 2\n",
+        )
+        .unwrap();
+        let notice = save(&path, &profiles).unwrap().expect("backed up");
+        assert!(notice.contains("serial.toml.bak.2"), "{notice}");
+        let dir = temp.0.join("patina");
+        assert!(std::fs::read_to_string(dir.join("serial.toml.bak"))
+            .unwrap()
+            .contains("x = 1"));
+        assert!(std::fs::read_to_string(dir.join("serial.toml.bak.2"))
+            .unwrap()
+            .contains("y = 2"));
         // A file that cannot be read is never overwritten.
         std::fs::write(&path, b"\xff\xfe").unwrap();
         assert!(save(&path, &profiles).is_err());
