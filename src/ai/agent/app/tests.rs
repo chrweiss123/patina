@@ -1127,3 +1127,26 @@ fn opening_the_agent_again_works_in_the_focused_pane_not_an_old_context_menu_pan
     let targets: Vec<PaneId> = run(&app).targets.iter().map(|t| t.pane).collect();
     assert_eq!(targets, [second]);
 }
+
+#[test]
+fn without_automatic_runs_in_the_policy_the_allow_list_runs_nothing_alone() {
+    use crate::policy::{set_policy_for_test, Policy};
+    let server = Server::start();
+    server.set_reply(PROPOSING);
+    let dir = TempDir::new();
+    let mut app = app_with(&server, &dir.join("state"));
+    app.settings.rules.automatic.allow = vec!["df -h".to_owned()];
+    // `[rules] allow_automatic = false`: no command of the allow list runs without asking.
+    let mut policy = Policy::unrestricted();
+    policy.automatic = false;
+    set_policy_for_test(policy);
+    ui(&mut app, Msg::Rights(Rights::AllowList));
+    assert_eq!(app.agent_rights(), Rights::Confirm);
+    start(&mut app, "why is the disk full?");
+    run_once(&mut app);
+    let df = proposal_steps(&app)[0];
+    assert!(stays_silent(&app, "df -h"));
+    assert_eq!(state_of(&app, df), ProposalState::Open);
+    let _ = app.view();
+    set_policy_for_test(Policy::unrestricted());
+}

@@ -389,7 +389,7 @@ impl App {
     pub(crate) fn agent_rights(&self) -> Rights {
         self.w
             .agent
-            .rights_now(&crate::policy::current().ai.agent_forbid, Instant::now())
+            .rights_now(&crate::policy::current().agent_forbidden(), Instant::now())
     }
 
     /// Runs blocking folder work on a thread; the message it makes comes back to the window.
@@ -440,7 +440,7 @@ impl App {
                 cut: listing.cut,
             });
         }
-        let rights = state.rights_now(&crate::policy::current().ai.agent_forbid, Instant::now());
+        let rights = state.rights_now(&crate::policy::current().agent_forbidden(), Instant::now());
         let Some(run) = state.run.as_mut() else {
             return Task::none();
         };
@@ -609,7 +609,7 @@ impl App {
             ));
         }
         let found = proposals(&answer, run.targets.len());
-        let read_only = state.rights_now(&crate::policy::current().ai.agent_forbid, Instant::now())
+        let read_only = state.rights_now(&crate::policy::current().agent_forbidden(), Instant::now())
             == Rights::Read;
         let Some(run) = state.run.as_mut() else {
             return Task::none();
@@ -1320,7 +1320,7 @@ impl App {
             top.push(autonomous_warning());
             return column(top).spacing(dim::space_s()).into();
         }
-        let forbidden = &crate::policy::current().ai.agent_forbid;
+        let forbidden = &crate::policy::current().agent_forbidden();
         let now = Instant::now();
         let choices: Vec<Rights> = Rights::ALL
             .into_iter()

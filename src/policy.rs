@@ -607,6 +607,16 @@ impl Policy {
         self.automatic
     }
 
+    /// The AI agent's rights levels that may not be chosen: `[ai] agent_forbid`, and "Allow
+    /// list" while rules may not run a command without asking (it uses their allow list).
+    pub fn agent_forbidden(&self) -> Vec<crate::ai::rights::Rights> {
+        let mut forbidden = self.ai.agent_forbid.clone();
+        if !self.automatic && !forbidden.contains(&crate::ai::rights::Rights::AllowList) {
+            forbidden.push(crate::ai::rights::Rights::AllowList);
+        }
+        forbidden
+    }
+
     /// The most a plugin's key-value store may hold, in bytes (0: plugins have no store).
     pub fn plugin_store_limit(&self) -> usize {
         self.plugin_store

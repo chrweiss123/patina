@@ -79,7 +79,8 @@ ended (one after the other), in one message.
 
 - **Allow list**: a command with `;`, `&`, `|`, `<`, `>`, `$`, a backquote, parentheses,
   braces, a backslash or a line break never matches, so an allowed command cannot carry
-  another one.
+  another one. When the system policy holds every rule run behind its question
+  (`[rules] allow_automatic = false`), this level is not offered.
 - **Autonomous** starts only after a warning in the panel (**Cancel** or **Switch on for 15
   minutes**). While it lasts, the panes of the run show a red **AI autonomous • … min left**
   mark and the panel a red chip. It ends after 15 minutes, with **Stop**, **New run** or
