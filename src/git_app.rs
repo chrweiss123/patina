@@ -77,7 +77,7 @@ fn ticks() -> impl iced::futures::Stream<Item = Message> {
 impl Pane {
     /// Whether the pane's shell runs on this computer and shows its own folder: not a host pane,
     /// tmux pane or tunnel console, no ssh/tsh in the foreground, no prompt of another host.
-    fn shows_local_folder(&self) -> bool {
+    pub(crate) fn shows_local_folder(&self) -> bool {
         self.is_local_shell()
             && self.host.is_none()
             && self.tmux.is_none()

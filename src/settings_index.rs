@@ -377,6 +377,14 @@ pub const ENTRIES: &[Entry] = &[
         .key("terminal.git_info")
         .advanced()
         .keywords(&["git", "branch", "zweig", "commit"]),
+    row(
+        Terminal,
+        Some("Shell"),
+        "File browser follows the pane's folder",
+    )
+    .key("terminal.files_follow")
+    .advanced()
+    .keywords(&["osc 7", "cwd", "folder", "ordner", "sftp", "dateibrowser"]),
     row(Terminal, Some("Shell"), "Guard CSV copies against formulas")
         .key("terminal.csv_formula_guard")
         .advanced()

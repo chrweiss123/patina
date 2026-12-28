@@ -58,6 +58,7 @@ mod extras_app;
 mod failures;
 mod files;
 mod files_app;
+mod files_follow;
 mod focus;
 mod fonts;
 mod formats;
@@ -7006,6 +7007,7 @@ impl App {
         subscriptions.push(self.meter_subscription());
         subscriptions.push(self.plugin_subscription());
         subscriptions.push(self.git_subscription());
+        subscriptions.push(self.files_follow_subscription());
         subscriptions.push(self.vpn_subscription());
         subscriptions.push(self.share_subscription());
         subscriptions.push(self.remote_devices_subscription());
@@ -17751,6 +17753,7 @@ mod tests {
                         | Change::CopyOnSelect(_)
                         | Change::HighlightUserHost(_)
                         | Change::GitInfo(_)
+                        | Change::FilesFollow(_)
                         | Change::CursorBlink(_)
                         | Change::ShellIntegration(_)
                         | Change::NotifyEnabled(_)

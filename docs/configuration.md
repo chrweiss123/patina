@@ -50,6 +50,7 @@ kitty_keyboard = true      # programs may ask for the kitty keyboard protocol; f
 log_highlight = false      # colour IPs, hashes, URLs, timestamps, error words (see Log highlighting)
 ioc_files = []             # IOC lists (.txt / .csv, absolute or ~/), at most 16; never exported
 git_info = true            # branch, changes, ahead/behind, last commit in local panes' header (read-only git)
+files_follow = true        # the open file browser shows the focused pane's folder (see File browser)
 csv_formula_guard = true   # table view's CSV copy: ' before cells starting with = + - @ tab CR (spreadsheet formulas)
 time_hover = true          # pointer over a timestamp: it in UTC and local time (see Time zones)
 
