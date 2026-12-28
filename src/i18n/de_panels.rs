@@ -29,6 +29,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Dieses Plugin ist nicht installiert.",
     ),
     ("The plugin is not running.", "Das Plugin läuft nicht."),
+    (
+        "The system policy does not allow plugin sidebars.",
+        "Die Systemrichtlinie erlaubt keine Plugin-Seitenleisten.",
+    ),
+    (
+        "The plugin may no longer show sidebars (Settings → Plugins).",
+        "Das Plugin darf keine Seitenleisten mehr zeigen (Einstellungen → Plugins).",
+    ),
     ("Loading…", "Wird geladen …"),
     ("Filter", "Filtern"),
     ("Nothing to show.", "Nichts anzuzeigen."),

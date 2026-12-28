@@ -40,7 +40,7 @@ use crate::plugin::api::{Call, OutputError};
 use crate::plugin::form::{FormMsg, FormState};
 use crate::plugin::ui::{self, Align, ButtonStyle, Color, Event, Line, PanelAction, Sort, Tree};
 use crate::plugin::{CallError, Right};
-use crate::plugin_app::{file, Kind};
+use crate::plugin_app::{file, Kind, Plugin};
 use crate::sidebar::{self, Content, Panel};
 use crate::theme::{self, dim, ButtonKind, PillKind};
 use crate::{fonts, hosts, updater, App, Message, Win};
@@ -875,6 +875,15 @@ impl App {
         let open = self.w.plugin_panel.open.as_ref()?;
         let table = open.tree.as_ref()?.tables().into_iter().next()?;
         let state = open.tables.get(&table.id)?;
+        // Typing goes into the filter even when no row matches (any more).
+        if let (Key::Character(typed), true) = (key, table.search) {
+            let filter = format!("{}{typed}", state.filter);
+            let id = table.id.clone();
+            return Some(Task::batch([
+                self.plugin_panel_message(Msg::Filter(id.clone(), filter)),
+                iced::widget::operation::focus(filter_id(&id)),
+            ]));
+        }
         let rows: Vec<usize> = state
             .lines
             .iter()
@@ -895,14 +904,6 @@ impl App {
             Key::Named(Named::PageDown) => at.map_or(0, |at| (at + 10).min(last)),
             Key::Named(Named::Home) => 0,
             Key::Named(Named::End) => last,
-            Key::Character(typed) if table.search => {
-                let filter = format!("{}{typed}", state.filter);
-                let id = table.id.clone();
-                return Some(Task::batch([
-                    self.plugin_panel_message(Msg::Filter(id.clone(), filter)),
-                    iced::widget::operation::focus(filter_id(&id)),
-                ]));
-            }
             _ => return None,
         };
         let (id, row) = (table.id.clone(), table.rows[rows[next]].key.clone());
@@ -934,11 +935,11 @@ impl App {
             })
             .unwrap_or_else(|| tr("Plugin sidebar").to_owned());
         let mut parts: Vec<Element<'a, Message>> = Vec::new();
-        if !found.is_some_and(|plugin| plugin.may(Right::Panel)) {
-            parts.push(overlay::hint_colored(
-                tr("The plugin is not running."),
-                t.copper_text,
-            ));
+        // A refused call already says the same.
+        if let Some(why) =
+            panel_unavailable(found).filter(|why| open.error.as_deref() != Some(tr(why)))
+        {
+            parts.push(overlay::hint_colored(tr(why), t.copper_text));
         }
         if let Some(error) = &open.error {
             parts.push(overlay::hint_colored(error.clone(), t.copper_text));
@@ -989,6 +990,24 @@ impl App {
             hint: tr("↑↓ choose · F5 read again · Esc terminal").to_owned(),
         }
     }
+}
+
+/// Why a shown sidebar of `plugin` (`None`: removed meanwhile) cannot be read now, if it cannot
+/// (the English text for `tr`).
+fn panel_unavailable(plugin: Option<&Plugin>) -> Option<&'static str> {
+    let Some(plugin) = plugin else {
+        return Some("This plugin is not installed.");
+    };
+    if plugin.may(Right::Panel) {
+        return None;
+    }
+    Some(if plugin.state != crate::plugin_app::State::Running {
+        "The plugin is not running."
+    } else if !crate::policy::current().right_allowed(Right::Panel) {
+        "The system policy does not allow plugin sidebars."
+    } else {
+        "The plugin may no longer show sidebars (Settings → Plugins)."
+    })
 }
 
 /// Keeps the selected row of `table` in view (the scroll position is set here too, so the

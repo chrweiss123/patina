@@ -22,7 +22,7 @@ use crate::config::{parse_line, scan_array, Line, Value};
 use crate::i18n::{fill, tr, Lang};
 
 /// The newest plugin API this version speaks (1, 2 and 3 are read; API 3 adds the features of
-/// Patina 2.0.0-alpha.4, each gated with `api >= 3`, while API 1 and 2 plugins run unchanged).
+/// Patina 2.0.0, each gated with `api >= 3`, while API 1 and 2 plugins run unchanged).
 pub const API: u32 = 3;
 pub const MAX_TITLE: usize = 60;
 pub const MAX_AUTHOR: usize = 80;

@@ -12,7 +12,7 @@ use iced::keyboard::{Key, Modifiers};
 use iced::{Font, Pixels, Size};
 use serde_json::{json, Value};
 
-use super::{panel_message, FormMessage, Msg, Open};
+use super::{panel_message, panel_unavailable, FormMessage, Msg, Open};
 use crate::cpu_time::CpuInstant;
 use crate::plugin::actlog::Outcome;
 use crate::plugin::api::{self, Call};
@@ -292,6 +292,10 @@ fn keys_choose_rows_and_type_into_the_filter() {
     assert_eq!(open(&app).tables["alarms"].selected.as_deref(), Some("r5"));
     press(&mut app, Key::Character("x".into()), Some("x"));
     assert_eq!(open(&app).tables["alarms"].filter, "x");
+    // Typing goes on when no row matches any more.
+    press(&mut app, Key::Character("q".into()), Some("q"));
+    press(&mut app, Key::Character("u".into()), Some("u"));
+    assert_eq!(open(&app).tables["alarms"].filter, "xqu");
 }
 
 #[test]
@@ -358,6 +362,48 @@ fn a_sidebar_of_a_removed_plugin_never_hangs_in_a_call() {
     assert_eq!(sent(&app).last(), Some(&Event::Open));
     answer(&mut app, &tree(1));
     assert!(open(&app).error.is_none());
+}
+
+#[test]
+fn a_shown_sidebar_says_why_it_cannot_be_read() {
+    use crate::plugin_app::State;
+    use crate::policy::{self, Policy};
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree(3));
+    let why = |app: &App| panel_unavailable(app.plugins.find("alarms"));
+    assert_eq!(why(&app), None);
+    // A running plugin whose right was taken back is not called "not running".
+    app.plugins.list[0]
+        .installed
+        .grants
+        .rights
+        .remove(&Right::Panel);
+    assert_eq!(
+        why(&app),
+        Some("The plugin may no longer show sidebars (Settings → Plugins).")
+    );
+    let _ = app.view();
+    app.plugins.list[0]
+        .installed
+        .grants
+        .rights
+        .insert(Right::Panel);
+    policy::set_policy_for_test(Policy {
+        denied_rights: [Right::Panel].into(),
+        ..Policy::unrestricted()
+    });
+    assert_eq!(
+        why(&app),
+        Some("The system policy does not allow plugin sidebars.")
+    );
+    policy::set_policy_for_test(Policy::unrestricted());
+    app.plugins.list[0].state = State::Disabled;
+    assert_eq!(why(&app), Some("The plugin is not running."));
+    let _ = app.view();
+    app.plugins.list.clear();
+    assert_eq!(why(&app), Some("This plugin is not installed."));
+    let _ = app.view();
 }
 
 #[test]
