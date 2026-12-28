@@ -91,7 +91,9 @@ impl App {
                 let masked = self
                     .present_masker()
                     .map(|masker| Zeroizing::new(masker.text(&entry.text)));
-                let text = masked.as_deref().map_or(entry.text.as_str(), String::as_str);
+                let text = masked
+                    .as_deref()
+                    .map_or(entry.text.as_str(), String::as_str);
                 PaletteEntry {
                     id: format!("clip:{}", entry.id),
                     kind: Kind::Clipboard,
