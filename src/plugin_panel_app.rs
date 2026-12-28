@@ -53,8 +53,14 @@ const MAX_QUEUE: usize = 32;
 const OVERSCAN: usize = 8;
 /// The height assumed for a table before it reports its own.
 const FIRST_HEIGHT: f32 = 1600.0;
-/// The height of a table inside a row or section (top-level tables fill the sidebar).
+/// The most a table inside a row or section takes (top-level tables fill the sidebar).
 const NESTED_HEIGHT: f32 = 320.0;
+/// The most a form beside a table takes before it scrolls (a shorter one takes its own height).
+const FORM_MAX_HEIGHT: f32 = 360.0;
+/// The narrowest a table column gets while there is room (unscaled pixels).
+const MIN_COLUMN: f32 = 48.0;
+/// The inner padding of a badge on each side (as `overlay::chip`).
+const BADGE_PADDING: f32 = 10.0;
 
 /// The height of one table line (unscaled pixels).
 fn line_height() -> f32 {
@@ -146,6 +152,7 @@ impl Open {
                 state.selected = None;
             }
             state.lines = ui::arrange(table, state.sort, &state.filter, &state.collapsed);
+            state.widest = widest(table);
             tables.insert(table.id.clone(), state);
         }
         let mut forms = HashMap::new();
@@ -203,6 +210,8 @@ pub struct TableState {
     /// The scroll position and visible height (pixels), as the table last reported them.
     pub offset: f32,
     pub height: f32,
+    /// The widest cell of each column, in em of the text: its plain texts and its badges.
+    pub widest: Vec<(f32, f32)>,
     /// The order and selection of the plugin's last tree.
     plugin_sort: Option<Sort>,
     plugin_selected: Option<String>,
@@ -931,7 +940,13 @@ impl App {
                     .panels
                     .iter()
                     .find(|def| def.id == open.panel)?;
-                Some(format!("{} · {}", def.title_in(lang), plugin.title()))
+                let panel = def.title_in(lang);
+                // A sidebar named like its plugin says the name once.
+                Some(if panel == plugin.title() {
+                    panel.to_owned()
+                } else {
+                    format!("{panel} · {}", plugin.title())
+                })
             })
             .unwrap_or_else(|| tr("Plugin sidebar").to_owned());
         let mut parts: Vec<Element<'a, Message>> = Vec::new();
@@ -953,17 +968,19 @@ impl App {
                     .elements
                     .iter()
                     .any(|element| matches!(element, ui::Element::Table(_)));
-                for element in &tree.elements {
-                    let view = element_view(open, element, true);
-                    // Beside a table nothing scrolls as a whole: a form scrolls itself.
-                    parts.push(match element {
-                        ui::Element::Form { id, .. } if fills => scrollable(view)
-                            .id(form_scroll_id(id))
-                            .direction(theme::scroll_vertical())
-                            .style(theme::scrollbar_style)
-                            .height(Length::Fill)
-                            .into(),
-                        _ => view,
+                for group in tree.elements.chunk_by(both_buttons) {
+                    // Beside a table nothing scrolls as a whole: a form scrolls itself, as high
+                    // as its fields up to a limit, so it leaves the rest to the tables.
+                    parts.push(match group {
+                        [element @ ui::Element::Form { id, .. }] if fills => container(
+                            scrollable(element_view(open, element, true))
+                                .id(form_scroll_id(id))
+                                .direction(theme::scroll_vertical())
+                                .style(theme::scrollbar_style),
+                        )
+                        .max_height(dim::scaled(FORM_MAX_HEIGHT))
+                        .into(),
+                        _ => group_view(open, group, true),
                     });
                 }
             }
@@ -1091,8 +1108,26 @@ fn button_kind(style: ButtonStyle) -> ButtonKind {
     }
 }
 
-fn badge<'a>(label: &'a str, color: Color) -> Element<'a, Message> {
+fn badge<'a>(label: impl text::IntoFragment<'a>, color: Color) -> Element<'a, Message> {
     overlay::chip(label, pill_kind(color))
+}
+
+fn both_buttons(a: &ui::Element, b: &ui::Element) -> bool {
+    matches!(a, ui::Element::Button(_)) && matches!(b, ui::Element::Button(_))
+}
+
+/// A run of elements from `chunk_by(both_buttons)`: one element, or buttons that follow each
+/// other side by side (they wrap only when the room runs out).
+fn group_view<'a>(open: &'a Open, group: &'a [ui::Element], top: bool) -> Element<'a, Message> {
+    match group {
+        [element] => element_view(open, element, top),
+        buttons => row(buttons
+            .iter()
+            .map(|button| element_view(open, button, false)))
+        .spacing(dim::space_xs())
+        .wrap()
+        .into(),
+    }
 }
 
 fn properties<'a>(items: &'a [ui::Property]) -> Element<'a, Message> {
@@ -1153,8 +1188,8 @@ fn element_view<'a>(open: &'a Open, element: &'a ui::Element, top: bool) -> Elem
             }
             parts.extend(
                 children
-                    .iter()
-                    .map(|child| element_view(open, child, false)),
+                    .chunk_by(both_buttons)
+                    .map(|group| group_view(open, group, false)),
             );
             column(parts).spacing(dim::space_xs()).into()
         }
@@ -1200,20 +1235,22 @@ fn table_view<'a>(open: &'a Open, table: &'a ui::Table, top: bool) -> Element<'a
             .into(),
         );
     }
-    let header = row(table.columns.iter().enumerate().map(|(index, column)| {
+    let widths = column_widths(table, &state.widest);
+    let header = table.columns.iter().enumerate().map(|(index, column)| {
         let arrow = match state.sort {
             Some(sort) if sort.column == index && sort.descending => " ↓",
             Some(sort) if sort.column == index => " ↑",
             _ => "",
         };
-        let label = text(format!("{}{arrow}", column.title))
+        let room = widths.px[index] - 2.0 * dim::space_xs() - title_width(arrow);
+        let label = text(format!("{}{arrow}", fit_shown(&column.title, room)))
             .size(dim::font_small())
             .font(fonts::UI_SEMIBOLD)
             .color(t.text_secondary)
             .wrapping(text::Wrapping::None);
         let head = button(label)
             .padding([dim::space_xxs(), dim::space_xs()])
-            .width(Length::FillPortion(column.width))
+            .width(widths.length(index))
             .style(overlay::row_style(false, dim::radius_small()))
             .on_press_maybe(
                 column
@@ -1221,8 +1258,11 @@ fn table_view<'a>(open: &'a Open, table: &'a ui::Table, top: bool) -> Element<'a
                     .then(|| panel_message(Msg::Sort(table.id.clone(), index))),
             );
         head.into()
-    }))
-    .padding([0.0, dim::space_s()]);
+    });
+    // Room for the colour mark of the rows, so the titles stand above their cells.
+    let header = row(std::iter::once(Space::new().width(dim::scaled(MARK)).into()).chain(header))
+        .spacing(dim::space_xs())
+        .padding([0.0, dim::space_s()]);
     parts.push(header.into());
     let total = state.lines.len();
     if table.rows.is_empty() {
@@ -1241,7 +1281,7 @@ fn table_view<'a>(open: &'a Open, table: &'a ui::Table, top: bool) -> Element<'a
             .into(),
     );
     for line in &state.lines[first..last] {
-        lines.push(line_view(table, state, line, height));
+        lines.push(line_view(table, state, line, height, &widths));
     }
     lines.push(
         Space::new()
@@ -1257,13 +1297,15 @@ fn table_view<'a>(open: &'a Open, table: &'a ui::Table, top: bool) -> Element<'a
             let offset = viewport.absolute_offset().y.max(0.0) as u32;
             let height = viewport.bounds().height.max(0.0) as u32;
             panel_message(Msg::Scrolled(id.clone(), offset, height))
-        })
-        .height(if top {
-            Length::Fill
-        } else {
-            Length::Fixed(dim::scaled(NESTED_HEIGHT))
         });
-    parts.push(list.into());
+    // Nested, a table is as high as its rows up to a limit, so a short one leaves no gap.
+    parts.push(if top {
+        list.height(Length::Fill).into()
+    } else {
+        container(list)
+            .max_height(dim::scaled(NESTED_HEIGHT))
+            .into()
+    });
     if total > 0 && rows_shown(state) != table.rows.len() {
         parts.push(overlay::hint(fill(
             tr("{shown} of {count}"),
@@ -1284,6 +1326,143 @@ fn table_view<'a>(open: &'a Open, table: &'a ui::Table, top: bool) -> Element<'a
     } else {
         content.into()
     }
+}
+
+/// The width of the colour mark at the start of a row (unscaled pixels).
+const MARK: f32 = 3.0;
+
+/// The widths of a table's columns in pixels, and the column that takes the rest of the room.
+#[derive(Debug)]
+struct Widths {
+    px: Vec<f32>,
+    rest: usize,
+}
+
+impl Widths {
+    /// The rest column fills, so the estimate of the room never leaves a gap at the end.
+    fn length(&self, index: usize) -> Length {
+        if index == self.rest {
+            Length::Fill
+        } else {
+            Length::Fixed(self.px.get(index).copied().unwrap_or_default())
+        }
+    }
+}
+
+/// The widest cell of each column of `table`, in em: its plain texts and its badges.
+fn widest(table: &ui::Table) -> Vec<(f32, f32)> {
+    let mut widest = vec![(0.0_f32, 0.0_f32); table.columns.len()];
+    for row in &table.rows {
+        for (cell, widest) in row.cells.iter().zip(&mut widest) {
+            let em = crate::titlebar::text_width(&cell.text, 1.0);
+            if cell.badge {
+                widest.1 = widest.1.max(em);
+            } else {
+                widest.0 = widest.0.max(em);
+            }
+        }
+    }
+    widest
+}
+
+/// The estimated width of `content` in the size of the table texts.
+fn title_width(content: &str) -> f32 {
+    crate::titlebar::text_width(content, dim::font_small())
+}
+
+/// `content` as shown (masked while presenting, so a cut never splits a name the masking would
+/// have found), cut with "…" at its end to `room` pixels in the size of the table texts.
+fn fit_shown(content: &str, room: f32) -> String {
+    let shown = crate::present_view::shown(content);
+    crate::titlebar::fit_title(&shown, room.max(0.0), dim::font_small())
+}
+
+/// The widths of the columns of `table` in the sidebar (see [`widths_in`]).
+fn column_widths(table: &ui::Table, widest: &[(f32, f32)]) -> Widths {
+    let size = dim::font_small();
+    let natural: Vec<f32> = table
+        .columns
+        .iter()
+        .enumerate()
+        .map(|(index, column)| {
+            let (plain, badge) = widest.get(index).copied().unwrap_or_default();
+            let badge = if badge > 0.0 {
+                badge * size + 2.0 * dim::scaled(BADGE_PADDING)
+            } else {
+                0.0
+            };
+            let title = title_width(&column.title) + title_width(" ↓") + 2.0 * dim::space_xs();
+            (plain * size).max(badge).max(title)
+        })
+        .collect();
+    let text: Vec<bool> = (0..table.columns.len())
+        .map(|index| widest.get(index).is_some_and(|(plain, _)| *plain > 0.0))
+        .collect();
+    // The sidebar without its padding, the padding and mark of a row and the gaps beside the
+    // mark and between the cells.
+    let room = dim::scaled(sidebar::WIDTH)
+        - 2.0 * (dim::space_l() + dim::space_s())
+        - dim::scaled(MARK)
+        - dim::space_xs() * table.columns.len() as f32;
+    widths_in(
+        &table.columns,
+        &natural,
+        &text,
+        room,
+        dim::scaled(MIN_COLUMN),
+    )
+}
+
+/// Every column as wide as its widest cell (at least `min`, at most its share of `room` by its
+/// weight), but the last text column (left-aligned and not only badges) takes what is left.
+/// When that would be less than `min`, the other columns shrink evenly to make room for it.
+fn widths_in(
+    columns: &[ui::Column],
+    natural: &[f32],
+    text: &[bool],
+    room: f32,
+    min: f32,
+) -> Widths {
+    let left = |index: &usize| columns[*index].align == Align::Left;
+    let rest = (0..columns.len())
+        .rev()
+        .find(|index| left(index) && text.get(*index).copied().unwrap_or(false))
+        .or_else(|| (0..columns.len()).rev().find(left))
+        .unwrap_or(columns.len().saturating_sub(1));
+    let weights = columns
+        .iter()
+        .map(|column| f32::from(column.width))
+        .sum::<f32>()
+        .max(1.0);
+    let mut px: Vec<f32> = columns
+        .iter()
+        .zip(natural)
+        .map(|(column, natural)| {
+            let share = room * f32::from(column.width) / weights;
+            natural.min(share).max(min)
+        })
+        .collect();
+    if px.is_empty() {
+        return Widths { px, rest };
+    }
+    let others: f32 = px
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != rest)
+        .map(|(_, width)| width)
+        .sum();
+    if room - others < min && others > 0.0 {
+        let scale = ((room - min) / others).max(0.0);
+        for (index, width) in px.iter_mut().enumerate() {
+            if index != rest {
+                *width *= scale;
+            }
+        }
+        px[rest] = min.min(room).max(0.0);
+    } else {
+        px[rest] = room - others;
+    }
+    Widths { px, rest }
 }
 
 fn rows_shown(state: &TableState) -> usize {
@@ -1310,6 +1489,7 @@ fn line_view<'a>(
     state: &'a TableState,
     line: &'a Line,
     height: f32,
+    widths: &Widths,
 ) -> Element<'a, Message> {
     let t = theme::tokens();
     match line {
@@ -1349,7 +1529,7 @@ fn line_view<'a>(
             let item = &table.rows[*index];
             let selected = state.selected.as_deref() == Some(item.key.as_str());
             let mark = container(Space::new())
-                .width(Length::Fixed(dim::scaled(3.0)))
+                .width(Length::Fixed(dim::scaled(MARK)))
                 .height(Length::Fixed(height * 0.6))
                 .style(move |_| container::Style {
                     background: (item.color != Color::Default)
@@ -1360,22 +1540,26 @@ fn line_view<'a>(
                     },
                     ..container::Style::default()
                 });
-            let cells = row(table.columns.iter().zip(&item.cells).map(|(column, cell)| {
+            let columns = table.columns.iter().zip(&item.cells).enumerate();
+            let cells = row(columns.map(|(index, (column, cell))| {
+                let room = widths.px[index];
                 let content: Element<'a, Message> = if cell.badge && !cell.text.is_empty() {
-                    badge(&cell.text, cell.color)
+                    badge(
+                        fit_shown(&cell.text, room - 2.0 * dim::scaled(BADGE_PADDING)),
+                        cell.color,
+                    )
                 } else {
-                    text(cell.text.as_str())
+                    text(fit_shown(&cell.text, room))
                         .size(dim::font_small())
                         .color(text_color(cell.color))
                         .wrapping(text::Wrapping::None)
                         .into()
                 };
-                let place = container(content)
-                    .width(Length::FillPortion(column.width))
-                    .clip(true);
+                let width = widths.length(index);
+                let place = container(content).width(width).clip(true);
                 match column.align {
-                    Align::Left => place.align_left(Length::FillPortion(column.width)),
-                    Align::Right => place.align_right(Length::FillPortion(column.width)),
+                    Align::Left => place.align_left(width),
+                    Align::Right => place.align_right(width),
                 }
                 .into()
             }))

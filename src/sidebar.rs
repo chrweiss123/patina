@@ -26,7 +26,7 @@ use crate::theme::{self, dim, ButtonKind};
 use crate::{App, Message, Win};
 
 /// Width of the sidebar (unscaled pixels).
-const WIDTH: f32 = 340.0;
+pub(crate) const WIDTH: f32 = 340.0;
 
 /// What the sidebar can show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
