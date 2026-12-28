@@ -195,6 +195,7 @@ mod settings_rules;
 mod settings_search;
 mod settings_selections;
 mod settings_snippets;
+mod settings_tools;
 mod settings_transfer;
 mod settings_tunnels;
 mod settings_ui;
@@ -237,6 +238,7 @@ mod tmux_cm;
 mod tmux_layout;
 mod tmux_link;
 mod toast;
+mod toolcheck;
 mod transfer;
 mod transfer_app;
 mod tunnel_app;
@@ -4813,6 +4815,7 @@ impl App {
             settings_ui::Outcome::RemotePaths(request) => self.remote_paths_request(request),
             settings_ui::Outcome::Library(request) => self.library_request(request),
             settings_ui::Outcome::CheckUpdates => self.start_update_check(updater::enabled()),
+            settings_ui::Outcome::Copy(text) => self.copy_to_clipboard(text),
             settings_ui::Outcome::EvidenceLogs => {
                 let close = self.close_settings();
                 Task::batch([close, self.open_evidence_logs()])

@@ -1635,7 +1635,7 @@ fn schemes(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     }
 }
 
-/// "What's new" and the failed connections: always offered.
+/// "What's new", the failed connections and the tool check: always offered.
 fn info(out: &mut Vec<PaletteEntry>) {
     out.push(bilingual_entry(
         "info:whats_new".to_owned(),
@@ -1652,6 +1652,15 @@ fn info(out: &mut Vec<PaletteEntry>) {
         None,
         None,
         Command::Failures,
+    ));
+    // The tool check is a section of the System page; choosing the page checks again.
+    out.push(bilingual_entry(
+        "info:tool_check".to_owned(),
+        Kind::Info,
+        "Tool check",
+        None,
+        None,
+        Command::SettingsPage(Category::System),
     ));
 }
 

@@ -1290,7 +1290,11 @@ pub fn general<'a>(
 }
 
 /// The System page: program-wide options that are rarely needed.
-pub fn system<'a>(settings: &'a Settings, env: &Environment) -> Element<'a, Message> {
+pub fn system<'a>(
+    settings: &'a Settings,
+    env: &Environment,
+    tool_check: Element<'a, Message>,
+) -> Element<'a, Message> {
     let mut rows = vec![
         setting(
             tr("One Patina for all windows").to_owned(),
@@ -1304,7 +1308,7 @@ pub fn system<'a>(settings: &'a Settings, env: &Environment) -> Element<'a, Mess
         ),
     ];
     rows.extend(software_rendering_rows(settings));
-    page(vec![section(None, rows)])
+    page(vec![section(None, rows), tool_check])
 }
 
 /// "Clipboard history": how long Patina keeps its copies (see `cliphistory.rs`); off and locked

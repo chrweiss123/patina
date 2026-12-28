@@ -577,6 +577,10 @@ pub enum Message {
     CheckUpdatesNow,
     /// "Show evidence logs…" on the Terminal page.
     ShowEvidenceLogs,
+    /// "Check again" in the tool check of the System page.
+    CheckTools,
+    /// Put this text on the clipboard (the tool check's install command).
+    CopyText(String),
     /// Text typed into the font size field.
     FontSizeInput(String),
     /// Text typed into the scrollback field.
@@ -662,6 +666,8 @@ pub enum Outcome {
     CheckUpdates,
     /// "Show evidence logs…": the dialog closes and the card "Evidence logs" opens.
     EvidenceLogs,
+    /// Put this text on the clipboard.
+    Copy(String),
     /// Something for the rules only the application can do (resume automatic, clear the log).
     Rules(settings_rules::Request),
     /// Something for the plugins (installing, removing, rights): files and the runtime are the
@@ -750,6 +756,8 @@ pub struct State {
     /// The relay sections of the "Remote access" page.
     pub remote_paths: crate::remote::paths::page::State,
     pub library: settings_library::State,
+    /// The last tool check of the System page (`None`: not checked since the dialog opened).
+    pub tools: Option<crate::toolcheck::Report>,
     /// A list box to scroll (its id and offset) because its selection moved out of view.
     reveal: Option<(&'static str, f32)>,
     /// The pages whose "Advanced" block is open (all closed at every opening of the dialog).
@@ -805,6 +813,7 @@ impl State {
             remote_devices: crate::remote::devices::page::State::default(),
             remote_paths: crate::remote::paths::page::State::default(),
             library: settings_library::State::default(),
+            tools: None,
             reveal: None,
             advanced: BTreeSet::new(),
             scroll_to: Vec::new(),
@@ -878,6 +887,11 @@ impl State {
             Message::FieldSubmitted => Outcome::Nothing,
             Message::CheckUpdatesNow => Outcome::CheckUpdates,
             Message::ShowEvidenceLogs => Outcome::EvidenceLogs,
+            Message::CheckTools => {
+                self.tools = Some(crate::toolcheck::check_now());
+                Outcome::Nothing
+            }
+            Message::CopyText(text) => Outcome::Copy(text),
             Message::FieldFocused(id) => {
                 let slots = focus::slots(Scope::Settings);
                 if let Some(index) = slots
@@ -929,6 +943,10 @@ impl State {
                     self.focus.reset();
                 }
                 self.category = category;
+                // The tool check looks again each time its page is chosen (the palette, too).
+                if category == Category::System {
+                    self.tools = Some(crate::toolcheck::check_now());
+                }
                 if changed {
                     // Leaving the shortcut page ends a running key capture.
                     self.keys = settings_keys::State::default();
@@ -1633,7 +1651,11 @@ impl State {
     ) -> Element<'a, Message> {
         match self.category {
             Category::General => settings_pages::general(settings, update_check, &self.env),
-            Category::System => settings_pages::system(settings, &self.env),
+            Category::System => settings_pages::system(
+                settings,
+                &self.env,
+                crate::settings_tools::tool_check(self.tools.as_ref()),
+            ),
             Category::Privacy => {
                 let mut sections = vec![settings_pages::section(
                     Some(tr("Presentation mode")),
@@ -3440,8 +3462,8 @@ mod tests {
         );
         assert_eq!(
             count(&system, focus::Kind::Press),
-            2 + 1,
-            "one instance, software rendering and the close button"
+            2 + 1 + 1,
+            "one instance, software rendering, the tool check and the close button"
         );
         let appearance = slots_of(&mut state, Category::Appearance, &settings);
         assert_eq!(

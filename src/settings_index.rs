@@ -781,6 +781,7 @@ pub const ENTRIES: &[Entry] = &[
     row(System, None, "Software rendering")
         .key("appearance.software_rendering")
         .keywords(&["gpu", "graphics", "driver", "wgpu", "grafik", "treiber"]),
+    part(System, "Tool check").keywords(&["programs", "missing", "programme", "fehlt", "mosh"]),
 ];
 
 /// The texts a query is matched against besides the shown label: the English label, the
