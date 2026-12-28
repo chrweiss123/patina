@@ -48,6 +48,10 @@ nothing is fetched from the network.
 - Plugin page: a sidebar's `open_settings` keeps unsaved edits on that page; why a plugin does not run (load failure, stopped after errors, blocked by policy) shows above its tabs.
 - Header: plugin elements with counters get the room they take, so the tabs are no longer squeezed.
 - Plugin forms: segment dots have the same colours as those names in sidebars (purple is no longer blue).
+- AI agent: opened from the palette or the chat, "This pane" is the focused pane, not the pane of an earlier context menu.
+- AI agent: a run that stops at its limits ends autonomous mode.
+- AI agent: a note when the reach would take more than 8 panes; the pane checkboxes work with the keyboard and show a focus ring.
+- AI: login banners such as "You are now logged in" no longer count as a prompt injection.
 
 ### Security
 
@@ -58,6 +62,14 @@ nothing is fetched from the network.
 - A plugin's default shortcut must use Ctrl together with Shift or Alt. Alt+letter, F-keys and Ctrl+arrows stay with terminal programs unless you assign them in Settings → Keyboard.
 - Plugins that combine `menu.selection` or `hover.host` with network, `pane.send` or `channel.publish` are marked powerful, like those with `screen.read`.
 - A plugin sidebar may copy to the clipboard only after a click in it (a button, tile or badge, a row action, a submit), as the right's consent text says; copying in the answer to opening the sidebar or to typing is refused and logged.
+- AI agent: the read-only check refuses tabs; a shell without bracketed paste completed at them and joined words (`find . -<tab>delete` ran as `find . -delete`).
+- AI agent and rules: no command is typed at a continuation prompt (PS2 after an open quote).
+- AI agent: a command with letters beyond ASCII goes only to a shell with bracketed paste (older readline in a C locale reads such bytes as editing keys).
+- AI agent: the read-only check refuses `sort /O` and `/T` (Windows cmd.exe), zsh extended_glob patterns, and paths that may lead to a device (`/dev`, `../dev`, `dev/`, globs that could reach it), and any operand while the pane's shell is in /dev.
+- AI agent: with `[rules] allow_automatic = false` the rights levels "Allow list" and "Autonomous" are not offered.
+- AI agent: a command only takes its output from the end of its own block.
+- AI: the prompt injection check sees instructions hidden with invisible characters or lookalike letters, and German ones.
+- Rule runs, runbook steps, snippets and plugins sent into a shell without bracketed paste carry no tabs, and text with letters beyond ASCII is held back with a notice.
 
 ## [2.1.0] - 2026-12-28
 
