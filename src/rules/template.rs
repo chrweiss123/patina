@@ -58,9 +58,23 @@ const NAME_COMMANDS: [&str; 11] = [
 ];
 /// Commands that take a variable name after `-v`.
 const V_COMMANDS: [&str; 3] = ["test", "[", "printf"];
-/// Words in front of the command word that leave the next word the command word.
-const PREFIX_WORDS: [&str; 12] = [
-    "builtin", "command", "time", "!", "{", "if", "then", "else", "elif", "while", "until", "do",
+/// Words in front of the command word that leave the next word the command word (zsh's
+/// precommand modifiers `noglob` and `nocorrect` too).
+const PREFIX_WORDS: [&str; 14] = [
+    "builtin",
+    "command",
+    "time",
+    "noglob",
+    "nocorrect",
+    "!",
+    "{",
+    "if",
+    "then",
+    "else",
+    "elif",
+    "while",
+    "until",
+    "do",
 ];
 
 /// Where a placeholder stands.
@@ -216,7 +230,15 @@ impl Lexer {
             }
             return;
         }
-        if is_assignment(&word) || (!odd && PREFIX_WORDS.contains(&word.as_str())) {
+        if is_assignment(&word) {
+            return;
+        }
+        if !odd && PREFIX_WORDS.contains(&word.as_str()) {
+            self.command = word;
+            return;
+        }
+        // `command -p`, `time -p`, `command --`: the options leave the next word the command word.
+        if !odd && word.starts_with('-') && matches!(self.command.as_str(), "command" | "time") {
             return;
         }
         self.at_command = false;
@@ -775,6 +797,13 @@ mod tests {
             "trap {{g1}} EXIT",
             "trap -- {{g1}} INT",
             "builtin trap {{g1}} HUP",
+            // Options of `command` and `time`, and zsh's precommand modifiers, keep the next
+            // word the command word.
+            "command -p trap {{g1}} EXIT",
+            "command -- let x={{g1}}",
+            "time -p let x={{g1}}",
+            "noglob trap {{g1}} EXIT",
+            "nocorrect let x={{g1}}",
         ] {
             assert_eq!(contexts(text), Ok(vec![Arithmetic]), "{text}");
         }
@@ -801,6 +830,7 @@ mod tests {
             "f() { ls {{g1}}; }; f",
             "PS1X={{g1}} make",
             "trap -l; ls {{g1}}",
+            "command -v {{g1}}",
         ] {
             assert_eq!(contexts(text), Ok(vec![Unquoted]), "{text}");
         }
