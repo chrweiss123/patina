@@ -1106,8 +1106,8 @@ mod tests {
             (tmux.clone(), runtime.clone(), screen.clone()),
         );
         let code = in_child(move || {
-            // SAFETY: plain system call without pointers, in the single-threaded child.
             let flags = libc::CLONE_NEWUSER | libc::CLONE_NEWNET | libc::CLONE_NEWNS;
+            // SAFETY: plain system call without pointers, in the single-threaded child.
             if unsafe { libc::unshare(flags) } != 0 || map_user(uid, gid).is_err() {
                 return 10;
             }
