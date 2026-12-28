@@ -152,6 +152,8 @@ pub enum Failure {
     Address,
     /// A route could not be set.
     Route,
+    /// The sockets of local resolvers could not be hidden (a lookup could go around the tunnel).
+    Resolvers,
     /// The helper got arguments it does not understand (a Patina of another version?).
     Arguments,
     /// The helper did not answer in time, or its socket broke.
@@ -168,6 +170,7 @@ impl Failure {
             Failure::Device => "device",
             Failure::Address => "address",
             Failure::Route => "route",
+            Failure::Resolvers => "resolvers",
             Failure::Arguments => "arguments",
             Failure::NoReport => "noreport",
         }
@@ -182,6 +185,7 @@ impl Failure {
             Failure::Device,
             Failure::Address,
             Failure::Route,
+            Failure::Resolvers,
             Failure::Arguments,
         ]
         .into_iter()
@@ -199,6 +203,7 @@ impl Failure {
             Failure::Device => tr("The tunnel device could not be created."),
             Failure::Address => tr("An address of the profile could not be set on the tunnel device."),
             Failure::Route => tr("A route of the profile could not be set."),
+            Failure::Resolvers => tr("The sockets of local name resolvers could not be hidden in the VPN namespace."),
             Failure::Arguments => tr("The VPN helper got arguments it does not understand."),
             Failure::NoReport => tr("The VPN helper did not report back."),
         }
@@ -319,12 +324,20 @@ fn fail(socket: Option<&SeqSocket>, failure: Failure) -> i32 {
 /// Sets up the namespaces (see the module documentation) and returns the tunnel device. The
 /// calling process must be single-threaded (a condition of `unshare` for user namespaces).
 pub fn enter(setup: &Setup) -> Result<(OwnedFd, Vec<Warning>), Failure> {
+    enter_with(
+        setup,
+        libc::CLONE_NEWUSER | libc::CLONE_NEWNET | libc::CLONE_NEWNS,
+    )
+}
+
+/// [`enter`] with the namespaces of `flags` (tests leave out the mount namespace).
+fn enter_with(setup: &Setup, flags: libc::c_int) -> Result<(OwnedFd, Vec<Warning>), Failure> {
     // SAFETY: getuid/getgid cannot fail; read before the user namespace changes them.
     let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
     // Before the mount namespace hides anything: where the real resolv.conf is.
     let resolv_target = resolv_target();
     // SAFETY: plain system call without pointers.
-    if unsafe { libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNET | libc::CLONE_NEWNS) } != 0 {
+    if unsafe { libc::unshare(flags) } != 0 {
         return Err(if apparmor_restricts() {
             Failure::AppArmor
         } else {
@@ -338,7 +351,9 @@ pub fn enter(setup: &Setup) -> Result<(OwnedFd, Vec<Warning>), Failure> {
     write("/proc/self/uid_map", format!("{uid} {uid} 1"))?;
     write("/proc/self/gid_map", format!("{gid} {gid} 1"))?;
     let mut warnings = Vec::new();
-    if setup_dns(setup, resolv_target).is_err() {
+    // Fatal, unlike the resolv.conf: a resolver outside would answer for the pane.
+    let hidden = hide_resolvers().map_err(|_| Failure::Resolvers)?;
+    if setup_dns(setup, resolv_target, &hidden).is_err() {
         warnings.push(Warning::Dns);
     }
     let control = Socket::new(libc::AF_INET).map_err(|_| Failure::Device)?;
@@ -421,8 +436,9 @@ const RESOLVER_SOCKETS: [&str; 4] = [
     "/run/avahi-daemon",
 ];
 
-/// Puts the namespace's `resolv.conf` in place, only inside the new mount namespace.
-fn setup_dns(setup: &Setup, target: Option<PathBuf>) -> io::Result<()> {
+/// Hides the folders of [`RESOLVER_SOCKETS`] under empty tmpfs mounts, only inside the new
+/// mount namespace; the folders hidden.
+fn hide_resolvers() -> io::Result<Vec<PathBuf>> {
     // Nothing of this may reach the mounts outside.
     mount(None, Path::new("/"), None, libc::MS_REC | libc::MS_PRIVATE)?;
     let mut hidden = Vec::new();
@@ -440,6 +456,11 @@ fn setup_dns(setup: &Setup, target: Option<PathBuf>) -> io::Result<()> {
             }
         }
     }
+    Ok(hidden)
+}
+
+/// Puts the namespace's `resolv.conf` in place, only inside the new mount namespace.
+fn setup_dns(setup: &Setup, target: Option<PathBuf>, hidden: &[PathBuf]) -> io::Result<()> {
     let target = target.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
     let text = setup.resolv_conf();
     if hidden.iter().any(|dir| target.starts_with(dir)) {
@@ -880,6 +901,27 @@ mod tests {
             }
             0
         });
+        assert_eq!(code, 0);
+    }
+
+    /// When the resolver sockets cannot be hidden (here: no mount namespace of its own, so every
+    /// mount fails), a lookup could reach systemd-resolved outside the tunnel: no shell starts.
+    #[test]
+    fn resolvers_that_cannot_be_hidden_stop_the_start() {
+        if !namespaces_work() {
+            eprintln!(
+                "skipped: unprivileged user namespaces or /dev/net/tun are not available here"
+            );
+            return;
+        }
+        let code =
+            in_child(
+                || match enter_with(&setup(), libc::CLONE_NEWUSER | libc::CLONE_NEWNET) {
+                    Err(Failure::Resolvers) => 0,
+                    Err(_) => 10,
+                    Ok(_) => 11,
+                },
+            );
         assert_eq!(code, 0);
     }
 
