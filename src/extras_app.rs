@@ -588,6 +588,7 @@ mod tests {
                 "Add to case",
                 "Select output",
                 "Save output to a file",
+                "Mark for comparison",
                 "Create rule from this block"
             ]
         );

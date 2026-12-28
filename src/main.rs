@@ -108,6 +108,8 @@ mod notes_app;
 mod notify;
 mod osc133;
 mod outdiff;
+mod outdiff_app;
+mod outdiff_card;
 mod overlay;
 mod palette;
 mod palette_entries;
@@ -921,6 +923,8 @@ struct Win {
     evidence_logs: Option<evidence_list::State>,
     /// The open table view of a command block's output, otherwise `None`.
     table: Option<table_card::State>,
+    /// The open comparison of two outputs ("Compare outputs"), otherwise `None`.
+    outdiff: Option<outdiff_card::State>,
     /// The open card of watch mode (its form or its runs), otherwise `None`.
     watch_card: Option<watch_card::State>,
     /// The open card "Case file", otherwise `None`.
@@ -1113,6 +1117,8 @@ struct App {
     editor_history: editor::history::History,
     /// The comparison of the outputs of broadcast input-line commands (see `compare_app.rs`).
     compare: compare_app::Compare,
+    /// The output marked for "Compare outputs" (see `outdiff_app.rs`).
+    output_mark: Option<outdiff_app::Mark>,
     /// The watches of watch mode, by pane (see `watch_app.rs`).
     watches: watch_app::Watches,
     /// The Git info's timer is wanted: something happened since its last look found nothing
@@ -1302,6 +1308,8 @@ enum Message {
     Evidence(evidence_app::Event),
     /// The table view of a command block's output (see `table_app.rs`).
     Table(table_card::Msg),
+    /// The comparison of two outputs (see `outdiff_app.rs`).
+    OutDiff(outdiff_card::Msg),
     /// The card "Documentation from command blocks" (see `ai/docs_app.rs`).
     Docs(ai::docs_card::Msg),
     /// The card "Case file" and its work in the background (see `case_app.rs`).
@@ -1947,6 +1955,7 @@ impl App {
             broadcast_history,
             editor_history,
             compare: compare_app::Compare::default(),
+            output_mark: None,
             watches: watch_app::Watches::new(),
             git_look: true,
             passwords: password_app::Passwords::default(),
@@ -4083,6 +4092,7 @@ impl App {
             Message::RecordingStop(id) => return self.stop_recording_by_user(id),
             Message::Evidence(event) => return self.evidence_event(event),
             Message::Table(message) => return self.table_message(message),
+            Message::OutDiff(message) => return self.outdiff_message(message),
             Message::Docs(message) => return self.docs_message(message),
             Message::Case(event) => return self.case_event(event),
             Message::CopyPromptHost(id) => return self.copy_prompt_host(id),
@@ -4216,6 +4226,8 @@ impl App {
             menu::BlockOp::RunAgain => self.rerun_block(target),
             menu::BlockOp::CreateRule => self.create_rule_from_block(target),
             menu::BlockOp::OpenTable => self.open_table(target),
+            menu::BlockOp::MarkCompare => self.mark_output(target),
+            menu::BlockOp::CompareMarked => self.compare_with_marked(target),
             menu::BlockOp::AskAi => self.ai_message(ai::chat_app::Msg::AskBlock(target)),
             menu::BlockOp::Docs => self.docs_message(ai::docs_card::Msg::Open(Some(target))),
             menu::BlockOp::SelectOutput => {
@@ -6714,6 +6726,9 @@ impl App {
         }
         if let Some(card) = &win.table {
             layers.push(table_card::view(card, appear(anim::Key::Table)).map(Message::Table));
+        }
+        if let Some(card) = &win.outdiff {
+            layers.push(outdiff_card::view(card, appear(anim::Key::OutDiff)).map(Message::OutDiff));
         }
         layers.extend(self.docs_layer(win, appear(anim::Key::Docs)));
         if let Some(card) = &win.case_card {

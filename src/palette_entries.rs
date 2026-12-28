@@ -807,6 +807,18 @@ fn block_entries(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             snapshot.block_table,
         ),
         (
+            "mark_compare",
+            "Command block: mark for comparison",
+            BlockOp::MarkCompare,
+            true,
+        ),
+        (
+            "compare_marked",
+            "Command block: compare with marked output",
+            BlockOp::CompareMarked,
+            true,
+        ),
+        (
             "run_again",
             "Command block: run again",
             BlockOp::RunAgain,
@@ -2070,6 +2082,8 @@ mod tests {
                 "block:add_to_case",
                 "block:save_output",
                 "block:select_output",
+                "block:mark_compare",
+                "block:compare_marked",
                 "block:create_rule",
                 "block:ask_ai"
             ]

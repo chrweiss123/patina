@@ -282,6 +282,8 @@ and change nothing. `open_settings` cannot be hidden.
 | `block.select_output` | Select output                            | command block |
 | `block.save_output`   | Save output to a file                    | command block |
 | `block.open_table`    | Open as table                            | command block |
+| `block.mark_compare`  | Mark for comparison                      | command block |
+| `block.compare`       | Compare with marked output               | command block |
 | `block.run_again`     | Run again                                | command block |
 | `block.create_rule`   | Create rule from this block              | command block |
 | `block.ask_ai`        | Ask AI about this block                  | command block |

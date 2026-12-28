@@ -108,6 +108,10 @@ pub enum BlockOp {
     CreateRule,
     /// The output as a table or tree (see `table_app.rs`).
     OpenTable,
+    /// The output kept for "Compare outputs" (see `outdiff_app.rs`).
+    MarkCompare,
+    /// The output side by side with the marked one.
+    CompareMarked,
     /// The AI chat with the block attached (see `ai/chat_app.rs`).
     AskAi,
     /// The card that writes documentation from the pane's blocks (see `ai/docs_app.rs`).
@@ -129,6 +133,8 @@ impl BlockOp {
             BlockOp::RunAgain => "block.run_again",
             BlockOp::CreateRule => "block.create_rule",
             BlockOp::OpenTable => "block.open_table",
+            BlockOp::MarkCompare => "block.mark_compare",
+            BlockOp::CompareMarked => "block.compare",
             BlockOp::AskAi => "block.ask_ai",
             BlockOp::Docs => "block.docs",
         }
@@ -191,6 +197,8 @@ pub struct State {
     pub block_output: bool,
     /// The block's output reads as a table or tree ("Open as table").
     pub block_table: bool,
+    /// Another output is marked for comparison ("Compare with marked output").
+    pub block_compare: bool,
     /// The scrollback entries of the clicked pane (see [`Scrollback`]); left out over a block.
     pub scrollback: Option<Scrollback>,
     /// The clicked pane, while SSH tunnels are set up and allowed ("SSH tunnels…").
@@ -231,6 +239,7 @@ impl State {
             rerun: false,
             block_output: false,
             block_table: false,
+            block_compare: false,
             scrollback: None,
             tunnels: None,
             shared: None,
@@ -587,6 +596,20 @@ pub const ENTRIES: &[EntryDef] = &[
         Some("Only when the output is CSV or JSON"),
     ),
     def(
+        "block.mark_compare",
+        "Mark for comparison",
+        Place::Block,
+        Elsewhere::Palette("block:mark_compare"),
+        None,
+    ),
+    def(
+        "block.compare",
+        "Compare with marked output",
+        Place::Block,
+        Elsewhere::Palette("block:compare_marked"),
+        Some("Only when another output is marked"),
+    ),
+    def(
         "block.run_again",
         "Run again",
         Place::Block,
@@ -751,6 +774,18 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 Glyph::List,
                 BlockOp::OpenTable,
                 state.block_table,
+            ),
+            (
+                "Mark for comparison",
+                Glyph::Copy,
+                BlockOp::MarkCompare,
+                state.block_output,
+            ),
+            (
+                "Compare with marked output",
+                Glyph::List,
+                BlockOp::CompareMarked,
+                state.block_output && state.block_compare,
             ),
             ("Run again", Glyph::Prompt, BlockOp::RunAgain, state.rerun),
             (
@@ -1566,6 +1601,7 @@ mod tests {
                 "Add to case",
                 "Select output",
                 "Save output to a file",
+                "Mark for comparison",
                 "Create rule from this block",
                 "Exclude from broadcast"
             ]
@@ -1619,11 +1655,12 @@ mod tests {
                 "Add to case",
                 "Select output",
                 "Save output to a file",
+                "Mark for comparison",
                 "Create rule from this block"
             ]
         );
         // No separator without entries before it.
-        assert_eq!(extras_height(&extras(&state), false), 8.0 * item_height());
+        assert_eq!(extras_height(&extras(&state), false), 9.0 * item_height());
         // "Run again" while the block's pane can take the command.
         let rerun = extras(&State {
             rerun: true,
@@ -1861,6 +1898,8 @@ mod tests {
             BlockOp::RunAgain,
             BlockOp::CreateRule,
             BlockOp::OpenTable,
+            BlockOp::MarkCompare,
+            BlockOp::CompareMarked,
         ];
         let mut messages: Vec<Message> = ops.iter().map(|op| Message::Block(*op, block)).collect();
         messages.extend([
