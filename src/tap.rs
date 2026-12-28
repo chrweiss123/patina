@@ -130,6 +130,8 @@ pub trait Sink {
     /// A program reported its progress (`OSC 9;4`, see `progress.rs`). It needs no place in
     /// the terminal, so it is no cut: it is handed on as soon as it is scanned.
     fn progress(&mut self, _update: crate::progress::Update) {}
+    /// The shell reported its folder (`OSC 7`, see `osc7.rs`): no cut either.
+    fn cwd(&mut self, _cwd: crate::osc7::Cwd) {}
 }
 
 /// Where the reader is in handing out a mark.
@@ -298,6 +300,9 @@ impl<R: Read, S: Sink> TapReader<R, S> {
             );
             if let Some(update) = self.scanner.take_progress() {
                 self.sink.progress(update);
+            }
+            if let Some(cwd) = self.scanner.take_cwd() {
+                self.sink.cwd(cwd);
             }
             if self.scanner.take_sync_begun() {
                 self.sync_deadline = Some(now + SYNC_TIMEOUT);
@@ -783,6 +788,10 @@ impl Sink for PtySink {
 
     fn progress(&mut self, update: crate::progress::Update) {
         self.listener.report_progress(update);
+    }
+
+    fn cwd(&mut self, cwd: crate::osc7::Cwd) {
+        self.listener.report_cwd(cwd);
     }
 
     fn request_pass(&mut self) {
