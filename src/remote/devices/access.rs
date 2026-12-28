@@ -149,6 +149,7 @@ pub struct Ticket {
 
 impl Ticket {
     /// Waits for the user's answer, at most `timeout`; `None`: refused or no answer.
+    #[cfg(test)]
     pub fn wait(&self, timeout: Duration) -> Option<Connection> {
         self.answer.recv_timeout(timeout).ok().flatten()
     }
@@ -524,6 +525,7 @@ impl Registry {
     }
 
     /// The new policy rules (the policy is read once at start; tests change it).
+    #[cfg(test)]
     pub fn set_rules(&self, rules: DeviceRules) {
         let actions = {
             let mut inner = self.lock();
@@ -855,31 +857,6 @@ impl Registry {
                         grant.rights.intersection(live.connection.rights)
                     })
             })
-    }
-
-    /// Whether the connection may use `right` in a session; `shared`: the session is shared
-    /// with it (live sharing). Trusted devices and guests reach only shared sessions; an own
-    /// device reaches other existing sessions only with the right to do so.
-    pub fn allows(&self, id: ConnectionId, right: Rights, shared: bool) -> bool {
-        let rights = self.rights(id);
-        if !rights.contains(right) || right.is_empty() {
-            return false;
-        }
-        let level = self
-            .lock()
-            .live
-            .iter()
-            .find(|live| live.connection.id == id)
-            .map(|live| live.connection.level);
-        match level {
-            Some(TrustLevel::Own) => {
-                shared
-                    || !(right.contains(Rights::VIEW) || right.contains(Rights::TYPE))
-                    || rights.contains(Rights::EXISTING_SESSIONS)
-            }
-            Some(_) => shared,
-            None => false,
-        }
     }
 
     /// Whether the device on connection `id` may use `right` in a pane this device shares with
@@ -1242,18 +1219,8 @@ impl Registry {
     }
 
     /// An outgoing connection was established and the other device decided: logged, and
-    /// a rotated identity of the target pinned. Returns its id (for [`Registry::closed`]).
-    pub fn outgoing(
-        &self,
-        target: &PublicIdentity,
-        route: &str,
-        granted: Rights,
-        expires_at: Option<u64>,
-    ) -> Option<ConnectionId> {
-        self.outgoing_as(None, target, route, granted, expires_at)
-    }
-
-    /// [`Registry::outgoing`] under an id from [`Registry::reserve_id`] (`None`: a new one).
+    /// a rotated identity of the target pinned, under an id from [`Registry::reserve_id`]
+    /// (`None`: a new one). Returns its id (for [`Registry::closed`]).
     pub fn outgoing_as(
         &self,
         reserved: Option<ConnectionId>,
@@ -1622,9 +1589,8 @@ pub(crate) mod tests {
             panic!("an own device needs no confirmation");
         };
         assert_eq!(connection.rights, Rights::VIEW.union(Rights::FILES));
-        assert!(registry.allows(connection.id, Rights::FILES, false));
         assert!(
-            !registry.allows(connection.id, Rights::TYPE, true),
+            !registry.rights(connection.id).contains(Rights::TYPE),
             "not asked for"
         );
         // A replayed message 1 is refused when it is accepted, before any answer; a newer one
@@ -1648,9 +1614,7 @@ pub(crate) mod tests {
         registry.answer(question.id, Some(Rights::VIEW));
         let connection = ticket.wait(Duration::from_secs(1)).unwrap();
         assert_eq!(connection.rights, Rights::VIEW);
-        assert!(registry.allows(connection.id, Rights::VIEW, true));
-        assert!(!registry.allows(connection.id, Rights::VIEW, false));
-        assert!(!registry.allows(connection.id, Rights::TYPE, true));
+        assert_eq!(registry.rights(connection.id), Rights::VIEW);
         // Declined: refused.
         let Admission::Ask(ticket) = registry.admit(b"b", admitted(2, 6, Rights::VIEW)) else {
             panic!("asks again");
@@ -1931,7 +1895,7 @@ pub(crate) mod tests {
         assert_eq!(known.secret.as_bytes(), &[1; 32]);
         let peer = identities()[1].public().clone();
         let id = registry
-            .outgoing(&peer, "direct", Rights::VIEW, Some(now_unix() + 60))
+            .outgoing_as(None, &peer, "direct", Rights::VIEW, Some(now_unix() + 60))
             .unwrap();
         registry.outgoing_changed(id, Rights::NONE, None);
         registry.closed(id, "closed by the other device");
@@ -1942,7 +1906,7 @@ pub(crate) mod tests {
             "outgoing: nothing to grant here"
         );
         assert!(registry
-            .outgoing(&peer, "direct", Rights::NONE, None)
+            .outgoing_as(None, &peer, "direct", Rights::NONE, None)
             .is_none());
         let log = registry.written().join("\n");
         for part in [
@@ -1970,7 +1934,7 @@ pub(crate) mod tests {
         let own = pair(&registry, 1, TrustLevel::Own);
         let identity = registry.peer(&own).unwrap().identity;
         let id = registry
-            .outgoing(&identity, "direct", Rights::VIEW, None)
+            .outgoing_as(None, &identity, "direct", Rights::VIEW, None)
             .unwrap();
         registry.set_blocked(&own, true);
         assert!(registry.connections().is_empty(), "blocked: it ends");
@@ -1985,7 +1949,7 @@ pub(crate) mod tests {
             .is_none());
         registry.set_blocked(&own, false);
         let id = registry
-            .outgoing(&identity, "direct", Rights::VIEW, None)
+            .outgoing_as(None, &identity, "direct", Rights::VIEW, None)
             .unwrap();
         registry.remove(&own).unwrap();
         assert!(registry.connections().is_empty(), "removed: it ends");
@@ -2010,7 +1974,7 @@ pub(crate) mod tests {
         // An outgoing connection: this device's grant for the other one decides.
         let identity = registry.peer(&own).unwrap().identity;
         let outgoing = registry
-            .outgoing(&identity, "direct", Rights::VIEW, None)
+            .outgoing_as(None, &identity, "direct", Rights::VIEW, None)
             .unwrap();
         assert!(registry.sharing_allows(outgoing, &own, Rights::TYPE));
         registry.set_blocked(&own, true);

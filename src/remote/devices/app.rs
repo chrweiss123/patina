@@ -79,22 +79,11 @@ impl State {
     }
 
     /// The registry for the connection layer and the sharing.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "the connection layer takes it once it is wired in"
-        )
-    )]
     pub(crate) fn registry(&self) -> &Registry {
         &self.registry
     }
 
     /// Where pairings meet (the connection layer: its relays and the direct path).
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "the connection layer sets it once it is wired in")
-    )]
     pub(crate) fn set_rendezvous(&mut self, rendezvous: Option<Arc<dyn Rendezvous>>) {
         self.rendezvous = rendezvous;
     }
