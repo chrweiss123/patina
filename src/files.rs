@@ -38,6 +38,8 @@ pub const PREVIEW_TEXT: u64 = 64 * 1024;
 pub const PREVIEW_IMAGE: u64 = 1024 * 1024;
 /// Longest side of a previewed image, in pixels.
 const IMAGE_SIDE: u32 = 2048;
+/// How much more than its stated size a download may bring (a file that grows meanwhile).
+const DOWNLOAD_MARGIN: u64 = 1 << 20;
 /// What is kept of ssh's error output.
 const MAX_STDERR: u64 = 4096;
 /// Options for the ssh of the file browser: no terminal, never a question (password, host
@@ -404,9 +406,22 @@ pub fn download(
     if !replace && fs::symlink_metadata(&target).is_ok() {
         return Ok(Copied::Exists);
     }
+    // A host could send without end: no more than the size it states, and a little for a file
+    // that grows meanwhile (a log).
+    let size = session
+        .run(|client| client.stat(remote, true))?
+        .size
+        .ok_or_else(|| tr("The host does not say how large the file is.").to_owned())?;
+    let limit = size.saturating_add(DOWNLOAD_MARGIN);
     let (temp, mut file) = temp_file(dir, name).map_err(|err| io_text(&err))?;
-    let copied = session.run(|client| client.read(remote, &mut file, u64::MAX, progress));
-    let finished = copied.and_then(|(bytes, _)| {
+    let copied = session.run(|client| client.read(remote, &mut file, limit, progress));
+    let finished = copied.and_then(|(bytes, more)| {
+        if more {
+            return Err(fill(
+                tr("The host sent more than the size it stated ({size}); the download was stopped."),
+                &[("size", &crate::evidence_list::size_text(size))],
+            ));
+        }
         file.sync_all().map_err(|err| io_text(&err))?;
         drop(file);
         place(&temp, &target, replace).map(|placed| {
@@ -1095,6 +1110,57 @@ mod tests {
             );
             assert_eq!(leftovers(host.path()), 0, "{atomic}");
         }
+    }
+
+    #[test]
+    fn a_download_takes_no_more_than_the_stated_size() {
+        let here = TempDir::sub("files-endless-here");
+        // A host that states 5 bytes and then sends without end.
+        let framed = |response: &sftp::Response| {
+            let packet = sftp::encode(response);
+            let mut out = (packet.len() as u32).to_be_bytes().to_vec();
+            out.extend_from_slice(&packet);
+            out
+        };
+        let mut replies = framed(&sftp::Response::Version(3));
+        replies.extend(framed(&sftp::Response::Attrs {
+            id: 1,
+            attrs: sftp::Attrs {
+                size: Some(5),
+                ..sftp::Attrs::default()
+            },
+        }));
+        replies.extend(framed(&sftp::Response::Handle {
+            id: 2,
+            handle: b"h".to_vec(),
+        }));
+        let limit = 5 + DOWNLOAD_MARGIN;
+        let (mut id, mut offset) = (3, 0u64);
+        loop {
+            let want = (limit + 1 - offset).min(u64::from(sftp::CHUNK));
+            replies.extend(framed(&sftp::Response::Data {
+                id,
+                data: vec![b'x'; want as usize],
+            }));
+            id += 1;
+            let room = (limit - offset).min(want);
+            offset += room;
+            if room < want {
+                break;
+            }
+        }
+        replies.extend(framed(&sftp::Response::Status {
+            id,
+            code: sftp::OK,
+            message: Vec::new(),
+        }));
+        let session =
+            Session::over(Box::new(io::Cursor::new(replies)), Box::new(io::sink())).expect("hello");
+        let shared = Shared::new(session);
+        let copied = download(&shared, "/x", here.path(), "x", false, &mut |_| {});
+        assert!(copied.is_err_and(|error| error.contains("more than")));
+        assert!(!here.join("x").exists());
+        assert_eq!(leftovers(here.path()), 0);
     }
 
     #[test]

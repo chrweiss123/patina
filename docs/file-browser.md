@@ -63,6 +63,8 @@ is deleted recursively.
 - An upload over an existing file writes a new file beside it first; only the complete copy
   takes the name, with the old file's permission bits but not its owner. Without
   `posix-rename@openssh.com` on the host, the old file is removed right before the rename.
+- A download takes at most the size the host states for the file plus 1 MiB (a file that grows
+  meanwhile); a host that sends more gets an error and the partial file is removed.
 
 ## Security
 
