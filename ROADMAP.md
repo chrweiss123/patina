@@ -7,14 +7,7 @@ Patina is a private project. This roadmap shows direction, not dates.
 - 1.0: rule engine and admin policy, plugin management, SSH tunnels, evidence log, input editor.
 - 2.0 (2026-12-28): VPN per pane, persistent sessions, tmux, remote access and live sharing over your own relay (post-quantum), runbooks, watch mode, tables, case files, AI assistant, team library, plugin API 3 with sidebars, host cockpit. See the [changelog](CHANGELOG.md).
 - 2.1 (2026-12-28): settings with a sidebar, search and reset per option; host info with documentation links; clocks for more time zones and timestamps in UTC and local time; a clipboard history of Patina's own copies; the CI in stages.
-
-## 2.2
-
-- Plugin display fixed: no doubled titles, content heights instead of fixed ones, badges that never wrap, table columns with minimum widths, buttons that flow side by side; the plugin page in the settings with tabs per plugin (Overview, Settings, Rights, Log)
-- Plugin API v4, building blocks: more colours, buttons with colours and variants, clickable tiles and badges, rows of fields, richer table cells, expandable table rows, multi-select, segmented choices, debounced text fields, plugin settings in sections; actions to open the plugin's settings, copy to the clipboard, open a host in a tab, pane or split, publish from manual calls
-- Plugin API v4, declarative extensions: context menu entries, hover cards on detected host names, badges in the pane header, status bar and command palette entries, shortcuts the user can change; each one a right of its own; v3 plugins run unchanged
-- SDK, example and documentation for v4, `--plugin-tool verify` for v4
-- AI comfort: the AI sidebar for a pane from its context menu, visible progress, a reach of one, several or all panes, levels from read to autonomous (time-limited, with a warning), live hosts always confirmed, policy can forbid levels, a notice on possible prompt injection
+- 2.2 (2026-12-29): plugin API 4 with tiles, rows that unfold, richer forms, context menu entries, hover cards, pane badges, header bar entries, shortcuts and copy, each a right of its own, SDK 0.7; the plugin page with tabs; AI agent rights from read only to autonomous, its reach and progress.
 
 ## 2.3
 
@@ -50,7 +43,7 @@ Deliberately five big features, above the [release scope guideline](#release-sco
 
 ## Small candidates
 
-Ed448, hybrid relay certificates, HQC, the crypto crates from 1.0 on.
+Ed448, hybrid relay certificates, HQC, the crypto crates from 1.0 on. Plugin table columns measured instead of estimated. CI: the fast checks once per push while a pull request is open.
 
 ## Release scope guideline
 
