@@ -274,6 +274,21 @@ pub enum Drag {
     Resize { right: bool, bottom: bool },
 }
 
+impl Drag {
+    /// The mouse cursor while it goes on.
+    fn interaction(self) -> mouse::Interaction {
+        match self {
+            Drag::Move => mouse::Interaction::Grabbing,
+            Drag::Resize {
+                right: true,
+                bottom: true,
+            } => mouse::Interaction::ResizingDiagonallyDown,
+            Drag::Resize { right: true, .. } => mouse::Interaction::ResizingHorizontally,
+            Drag::Resize { .. } => mouse::Interaction::ResizingVertically,
+        }
+    }
+}
+
 /// A drag in progress: what it does, where the panel was, and the first cursor position.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Dragging {
@@ -1307,24 +1322,14 @@ impl State {
             // Always there (the tree keeps its shape); it only listens during a drag, so the
             // mouse does not rebuild the dialog on every move.
             let area = mouse_area(layer);
-            if self.dragging.is_some() {
-                area.on_move(move |at| Message::DragMove(at, window))
+            match self.dragging {
+                Some(drag) => area
+                    .on_move(move |at| Message::DragMove(at, window))
                     .on_release(Message::DragEnd)
                     .on_exit(Message::DragEnd)
-                    .interaction(match self.dragging.map(|drag| drag.kind) {
-                        Some(Drag::Resize {
-                            right: true,
-                            bottom: true,
-                        }) => mouse::Interaction::ResizingDiagonallyDown,
-                        Some(Drag::Resize { right: true, .. }) => {
-                            mouse::Interaction::ResizingHorizontally
-                        }
-                        Some(Drag::Resize { .. }) => mouse::Interaction::ResizingVertically,
-                        _ => mouse::Interaction::Grabbing,
-                    })
-                    .into()
-            } else {
-                area.into()
+                    .interaction(drag.kind.interaction())
+                    .into(),
+                None => area.into(),
             }
         })
         .into()
@@ -1813,36 +1818,29 @@ fn grip<'a>(title: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
 fn resize_edges<'a>() -> Element<'a, Message> {
     let edge = dim::scaled(6.0);
     let corner = dim::scaled(14.0);
-    let handle = |right: bool, bottom: bool, interaction: mouse::Interaction| {
+    let handle = |right: bool, bottom: bool| {
+        let kind = Drag::Resize { right, bottom };
         mouse_area(space::horizontal())
-            .on_press(Message::DragStart(Drag::Resize { right, bottom }))
-            .interaction(interaction)
+            .on_press(Message::DragStart(kind))
+            .interaction(kind.interaction())
     };
     stack![
         container(
-            container(handle(
-                true,
-                false,
-                mouse::Interaction::ResizingHorizontally
-            ))
-            .width(Length::Fixed(edge))
-            .height(Length::Fill)
+            container(handle(true, false))
+                .width(Length::Fixed(edge))
+                .height(Length::Fill)
         )
         .align_right(Length::Fill),
         container(
-            container(handle(false, true, mouse::Interaction::ResizingVertically))
+            container(handle(false, true))
                 .width(Length::Fill)
                 .height(Length::Fixed(edge))
         )
         .align_bottom(Length::Fill),
         container(
-            container(handle(
-                true,
-                true,
-                mouse::Interaction::ResizingDiagonallyDown
-            ))
-            .width(Length::Fixed(corner))
-            .height(Length::Fixed(corner))
+            container(handle(true, true))
+                .width(Length::Fixed(corner))
+                .height(Length::Fixed(corner))
         )
         .align_right(Length::Fill)
         .align_bottom(Length::Fill),
@@ -1850,17 +1848,28 @@ fn resize_edges<'a>() -> Element<'a, Message> {
     .into()
 }
 
+/// The room for the panel in a window of size `window`: all of it but the margin.
+fn room(window: Size) -> Size {
+    let margin = dim::scaled(PANEL_MARGIN);
+    Size::new(
+        (window.width - 2.0 * margin).max(0.0),
+        (window.height - 2.0 * margin).max(0.0),
+    )
+}
+
+/// [`MIN_PANEL`] at the interface size.
+fn min_panel() -> Size {
+    Size::new(dim::scaled(MIN_PANEL.width), dim::scaled(MIN_PANEL.height))
+}
+
 /// Where the panel is in a window of size `window`: the stored size (the preferred one for 0),
 /// at least [`MIN_PANEL`] and never larger than the window minus a margin, placed in the free
 /// room as `place` says.
 pub fn panel_rect(window: Size, place: DialogPlace) -> Rectangle {
     let margin = dim::scaled(PANEL_MARGIN);
-    let room = Size::new(
-        (window.width - 2.0 * margin).max(0.0),
-        (window.height - 2.0 * margin).max(0.0),
-    );
+    let room = room(window);
     let preferred = preferred_size();
-    let min = Size::new(dim::scaled(MIN_PANEL.width), dim::scaled(MIN_PANEL.height));
+    let min = min_panel();
     let side = |stored: u32, preferred: f32, min: f32, room: f32| {
         let wanted = if stored == 0 {
             preferred
@@ -1897,10 +1906,7 @@ fn percent_of(offset: f32, free: f32) -> u32 {
 /// `window`: moved, or resized at its right and/or bottom edge with its top left corner kept.
 fn dragged(kind: Drag, start: Rectangle, delta: iced::Vector, window: Size) -> DialogPlace {
     let margin = dim::scaled(PANEL_MARGIN);
-    let room = Size::new(
-        (window.width - 2.0 * margin).max(0.0),
-        (window.height - 2.0 * margin).max(0.0),
-    );
+    let room = room(window);
     let (left, top) = (start.x - margin, start.y - margin);
     let (width, height, left, top) = match kind {
         Drag::Move => (
@@ -1910,7 +1916,7 @@ fn dragged(kind: Drag, start: Rectangle, delta: iced::Vector, window: Size) -> D
             (top + delta.y).clamp(0.0, (room.height - start.height).max(0.0)),
         ),
         Drag::Resize { right, bottom } => {
-            let min = Size::new(dim::scaled(MIN_PANEL.width), dim::scaled(MIN_PANEL.height));
+            let min = min_panel();
             let grow = |on: bool, size: f32, by: f32, min: f32, max: f32| {
                 if on {
                     (size + by).min(max).max(min.min(max))
@@ -2904,10 +2910,7 @@ mod tests {
             ..DialogPlace::default()
         };
         let rect = panel_rect(window, tiny);
-        assert_eq!(
-            rect.size(),
-            Size::new(dim::scaled(MIN_PANEL.width), dim::scaled(MIN_PANEL.height))
-        );
+        assert_eq!(rect.size(), min_panel());
         let huge = DialogPlace {
             width: 9000,
             height: 9000,
