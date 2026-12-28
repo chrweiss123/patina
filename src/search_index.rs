@@ -35,6 +35,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::plugin::repo::sha256_hex;
+
 /// The value of `v` in the head.
 pub const VERSION: u32 = 1;
 /// The most entries (the oldest go first).
@@ -234,11 +236,6 @@ impl Index {
     }
 }
 
-/// The SHA-256 of the vector file's bytes.
-fn checksum(bytes: &[u8]) -> String {
-    crate::plugin::repo::sha256_hex(bytes)
-}
-
 fn vector_bytes(vectors: &[f32]) -> Vec<u8> {
     vectors.iter().flat_map(|x| x.to_le_bytes()).collect()
 }
@@ -258,7 +255,7 @@ pub fn serialize(index: &Index) -> (String, Vec<u8>) {
         model: index.model.clone(),
         dims: index.dims,
         count: index.entries.len(),
-        sha256: checksum(&bytes),
+        sha256: sha256_hex(&bytes),
     });
     for source in index.sources.iter().take(MAX_SOURCES) {
         line(&Line::Source(source.clone()));
@@ -299,7 +296,7 @@ pub fn parse(meta: &[u8], vectors: &[u8]) -> Result<Index, Broken> {
     if count.checked_mul(dims).and_then(|n| n.checked_mul(4)) != Some(vectors.len()) {
         return Err(Broken("the vectors do not fit the head"));
     }
-    if checksum(vectors) != sha256 {
+    if sha256_hex(vectors) != sha256 {
         return Err(Broken("the vectors do not belong to the index"));
     }
     let mut index = Index {
