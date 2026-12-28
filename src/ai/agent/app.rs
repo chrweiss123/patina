@@ -194,27 +194,17 @@ impl App {
 
     /// Why no run can start now, if none can.
     fn agent_blocked(&self) -> Option<String> {
-        let policy = crate::policy::current();
-        if !policy.ai_allowed() {
-            return Some(Refused::Policy.message());
+        if let Some(why) = self.ai.not_ready() {
+            return Some(why.to_owned());
         }
-        if !policy.ai_agent_allowed() {
+        if !crate::policy::current().ai_agent_allowed() {
             return Some(Refused::AgentPolicy.message());
         }
-        if !self.ai.config.enabled {
-            return Some(Refused::Off.message());
-        }
-        let Some(provider) = self.ai_provider(&self.w.ai) else {
-            return Some(
-                tr("No approved AI provider: add one in Settings → AI assistant.").to_owned(),
-            );
-        };
-        if provider.model.is_empty() {
-            return Some(
-                tr("Choose a model for this provider in Settings → AI assistant.").to_owned(),
-            );
-        }
-        None
+        let provider = self.ai_provider(&self.w.ai)?;
+        provider
+            .model
+            .is_empty()
+            .then(|| tr("Choose a model for this provider in Settings → AI assistant.").to_owned())
     }
 
     /// Starts a run; with a folder, the folder is opened and listed on a thread first
@@ -447,9 +437,7 @@ impl App {
         let (answer, cut) = match result {
             Ok(Answer::Text { text: answer, cut }) => (answer, cut),
             Ok(Answer::Models(_) | Answer::Embeddings(_)) => {
-                *reply = ReplyState::Failed(
-                    tr("The AI provider's answer could not be read.").to_owned(),
-                );
+                *reply = ReplyState::Failed(AiError::BadReply.message());
                 run.phase = Phase::Idle;
                 return Task::none();
             }

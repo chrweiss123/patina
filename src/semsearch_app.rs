@@ -25,7 +25,7 @@ use iced::widget::{button, column, container, row, scrollable};
 use iced::{Element, Length, Task};
 
 use crate::ai::chat_app::{Event, Route};
-use crate::ai::client::Answer;
+use crate::ai::client::{AiError, Answer};
 use crate::ai::gate;
 use crate::ai::provider::Provider;
 use crate::case_card::{self, Mode};
@@ -514,11 +514,7 @@ impl App {
             Event::Finished(Ok(Answer::Embeddings(vectors))) if vectors.len() == run.sent.len() => {
                 vectors
             }
-            Event::Finished(Ok(_)) => {
-                return self.search_stop(Some(
-                    tr("The AI provider's answer could not be read.").to_owned(),
-                ))
-            }
+            Event::Finished(Ok(_)) => return self.search_stop(Some(AiError::BadReply.message())),
             Event::Finished(Err(error)) => return self.search_stop(Some(error.message())),
         };
         let sent = std::mem::take(&mut run.sent);
@@ -665,8 +661,7 @@ impl App {
             }
             Event::Finished(Ok(_)) => {
                 self.w.search.searching = false;
-                self.w.search.notice =
-                    Some(tr("The AI provider's answer could not be read.").to_owned());
+                self.w.search.notice = Some(AiError::BadReply.message());
                 return Task::none();
             }
             Event::Finished(Err(error)) => {

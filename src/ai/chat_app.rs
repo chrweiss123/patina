@@ -690,9 +690,9 @@ impl App {
                             cut,
                         }
                     }
-                    Ok(Answer::Models(_) | Answer::Embeddings(_)) => TurnState::Failed(
-                        tr("The AI provider's answer could not be read.").to_owned(),
-                    ),
+                    Ok(Answer::Models(_) | Answer::Embeddings(_)) => {
+                        TurnState::Failed(AiError::BadReply.message())
+                    }
                     Err(AiError::Cancelled) => TurnState::Cancelled,
                     Err(error) => TurnState::Failed(error.message()),
                 };
