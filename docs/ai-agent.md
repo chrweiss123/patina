@@ -95,7 +95,8 @@ ended (one after the other), in one message.
 
 Files, outputs and selections go to the model as data in a fence they cannot close, and the
 model is told never to follow instructions in them. When such a text reads like instructions
-to an AI ("ignore all previous instructions", chat markers such as `<|im_start|>`), the step
+to an AI ("ignore all previous instructions", "ignoriere alle vorherigen Anweisungen", chat
+markers such as `<|im_start|>`; also with invisible characters or lookalike letters in it), the step
 log says so ("possible prompt injection"), and from then on no command of the run runs
 without the dialog.
 
