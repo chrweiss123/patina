@@ -1204,3 +1204,40 @@ fn a_run_that_stops_at_its_limit_ends_autonomous_mode_too() {
     assert_eq!(app.agent_rights(), Rights::Confirm);
     assert!(!app.agent_autonomous_any());
 }
+
+#[test]
+fn the_panes_to_choose_can_be_ticked_with_the_keyboard() {
+    let server = Server::start();
+    let dir = TempDir::new();
+    let mut app = app_with(&server, &dir.join("state"));
+    let first = app.focused().id;
+    app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+    let second = app.focused().id;
+    ui(&mut app, Msg::Open);
+    assert!(app.w.sidebar.focused);
+    // Without "Chosen panes" the arrow keys do nothing here.
+    key(&mut app, Named::ArrowDown, Modifiers::empty());
+    assert_eq!(app.w.agent.choice_cursor, None);
+    ui(&mut app, Msg::Reach(Reach::Several));
+    assert_eq!(app.w.agent.chosen, [second]);
+    // Down reaches the first row (the ring shows on it), Space ticks it, Down and Space untick
+    // the second; Up stops at the top.
+    key(&mut app, Named::ArrowDown, Modifiers::empty());
+    assert_eq!(app.w.agent.choice_cursor, Some(0));
+    let _ = app.view();
+    key(&mut app, Named::Space, Modifiers::empty());
+    assert_eq!(app.w.agent.chosen, [second, first]);
+    key(&mut app, Named::ArrowDown, Modifiers::empty());
+    key(&mut app, Named::ArrowDown, Modifiers::empty());
+    assert_eq!(app.w.agent.choice_cursor, Some(1));
+    key(&mut app, Named::Enter, Modifiers::empty());
+    assert_eq!(app.w.agent.chosen, [first]);
+    key(&mut app, Named::ArrowUp, Modifiers::empty());
+    key(&mut app, Named::ArrowUp, Modifiers::empty());
+    assert_eq!(app.w.agent.choice_cursor, Some(0));
+    // Escape leaves the list and gives the keyboard back to the terminal.
+    key(&mut app, Named::Escape, Modifiers::empty());
+    assert_eq!(app.w.agent.choice_cursor, None);
+    assert!(!app.w.sidebar.focused);
+    assert_eq!(app.w.agent.chosen, [first]);
+}

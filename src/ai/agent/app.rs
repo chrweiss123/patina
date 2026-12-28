@@ -23,6 +23,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::present_view::{text, text_input};
+use iced::keyboard::key::Named;
+use iced::keyboard::{Key, Modifiers};
 use iced::widget::{column, container, pick_list, row, scrollable};
 use iced::{Element, Length, Task};
 
@@ -125,6 +127,43 @@ impl App {
     /// The panel was opened: the task field takes the keys.
     pub(crate) fn agent_opened(&mut self) -> Task<Message> {
         iced::widget::operation::focus(iced::widget::Id::from(INPUT_FIELD))
+    }
+
+    /// A key while the panel has the keyboard: with "Chosen panes" before a run, the arrow keys
+    /// move through the list of panes (the text fields give up the keys) and Space or Enter
+    /// ticks the pane; Escape leaves the list (and the sidebar, as in every panel).
+    pub(crate) fn agent_key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
+        let state = &self.w.agent;
+        let starting = state
+            .run
+            .as_ref()
+            .is_none_or(|run| run.phase == Phase::Stopped);
+        if !starting || state.reach != Reach::Several || modifiers.control() || modifiers.alt() {
+            self.w.agent.choice_cursor = None;
+            return None;
+        }
+        let rows: Vec<PaneId> = self.agent_window_panes().collect();
+        let last = rows.len().checked_sub(1)?;
+        let cursor = state.choice_cursor.map(|at| at.min(last));
+        match key {
+            Key::Named(Named::ArrowDown) => {
+                self.w.agent.choice_cursor = Some(cursor.map_or(0, |at| (at + 1).min(last)));
+            }
+            Key::Named(Named::ArrowUp) => {
+                self.w.agent.choice_cursor = Some(cursor.map_or(last, |at| at.saturating_sub(1)));
+            }
+            Key::Named(Named::Space | Named::Enter) => {
+                let pane = rows[cursor?];
+                let on = !self.w.agent.chosen.contains(&pane);
+                return Some(self.agent_message(Msg::Choose(pane, on)));
+            }
+            Key::Named(Named::Escape) => {
+                self.w.agent.choice_cursor = None;
+                return None;
+            }
+            _ => return None,
+        }
+        Some(focus::release_text())
     }
 
     /// Shows the panel (without closing it when it is open); the folder field starts with the
@@ -612,7 +651,8 @@ impl App {
             ));
         }
         let found = proposals(&answer, run.targets.len());
-        let read_only = state.rights_now(&crate::policy::current().agent_forbidden(), Instant::now())
+        let read_only = state
+            .rights_now(&crate::policy::current().agent_forbidden(), Instant::now())
             == Rights::Read;
         let Some(run) = state.run.as_mut() else {
             return Task::none();
@@ -1382,7 +1422,7 @@ impl App {
                 .into(),
             );
             if state.reach == Reach::Several {
-                bottom.push(agent_pane_choice(win));
+                bottom.push(agent_pane_choice(win, self.w.sidebar.focused));
             }
             if let Some(note) = reach_note(win) {
                 bottom.push(overlay::hint(note));
@@ -1730,12 +1770,14 @@ fn run_header<'a>(run: &'a Run) -> Element<'a, Message> {
 }
 
 /// The panes of the window to tick for [`Reach::Several`].
-fn agent_pane_choice<'a>(win: &'a Win) -> Element<'a, Message> {
+fn agent_pane_choice<'a>(win: &'a Win, keyboard: bool) -> Element<'a, Message> {
+    let cursor = win.agent.choice_cursor.filter(|_| keyboard);
     let rows = win
         .tabs
         .iter()
         .flat_map(|tab| tab.panes.iter().map(|(_, pane)| pane))
-        .map(|pane| {
+        .enumerate()
+        .map(|(index, pane)| {
             let on = win.agent.chosen.contains(&pane.id);
             let line = row![
                 overlay::checkbox_mark(on),
@@ -1743,12 +1785,12 @@ fn agent_pane_choice<'a>(win: &'a Win) -> Element<'a, Message> {
             ]
             .spacing(dim::space_xs())
             .align_y(iced::Alignment::Center);
-            iced::widget::button(line)
+            let button = iced::widget::button(line)
                 .padding([dim::space_xxs(), dim::space_xs()])
                 .width(Length::Fill)
                 .on_press(panel_message(Msg::Choose(pane.id, !on)))
-                .style(theme::button_style(ButtonKind::Ghost))
-                .into()
+                .style(theme::button_style(ButtonKind::Ghost));
+            focus::ring(button, cursor == Some(index), dim::radius_button())
         });
     column(rows).spacing(dim::space_xxs()).into()
 }

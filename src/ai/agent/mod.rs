@@ -316,6 +316,8 @@ pub struct State {
     pub reach: Reach,
     /// The panes ticked for [`Reach::Several`].
     pub chosen: Vec<PaneId>,
+    /// The row of the pane list that has the keyboard (arrow keys, Space ticks it).
+    pub choice_cursor: Option<usize>,
     /// The pane whose context menu opened the agent ("AI assistance for this pane").
     pub target: Option<PaneId>,
     pub folder: String,
