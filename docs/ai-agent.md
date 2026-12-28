@@ -128,7 +128,8 @@ offered. The check is an allow-list:
   `systemctl --no-pager` only with `status`, `is-active`, `is-enabled`, `is-failed`,
   `list-units`, `list-unit-files`, `list-timers` or `show`; `ip` only to show addresses,
   routes, rules, links and neighbours; `ss` only with its listing flags. Abbreviated long
-  options count as the full ones. These programs get no unquoted `*`, `?` or `[` (the shell
+  options count as the full ones. These programs get no unquoted `*`, `?` or `[` (nor `#`, `^` or `~` inside a word, the
+  patterns of zsh's `extended_glob`) (the shell
   would turn it into other words, such as a second file for `uniq` or a file named
   `-delete` for `find`); quote patterns (`find . -name '*.log'`).
 - The line: one line without tabs (a shell without bracketed paste completes at a tab and

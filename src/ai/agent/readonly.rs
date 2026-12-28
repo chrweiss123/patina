@@ -16,7 +16,8 @@
 //! `systemctl` only to read and with `--no-pager`, `ip` only to show, `ss` only with its
 //! listing flags). GNU long options may be abbreviated, so a forbidden long option is
 //! refused in every abbreviation too. The programs whose options are checked get no unquoted
-//! glob (`*`, `?`, `[`): the shell would expand it to words the check never saw.
+//! glob (`*`, `?`, `[`, and `#`, `^`, `~` inside a word for zsh's `extended_glob`): the shell
+//! would expand it to words the check never saw.
 //!
 //! The same check holds for every pane, local or on an ssh host, before the approval dialog
 //! opens and again right before the command is written to the pane.
@@ -300,7 +301,10 @@ fn split(line: &str) -> Result<Vec<Vec<Vec<Word>>>, Refusal> {
                     quoted: false,
                     glob: false,
                 });
-                current.glob |= matches!(c, '*' | '?' | '[');
+                // zsh's `extended_glob` adds `#`, `^` and `~` (but at the start of a word,
+                // where `~` is the home directory and the others are refused above).
+                current.glob |= matches!(c, '*' | '?' | '[')
+                    || (matches!(c, '#' | '^' | '~') && !current.text.is_empty());
                 current.text.push(c);
             }
         }
@@ -951,9 +955,18 @@ mod tests {
             "systemctl --no-pager status *",
             "journalctl --no-pager *",
             "ip link show *",
+            // zsh with `extended_glob`: `x#` (any number of x), `a~b` (a but not b) and `a^b`
+            // are patterns too: `-delete~zzz` and `-delet#e` expand to a file named `-delete`.
+            "find . -delete~zzz",
+            "find . -delet#e",
+            "find . x^y",
+            "sort -t~ in",
         ] {
             assert!(!passes(line), "{line}");
         }
+        // A tilde at the start is the home directory.
+        assert_eq!(check("find ~/logs -name '*.log'"), Ok(()));
+        assert_eq!(check("find ~ -name 'a~b#c'"), Ok(()));
         // Quoted, a glob is text; programs that only read may still get one.
         assert_eq!(check("find . -name '*.log'"), Ok(()));
         assert_eq!(check("uniq -c 'a*.log'"), Ok(()));
