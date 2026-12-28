@@ -135,6 +135,17 @@ impl AccessStore for Keyring {
     }
 }
 
+/// The keyring of the session (tests: one in memory).
+#[cfg(not(test))]
+pub fn session_store() -> std::sync::Arc<dyn AccessStore> {
+    std::sync::Arc::new(Keyring::session())
+}
+
+#[cfg(test)]
+pub fn session_store() -> std::sync::Arc<dyn AccessStore> {
+    std::sync::Arc::new(MemoryStore::default())
+}
+
 /// Tests: credentials in memory.
 #[cfg(test)]
 #[derive(Default)]

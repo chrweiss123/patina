@@ -25,17 +25,6 @@ use crate::{App, Message};
 /// How often the timer looks at connections, questions and the pairing.
 const TICK: Duration = Duration::from_secs(1);
 
-/// The keyring of the session (tests: one in memory).
-#[cfg(not(test))]
-fn new_vault() -> Arc<dyn super::keys::Vault> {
-    Arc::new(crate::keyring::Keyring::session())
-}
-
-#[cfg(test)]
-fn new_vault() -> Arc<dyn super::keys::Vault> {
-    Arc::new(super::keys::MemoryVault::default())
-}
-
 /// The policy's rules about devices.
 fn rules() -> DeviceRules {
     crate::policy::current().remote_devices.clone()
@@ -66,7 +55,7 @@ impl State {
         State {
             registry: Registry::open(
                 super::book::default_path(),
-                new_vault(),
+                super::keys::session_vault(),
                 rules(),
                 log_folder,
                 notices,

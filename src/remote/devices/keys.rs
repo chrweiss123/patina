@@ -198,6 +198,17 @@ impl Vault for Keyring {
     }
 }
 
+/// The keyring of the session (tests: one in memory).
+#[cfg(not(any(test, fuzzing)))]
+pub fn session_vault() -> std::sync::Arc<dyn Vault> {
+    std::sync::Arc::new(Keyring::session())
+}
+
+#[cfg(test)]
+pub fn session_vault() -> std::sync::Arc<dyn Vault> {
+    std::sync::Arc::new(MemoryVault::default())
+}
+
 /// Tests: secrets in memory.
 #[cfg(test)]
 #[derive(Default)]

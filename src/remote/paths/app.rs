@@ -68,16 +68,6 @@ pub(crate) struct State {
     pub(crate) table: Arc<Table>,
 }
 
-#[cfg(not(test))]
-fn new_store() -> Arc<dyn AccessStore> {
-    Arc::new(crate::keyring::Keyring::session())
-}
-
-#[cfg(test)]
-fn new_store() -> Arc<dyn AccessStore> {
-    Arc::new(super::access::MemoryStore::default())
-}
-
 /// The relays in effect: the policy's first, then the user's, without the forbidden ones.
 fn allowed(paths: &Paths, rules: &RemoteRules) -> Vec<Relay> {
     rules
@@ -124,7 +114,7 @@ impl State {
             started: None,
             lock: None,
             connector: Arc::new(RelayConnector),
-            store: new_store(),
+            store: super::access::session_store(),
             probing: None,
             status: None,
             next_try: Instant::now(),
