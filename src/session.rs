@@ -2062,7 +2062,9 @@ mod tests {
         let pid = session.child_pid().unwrap();
         assert!(process_alive(pid));
         drop(session);
-        assert!(eventually(|| !process_alive(pid)));
+        // SIGHUP at once; a shell that misses it (busy machine, its start-up) gets SIGKILL after
+        // the service's grace time of 5 s.
+        assert!(eventually_within(Duration::from_secs(15), || !process_alive(pid)));
         assert!(eventually(|| link.list().unwrap().is_empty()));
     }
 
