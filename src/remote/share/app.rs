@@ -336,7 +336,9 @@ impl App {
                 ));
             }
         }
-        if settings.hint_vpn && pane.vpn.is_some() {
+        // With the policy against flagged panes, a VPN flags a pane whatever the user's switch.
+        let vpn_flags = settings.hint_vpn || !crate::policy::current().sharing.share_flagged;
+        if vpn_flags && pane.vpn.is_some() {
             return Some(tr("This pane is attached to a VPN.").to_owned());
         }
         None
@@ -451,6 +453,18 @@ impl App {
             .collect();
         for view in orphans {
             tasks.push(self.share_run(|hub, env| hub.leave_view(view, env)).1);
+        }
+        // A shared pane that became flagged (it connected to a hint host, got a VPN) ends its
+        // share while the policy forbids sharing flagged panes.
+        if !crate::policy::current().sharing.share_flagged {
+            let flagged: Vec<u32> = (self.share.hub.shares.iter())
+                .filter(|s| self.any_pane(s.pane).is_some_and(|p| self.share_hint(p).is_some()))
+                .map(|s| s.id)
+                .collect();
+            for share in flagged {
+                tasks.push(self.share_run(|hub, env| hub.end_share(share, env)).1);
+                self.show_toast(super::hub::Refusal::Flagged.text());
+            }
         }
         // The shared screens, masked while presentation mode is on.
         let masker = self.present_masker();
@@ -1330,6 +1344,35 @@ pub(crate) mod tests {
         let log = shared.0.lock().unwrap().1.log.clone();
         assert!(log.iter().any(|l| l.contains("may type")), "{log:?}");
         assert!(log.last().unwrap().starts_with("Emergency stop"));
+    }
+
+    #[test]
+    fn the_policy_keeps_flagged_panes_unshared_whatever_the_hint_settings() {
+        let mut app = crate::test_env::app();
+        let _shared = wired(&mut app);
+        let mut policy = crate::policy::Policy::unrestricted();
+        policy.sharing.share_flagged = false;
+        crate::policy::set_policy_for_test(policy);
+        let pane = app.focused().id;
+        let share = |app: &mut App| {
+            let _ = app.update(Message::Share(Msg::Open(Some(pane))));
+            let _ = app.update(Message::Share(Msg::Choose(fingerprint(1), true)));
+            let _ = app.update(Message::Share(Msg::Start));
+            app.share.form = None;
+            app.share.hub.share_of(pane).is_some()
+        };
+        // A pane with a VPN, the user's VPN hint switched off.
+        app.settings.sharing.hint_vpn = false;
+        app.focused_mut().vpn = Some(crate::vpn_app::PaneVpn::failed("office", "no answer"));
+        assert!(!share(&mut app), "a VPN pane was shared");
+        app.focused_mut().vpn = None;
+        // A shared pane that connects to a hint host later stops being shared.
+        app.settings.sharing.hint_hosts = "prod-*".into();
+        assert!(share(&mut app));
+        app.focused_mut().host = Some("prod-db".into());
+        let _ = app.update(Message::Share(Msg::Tick));
+        assert!(app.share.hub.share_of(pane).is_none(), "still shared");
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
     }
 
     #[test]

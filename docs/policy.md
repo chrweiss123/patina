@@ -323,6 +323,9 @@ share_flagged = true          # false: panes on hosts of the hint patterns or wi
   policy allows it. Pairing and "Change" offer only allowed levels. With `none`, no paired
   device is answered and running connections end.
 - `max_guest_minutes` is at most 7 days (10080).
+- With `share_flagged = false` a pane with a VPN counts as flagged even if the user switched
+  the VPN hint off, and a shared pane that becomes flagged (it connects to a host of the hint
+  patterns, gets a VPN) stops being shared at once. The hint patterns are the user's.
 - With `require_security_key = true`, a device without a security key gets no answer, is not
   dialled and its running connections end; "Change" → "Security key" sets one up.
 - A value that is not understood makes that setting as strict as possible: no remote access,
