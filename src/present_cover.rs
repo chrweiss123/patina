@@ -1021,6 +1021,7 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
             ];
         }
         (Panel::Plugin, 0) => crate::plugin_panel_app::tests::show_sample(app, SAMPLE),
+        (Panel::Plugin, 1) => crate::plugin_panel_app::tests::show_sample_4(app, SAMPLE),
         (Panel::Remote, 0) => crate::remote::share::app::tests::show_sample(app, SAMPLE),
         _ => return None,
     }

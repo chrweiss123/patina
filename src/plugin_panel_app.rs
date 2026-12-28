@@ -100,6 +100,8 @@ pub struct Open {
     pub calling: Option<u64>,
     /// The event of that call was started by the user (`Event::user_started`).
     pub calling_user: bool,
+    /// That event was a click in the sidebar (`Event::clicked`): only then may it copy.
+    calling_click: bool,
     /// The waiting `open` comes from an `open_panel` in an answer.
     redirected: bool,
     /// The call that runs is that `open`: its answer may not send the user on again.
@@ -478,6 +480,7 @@ impl App {
         open.sent.push(event.clone());
         open.calling = Some(number);
         open.calling_user = event.user_started();
+        open.calling_click = event.clicked();
         open.calling_redirect =
             matches!(event, Event::Open) && std::mem::take(&mut open.redirected);
         let call = Call::Panel {
@@ -535,6 +538,7 @@ impl App {
         }
         open.calling = None;
         let user = open.calling_user;
+        let click = open.calling_click;
         let redirect = open.calling_redirect;
         let running = self.plugins.find_running(plugin);
         let Some((api, min)) = running
@@ -584,7 +588,7 @@ impl App {
                 None => open.error = None,
             }
         }
-        let actions = self.plugin_panel_actions(plugin, answer.actions, user, redirect);
+        let actions = self.plugin_panel_actions(plugin, answer.actions, user, click, redirect);
         let ask = match ask {
             Some(ask) => self.plugin_file_ask(plugin, None, ask),
             None => Task::none(),
@@ -595,12 +599,14 @@ impl App {
     /// Does what a sidebar's answer asks for; `user`: the answer is to an event the user
     /// started (only then may it open a host or a sidebar, run a command or put a line into the
     /// input editor); `redirect`: the answer is to an `open` that an `open_panel` asked for (it
-    /// may not send the user on again, so two sidebars never open each other without end).
+    /// may not send the user on again, so two sidebars never open each other without end);
+    /// `click`: to a click in the sidebar (only then may it copy, not when it opens).
     fn plugin_panel_actions(
         &mut self,
         plugin: &str,
         actions: Vec<PanelAction>,
         user: bool,
+        click: bool,
         redirect: bool,
     ) -> Task<Message> {
         let mut tasks = Vec::new();
@@ -663,7 +669,8 @@ impl App {
                     self.plugin_notify(plugin, desktop);
                     Task::none()
                 }
-                // API 4. Its own settings page and the clipboard only after a click.
+                // API 4. Its own settings page only after something the user started, the
+                // clipboard only after a click in the sidebar (as its consent text says).
                 PanelAction::OpenSettings if user => {
                     self.plugins.record(plugin, Right::Panel, None, Outcome::Ok);
                     self.open_settings();
@@ -678,7 +685,7 @@ impl App {
                     ])
                 }
                 PanelAction::Copy(text)
-                    if user
+                    if click
                         && self
                             .plugins
                             .find(plugin)
@@ -694,6 +701,7 @@ impl App {
                     Task::none()
                 }
                 PanelAction::Copy(_) => {
+                    log::info!("plugins: {plugin} asked to copy without a click in its sidebar or the right; refused");
                     self.plugins
                         .record(plugin, Right::Clipboard, None, Outcome::Refused);
                     Task::none()
@@ -957,18 +965,34 @@ impl App {
                 // API 4: typing reaches the plugin after a pause, not with every key.
                 let change = matches!(&event, Event::Form(value)
                     if value.get("event") == Some(&serde_json::Value::from("form_change")));
+                // The typing waiting in another form goes out now: this event lacks its values.
+                let form_of = |event: &Event| match event {
+                    Event::Form(value) => value.get("form").cloned(),
+                    _ => None,
+                };
+                let other = open
+                    .form_typed
+                    .take_if(|(_, waiting)| form_of(waiting) != form_of(&event))
+                    .map(|(_, waiting)| waiting);
+                let first = other.map_or_else(Task::none, |other| self.plugin_panel_event(other));
+                let Some(open) = self.w.plugin_panel.open.as_mut() else {
+                    return first;
+                };
                 if v4 && typed && change {
                     open.form_edit += 1;
                     let edit = open.form_edit;
                     open.form_typed = Some((edit, event));
-                    return Task::perform(
-                        updater::blocking(|| std::thread::sleep(DEBOUNCE)),
-                        move |_| panel_message(Msg::FormDue(edit)),
-                    );
+                    return Task::batch([
+                        first,
+                        Task::perform(
+                            updater::blocking(|| std::thread::sleep(DEBOUNCE)),
+                            move |_| panel_message(Msg::FormDue(edit)),
+                        ),
+                    ]);
                 }
                 // Anything else of the form says more than the typing before it.
                 open.form_typed = None;
-                return self.plugin_panel_event(event);
+                return Task::batch([first, self.plugin_panel_event(event)]);
             }
         }
         Task::none()
@@ -1175,7 +1199,11 @@ fn scroll_to_selected(table: &ui::Table, state: &mut TableState) -> Task<Message
         return Task::none();
     };
     let height = row_height(table);
-    let top = at as f32 * height;
+    // Unfolded rows above it are taller.
+    let top = state.lines[..at]
+        .iter()
+        .map(|line| extent(table, state, line, height))
+        .sum::<f32>();
     let view = state.view_height();
     let offset = if top < state.offset {
         top
@@ -1494,10 +1522,14 @@ fn table_view<'a>(open: &'a Open, table: &'a ui::Table, top: bool) -> Element<'a
             );
         head.into()
     });
-    // Room for the colour mark of the rows, so the titles stand above their cells.
-    let header = row(std::iter::once(Space::new().width(dim::scaled(MARK)).into()).chain(header))
-        .spacing(dim::space_xs())
-        .padding([0.0, dim::space_s()]);
+    // Room for the colour mark of the rows (and their ▸), so the titles stand above their cells.
+    let mut header =
+        row(std::iter::once(Space::new().width(dim::scaled(MARK)).into()).chain(header))
+            .spacing(dim::space_xs())
+            .padding([0.0, dim::space_s()]);
+    if table.expandable {
+        header = header.push(Space::new().width(dim::scaled(UNFOLD)));
+    }
     parts.push(header.into());
     let total = state.lines.len();
     if table.rows.is_empty() {
@@ -1563,6 +1595,8 @@ fn table_view<'a>(open: &'a Open, table: &'a ui::Table, top: bool) -> Element<'a
 
 /// The width of the colour mark at the start of a row (unscaled pixels).
 const MARK: f32 = 3.0;
+/// The width of the ▸ at the end of a row that unfolds (unscaled pixels).
+const UNFOLD: f32 = 20.0;
 
 /// The widths of a table's columns in pixels, and the column that takes the rest of the room.
 #[derive(Debug)]
@@ -1638,12 +1672,18 @@ fn column_widths(table: &ui::Table, widest: &[(f32, f32)]) -> Widths {
     let text: Vec<bool> = (0..table.columns.len())
         .map(|index| widest.get(index).is_some_and(|(plain, _)| *plain > 0.0))
         .collect();
-    // The sidebar without its padding, the padding and mark of a row and the gaps beside the
-    // mark and between the cells.
+    // The sidebar without its padding, the padding and mark of a row, the gaps beside the
+    // mark and between the cells, and the room of the ▸ of rows that unfold.
+    let unfold = if table.expandable {
+        dim::scaled(UNFOLD) + dim::space_xs()
+    } else {
+        0.0
+    };
     let room = dim::scaled(sidebar::WIDTH)
         - 2.0 * (dim::space_l() + dim::space_s())
         - dim::scaled(MARK)
-        - dim::space_xs() * table.columns.len() as f32;
+        - dim::space_xs() * table.columns.len() as f32
+        - unfold;
     widths_in(
         &table.columns,
         &natural,
@@ -1730,6 +1770,22 @@ fn unfolded_height(table: &ui::Table, row: &ui::Row) -> f32 {
         + gaps as f32 * dim::space_s()
 }
 
+/// The height of `line` of `table`: an unfolded row is taller by its details, as
+/// `line_view` draws it (a row kept unfolded that has nothing to unfold any more is not).
+fn extent(table: &ui::Table, state: &TableState, line: &Line, height: f32) -> f32 {
+    match line {
+        Line::Row(index) => {
+            let row = &table.rows[*index];
+            if state.expanded.contains(&row.key) && unfolds(table, row) {
+                height + unfolded_height(table, row)
+            } else {
+                height
+            }
+        }
+        Line::Group { .. } => height,
+    }
+}
+
 /// The lines of `table` to lay out (`first..last`) and the room above and below them: those in
 /// view and [`OVERSCAN`] more on each side. Unfolded rows are taller than `height`.
 fn window(table: &ui::Table, state: &TableState, height: f32) -> (usize, usize, f32, f32) {
@@ -1743,12 +1799,7 @@ fn window(table: &ui::Table, state: &TableState, height: f32) -> (usize, usize, 
             (total - last) as f32 * height,
         );
     }
-    let extent = |line: &Line| match line {
-        Line::Row(index) if state.expanded.contains(&table.rows[*index].key) => {
-            height + unfolded_height(table, &table.rows[*index])
-        }
-        _ => height,
-    };
+    let extent = |line: &Line| extent(table, state, line, height);
     let room = OVERSCAN as f32 * height;
     let (top, bottom) = (
         state.offset - room,
@@ -1880,6 +1931,7 @@ fn line_view<'a>(
                             .color(t.text_tertiary),
                     )
                     .padding([0.0, dim::space_xs()])
+                    .width(dim::scaled(UNFOLD))
                     .on_press(panel_message(Msg::Expand(
                         table.id.clone(),
                         item.key.clone(),
@@ -1889,6 +1941,9 @@ fn line_view<'a>(
                         dim::radius_small(),
                     )),
                 );
+            } else if table.expandable {
+                // The same room as the ▸ of other rows, so the columns stay below their titles.
+                line = line.push(Space::new().width(dim::scaled(UNFOLD)));
             }
             let body = button(line)
                 .on_press(choose.clone())

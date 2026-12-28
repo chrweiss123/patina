@@ -667,6 +667,29 @@ pub(crate) fn show_sample(app: &mut App, sample: &str) {
     let _ = app.update(panel_message(Msg::Filter("t".into(), String::new())));
 }
 
+/// [`show_sample`] with the parts of API 4: tiles, clickable badges, coloured buttons, cells
+/// with a second line, an unfolded row and the choices of API 4 forms.
+pub(crate) fn show_sample_4(app: &mut App, sample: &str) {
+    app.plugins = Plugins::with(vec![fixtures::installed_from(MANIFEST_4)], Arc::new(Silent));
+    let _ = app.open_plugin_panel("alarms", "list");
+    let value = json!({"panel": [
+        {"type": "tiles", "items": [{"id": "t1", "label": sample, "value": sample, "color": "purple"}]},
+        {"type": "badges", "items": [{"text": sample, "id": "b1", "color": "orange"}]},
+        {"type": "button", "id": "b2", "label": sample, "color": "yellow", "variant": "soft"},
+        {"type": "form", "id": "f", "fields": [
+            {"id": "s", "type": "segment", "options": [{"value": "a", "label": sample, "color": "danger"}]},
+            {"id": "m", "type": "multiselect", "inline": true, "options": [{"value": "a", "label": sample}], "value": ["a"]},
+        ]},
+        {"type": "table", "id": "t", "expandable": true,
+            "columns": [{"id": "a", "title": sample}, {"id": "b", "title": "State"}],
+            "actions": [{"id": "x", "label": sample, "color": "purple"}],
+            "rows": [{"key": "k", "cells": [{"text": sample, "style": "mono", "sub": sample}, {"text": sample, "badge": true}],
+                "detail": [{"label": sample, "value": sample, "color": "yellow"}]}]},
+    ]});
+    answer(app, &value);
+    let _ = app.update(panel_message(Msg::Expand("t".into(), "k".into())));
+}
+
 /// Lays out the whole window once.
 fn layout(app: &App, renderer: &iced::Renderer) {
     let mut element = app.view();
@@ -1221,6 +1244,156 @@ fn api_4_rows_unfold_in_place_and_the_table_still_lays_out_only_what_is_in_view(
 }
 
 #[test]
+fn api_4_a_chosen_row_below_unfolded_rows_is_scrolled_into_view() {
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree_4(100));
+    for index in 0..10 {
+        let _ = app.update(panel_message(Msg::Expand(
+            "alarms".into(),
+            format!("r{index}"),
+        )));
+    }
+    let _ = app.update(panel_message(Msg::Scrolled("alarms".into(), 0, 300)));
+    let table = open(&app)
+        .tree
+        .as_ref()
+        .and_then(|shown| shown.table("alarms"))
+        .unwrap()
+        .clone();
+    let height = super::row_height(&table);
+    let unfolded = super::unfolded_height(&table, &table.rows[0]);
+    for (key, top) in [
+        ("r12", 12.0 * height + 10.0 * unfolded),
+        ("r3", 3.0 * height + 3.0 * unfolded),
+    ] {
+        let _ = app.update(panel_message(Msg::Select("alarms".into(), key.into())));
+        let state = &open(&app).tables["alarms"];
+        assert!(
+            state.offset <= top && top + height <= state.offset + 300.0,
+            "{key} at {top} is out of view at {}",
+            state.offset
+        );
+        if open(&app).calling.is_some() {
+            answer(&mut app, &json!({}));
+        }
+    }
+}
+
+/// The texts of a laid-out window with their left edges.
+#[derive(Default)]
+struct Placed(Vec<(String, f32)>);
+
+impl iced::advanced::widget::Operation for Placed {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+        operate(self);
+    }
+
+    fn text(
+        &mut self,
+        _: Option<&iced::advanced::widget::Id>,
+        bounds: iced::Rectangle,
+        text: &str,
+    ) {
+        self.0.push((text.to_owned(), bounds.x));
+    }
+}
+
+#[test]
+fn api_4_columns_stand_below_their_titles_in_rows_that_unfold_and_rows_that_do_not() {
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    // The first row unfolds (▸), the second has nothing to unfold.
+    answer(
+        &mut app,
+        &json!({"panel": [{"type": "table", "id": "t", "expandable": true,
+        "columns": [{"id": "host", "title": "Host", "width": 3}, {"id": "state", "title": "State"}],
+        "rows": [
+            {"key": "a", "cells": ["db-1", {"text": "open", "badge": true}], "detail": [{"label": "Rack", "value": "4"}]},
+            {"key": "b", "cells": ["db-2", {"text": "done", "badge": true}]},
+        ]}]}),
+    );
+    let renderer = renderer();
+    let mut element = app.view();
+    let mut widgets = WidgetTree::new(&element);
+    let limits = Limits::new(Size::ZERO, Size::new(1400.0, 900.0));
+    let node = element
+        .as_widget_mut()
+        .layout(&mut widgets, &renderer, &limits);
+    let mut placed = Placed::default();
+    element.as_widget_mut().operate(
+        &mut widgets,
+        iced::advanced::Layout::new(&node),
+        &renderer,
+        &mut placed,
+    );
+    let x = |wanted: &str| {
+        placed
+            .0
+            .iter()
+            .find(|(text, _)| text == wanted)
+            .map(|(_, x)| *x)
+            .unwrap_or_else(|| panic!("{wanted} in {:?}", placed.0))
+    };
+    let dim = crate::theme::dim::scaled;
+    assert!((x("open") - x("done")).abs() < 0.5, "the rows agree");
+    let title = x("State") - crate::theme::dim::space_xs();
+    let badge = x("open") - dim(super::BADGE_PADDING);
+    assert!(
+        (title - badge).abs() < 0.5,
+        "title at {title}, cells at {badge}"
+    );
+}
+
+#[test]
+fn api_4_a_row_with_nothing_to_unfold_any_more_takes_no_room_for_it() {
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree_4(100));
+    for index in 0..10 {
+        let _ = app.update(panel_message(Msg::Expand(
+            "alarms".into(),
+            format!("r{index}"),
+        )));
+    }
+    // The first row stays unfolded, but it has no details and the table no actions any more.
+    let mut bare = tree_4(100);
+    bare["panel"][3]["rows"][0]["detail"] = json!([]);
+    bare["panel"][3]["actions"] = json!([]);
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(&mut app, &bare);
+    // Scrolled past it: the room above the lines laid out holds it.
+    let _ = app.update(panel_message(Msg::Scrolled("alarms".into(), 3_000, 300)));
+    let table = open(&app)
+        .tree
+        .as_ref()
+        .and_then(|shown| shown.table("alarms"))
+        .unwrap()
+        .clone();
+    let height = super::row_height(&table);
+    let state = &open(&app).tables["alarms"];
+    let unfolded = super::unfolded_height(&table, &table.rows[1]);
+    let (first, last, above, below) = super::window(&table, state, height);
+    let shown = state.lines.len() as f32 * height + 9.0 * unfolded;
+    let laid: f32 = state.lines[first..last]
+        .iter()
+        .map(|line| match line {
+            Line::Row(index)
+                if state.expanded.contains(&table.rows[*index].key)
+                    && super::unfolds(&table, &table.rows[*index]) =>
+            {
+                height + unfolded
+            }
+            _ => height,
+        })
+        .sum();
+    assert!(
+        (above + laid + below - shown).abs() < 0.5,
+        "{above} + {laid} + {below} != {shown}"
+    );
+}
+
+#[test]
 fn api_4_typing_reaches_the_plugin_after_a_pause() {
     let form = json!({"panel": [{"type": "form", "id": "f", "live": true, "fields": [
         {"id": "q", "type": "text", "label": "Search"},
@@ -1267,6 +1440,58 @@ fn api_4_typing_reaches_the_plugin_after_a_pause() {
     assert_eq!(changes(&app), 2);
     let _ = app.update(panel_message(Msg::FormDue(open(&app).form_edit)));
     assert_eq!(changes(&app), 2, "the typing went out with the choice");
+}
+
+#[test]
+fn api_4_typing_in_one_form_is_not_lost_to_a_change_in_another() {
+    let forms = json!({"panel": [
+        {"type": "form", "id": "f", "live": true, "fields": [{"id": "q", "type": "text", "label": "Search"}]},
+        {"type": "form", "id": "g", "live": true, "fields": [
+            {"id": "on", "type": "switch", "label": "On"},
+            {"id": "name", "type": "text", "label": "Name"},
+        ]},
+    ]});
+    let changes = |app: &App, form: &str| -> Vec<Value> {
+        sent(app)
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Form(value) if value["event"] == "form_change" && value["form"] == form => {
+                    Some(value["values"].clone())
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let edit = |app: &mut App, form: &str, message: FormMsg| {
+        let _ = app.update(panel_message(Msg::Form(form.into(), FormMessage(message))));
+        while open(app).calling.is_some() {
+            answer(app, &json!({}));
+        }
+    };
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &forms);
+    // Typing in one form, then a switch in the other before the pause is over.
+    edit(&mut app, "f", FormMsg::Edit(vec![0], "db-".into()));
+    edit(&mut app, "g", FormMsg::Switch(vec![0], true));
+    assert_eq!(
+        changes(&app, "f"),
+        [json!({"q": "db-"})],
+        "the typing still goes out"
+    );
+    assert_eq!(changes(&app, "g"), [json!({"on": true, "name": ""})]);
+    // Typing in one form, then in the other: each form's last typing reaches the plugin.
+    edit(&mut app, "f", FormMsg::Edit(vec![0], "db-1".into()));
+    edit(&mut app, "g", FormMsg::Edit(vec![1], "x".into()));
+    let _ = app.update(panel_message(Msg::FormDue(open(&app).form_edit)));
+    while open(&app).calling.is_some() {
+        answer(&mut app, &json!({}));
+    }
+    assert_eq!(changes(&app, "f").last(), Some(&json!({"q": "db-1"})));
+    assert_eq!(
+        changes(&app, "g").last(),
+        Some(&json!({"on": true, "name": "x"}))
+    );
 }
 
 /// API 1 to 3 plugins run as before: the keys of API 4 in a tree are not read, its colours and
@@ -1326,6 +1551,64 @@ fn an_api_3_sidebar_renders_and_runs_unchanged() {
         answer(&mut app, &refused);
         assert!(open(&app).error.is_some(), "{refused}");
     }
+}
+
+/// The clipboard only after a click in the sidebar, as the consent text says: not in the answer
+/// to its opening (also one an `open_panel` led to), a selection, a filter or typing.
+#[test]
+fn api_4_copies_only_after_a_click_a_row_action_or_a_submit() {
+    let mut app = app_with(MANIFEST_4);
+    let copy = json!({"actions": [{"copy": {"text": "db-1.example.com"}}]});
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &copy);
+    assert!(app.present.copies.borrow().is_empty(), "not when it opens");
+    assert_eq!(
+        fixtures::outcomes(&app, Right::Clipboard),
+        [Outcome::Refused]
+    );
+    let form = json!({"panel": [{"type": "form", "id": "f", "live": true, "fields": [{"id": "q", "type": "text"}]}],
+        "actions": [{"copy": {"text": "db-1.example.com"}}]});
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(&mut app, &form);
+    // Typing (after its pause) copies nothing; the submit does.
+    let _ = app.update(panel_message(Msg::Form(
+        "f".into(),
+        FormMessage(FormMsg::Edit(vec![0], "db".into())),
+    )));
+    let _ = app.update(panel_message(Msg::FormDue(open(&app).form_edit)));
+    answer(&mut app, &copy);
+    assert!(app.present.copies.borrow().is_empty(), "not after typing");
+    let _ = app.update(panel_message(Msg::Form(
+        "f".into(),
+        FormMessage(FormMsg::Submit),
+    )));
+    answer(&mut app, &copy);
+    assert_eq!(app.present.copies.borrow().len(), 1, "after the submit");
+    // A row action copies too.
+    answer_tree_then(&mut app, &tree_4(3));
+    let _ = app.update(panel_message(Msg::RowAction(
+        "alarms".into(),
+        "r0".into(),
+        "connect".into(),
+    )));
+    answer(&mut app, &copy);
+    assert_eq!(app.present.copies.borrow().len(), 2, "after a row action");
+    assert_eq!(
+        fixtures::outcomes(&app, Right::Clipboard),
+        [
+            Outcome::Refused,
+            Outcome::Refused,
+            Outcome::Refused,
+            Outcome::Ok,
+            Outcome::Ok
+        ]
+    );
+}
+
+/// Reads the sidebar again and answers with `tree`.
+fn answer_tree_then(app: &mut App, tree: &Value) {
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(app, tree);
 }
 
 #[test]

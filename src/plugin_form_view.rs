@@ -350,19 +350,13 @@ fn control<'a>(
     }
 }
 
-/// The theme colour of a segment's dot (`form::COLORS`); `None`: no dot.
+/// The theme colour of a segment's dot (`form::COLORS`), as the colour of that name looks in
+/// sidebars; `None`: no dot.
 fn dot_color(name: &str) -> Option<iced::Color> {
-    let t = theme::tokens();
-    Some(match name {
-        "" | "default" => return None,
-        "dim" => t.text_tertiary,
-        "accent" | "success" => t.verdigris_text,
-        "warning" | "orange" => t.copper_text,
-        "danger" => t.live_text,
-        "info" | "purple" => t.info_text,
-        // shortcut: yellow shares the copper text colour until the theme has a yellow token.
-        _ => t.copper_text_strong,
-    })
+    match crate::plugin::ui::Color::from_name(name, true)? {
+        crate::plugin::ui::Color::Default => None,
+        color => Some(crate::plugin_display::color_text(color)),
+    }
 }
 
 fn dot<'a>(color: iced::Color) -> Element<'a, FormMsg> {
@@ -552,6 +546,28 @@ mod tests {
         assert!(
             shown.iter().any(|text| text == "Save") && shown.iter().any(|text| text == "Cancel")
         );
+    }
+
+    #[test]
+    fn segment_dots_have_the_colours_of_their_names_elsewhere() {
+        use crate::plugin::ui::Color;
+        use crate::plugin_display::color_text;
+        for (name, color) in [
+            ("dim", Color::Dim),
+            ("accent", Color::Accent),
+            ("success", Color::Success),
+            ("warning", Color::Warning),
+            ("danger", Color::Danger),
+            ("info", Color::Info),
+            ("yellow", Color::Yellow),
+            ("orange", Color::Orange),
+            ("purple", Color::Purple),
+        ] {
+            assert_eq!(dot_color(name), Some(color_text(color)), "{name}");
+        }
+        assert_eq!(dot_color("default"), None);
+        assert_eq!(dot_color(""), None);
+        assert_eq!(form::COLORS.len(), 10);
     }
 
     #[test]

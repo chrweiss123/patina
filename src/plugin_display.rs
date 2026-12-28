@@ -282,6 +282,50 @@ mod tests {
         assert_eq!(glyph("nope"), None);
     }
 
+    /// The header gives an element the room it takes, counters (API 4) included: else the
+    /// elements push the tabs out of the room kept for them.
+    #[test]
+    fn the_header_keeps_room_for_the_counters_too() {
+        use crate::plugin::ui::Color;
+        use crate::titlebar::{items_space, text_width};
+        let item = HeaderItem {
+            plugin: "alarms".into(),
+            text: "2 alarms".into(),
+            text_chars: ITEM_CHARS,
+            icon: Some(Glyph::Bell),
+            tone: Tone::Error,
+            tip: "Plugin: Alarms".into(),
+            tip_chars: 300,
+            clickable: true,
+            counters: Vec::new(),
+        };
+        let counted = HeaderItem {
+            counters: vec![(4_000_000_000, Color::Purple), (7, Color::Danger)],
+            ..item.clone()
+        };
+        let room = |item: &HeaderItem| items_space(std::slice::from_ref(item), 4000.0, 0.0).1;
+        // Each counter with its gap, in semibold.
+        let digits =
+            text_width("4000000000", dim::font_caption()) + text_width("7", dim::font_caption());
+        assert!(room(&counted) - room(&item) >= digits + 2.0 * dim::space_xs());
+        // The narrowest window the plain element fits in has no room for the counted one.
+        let narrowest = (200..4000)
+            .map(|width| width as f32)
+            .find(|width| items_space(std::slice::from_ref(&item), *width, 0.0).0 == 1)
+            .expect("it fits somewhere");
+        assert_eq!(
+            items_space(std::slice::from_ref(&counted), narrowest, 0.0).0,
+            0
+        );
+        // Counters alone: no gap before the first.
+        let only = HeaderItem {
+            text: String::new(),
+            icon: None,
+            ..counted.clone()
+        };
+        assert!(room(&only) < room(&counted));
+    }
+
     #[test]
     fn the_views_build() {
         let item = HeaderItem {

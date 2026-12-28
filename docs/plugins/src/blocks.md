@@ -25,7 +25,7 @@ types, colours and actions are unknown (as before).
 |---|---|
 | `{"open_host": {..., "target": "tab", "live": true}}` | `target`: `pane` (beside the focused one, the default), `split` (below it) or `tab`; `live: true` protects the pane as a live host whatever its name (it never lifts a protection) |
 | `{"open_settings": {}}` | opens your page in Patina's settings; only after something the user started |
-| `{"copy": {"text": "10.0.0.1"}}` | the text into the clipboard, through the clipboard history (right `clipboard`); at most 64 KiB, no control characters but line breaks and tabs; only after something the user started |
+| `{"copy": {"text": "10.0.0.1"}}` | the text into the clipboard, through the clipboard history (right `clipboard`); at most 64 KiB, no control characters but line breaks and tabs; only after a click in the sidebar (a button, a tile or badge, a row action, a submit), never in the answer to `open` |
 | `{"publish": {"channel": "alarms", "data": {...}}}` | publishes in your channel (right `channel.publish`, its size and rate limits), from any sidebar answer: a sidebar call never carries what a pane shows |
 
 Also in API 4, a `command` answer may publish when the plugin lacks `screen.read` (a command
