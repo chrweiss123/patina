@@ -282,6 +282,62 @@ mod tests {
         assert_eq!(glyph("nope"), None);
     }
 
+    /// The header gives an element the room it takes, counters (API 4) included: else the
+    /// elements push the tabs out of the room kept for them.
+    #[test]
+    fn the_header_keeps_room_for_the_counters_too() {
+        use crate::plugin::ui::Color;
+        let renderer = crate::plugin_panel_app::tests::renderer();
+        let width = |item: &HeaderItem| {
+            let mut element: Element<'_, u8> = item_view(item, 1);
+            let mut tree = iced::advanced::widget::Tree::new(&element);
+            let limits = iced::advanced::layout::Limits::new(
+                iced::Size::ZERO,
+                iced::Size::new(4000.0, 100.0),
+            );
+            let node = element
+                .as_widget_mut()
+                .layout(&mut tree, &renderer, &limits);
+            node.size().width
+        };
+        let item = HeaderItem {
+            plugin: "alarms".into(),
+            text: "2 alarms".into(),
+            text_chars: ITEM_CHARS,
+            icon: Some(Glyph::Bell),
+            tone: Tone::Error,
+            tip: "Plugin: Alarms".into(),
+            tip_chars: 300,
+            clickable: true,
+            counters: Vec::new(),
+        };
+        let counted = HeaderItem {
+            counters: vec![
+                (4_000_000_000, Color::Purple),
+                (1_234_567_890, Color::Orange),
+                (99, Color::Default),
+                (7, Color::Danger),
+            ],
+            ..item.clone()
+        };
+        let only = HeaderItem {
+            text: String::new(),
+            icon: None,
+            ..counted.clone()
+        };
+        for item in [item, counted, only] {
+            let (shown, room) =
+                crate::titlebar::items_space(std::slice::from_ref(&item), 4000.0, 0.0);
+            assert_eq!(shown, 1);
+            let taken = width(&item);
+            assert!(
+                room - dim::bar_gap() >= taken - 0.5,
+                "{:?}: {room} for {taken}",
+                item.counters
+            );
+        }
+    }
+
     #[test]
     fn the_views_build() {
         let item = HeaderItem {

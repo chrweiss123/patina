@@ -140,10 +140,14 @@ pub fn items_space(
         }
         if item.icon.is_some() {
             own += crate::plugin_display::item_icon_size();
-            if !label.is_empty() {
-                own += dim::space_xs();
-            }
         }
+        // The counters of API 4 in semibold, a little wider than the estimate says.
+        for (count, _) in &item.counters {
+            own += 1.1 * text_width(&count.to_string(), dim::font_caption());
+        }
+        let parts =
+            usize::from(!label.is_empty()) + usize::from(item.icon.is_some()) + item.counters.len();
+        own += dim::space_xs() * parts.saturating_sub(1) as f32;
         if meter_room(window_width) - taken - width < own {
             return (count, width);
         }
