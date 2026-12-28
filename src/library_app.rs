@@ -753,8 +753,13 @@ fn write_files(local: &Local) -> Written {
         written.hosts = Some(file.lists.clone());
     }
     if let (true, Some((path, entries))) = (local.info_changed, &local.info) {
-        if host_info::save(path, entries).is_err() {
-            written.failed += 1;
+        match host_info::save(path, entries) {
+            Ok(Some(backup)) => written.notices.push(fill(
+                tr("host-info.toml had comments Patina could not keep; the previous version was saved as {path}."),
+                &[("path", &backup.display().to_string())],
+            )),
+            Ok(None) => {}
+            Err(_) => written.failed += 1,
         }
         written.info = true;
     }
