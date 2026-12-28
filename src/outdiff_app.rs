@@ -3,7 +3,9 @@
 //! "Mark for comparison" in the menu of a finished command block (and in the palette) keeps a
 //! copy of its output; "Compare with marked output" on another block, in any pane, tab or
 //! window, opens the card with both side by side. The mark stays until another output is
-//! marked, so one reference can be compared with several outputs.
+//! marked, so one reference can be compared with several outputs. The palette does the same
+//! with the focused pane's selection ("Mark selection for comparison", "Compare selection with
+//! marked output").
 //!
 //! The marked text stays in memory only (at most `MAX_BYTES`), like a copy; nothing is written
 //! anywhere. Presentation mode masks the card's texts and the copied diff.
@@ -83,6 +85,50 @@ impl App {
             text,
             cut,
         })
+    }
+
+    /// The focused pane's selection as a side of a comparison; `None` without a selection.
+    fn selection_source(&self) -> Option<Source> {
+        let pane = self.focused();
+        let mut text = pane.session.copy_text(self.strip_prompts())?;
+        let cut = text.len() > MAX_BYTES;
+        if cut {
+            let mut end = MAX_BYTES;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            text.truncate(end);
+        }
+        Some(Source {
+            command: String::new(),
+            pane: Self::pane_label(pane),
+            host: pane.host.clone(),
+            text,
+            cut,
+        })
+    }
+
+    /// The palette's "Mark selection for comparison" (`mark`) and "Compare selection with
+    /// marked output".
+    pub(crate) fn selection_compare(&mut self, mark: bool) -> Task<Message> {
+        let Some(source) = self.selection_source() else {
+            return Task::none();
+        };
+        if mark {
+            self.output_mark = Some(Mark {
+                block: None,
+                source,
+            });
+            self.add_notice(tr("Selection marked for comparison.").to_owned());
+            return Task::none();
+        }
+        match pair(self.output_mark.as_ref(), None, source) {
+            Ok((left, right)) => self.open_outdiff(left, right),
+            Err(refusal) => {
+                self.add_notice(tr(refusal.notice()).to_owned());
+                Task::none()
+            }
+        }
     }
 
     /// Whether "Compare with marked output" is offered for `block` (the block menu).
@@ -289,5 +335,26 @@ mod tests {
         assert!(app.output_mark.is_some());
         let _ = app.outdiff_key(&Key::Named(Named::Escape), Modifiers::empty());
         assert!(app.w.outdiff.is_none());
+    }
+
+    #[test]
+    fn a_selection_can_be_marked_and_compared() {
+        let mut app = quiet_app();
+        let block = finished_block(&app, "cat a", "one\r\ntwo\r\n");
+        // Without a selection nothing happens.
+        let _ = app.selection_compare(true);
+        assert!(app.output_mark.is_none());
+        assert!(app.focused().session.select_block_output(block.block));
+        let _ = app.selection_compare(true);
+        let mark = app.output_mark.as_ref().expect("marked");
+        assert_eq!(mark.block, None);
+        assert!(mark.source.command.is_empty());
+        assert!(mark.source.text.contains("two"));
+        // The block offers comparing with the marked selection, and the selection compares
+        // with itself (equal).
+        assert!(app.offers_output_compare(block));
+        let _ = app.selection_compare(false);
+        let card = app.w.outdiff.as_ref().expect("the card opens");
+        assert!(card.diff.counts.equal());
     }
 }

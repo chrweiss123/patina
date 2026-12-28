@@ -69,13 +69,16 @@ sessions, and no marks are made or drawn on the alternate screen.
 **Mark for comparison** in a block's menu (or the palette) keeps a copy of
 its output; **Compare with marked output** on another block, in any pane, tab
 or window, shows both side by side: changed lines tinted copper, removed ones
-red, added ones green, with line numbers and counts. The header names both
+red, added ones green, with line numbers and counts. With text selected, the
+palette offers the same for the selection: **Mark selection for comparison**
+and **Compare selection with marked output**. The header names both
 commands and panes. Switches compare without whitespace, or without host
 names, addresses, numbers, dates and times (the normalisation of the
 [broadcast output comparison](broadcast.md#comparing-the-outputs)), and **Only differences** hides
 unchanged lines except three around each change. **Copy as unified diff**
-copies the diff as text. Escape closes the card; the arrow keys, Page Up/Down,
-Home and End scroll.
+copies the diff as text (the card draws the first 1000 rows; the copy has
+all). Escape closes the card; the arrow keys, Page Up/Down, Home and End
+scroll.
 
 The mark stays (in memory only) until another output is marked, so one
 reference can be compared with several outputs. At most 4 MB and 5000 lines

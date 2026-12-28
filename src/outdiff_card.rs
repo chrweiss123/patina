@@ -28,7 +28,7 @@ use crate::theme::{self, dim, ButtonKind, PillKind};
 use crate::{cleantext, fonts};
 
 /// The most rows drawn.
-pub const MAX_DRAWN_ROWS: usize = 1500;
+pub const MAX_DRAWN_ROWS: usize = 1000;
 /// Characters of a line drawn before it is cut.
 pub const MAX_DRAWN_CHARS: usize = 400;
 /// Characters of a command shown in the header.

@@ -9875,6 +9875,7 @@ impl App {
                 Task::none()
             }
             Command::CopyAsMarkdown => self.copy_markdown(self.focused().id),
+            Command::SelectionCompare(mark) => self.selection_compare(mark),
             Command::Block(op) => self.palette_block_action(op),
             Command::ResetPaneZoom => {
                 let id = self.focused().id;

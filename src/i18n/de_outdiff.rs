@@ -30,6 +30,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "This is the output marked for comparison; choose another one to compare it with.",
         "Das ist die zum Vergleich markierte Ausgabe; wähle eine andere, um sie damit zu vergleichen.",
     ),
+    ("Mark selection for comparison", "Auswahl zum Vergleich markieren"),
+    (
+        "Compare selection with marked output",
+        "Auswahl mit markierter Ausgabe vergleichen",
+    ),
+    ("Selection marked for comparison.", "Auswahl zum Vergleich markiert."),
     ("Compare outputs", "Ausgaben vergleichen"),
     ("Marked", "Markiert"),
     ("Compared with", "Verglichen mit"),
