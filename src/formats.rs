@@ -431,6 +431,40 @@ pub fn migration_backup(path: &Path, old: u32, old_text: &[u8]) -> Result<PathBu
     Err(SaveError::MigrationBackupsFull)
 }
 
+/// Copies `bytes` (the content of `path` a rewrite would drop) to a new backup: the first free
+/// name of `<file>.bak`, `<file>.bak.2` … `<file>.bak.9`, as a new file (mode 600, never an
+/// existing file or a link), so no older backup is ever overwritten. A name that already holds
+/// the same bytes is reused. All names taken: the error with the last name, nothing written.
+pub fn lossy_backup(path: &Path, bytes: &[u8]) -> Result<PathBuf, (PathBuf, io::Error)> {
+    let mut name = path
+        .file_name()
+        .map_or_else(|| "patina".into(), std::ffi::OsStr::to_os_string);
+    name.push(".bak");
+    let first = path.with_file_name(&name);
+    for n in 1..=MAX_MIGRATION_BACKUPS {
+        let backup = if n == 1 {
+            first.clone()
+        } else {
+            let mut numbered = name.clone();
+            numbered.push(format!(".{n}"));
+            path.with_file_name(numbered)
+        };
+        match config::write_new(&backup, bytes) {
+            Ok(()) => return Ok(backup),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                if holds(&backup, bytes) {
+                    return Ok(backup);
+                }
+                if n == MAX_MIGRATION_BACKUPS {
+                    return Err((backup, err));
+                }
+            }
+            Err(err) => return Err((backup, err)),
+        }
+    }
+    unreachable!("the loop returns at its last name")
+}
+
 /// Whether `path` is a regular file (not a link, never followed) with exactly `bytes`.
 fn holds(path: &Path, bytes: &[u8]) -> bool {
     read_regular(path, bytes.len() as u64).is_some_and(|found| found == bytes)

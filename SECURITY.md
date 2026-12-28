@@ -1097,7 +1097,17 @@ every key.
   WireGuard packets are encrypted by Patina (boringtun) and sent only to the
   endpoints of the profile the user started. DNS inside the pane uses the
   profile's servers through a `resolv.conf` mounted only inside the namespace;
-  the sockets of local resolvers are hidden and `/etc` is never changed. Private
+  the sockets of local resolvers are hidden (when that fails, the shell does
+  not start) and `/etc` is never changed. The namespace isolates the network,
+  not the files; so that no shell or connection outside is reached through a
+  socket file, the pane also hides tmux's and screen's socket folders,
+  Patina's runtime folder (except the shell integration) and the session bus
+  (`DBUS_SESSION_BUS_ADDRESS` is removed), and does not start when that
+  fails. Still reached outside the tunnel: an ssh connection shared with
+  `ControlMaster` from your ssh configuration that is already open outside
+  the pane (Patina shows a notice when such a configuration is found), and any
+  other service listening on a socket file that connects on your behalf.
+  Private
   and preshared keys are kept only in the Secret Service keyring, never in
   `vpn.toml` (mode 600), logs or exports. Imported `.conf` files are parsed with
   size limits, and commands in them are never run. The system policy can forbid
@@ -1607,9 +1617,11 @@ See also the [Security](docs/security.md) page of the documentation.
   libraries at the address you entered, for the relays you registered or the
   system policy presets and the direct path on the addresses you approved
   (see "Remote access, relays and live sharing (2.0)"), for the endpoints of
-  a pane VPN you start, for the reachability check of the host cockpit, and
-  for the SSH, SFTP, mosh and telnet connections and tunnels you start. There
-  is no telemetry.
+  a pane VPN you start, for the reachability check of the host cockpit, for
+  `tsh ls` (the Teleport host list, only while you are logged in and the
+  Teleport source is on) when the host picker or the host cockpit loads hosts,
+  and for the SSH, SFTP, mosh and telnet connections and tunnels you start.
+  There is no telemetry.
 
 ## Known limits
 
