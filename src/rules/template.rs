@@ -533,16 +533,18 @@ pub fn clean_value(raw: &str) -> (String, bool) {
     (out, changed)
 }
 
-/// POSIX single quoting: the value between `'`, every `'` in it as `'\''`. Always quoted, an
-/// empty value too (`''`).
+/// `value` as one word for a POSIX shell and for fish: in single quotes, a single quote as
+/// `'\''` and a backslash as `'\\'`, both outside the quotes (fish reads `\'` and `\\` inside
+/// single quotes as escapes, so a backslash there would let a quote end the word). Always
+/// quoted, an empty value too (`''`).
 pub fn shell_quote(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('\'');
     for c in value.chars() {
-        if c == '\'' {
-            out += "'\\''";
-        } else {
-            out.push(c);
+        match c {
+            '\'' => out.push_str(r"'\''"),
+            '\\' => out.push_str(r"'\\'"),
+            c => out.push(c),
         }
     }
     out.push('\'');

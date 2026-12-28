@@ -571,21 +571,8 @@ pub fn parent(dir: &str) -> String {
     }
 }
 
-/// `path` as one word for a POSIX shell and for fish: in single quotes, a single quote as
-/// `'\''` and a backslash as `'\\'`, both outside the quotes (fish reads `\'` and `\\` inside
-/// single quotes as escapes, so a backslash there would let a quote end the word).
-pub fn quote(path: &str) -> String {
-    let mut out = String::from("'");
-    for c in path.chars() {
-        match c {
-            '\'' => out.push_str(r"'\''"),
-            '\\' => out.push_str(r"'\\'"),
-            c => out.push(c),
-        }
-    }
-    out.push('\'');
-    out
-}
+/// `path` as one word for a POSIX shell and for fish.
+pub use crate::rules::template::shell_quote as quote;
 
 /// `cd '<path>'` for the input of a pane; `None` when the path has a control or hidden
 /// character (a line break in it would run the command).

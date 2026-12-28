@@ -58,10 +58,6 @@ fn io_reason(err: &std::io::Error) -> String {
     }
 }
 
-fn now() -> Millis {
-    clock::now_millis()
-}
-
 impl App {
     /// Runs `work` on a thread; its event comes back to this window.
     fn case_work(&self, work: impl FnOnce() -> Event + Send + 'static) -> Task<Message> {
@@ -313,7 +309,7 @@ impl App {
             let mut case = None;
             let mut error = None;
             for draft in &drafts {
-                match store::append(&path, draft, now()) {
+                match store::append(&path, draft, clock::now_millis()) {
                     Ok(now) => {
                         added += 1;
                         case = Some(Arc::new(now));
@@ -514,7 +510,7 @@ impl App {
                 };
                 return self.case_work(move || {
                     Event::Created(
-                        store::create(&folder, &id, &title, now())
+                        store::create(&folder, &id, &title, clock::now_millis())
                             .map(|(path, case)| (path, Arc::new(case)))
                             .map_err(|err| io_reason(&err)),
                     )
@@ -616,7 +612,7 @@ impl App {
                 Ok(case) => case,
                 Err(err) => return Event::Exported(Err(io_reason(&err))),
             };
-            let at = now();
+            let at = clock::now_millis();
             let rendered = export::render(&case, format, options.clone(), at);
             let label = export::file_label(&case, options);
             let name =
@@ -674,7 +670,7 @@ mod tests {
             text: "first look".into(),
             ..Draft::default()
         };
-        let case = store::append(&path, &draft, now()).expect("added");
+        let case = store::append(&path, &draft, clock::now_millis()).expect("added");
         settle(
             &mut app,
             Event::Appended {
@@ -695,7 +691,7 @@ mod tests {
         let case = &app.case.as_ref().expect("open").case;
         assert!(!case.intact());
         assert_eq!(case.broken.map(|b| b.entry), Some(2));
-        let err = store::append(&path, &draft, now()).expect_err("refused");
+        let err = store::append(&path, &draft, clock::now_millis()).expect_err("refused");
         assert!(io_reason(&err).contains("entry 2"), "{}", io_reason(&err));
         // Closing the case keeps the file.
         ui(&mut app, Msg::CloseCase);
@@ -730,7 +726,7 @@ mod tests {
             text: label,
             ..Draft::default()
         };
-        let case = store::append(&path, &draft, now()).expect("added");
+        let case = store::append(&path, &draft, clock::now_millis()).expect("added");
         app.case = Some(Open {
             path,
             case: Arc::new(case),
@@ -777,7 +773,7 @@ mod tests {
             text: "from the other window".into(),
             ..Draft::default()
         };
-        store::append(&path, &other, now()).expect("added");
+        store::append(&path, &other, clock::now_millis()).expect("added");
         ui(&mut app, Msg::Noted(format!("{noted} 1")));
         ui(&mut app, Msg::Compare);
         assert!(app.w.case_card.as_ref().expect("card").comparing.is_some());

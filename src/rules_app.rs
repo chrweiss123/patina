@@ -920,6 +920,7 @@ fn action_kind(action: &Action) -> ActionKind {
 mod tests {
     use super::*;
     use crate::blocks::tests::{command_output, feed_session};
+    use crate::rules::engine::tests::spec;
     use crate::rules::{check, Spec};
     use std::time::Duration;
 
@@ -929,17 +930,6 @@ mod tests {
         let mut app = App::with_shell(Some(shell)).0;
         app.w.window = Some(iced::window::Id::unique());
         app
-    }
-
-    fn spec(name: &str, edit: impl FnOnce(&mut Spec)) -> Spec {
-        let mut spec = Spec {
-            name: name.to_owned(),
-            pattern: "error".to_owned(),
-            message: "Look".to_owned(),
-            ..Spec::default()
-        };
-        edit(&mut spec);
-        spec
     }
 
     fn set_rules(app: &mut App, list: Vec<Spec>) {
