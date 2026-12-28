@@ -17,6 +17,7 @@
 use std::time::{Duration, Instant};
 
 use iced::Task;
+use zeroize::Zeroizing;
 
 use crate::i18n::{count_text, tr};
 use crate::palette_entries::{self, Command, Kind, PaletteEntry};
@@ -38,7 +39,9 @@ impl App {
         if self.present.on || self.clip_minutes() == 0 {
             return;
         }
-        self.clips.borrow_mut().push(text, Instant::now());
+        self.clips
+            .borrow_mut()
+            .push(text, Instant::now(), crate::clock::now_secs());
     }
 
     /// Forgets the expired entries, and all of them while the history is off.
@@ -48,7 +51,11 @@ impl App {
         if minutes == 0 {
             clips.clear();
         } else {
-            clips.expire(Instant::now(), Duration::from_secs(u64::from(minutes) * 60));
+            clips.expire(
+                Instant::now(),
+                crate::clock::now_secs(),
+                Duration::from_secs(u64::from(minutes) * 60),
+            );
         }
     }
 
@@ -80,10 +87,17 @@ impl App {
             .entries()
             .map(|entry| {
                 let lines = entry.text.trim_end().lines().count();
+                // Masked before it is cut: a cut address or name is no longer recognised.
+                let masked = self
+                    .present_masker()
+                    .map(|masker| Zeroizing::new(masker.text(&entry.text)));
+                let text = masked
+                    .as_deref()
+                    .map_or(entry.text.as_str(), String::as_str);
                 PaletteEntry {
                     id: format!("clip:{}", entry.id),
                     kind: Kind::Clipboard,
-                    title: palette_entries::plain(entry.text.trim()),
+                    title: palette_entries::plain(text.trim()),
                     alt_title: None,
                     hint: (lines > 1).then(|| count_text(lines, "1 line", "{count} lines")),
                     shortcut: None,
@@ -107,6 +121,8 @@ impl App {
     pub(crate) fn run_clip_command(&mut self, command: Command) -> Task<Message> {
         match command {
             Command::PickClip(id) => {
+                // The list may have been open since before the entry expired.
+                self.clip_expire();
                 let text = self.clips.borrow().get(id).map(str::to_owned);
                 match text {
                     Some(text) => self.copy_to_clipboard(text),
@@ -214,6 +230,46 @@ mod tests {
         let copies = app.present.copies.borrow();
         assert_eq!(copies.len(), 1);
         assert!(!copies[0].contains("10.20.30.40"), "{copies:?}");
+    }
+
+    #[test]
+    fn a_long_entry_is_masked_before_its_title_is_cut() {
+        let mut app = crate::test_env::app();
+        // The address starts before the 80th character and ends after it.
+        let _ = app.copy_to_clipboard(format!("{} 10.20.30.40", "x".repeat(70)));
+        app.settings.presentation.mask = Category::ALL.to_vec();
+        let _ = app.present_toggle();
+        let _ = app.run_action(Action::ClipboardHistory);
+        let title = rows(&app)[0].1.clone();
+        app.present_view_begin();
+        let shown = crate::present_view::shown(title.as_str()).into_owned();
+        crate::present_view::set(None);
+        assert!(!shown.contains("10.20"), "{shown}");
+    }
+
+    #[test]
+    fn switching_presentation_mode_on_closes_an_open_list() {
+        // Its titles were cut unmasked; the view's masking no longer recognises a cut address.
+        let mut app = crate::test_env::app();
+        let _ = app.copy_to_clipboard(format!("{} 10.20.30.40", "x".repeat(70)));
+        let _ = app.run_action(Action::ClipboardHistory);
+        assert!(app.w.palette.is_some());
+        app.settings.presentation.mask = Category::ALL.to_vec();
+        let _ = app.present_toggle();
+        assert!(app.w.palette.is_none());
+    }
+
+    #[test]
+    fn an_entry_that_expired_while_the_list_was_open_is_not_copied_again() {
+        let mut app = crate::test_env::app();
+        let wall = crate::clock::now_secs() - 16 * 60;
+        app.clips
+            .borrow_mut()
+            .push("uname -a", std::time::Instant::now(), wall);
+        let id = app.clips.borrow().entries().next().unwrap().id;
+        let _ = app.run_command(Command::PickClip(id));
+        assert!(app.present.copies.borrow().is_empty());
+        assert!(app.clips.borrow().is_empty());
     }
 
     #[test]

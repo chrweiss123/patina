@@ -170,6 +170,9 @@ impl App {
     pub(crate) fn present_toggle(&mut self) -> Task<Message> {
         self.present.on = !self.present.on;
         if self.present.on {
+            // An open palette's titles were cut unmasked, and a cut name or address is no
+            // longer recognised by the view's masking.
+            self.w.palette = None;
             self.present.listed = listed_names(&crate::hosts::lists::saved());
             // The aliases and users of `~/.ssh/config` (read here, never with `ssh -G`).
             let (hosts, users) = &mut self.present.listed;

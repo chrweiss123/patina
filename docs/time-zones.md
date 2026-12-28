@@ -24,7 +24,9 @@ changes, so the clocks wake an idle window at most once a minute.
 Point at a timestamp in the terminal and a pill at the bottom edge of the pane shows the
 moment in UTC and in local time (with the local offset). Recognised are:
 
-- ISO 8601 / RFC 3339: `2024-05-01T10:20:30Z`, `2024-05-01 10:20:30.123+02:00`
+- ISO 8601 / RFC 3339: `2024-05-01T10:20:30Z`, `2024-05-01 10:20:30.123+02:00`, also with a
+  space before an offset with minutes as `ls --full-time`, `stat` and git write it
+  (`2024-05-01 10:20:30.123456789 +0200`)
 - syslog: `May  1 10:20:30`
 - web server logs (common log format): `10/Oct/2024:13:55:36 +0200`
 - Unix time: 10 digits for seconds (also with a fraction, `1364481363.243`) or 13 digits for
@@ -34,7 +36,8 @@ moment in UTC and in local time (with the local offset). Recognised are:
 A date alone or a time alone is no moment and shows nothing. A timestamp without a zone
 (syslog, ISO without `Z` or offset) is taken as local time of this computer; the pill says
 so ("No zone given: local time assumed"). Syslog has no year either: the current one is
-taken, or the year before when that would put the time more than a day into the future.
+taken, or the year before when that would put the time more than a day into the future (or
+for February 29 of a year without one).
 A Unix time is marked as such.
 
 Only the row under the pointer is looked at, and only when the pointer moves to another

@@ -18,11 +18,12 @@ again without selecting it once more.
   reports and the like, and with "Copy on select" every selection. What other programs copy
   is never read.
 - At most 50 entries; an equal copy only moves up. Copies longer than 256 KiB are not kept.
-- Entries go after 15 minutes. Settings → Terminal → "Clipboard history" sets 5, 15 or 60
+- Entries go after 15 minutes; time the computer spent asleep counts too. Settings → Terminal → "Clipboard history" sets 5, 15 or 60
   minutes, or "Off" (`clipboard_history_minutes` in `config.toml`, 0 to 120).
 - A copy in which the redaction finds a secret (passwords, tokens, `Authorization:` headers,
   private keys and the other "Tokens and passwords" of [presentation mode](presentation-mode.md))
-  is never kept. One-time codes such as a guest code are never kept either.
+  is never kept, nor one with a line too long to search in time. One-time codes such as a
+  guest code are never kept either.
 - While presentation mode is on, nothing is kept: its copies are masked and of no use later.
   Entries kept before are listed masked, and choosing one copies it masked.
 
