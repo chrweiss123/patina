@@ -71,7 +71,8 @@ Patina has: code from someone else that runs inside it. They are kept small:
   `screen.read` gives the active pane's screen, only when you run one of the
   plugin's commands. A plugin with `screen.read` and `pane.send`, with `screen.read` and
   the network, or (API 3) with `screen.read` and `channel.publish`, is marked as
-  **powerful** everywhere, and its palette commands say which it can do; the
+  **powerful** everywhere (from API 4 on, `menu.selection` and `hover.host` count like
+  `screen.read`), and its palette commands say which it can do; the
   review warns when screen and network together let a plugin send what a pane
   shows to its servers, or screen and publishing let it put that into its
   channels through its store. `rule.events`

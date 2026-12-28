@@ -6516,6 +6516,25 @@ mod tests {
         let publish = rights(&[Right::ScreenRead, Right::ChannelPublish]);
         assert_eq!(Powerful::of(2, &publish), Powerful::No);
         assert_eq!(Powerful::of(3, &publish), Powerful::Channels);
+        // API 4: the selection of a menu entry and the host name under the pointer are reads too.
+        for read in [Right::MenuSelection, Right::HoverHost] {
+            assert_eq!(
+                Powerful::of(4, &rights(&[read, Right::Network])),
+                Powerful::Network
+            );
+            assert_eq!(
+                Powerful::of(4, &rights(&[read, Right::PaneSend])),
+                Powerful::Sends
+            );
+            assert_eq!(
+                Powerful::of(4, &rights(&[read, Right::ChannelPublish])),
+                Powerful::Channels
+            );
+            assert_eq!(
+                Powerful::of(4, &rights(&[read, Right::Palette])),
+                Powerful::No
+            );
+        }
         // Screen reading and an approved server: the command names that, not typing.
         let manifest = NET.replace("\"status\"", "\"screen.read\"");
         let mut app = crate::test_env::app();

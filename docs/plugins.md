@@ -34,7 +34,8 @@ later:
 
 A plugin with `screen.read` and `pane.send`, with `screen.read` and
 `network`, or (API 3) with `screen.read` and `channel.publish`, is marked as
-**powerful** everywhere. Text a plugin types into a
+**powerful** everywhere; from API 4 on `menu.selection` and `hover.host` count like
+`screen.read` here. Text a plugin types into a
 live pane, or into several panes (broadcast), always needs your confirmation
 first; the question shows the whole text and whether Enter is pressed after it.
 A plugin's snippet whose text holds a line break asks the same way before it

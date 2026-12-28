@@ -339,7 +339,7 @@ impl Powerful {
     /// From the rights the plugin of manifest API `api` was granted.
     pub fn of(api: u32, rights: &std::collections::BTreeSet<crate::plugin::Right>) -> Powerful {
         use crate::plugin::Right;
-        if !rights.contains(&Right::ScreenRead) {
+        if !rights.iter().any(|right| right.reads_panes()) {
             return Powerful::No;
         }
         match (
