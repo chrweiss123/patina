@@ -843,8 +843,9 @@ impl Policy {
             tr("AI agent mode").to_owned(),
             allowed(self.ai_agent_allowed()),
         ));
-        if !self.ai.agent_forbid.is_empty() {
-            let names: Vec<&str> = self.ai.agent_forbid.iter().map(|r| r.label()).collect();
+        let forbidden = self.agent_forbidden();
+        if !forbidden.is_empty() {
+            let names: Vec<&str> = forbidden.iter().map(|r| r.label()).collect();
             rows.push((tr("Forbidden agent rights").to_owned(), names.join(", ")));
         }
         // Classification levels
@@ -3849,6 +3850,18 @@ mod tests {
         assert!(strict.ai_agent_allowed());
         assert_eq!(Policy::strictest().ai.agent_forbid, Rights::ALL[1..]);
         assert!(Policy::unrestricted().ai.agent_forbid.is_empty());
+        // Without automatic rule runs the allow list runs nothing alone for the agent either.
+        let held =
+            policy_of("[rules]\nallow_automatic = false\n[ai]\nagent_forbid = [\"autonomous\"]\n");
+        assert_eq!(
+            held.agent_forbidden(),
+            [Rights::Autonomous, Rights::AllowList]
+        );
+        assert!(held
+            .summary()
+            .iter()
+            .any(|(key, value)| key == "Forbidden agent rights" && value.contains("Allow list")));
+        assert!(Policy::unrestricted().agent_forbidden().is_empty());
     }
 
     #[test]
