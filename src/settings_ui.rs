@@ -167,7 +167,7 @@ impl Category {
         }
     }
 
-    /// Name of the page (its tab, and the title of a section with only this page).
+    /// Name of the page (its tab, and where a search hit is).
     pub fn label(self) -> &'static str {
         tr(self.english_label())
     }
@@ -207,9 +207,8 @@ impl Section {
         Section::Advanced,
     ];
 
-    /// English name (the translation key).
-    pub const fn english_label(self) -> &'static str {
-        match self {
+    pub fn label(self) -> &'static str {
+        tr(match self {
             Section::General => "General",
             Section::Appearance => "Appearance",
             Section::Terminal => "Terminal",
@@ -218,11 +217,7 @@ impl Section {
             Section::Tools => "Tools",
             Section::Plugins => "Plugins",
             Section::Advanced => "Advanced",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        tr(self.english_label())
+        })
     }
 
     /// The pages of the section, in the order of their tabs (the first opens).
@@ -919,9 +914,9 @@ impl State {
                 let changed = category != self.category;
                 // The controls of the new page are others; only a move within the section list
                 // or the tabs of one section keeps the ring.
-                let pages = self.category.section().pages();
-                let tabs = if category.section() == self.category.section() && pages.len() > 1 {
-                    pages.len()
+                let section = self.category.section();
+                let tabs = if category.section() == section {
+                    section.pages().len()
                 } else {
                     0
                 };
@@ -1072,8 +1067,7 @@ impl State {
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Library),
             Message::SearchInput(text) => {
-                let hits = settings_index::search(&text, |feature| self.ready(feature));
-                self.hits = hits;
+                self.hits = settings_index::search(&text, |feature| self.ready(feature));
                 self.search = text;
                 Outcome::Nothing
             }
@@ -1538,10 +1532,8 @@ impl State {
             );
             let heading = if searching {
                 tr("Search results")
-            } else if pages.len() > 1 {
-                self.category.section().label()
             } else {
-                self.category.label()
+                self.category.section().label()
             };
             let title = row![
                 grip(
