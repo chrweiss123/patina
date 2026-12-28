@@ -571,9 +571,11 @@ fn delimited<'t>(text: &'t str, mark: &str) -> Option<(&'t str, &'t str)> {
 /// `[label](url)` at the start of `text` with an http(s) address that may be opened.
 fn link(text: &str) -> Option<(&str, String, &str)> {
     let body = text.strip_prefix('[')?;
-    let (label, after) = body.split_once("](")?;
+    // The label ends at the first bracket: a text of many `[` stays linear.
+    let end = body.find(['[', ']'])?;
+    let (label, after) = (&body[..end], body[end..].strip_prefix("](")?);
     let (url, after) = after.split_once(')')?;
-    (!label.is_empty() && !label.contains('[') && crate::links::validate_link(url).is_ok())
+    (!label.is_empty() && crate::links::validate_link(url).is_ok())
         .then(|| (label, url.to_owned(), after))
 }
 
@@ -740,6 +742,19 @@ mod tests {
         assert!(last
             .iter()
             .any(|span| span.text.contains("[bad](file:///x) ** x**")));
+    }
+
+    #[test]
+    fn many_brackets_take_linear_time() {
+        // Each `[` once searched the whole rest for `](`: minutes for this text.
+        let text = format!("{}[x](https://example.org)", "[".repeat(200_000));
+        let start = std::time::Instant::now();
+        let found = spans(&text);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[1].link.as_deref(), Some("https://example.org"));
+        // A closing bracket ends the label.
+        assert!(spans("[a]b](https://example.org)")[0].link.is_none());
     }
 
     #[test]
