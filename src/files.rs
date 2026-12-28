@@ -433,7 +433,12 @@ pub fn download(
 
 /// A new private file beside the target: `.<name>.<pid>-<n>.part`, 0600, never through a link.
 fn temp_file(dir: &Path, name: &str) -> io::Result<(PathBuf, fs::File)> {
-    let short: String = name.chars().take(100).collect();
+    // Cut by bytes: the whole name must stay within the 255 bytes of a file name.
+    let mut end = name.len().min(100);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    let short = &name[..end];
     for n in 0..100u32 {
         let temp = dir.join(format!(".{short}.{}-{n}.part", std::process::id()));
         match fs::OpenOptions::new()
@@ -846,6 +851,26 @@ mod tests {
         // Lets the writer go.
         drop(open_local(&fifo));
         writer.join().unwrap();
+    }
+
+    #[test]
+    fn a_download_with_a_long_name_of_wide_characters_works() {
+        let host = TempDir::sub("files-host-long");
+        let here = TempDir::sub("files-here-long");
+        // 240 bytes: a valid name, too long for the temporary name if cut by characters.
+        let name = "日".repeat(80);
+        std::fs::write(host.join(&name), b"data").unwrap();
+        let shared = remote(host.path());
+        let copied = download(
+            &shared,
+            &join("/", &name),
+            here.path(),
+            &name,
+            false,
+            &mut |_| {},
+        );
+        assert_eq!(copied, Ok(Copied::Done(4)));
+        assert_eq!(std::fs::read(here.join(&name)).unwrap(), b"data");
     }
 
     #[test]
