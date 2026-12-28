@@ -153,12 +153,8 @@ impl Runbook {
     }
 
     fn text(&mut self, item: Item) {
-        let texts = self
-            .items
-            .iter()
-            .filter(|item| !matches!(item, Item::Step(_)))
-            .count();
-        if texts >= MAX_TEXTS {
+        // Every step has one item; the rest are headings and paragraphs.
+        if self.items.len() - self.steps.len() >= MAX_TEXTS {
             self.problem(Problem::TooManyTexts);
         } else {
             self.items.push(item);
@@ -560,6 +556,11 @@ mod tests {
         assert!(shown.chars().count() <= MAX_TEXT_CHARS + 1);
         let title = parse(&format!("# {}", "t".repeat(500))).title;
         assert!(title.chars().count() <= MAX_TITLE_CHARS + 1);
+        // The largest file of nothing but paragraphs is read in linear time (CPU time, loose).
+        let started = crate::cpu_time::CpuInstant::now();
+        let book = parse(&"p\n\n".repeat(MAX_FILE_BYTES as usize / 3));
+        assert_eq!(book.items.len(), MAX_TEXTS);
+        assert!(started.elapsed().as_millis() < 500, "{:?}", started.elapsed());
     }
 
     fn values(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
