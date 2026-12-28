@@ -677,6 +677,8 @@ pub struct Terminal {
     /// The CSV copy of the table view puts a `'` before cells a spreadsheet would run as a
     /// formula (`table::formula_guard`).
     pub csv_formula_guard: bool,
+    /// A timestamp under the pointer shows in UTC and local time (see `timestamp.rs`).
+    pub time_hover: bool,
 }
 
 /// Host sources for the quick picker and how opened groups are laid out.
@@ -910,6 +912,7 @@ impl Default for Terminal {
             kitty_keyboard: true,
             git_info: true,
             csv_formula_guard: true,
+            time_hover: true,
         }
     }
 }
@@ -1943,6 +1946,11 @@ impl Reader<'_> {
             ("terminal", "csv_formula_guard") => {
                 self.out.terminal.csv_formula_guard =
                     self.boolean(&name, &value, base.terminal.csv_formula_guard);
+                true
+            }
+            ("terminal", "time_hover") => {
+                self.out.terminal.time_hover =
+                    self.boolean(&name, &value, base.terminal.time_hover);
                 true
             }
             ("terminal", "highlight_user_host") => {
@@ -3046,8 +3054,12 @@ pub fn serialize(settings: &Settings) -> String {
     ));
     out.push_str(&format!("git_info = {}\n", settings.terminal.git_info));
     out.push_str(&format!(
-        "csv_formula_guard = {}\n\n",
+        "csv_formula_guard = {}\n",
         settings.terminal.csv_formula_guard
+    ));
+    out.push_str(&format!(
+        "time_hover = {}\n\n",
+        settings.terminal.time_hover
     ));
 
     out.push_str("[shell]\n");
@@ -4193,6 +4205,7 @@ mod tests {
         settings.terminal.scrollback_lines = 123;
         settings.terminal.git_info = false;
         settings.terminal.csv_formula_guard = false;
+        settings.terminal.time_hover = false;
         settings.terminal.copy_on_select = true;
         settings.terminal.highlight_user_host = false;
         settings.terminal.images = false;
@@ -4710,7 +4723,7 @@ mod tests {
         assert_eq!(defaults.interval_ms, 2000);
         assert_eq!(
             defaults.items,
-            ["cpu", "load1", "ram", "net", "vpn", "clock"]
+            ["cpu", "load1", "ram", "net", "vpn", "clock", "clock_other"]
         );
         assert_eq!(defaults.vpn_interfaces, ["cscotun*", "tun*", "vpn*", "wg*"]);
         assert!(defaults.vpn_by_type);

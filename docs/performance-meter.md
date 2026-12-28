@@ -3,7 +3,7 @@
 A small meter in the title bar, between search and broadcast, shows how your
 own computer is doing. It is off by default: turn it on in **Settings,
 Performance meter** (`[meter] enabled`). Switched on, it shows CPU, load
-(1 minute), memory, network down/up, VPN and a UTC clock. Each value has an
+(1 minute), memory, network down/up, VPN, a UTC clock and one with local time. Each value has an
 icon and turns from green to copper to red at thresholds you can change
 (load counts per CPU core, the battery warns when low).
 
@@ -11,7 +11,7 @@ More values can be switched on and ordered there: CPU per core and frequency,
 load 5/15, swap, pressure (PSI cpu/memory/io), network per interface, disk
 rate and fill of a mount, temperature, fans, GPU load and temperature (AMD and
 Intel from `/sys`, NVIDIA through the driver's `libnvidia-ml.so.1`, loaded
-only when a GPU value is on), battery, uptime, a second clock, Patina's own
+only when a GPU value is on), battery, uptime, clocks in more time zones ([Time zones](time-zones.md)), Patina's own
 CPU and memory, and the number of open `ssh`/`tsh` connections started in
 Patina. VPN is "on" when an interface matching `cscotun*`, `tun*`, `vpn*`
 (NetworkManager VPNs such as openconnect/AnyConnect) or `wg*` (or your own

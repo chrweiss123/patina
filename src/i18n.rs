@@ -96,6 +96,7 @@ mod de_store;
 mod de_table;
 mod de_tabs;
 mod de_terminal;
+mod de_time;
 mod de_tips;
 mod de_tmux;
 mod de_transfer;
@@ -108,7 +109,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 97] = [
+const TABLES: [&[(&str, &str)]; 98] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
@@ -181,6 +182,7 @@ const TABLES: [&[(&str, &str)]; 97] = [
     de_compat::ENTRIES,
     de_sessions::ENTRIES,
     de_sharing::ENTRIES,
+    de_time::ENTRIES,
     de_tmux::ENTRIES,
     de_clipboard::ENTRIES,
     de_table::ENTRIES,

@@ -277,6 +277,21 @@ pub const ENTRIES: &[Entry] = &[
     row(Terminal, Some("Log highlighting"), "Highlight log output")
         .key("terminal.log_highlight")
         .keywords(&["ioc", "ip", "hash", "log", "analyse"]),
+    row(
+        Terminal,
+        Some("Log highlighting"),
+        "Timestamps in UTC and local time",
+    )
+    .key("terminal.time_hover")
+    .keywords(&[
+        "utc",
+        "zeitzone",
+        "time zone",
+        "epoch",
+        "unix",
+        "syslog",
+        "zeitstempel",
+    ]),
     part(Terminal, "Notifications"),
     row(Terminal, Some("Notifications"), NOTIFY)
         .key("notifications.enabled")
@@ -387,6 +402,7 @@ pub const ENTRIES: &[Entry] = &[
     row(Meter, None, "Clock")
         .key("meter.clock")
         .keywords(&["utc", "uhr"]),
+    row(Meter, None, "More time zones").keywords(&["zeitzone", "time zone", "tz", "uhr", "clock"]),
     part(Meter, "Shown values"),
     row(Meter, Some("Shown values"), "Network of one interface"),
     row(Meter, None, "Interval")

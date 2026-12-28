@@ -229,6 +229,7 @@ mod test_https;
 mod theme;
 mod themefile;
 mod ticker;
+mod timestamp;
 mod tip;
 mod titlebar;
 mod tmux_app;
@@ -241,6 +242,7 @@ mod transfer_app;
 mod tunnel_app;
 mod tunnel_list;
 mod tunnels;
+mod tzif;
 mod update_check;
 mod updater;
 mod urlhost;
@@ -6244,6 +6246,7 @@ impl App {
             ligatures: self.settings.appearance.ligatures,
             loghl: self.log_highlighter(pane),
             present: self.present_masker(),
+            time_hover: self.settings.terminal.time_hover,
         };
         let id = pane.id;
         let canvas = Element::from(

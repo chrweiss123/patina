@@ -184,6 +184,8 @@ A short tour: [First steps](docs/getting-started.md). More in
   steps, [watch mode](docs/watch-mode.md), [log highlighting](docs/log-highlighting.md)
   with IOC lists, [tables](docs/table-view.md) for CSV and JSON output and
   [case files](docs/case-file.md) with a hash chain
+- **Time zones** (2.1): clocks for more zones in the performance meter, and the pointer over a
+  timestamp shows it in UTC and local time – [Time zones](docs/time-zones.md)
 - **Comfort** (2.0): [workspaces](docs/workspaces.md),
   [presentation mode](docs/presentation-mode.md), a [job overview](docs/job-overview.md),
   [Git info](docs/git-info.md) with a GitHub plugin, a

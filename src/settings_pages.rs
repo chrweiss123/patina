@@ -2263,6 +2263,14 @@ pub fn terminal<'a>(
                         .to_owned(),
                 ),
                 switch(settings.terminal.log_highlight, Change::LogHighlight),
+            ),
+            setting(
+                tr("Timestamps in UTC and local time").to_owned(),
+                Some(
+                    tr("The pointer over a timestamp in the output (ISO 8601, syslog, web server logs, Unix time in seconds or milliseconds) shows it in UTC and in local time. A time without a zone is taken as local time and marked so.")
+                        .to_owned(),
+                ),
+                switch(settings.terminal.time_hover, Change::TimeHover),
             )],
         ),
         section(Some(tr("Notifications")), notification_rows(settings)),

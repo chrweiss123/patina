@@ -222,6 +222,16 @@ fn ioc_list() {
 }
 
 #[test]
+fn timestamp() {
+    run("timestamp", patina_fuzz::timestamp);
+}
+
+#[test]
+fn tzif() {
+    run("tzif", patina_fuzz::tzif);
+}
+
+#[test]
 fn instance() {
     run("instance", patina_fuzz::instance_request);
 }

@@ -57,7 +57,13 @@ pub fn name_of(tz: Option<&str>, localtime: Option<&str>) -> Option<String> {
         .iter()
         .find_map(|prefix| name.strip_prefix(prefix))
         .map_or(name.clone(), str::to_owned);
-    let valid = !name.is_empty()
+    valid_name(&name).then_some(name)
+}
+
+/// Whether `name` can be an IANA zone name (`Europe/Berlin`, `UTC`, `Etc/GMT+1`): a relative
+/// path of plain parts, so it can be looked up under a `zoneinfo` folder safely.
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty()
         && name.len() <= 64
         && !name.starts_with('/')
         && !name.split('/').any(|part| part.is_empty() || part == "." || part == "..")
@@ -65,8 +71,7 @@ pub fn name_of(tz: Option<&str>, localtime: Option<&str>) -> Option<String> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'+'))
         // A POSIX rule (`CET-1CEST`, `EST5EDT`) has digits after letters outside an `Etc/` name.
-        && (name.starts_with("Etc/") || !name.bytes().any(|b| b.is_ascii_digit()));
-    valid.then_some(name)
+        && (name.starts_with("Etc/") || !name.bytes().any(|b| b.is_ascii_digit()))
 }
 
 #[cfg(test)]
