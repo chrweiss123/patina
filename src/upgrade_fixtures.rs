@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The upgrade from 1.0: testdata/upgrade/1.0.1/ holds a config folder and a data folder as
-//! Patina 1.0.1 wrote them (its writers produced every file; see the README there). This version
-//! reads all of it without a notice, keeps every value, needs no migration, and its plugins and
-//! keyring entries work as before.
+//! The upgrades from 1.0 and 2.1: testdata/upgrade/1.0.1/ and testdata/upgrade/2.1.0/ hold a
+//! config folder and a data folder as Patina 1.0.1 and 2.1.0 wrote them (their writers produced
+//! every file; see testdata/upgrade/README.md). This version reads all of it without a notice,
+//! changes nothing on reading, keeps every value when it saves, needs no migration, and the
+//! plugins, their data and the keyring entries work as before.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,9 +12,9 @@ use super::tests::save_side_file;
 use super::*;
 use crate::test_dir::TempDir;
 
-/// The 1.0.1 folders, copied into a temporary home: (config folder `<config home>/patina`, data
-/// folder).
-fn copied(temp: &TempDir) -> (PathBuf, PathBuf) {
+/// The folders of `version`, copied into a temporary home: (config folder
+/// `<config home>/patina`, data folder).
+fn copied(temp: &TempDir, version: &str) -> (PathBuf, PathBuf) {
     fn copy(from: &Path, to: &Path) {
         fs::create_dir_all(to).unwrap();
         for entry in fs::read_dir(from).unwrap() {
@@ -26,7 +27,9 @@ fn copied(temp: &TempDir) -> (PathBuf, PathBuf) {
             }
         }
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/upgrade/1.0.1");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("testdata/upgrade")
+        .join(version);
     let (config, data) = (temp.0.join("config/patina"), temp.0.join("data"));
     copy(&root.join("config"), &config);
     copy(&root.join("data"), &data);
@@ -35,8 +38,13 @@ fn copied(temp: &TempDir) -> (PathBuf, PathBuf) {
 
 #[test]
 fn the_settings_of_1_0_1_load_cleanly_and_keep_every_value() {
+    settings_load_cleanly_and_keep_every_value("1.0.1");
+}
+
+/// The settings of `version`: no notice, no migration, every value written again, a stable save.
+fn settings_load_cleanly_and_keep_every_value(version: &str) -> config::Settings {
     let temp = TempDir::new();
-    let (config_dir, _) = copied(&temp);
+    let (config_dir, _) = copied(&temp, version);
     let path = config_dir.join("config.toml");
     let old = fs::read_to_string(&path).unwrap();
     let report = config::load_from(&path);
@@ -64,12 +72,20 @@ fn the_settings_of_1_0_1_load_cleanly_and_keep_every_value() {
     assert_eq!(again.settings, report.settings);
     config::save(&path, &again.settings, &mut config::Backups::default()).unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), written);
+    report.settings
 }
 
 #[test]
 fn the_lists_of_1_0_1_load_cleanly_and_are_written_back_unchanged() {
+    lists_load_cleanly_and_are_written_back_unchanged("1.0.1");
+}
+
+/// The lists 1.0 already had, in the folder of `version`: no notice, saved again byte for byte.
+fn lists_load_cleanly_and_are_written_back_unchanged(
+    version: &str,
+) -> crate::plugin::repo::RepoFile {
     let temp = TempDir::new();
-    let (config_dir, _) = copied(&temp);
+    let (config_dir, _) = copied(&temp, version);
     for kind in [
         Kind::Hosts,
         Kind::Snippets,
@@ -121,6 +137,7 @@ fn the_lists_of_1_0_1_load_cleanly_and_are_written_back_unchanged() {
     let repos = crate::plugin::repo::parse_repo_file(&old);
     assert_eq!(repos.repos.len(), 2);
     assert_eq!(crate::plugin::repo::serialize_repo_file(&repos), old);
+    repos
 }
 
 /// The plugins of 1.0.1: `alarm-feed` (API 2, unsigned, with network, a token, a secret settings
@@ -129,7 +146,7 @@ fn the_lists_of_1_0_1_load_cleanly_and_are_written_back_unchanged() {
 fn the_plugins_of_1_0_1_are_listed_granted_and_loaded_as_before() {
     use crate::plugin::{install, settings, Right};
     let temp = TempDir::new();
-    let (config_dir, data) = copied(&temp);
+    let (config_dir, data) = copied(&temp, "1.0.1");
     let (installed, problems) = install::list(&data);
     assert!(problems.is_empty(), "{problems:?}");
     let names: Vec<&str> = installed.iter().map(|plugin| plugin.name()).collect();
@@ -198,7 +215,7 @@ fn the_plugins_of_1_0_1_are_listed_granted_and_loaded_as_before() {
 fn the_keyring_items_of_1_0_1_are_found_under_the_same_names() {
     use crate::plugin::secret::{self, MemoryStore, SecretStore, Token};
     let temp = TempDir::new();
-    let (_, data) = copied(&temp);
+    let (_, data) = copied(&temp, "1.0.1");
     let (installed, _) = crate::plugin::install::list(&data);
     let feed = &installed[0];
     // Where 1.0.1 put them: slot `<plugin>` and `<plugin>/<field>`, key `unsigned`.
@@ -223,9 +240,322 @@ fn the_keyring_items_of_1_0_1_are_found_under_the_same_names() {
 #[test]
 fn the_check_of_the_1_0_1_folders_finds_nothing_and_writes_nothing() {
     let temp = TempDir::new();
-    let (config_dir, data) = copied(&temp);
+    let (config_dir, data) = copied(&temp, "1.0.1");
     let before = fs::read_dir(&config_dir).unwrap().count();
     let notices = crate::config_check::notices(&config_dir.join("config.toml"), Some(&data));
     assert!(notices.is_empty(), "{notices:?}");
     assert_eq!(fs::read_dir(&config_dir).unwrap().count(), before);
+}
+
+/// Every file under `dir` with its bytes.
+fn files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = std::collections::BTreeMap::new();
+    let mut todo = vec![dir.to_owned()];
+    while let Some(folder) = todo.pop() {
+        for entry in fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                todo.push(path);
+            } else {
+                found.insert(path.clone(), fs::read(&path).unwrap());
+            }
+        }
+    }
+    found
+}
+
+/// The settings of 2.1, with the keys 2.0 and 2.1 added (each changed from its default).
+#[test]
+fn the_settings_of_2_1_load_cleanly_and_keep_every_value() {
+    let settings = settings_load_cleanly_and_keep_every_value("2.1.0");
+    let defaults = config::Settings::default();
+    assert_eq!(settings.terminal.clipboard_history_minutes, 45);
+    assert!(!settings.terminal.time_hover && defaults.terminal.time_hover);
+    let dialog = settings.general.settings_dialog;
+    assert_eq!(
+        (dialog.width, dialog.height, dialog.x, dialog.y),
+        (1180, 760, 20, 85)
+    );
+    for zone in ["tz:America/New_York", "tz:Asia/Tokyo", "tz:UTC"] {
+        assert!(
+            settings.meter.items.iter().any(|item| item == zone),
+            "{zone}"
+        );
+    }
+}
+
+/// The lists of 2.1 and the files 2.0 and 2.1 added: no notice, saved again byte for byte.
+#[test]
+fn the_lists_of_2_1_load_cleanly_and_are_written_back_unchanged() {
+    let repos = lists_load_cleanly_and_are_written_back_unchanged("2.1.0");
+    // The trusted repository and signing key of 2.1.
+    let team = &repos.repos[0];
+    assert!(repos.trusted.has_repo(team.url.as_str(), &team.key));
+    assert!(repos
+        .trusted
+        .has_key(&crate::plugin::test_sign::TestKey::new(7).key_line()));
+
+    let temp = TempDir::new();
+    let (config_dir, _) = copied(&temp, "2.1.0");
+    let unchanged = |name: &str, old: &str| {
+        let path = config_dir.join(name);
+        assert_eq!(fs::read_to_string(&path).unwrap(), old, "{name}");
+        assert!(!config::backup_path(&path).exists(), "{name}");
+        assert!(!migration_backup_path(&path, 1, 1).exists(), "{name}");
+    };
+
+    let path = config_dir.join("workspaces.toml");
+    let old = fs::read_to_string(&path).unwrap();
+    assert_eq!(needs_migration(Kind::Workspaces, &old), None);
+    let crate::workspaces::Reload::Loaded(loaded) = crate::workspaces::reload_from(&path) else {
+        panic!("workspaces.toml");
+    };
+    assert!(loaded.notices.is_empty(), "{:?}", loaded.notices);
+    assert_eq!(loaded.workspaces.list.len(), 2);
+    let (saved, omitted) =
+        crate::workspaces::save(&path, &loaded.workspaces, &mut config::Backups::default())
+            .unwrap();
+    assert_eq!((saved, omitted), (config::Saved::Written, 0));
+    unchanged("workspaces.toml", &old);
+
+    let path = config_dir.join(crate::host_info::FILE);
+    let old = fs::read_to_string(&path).unwrap();
+    assert_eq!(needs_migration(Kind::HostInfo, &old), None);
+    let parsed = crate::host_info::load(&path).unwrap().unwrap();
+    assert_eq!((parsed.dropped, parsed.newer), (0, None));
+    assert_eq!(parsed.entries.len(), 3);
+    assert_eq!(
+        crate::host_info::save(&path, &parsed.entries).unwrap(),
+        None
+    );
+    unchanged(crate::host_info::FILE, &old);
+
+    let path = config_dir.join(crate::serial::FILE_NAME);
+    let old = fs::read_to_string(&path).unwrap();
+    let parsed = crate::serial::load(&path).unwrap();
+    assert_eq!((parsed.dropped, parsed.newer), (0, false));
+    assert_eq!(parsed.profiles.len(), 2);
+    assert_eq!(crate::serial::save(&path, &parsed.profiles).unwrap(), None);
+    unchanged(crate::serial::FILE_NAME, &old);
+
+    let path = config_dir.join(crate::ai::levels::FILE_NAME);
+    let old = fs::read_to_string(&path).unwrap();
+    let (levels, notices) = crate::ai::levels::load(&path);
+    assert!(notices.is_empty(), "{notices:?}");
+    assert!(levels.on);
+    crate::ai::levels::save(&path, &levels).unwrap();
+    unchanged(crate::ai::levels::FILE_NAME, &old);
+
+    // The connection types of 2.0 in hosts.toml.
+    let hosts = crate::hosts::lists::load_file(&config_dir.join("hosts.toml")).unwrap();
+    assert_eq!(hosts.connections.len(), 4);
+}
+
+/// The plugins of 2.1, all API 3: `alarm-feed` signed from the trusted repository "team-tools"
+/// (network, a channel, notifications), `alarm-hint` reading its channel, `alarm-list` with a
+/// panel, settings and stored data, `github` switched off. Their grants, origins, keys, settings
+/// and stored data are read without a problem and written back unchanged, and they load.
+#[test]
+fn the_plugins_of_2_1_are_listed_granted_and_loaded_as_before() {
+    use crate::plugin::install::{self, Origin};
+    use crate::plugin::{settings, store, Right};
+    let temp = TempDir::new();
+    let (config_dir, data) = copied(&temp, "2.1.0");
+    let before = files(&data);
+    let (installed, problems) = install::list(&data);
+    assert!(problems.is_empty(), "{problems:?}");
+    let names: Vec<&str> = installed.iter().map(|plugin| plugin.name()).collect();
+    assert_eq!(names, ["alarm-feed", "alarm-hint", "alarm-list", "github"]);
+    assert!(installed.iter().all(|plugin| plugin.manifest.api == 3));
+    let rights = |plugin: &install::Installed| -> Vec<Right> {
+        plugin.grants.rights.iter().copied().collect()
+    };
+    let [feed, hint, list, github] = &installed[..] else {
+        unreachable!()
+    };
+    assert_eq!(
+        rights(feed),
+        [Right::Network, Right::ChannelPublish, Right::Notify]
+    );
+    assert_eq!(
+        feed.grants.hosts,
+        ["alarms.example.com".to_owned()].into_iter().collect()
+    );
+    assert_eq!(
+        feed.origin,
+        Origin::Repo {
+            id: "team-tools".into()
+        }
+    );
+    assert!(feed.key.is_some() && feed.grants.enabled);
+    assert_eq!(
+        rights(hint),
+        [Right::Status, Right::Hosts, Right::ChannelRead]
+    );
+    assert_eq!(
+        hint.grants.reads,
+        ["alarm-feed.alarms".to_owned()].into_iter().collect()
+    );
+    assert_eq!(
+        rights(list),
+        [Right::Palette, Right::Status, Right::Network, Right::Panel]
+    );
+    assert_eq!(
+        rights(github),
+        [Right::Palette, Right::Status, Right::PaneGit]
+    );
+    assert!(!github.grants.enabled);
+    assert!([hint, list, github]
+        .iter()
+        .all(|plugin| plugin.key.is_none() && plugin.origin == Origin::File));
+
+    // The settings values: read without a problem, written back unchanged.
+    for plugin in [feed, hint, list] {
+        let path = settings::values_path(config_dir.parent().unwrap(), plugin.name());
+        let old = fs::read_to_string(&path).unwrap();
+        assert_eq!(needs_migration(Kind::PluginSettings, &old), None);
+        let loaded = settings::load(&path, &plugin.manifest.settings);
+        assert!(loaded.problems.is_empty(), "{:?}", loaded.problems);
+        assert_eq!(
+            settings::serialize_values(plugin.name(), &loaded.values),
+            old
+        );
+    }
+    let path = settings::values_path(config_dir.parent().unwrap(), "alarm-list");
+    assert_eq!(
+        settings::load(&path, &list.manifest.settings)
+            .values
+            .0
+            .get("user"),
+        Some(&settings::Value::Text("ops".into()))
+    );
+
+    // The stored data, read as a running plugin reads it; nothing is set aside or rewritten.
+    let kv = store::open(&data, "alarm-list", store::MAX_TOTAL);
+    assert_eq!(
+        kv.get(b"shared/filters").unwrap().as_deref(),
+        Some("disk, -nfs")
+    );
+    assert_eq!(
+        kv.keys(b"").unwrap(),
+        ["filters", "list/cache", "seen", "shared/filters"]
+    );
+    drop(kv);
+    assert_eq!(store::check(&data, "alarm-list"), None);
+    assert_eq!(files(&data), before);
+
+    // The choices and origins are written back as they were.
+    for plugin in &installed {
+        let path = plugin.dir.join("grants.toml");
+        let old = fs::read_to_string(&path).unwrap();
+        assert_eq!(needs_migration(Kind::Grants, &old), None);
+        install::save_grants(plugin).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), old, "{}", plugin.name());
+        let origin = fs::read_to_string(plugin.dir.join("origin.toml")).unwrap();
+        assert_eq!(plugin.origin.serialize(), origin, "{}", plugin.name());
+    }
+    assert_eq!(files(&data), before);
+
+    // Every module passes the checks before loading (the signed one with the remembered key),
+    // and runs in this version's runtime.
+    let keys = install::read_keys(&data).unwrap();
+    let runtime = crate::plugin_rt::Runtime::start().unwrap();
+    let timeout = std::time::Duration::from_secs(30);
+    for plugin in &installed {
+        let wasm = install::load_wasm(plugin, &keys).unwrap();
+        runtime
+            .load_with(plugin.name(), wasm, timeout, plugin.manifest.api, None)
+            .unwrap();
+    }
+    let answer =
+        crate::plugin::Caller::call(&runtime, "alarm-list", b"{}".to_vec(), timeout).unwrap();
+    assert_eq!(answer, b"{}");
+}
+
+/// The team library of 2.1 (what was synced, with a snippet and a plugin store entry): read
+/// without a problem and written back unchanged.
+#[test]
+fn the_team_library_of_2_1_is_read_and_written_back_unchanged() {
+    let temp = TempDir::new();
+    let (_, data) = copied(&temp, "2.1.0");
+    let dir = data.join(crate::library::store::DIR);
+    let path = dir.join("ops-team").join(crate::library::store::FILE);
+    let old = fs::read(&path).unwrap();
+    let (libraries, unreadable) = crate::library::store::load_all(&dir);
+    assert_eq!((libraries.len(), unreadable), (1, 0));
+    let library = &libraries[0];
+    assert_eq!(
+        (library.id.as_str(), library.name.as_str()),
+        ("ops-team", "Ops team")
+    );
+    assert!(library.fetch_at_start && library.commit.is_some());
+    assert_eq!(library.items.len(), 3);
+    assert_eq!(
+        library.items["plugin-data/alarm-list/shared%2Ffilters.txt"].local,
+        "shared/filters"
+    );
+    crate::library::store::save(&dir, library).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), old);
+}
+
+/// `patina --check-config` (what the package upgrade job of the CI runs) finds nothing in the
+/// 2.1 folders and changes no file in them.
+#[test]
+fn the_check_of_the_2_1_folders_finds_nothing_and_writes_nothing() {
+    let temp = TempDir::new();
+    let (config_dir, data) = copied(&temp, "2.1.0");
+    let before = files(&temp.0);
+    let notices = crate::config_check::notices(&config_dir.join("config.toml"), Some(&data));
+    assert!(notices.is_empty(), "{notices:?}");
+    assert_eq!(files(&temp.0), before);
+}
+
+/// The files the check reads since 2.2 (host info, serial consoles, AI levels, stored plugin
+/// data, team libraries), broken: one notice each, and still no file changes (a broken store
+/// is not set aside, as a start would do).
+#[test]
+fn the_check_reports_broken_2_1_files_without_changing_them() {
+    let temp = TempDir::new();
+    let (config_dir, data) = copied(&temp, "2.1.0");
+    let append = |path: PathBuf, text: &str| {
+        let old = fs::read_to_string(&path).unwrap();
+        fs::write(path, old + text).unwrap();
+    };
+    append(
+        config_dir.join("host-info.toml"),
+        "\n[[info]]\nname = \"\"\n",
+    );
+    append(
+        config_dir.join("serial.toml"),
+        "\n[[serial]]\nname = \"x\"\n",
+    );
+    append(
+        config_dir.join("ai-levels.toml"),
+        "\n[[host]]\nlevel = \"secret\"\n",
+    );
+    let store = crate::plugin::store::dir(&data, "alarm-list").join(crate::plugin::store::FILE);
+    fs::write(&store, "{\"version\":2,\"entries\":{}}").unwrap();
+    fs::write(
+        data.join("library/ops-team")
+            .join(crate::library::store::FILE),
+        "{}",
+    )
+    .unwrap();
+    let before = files(&temp.0);
+    let notices = crate::config_check::notices(&config_dir.join("config.toml"), Some(&data));
+    assert_eq!(notices.len(), 5, "{notices:#?}");
+    for (notice, part) in notices.iter().zip([
+        "host-info.toml",
+        "serial.toml",
+        "ai-levels.toml",
+        "alarm-list",
+        "library",
+    ]) {
+        assert!(notice.contains(part), "{notice}");
+    }
+    assert_eq!(files(&temp.0), before);
+    fs::write(&store, "not json").unwrap();
+    let notices = crate::config_check::notices(&config_dir.join("config.toml"), Some(&data));
+    assert!(notices[3].contains("cannot be used"), "{notices:#?}");
+    assert!(store.exists());
 }

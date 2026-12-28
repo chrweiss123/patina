@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "selections": [
+    {
+      "name": "DNS live",
+      "hosts": [
+        "dns-live-01",
+        "dns-live-02"
+      ],
+      "patterns": [
+        "dns-*"
+      ]
+    },
+    {
+      "name": "Web",
+      "hosts": [
+        "web01.example.org"
+      ],
+      "patterns": []
+    },
+    {
+      "name": "Databases",
+      "hosts": [],
+      "patterns": [
+        "db*",
+        "*-db-*"
+      ]
+    }
+  ]
+}

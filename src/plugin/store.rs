@@ -648,6 +648,22 @@ fn folders_ok(path: &Path) -> bool {
     })
 }
 
+/// Why the store file of plugin `name` would not be used, for `patina --check-config` (read
+/// only: nothing is set aside); `None` when it is missing or usable.
+pub fn check(data_dir: &Path, name: &str) -> Option<Unreadable> {
+    let path = dir(data_dir, name).join(FILE);
+    if !folders_ok(&path) {
+        return Some(Unreadable::Corrupt(
+            "the data folder is not a plain folder".to_owned(),
+        ));
+    }
+    match read(&path) {
+        Ok(None) => None,
+        Ok(Some(bytes)) => parse(&bytes).err(),
+        Err(error) => Some(Unreadable::Corrupt(error.to_string())),
+    }
+}
+
 /// The bytes of the store file; `None` when it is missing. A link, a FIFO or anything else
 /// that is not a regular file reads as a file that is not a store file (empty bytes).
 fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {

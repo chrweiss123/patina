@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Every night on main (and by hand): the full CI (ci.yml) with every smoke image, the upgrade
-# from 1.x, the three-hour soak test and 15 minutes of fuzzing per target. New advisories
+# Every night on main (and by hand): the full CI (ci.yml) with every smoke image, the upgrades
+# from 1.x and 2.1, the three-hour soak test and 15 minutes of fuzzing per target. New advisories
 # show up here without a push.
 name: Nightly
 

@@ -1,0 +1,28 @@
+# Patina workspaces. Switch with Ctrl+Shift+Alt+W or "Switch workspace…" in the command palette.
+# layout: the name of a saved layout; its tabs open next to the ones there are.
+# hosts: [user@]host entries, host_lists: names of host lists; they fill the "Open hosts"
+# dialog and connect only when you press Open. snippets: the snippets offered (none: all).
+# env: NAME=value for new local shells. Plain text: do not store secrets here.
+# Example: env = ["KUBECONFIG=/home/me/.kube/lab"]
+version = 1
+
+[[workspace]]
+name = "Lab west"
+layout = "Ops"
+hosts = [
+    "web1",
+    "root@db.lab",
+]
+host_lists = [
+    "Lab hosts",
+]
+snippets = [
+    "Disk usage",
+]
+env = [
+    "KUBECONFIG=/home/me/.kube/lab",
+    "STAGE=a=b c",
+]
+
+[[workspace]]
+name = "Empty"

@@ -113,7 +113,7 @@ to the whole section in `CHANGELOG.md` at the tag.
 The tag starts the full CI run (`.github/workflows/ci.yml`, which calls `checks.yml`,
 `docs.yml` and at the end `release.yml`): tests (also on Arch Linux in German), stress
 tests, formatting and clippy, cargo-deny and cargo-audit, fuzzing, the packages (.deb, .rpm,
-Arch, tarball, AppImage) with smoke tests on every target system, the upgrade from 1.x, the
+Arch, tarball, AppImage) with smoke tests on every target system, the upgrades from 1.x and 2.1, the
 example plugins and a dry run of the package repositories. `gh workflow run ci.yml --ref
 <branch> -f release_dry_run=true` runs the same on a branch, and the release job on its
 artifacts without the environment `release`: nothing is signed or published. The jobs that build what is
@@ -232,8 +232,8 @@ ones under "After the release" right after it.
 
 ### Migration
 
-- [ ] The CI job "Upgrade from 1.x" is green: the last release of the previous major installed
-  from the package repositories, its files from `testdata/upgrade/` in place, then the new
+- [ ] The CI jobs "Upgrade from <old>" are green: the last 1.x and the last 2.1 release installed
+  from the package repositories, their files from `testdata/upgrade/` in place, then the new
   package installed over it (`ci/upgrade-check.sh`: read without a problem, nothing changed).
 
 ### Documentation

@@ -44,6 +44,11 @@ this version cannot use stays off, and a notice names it and says what to do.
 `patina --check-config` reads everything as a start does and prints any
 problem, without writing anything.
 
+From 2.1 to 2.2 the same holds: the settings (also those 2.1 added), host
+info, workspaces, team libraries and the plugins with their rights, settings,
+stored data and trusted repositories are taken over as they are, without a
+conversion.
+
 ## What's new
 
 After an update Patina shows a card once with the changes since the version you

@@ -1761,9 +1761,10 @@ for a change to the documentation alone only the documentation checks):
   `ci/test_release_caches.py`.
 - The package repositories are built in a dry run with a throwaway key and
   installed from on six systems, which must refuse a tampered copy because of
-  its signature. On five systems the last 1.x release from the package
-  repositories is upgraded to the new packages; the new Patina must read a
-  1.0.1 configuration (`patina --check-config`) without changing it.
+  its signature. On five systems the last 1.x and the last 2.1 release from the
+  package repositories are upgraded to the new packages; the new Patina must
+  read a 1.0.1 and a 2.1.0 configuration (`patina --check-config`) without
+  changing it.
 - A release is only published when the tests, stress tests, conformance
   tests, lint, dependency checks, fuzzing, packages, smoke and upgrade tests,
   plugin examples, the documentation and the repository build and smoke tests pass,
