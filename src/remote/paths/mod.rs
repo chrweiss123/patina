@@ -25,6 +25,7 @@ pub mod remote_end;
 pub mod rendezvous;
 pub mod shell_proto;
 pub mod shells;
+pub mod shells_client;
 
 use relays::Addr;
 

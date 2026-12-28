@@ -244,7 +244,13 @@ impl Service for ShellService {
                     buf.truncate(n);
                     out.push((*session, ShellMsg::Output(buf).encode()));
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                // The end of the shell comes as the child event, not as the end of the output.
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if a.pty.next_child_event().is_some() {
+                        out.push((*session, ShellMsg::Exit.encode()));
+                        *slot = None;
+                    }
+                }
                 Err(_) => {
                     out.push((*session, ShellMsg::Exit.encode()));
                     *slot = None;
