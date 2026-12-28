@@ -348,13 +348,14 @@ impl Link {
         program: &str,
         args: &[String],
     ) -> io::Result<(Link, futures_mpsc::UnboundedReceiver<LinkEvent>)> {
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        command
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .process_group(0)
-            .spawn()?;
+            .process_group(0);
+        let mut child = crate::subprocess::retry_busy(|| command.spawn())?;
         let (Some(stdin), Some(stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {

@@ -858,7 +858,7 @@ fn spawn_shell(shared: &Arc<Shared>, conn: Conn, req: SpawnRequest) {
         drain_on_exit: false,
         env: req.env.into_iter().collect(),
     };
-    let pty = match tty::new(&options, window_size(req.size), 0) {
+    let pty = match crate::subprocess::retry_busy(|| tty::new(&options, window_size(req.size), 0)) {
         Ok(pty) => pty,
         Err(err) => {
             drop(registry);

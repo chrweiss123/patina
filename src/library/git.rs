@@ -235,8 +235,7 @@ impl Git {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = command
-            .spawn()
+        let mut child = crate::subprocess::retry_busy(|| command.spawn())
             .map_err(|err| GitError::Start(err.to_string()))?;
         if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
             std::thread::spawn(move || {

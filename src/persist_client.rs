@@ -366,7 +366,7 @@ fn start_daemon() -> io::Result<()> {
             Ok(())
         });
     }
-    let mut child = command.spawn()?;
+    let mut child = crate::subprocess::retry_busy(|| command.spawn())?;
     // The service runs on after the window; this only collects its exit status.
     std::thread::Builder::new()
         .name("sessions-reaper".to_owned())

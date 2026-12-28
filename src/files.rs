@@ -151,19 +151,19 @@ pub fn argv(launch: &Launch, sharing: &[String]) -> Result<(String, Vec<String>)
 /// Starts `program args` (no shell, its own process group) and says hello over SFTP. Its
 /// error output says why when that fails.
 pub fn connect(program: &str, args: &[String]) -> Result<Session, String> {
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .process_group(0)
-        .spawn()
-        .map_err(|err| {
-            fill(
-                tr("ssh could not be started: {error}"),
-                &[("error", &hosts::printable(&err.to_string()))],
-            )
-        })?;
+        .process_group(0);
+    let mut child = crate::subprocess::retry_busy(|| command.spawn()).map_err(|err| {
+        fill(
+            tr("ssh could not be started: {error}"),
+            &[("error", &hosts::printable(&err.to_string()))],
+        )
+    })?;
     let (Some(stdin), Some(stdout), Some(stderr)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
