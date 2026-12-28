@@ -299,7 +299,7 @@ pub enum Stop {
     User,
     /// A run ended with this exit code and "Stop when a run fails" was on.
     Failed(i32),
-    /// The pane is on a live host now, and the start was not confirmed for one.
+    /// The pane is on a live host now, and the start was not confirmed for that one.
     Live,
     /// The pane's program ended.
     Ended,
@@ -321,8 +321,8 @@ pub struct Watch {
     pub interval: Duration,
     /// Stop when a run reports an exit code other than 0.
     pub stop_on_error: bool,
-    /// The user confirmed running it on a live host.
-    pub live_confirmed: bool,
+    /// The live host the user confirmed running it on (`None`: confirmed for none).
+    pub live_confirmed: Option<String>,
     pub phase: Phase,
     /// The due run waits: the shell does not wait for a command with an empty command line.
     pub waiting: bool,
@@ -339,7 +339,7 @@ impl Watch {
         command: String,
         interval: Duration,
         stop_on_error: bool,
-        live_confirmed: bool,
+        live_confirmed: Option<String>,
         now: Instant,
     ) -> Self {
         Self {
@@ -568,7 +568,7 @@ mod tests {
                 "x".into(),
                 Duration::from_secs(5),
                 stop_on_error,
-                false,
+                None,
                 start,
             );
             assert!(watch.due(start));
@@ -591,7 +591,7 @@ mod tests {
     #[test]
     fn a_lost_run_leaves_no_result() {
         let start = Instant::now();
-        let mut watch = Watch::new("x".into(), Duration::from_secs(2), true, false, start);
+        let mut watch = Watch::new("x".into(), Duration::from_secs(2), true, None, start);
         watch.sent(4, start);
         watch.lost();
         assert!(watch.history.is_empty());

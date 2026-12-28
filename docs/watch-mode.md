@@ -65,7 +65,7 @@ Full-screen programs (vim, less) hold the screen: no run is sent then.
   the live host guard the command matches, if any), and **Start watch** stays
   disabled until you switch on **Run it on the live host**.
 - If the pane goes to a live host later (for example you start ssh to one
-  between two runs), a watch that was not confirmed for a live host stops
-  before its next run.
+  between two runs), a watch that was not confirmed for that live host stops
+  before its next run. A confirmation holds only for the host the form named.
 - Nothing runs before you press **Start watch**. A watch never starts by
   itself: not at launch, not from a session, a layout, a rule or a plugin.

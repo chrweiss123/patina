@@ -687,7 +687,7 @@ mod tests {
     #[test]
     fn stepping_through_the_runs_stays_within_the_history() {
         let start = Instant::now();
-        let mut watch = Watch::new("x".into(), Duration::from_secs(1), false, false, start);
+        let mut watch = Watch::new("x".into(), Duration::from_secs(1), false, None, start);
         for output in ["a", "b", "c"] {
             watch.sent(1, start);
             watch.finished(Some(0), output.into(), false, SystemTime::now());

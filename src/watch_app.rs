@@ -191,19 +191,23 @@ impl App {
         task
     }
 
+    /// The live host `pane` is on, as the form names it; `None` when the guard does not count
+    /// the pane as live.
+    fn watch_live_host(&self, pane: &Pane) -> Option<String> {
+        self.guard_live(pane).then(|| {
+            pane.host
+                .clone()
+                .or_else(|| pane.prompt.current().map(|identity| identity.host.clone()))
+                .or_else(|| pane.foreground_connection().map(|seen| seen.host))
+                .unwrap_or_else(|| Self::pane_label(pane))
+        })
+    }
+
     /// The live host `pane` is on, with the guard's rule `command` matches; `None` when the
     /// guard does not count the pane as live.
     fn watch_live_note(&self, pane: &Pane, command: &str) -> Option<LiveNote> {
-        if !self.guard_live(pane) {
-            return None;
-        }
-        let host = pane
-            .host
-            .clone()
-            .or_else(|| pane.prompt.current().map(|identity| identity.host.clone()))
-            .unwrap_or_else(|| Self::pane_label(pane));
         Some(LiveNote {
-            host,
+            host: self.watch_live_host(pane)?,
             rule: self.watch_rule(command),
         })
     }
@@ -257,9 +261,10 @@ impl App {
         }
     }
 
-    /// "Start watch" in the form: checked once more (the pane may have turned live since the
-    /// form opened: then the form asks first), then the watch replaces any old one of the pane
-    /// and its first run goes out right away if the shell waits.
+    /// "Start watch" in the form: checked once more (the pane may have turned live, or gone to
+    /// another live host, since the form opened: then the form asks first), then the watch
+    /// replaces any old one of the pane and its first run goes out right away if the shell
+    /// waits.
     fn start_watch(&mut self) -> Task<Message> {
         let Some(card) = &self.w.watch_card else {
             return Task::none();
@@ -277,16 +282,17 @@ impl App {
         ) else {
             return Task::none();
         };
-        let (stop_on_error, live_confirmed, asked) = (
+        let (stop_on_error, confirmed, asked) = (
             setup.stop_on_error,
             setup.confirm_live,
-            setup.live.is_some(),
+            setup.live.as_ref().map(|live| live.host.clone()),
         );
         let Some(pane) = self.any_pane(id).filter(|pane| pane.status.is_running()) else {
             self.w.watch_card = None;
             return Task::none();
         };
-        if !asked {
+        let live = self.watch_live_host(pane);
+        if live.is_some() && live != asked {
             if let Some(live) = self.watch_live_note(pane, &command) {
                 if let Some(Mode::Setup(setup)) =
                     self.w.watch_card.as_mut().map(|card| &mut card.mode)
@@ -301,7 +307,7 @@ impl App {
             command,
             Duration::from_secs(interval),
             stop_on_error,
-            asked && live_confirmed,
+            live.filter(|_| confirmed),
             Instant::now(),
         );
         self.watches.insert(id, watch);
@@ -371,8 +377,13 @@ impl App {
                         }
                     }
                     Phase::Due(_) if !watch.due(now) => continue,
-                    // Checked before every run: the pane may have gone to a live host.
-                    Phase::Due(_) if !watch.live_confirmed && self.guard_live(pane) => {
+                    // Checked before every run: the pane may have gone to a live host, or to
+                    // another one than the start was confirmed for.
+                    Phase::Due(_)
+                        if self
+                            .watch_live_host(pane)
+                            .is_some_and(|host| watch.live_confirmed.as_ref() != Some(&host)) =>
+                    {
                         Step::Stop(Stop::Live)
                     }
                     Phase::Due(_) => match self.watch_prompt(pane) {
@@ -733,7 +744,10 @@ mod tests {
         assert!(app.w.watch_card.is_some());
         card(&mut app, CardMsg::ConfirmLive(true));
         card(&mut app, CardMsg::Start);
-        assert!(app.watches[&pane].live_confirmed);
+        assert_eq!(
+            app.watches[&pane].live_confirmed.as_deref(),
+            Some("db-live-1")
+        );
         assert_eq!(app.watches[&pane].runs, 1);
     }
 
@@ -761,6 +775,37 @@ mod tests {
         app.watch_tick(start + Duration::from_secs(2));
         assert_eq!(app.watches[&pane].stopped, Some(Stop::Live));
         assert_eq!(app.watches[&pane].runs, 1);
+    }
+
+    #[test]
+    fn a_watch_confirmed_for_one_live_host_stops_on_another() {
+        let mut app = app();
+        let pane = app.focused().id;
+        prompt(&mut app, pane);
+        {
+            let found = app.pane_mut(pane).expect("pane");
+            found.live = true;
+            found.host = Some("db-live-1".into());
+        }
+        form(&mut app, pane, "date", false);
+        card(&mut app, CardMsg::ConfirmLive(true));
+        card(&mut app, CardMsg::Start);
+        let start = Instant::now();
+        wait_for(&app, pane, "$ date");
+        answer(&mut app, pane, "Mon", 0);
+        app.watch_tick(start);
+        assert_eq!(app.watches[&pane].history.len(), 1);
+        // Still the confirmed host: the next run goes out.
+        app.watch_tick(start + Duration::from_secs(1));
+        assert_eq!(app.watches[&pane].runs, 2);
+        wait_count(&app, pane, "$ date", 2);
+        answer(&mut app, pane, "Tue", 0);
+        app.watch_tick(start + Duration::from_secs(1));
+        // Another live host: stopped before the next run.
+        app.pane_mut(pane).expect("pane").host = Some("db-live-2".into());
+        app.watch_tick(start + Duration::from_secs(2));
+        assert_eq!(app.watches[&pane].stopped, Some(Stop::Live));
+        assert_eq!(app.watches[&pane].runs, 2);
     }
 
     #[test]

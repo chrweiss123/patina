@@ -817,7 +817,8 @@ every key.
   user entered into that pane's own shell at the chosen interval, only after
   the user pressed Start, never to other panes and never during a question
   about the pane. On a live host it starts only after the user confirmed it in
-  the form; a pane that becomes live later stops the watch. Output stays in
+  the form, and only for that host; a pane that becomes live later, or moves
+  to another live host, stops the watch. Output stays in
   memory (at most 100 runs / 4 MiB) and is not written to disk.
 - **Log highlighting** (off by default) colours text in the terminal and
   nothing else. Program output can never trigger an action through it. The

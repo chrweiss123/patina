@@ -569,7 +569,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
                     format!("ping {SAMPLE}"),
                     std::time::Duration::from_secs(2),
                     false,
-                    false,
+                    None,
                     now,
                 );
                 for output in [format!("{SAMPLE}\n"), format!("{SAMPLE} again\n")] {
@@ -1122,7 +1122,7 @@ fn presentation_mode_masks_bars_headers_menus_and_notices() {
                 format!("ping {SAMPLE}"),
                 std::time::Duration::from_secs(2),
                 false,
-                false,
+                None,
                 std::time::Instant::now(),
             );
             app.watches.insert(target.pane, watch);
