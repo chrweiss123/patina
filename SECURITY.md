@@ -1051,7 +1051,9 @@ every key.
   tabs (a shell without bracketed paste completes at them and joins words), and a
   command with letters beyond ASCII only goes to a shell with bracketed paste (an
   older line editor in a C locale reads such bytes as Meta keys that edit the
-  line). The read-only
+  line). The same holds for every text a rule, runbook step, snippet or plugin
+  sends with Enter into a shell without bracketed paste: tabs go as spaces, text
+  with letters beyond ASCII is not sent. The read-only
   check and the final check before writing apply at every level, and
   `[ai] agent_forbid` in the system policy forbids levels (a value it does not
   understand forbids all but "read").

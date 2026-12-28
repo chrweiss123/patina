@@ -2015,4 +2015,47 @@ mod tests {
         );
         assert_eq!(toast(&app), "Rule “note”: Look");
     }
+
+    #[test]
+    fn automated_sends_into_a_shell_without_bracketed_paste_carry_no_tab_and_no_meta_bytes() {
+        let mut app = app();
+        let pane = app.focused().id;
+        let session = &app.any_pane(pane).expect("pane").session;
+        let _ = session.take_sent();
+        // A tab would complete and join words: it goes as a space.
+        app.deliver(&[pane], b"find . -\tname x", Origin::Snippet(pane, true));
+        let sent = app.any_pane(pane).unwrap().session.take_sent();
+        assert_eq!(sent, b"find . - name x\r");
+        // Letters beyond ASCII would be read as Meta keys: nothing goes, a notice says why.
+        app.deliver(
+            &[pane],
+            "grep 'Prüfung' x".as_bytes(),
+            Origin::Snippet(pane, true),
+        );
+        assert!(app.any_pane(pane).unwrap().session.take_sent().is_empty());
+        let toast = app.w.toast.as_ref().map(|toast| toast.text.clone());
+        assert!(toast.is_some_and(|text| text.contains("bracketed paste")));
+        // Text that waits in the command line (no Enter, one line) goes as it is: the user sees
+        // it before pressing Enter.
+        app.deliver(
+            &[pane],
+            "Prüfung\t".as_bytes(),
+            Origin::Snippet(pane, false),
+        );
+        assert_eq!(
+            app.any_pane(pane).unwrap().session.take_sent(),
+            "Prüfung\t".as_bytes()
+        );
+        // With bracketed paste the shell takes the text as it is.
+        feed_session(&app.any_pane(pane).unwrap().session, "\x1b[?2004h");
+        app.deliver(
+            &[pane],
+            "grep 'Prüfung'\tx".as_bytes(),
+            Origin::Snippet(pane, true),
+        );
+        assert_eq!(
+            app.any_pane(pane).unwrap().session.take_sent(),
+            "\x1b[200~grep 'Prüfung'\tx\x1b[201~\r".as_bytes()
+        );
+    }
 }
