@@ -109,6 +109,13 @@ tunnel. A profile without DNS servers resolves no names in the pane.
 The shell runs as your user, with the same files and folders. `sudo` and other
 programs that change the user do not work inside (the namespace maps only your user).
 
+The namespace separates the network, not local services: a program in the pane can
+still use socket files of programs outside it, and what they send goes over the
+normal network. An ssh `ControlMaster` connection opened outside the pane is
+reused by `ssh` inside it (use `-o ControlPath=none` or a separate `ControlPath`
+in the pane), and D-Bus, `systemd-run --user` or a running browser act outside the
+tunnel too.
+
 ## Status and errors
 
 - **starting…**: the namespace and the tunnel are being set up.

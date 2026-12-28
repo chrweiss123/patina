@@ -760,10 +760,21 @@ pub(crate) fn namespaces_work() -> bool {
 /// code. The child never returns into the test harness.
 #[cfg(test)]
 pub(crate) fn in_child(body: impl FnOnce() -> i32) -> i32 {
+    // SAFETY: getpid cannot fail.
+    let parent = unsafe { libc::getpid() };
     // SAFETY: fork in a test; the child only runs `body` and leaves with `_exit`.
     let pid = unsafe { libc::fork() };
     assert!(pid >= 0, "fork");
     if pid == 0 {
+        // A child left behind by a failed test would keep the harness's output pipes open (and
+        // `cargo test` waiting) forever: it dies with the test process.
+        // SAFETY: plain prctl/getppid/_exit calls.
+        unsafe {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            if libc::getppid() != parent {
+                libc::_exit(102);
+            }
+        }
         let code = std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)).unwrap_or(101);
         // SAFETY: ends the child without running the harness's exit handlers.
         unsafe { libc::_exit(code) };

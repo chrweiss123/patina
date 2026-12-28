@@ -49,8 +49,9 @@ pub struct PeerConfig {
 pub struct Config {
     pub private_key: [u8; 32],
     pub peers: Vec<PeerConfig>,
-    /// The local address of the UDP socket (`None`: any port).
-    pub bind: Option<SocketAddr>,
+    /// An already bound UDP socket for the first peer (`None`: any port). A socket, not an
+    /// address: an address freed and bound again can be taken by another program meanwhile.
+    pub bind: Option<UdpSocket>,
 }
 
 impl Drop for Config {
@@ -154,16 +155,18 @@ struct Live {
 }
 
 /// Starts the engine for `device` (the tunnel device) on a thread of its own.
-pub fn start(device: OwnedFd, config: Config) -> io::Result<Handle> {
+pub fn start(device: OwnedFd, mut config: Config) -> io::Result<Handle> {
     set_nonblocking(device.as_raw_fd())?;
     let secret = StaticSecret::from(config.private_key);
     let mut peers = Vec::with_capacity(config.peers.len());
     for (index, peer) in config.peers.iter().enumerate() {
-        let local = config.bind.unwrap_or_else(|| match peer.endpoint {
-            Some(SocketAddr::V6(_)) => SocketAddr::from(([0u16; 8], 0)),
-            _ => SocketAddr::from(([0u8; 4], 0)),
-        });
-        let socket = UdpSocket::bind(local)?;
+        let socket = match config.bind.take() {
+            Some(socket) => socket,
+            None => UdpSocket::bind(match peer.endpoint {
+                Some(SocketAddr::V6(_)) => SocketAddr::from(([0u16; 8], 0)),
+                _ => SocketAddr::from(([0u8; 4], 0)),
+            })?,
+        };
         if let Some(endpoint) = peer.endpoint {
             socket.connect(endpoint)?;
         }
@@ -322,7 +325,8 @@ fn run(
             }
         }
         for (slot, index) in (1..fds.len()).zip(0..) {
-            if fds[slot].revents & libc::POLLIN == 0 {
+            // POLLERR alone is a pending ICMP error: only a read clears it, else poll spins.
+            if fds[slot].revents & (libc::POLLIN | libc::POLLERR) == 0 {
                 continue;
             }
             let peer = &mut peers[index];
@@ -498,9 +502,29 @@ pub(crate) mod tests {
                     return 22;
                 }
                 drop(device);
-                let Ok((mut stream, _)) = listener.accept() else {
+                // Bounded: when the other side never comes, the child must still end.
+                if listener.set_nonblocking(true).is_err() {
                     return 23;
+                }
+                let until = Instant::now() + Duration::from_secs(30);
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(e)
+                            if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < until =>
+                        {
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
+                        Err(_) => return 23,
+                    }
                 };
+                if stream.set_nonblocking(false).is_err()
+                    || stream
+                        .set_read_timeout(Some(Duration::from_secs(10)))
+                        .is_err()
+                {
+                    return 23;
+                }
                 let mut asked = [0u8; 4];
                 if stream.read_exact(&mut asked).is_err() || &asked != b"ping" {
                     return 24;
@@ -512,9 +536,10 @@ pub(crate) mod tests {
             })
         });
         let (server_device, _) = ns::receive_report(&patina_s).expect("the fake peer's device");
+        // The engine gets the bound socket itself: a port freed and bound again could be taken
+        // by another test in between.
         let server_udp = UdpSocket::bind("127.0.0.1:0").unwrap();
         let server_addr = server_udp.local_addr().unwrap();
-        drop(server_udp);
         let server_engine = start(
             server_device,
             Config {
@@ -526,7 +551,7 @@ pub(crate) mod tests {
                     allowed: vec![Cidr::parse("10.99.0.2/32").unwrap()],
                     keepalive: None,
                 }],
-                bind: Some(server_addr),
+                bind: Some(server_udp),
             },
         )
         .unwrap();
@@ -585,6 +610,52 @@ pub(crate) mod tests {
         assert_eq!(status.state, State::Connected);
         assert!(status.sent > 0 && status.received > 0, "{status:?}");
         drop(server_engine);
+    }
+
+    /// CPU time (clock ticks) of this process's threads named `vpn-engine`.
+    fn engine_ticks() -> u64 {
+        std::fs::read_dir("/proc/self/task")
+            .unwrap()
+            .flatten()
+            .filter_map(|task| std::fs::read_to_string(task.path().join("stat")).ok())
+            .filter(|stat| stat.contains("(vpn-engine)"))
+            .map(|stat| {
+                let fields: Vec<&str> = stat.rsplit_once(')').unwrap().1.split(' ').collect();
+                // utime and stime: fields 14 and 15 of the whole line.
+                fields[12].parse::<u64>().unwrap() + fields[13].parse::<u64>().unwrap()
+            })
+            .sum()
+    }
+
+    /// A peer whose port is closed answers with ICMP "port unreachable": the engine reads the
+    /// error off the socket instead of spinning on it until the next send.
+    #[test]
+    fn an_unreachable_peer_does_not_make_the_engine_spin() {
+        let closed = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let endpoint = closed.local_addr().unwrap();
+        drop(closed);
+        let (ours, _theirs) = std::os::unix::net::UnixDatagram::pair().unwrap();
+        let before = engine_ticks();
+        let engine = start(
+            ours.into(),
+            Config {
+                private_key: keypair(7).0,
+                peers: vec![PeerConfig {
+                    public_key: keypair(9).1,
+                    preshared: None,
+                    endpoint: Some(endpoint),
+                    allowed: vec![Cidr::parse("0.0.0.0/0").unwrap()],
+                    keepalive: None,
+                }],
+                bind: None,
+            },
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_secs(2));
+        let used = engine_ticks().saturating_sub(before);
+        drop(engine);
+        // An idle engine wakes ten times a second; a spinning one uses the whole 2 s (200).
+        assert!(used < 50, "the engine used {used} ticks of CPU in 2 s");
     }
 
     /// With a wrong key the peer never answers: the status says so, and nothing reaches the
