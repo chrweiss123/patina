@@ -553,10 +553,7 @@ fn panel_defs(
         if !valid_name(&id) || panels.iter().any(|known| known.id == id) {
             return Err(ManifestError::Invalid("panel.id"));
         }
-        let title = required(
-            one_line_text(draft.title.map(Value::Str), "panel.title", MAX_TITLE)?,
-            "panel.title",
-        )?;
+        let title = required_line(draft.title.map(Value::Str), "panel.title", MAX_TITLE)?;
         let title_de = one_line_text(draft.title_de.map(Value::Str), "panel.title_de", MAX_TITLE)?;
         panels.push(CommandDef {
             id,
@@ -580,20 +577,18 @@ fn one_line_text(
 ) -> Result<Option<String>, ManifestError> {
     match value {
         None => Ok(None),
-        Some(Value::Str(text))
-            if !text.is_empty()
-                && text.trim() == text
-                && text.chars().count() <= max
-                && !text.chars().any(crate::cleantext::is_hidden) =>
-        {
-            Ok(Some(text))
-        }
+        Some(Value::Str(text)) if super::repo::one_line(&text, max) => Ok(Some(text)),
         Some(_) => Err(ManifestError::Invalid(key)),
     }
 }
 
-fn required(text: Option<String>, key: &'static str) -> Result<String, ManifestError> {
-    text.ok_or(ManifestError::Missing(key))
+/// [`one_line_text`] that must be there.
+fn required_line(
+    value: Option<Value>,
+    key: &'static str,
+    max: usize,
+) -> Result<String, ManifestError> {
+    one_line_text(value, key, max)?.ok_or(ManifestError::Missing(key))
 }
 
 /// The servers of `[network]`: 1 to `net::MAX_HOSTS` DNS names (with a port other than 443 if
@@ -675,13 +670,10 @@ fn secret_header_ok(name: &str) -> bool {
 
 /// `[secret]`, checked against the servers of `[network]`.
 fn secret_spec(mut table: TableDraft, network: &[HostEntry]) -> Result<SecretSpec, ManifestError> {
-    let label = required(
-        one_line_text(
-            take(&mut table.values, "label"),
-            "secret.label",
-            MAX_SECRET_LABEL,
-        )?,
+    let label = required_line(
+        take(&mut table.values, "label"),
         "secret.label",
+        MAX_SECRET_LABEL,
     )?;
     let label_de = one_line_text(
         take(&mut table.values, "label_de"),
@@ -777,12 +769,7 @@ fn option_labels(
         None => Ok(None),
         Some(Value::Array(labels)) if labels.len() == count => labels
             .into_iter()
-            .map(|label| {
-                required(
-                    one_line_text(Some(Value::Str(label)), key, settings::MAX_LABEL)?,
-                    key,
-                )
-            })
+            .map(|label| required_line(Some(Value::Str(label)), key, settings::MAX_LABEL))
             .collect::<Result<Vec<String>, ManifestError>>()
             .map(Some),
         Some(_) => Err(ManifestError::Invalid(key)),
@@ -944,13 +931,10 @@ fn setting_defs(
             }
             Some(_) => return Err(ManifestError::Invalid("setting.key")),
         };
-        let label = required(
-            one_line_text(
-                take(&mut values, "label"),
-                "setting.label",
-                settings::MAX_LABEL,
-            )?,
+        let label = required_line(
+            take(&mut values, "label"),
             "setting.label",
+            settings::MAX_LABEL,
         )?;
         let label_de = one_line_text(
             take(&mut values, "label_de"),
@@ -1006,13 +990,10 @@ fn channel_defs(drafts: Vec<TableDraft>) -> Result<Vec<ChannelDef>, ManifestErro
             }
             Some(_) => return Err(ManifestError::Invalid("channel.name")),
         };
-        let description = required(
-            one_line_text(
-                take(&mut draft.values, "description"),
-                "channel.description",
-                MAX_CHANNEL_DESCRIPTION,
-            )?,
+        let description = required_line(
+            take(&mut draft.values, "description"),
             "channel.description",
+            MAX_CHANNEL_DESCRIPTION,
         )?;
         let description_de = one_line_text(
             take(&mut draft.values, "description_de"),
@@ -1060,17 +1041,11 @@ fn build(
         Some(Value::Int(n)) if n > i64::from(API) => return Err(ManifestError::NewerApi(n)),
         Some(_) => return Err(ManifestError::Invalid("api")),
     };
-    let name = required(
-        one_line_text(take(&mut top, "name"), "name", super::MAX_NAME)?,
-        "name",
-    )?;
+    let name = required_line(take(&mut top, "name"), "name", super::MAX_NAME)?;
     if !valid_name(&name) {
         return Err(ManifestError::Invalid("name"));
     }
-    let version = required(
-        one_line_text(take(&mut top, "version"), "version", MAX_VERSION)?,
-        "version",
-    )?;
+    let version = required_line(take(&mut top, "version"), "version", MAX_VERSION)?;
     if !version
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-'))
@@ -1080,17 +1055,11 @@ fn build(
     let title =
         one_line_text(take(&mut top, "title"), "title", MAX_TITLE)?.unwrap_or_else(|| name.clone());
     let title_de = one_line_text(take(&mut top, "title_de"), "title_de", MAX_TITLE)?;
-    let author = required(
-        one_line_text(take(&mut top, "author"), "author", MAX_AUTHOR)?,
-        "author",
-    )?;
-    let description = required(
-        one_line_text(
-            take(&mut top, "description"),
-            "description",
-            MAX_DESCRIPTION,
-        )?,
+    let author = required_line(take(&mut top, "author"), "author", MAX_AUTHOR)?;
+    let description = required_line(
+        take(&mut top, "description"),
         "description",
+        MAX_DESCRIPTION,
     )?;
     let description_de = one_line_text(
         take(&mut top, "description_de"),
@@ -1196,10 +1165,7 @@ fn build(
         if !valid_name(&id) || commands.iter().any(|known| known.id == id) {
             return Err(ManifestError::Invalid("command.id"));
         }
-        let title = required(
-            one_line_text(draft.title.map(Value::Str), "command.title", MAX_TITLE)?,
-            "command.title",
-        )?;
+        let title = required_line(draft.title.map(Value::Str), "command.title", MAX_TITLE)?;
         let title_de = one_line_text(
             draft.title_de.map(Value::Str),
             "command.title_de",
