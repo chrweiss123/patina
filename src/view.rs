@@ -441,7 +441,7 @@ pub struct TerminalView<'a> {
     pub host_watch: bool,
     /// The cards plugins gave for the host name under the pointer (API 4): drawn while the
     /// pointer stays on that name.
-    pub host_cards: Option<(String, Vec<crate::plugin_extend_app::ShownCard>)>,
+    pub host_cards: Option<(String, Vec<crate::plugin::extend::ShownCard>)>,
 }
 
 #[derive(Default)]
@@ -1457,7 +1457,7 @@ impl TerminalView<'_> {
     fn paint_cards(
         &self,
         frame: &mut Frame,
-        cards: &[crate::plugin_extend_app::ShownCard],
+        cards: &[crate::plugin::extend::ShownCard],
         pointer: Point,
     ) {
         use crate::plugin::extend::{MAX_CARD_LINE, MAX_CARD_TITLE};

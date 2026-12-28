@@ -46,6 +46,10 @@
 //!   [`Response::open_file`], [`Call::File`]);
 //! - larger answers and responses, own timeouts per request ([`Fetch::timeout`]) and gzip.
 //!
+//! API 4 (Patina 2.2) adds what a plugin puts into Patina's interface ([`extend`]): context
+//! menu entries ([`Call::Menu`]), cards on host names ([`Call::Hover`], [`Response::card`]),
+//! badges in pane headers ([`Response::pane_badges`]) and default shortcuts of commands.
+//!
 //! The manifest's `api` decides what Patina sends and accepts, not this crate: a plugin built
 //! with this version may keep `api = 2` (or 1) in its manifest and simply not use what API 3
 //! added. Patina then sends requests of that version, and refuses an answer with anything of
@@ -61,6 +65,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 pub mod display;
+pub mod extend;
 mod file;
 pub mod form;
 mod hidden;
@@ -148,6 +153,18 @@ pub struct Request {
     /// The local time zone of the user's computer (API 3, every request).
     #[serde(default)]
     pub tz: Option<TimeZone>,
+    /// The entry of a `menu` call (API 4, from the manifest's `[[menu]]`) and what it is for:
+    /// `pane`, `selection` or `host`.
+    #[serde(default)]
+    pub menu: Option<String>,
+    #[serde(default)]
+    pub on: Option<String>,
+    /// Whether the pane of a `menu` call is live (API 4).
+    #[serde(default)]
+    pub live: Option<bool>,
+    /// The host name of a host entry's `menu` call or of a `hover` call (API 4, never the user).
+    #[serde(default)]
+    pub host: Option<String>,
 }
 
 /// The local time zone (API 3).
@@ -316,6 +333,14 @@ pub enum Call<'a> {
     /// Sidebar `id` was opened or the user did something in it (API 3, right `panel`): see
     /// [`Request::panel_event`]; answer with [`Response::panel`] and actions.
     Panel(&'a str),
+    /// The user clicked the context menu entry with this id (API 4, rights `menu.pane`,
+    /// `menu.selection`, `menu.host`): [`Request::on`] says what it is for, a selection entry
+    /// carries [`Request::selection`], a host entry [`Request::host`]. Answer as for a command;
+    /// it makes no requests.
+    Menu(&'a str),
+    /// The pointer rests on this host name (API 4, right `hover.host`): answer with
+    /// [`Response::card`] (or [`Response::empty`] for none). It makes no requests.
+    Hover(&'a str),
     /// A call this crate does not know (a newer Patina): answer with [`Response::empty`].
     Other,
 }
@@ -341,6 +366,8 @@ impl Request {
             "start" => Call::Start,
             "timer" => Call::Timer(self.timer.as_deref().unwrap_or_default()),
             "panel" => Call::Panel(self.panel.as_deref().unwrap_or_default()),
+            "menu" => Call::Menu(self.menu.as_deref().unwrap_or_default()),
+            "hover" => Call::Hover(self.host.as_deref().unwrap_or_default()),
             _ => Call::Other,
         }
     }
@@ -692,6 +719,13 @@ pub struct Response {
     /// Timers to start, change or stop (API 3; at most [`MAX_TIMERS`]): see [`Response::timer`].
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub timers: Vec<Timer>,
+    /// The badges for the panes of hosts (API 4, right `pane.badge`; `None`: the old ones stay,
+    /// empty: none): see [`Response::pane_badges`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pane_badges: Option<Vec<extend::Badge>>,
+    /// The card for a `hover` call (API 4): see [`Response::card`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card: Option<extend::Card>,
 }
 
 /// A timer of the plugin (API 3): every `every_secs` seconds Patina calls the plugin with a
@@ -775,6 +809,21 @@ impl Response {
 
     /// Also starts or changes the timer `name` (API 3): a `timer` call every `every_secs`
     /// seconds; 0 stops it. The same interval again keeps the timer's schedule.
+    /// The badges for the panes of hosts (API 4, right `pane.badge`), replacing the ones named
+    /// before; an empty list takes them away.
+    pub fn pane_badges(mut self, badges: Vec<extend::Badge>) -> Self {
+        self.pane_badges = Some(badges);
+        self
+    }
+
+    /// The card for a `hover` call (API 4, right `hover.host`).
+    pub fn card(card: extend::Card) -> Self {
+        Self {
+            card: Some(card),
+            ..Self::default()
+        }
+    }
+
     pub fn timer(mut self, name: &str, every_secs: u32) -> Self {
         self.timers.push(Timer {
             name: name.to_owned(),
@@ -943,8 +992,37 @@ mod tests {
                 }
                 _ => Response::panel(vec![panel::Element::title(id)]),
             },
+            Call::Menu(id) => Response::status(id, 5),
+            Call::Hover(host) => Response::card(extend::Card::new(host).line("2 alarms")),
             Call::Status | Call::File(_) | Call::Other => Response::empty(),
         }
+    }
+
+    #[test]
+    fn menu_and_hover_calls_of_api_four() {
+        let menu: Request = serde_json::from_str(
+            r#"{"api":4,"call":"menu","menu":"look-up","on":"selection","live":false,"selection":"err 42","lang":"en"}"#,
+        )
+        .unwrap();
+        assert_eq!(menu.call(), Call::Menu("look-up"));
+        assert_eq!((menu.on.as_deref(), menu.selection()), (Some("selection"), Some("err 42")));
+        let hover: Request =
+            serde_json::from_str(r#"{"api":4,"call":"hover","host":"web01","lang":"en"}"#).unwrap();
+        assert_eq!(hover.call(), Call::Hover("web01"));
+        let card = serde_json::to_value(echo_command(&hover)).unwrap();
+        assert_eq!(
+            card,
+            serde_json::json!({"card": {"title": "web01", "lines": ["2 alarms"], "level": "info"}})
+        );
+        let badges = Response::empty().pane_badges(vec![extend::Badge::new(
+            "web01",
+            "2 alarms",
+            display::Tone::Warning,
+        )]);
+        assert_eq!(
+            serde_json::to_value(badges).unwrap(),
+            serde_json::json!({"pane_badges": [{"host": "web01", "text": "2 alarms", "level": "warning"}]})
+        );
     }
 
     #[test]

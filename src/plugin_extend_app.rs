@@ -27,7 +27,7 @@ use crate::i18n::{fill, tr};
 use crate::keymap::{self, PluginCommand};
 use crate::plugin::actlog::Outcome;
 use crate::plugin::api::Call;
-use crate::plugin::extend::{self, Badge, Card, On};
+use crate::plugin::extend::{self, Badge, Card, On, ShownCard};
 use crate::plugin::limits::RateLimit;
 use crate::plugin::{CallError, Right};
 use crate::plugin_app::Msg;
@@ -56,13 +56,6 @@ pub(crate) struct MenuEntry {
     pub(crate) pane: PaneId,
     /// The host name a host entry hands over.
     pub(crate) host: Option<String>,
-}
-
-/// A card as a pane draws it: the plugin's title and its card.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ShownCard {
-    pub(crate) plugin: String,
-    pub(crate) card: Card,
 }
 
 /// What a plugin of API 4 keeps for its extensions.

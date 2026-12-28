@@ -103,6 +103,13 @@ pub struct Card {
     pub tone: Tone,
 }
 
+/// A card as a pane draws it: the plugin's title and its card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShownCard {
+    pub plugin: String,
+    pub card: Card,
+}
+
 #[derive(Deserialize)]
 struct RawAnswer {
     #[serde(default)]
