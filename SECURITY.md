@@ -1587,9 +1587,11 @@ See also the [Security](docs/security.md) page of the documentation.
   libraries at the address you entered, for the relays you registered or the
   system policy presets and the direct path on the addresses you approved
   (see "Remote access, relays and live sharing (2.0)"), for the endpoints of
-  a pane VPN you start, for the reachability check of the host cockpit, and
-  for the SSH, SFTP, mosh and telnet connections and tunnels you start. There
-  is no telemetry.
+  a pane VPN you start, for the reachability check of the host cockpit, for
+  `tsh ls` (the Teleport host list, only while you are logged in and the
+  Teleport source is on) when the host picker or the host cockpit loads hosts,
+  and for the SSH, SFTP, mosh and telnet connections and tunnels you start.
+  There is no telemetry.
 
 ## Known limits
 
