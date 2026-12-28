@@ -6,14 +6,7 @@ Patina is a private project. This roadmap shows direction, not dates.
 
 - 1.0: rule engine and admin policy, plugin management, SSH tunnels, evidence log, input editor.
 - 2.0 (2026-12-28): VPN per pane, persistent sessions, tmux, remote access and live sharing over your own relay (post-quantum), runbooks, watch mode, tables, case files, AI assistant, team library, plugin API 3 with sidebars, host cockpit. See the [changelog](CHANGELOG.md).
-
-## 2.1
-
-- Settings reworked: a resizable window, a sidebar of sections, search, reset per option
-- Host notes
-- Time zone help (status bar clocks, conversions of timestamps in the output)
-- Documentation links per host
-- Clipboard history (copies from Patina only, in memory only)
+- 2.1 (2026-12-28): settings with a sidebar, search and reset per option; host info with documentation links; clocks for more time zones and timestamps in UTC and local time; a clipboard history of Patina's own copies; the CI in stages.
 
 ## 2.2
 
