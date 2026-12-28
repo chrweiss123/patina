@@ -1077,11 +1077,15 @@ every key.
   profile's servers through a `resolv.conf` mounted only inside the namespace;
   the sockets of local resolvers are hidden (when that fails, the shell does
   not start) and `/etc` is never changed. The namespace isolates the network,
-  not the files: a program in the pane can still reach services outside it
-  through socket files, and such a service then connects by the normal
-  network. Examples are an ssh connection shared with `ControlMaster` from
-  your ssh configuration that is already open outside the pane, a tmux or
-  screen server started outside, the session bus and Patina itself. Private
+  not the files; so that no shell or connection outside is reached through a
+  socket file, the pane also hides tmux's and screen's socket folders,
+  Patina's runtime folder (except the shell integration) and the session bus
+  (`DBUS_SESSION_BUS_ADDRESS` is removed), and does not start when that
+  fails. Still reached outside the tunnel: an ssh connection shared with
+  `ControlMaster` from your ssh configuration that is already open outside
+  the pane (Patina shows a notice when such a configuration is found), and any
+  other service listening on a socket file that connects on your behalf.
+  Private
   and preshared keys are kept only in the Secret Service keyring, never in
   `vpn.toml` (mode 600), logs or exports. Imported `.conf` files are parsed with
   size limits, and commands in them are never run. The system policy can forbid
