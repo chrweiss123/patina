@@ -767,7 +767,17 @@ fn ping_flood(port: u16, pings: usize) -> WebSocket<TcpStream> {
     let mut bulk = ping.repeat(pings);
     bulk.extend_from_slice(&[0x82, 0x80 | hello.len() as u8, 0, 0, 0, 0]);
     bulk.extend_from_slice(&hello);
-    ws.get_mut().write_all(&bulk).unwrap();
+    // A relay that hangs up first (its handshake time ran out while a loaded machine was still
+    // writing) is what a short handshake time asks for: the caller checks the outcome.
+    if let Err(err) = ws.get_mut().write_all(&bulk) {
+        assert!(
+            matches!(
+                err.kind(),
+                std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe
+            ),
+            "{err}"
+        );
+    }
     ws
 }
 
