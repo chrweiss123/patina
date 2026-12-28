@@ -475,6 +475,18 @@ pub fn plugin_output(data: &[u8]) {
                 .any(|c| c.is_control() || crate::cleantext::is_hidden(c)));
         }
     }
+    if let Ok(Some(entries)) = extend::parse_status_bar(data) {
+        assert!(entries.len() <= extend::MAX_STATUS);
+        for entry in &entries {
+            assert!(!entry.text.is_empty());
+            assert!(entry.text.chars().count() <= extend::MAX_STATUS_CHARS * RAW_FACTOR);
+            for text in std::iter::once(&entry.text).chain(&entry.tip) {
+                assert!(!text
+                    .chars()
+                    .any(|c| c.is_control() || crate::cleantext::is_hidden(c)));
+            }
+        }
+    }
     if let Ok(Some(card)) = extend::parse_card(data) {
         assert!(card.lines.len() <= extend::MAX_CARD_LINES);
         assert!(card.title.chars().count() <= extend::MAX_CARD_TITLE * RAW_FACTOR);

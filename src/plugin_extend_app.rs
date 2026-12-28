@@ -27,7 +27,7 @@ use crate::i18n::{fill, tr};
 use crate::keymap::{self, PluginCommand};
 use crate::plugin::actlog::Outcome;
 use crate::plugin::api::Call;
-use crate::plugin::extend::{self, Badge, Card, On, ShownCard};
+use crate::plugin::extend::{self, Badge, Card, On, ShownCard, StatusEntry};
 use crate::plugin::limits::RateLimit;
 use crate::plugin::{CallError, Right};
 use crate::plugin_app::Msg;
@@ -67,6 +67,9 @@ pub(crate) struct PluginExt {
     cards: BTreeMap<String, (Instant, Option<Card>)>,
     badges_limit: RateLimit,
     pub(crate) badges: Vec<Badge>,
+    status_limit: RateLimit,
+    /// Its entries in the header bar (right `status.bar`).
+    pub(crate) status_bar: Vec<StatusEntry>,
 }
 
 impl Default for PluginExt {
@@ -77,6 +80,8 @@ impl Default for PluginExt {
             cards: BTreeMap::new(),
             badges_limit: RateLimit::new(BADGES_MAX, Duration::from_secs(1)),
             badges: Vec::new(),
+            status_limit: RateLimit::new(BADGES_MAX, Duration::from_secs(1)),
+            status_bar: Vec::new(),
         }
     }
 }
@@ -364,6 +369,28 @@ impl App {
             .record(name, Right::PaneBadge, None, Outcome::Ok);
     }
 
+    /// The header bar entries in an answer of plugin `name` (API 4, right `status.bar`).
+    pub(crate) fn plugin_status_bar(&mut self, name: &str, entries: Vec<StatusEntry>) {
+        let Some(plugin) = self
+            .plugins
+            .find_running_mut(name)
+            .filter(|plugin| plugin.may(Right::StatusBar))
+        else {
+            self.plugins
+                .record(name, Right::StatusBar, None, Outcome::Refused);
+            return;
+        };
+        if !plugin.ext.status_limit.allow(Instant::now()) {
+            self.plugins
+                .record(name, Right::StatusBar, None, Outcome::RateLimited);
+            return;
+        }
+        plugin.ext.status_bar = entries;
+        self.plugins
+            .record(name, Right::StatusBar, None, Outcome::Ok);
+        self.sync_plugin_items(Instant::now());
+    }
+
     /// The badges for a pane to `host`: the plugin's title (for the tooltip) and its badge.
     pub(crate) fn pane_badges(&self, host: Option<&str>) -> Vec<(&str, &Badge)> {
         let Some(host) = host.map(str::to_ascii_lowercase) else {
@@ -492,7 +519,7 @@ title = "Alarms"
 version = "1"
 author = "a"
 description = "d"
-rights = ["palette", "status", "menu.pane", "menu.selection", "menu.host", "hover.host", "pane.badge", "shortcut"]
+rights = ["palette", "status", "menu.pane", "menu.selection", "menu.host", "hover.host", "pane.badge", "shortcut", "status.bar"]
 
 [[command]]
 id = "show"
@@ -720,6 +747,81 @@ on = "host"
         );
     }
 
+    fn reply(app: &mut App, json: &str) {
+        let _ = app.update(Message::Plugin(PluginMsg::Reply {
+            plugin: "alarms".into(),
+            load: app.plugins.generation,
+            kind: Kind::Status,
+            pane: None,
+            result: Ok(json.as_bytes().to_vec()),
+        }));
+    }
+
+    fn bar_texts(app: &App) -> Vec<String> {
+        app.w
+            .plugin_items
+            .iter()
+            .map(crate::plugin_display::item_label)
+            .collect()
+    }
+
+    #[test]
+    fn header_bar_entries_need_their_right_are_limited_and_can_be_hidden() {
+        let mut app = app_with(MANIFEST);
+        assert!(!app.settings.meter.enabled, "the meter itself stays off");
+        reply(
+            &mut app,
+            r#"{"status_bar":[{"text":"3 open alarms on the night shift","level":"warning","tip":"Open alarms"},{"text":"ok"}]}"#,
+        );
+        assert_eq!(bar_texts(&app), ["3 open alarms on the ni…", "ok"]);
+        let item = &app.w.plugin_items[0];
+        assert_eq!(item.tone, crate::plugin::display::Tone::Warning);
+        assert!(!item.clickable);
+        assert_eq!(
+            crate::plugin_display::item_tip(item),
+            "Plugin: Alarms\nOpen alarms"
+        );
+        // Beside its header element of API 3.
+        reply(&mut app, r#"{"actions":[{"header":{"text":"7"}}]}"#);
+        assert_eq!(bar_texts(&app), ["7", "3 open alarms on the ni…", "ok"]);
+        // A third entry refuses the answer; the old ones stay.
+        reply(
+            &mut app,
+            r#"{"status_bar":[{"text":"a"},{"text":"b"},{"text":"c"}]}"#,
+        );
+        assert_eq!(app.w.plugin_items.len(), 3);
+        reply(&mut app, r#"{"status_bar":[{"text":"b"}]}"#);
+        assert_eq!(bar_texts(&app), ["7", "b"]);
+        // At most two updates a second: with the limit used up, an update is refused.
+        let plugin = app.plugins.find_mut("alarms").expect("installed");
+        while plugin.ext.status_limit.allow(std::time::Instant::now()) {}
+        reply(&mut app, r#"{"status_bar":[{"text":"c"}]}"#);
+        assert_eq!(
+            fixtures::outcomes(&app, Right::StatusBar).last(),
+            Some(&Outcome::RateLimited)
+        );
+        assert_eq!(bar_texts(&app), ["7", "b"]);
+        // Hidden in the meter settings: gone, the header element stays.
+        let mut settings = app.settings.clone();
+        settings.meter.hidden_plugins = vec!["alarms".into()];
+        app.settings = settings;
+        app.sync_plugin_items(std::time::Instant::now());
+        assert_eq!(bar_texts(&app), ["7"]);
+        app.settings.meter.hidden_plugins.clear();
+        app.sync_plugin_items(std::time::Instant::now());
+        assert_eq!(bar_texts(&app), ["7", "b"]);
+        // Without the right: not shown, new ones refused.
+        revoke(&mut app, Right::StatusBar);
+        app.sync_plugin_items(std::time::Instant::now());
+        assert_eq!(bar_texts(&app), ["7"]);
+        reply(&mut app, r#"{"status_bar":[{"text":"x"}]}"#);
+        assert_eq!(
+            fixtures::outcomes(&app, Right::StatusBar).last(),
+            Some(&Outcome::Refused)
+        );
+        assert_eq!(bar_texts(&app), ["7"]);
+    }
+
     #[test]
     fn a_command_shortcut_runs_the_command_only_with_its_rights() {
         let mut app = app_with(MANIFEST);
@@ -738,7 +840,8 @@ on = "host"
         assert!(app.plugin_shortcut_key(&key, mods, None).is_none());
     }
 
-    /// Mandatory: an API 3 plugin runs as before and gets none of it.
+    /// Mandatory: an API 3 plugin runs as before and gets none of it (nor can it ask for
+    /// `status.bar`: the manifest is refused).
     #[test]
     fn an_api_three_plugin_gets_nothing_of_api_four() {
         let three = "api = 3\nname = \"alarms\"\ntitle = \"Alarms\"\nversion = \"1\"\nauthor = \"a\"\ndescription = \"d\"\nrights = [\"palette\", \"status\"]\n\n[[command]]\nid = \"show\"\ntitle = \"Show alarms\"\n";
@@ -752,7 +855,7 @@ on = "host"
             load: app.plugins.generation,
             kind: Kind::Status,
             pane: None,
-            result: Ok(br#"{"pane_badges":[{"host":"web01","text":"x"}],"actions":[{"header":{"text":"3"}}]}"#.to_vec()),
+            result: Ok(br#"{"pane_badges":[{"host":"web01","text":"x"}],"status_bar":[{"text":"y"}],"actions":[{"header":{"text":"3"}}]}"#.to_vec()),
         }));
         assert!(app.pane_badges(Some("web01")).is_empty());
         assert_eq!(

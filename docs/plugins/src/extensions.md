@@ -1,4 +1,4 @@
-# Menu entries, host cards, badges and shortcuts
+# Menu entries, host cards, badges, header bar entries and shortcuts
 
 API 4 (Patina 2.2) lets a plugin add to Patina's own interface. Each part is declared in the
 manifest and has a right of its own, which the user sees in the install review and can switch
@@ -7,7 +7,7 @@ Patina cuts it to its limit and masks it in presentation mode.
 
 ```toml
 api = 4
-rights = ["palette", "menu.pane", "menu.selection", "menu.host", "hover.host", "pane.badge", "shortcut"]
+rights = ["palette", "menu.pane", "menu.selection", "menu.host", "hover.host", "pane.badge", "shortcut", "status.bar"]
 
 [[command]]
 id = "refresh"
@@ -78,6 +78,26 @@ case). The plugin does not learn which panes are open. An answer without `pane_b
 the badges; an empty list takes them away. At most 64 badges, each text at most 24 characters,
 at most two changes a second. A broken badge refuses the whole answer.
 
+## Entries in the header bar
+
+With `status.bar`, any answer of the plugin may carry up to two short entries for Patina's
+header bar. They show beside the meter, also while the meter itself is off:
+
+```json
+{"status_bar":[{"text":"3 open","level":"warning","tip":"Open alarms"},{"text":"night shift"}]}
+```
+
+| Key | Rules |
+|---|---|
+| `text` | at most 24 characters shown |
+| `level` | `ok`, `info` (default), `warning`, `error` or `neutral` |
+| `tip` | optional tooltip, at most 300 characters shown |
+
+The tooltip starts with “Plugin: *plugin title*”. An answer without `status_bar` keeps the
+entries; an empty list takes them away. At most two changes a second; a third entry or a
+broken one refuses the whole answer. The user can hide a plugin's entries in Settings →
+Performance meter. Entries are not clickable.
+
 ## Shortcuts
 
 With `shortcut`, a `[[command]]` may name a default shortcut in the syntax of Patina's keyboard
@@ -86,10 +106,10 @@ palette does, so it also needs `palette`. The user changes or removes it in Sett
 shortcuts. Patina's own shortcuts always win; of two plugin commands with the same shortcut the
 first keeps it, and the list says which one took it. A sidebar has no shortcut.
 
-## Command palette and header
+## Command palette and header element
 
-Palette entries (`[[command]]`, right `palette`) and the plugin's element in the header (right
-`status`, see [Notices, header element](display.md)) stay as in API 3.
+Palette entries (`[[command]]`, right `palette`) and the plugin's clickable element in the
+header (right `status`, see [Notices, header element](display.md)) stay as in API 3.
 
 ## API 3 plugins
 

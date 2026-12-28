@@ -114,6 +114,7 @@ mount = "/"                # for disk_fill
 temp_sensor = ""           # for "temp", "<hwmon name>/<label>"; empty = the CPU package
 gpu_card = ""              # for "gpu", e.g. "card0"; empty = found automatically
 thresholds = []            # "<item>=<warn>,<critical>", only the ones you change; e.g. ["cpu=70,90"]
+hidden_plugins = []        # plugins whose header bar entries are hidden (plugin API 4), by name
 
 # [[profile]] entries and general.default_profile: see the Profiles page
 

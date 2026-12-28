@@ -102,6 +102,8 @@ pub enum Right {
     Shortcut,
     /// Text to the clipboard, from a sidebar after a click (API 4, see `ui.rs`).
     Clipboard,
+    /// Up to two short entries in the title bar, beside the meter (API 4).
+    StatusBar,
     /// Known, never granted in this version.
     Files,
     /// Known, never granted in this version.
@@ -109,7 +111,7 @@ pub enum Right {
 }
 
 impl Right {
-    pub const ALL: [Right; 23] = [
+    pub const ALL: [Right; 24] = [
         Right::Palette,
         Right::Status,
         Right::Hosts,
@@ -131,6 +133,7 @@ impl Right {
         Right::PaneBadge,
         Right::Shortcut,
         Right::Clipboard,
+        Right::StatusBar,
         Right::Files,
         Right::Programs,
     ];
@@ -159,6 +162,7 @@ impl Right {
             Right::PaneBadge => "pane.badge",
             Right::Shortcut => "shortcut",
             Right::Clipboard => "clipboard",
+            Right::StatusBar => "status.bar",
             Right::Files => "files",
             Right::Programs => "programs",
         }
@@ -218,6 +222,7 @@ impl Right {
             Right::PaneBadge => tr("Badges in the header of panes"),
             Right::Shortcut => tr("Shortcuts for its commands"),
             Right::Clipboard => tr("Copy text to the clipboard"),
+            Right::StatusBar => tr("Entries in the header bar beside the meter"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Run programs"),
         }
@@ -247,6 +252,7 @@ impl Right {
             Right::PaneBadge => tr("Badges"),
             Right::Shortcut => tr("Shortcuts"),
             Right::Clipboard => tr("Clipboard"),
+            Right::StatusBar => tr("Header bar"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Programs"),
         }

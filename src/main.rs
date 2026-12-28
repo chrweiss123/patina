@@ -5146,6 +5146,8 @@ impl App {
         apply_language(self.settings.general.language);
         self.remote_devices_log_folder();
         self.sync_meter();
+        // The user may have hidden a plugin's header bar entries.
+        self.sync_plugin_items(std::time::Instant::now());
         self.sync_git_info();
         self.sync_history_file(true);
         logging::set_setting(self.settings.general.log_level);

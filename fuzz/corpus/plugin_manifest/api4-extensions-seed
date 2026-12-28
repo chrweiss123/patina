@@ -3,7 +3,7 @@ name = "alarms"
 version = "1.0.0"
 author = "Example"
 description = "Alarms of the monitoring."
-rights = ["palette", "menu.pane", "menu.selection", "menu.host", "hover.host", "pane.badge", "shortcut"]
+rights = ["palette", "menu.pane", "menu.selection", "menu.host", "hover.host", "pane.badge", "shortcut", "status.bar"]
 
 [[command]]
 id = "refresh"

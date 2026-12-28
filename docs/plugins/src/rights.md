@@ -31,6 +31,7 @@ refused and written to the action log as "refused".
 | `pane.badge` | 4 | on | badges in the header row of panes to the hosts it names |
 | `shortcut` | 4 | on | default shortcuts of its commands, which the user can change |
 | `clipboard` | 4 | on | text to the clipboard from a sidebar, after a click ([Building blocks](blocks.md#actions)) |
+| `status.bar` | 4 | on | up to two short entries in the header bar beside the meter ([Header bar](extensions.md#entries-in-the-header-bar)) |
 | `files` | – | never | known, always refused in this version (a save or open dialog needs no right: [Files](files.md)) |
 | `programs` | – | never | known, always refused in this version |
 
