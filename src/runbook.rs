@@ -362,8 +362,12 @@ fn here_documents(line: &str) -> Vec<(String, bool)> {
             rest = after.trim_start_matches('<');
             continue;
         }
-        let tabs = rest.starts_with('-');
-        let word = rest.trim_start_matches('-').trim_start_matches([' ', '\t']);
+        // Only one `-` belongs to the operator: in `<<--EOF` the delimiter is `-EOF`.
+        let (tabs, word) = match rest.strip_prefix('-') {
+            Some(word) => (true, word),
+            None => (false, rest),
+        };
+        let word = word.trim_start_matches([' ', '\t']);
         let end = word
             .find(|c: char| c.is_whitespace() || ";|&<>()".contains(c))
             .unwrap_or(word.len());
@@ -609,6 +613,8 @@ mod tests {
             "cat <<EOF >/tmp/x\nhost={{v}}\nEOF",
             "cat <<-'END' | sh\n\t{{v}}\n\tEND",
             "cat <<A <<B\na\nA\n{{v}}\nB",
+            // `<<-` takes one dash: the delimiter is `-EOF`, the line `EOF` is still text.
+            "cat <<--EOF\nEOF\n{{v}}\n-EOF",
         ] {
             let book = parse(&format!("```\n{code}\n```"));
             assert!(
