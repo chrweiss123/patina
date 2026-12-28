@@ -7,7 +7,8 @@
 //! Field types: text, number (min/max/step), switch, select, date, time, datetime (ISO 8601,
 //! typed and checked), list (each entry a single value or a small form of its own, optionally
 //! with an on/off eye and an invert toggle per entry, as filter editors need) and label (text
-//! only). The limits are generous and only keep a broken or hostile tree from exhausting memory
+//! only). API 4 adds a multiple choice (`multiselect`), a segmented choice with colour dots
+//! (`segment`) and `inline` fields that sit beside the one before them. The limits are generous and only keep a broken or hostile tree from exhausting memory
 //! or the stack; nothing here panics on any input.
 //!
 //! Plain Rust without iced, so the fuzz crate compiles it too.
@@ -57,6 +58,8 @@ pub struct Field {
     pub kind: Kind,
     /// The value the plugin sent (or the empty one).
     pub initial: Value,
+    /// Drawn beside the field before it (API 4).
+    pub inline: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +102,16 @@ pub enum Kind {
     Select {
         options: Vec<(String, String)>,
     },
+    /// Any number of the options (API 4).
+    Multi {
+        options: Vec<(String, String)>,
+    },
+    /// One of the options as buttons side by side (API 4), each with the name of a theme
+    /// colour for its dot (empty: none).
+    Segment {
+        options: Vec<(String, String)>,
+        colors: Vec<String>,
+    },
     Date(DateKind),
     List {
         /// The fields of an entry; one field with an empty id when `single`.
@@ -122,8 +135,10 @@ pub enum Value {
     None,
     Text(String),
     Switch(bool),
-    /// The index of the chosen option.
+    /// The index of the chosen option (a select or a segment).
     Select(Option<usize>),
+    /// One flag per option of a multiple choice.
+    Multi(Vec<bool>),
     List(Vec<Entry>),
 }
 
@@ -149,6 +164,8 @@ pub enum FormMsg {
     Step(Path, bool),
     Switch(Path, bool),
     Select(Path, usize),
+    /// Turns an option of a multiple choice on or off.
+    Toggle(Path, usize),
     /// A new entry at the end of the list at the path.
     Add(Path),
     Remove(Path, usize),
@@ -177,7 +194,15 @@ pub struct FormState {
 struct Budget {
     fields: usize,
     entries: usize,
+    /// The plugin's API: the field types of API 4 only from API 4 on.
+    api: u32,
 }
+
+/// The colour names of a segment's dots (the theme colours of `ui.rs`).
+pub const COLORS: [&str; 10] = [
+    "default", "dim", "accent", "success", "warning", "danger", "info", "yellow", "orange",
+    "purple",
+];
 
 /// `message` (translated) with the field it is about.
 fn problem(path: &str, message: &str) -> String {
@@ -218,8 +243,9 @@ fn number(node: &Map<String, Json>, key: &str) -> Option<f64> {
         .filter(|n| n.is_finite())
 }
 
-/// Parses a form node. Every limit is checked; the error says which field is wrong.
-pub fn parse(value: &Json) -> Result<Form, String> {
+/// Parses a form node of a plugin of API `api`. Every limit is checked; the error says which
+/// field is wrong.
+pub fn parse(value: &Json, api: u32) -> Result<Form, String> {
     let Some(node) = value.as_object() else {
         return Err(tr("a form is no JSON object").to_owned());
     };
@@ -239,6 +265,7 @@ pub fn parse(value: &Json) -> Result<Form, String> {
     let mut budget = Budget {
         fields: 0,
         entries: 0,
+        api,
     };
     Ok(Form {
         id: id.to_owned(),
@@ -347,6 +374,26 @@ fn field(
         "select" => Kind::Select {
             options: options(node, &path)?,
         },
+        "multiselect" if budget.api >= 4 => Kind::Multi {
+            options: options(node, &path)?,
+        },
+        "segment" if budget.api >= 4 => {
+            let options = options(node, &path)?;
+            let mut colors = Vec::with_capacity(options.len());
+            for option in node
+                .get("options")
+                .and_then(Json::as_array)
+                .into_iter()
+                .flatten()
+            {
+                colors.push(match option.get("color") {
+                    None | Some(Json::Null) => String::new(),
+                    Some(Json::String(name)) if COLORS.contains(&name.as_str()) => name.clone(),
+                    Some(_) => return Err(problem(&path, tr("an unknown colour"))),
+                });
+            }
+            Kind::Segment { options, colors }
+        }
         "date" => Kind::Date(DateKind::Date),
         "time" => Kind::Date(DateKind::Time),
         "datetime" => Kind::Date(DateKind::DateTime),
@@ -361,6 +408,7 @@ fn field(
         required,
         kind,
         initial,
+        inline: budget.api >= 4 && node.get("inline").and_then(Json::as_bool) == Some(true),
     })
 }
 
@@ -461,8 +509,17 @@ fn empty(kind: &Kind) -> Value {
         Kind::Label => Value::None,
         Kind::Text { .. } | Kind::Number { .. } | Kind::Date(_) => Value::Text(String::new()),
         Kind::Switch => Value::Switch(false),
-        Kind::Select { .. } => Value::Select(None),
+        Kind::Select { .. } | Kind::Segment { .. } => Value::Select(None),
+        Kind::Multi { options } => Value::Multi(vec![false; options.len()]),
         Kind::List { .. } => Value::List(Vec::new()),
+    }
+}
+
+/// The options of a choice of one (a select or a segment).
+fn single_options(kind: &Kind) -> Option<&[(String, String)]> {
+    match kind {
+        Kind::Select { options } | Kind::Segment { options, .. } => Some(options),
+        _ => None,
     }
 }
 
@@ -491,7 +548,7 @@ fn initial(
             _ => return Err(bad()),
         },
         Kind::Switch => Value::Switch(value.as_bool().ok_or_else(bad)?),
-        Kind::Select { options } => {
+        Kind::Select { options } | Kind::Segment { options, .. } => {
             let chosen = value.as_str().ok_or_else(bad)?;
             Value::Select(Some(
                 options
@@ -499,6 +556,18 @@ fn initial(
                     .position(|(option, _)| option == chosen)
                     .ok_or_else(bad)?,
             ))
+        }
+        Kind::Multi { options } => {
+            let mut chosen = vec![false; options.len()];
+            for value in value.as_array().ok_or_else(bad)? {
+                let value = value.as_str().ok_or_else(bad)?;
+                let index = options
+                    .iter()
+                    .position(|(option, _)| option == value)
+                    .ok_or_else(bad)?;
+                chosen[index] = true;
+            }
+            Value::Multi(chosen)
         }
         Kind::List {
             item,
@@ -614,6 +683,7 @@ fn is_empty(value: &Value) -> bool {
     match value {
         Value::Text(text) => text.trim().is_empty(),
         Value::Select(chosen) => chosen.is_none(),
+        Value::Multi(chosen) => !chosen.contains(&true),
         Value::List(entries) => entries.is_empty(),
         Value::None | Value::Switch(_) => false,
     }
@@ -703,9 +773,17 @@ fn value_json(field: &Field, value: &Value) -> Json {
         (Kind::Date(_), Value::Text(text)) => Json::String(text.trim().to_owned()),
         (_, Value::Text(text)) => Json::String(text.clone()),
         (_, Value::Switch(on)) => Json::Bool(*on),
-        (Kind::Select { options }, Value::Select(chosen)) => chosen
+        (Kind::Select { options } | Kind::Segment { options, .. }, Value::Select(chosen)) => chosen
             .and_then(|index| options.get(index))
             .map_or(Json::Null, |(value, _)| Json::String(value.clone())),
+        (Kind::Multi { options }, Value::Multi(chosen)) => Json::Array(
+            options
+                .iter()
+                .zip(chosen)
+                .filter(|(_, on)| **on)
+                .map(|((value, _), _)| Json::String(value.clone()))
+                .collect(),
+        ),
         (
             Kind::List {
                 item,
@@ -783,11 +861,26 @@ fn adopt(old: &[Field], values: &[Value], new: &[Field]) -> Vec<Value> {
 
 fn adopt_value(before: &Field, value: &Value, field: &Field) -> Value {
     match (&before.kind, &field.kind, value) {
-        (Kind::Select { options: old }, Kind::Select { options: new }, Value::Select(chosen)) => {
+        (old, new, Value::Select(chosen)) if single_options(new).is_some() => {
+            let (old, new) = (
+                single_options(old).unwrap_or(&[]),
+                single_options(new).unwrap_or(&[]),
+            );
             Value::Select(
                 chosen
                     .and_then(|index| old.get(index))
                     .and_then(|(chosen, _)| new.iter().position(|(value, _)| value == chosen)),
+            )
+        }
+        (Kind::Multi { options: old }, Kind::Multi { options: new }, Value::Multi(chosen)) => {
+            Value::Multi(
+                new.iter()
+                    .map(|(value, _)| {
+                        old.iter()
+                            .zip(chosen)
+                            .any(|((before, _), on)| *on && before == value)
+                    })
+                    .collect(),
             )
         }
         (
@@ -931,14 +1024,18 @@ impl FormState {
                 _ => false,
             },
             FormMsg::Select(path, index) => match slot(&form.fields, &mut self.values, &path) {
-                Some((
-                    Field {
-                        kind: Kind::Select { options },
-                        ..
-                    },
-                    Value::Select(value),
-                )) if index < options.len() && *value != Some(index) => {
+                Some((field, Value::Select(value)))
+                    if single_options(&field.kind).is_some_and(|options| index < options.len())
+                        && *value != Some(index) =>
+                {
                     *value = Some(index);
+                    true
+                }
+                _ => false,
+            },
+            FormMsg::Toggle(path, index) => match slot(&form.fields, &mut self.values, &path) {
+                Some((_, Value::Multi(chosen))) if index < chosen.len() => {
+                    chosen[index] = !chosen[index];
                     true
                 }
                 _ => false,
@@ -1022,6 +1119,11 @@ impl FormState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tests of API 3 forms read them as an API 3 plugin does.
+    fn parse(value: &Json) -> Result<Form, String> {
+        super::parse(value, 3)
+    }
 
     fn form(fields: Json) -> Form {
         parse(&json!({"type": "form", "id": "f", "fields": fields})).expect("a valid form")
@@ -1460,5 +1562,84 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// API 4 fields: a multiple choice, a segment with colour dots and inline fields.
+    fn v4() -> Json {
+        json!({"type": "form", "id": "v4", "live": true, "fields": [
+            {"id": "q", "type": "text", "placeholder": "Search"},
+            {"id": "state", "type": "segment", "inline": true, "options": [
+                {"value": "open", "label": "Open", "color": "orange"},
+                {"value": "done", "color": "success"},
+                "all"
+            ], "value": "all"},
+            {"id": "kinds", "type": "multiselect", "required": true,
+             "options": ["fire", "water", {"value": "storm", "label": "Storm"}],
+             "value": ["storm", "fire"]}
+        ]})
+    }
+
+    #[test]
+    fn api_4_fields_are_read_only_from_api_4_on() {
+        let form = super::parse(&v4(), 4).unwrap();
+        assert!(!form.fields[0].inline && form.fields[1].inline);
+        assert!(matches!(&form.fields[1].kind, Kind::Segment { colors, .. }
+            if colors == &["orange".to_owned(), "success".into(), String::new()]));
+        assert_eq!(form.fields[1].initial, Value::Select(Some(2)));
+        assert_eq!(
+            form.fields[2].initial,
+            Value::Multi(vec![true, false, true])
+        );
+        // API 3 does not know the types (and ignores `inline`, as any key it does not know).
+        assert!(super::parse(&v4(), 3).is_err());
+        let mut plain = v4();
+        plain["fields"].as_array_mut().unwrap().truncate(1);
+        plain["fields"][0]["inline"] = json!(true);
+        assert!(!super::parse(&plain, 3).unwrap().fields[0].inline);
+        for bad in [
+            json!({"id": "s", "type": "segment", "options": [{"value": "a", "color": "pink"}]}),
+            json!({"id": "s", "type": "segment", "options": [{"value": "a", "color": 1}]}),
+            json!({"id": "m", "type": "multiselect", "options": []}),
+            json!({"id": "m", "type": "multiselect", "options": ["a", "a"]}),
+            json!({"id": "m", "type": "multiselect", "options": ["a"], "value": "a"}),
+            json!({"id": "m", "type": "multiselect", "options": ["a"], "value": ["b"]}),
+        ] {
+            let tree = json!({"type": "form", "id": "f", "fields": [bad]});
+            assert!(super::parse(&tree, 4).is_err(), "{tree}");
+        }
+    }
+
+    #[test]
+    fn a_multiple_choice_and_a_segment_change_and_check() {
+        let form = super::parse(&v4(), 4).unwrap();
+        let mut state = FormState::new(&form);
+        assert_eq!(state.values_json(&form)["kinds"], json!(["fire", "storm"]));
+        let event = state.update(&form, FormMsg::Toggle(vec![2], 1)).unwrap();
+        assert_eq!(event["values"]["kinds"], json!(["fire", "water", "storm"]));
+        assert!(state.update(&form, FormMsg::Toggle(vec![2], 3)).is_none());
+        let event = state.update(&form, FormMsg::Select(vec![1], 0)).unwrap();
+        assert_eq!(event["values"]["state"], "open");
+        assert!(state.update(&form, FormMsg::Select(vec![1], 3)).is_none());
+        // Nothing chosen: a required multiple choice is empty.
+        for index in [0, 2] {
+            state.update(&form, FormMsg::Toggle(vec![2], index));
+        }
+        assert_eq!(state.values_json(&form)["kinds"], json!(["water"]));
+        state.update(&form, FormMsg::Toggle(vec![2], 1));
+        assert_eq!(state.values_json(&form)["kinds"], json!([]));
+        assert!(state.update(&form, FormMsg::Submit).is_none());
+        assert_eq!(state.problems(&form).len(), 1);
+        // A refresh keeps the choices by value, with the options reordered.
+        state.update(&form, FormMsg::Toggle(vec![2], 2));
+        let mut tree = v4();
+        tree["fields"][2]["options"] = json!(["fire", "hail", "storm", "water"]);
+        tree["fields"][1]["options"] = json!(["all", "done", "open"]);
+        let second = super::parse(&tree, 4).unwrap();
+        state.refresh(&second);
+        assert_eq!(
+            state.values[2],
+            Value::Multi(vec![false, false, true, false])
+        );
+        assert_eq!(state.values_json(&second)["state"], "open");
     }
 }

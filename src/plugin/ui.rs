@@ -739,7 +739,7 @@ fn element(
         "table" => Element::Table(Box::new(table(map, at, budget)?)),
         "form" => {
             let id = unique_id(map, at, budget)?;
-            let form = form::parse(value).map_err(|error| {
+            let form = form::parse(value, 3).map_err(|error| {
                 OutputError::Invalid(fill(
                     tr("{problem} (at {place})"),
                     &[("problem", &error), ("place", &at.to_string())],

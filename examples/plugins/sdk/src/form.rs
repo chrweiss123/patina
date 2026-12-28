@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Forms for plugin sidebars (API 3): editors whose fields Patina draws in its own style.
+//! Forms for plugin sidebars (API 3; a multiple choice, segments and inline fields API 4):
+//! editors whose fields Patina draws in its own style.
 //!
 //! Build a form with [`Form::new`] and [`Field`]s, put its JSON ([`Form::json`]) into a sidebar
 //! of the plugin, and read what the user did from the event Patina sends back ([`FormEvent`]).
@@ -23,6 +24,8 @@
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
+
+use crate::panel::Color;
 
 /// A form: `{"type": "form", "id": …, "fields": […]}`.
 #[derive(Clone, Debug, PartialEq)]
@@ -119,6 +122,24 @@ impl Field {
         field
     }
 
+    /// Any number of `(value, label)` options (API 4); its value is the list of chosen values.
+    pub fn multiselect(id: &str, label: &str, options: &[(&str, &str)]) -> Self {
+        let mut field = Field::select(id, label, options);
+        field.0["type"] = json!("multiselect");
+        field
+    }
+
+    /// One of `(value, label, colour)` options as buttons side by side, each with a dot in its
+    /// colour (API 4; [`Color::Default`]: no dot).
+    pub fn segment(id: &str, label: &str, options: &[(&str, &str, Color)]) -> Self {
+        let mut field = Field::of("segment", id, label);
+        field.0["options"] = options
+            .iter()
+            .map(|(value, label, color)| json!({"value": value, "label": label, "color": color}))
+            .collect();
+        field
+    }
+
     /// `YYYY-MM-DD`
     pub fn date(id: &str, label: &str) -> Self {
         Field::of("date", id, label)
@@ -150,6 +171,11 @@ impl Field {
 
     pub fn required(self) -> Self {
         self.set("required", json!(true))
+    }
+
+    /// Drawn beside the field before it, e.g. a search next to a choice (API 4).
+    pub fn inline(self) -> Self {
+        self.set("inline", json!(true))
     }
 
     /// The value the field starts with (and gets again when the plugin changes it).
@@ -238,6 +264,11 @@ impl FormEvent {
         self.values.get(id).and_then(Value::as_bool)
     }
 
+    /// The chosen values of a multiple choice.
+    pub fn chosen(&self, id: &str) -> Vec<&str> {
+        self.list(id).iter().filter_map(Value::as_str).collect()
+    }
+
     /// The entries of a list (with toggles: objects of `enabled`, `invert` and `value`).
     pub fn list(&self, id: &str) -> &[Value] {
         self.values
@@ -250,6 +281,39 @@ impl FormEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn api_4_fields_are_the_json_of_the_book() {
+        let tree = Form::new("find")
+            .field(Field::text("q", "Search"))
+            .field(
+                Field::segment(
+                    "state",
+                    "State",
+                    &[
+                        ("open", "Open", Color::Warning),
+                        ("all", "All", Color::Default),
+                    ],
+                )
+                .inline(),
+            )
+            .field(Field::multiselect(
+                "kinds",
+                "Kinds",
+                &[("fire", "Fire"), ("water", "Water")],
+            ))
+            .json();
+        assert_eq!(tree["fields"][1]["type"], "segment");
+        assert_eq!(tree["fields"][1]["inline"], true);
+        assert_eq!(tree["fields"][1]["options"][0]["color"], "warning");
+        assert_eq!(tree["fields"][2]["type"], "multiselect");
+        assert_eq!(tree["fields"][2]["options"][1]["value"], "water");
+        let event: FormEvent = serde_json::from_value(json!({
+            "event": "form_change", "form": "find", "values": {"kinds": ["water"]}
+        }))
+        .unwrap();
+        assert_eq!(event.chosen("kinds"), ["water"]);
+    }
 
     #[test]
     fn a_filter_editor_is_the_json_of_the_book() {

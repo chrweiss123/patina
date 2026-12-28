@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Settings fields of a plugin (manifest `[[setting]]`, API 2): text, number, switch, choice,
-//! list and secret. Patina builds the plugin's settings page from them, keeps the values the user
+//! list and secret. API 4 adds sections (consecutive fields of one section share a card), a
+//! unit after a number and up to 64 fields. Patina builds the plugin's settings page from them, keeps the values the user
 //! saves in a file of its own (`$XDG_CONFIG_HOME/patina/plugin-settings/<name>.toml`, mode 600,
 //! outside the plugin's folder so an update keeps them) and hands them to the plugin in every
 //! request (`"settings"`). A secret field is kept in the system keyring like the `[secret]` token
@@ -21,12 +22,17 @@ use crate::config::{parse_line, scan_array, Line, Value as Toml};
 use crate::i18n::{count_text, fill, tr, Lang};
 use crate::plugin::manifest::{localized, SecretSpec};
 
-/// The most `[[setting]]` tables of a manifest, and the most of them of type secret.
+/// The most `[[setting]]` tables of a manifest (API 4: [`MAX_SETTINGS_V4`]), and the most of
+/// them of type secret.
 pub const MAX_SETTINGS: usize = 16;
+pub const MAX_SETTINGS_V4: usize = 64;
 pub const MAX_SECRET_SETTINGS: usize = 3;
 /// A field's label and description, in characters.
 pub const MAX_LABEL: usize = 60;
 pub const MAX_DESCRIPTION: usize = 200;
+/// A section's title and a number's unit (API 4), in characters.
+pub const MAX_SECTION: usize = 60;
+pub const MAX_UNIT: usize = 12;
 /// A text field: the longest `max_length`, and the default.
 pub const MAX_TEXT: usize = 512;
 pub const DEFAULT_MAX_TEXT: usize = 200;
@@ -56,7 +62,22 @@ pub struct SettingDef {
     pub label_de: Option<String>,
     pub description: Option<String>,
     pub description_de: Option<String>,
+    /// The card it is drawn in with the fields around it of the same section (API 4).
+    pub section: Option<String>,
+    pub section_de: Option<String>,
+    /// Shown after a number (API 4).
+    pub unit: Option<String>,
+    pub unit_de: Option<String>,
     pub kind: Kind,
+}
+
+/// The most `[[setting]]` tables a manifest of API `api` may have.
+pub fn max_settings(api: u32) -> usize {
+    if api >= 4 {
+        MAX_SETTINGS_V4
+    } else {
+        MAX_SETTINGS
+    }
 }
 
 /// The type of a field, with its default and its rules.
@@ -255,6 +276,16 @@ impl SettingDef {
             (Lang::De, Some(de)) => Some(de),
             _ => self.description.as_deref(),
         }
+    }
+
+    pub fn section_in(&self, lang: Lang) -> Option<&str> {
+        let section = self.section.as_deref()?;
+        Some(localized(section, self.section_de.as_deref(), lang))
+    }
+
+    pub fn unit_in(&self, lang: Lang) -> Option<&str> {
+        let unit = self.unit.as_deref()?;
+        Some(localized(unit, self.unit_de.as_deref(), lang))
     }
 
     pub fn is_secret(&self) -> bool {
@@ -574,6 +605,10 @@ mod tests {
             label_de: Some("Pfad".into()),
             description: Some("Where.".into()),
             description_de: None,
+            section: None,
+            section_de: None,
+            unit: None,
+            unit_de: None,
             kind: Kind::Text {
                 default: "/x".into(),
                 required,
@@ -592,6 +627,10 @@ mod tests {
                 label_de: None,
                 description: None,
                 description_de: None,
+                section: None,
+                section_de: None,
+                unit: None,
+                unit_de: None,
                 kind: Kind::Number {
                     default: 1,
                     min: 0,
@@ -604,6 +643,10 @@ mod tests {
                 label_de: None,
                 description: None,
                 description_de: None,
+                section: None,
+                section_de: None,
+                unit: None,
+                unit_de: None,
                 kind: Kind::Switch { default: false },
             },
             SettingDef {
@@ -612,6 +655,10 @@ mod tests {
                 label_de: None,
                 description: None,
                 description_de: None,
+                section: None,
+                section_de: None,
+                unit: None,
+                unit_de: None,
                 kind: Kind::Choice {
                     default: "b".into(),
                     options: ["a", "b"]
@@ -629,6 +676,10 @@ mod tests {
                 label_de: None,
                 description: None,
                 description_de: None,
+                section: None,
+                section_de: None,
+                unit: None,
+                unit_de: None,
                 kind: Kind::List {
                     default: Vec::new(),
                     required: false,
