@@ -36,6 +36,17 @@ the daily check you turned on; see [Plugins](plugins.md#plugin-repositories))
 and the SSH connections and [tunnels](tunnels.md) you start, this is Patina's
 only network connection; there is no telemetry.
 
+## Upgrading from 1.x
+
+Your files stay as they are: Patina 2 reads the settings, host lists, snippets,
+layouts, rules, tunnels and plugin files of 1.x without converting them (the
+formats did not change, see [Files and formats](formats.md)). Plugins of API 1
+and 2 keep working with the rights you granted, and their tokens stay in the
+keyring under the same names. New settings start with their defaults. A plugin
+this version cannot use stays off, and a notice names it and says what to do.
+`patina --check-config` reads everything as a start does and prints any
+problem, without writing anything.
+
 ## What's new
 
 After an update Patina shows a card once with the changes since the version you

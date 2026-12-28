@@ -15,6 +15,8 @@ writers, with unusual but valid values in every section.
   `alarm-feed` and `alarm-feed/api-key` with the key `unsigned`.
 - `data/plugins/demo/` and `data/plugin-keys.toml`: a signed API 1 plugin and its remembered key.
 
-The tests in `src/upgrade_fixtures.rs` read these folders with this version.
+The tests in `src/upgrade_fixtures.rs` read these folders with this version. The CI job
+"Upgrade from 1.x" installs the last 1.x release from the package repositories, puts these files
+into a home folder, upgrades to the package of the run and runs `patina --check-config`.
 
 Do not edit these files: they stand for what users have on disk.

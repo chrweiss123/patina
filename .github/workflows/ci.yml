@@ -1135,6 +1135,93 @@ jobs:
           grep -qx 'patina' /var/lib/pacman/local/patina-*/desc
           grep -qx 'usr/bin/patina' /var/lib/pacman/local/patina-*/files
 
+  # The upgrade from 1.x as users do it: the last 1.x release installed from the project's own
+  # package repositories (the README's commands, the key of the checkout), the files of
+  # testdata/upgrade/1.0.1/ (what Patina 1.0.1 wrote) in a home folder, then the package of
+  # this run installed over it (ci/upgrade-check.sh: it must read those files without a problem
+  # and change none).
+  upgrade:
+    name: Upgrade from 1.x ${{ matrix.image }}
+    if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'packages'))
+    needs: [package, arch-package]
+    runs-on: ubuntu-latest
+    # The same dnf step as the smoke test: a hanging cell must not hold the run for hours.
+    timeout-minutes: 30
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: 'ubuntu:24.04', kind: apt}
+          - {image: 'debian:12', kind: apt}
+          - {image: 'fedora:latest', kind: dnf}
+          - {image: 'almalinux:9', kind: dnf}
+          - {image: 'archlinux:latest', kind: pacman}
+    env:
+      # The last 1.x release in the repositories (publish.sh keeps the last three plain
+      # releases; raise it with each 1.x release, and once it has left the repositories).
+      OLD: '1.0.0'
+      VERSION: ${{ needs.package.outputs.version }}
+      REPO: https://chrweiss123.github.io/patina
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.kind == 'pacman'
+        with:
+          name: arch-package
+          path: out
+      - name: apt
+        if: matrix.kind == 'apt'
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ca-certificates
+          install -d -m 0755 /etc/apt/keyrings
+          cp packaging/repo/patina-repo.asc /etc/apt/keyrings/patina.asc
+          printf 'Types: deb\nURIs: %s/apt\nSuites: stable\nComponents: main\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/patina.asc\n' \
+            "$REPO" > /etc/apt/sources.list.d/patina.sources
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "patina=$OLD"
+          test "$(dpkg-query -W -f='${Version}' patina)" = "$OLD"
+          sh ci/upgrade-check.sh before "$OLD"
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ./out/patina_*_amd64.deb
+          test "$(dpkg-query -W -f='${Version}' patina)" = "$(sh packaging/pkg-version.sh deb "$VERSION")"
+          sh ci/upgrade-check.sh after "$VERSION"
+      - name: dnf
+        if: matrix.kind == 'dnf'
+        run: |
+          printf '[patina]\nname=Patina\nbaseurl=%s/rpm\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file://%s/packaging/repo/patina-repo.asc\n' \
+            "$REPO" "$PWD" > /etc/yum.repos.d/patina.repo
+          dnf install -y -q "patina-$OLD"
+          test "$(rpm -q --qf '%{VERSION}' patina)" = "$OLD"
+          sh ci/upgrade-check.sh before "$OLD"
+          dnf upgrade -y -q ./out/patina-*.x86_64.rpm
+          test "$(rpm -q --qf '%{VERSION}' patina)" = "$(sh packaging/pkg-version.sh rpm "$VERSION")"
+          sh ci/upgrade-check.sh after "$VERSION"
+      - name: pacman
+        if: matrix.kind == 'pacman'
+        run: |
+          pacman-key --init
+          pacman-key --add packaging/repo/patina-repo.asc
+          fpr=$(gpg --batch --with-colons --show-keys packaging/repo/patina-repo.asc | awk -F: '/^fpr:/ {print $10; exit}')
+          pacman-key --lsign-key "$fpr"
+          # The repository's database lists only its newest package: the old one by its file,
+          # checked against its signature first.
+          pkg="patina-$OLD-1-x86_64.pkg.tar.zst"
+          curl -fsSLO "$REPO/arch/x86_64/$pkg"
+          curl -fsSLO "$REPO/arch/x86_64/$pkg.sig"
+          pacman-key --verify "$pkg.sig" "$pkg"
+          pacman -Sy --noconfirm --needed wayland libxkbcommon
+          pacman -U --noconfirm "./$pkg"
+          test "$(pacman -Q patina)" = "patina $OLD-1"
+          sh ci/upgrade-check.sh before "$OLD"
+          pacman -U --noconfirm ./out/patina-*-x86_64.pkg.tar.zst
+          test "$(pacman -Q patina)" = "patina $(sh packaging/pkg-version.sh arch "$VERSION")-1"
+          sh ci/upgrade-check.sh after "$VERSION"
+
   # The package repositories (apt, dnf, pacman; packaging/repo): what the release job publishes,
   # built on every run as a dry run with a throwaway key, then installed from on the target
   # systems with the README's commands.
@@ -1541,7 +1628,7 @@ jobs:
     # -rc.N: any tag with a '-') is tested from the artifacts of its run (RELEASING.md,
     # section 3).
     if: github.ref_type == 'tag' && github.event_name != 'schedule' && !contains(github.ref_name, '-')
-    needs: [test, test-arch-de, stress, conformance, lint, deny, audit, fuzz, build, package, arch-package, smoke, plugin-examples, plugin-docs, repo-build, repo-smoke]
+    needs: [test, test-arch-de, stress, conformance, lint, deny, audit, fuzz, build, package, arch-package, smoke, upgrade, plugin-examples, plugin-docs, repo-build, repo-smoke]
     runs-on: ubuntu-latest
     # Only this job sees the signing secrets and may write: the release, the branch gh-pages
     # with the package repositories, and one commit on main with the AUR PKGBUILD. contents:
