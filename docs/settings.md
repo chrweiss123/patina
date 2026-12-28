@@ -131,7 +131,6 @@ security always stay outside the block.
 | Tunnels           | User, SSH port, jump hosts and listen address of each tunnel     |
 | Extras            | Word boundaries for double click                                 |
 | Rules             | Rule log                                                         |
-| Plugins           | Install from file (an error of a dropped file shows outside the block) |
 
 ## Languages
 
