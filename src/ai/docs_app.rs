@@ -107,23 +107,6 @@ impl App {
         self.refocus_open_field().unwrap_or_else(Task::none)
     }
 
-    /// Why nothing can be written now (the assistant is off, not allowed or has no provider).
-    pub(crate) fn docs_not_ready(&self) -> Option<&'static str> {
-        if !crate::policy::current().ai_allowed() {
-            Some(tr("The system policy does not allow the AI assistant."))
-        } else if !self.ai.config.enabled {
-            Some(tr(
-                "The AI assistant is off. Switch it on and approve a provider in the settings.",
-            ))
-        } else if self.ai.config.approved().next().is_none() {
-            Some(tr(
-                "No approved AI provider: add one in Settings → AI assistant.",
-            ))
-        } else {
-            None
-        }
-    }
-
     pub(crate) fn docs_message(&mut self, message: Msg) -> Task<Message> {
         if let Msg::Open(target) = message {
             return self.docs_open(target);
@@ -262,7 +245,7 @@ impl App {
 
     /// Sends the ticked blocks through the gate.
     fn docs_generate(&mut self) -> Task<Message> {
-        if let Some(why) = self.docs_not_ready() {
+        if let Some(why) = self.ai.not_ready() {
             if let Some(state) = self.w.docs.as_deref_mut() {
                 state.set_note(why, true);
             }
@@ -610,7 +593,7 @@ impl App {
         anim: f32,
     ) -> Option<iced::Element<'a, Message>> {
         let state = win.docs.as_deref()?;
-        Some(docs_card::view(state, self.docs_not_ready(), anim).map(card_message))
+        Some(docs_card::view(state, self.ai.not_ready(), anim).map(card_message))
     }
 }
 

@@ -33,7 +33,7 @@ use crate::i18n::{count_text, fill, tr};
 use crate::icons::Glyph;
 use crate::menu::BlockRef;
 use crate::overlay;
-use crate::plugin::secret::{SecretError, Token, TokenState};
+use crate::plugin::secret::{SecretError, SecretStore, Token, TokenState};
 use crate::session::PaneId;
 use crate::settings_ai::{PageData, Request as PageRequest};
 use crate::sidebar::{self, Content};
@@ -183,6 +183,14 @@ impl std::fmt::Display for Choice {
 
 fn panel_message(message: Msg) -> Message {
     Message::Sidebar(sidebar::Msg::Ai(message))
+}
+
+/// Removes the key of provider `id`; without a keyring there is nothing to remove.
+fn forget_key(store: &dyn SecretStore, id: &str) -> Result<(), SecretError> {
+    match keys::delete(store, id) {
+        Err(SecretError::Unavailable) => Ok(()),
+        other => other,
+    }
 }
 
 /// Feeds `text` to `on_text` no more often than [`TEXT_EVERY`] (the rest at the end).
@@ -854,19 +862,7 @@ impl App {
     fn ai_chat_body<'a>(&'a self, state: &'a State) -> Element<'a, Message> {
         let t = theme::tokens();
         let mut top: Vec<Element<'a, Message>> = Vec::new();
-        let why_not = if !crate::policy::current().ai_allowed() {
-            Some(tr("The system policy does not allow the AI assistant."))
-        } else if !self.ai.config.enabled {
-            Some(tr(
-                "The AI assistant is off. Switch it on and approve a provider in the settings.",
-            ))
-        } else if self.ai.config.approved().next().is_none() {
-            Some(tr(
-                "No approved AI provider: add one in Settings → AI assistant.",
-            ))
-        } else {
-            None
-        };
+        let why_not = self.ai.not_ready();
         if let Some(why) = why_not {
             top.push(overlay::hint(why));
             top.push(overlay::compact_action(
@@ -1198,35 +1194,13 @@ impl App {
                 self.ai.deleted.insert(id.clone());
                 self.ai_save();
                 self.ai_forget_provider_level(&id);
-                let store = self.ai.store();
-                self.ai_job(Box::new(move |emit| {
-                    let result = keys::delete(store.as_ref(), &id).or_else(|error| match error {
-                        // Nothing to remove without a keyring.
-                        SecretError::Unavailable => Ok(()),
-                        other => Err(other),
-                    });
-                    emit(panel_message(Msg::Page(Reply::new(
-                        PageEvent::KeyChanged {
-                            provider: id,
-                            result,
-                        },
-                    ))));
-                }))
+                self.ai_key_job(id, forget_key)
             }
             PageRequest::RemoveKey(id) => {
-                let store = self.ai.store();
                 self.ai
                     .key_states
                     .insert(id.clone(), Ok(TokenState::NotSet));
-                self.ai_job(Box::new(move |emit| {
-                    let result = keys::delete(store.as_ref(), &id);
-                    emit(panel_message(Msg::Page(Reply::new(
-                        PageEvent::KeyChanged {
-                            provider: id,
-                            result,
-                        },
-                    ))));
-                }))
+                self.ai_key_job(id, keys::delete)
             }
             PageRequest::ListModels(id) => self.ai_list_models(&id),
             PageRequest::Levels(settings) => {
@@ -1259,7 +1233,6 @@ impl App {
             }
         }
         self.ai_save();
-        let store = self.ai.store();
         let Some(key) = key else {
             if !moved {
                 return Task::none();
@@ -1269,22 +1242,21 @@ impl App {
             self.ai
                 .key_states
                 .insert(id.clone(), Ok(TokenState::NotSet));
-            return self.ai_job(Box::new(move |emit| {
-                let result = keys::delete(store.as_ref(), &id).or_else(|error| match error {
-                    SecretError::Unavailable => Ok(()),
-                    other => Err(other),
-                });
-                emit(panel_message(Msg::Page(Reply::new(
-                    PageEvent::KeyChanged {
-                        provider: id,
-                        result,
-                    },
-                ))));
-            }));
+            return self.ai_key_job(id, forget_key);
         };
         self.ai.key_states.insert(id.clone(), Ok(TokenState::Set));
+        self.ai_key_job(id, move |store, id| keys::set(store, id, &name, &url, &key))
+    }
+
+    /// Runs `change` on the keyring for provider `id` on a thread; the page hears the result.
+    fn ai_key_job(
+        &mut self,
+        id: String,
+        change: impl FnOnce(&dyn SecretStore, &str) -> Result<(), SecretError> + Send + 'static,
+    ) -> Task<Message> {
+        let store = self.ai.store();
         self.ai_job(Box::new(move |emit| {
-            let result = keys::set(store.as_ref(), &id, &name, &url, &key);
+            let result = change(store.as_ref(), &id);
             emit(panel_message(Msg::Page(Reply::new(
                 PageEvent::KeyChanged {
                     provider: id,

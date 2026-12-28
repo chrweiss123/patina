@@ -185,9 +185,25 @@ impl Ai {
 
     /// The assistant can be used: allowed, switched on, and a provider approved.
     pub fn ready(&self) -> bool {
-        crate::policy::current().ai_allowed()
-            && self.config.enabled
-            && self.config.approved().next().is_some()
+        self.not_ready().is_none()
+    }
+
+    /// Why the assistant cannot be used now (not allowed, off, or no provider approved).
+    pub fn not_ready(&self) -> Option<&'static str> {
+        use crate::i18n::tr;
+        if !crate::policy::current().ai_allowed() {
+            Some(tr("The system policy does not allow the AI assistant."))
+        } else if !self.config.enabled {
+            Some(tr(
+                "The AI assistant is off. Switch it on and approve a provider in the settings.",
+            ))
+        } else if self.config.approved().next().is_none() {
+            Some(tr(
+                "No approved AI provider: add one in Settings → AI assistant.",
+            ))
+        } else {
+            None
+        }
     }
 }
 
