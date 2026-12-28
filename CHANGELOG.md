@@ -8,6 +8,37 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [2.0.0-beta.2] - 2026-12-28
+
+### Highlights
+
+- Open the kept shells of a paired device in a tab, from the device list, the host picker or the command palette; closing the tab only detaches the shell.
+- Pair directly on the LAN or WireGuard, without a relay.
+- Relay addresses are taken over only with a proof from the device that holds them, and a new invitation replaces a connection still open at once.
+- This is a beta version for testing: not signed with the release key and not in the package repositories.
+
+### Added
+
+- Remote access: open the kept shells of a paired device in a tab. "Shells" beside a device on the Remote access page, the device in the host picker or "Kept shells on “…”…" in the command palette lists them with name, host, size and last activity. "Open" or "New shell" shows one in a tab; closing the tab only detaches it, and it keeps running there. The other device's rights decide: existing sessions, new sessions, view, type.
+- Remote access: pair directly on the LAN or WireGuard, without a relay. The device that shows the code listens on its approved direct addresses for a single connection while the pairing runs (at most 10 minutes; a silent connection ends after 30 s; 3 failures within 10 minutes stop new listeners). The other device enters the code and that address. Same pairing protocol and checks; nothing is discovered or broadcast; `direct_path = false` in the policy forbids it.
+- Fuzz target `shell_messages`.
+
+### Changed
+
+- Relay: a held address is taken over only with a proof of its device's takeover guard (a key derived from the device's own address key at that relay). A shared access key or a known address key is no longer enough, so neither a paired device nor anyone who knows a typed pairing code can take over a contact address or a rendezvous. The old connection is closed at once. Addresses of older clients (no guard) are never taken over. Update relays together with Patina: older relays refuse the new registration.
+- Team library: comparing and applying after a fetch no longer block the window. Only one library job runs at a time, and a late result never overwrites a newer state. A snippet, rule or host list you change while an apply runs keeps your change, and the library's version comes again with the next fetch.
+- Direct path: connections that have not passed the handshake also get at most 8 slots per IPv6 /48 (next to 4 per IPv4 address or IPv6 /64). An address refused over that share counts towards the brake.
+
+### Fixed
+
+- Relays: adding a relay again with a new invitation keeps this device's address there, and a connection with the old access key that is still open is replaced at once instead of answering "address in use" until it times out.
+- After a failover, the connection's path in the security status shows the relay that actually carried the latest authenticated frame. Frames that do not authenticate never change it, and the old relay's outer TLS layer is no longer claimed for the new path.
+- Remote access: a paired device now learns when the kept shell it shows has ended.
+
+### Security
+
+- The list of a paired device's shells is parsed with limits (at most 256 shells; names and hosts at most 48 bytes, no control or invisible characters). A tab showing a paired device's shell cannot be shared onwards and does not come back as a local shell among the closed tabs.
+
 ## [2.0.0-beta.1] - 2026-12-28
 
 ### Highlights

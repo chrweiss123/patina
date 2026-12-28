@@ -2818,7 +2818,7 @@ dependencies = [
 
 [[package]]
 name = "patina-link"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "curve25519-dalek",
  "frodo-kem",
@@ -2838,7 +2838,7 @@ dependencies = [
 
 [[package]]
 name = "patina-relay"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "aws-lc-rs",
  "patina-link",
