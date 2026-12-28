@@ -84,6 +84,7 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Advanced › System | One Patina for all windows | on / off |
 | Advanced › System | Log level | info (error, warn, info, debug, trace; `PATINA_LOG` wins) |
 | Advanced › System | Software rendering | off / on: draw without the graphics card (after a restart; see [Troubleshooting](troubleshooting.md#drawing-is-slow-or-the-window-stays-empty)) |
+| Advanced › System | Tool check | read only: which programs Patina's features use are found (see [Troubleshooting](troubleshooting.md#a-feature-does-not-work-the-tool-check)) |
 | Advanced › Export & Import | Export, Import | see [Export and import](export-import.md) |
 
 Rows the system policy holds are read only and say so. The live host pattern and the command

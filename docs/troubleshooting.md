@@ -16,6 +16,36 @@ A notice "… is from a newer Patina" or a `.format-<n>.bak` file next to one of
 your files: see [Files and formats](formats.md) (what changed, and how to go
 back to an older version).
 
+## A feature does not work: the tool check
+
+mosh or telnet hosts are not offered, links do not open, there are no desktop
+notifications? **Settings → Advanced → System → Tool check** (or "Tool check" in
+the [command palette](command-palette.md)) lists the programs on this computer
+that Patina's features start, whether each is found, what needs it and, when it
+is missing, the install command for your distribution (apt, dnf or pacman, read
+from `/etc/os-release`) with a "Copy" button. Patina never runs that command.
+
+| Program | Needed for |
+|---|---|
+| `ssh` (required) | ssh hosts, the file browser (SFTP over ssh), tmux on hosts, shared connections, tunnels, the host cockpit |
+| `tsh` | Teleport hosts (from Teleport, not from the distribution) |
+| `mosh`, `telnet` | mosh and telnet hosts |
+| `git` | Git info in the pane header, the team library |
+| `xdg-open` | opening links |
+| `notify-send` | desktop notifications |
+| `gdbus`, `gsettings` | following the desktop colour scheme and animation setting |
+| `less` | opening the scrollback in a pane when no editor is set |
+| `minisign` | signing plugins (`patina --plugin-tool`) |
+
+Coding agents (`claude`, `codex`, `aider`, `gemini`, `opencode`) are listed as
+information only. The check only looks for an executable file in `PATH`: it
+starts nothing, asks no program for its version, installs nothing and uses no
+network. The page checks again each time it is opened, and with "Check again".
+Programs on hosts (tmux, `mosh-server`) are not checked; a [VPN](vpn.md) and a
+[serial console](serial-console.md) need no program. Paths in your home folder
+are shown with `~`. Git info looks for `git` once per start: after installing
+it, start Patina again.
+
 ## "unknown terminal type" or odd keys after ssh
 
 You set `TERM=patina` (see [TERM and terminfo](compatibility.md#term-and-terminfo))
