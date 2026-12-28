@@ -126,4 +126,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Add at least one host.", "Füge mindestens einen Host hinzu."),
     ("A list named “{name}” already exists.", "Eine Liste namens „{name}“ gibt es schon."),
     ("Save", "Speichern"),
+    // Sections of the sidebar ("General", "Appearance", "Terminal", "Plugins", "Connections"
+    // and "Advanced" have their entries elsewhere)
+    ("Security & privacy", "Sicherheit & Datenschutz"),
+    ("Tools", "Werkzeuge"),
+    // Pages
+    ("Privacy", "Datenschutz"),
+    ("System", "System"),
+    // A changed option
+    ("Reset", "Zurücksetzen"),
+    ("Back to the default value", "Zurück zum Standardwert"),
 ];

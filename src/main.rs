@@ -17648,7 +17648,7 @@ mod tests {
             app.settings_dialog.as_mut().unwrap().advanced = Category::ALL.into_iter().collect();
             select_page(&mut app, category);
             let count = focus::slots(focus::Scope::Settings).len();
-            for index in Category::ALL.len()..count {
+            for index in settings_ui::SIDEBAR_STOPS..count {
                 let Some(settings_ui::Message::Set(change)) =
                     focus::press::<settings_ui::Message>(focus::Scope::Settings, index)
                 else {
@@ -18103,10 +18103,24 @@ mod tests {
             app.settings_dialog.as_ref().map(|d| d.category),
             Some(Category::General)
         );
-        // Tab leaves the list for the first control of the page: the language segment that is chosen.
+        // Tab leaves the list for the section's tabs (the shown page's), then the first control of
+        // the page: the language segment that is chosen.
+        dialog_key(&mut app, Named::Tab, Modifiers::empty());
+        assert_eq!(ring_index(&app), Some(settings_ui::SIDEBAR_STOPS));
+        // Right on the tabs shows the section's next page; Left comes back.
+        dialog_key(&mut app, Named::ArrowRight, Modifiers::empty());
+        assert_eq!(
+            app.settings_dialog.as_ref().map(|d| d.category),
+            Some(Category::Layouts)
+        );
+        dialog_key(&mut app, Named::ArrowLeft, Modifiers::empty());
+        assert_eq!(
+            app.settings_dialog.as_ref().map(|d| d.category),
+            Some(Category::General)
+        );
         dialog_key(&mut app, Named::Tab, Modifiers::empty());
         let first = ring_index(&app).unwrap();
-        assert!(first >= settings_ui::SIDEBAR_STOPS);
+        assert!(first > settings_ui::SIDEBAR_STOPS + 1);
         assert_eq!(app.settings.general.language, config::LanguageSetting::Auto);
         // Right chooses the next segment and applies it at once; Left chooses back.
         dialog_key(&mut app, Named::ArrowRight, Modifiers::empty());
@@ -18118,7 +18132,9 @@ mod tests {
         dialog_key(&mut app, Named::ArrowLeft, Modifiers::empty());
         assert_eq!(app.settings.general.language, config::LanguageSetting::Auto);
         i18n::set_language(i18n::Lang::En);
-        // Shift+Tab goes back to the category list.
+        // Shift+Tab goes back to the tabs, then to the section list.
+        dialog_key(&mut app, Named::Tab, Modifiers::SHIFT);
+        assert_eq!(ring_index(&app), Some(settings_ui::SIDEBAR_STOPS));
         dialog_key(&mut app, Named::Tab, Modifiers::SHIFT);
         assert_eq!(ring_index(&app), Some(1));
         // A stepper: Right and Up make more, Left and Down less.

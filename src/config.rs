@@ -588,7 +588,36 @@ pub struct General {
     pub animations: bool,
     /// How much `patina.log` records (the environment variable `PATINA_LOG` overrides it).
     pub log_level: LogLevelSetting,
+    /// Size and place of the settings dialog, as it was left.
+    pub settings_dialog: DialogPlace,
 }
+
+/// Size and place of the settings dialog inside its window (it can be resized and moved).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DialogPlace {
+    /// In logical pixels; 0: the preferred size. Never larger than the window.
+    pub width: u32,
+    pub height: u32,
+    /// Where the free room of the window is: 0 left (top), 50 centred, 100 right (bottom).
+    pub x: u32,
+    pub y: u32,
+}
+
+impl Default for DialogPlace {
+    fn default() -> Self {
+        Self {
+            width: 0,
+            height: 0,
+            x: 50,
+            y: 50,
+        }
+    }
+}
+
+/// Limits of the settings dialog's stored size (logical pixels; 0 for the preferred one).
+pub const DIALOG_SIZE_RANGE: (u32, u32) = (0, 16_384);
+/// Limits of its stored place (percent of the free room).
+pub const DIALOG_PLACE_RANGE: (u32, u32) = (0, 100);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Appearance {
@@ -840,6 +869,7 @@ impl Default for General {
             on_start: OnStart::Session,
             animations: true,
             log_level: LogLevelSetting::Info,
+            settings_dialog: DialogPlace::default(),
         }
     }
 }
@@ -1702,6 +1732,42 @@ impl Reader<'_> {
             ("general", "persistent_sessions") => {
                 self.out.general.persistent_sessions =
                     self.boolean(&name, &value, base.general.persistent_sessions);
+                true
+            }
+            ("general", "settings_width") => {
+                self.out.general.settings_dialog.width = self.int_in(
+                    &name,
+                    &value,
+                    DIALOG_SIZE_RANGE,
+                    base.general.settings_dialog.width,
+                );
+                true
+            }
+            ("general", "settings_height") => {
+                self.out.general.settings_dialog.height = self.int_in(
+                    &name,
+                    &value,
+                    DIALOG_SIZE_RANGE,
+                    base.general.settings_dialog.height,
+                );
+                true
+            }
+            ("general", "settings_x") => {
+                self.out.general.settings_dialog.x = self.int_in(
+                    &name,
+                    &value,
+                    DIALOG_PLACE_RANGE,
+                    base.general.settings_dialog.x,
+                );
+                true
+            }
+            ("general", "settings_y") => {
+                self.out.general.settings_dialog.y = self.int_in(
+                    &name,
+                    &value,
+                    DIALOG_PLACE_RANGE,
+                    base.general.settings_dialog.y,
+                );
                 true
             }
             ("general", "default_profile") => {
@@ -2877,6 +2943,15 @@ pub fn serialize(settings: &Settings) -> String {
         "log_level = {}\n",
         quote(settings.general.log_level.id())
     ));
+    let dialog = settings.general.settings_dialog;
+    for (key, value, (min, max)) in [
+        ("settings_width", dialog.width, DIALOG_SIZE_RANGE),
+        ("settings_height", dialog.height, DIALOG_SIZE_RANGE),
+        ("settings_x", dialog.x, DIALOG_PLACE_RANGE),
+        ("settings_y", dialog.y, DIALOG_PLACE_RANGE),
+    ] {
+        out.push_str(&format!("{key} = {}\n", value.clamp(min, max)));
+    }
     if !settings.profiles.default.is_empty() {
         out.push_str(&format!(
             "default_profile = {}\n",
@@ -3298,6 +3373,19 @@ pub const DEVICE_KEYS: &[(&str, CopyValue)] = &[
     ("general.log_level", |to, from| {
         to.general.log_level = from.general.log_level;
     }),
+    // The settings dialog's size and place fit this machine's screen.
+    ("general.settings_width", |to, from| {
+        to.general.settings_dialog.width = from.general.settings_dialog.width;
+    }),
+    ("general.settings_height", |to, from| {
+        to.general.settings_dialog.height = from.general.settings_dialog.height;
+    }),
+    ("general.settings_x", |to, from| {
+        to.general.settings_dialog.x = from.general.settings_dialog.x;
+    }),
+    ("general.settings_y", |to, from| {
+        to.general.settings_dialog.y = from.general.settings_dialog.y;
+    }),
     ("appearance.font_size", |to, from| {
         to.appearance.font_size = from.appearance.font_size;
     }),
@@ -3443,6 +3531,12 @@ pub fn parse_over(text: &str, base: &Settings) -> LoadReport {
     start.appearance.font_family = None;
     start.layouts.start.clear();
     parse_from(&strip_device_keys(text), base, start).report
+}
+
+/// `base` with the keys of `text` applied, everything else as it is (the settings dialog's
+/// "Reset" writes one key with its default value). An invalid value keeps that of `base`.
+pub(crate) fn apply_keys(text: &str, base: &Settings) -> Settings {
+    parse_from(text, base, base.clone()).report.settings
 }
 
 /// `target` with the values of the [`DEVICE_KEYS`] of `from`; each profile of `target` gets
@@ -4143,7 +4237,13 @@ mod tests {
                 single_instance: true,
                 on_start: OnStart::Session,
                 animations: true,
-                log_level: LogLevelSetting::Info
+                log_level: LogLevelSetting::Info,
+                settings_dialog: DialogPlace {
+                    width: 0,
+                    height: 0,
+                    x: 50,
+                    y: 50
+                }
             }
         );
         assert_eq!(
