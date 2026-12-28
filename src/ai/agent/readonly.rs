@@ -487,7 +487,7 @@ fn check_program(program: &str, args: &[&str]) -> Result<(), Refusal> {
             if let Some(arg) = args.iter().find(|arg| long_forbidden(arg, &LONG)) {
                 return Err(option(program, arg));
             }
-            if !args.contains(&"--no-pager") {
+            if !journalctl_pager_off(args) {
                 return Err(Refusal::NoPager(program.to_owned()));
             }
             Ok(())
@@ -525,6 +525,55 @@ fn check_program(program: &str, args: &[&str]) -> Result<(), Refusal> {
         // Programs that only read and write to the terminal, whatever their options.
         _ => Ok(()),
     }
+}
+
+/// Whether `journalctl` gets `--no-pager` as an option: not after `--` and not as the value of
+/// the option before it (`-u --no-pager` names a unit and leaves the pager on).
+fn journalctl_pager_off(args: &[&str]) -> bool {
+    // The short options that take a value, and the long ones (any start of their names counts).
+    const SHORT: &str = "oDpgcSUtTuFMi";
+    const LONG: [&str; 22] = [
+        "unit",
+        "user-unit",
+        "identifier",
+        "exclude-identifier",
+        "priority",
+        "facility",
+        "grep",
+        "cursor",
+        "after-cursor",
+        "since",
+        "until",
+        "output",
+        "output-fields",
+        "field",
+        "directory",
+        "file",
+        "root",
+        "image",
+        "image-policy",
+        "machine",
+        "namespace",
+        "interval",
+    ];
+    let takes_next = |arg: &str| match arg.strip_prefix("--") {
+        Some(name) => !name.contains('=') && long_forbidden(arg, &LONG),
+        // In a cluster the first letter with a value takes the rest, or the next word if none.
+        None => arg.strip_prefix('-').is_some_and(|letters| {
+            letters
+                .char_indices()
+                .find(|(_, c)| SHORT.contains(*c))
+                .is_some_and(|(at, c)| at + c.len_utf8() == letters.len())
+        }),
+    };
+    let options = args
+        .iter()
+        .position(|arg| *arg == "--")
+        .map_or(args, |end| &args[..end]);
+    options
+        .iter()
+        .enumerate()
+        .any(|(i, arg)| *arg == "--no-pager" && (i == 0 || !takes_next(options[i - 1])))
 }
 
 /// `systemctl`: only reading verbs, only options without a separate value (so the first word
@@ -811,6 +860,33 @@ mod tests {
         // Quotes around a program change nothing.
         assert_eq!(check("'rm' x"), Err(Refusal::NotListed("rm".into())));
         assert!(check("\"find\" . -delete").is_err());
+    }
+
+    #[test]
+    fn no_pager_taken_as_the_value_of_an_option_keeps_the_pager() {
+        for line in [
+            "journalctl -u --no-pager",
+            "journalctl -fu --no-pager",
+            "journalctl --unit --no-pager",
+            "journalctl --un --no-pager",
+            "journalctl -n 5 --since --no-pager",
+            "journalctl -- --no-pager",
+        ] {
+            assert_eq!(
+                check(line),
+                Err(Refusal::NoPager("journalctl".into())),
+                "{line}"
+            );
+        }
+        for line in [
+            "journalctl -u nginx --no-pager",
+            "journalctl -f --no-pager",
+            "journalctl -b --no-pager",
+            "journalctl --unit=nginx --no-pager",
+            "journalctl -unginx --no-pager",
+        ] {
+            assert_eq!(check(line), Ok(()), "{line}");
+        }
     }
 
     #[test]

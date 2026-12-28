@@ -72,7 +72,7 @@ offered. The check is an allow-list:
   only (no path), never with `sudo`, `su` or `doas`.
 - Options: `find` without `-exec`, `-ok`, `-delete` or `-fprint…`; `sort` without `-o` or
   `--compress-program`; `uniq` with one file only; `date` and `hostname` only to show;
-  `journalctl --no-pager` without `--vacuum-…`, `--rotate`, `--flush` and the like;
+  `journalctl --no-pager` (an option of its own, not the value of `-u` or the like) without `--vacuum-…`, `--rotate`, `--flush` and the like;
   `systemctl --no-pager` only with `status`, `is-active`, `is-enabled`, `is-failed`,
   `list-units`, `list-unit-files`, `list-timers` or `show`; `ip` only to show addresses,
   routes, rules, links and neighbours; `ss` only with its listing flags. Abbreviated long
