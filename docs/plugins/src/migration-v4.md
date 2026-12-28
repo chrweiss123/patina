@@ -20,7 +20,9 @@ Move to API 4 when you want one of its parts.
    | `copy` into the clipboard | – | `clipboard` |
 
    Each right comes with its parts and each part with its right: a `[[menu]]` without its
-   right, or the right without an entry, refuses the manifest.
+   right, or the right without an entry, refuses the manifest. A default shortcut needs Ctrl
+   together with Shift or Alt (`ctrl+shift+…` or `ctrl+alt+…`); any other refuses the
+   manifest, so a plugin cannot take keys the shell or the terminal programs use.
    [Menu entries, host cards, badges and shortcuts](extensions.md)
 3. **Answer the new calls:** `menu` (a click on your entry; answer as for a command) and
    `hover` (answer `{"card": …}`, or `{}` for none). Neither may make requests: answer from
