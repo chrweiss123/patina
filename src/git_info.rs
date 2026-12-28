@@ -34,13 +34,16 @@ const MAX_NAME: usize = 255;
 
 /// Options in front of every command: no optional locks (status would otherwise refresh the
 /// index), no file system monitor from the repository's configuration, no bare repository that
-/// was not named explicitly.
-const PREFIX: [&str; 5] = [
+/// was not named explicitly, file names quoted (a name that is no UTF-8 would else make the
+/// whole output unreadable).
+const PREFIX: [&str; 7] = [
     "--no-optional-locks",
     "-c",
     "core.fsmonitor=false",
     "-c",
     "safe.bareRepository=explicit",
+    "-c",
+    "core.quotePath=true",
 ];
 
 /// The branch, its upstream, ahead/behind and every changed or untracked file (one line each).
@@ -417,7 +420,9 @@ mod tests {
                 "-c",
                 "core.fsmonitor=false",
                 "-c",
-                "safe.bareRepository=explicit"
+                "safe.bareRepository=explicit",
+                "-c",
+                "core.quotePath=true"
             ]
         );
         for args in COMMANDS {
@@ -616,6 +621,28 @@ mod tests {
         std::fs::write(work.join(".gitattributes"), "a.txt filter=x=y\n").unwrap();
         assert_eq!(read_with(git_path, &work), None);
         assert!(!mark.exists(), "a filter of the repository ran");
+    }
+
+    #[test]
+    fn a_file_name_that_is_no_utf8_still_counts() {
+        use std::os::unix::ffi::OsStrExt;
+        let Some(git_path) = git_program() else {
+            eprintln!("no git: skipped");
+            return;
+        };
+        let temp = crate::test_dir::TempDir::sub("git-latin1");
+        let work = temp.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        git(&work, &["init", "-q", "-b", "main"]);
+        // Common for names with umlauts; git then prints the name's bytes as they are.
+        git(&work, &["config", "core.quotePath", "false"]);
+        std::fs::write(
+            work.join(std::ffi::OsStr::from_bytes(b"gr\xfc\xdfe.txt")),
+            "",
+        )
+        .unwrap();
+        let info = read_with(git_path, &work).expect("info");
+        assert_eq!(info.changed, 1);
     }
 
     #[test]
