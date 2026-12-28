@@ -262,8 +262,9 @@ fn net(ip: IpAddr) -> IpAddr {
     }
 }
 
-/// Whether a new unconfirmed connection from `ip` fits next to `conns` (peer, confirmed).
-fn room(conns: impl Iterator<Item = (IpAddr, bool)>, ip: IpAddr) -> bool {
+/// Counts `conns` (peer, confirmed) for a new connection from `ip`: all, unconfirmed, and
+/// unconfirmed from the same network.
+fn counts(conns: impl Iterator<Item = (IpAddr, bool)>, ip: IpAddr) -> (usize, usize, usize) {
     let net = self::net(ip);
     let (mut all, mut unconfirmed, mut same) = (0, 0, 0);
     for (peer, confirmed) in conns {
@@ -273,14 +274,25 @@ fn room(conns: impl Iterator<Item = (IpAddr, bool)>, ip: IpAddr) -> bool {
             same += usize::from(self::net(peer) == net);
         }
     }
+    (all, unconfirmed, same)
+}
+
+/// Whether a new unconfirmed connection fits, given [`counts`].
+fn fits((all, unconfirmed, same): (usize, usize, usize)) -> bool {
     all < MAX_CONNECTIONS && unconfirmed < MAX_UNCONFIRMED && same < MAX_UNCONFIRMED_PER_NET
+}
+
+/// Whether a new unconfirmed connection from `ip` fits next to `conns` (peer, confirmed).
+#[cfg(test)]
+fn room(conns: impl Iterator<Item = (IpAddr, bool)>, ip: IpAddr) -> bool {
+    fits(counts(conns, ip))
 }
 
 fn accept_loop(listener: TcpListener, shared: Arc<Shared>, sink: mpsc::Sender<Inbound>) {
     while !shared.stop.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((stream, peer)) => {
-                let full = !room(
+                let counted = counts(
                     shared
                         .conns
                         .lock()
@@ -289,6 +301,13 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>, sink: mpsc::Sender<In
                         .map(|c| (c.peer.ip(), c.confirmed)),
                     peer.ip(),
                 );
+                // Over its own network's share: that address counts towards the brake too
+                // (refusing it only would let it knock without end). A full table alone does
+                // not, or a flood from elsewhere would brake paired devices.
+                if counted.2 >= MAX_UNCONFIRMED_PER_NET {
+                    failed(&shared, peer.ip());
+                }
+                let full = !fits(counted);
                 if full || braked(&shared, peer.ip()) {
                     // Closed without a byte.
                     let _ = stream.shutdown(Shutdown::Both);
@@ -521,6 +540,29 @@ mod tests {
             failed(&shared, ip);
         }
         assert!(shared.failures.lock().unwrap().len() <= MAX_SOURCES);
+    }
+
+    #[test]
+    fn an_address_over_its_share_of_unconfirmed_slots_is_braked() {
+        let (sink, _rx) = mpsc::channel();
+        let (direct, _) = Direct::start(&["127.0.0.1:0".parse().unwrap()], sink);
+        let addr = direct.bound()[0];
+        // Four connections kept open fill this address's share.
+        let held: Vec<_> = (0..MAX_UNCONFIRMED_PER_NET)
+            .map(|_| TcpStream::connect(addr).unwrap())
+            .collect();
+        wait_for("held", || {
+            direct.connections().len() == MAX_UNCONFIRMED_PER_NET
+        });
+        // Every further knock is refused and counts towards the brake.
+        for _ in 0..BRAKE_AFTER {
+            drop(TcpStream::connect(addr).unwrap());
+        }
+        wait_for("brake", || {
+            braked(&direct.shared, "127.0.0.1".parse().unwrap())
+        });
+        drop(held);
+        direct.stop();
     }
 
     #[test]
