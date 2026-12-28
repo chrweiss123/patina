@@ -156,7 +156,8 @@ notifications included (the desktop shows them on the shared screen too).
 
 ## Installing and managing plugins
 
-Settings → **Plugins**:
+Settings → **Plugins**, from top to bottom: Install from file, the
+repositories and their plugins (see below), the installed plugins, Activity.
 
 * **Install from file**: enter the path of a `.patina-plugin` file and press
   "Load" (on X11 you can also drop the file on the window). Nothing is
@@ -180,19 +181,22 @@ Settings → **Plugins**:
   **Remove** removes it.
 * **Activity**: the newest entries of the action log (time, plugin, right,
   pane, result, and server, status and size of network requests and whether
-  the token went along; never any content), with "Clear".
+  the token went along; never any content), with "Clear". The log scrolls in
+  a view of its own; the page does not grow with it.
 
 A plugin the system policy does not allow is greyed out: its switch is locked
 and it has no page, but it can still be removed.
 
-**The plugin's page** (Settings… on its tile; Back returns to the list) has up
-to three sections:
+**The plugin's page** (Settings… on its tile; Back returns to the list) has
+four tabs. It opens on Settings if the plugin has any, else on Overview.
 
-* **Settings**: its settings fields and tokens (see below).
-* **What it may do**: its rights, the servers it may contact and the channels
-  it reads, each with a switch, and why the plugin counts as powerful.
-* **About**: version, author, description, where it came from, its signing
+* **Overview**: version, author, description, where it came from, its signing
   key and folder, and why it does not run.
+* **Settings**: its settings fields and tokens (see below).
+* **Rights**: its rights, the servers it may contact and the channels it
+  reads, each with a switch, and why the plugin counts as powerful.
+* **Log**: the entries of the action log for this plugin, in a view that
+  scrolls by itself.
 
 **Removing** asks "Remove “…”?" with two ticks, both on at first: **Also
 delete its settings** and **Also delete its saved tokens** (each only shown
