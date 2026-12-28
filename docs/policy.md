@@ -56,7 +56,7 @@ key = "RWQ..."
 | Key | What it does |
 |---|---|
 | `enabled` | `false` switches plugins off (also repositories and trusted sources) |
-| `deny_rights` | rights no plugin gets; a denied right is never ticked in the review and never granted from a trusted source. Includes the rights of plugin API 3: `notify` (desktop notifications) and `panel` ([plugin sidebars](plugin-sidebars.md)); `status` covers the header element too |
+| `deny_rights` | rights no plugin gets; a denied right is never ticked in the review and never granted from a trusted source. Includes the rights of plugin API 3: `notify` (desktop notifications) and `panel` ([plugin sidebars](plugin-sidebars.md)); `status` covers the header element too. `files` and `programs` are refused in this version anyway; a plugin's save or open dialog needs no right (the user picks each file) |
 | `allowed_servers` | the servers plugins may reach; an empty list allows none |
 | `trusted_sources`, `trusted_repos`, `trusted_keys` | whether and which repositories and signing keys users may trust ([below](#trusted-plugin-sources)) |
 | `store_mib` | the size of the plugins' key-value stores ([below](#plugin-stores)) |
