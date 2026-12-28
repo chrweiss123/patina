@@ -1241,3 +1241,40 @@ fn the_panes_to_choose_can_be_ticked_with_the_keyboard() {
     assert!(!app.w.sidebar.focused);
     assert_eq!(app.w.agent.chosen, [first]);
 }
+
+#[test]
+fn a_command_with_non_ascii_letters_goes_only_to_a_shell_that_takes_pastes_as_they_are() {
+    let server = Server::start();
+    server.set_reply("```sh\ngrep -c 'Prüfung' app.log\n```\n");
+    let dir = TempDir::new();
+    let mut app = app_with(&server, &dir.join("state"));
+    start(&mut app, "count the checks");
+    run_once(&mut app);
+    let grep = proposal_steps(&app)[0];
+    assert!(run(&app).proposal(grep).unwrap().verdict.is_ok());
+    // Without bracketed paste a line editor in a C locale reads each byte above 127 as a
+    // Meta key (`M-C-h` kills the word before it): nothing is sent, the step says why.
+    ui(&mut app, Msg::Review(grep));
+    assert!(app.w.pending_run.is_none());
+    let ProposalState::NotSent(why) = state_of(&app, grep) else {
+        panic!("not sent");
+    };
+    assert!(why.contains("bracketed paste"), "{why}");
+    // In autonomous mode neither.
+    ui(&mut app, Msg::Rights(Rights::Autonomous));
+    ui(&mut app, Msg::Autonomous(true));
+    ui(&mut app, Msg::Input("again".into()));
+    ui(&mut app, Msg::Submit);
+    run_once(&mut app);
+    let again = *proposal_steps(&app).last().unwrap();
+    assert!(matches!(state_of(&app, again), ProposalState::NotSent(_)));
+    assert!(stays_silent(&app, "grep -c"));
+    // The shell switches bracketed paste on (as bash 5.1, zsh and fish do at the prompt).
+    feed_session(&app.focused().session, "\x1b[?2004h");
+    ui(&mut app, Msg::Input("once more".into()));
+    ui(&mut app, Msg::Submit);
+    run_once(&mut app);
+    let pasted = *proposal_steps(&app).last().unwrap();
+    assert!(wait_for(&app, "grep -c"), "{}", screen(&app));
+    assert_eq!(state_of(&app, pasted), ProposalState::Ran { output: None });
+}

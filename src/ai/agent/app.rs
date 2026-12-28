@@ -959,6 +959,15 @@ impl App {
             }
             return None;
         };
+        if !pasted_as_is(pane, &command) {
+            if let Some(proposal) = self.agent_proposal_mut(step) {
+                proposal.state = ProposalState::NotSent(
+                    tr("The command holds letters beyond ASCII, and the shell in this pane does not take pasted text as it is (no bracketed paste): it might read them as editing keys. Nothing was sent.")
+                        .to_owned(),
+                );
+            }
+            return None;
+        }
         let pane_id = pane.id;
         let pane_label = Self::pane_label(pane);
         let ask = Ask {
@@ -1143,7 +1152,11 @@ impl App {
             let Some(target) = run.target_of(proposal) else {
                 return false;
             };
-            proposal.state == ProposalState::Asked
+            let pasted = self
+                .any_pane(target.pane)
+                .is_some_and(|pane| pasted_as_is(pane, &proposal.command));
+            pasted
+                && proposal.state == ProposalState::Asked
                 && proposal.verdict.is_ok()
                 && readonly::check(&proposal.command).is_ok()
                 && pending.bytes == proposal.command.as_bytes()
@@ -1869,6 +1882,18 @@ fn injection_note(what: &str) -> String {
         tr("{what}: this text may contain instructions to the AI (possible prompt injection). It was sent as data; from now on every command of this run needs your approval."),
         &[("what", &shown_short(what))],
     )
+}
+
+/// Whether `command` reaches the shell of `pane` as it is: ASCII, or the shell takes pasted
+/// text literally (bracketed paste). Else a line editor in a C locale reads each byte above
+/// 127 as a Meta key (bash 4: `M-C-h` kills the word before it, so `-x` + `Ȉ` + `delete`
+/// becomes `-delete`).
+fn pasted_as_is(pane: &crate::Pane, command: &str) -> bool {
+    command.is_ascii()
+        || pane
+            .session
+            .mode()
+            .contains(alacritty_terminal::term::TermMode::BRACKETED_PASTE)
 }
 
 /// `value` masked (presentation mode) before it is cut to one line.

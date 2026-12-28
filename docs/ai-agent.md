@@ -138,6 +138,9 @@ offered. The check is an allow-list:
   and `||` only when every part is allowed.
 
 The check runs when the model proposes a command and again right before it is typed.
+A command with letters beyond ASCII (such as `grep 'Prüfung'`) only goes to a shell that takes
+pasted text as it is (bracketed paste: bash 5.1 and later, zsh, fish); an older shell in a C
+locale could read those bytes as editing keys, so the step says so and nothing is sent.
 
 ## Limits
 
