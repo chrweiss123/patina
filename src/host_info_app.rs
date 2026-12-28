@@ -130,6 +130,14 @@ impl App {
         if let Some(notice) = dropped_notice(dropped) {
             self.add_notice(notice);
         }
+        // An open card keeps only what the file still holds: a removed link is not offered.
+        for win in self.windows_mut() {
+            for tab in &mut win.tabs {
+                for (_, pane) in tab.panes.iter_mut() {
+                    pane.info.retain(|entry| entries.contains(entry));
+                }
+            }
+        }
         self.host_info = Arc::new(entries);
         self.cockpit_info_refresh();
     }
@@ -535,6 +543,15 @@ mod tests {
         std::fs::write(&path, FILE_TEXT).unwrap();
         let _ = app.update(Message::ConfigPoll);
         assert_eq!(names(&app.host_info), ["Web servers", "Database"]);
+        // An open card loses an entry that is gone from the file, with its links.
+        let id = host_pane(&mut app, "web-01");
+        app.pane_mut(id).unwrap().info = app.host_info_card(Some("web-01"));
+        assert_eq!(names(&app.focused().info), ["Web servers"]);
+        let without_web =
+            FILE_TEXT.replace("[[info]]\nname = \"Web servers\"", "[[x]]\nname = \"x\"");
+        std::fs::write(&path, &without_web).unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert!(app.focused().info.is_empty(), "{:?}", app.focused().info);
         // An entry Patina cannot read is left out, with a notice.
         let bad = format!("{FILE_TEXT}\n[[info]]\nname = \"no hosts\"\ntext = \"x\"\n\n");
         std::fs::write(&path, bad).unwrap();
