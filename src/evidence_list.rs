@@ -24,6 +24,7 @@ use iced::widget::{
 };
 use iced::{Element, Length, Task};
 
+use crate::case_card::{button, switch};
 use crate::evidence::export::{self, Format, Marked, Rendered};
 use crate::evidence::format::{self, LogKind, Millis, Part};
 use crate::evidence::redact::Category;
@@ -441,23 +442,6 @@ impl State {
             Effect::Adjust(..) | Effect::Ignored => (None, Task::none()),
         }
     }
-}
-
-fn button<'a>(label: &str, kind: ButtonKind, message: Option<Msg>) -> Element<'a, Msg> {
-    focus::control(
-        overlay::compact_action(label.to_owned(), kind, message.clone()),
-        Spec::press(message),
-        dim::radius_button(),
-    )
-}
-
-fn switch<'a>(on: bool, label: String, message: impl Fn(bool) -> Msg + 'a) -> Element<'a, Msg> {
-    let press = message(!on);
-    focus::control(
-        overlay::switch(on, label, message),
-        Spec::press(Some(press)),
-        dim::scaled(10.0),
-    )
 }
 
 fn field<'a>(

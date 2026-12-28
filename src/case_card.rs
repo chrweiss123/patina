@@ -200,7 +200,12 @@ impl State {
     }
 }
 
-fn button<'a>(label: &str, kind: ButtonKind, message: Option<Msg>) -> Element<'a, Msg> {
+/// A compact button of a card in the keyboard focus (also the evidence logs card's).
+pub(crate) fn button<'a, M: Clone + 'static>(
+    label: &str,
+    kind: ButtonKind,
+    message: Option<M>,
+) -> Element<'a, M> {
     focus::control(
         overlay::compact_action(label.to_owned(), kind, message.clone()),
         Spec::press(message),
@@ -472,7 +477,12 @@ fn new_view(state: &State) -> Element<'_, Msg> {
         .into()
 }
 
-fn switch<'a>(on: bool, label: String, message: impl Fn(bool) -> Msg + 'a) -> Element<'a, Msg> {
+/// A switch of a card in the keyboard focus (also the evidence logs card's).
+pub(crate) fn switch<'a, M: Clone + 'static>(
+    on: bool,
+    label: String,
+    message: impl Fn(bool) -> M + 'a,
+) -> Element<'a, M> {
     let press = message(!on);
     focus::control(
         overlay::switch(on, label, message),
