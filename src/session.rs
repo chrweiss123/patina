@@ -3391,7 +3391,8 @@ mod foreground_tests {
         let mut seen = None;
         while Instant::now() < end {
             seen = session.foreground_job();
-            if seen.is_some() {
+            // Between fork and exec the job still carries the shell's name.
+            if seen.as_deref() == Some("sleep") {
                 break;
             }
             std::thread::sleep(Duration::from_millis(50));
