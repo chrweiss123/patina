@@ -1221,6 +1221,54 @@ fn api_4_rows_unfold_in_place_and_the_table_still_lays_out_only_what_is_in_view(
 }
 
 #[test]
+fn api_4_a_row_with_nothing_to_unfold_any_more_takes_no_room_for_it() {
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree_4(100));
+    for index in 0..10 {
+        let _ = app.update(panel_message(Msg::Expand(
+            "alarms".into(),
+            format!("r{index}"),
+        )));
+    }
+    // The first row stays unfolded, but it has no details and the table no actions any more.
+    let mut bare = tree_4(100);
+    bare["panel"][3]["rows"][0]["detail"] = json!([]);
+    bare["panel"][3]["actions"] = json!([]);
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(&mut app, &bare);
+    // Scrolled past it: the room above the lines laid out holds it.
+    let _ = app.update(panel_message(Msg::Scrolled("alarms".into(), 3_000, 300)));
+    let table = open(&app)
+        .tree
+        .as_ref()
+        .and_then(|shown| shown.table("alarms"))
+        .unwrap()
+        .clone();
+    let height = super::row_height(&table);
+    let state = &open(&app).tables["alarms"];
+    let unfolded = super::unfolded_height(&table, &table.rows[1]);
+    let (first, last, above, below) = super::window(&table, state, height);
+    let shown = state.lines.len() as f32 * height + 9.0 * unfolded;
+    let laid: f32 = state.lines[first..last]
+        .iter()
+        .map(|line| match line {
+            Line::Row(index)
+                if state.expanded.contains(&table.rows[*index].key)
+                    && super::unfolds(&table, &table.rows[*index]) =>
+            {
+                height + unfolded
+            }
+            _ => height,
+        })
+        .sum();
+    assert!(
+        (above + laid + below - shown).abs() < 0.5,
+        "{above} + {laid} + {below} != {shown}"
+    );
+}
+
+#[test]
 fn api_4_typing_reaches_the_plugin_after_a_pause() {
     let form = json!({"panel": [{"type": "form", "id": "f", "live": true, "fields": [
         {"id": "q", "type": "text", "label": "Search"},

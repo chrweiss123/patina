@@ -1730,6 +1730,22 @@ fn unfolded_height(table: &ui::Table, row: &ui::Row) -> f32 {
         + gaps as f32 * dim::space_s()
 }
 
+/// The height of `line` of `table`: an unfolded row is taller by its details, as
+/// `line_view` draws it (a row kept unfolded that has nothing to unfold any more is not).
+fn extent(table: &ui::Table, state: &TableState, line: &Line, height: f32) -> f32 {
+    match line {
+        Line::Row(index) => {
+            let row = &table.rows[*index];
+            if state.expanded.contains(&row.key) && unfolds(table, row) {
+                height + unfolded_height(table, row)
+            } else {
+                height
+            }
+        }
+        Line::Group { .. } => height,
+    }
+}
+
 /// The lines of `table` to lay out (`first..last`) and the room above and below them: those in
 /// view and [`OVERSCAN`] more on each side. Unfolded rows are taller than `height`.
 fn window(table: &ui::Table, state: &TableState, height: f32) -> (usize, usize, f32, f32) {
@@ -1743,12 +1759,7 @@ fn window(table: &ui::Table, state: &TableState, height: f32) -> (usize, usize, 
             (total - last) as f32 * height,
         );
     }
-    let extent = |line: &Line| match line {
-        Line::Row(index) if state.expanded.contains(&table.rows[*index].key) => {
-            height + unfolded_height(table, &table.rows[*index])
-        }
-        _ => height,
-    };
+    let extent = |line: &Line| extent(table, state, line, height);
     let room = OVERSCAN as f32 * height;
     let (top, bottom) = (
         state.offset - room,
