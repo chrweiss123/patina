@@ -43,7 +43,13 @@ pub(crate) struct State {
     listing: Option<Listing>,
     /// The panes that show a shell of a paired device, with the size last sent.
     panes: Vec<(PaneId, RemoteShells, (u16, u16))>,
+    /// The names of the devices whose shells were listed and the hosts of those shells, for
+    /// presentation mode: they stay known while their tabs show them in the titles.
+    known: Vec<String>,
 }
+
+/// Most names [`State::known`] keeps.
+const MAX_KNOWN: usize = 1024;
 
 fn ticks() -> impl iced::futures::Stream<Item = Message> {
     crate::ticker::every(TICK, || Message::RemoteShells(Msg::Tick))
@@ -227,8 +233,24 @@ impl App {
         self.close_settings()
     }
 
+    /// The device names and shell hosts seen here (presentation mode masks them).
+    pub(crate) fn remote_shells_known(&self) -> &[String] {
+        &self.remote_shells.known
+    }
+
     /// The page shows the list as it stands.
     fn remote_shells_show(&mut self) {
+        if let Some(listing) = &self.remote_shells.listing {
+            let known = &mut self.remote_shells.known;
+            let names = std::iter::once(&listing.name)
+                .chain(listing.shown.list.iter().map(|shell| &shell.host))
+                .filter(|name| !name.is_empty());
+            for name in names {
+                if known.len() < MAX_KNOWN && !known.contains(name) {
+                    known.push(name.clone());
+                }
+            }
+        }
         if let Some(dialog) = &mut self.settings_dialog {
             dialog.remote_devices.shells = self
                 .remote_shells
@@ -353,6 +375,35 @@ mod tests {
         assert_eq!(app.w.tabs.len(), 1, "no connection to a host named PC");
         let page = shown(&app).expect("the list on the page");
         assert_eq!(page.device, pc_fp);
+    }
+
+    #[test]
+    fn presentation_mode_knows_the_device_and_the_hosts_of_its_shells() {
+        let mut app = crate::test_env::app();
+        let pc_fp = identities()[0].fingerprint();
+        let shell = crate::remote::paths::shell_proto::Listed {
+            id: 7,
+            host: "db-live-3".into(),
+            name: "deploy".into(),
+            ..Default::default()
+        };
+        app.remote_shells.listing = Some(Listing {
+            view: None,
+            shown: Shells {
+                device: pc_fp,
+                rights: None,
+                list: vec![shell],
+                problem: None,
+            },
+            name: "Office PC".into(),
+        });
+        app.remote_shells_show();
+        // Still known once the list is closed: a tab's title may show them.
+        app.remote_shells.listing = None;
+        let (hosts, _) = app.present_names();
+        assert!(hosts.contains(&"db-live-3".to_owned()), "{hosts:?}");
+        assert!(hosts.contains(&"Office PC".to_owned()), "{hosts:?}");
+        assert!(!hosts.contains(&"deploy".to_owned()));
     }
 
     #[test]

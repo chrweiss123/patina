@@ -246,6 +246,8 @@ impl App {
                 }
             }
         }
+        // Paired devices and the hosts of their kept shells (lists, tab titles).
+        hosts.extend(self.remote_shells_known().iter().cloned());
         users.extend(std::env::var("USER").ok());
         for names in [&mut hosts, &mut users] {
             names.retain(|name| !name.trim().is_empty());
