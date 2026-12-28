@@ -93,6 +93,12 @@ pub fn case_file(data: &[u8]) {
         if !entry.user.is_empty() && entry.user.chars().all(user) {
             assert_ne!(shown["user"], entry.user.as_str());
         }
-        assert_eq!(shown["hash"], entry.hash.as_str());
+        // An export that redacted something carries no hashes (they would give the redacted
+        // values away); one that redacted nothing carries every hash.
+        if value["head"].as_str().is_none_or(str::is_empty) {
+            assert!(shown["hash"].is_null(), "{shown}");
+        } else {
+            assert_eq!(shown["hash"], entry.hash.as_str());
+        }
     }
 }
