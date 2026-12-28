@@ -24,7 +24,7 @@ Settings → Policy shows what applies.
   checks a draft before it goes to `/etc`.
 - Patina reads the policy when it starts: changes apply from the next start
   (only the service for [kept shells](#persistent-sessions) reads it again
-  while it runs).
+  while it runs: `[sessions]` and `[remote]` apply to it within seconds).
 - It limits Patina, not the user (see [SECURITY.md](https://github.com/chrweiss123/patina/blob/main/SECURITY.md#system-policy)).
 
 ## Plugins

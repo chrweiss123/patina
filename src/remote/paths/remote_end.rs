@@ -245,26 +245,31 @@ pub fn supervise(dir: PathBuf, socket: PathBuf, stop: Arc<AtomicBool>) -> Option
     std::thread::Builder::new()
         .name("remote supervisor".into())
         .spawn(move || {
-            let mut running: Option<RemoteEnd> = None;
+            let mut running: Option<(RemoteEnd, Rules)> = None;
             let mut said = None;
             // After a failed start (keyring locked, no path), the next try waits a while: each
             // try asks the keyring over D-Bus.
             let mut next_try = std::time::Instant::now();
             while !stop.load(Ordering::SeqCst) {
                 let paths = super::relays::load_user();
+                // The service runs for days: a stricter policy applies at once (a changed one
+                // restarts the remote end with it).
+                let policy = crate::policy::fresh();
+                let rules = rules_of(&policy);
                 let wanted = paths.reachable && paths.while_closed && !window_open(&dir);
-                if !wanted {
+                let changed = running.as_ref().is_some_and(|(_, old)| *old != rules);
+                if !wanted || changed {
                     next_try = std::time::Instant::now();
-                    if let Some(r) = running.take() {
+                    if let Some((r, _)) = running.take() {
                         log::info!("remote end: stopped in the session service");
                         r.stop();
                     }
                 } else if running.is_none() && std::time::Instant::now() >= next_try {
                     next_try = std::time::Instant::now() + RETRY_START;
-                    match start_closed(&paths, &socket) {
+                    match start_closed(&paths, &socket, &policy) {
                         Ok(r) => {
                             log::info!("remote end: running in the session service");
-                            running = Some(r);
+                            running = Some((r, rules));
                             said = None;
                         }
                         Err(why) if said.as_ref() != Some(&why) => {
@@ -281,16 +286,26 @@ pub fn supervise(dir: PathBuf, socket: PathBuf, stop: Arc<AtomicBool>) -> Option
                     std::thread::sleep(Duration::from_millis(50));
                 }
             }
-            if let Some(r) = running {
+            if let Some((r, _)) = running {
                 r.stop();
             }
         })
         .ok()
 }
 
+/// The parts of the policy a running remote end was started with.
+type Rules = (RemoteRules, crate::remote::devices::policy::DeviceRules);
+
+fn rules_of(policy: &crate::policy::Policy) -> Rules {
+    (policy.remote.clone(), policy.remote_devices.clone())
+}
+
 /// The remote end of the session service: the kept shells, nobody to confirm.
-fn start_closed(paths: &Paths, socket: &Path) -> Result<RemoteEnd, NotStarted> {
-    let policy = crate::policy::current();
+fn start_closed(
+    paths: &Paths,
+    socket: &Path,
+    policy: &crate::policy::Policy,
+) -> Result<RemoteEnd, NotStarted> {
     let settings = crate::config::config_path().map(|p| crate::config::load_from(&p).settings);
     let mut notices = Vec::new();
     let registry = Registry::open(
@@ -372,6 +387,19 @@ mod tests {
             closed_log_folder(Some(&settings), &env),
             Some(PathBuf::from("/home/u/logs"))
         );
+    }
+
+    #[test]
+    fn the_session_services_remote_end_restarts_when_the_policy_changes() {
+        let open = crate::policy::Policy::unrestricted();
+        assert_eq!(rules_of(&open), rules_of(&open.clone()));
+        let mut keyed = open.clone();
+        keyed.remote_devices.require_security_key = true;
+        assert_ne!(rules_of(&open), rules_of(&keyed));
+        let mut forbidden = open.clone();
+        forbidden.remote.forbidden.push("relay.example".into());
+        assert_ne!(rules_of(&open), rules_of(&forbidden));
+        assert_ne!(rules_of(&open), rules_of(&crate::policy::Policy::strictest()));
     }
 
     #[test]

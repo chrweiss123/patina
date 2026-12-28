@@ -2000,6 +2000,19 @@ pub fn fresh_sessions_verdict() -> SessionsVerdict {
     }
 }
 
+/// The whole policy as the file says now (the session service's remote end looks at it every
+/// second, see [`fresh_sessions_verdict`]); a file that cannot be used gives the strictest.
+pub fn fresh() -> Policy {
+    #[cfg(not(any(test, fuzzing)))]
+    {
+        load(&Source::system()).policy
+    }
+    #[cfg(any(test, fuzzing))]
+    {
+        loaded().policy.clone()
+    }
+}
+
 /// The policy in effect (cheap: one pointer load after the start).
 pub fn current() -> &'static Policy {
     &loaded().policy
