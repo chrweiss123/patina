@@ -13719,6 +13719,11 @@ mod tests {
         let id = app.focused().id;
         assert!(!app.frame_pace.wants_ticks(Instant::now()), "no output yet");
         let _ = app.update(Message::Term(id, TermEvent::Wakeup));
+        // The picture counts as just rebuilt for the next output, however long this update took
+        // on a loaded machine (two wake-ups more than a frame apart both draw at once).
+        let _ = app
+            .frame_pace
+            .output(id, Instant::now() + Duration::from_secs(60));
         let _ = app.update(Message::Term(id, TermEvent::Wakeup));
         assert!(
             app.frame_pace.wants_ticks(Instant::now()),

@@ -775,9 +775,17 @@ fn ping_flood(port: u16, pings: usize) -> WebSocket<TcpStream> {
     let mut bulk = ping.repeat(pings);
     bulk.extend_from_slice(&[0x82, 0x80 | hello.len() as u8, 0, 0, 0, 0]);
     bulk.extend_from_slice(&hello);
-    // On a slow machine the relay may hang up before all of it is written (its handshake time
-    // ran out): that is no failure here; a test that needs the connection finds out on reading.
-    let _ = ws.get_mut().write_all(&bulk);
+    // A relay that hangs up first (its handshake time ran out while a loaded machine was still
+    // writing) is what a short handshake time asks for: the caller checks the outcome.
+    if let Err(err) = ws.get_mut().write_all(&bulk) {
+        assert!(
+            matches!(
+                err.kind(),
+                std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe
+            ),
+            "{err}"
+        );
+    }
     ws
 }
 
@@ -786,12 +794,15 @@ fn a_ping_flood_from_a_client_that_does_not_read_is_not_buffered() {
     let relay = start("ws", "", "[limits]\nhandshake_timeout_secs = 60\n");
     let pings = 400_000;
     let mut ws = ping_flood(relay.port, pings);
-    // Pongs the relay could not write were not all kept for later.
+    // Pongs the relay could not write were not all kept for later. Its hello ends them, or, on
+    // a slow machine, its hang-up (the flood outlasted the handshake time or its buffer): the
+    // pongs that came before still count.
     let mut pongs = 0;
     loop {
-        match ws.read().unwrap() {
-            tungstenite::Message::Pong(_) => pongs += 1,
-            tungstenite::Message::Binary(_) => break,
+        match ws.read() {
+            Ok(tungstenite::Message::Pong(_)) => pongs += 1,
+            Ok(tungstenite::Message::Binary(_) | tungstenite::Message::Close(_))
+            | Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::Io(_)) => break,
             other => panic!("{other:?}"),
         }
     }

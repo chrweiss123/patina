@@ -1140,10 +1140,18 @@ mod tests {
             let _ = state.compare_exchange(WAITING, GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst);
         }
         let _ = first.join();
-        assert_eq!(
-            runtime.call("echo", Vec::new(), T),
-            Err(CallError::NotLoaded)
-        );
+        // The worker still works through the given-up jobs before the unload: wait while the
+        // queue is full (a loaded machine takes a while), then the plugin is gone.
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        let answer = loop {
+            match runtime.call("echo", Vec::new(), T) {
+                Err(CallError::Busy) if std::time::Instant::now() < end => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                answer => break answer,
+            }
+        };
+        assert_eq!(answer, Err(CallError::NotLoaded));
     }
 
     /// Clears 31 MiB per loop: a few instructions each, so fuel lasts for days of it.

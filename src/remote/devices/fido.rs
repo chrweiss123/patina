@@ -185,6 +185,11 @@ fn until_touched(
     let deadline = Instant::now() + timeout;
     let mut last = KeyError::NoKey;
     loop {
+        // Checked before the key is asked: a request nobody waits for (one that started late,
+        // or was answered meanwhile) must not use up a touch meant for another one.
+        if !go_on() {
+            return Err(KeyError::Cancelled);
+        }
         let mut index = 0;
         while index < tokens.len() {
             let answer = tokens[index].apdu(request);
@@ -211,9 +216,6 @@ fn until_touched(
         }
         if tokens.is_empty() {
             return Err(last);
-        }
-        if !go_on() {
-            return Err(KeyError::Cancelled);
         }
         if Instant::now() >= deadline {
             return Err(KeyError::Timeout);
@@ -425,6 +427,16 @@ pub(crate) mod tests {
             confirm(&soft, &key, TOUCH_TIMEOUT, &|| false),
             Err(KeyError::Cancelled)
         );
+        // Nor from the start: the key is not asked, so a touch meant for another request is
+        // not used up.
+        soft.touch(1);
+        let asked = soft.0.lock().unwrap().requests;
+        assert_eq!(
+            confirm(&soft, &key, TOUCH_TIMEOUT, &|| false),
+            Err(KeyError::Cancelled)
+        );
+        assert_eq!(soft.0.lock().unwrap().requests, asked);
+        assert_eq!(confirm(&soft, &key, SHORT, &always), Ok(()));
         // No key plugged in.
         assert_eq!(confirm(&NoKeys, &key, SHORT, &always), Err(KeyError::NoKey));
         // Another key: it does not hold the credential (and is not even asked for a touch).
