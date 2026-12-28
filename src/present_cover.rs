@@ -130,7 +130,11 @@ fn presenting(app: &mut App, on: bool) {
     if app.present.on != on {
         // A notice that is shown stays (the switch's own notice would replace it).
         let notice = app.w.toast.take();
+        // The same palette rendered both ways (switching on closes an open one, see
+        // `App::present_toggle`).
+        let palette = app.w.palette.take();
         let _ = app.present_toggle();
+        app.w.palette = palette;
         if notice.is_some() {
             app.w.toast = notice;
         }

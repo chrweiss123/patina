@@ -248,6 +248,18 @@ mod tests {
     }
 
     #[test]
+    fn switching_presentation_mode_on_closes_an_open_list() {
+        // Its titles were cut unmasked; the view's masking no longer recognises a cut address.
+        let mut app = crate::test_env::app();
+        let _ = app.copy_to_clipboard(format!("{} 10.20.30.40", "x".repeat(70)));
+        let _ = app.run_action(Action::ClipboardHistory);
+        assert!(app.w.palette.is_some());
+        app.settings.presentation.mask = Category::ALL.to_vec();
+        let _ = app.present_toggle();
+        assert!(app.w.palette.is_none());
+    }
+
+    #[test]
     fn an_entry_that_expired_while_the_list_was_open_is_not_copied_again() {
         let mut app = crate::test_env::app();
         let wall = crate::clock::now_secs() - 16 * 60;
