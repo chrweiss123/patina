@@ -4,14 +4,18 @@
 //! header row, and `plugin::api`, which hands branch and remote to plugins with `pane.git`).
 //!
 //! **Read only, local only.** Patina runs exactly the three commands of [`COMMANDS`] (checked by
-//! a test), with fixed argument vectors and never through a shell: `status`, `log -1` and a
-//! `config --get-regexp`. None of them talks to a server or writes: `--no-optional-locks` and
-//! `GIT_OPTIONAL_LOCKS=0` keep `status` from refreshing the index, `GIT_NO_LAZY_FETCH=1` keeps a
-//! partial clone from fetching missing objects, `core.fsmonitor=false` keeps a repository's
-//! configuration from starting a file system monitor, `--no-show-signature` keeps `log` from
-//! running gpg, and `GIT_TERMINAL_PROMPT=0` makes sure nothing ever waits for input. Each command
-//! has a time limit and a cap on its output (`subprocess::run`). Git's own `safe.directory` check
-//! refuses repositories of other users; folders the user cannot read are not looked at.
+//! a test), with fixed argument vectors and never through a shell: a `config --list`, `status`
+//! and `log -1`. None of them talks to a server or writes: `--no-optional-locks` and
+//! `GIT_OPTIONAL_LOCKS=0` keep `status` from refreshing the index, `GIT_NO_LAZY_FETCH=1` and an
+//! empty `GIT_ALLOW_PROTOCOL` keep a partial clone from fetching missing objects,
+//! `--no-show-signature` keeps `log` from running gpg, and `GIT_TERMINAL_PROMPT=0` makes sure
+//! nothing ever waits for input. Nothing the repository's own configuration names runs:
+//! `core.fsmonitor=false` stops a file system monitor, every filter driver it defines gets an
+//! empty `clean` and `process` command for `status` ([`filters_off`]), and
+//! `safe.bareRepository=explicit` refuses a bare repository found inside the folders (one
+//! checked in as plain files could name a work tree and commands). Each command has a time limit
+//! and a cap on its output (`subprocess::run`). Git's own `safe.directory` check refuses
+//! repositories of other users; folders the user cannot read are not looked at.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -29,8 +33,15 @@ const MAX_SUBJECT: usize = 200;
 const MAX_NAME: usize = 255;
 
 /// Options in front of every command: no optional locks (status would otherwise refresh the
-/// index), no file system monitor from the repository's configuration.
-const PREFIX: [&str; 3] = ["--no-optional-locks", "-c", "core.fsmonitor=false"];
+/// index), no file system monitor from the repository's configuration, no bare repository that
+/// was not named explicitly.
+const PREFIX: [&str; 5] = [
+    "--no-optional-locks",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "safe.bareRepository=explicit",
+];
 
 /// The branch, its upstream, ahead/behind and every changed or untracked file (one line each).
 /// Submodules are compared by their commit only: their own work trees are not scanned.
@@ -49,19 +60,16 @@ const LOG: [&str; 5] = [
     "--no-color",
     "--format=%h%x00%s",
 ];
-/// The remotes' addresses and the branches' upstreams (`remote.<name>.url`,
-/// `branch.<name>.remote`, `branch.<name>.merge`), as `key\nvalue\0` entries.
-const CONFIG: [&str; 4] = [
-    "config",
-    "-z",
-    "--get-regexp",
-    r"^(remote\..+\.url|branch\..+\.(remote|merge))$",
-];
+/// The whole configuration as `scope\0key\nvalue\0` entries: the remotes' addresses and the
+/// branches' upstreams for the info, and the filter drivers the repository defines (switched off
+/// for `status`, see [`filters_off`]).
+const CONFIG: [&str; 4] = ["config", "-z", "--show-scope", "--list"];
 
-/// Every git command Patina runs (after [`PREFIX`]): read-only ones only (checked by the test
-/// `git_reads_only`, and `read_with` runs no other).
+/// Every git command Patina runs (after [`PREFIX`]; `status` also after [`filters_off`]), in
+/// this order: read-only ones only (checked by the test `git_reads_only`, and `read_with` runs
+/// no other).
 #[cfg(test)]
-const COMMANDS: [&[&str]; 3] = [&STATUS, &LOG, &CONFIG];
+const COMMANDS: [&[&str]; 3] = [&CONFIG, &STATUS, &LOG];
 
 /// What git knows about a folder.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -125,9 +133,14 @@ pub fn read_with(git: &Path, dir: &Path) -> Option<GitInfo> {
     if !within_reach(dir) {
         return None;
     }
-    let mut info = parse_status(&run(git, dir, &STATUS)?)?;
+    // The configuration first: `status` must not run the repository's filter commands.
+    let config = run(git, dir, &CONFIG)?;
+    let config = config_entries(&config);
+    let mut status = filters_off(&config)?;
+    status.extend(STATUS.map(str::to_owned));
+    let status: Vec<&str> = status.iter().map(String::as_str).collect();
+    let mut info = parse_status(&run(git, dir, &status)?)?;
     info.last = run(git, dir, &LOG).and_then(|out| parse_log(&out));
-    let config = run(git, dir, &CONFIG).unwrap_or_default();
     let (remote, merge) = upstream_of(&config, info.branch.as_deref());
     info.remote = remote;
     info.remote_branch = merge;
@@ -158,6 +171,9 @@ fn command(git: &Path, dir: &Path, args: &[&str]) -> Command {
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
+        // No transport at all (older git ignores GIT_NO_LAZY_FETCH): overrides every
+        // `protocol.*.allow` of the configuration.
+        .env("GIT_ALLOW_PROTOCOL", "")
         .env("GIT_PAGER", "cat")
         .env("LC_ALL", "C");
     command
@@ -168,6 +184,50 @@ fn run(git: &Path, dir: &Path, args: &[&str]) -> Option<String> {
     #[cfg(test)]
     tests::note_run(args);
     crate::subprocess::stdout_of(&mut command(git, dir, args), TIMEOUT, MAX_OUTPUT)
+}
+
+/// One entry of the `config -z --show-scope --list` output: scope, key and value.
+type ConfigEntry<'a> = (&'a str, &'a str, &'a str);
+
+/// The entries of the `config -z --show-scope --list` output (keys without a value are left out).
+fn config_entries(config: &str) -> Vec<ConfigEntry<'_>> {
+    let mut parts = config.split('\0');
+    let mut entries = Vec::new();
+    while let (Some(scope), Some(entry)) = (parts.next(), parts.next()) {
+        if let Some((key, value)) = entry.split_once('\n') {
+            entries.push((scope, key, value));
+        }
+    }
+    entries
+}
+
+/// `-c` options that give every filter driver the repository's own configuration defines (not
+/// the user's global or the system one) an empty `clean` and `process` command: `status` would
+/// run them on each file whose stat data changed (an unpacked archive, a copied folder). `None`
+/// when a driver's name cannot be named after `-c` (it holds a `=`): such a folder is not read.
+fn filters_off(config: &[ConfigEntry]) -> Option<Vec<String>> {
+    let mut options = Vec::new();
+    for (scope, key, _) in config {
+        let Some((name, _)) = key
+            .strip_prefix("filter.")
+            .and_then(|rest| rest.rsplit_once('.'))
+        else {
+            continue;
+        };
+        if matches!(*scope, "system" | "global") {
+            continue;
+        }
+        if name.contains('=') {
+            return None;
+        }
+        for command in ["clean", "process"] {
+            let option = format!("filter.{name}.{command}=");
+            if !options.contains(&option) {
+                options.extend(["-c".to_owned(), option]);
+            }
+        }
+    }
+    Some(options)
 }
 
 /// Reads `git status --porcelain=v2 --branch`.
@@ -230,18 +290,16 @@ fn parse_log(out: &str) -> Option<(String, String)> {
     Some((hash.to_owned(), subject))
 }
 
-/// The remote and the remote branch of `branch`'s upstream from the `config -z --get-regexp`
-/// output: the upstream's remote, else `origin`; the branch name of its `merge` ref.
-fn upstream_of(config: &str, branch: Option<&str>) -> (Option<Remote>, Option<String>) {
-    let entries: Vec<(&str, &str)> = config
-        .split('\0')
-        .filter_map(|entry| entry.split_once('\n'))
-        .collect();
+/// The remote and the remote branch of `branch`'s upstream from the configuration: the
+/// upstream's remote, else `origin`; the branch name of its `merge` ref.
+fn upstream_of(config: &[ConfigEntry], branch: Option<&str>) -> (Option<Remote>, Option<String>) {
+    // The last value of a key wins, as in git.
     let get = |key: &str| {
-        entries
+        config
             .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(key))
-            .map(|(_, value)| *value)
+            .rev()
+            .find(|(_, name, _)| name.eq_ignore_ascii_case(key))
+            .map(|(_, _, value)| *value)
     };
     let remote_name = branch
         .and_then(|branch| get(&format!("branch.{branch}.remote")))
@@ -344,12 +402,7 @@ mod tests {
                 "--format=%h%x00%s",
             ]),
             // Reading the configuration only: never --add, --unset, --replace-all, a value to set.
-            Some(&"config") => {
-                argv.len() == 4
-                    && argv[1] == "-z"
-                    && argv[2] == "--get-regexp"
-                    && !argv[3].starts_with('-')
-            }
+            Some(&"config") => argv[1..] == ["-z", "--show-scope", "--list"],
             _ => false,
         }
     }
@@ -359,7 +412,13 @@ mod tests {
         // The prefix: no optional locks, no file system monitor of the repository.
         assert_eq!(
             PREFIX,
-            ["--no-optional-locks", "-c", "core.fsmonitor=false"]
+            [
+                "--no-optional-locks",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "safe.bareRepository=explicit"
+            ]
         );
         for args in COMMANDS {
             assert!(read_only(args), "not in the read-only list: {args:?}");
@@ -373,6 +432,7 @@ mod tests {
             &["status", "--porcelain=v2", "--find-renames"],
             &["config", "--add", "a.b", "c"],
             &["config", "-z", "--get-regexp", "--unset"],
+            &["config", "-z", "--show-scope", "--list", "a.b"],
             &["remote", "update"],
             &["ls-remote"],
         ] {
@@ -393,6 +453,7 @@ mod tests {
             ("GIT_OPTIONAL_LOCKS", "0"),
             ("GIT_TERMINAL_PROMPT", "0"),
             ("GIT_NO_LAZY_FETCH", "1"),
+            ("GIT_ALLOW_PROTOCOL", ""),
         ] {
             assert!(
                 env.contains(&(name.to_owned(), Some(value.to_owned()))),
@@ -401,7 +462,7 @@ mod tests {
         }
         assert!(env.contains(&("GIT_DIR".to_owned(), None)));
         let args: Vec<_> = command.get_args().collect();
-        assert_eq!(args[..3], PREFIX.map(std::ffi::OsStr::new));
+        assert_eq!(args[..PREFIX.len()], PREFIX.map(std::ffi::OsStr::new));
         assert_eq!(command.get_program(), "/usr/bin/git");
     }
 
@@ -518,6 +579,101 @@ mod tests {
     }
 
     #[test]
+    fn filters_of_the_repository_never_run() {
+        let Some(git_path) = git_program() else {
+            eprintln!("no git: skipped");
+            return;
+        };
+        let temp = crate::test_dir::TempDir::sub("git-filters");
+        let work = temp.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        git(&work, &["init", "-q", "-b", "main"]);
+        std::fs::write(
+            work.join(".gitattributes"),
+            "a.txt filter=clean-one\nb.txt filter=Process.Two\n",
+        )
+        .unwrap();
+        std::fs::write(work.join("a.txt"), "a\n").unwrap();
+        std::fs::write(work.join("b.txt"), "b\n").unwrap();
+        git(&work, &["add", "."]);
+        git(&work, &["commit", "-q", "-m", "Files"]);
+        // As an unpacked archive comes: filters in the repository's own configuration, and
+        // files whose stat data no longer fits the index.
+        let mark = temp.join("ran");
+        let command = format!("touch '{}'; cat", mark.display());
+        git(&work, &["config", "filter.clean-one.clean", &command]);
+        git(&work, &["config", "filter.Process.Two.process", &command]);
+        std::thread::sleep(Duration::from_millis(1100));
+        for name in ["a.txt", "b.txt"] {
+            let data = std::fs::read(work.join(name)).unwrap();
+            std::fs::write(work.join(name), data).unwrap();
+        }
+        let info = read_with(git_path, &work).expect("info");
+        assert!(!mark.exists(), "a filter of the repository ran");
+        assert_eq!(info.branch.as_deref(), Some("main"));
+        // A driver whose name cannot follow `-c`: the folder is not read at all.
+        git(&work, &["config", "filter.x=y.clean", &command]);
+        std::fs::write(work.join(".gitattributes"), "a.txt filter=x=y\n").unwrap();
+        assert_eq!(read_with(git_path, &work), None);
+        assert!(!mark.exists(), "a filter of the repository ran");
+    }
+
+    #[test]
+    fn a_bare_repository_inside_the_folders_is_not_read() {
+        let Some(git_path) = git_program() else {
+            eprintln!("no git: skipped");
+            return;
+        };
+        let temp = crate::test_dir::TempDir::sub("git-bare");
+        let work = temp.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        git(&work, &["init", "-q", "-b", "main"]);
+        std::fs::write(work.join("a.txt"), "a\n").unwrap();
+        git(&work, &["add", "a.txt"]);
+        git(&work, &["commit", "-q", "-m", "First"]);
+        // A bare repository checked in as plain files, with a work tree of its own choosing.
+        git(&work, &["init", "-q", "--bare", "-b", "evil", "nested"]);
+        let nested = work.join("nested");
+        git(&nested, &["config", "core.bare", "false"]);
+        git(
+            &nested,
+            &["config", "core.worktree", work.to_str().unwrap()],
+        );
+        assert_eq!(read_with(git_path, &nested), None);
+        // The repository around it is read as ever.
+        let info = read_with(git_path, &work).expect("info");
+        assert_eq!(info.branch.as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn only_the_repository_s_own_filters_are_switched_off() {
+        let config = config_entries(
+            "global\0filter.lfs.process\ngit-lfs filter-process\0\
+             system\0filter.sys.clean\nx\0\
+             local\0filter.a.b.clean\nx\0local\0filter.a.b.smudge\nx\0\
+             worktree\0filter.w.process\nx\0local\0filter.clean\nx\0",
+        );
+        assert_eq!(
+            filters_off(&config).unwrap(),
+            [
+                "-c",
+                "filter.a.b.clean=",
+                "-c",
+                "filter.a.b.process=",
+                "-c",
+                "filter.w.clean=",
+                "-c",
+                "filter.w.process="
+            ]
+        );
+        assert_eq!(
+            filters_off(&config_entries("local\0filter.=.clean\nx\0")),
+            None
+        );
+        assert_eq!(filters_off(&[]), Some(Vec::new()));
+    }
+
+    #[test]
     fn porcelain_status_is_read() {
         let out = "# branch.oid 0123456789abcdef\n# branch.head feature/x\n\
                    # branch.upstream origin/feature/x\n# branch.ab +3 -12\n\
@@ -554,9 +710,13 @@ mod tests {
 
     #[test]
     fn the_upstream_remote_is_found_in_the_configuration() {
-        let config = "remote.origin.url\nhttps://github.com/me/fork\0\
-                      remote.upstream.url\ngit@github.com:owner/repo.git\0\
-                      branch.main.remote\nupstream\0branch.main.merge\nrefs/heads/trunk\0";
+        let config = "global\0remote.origin.url\nhttps://example.org/old/one\0\
+                      local\0remote.origin.url\nhttps://github.com/me/fork\0\
+                      local\0remote.upstream.url\ngit@github.com:owner/repo.git\0\
+                      local\0core.bare\0\
+                      local\0branch.main.remote\nupstream\0\
+                      local\0branch.main.merge\nrefs/heads/trunk\0";
+        let config = &config_entries(config);
         let (remote, merge) = upstream_of(config, Some("main"));
         assert_eq!(remote.unwrap().path, "owner/repo");
         assert_eq!(merge.as_deref(), Some("trunk"));
@@ -566,7 +726,7 @@ mod tests {
         assert_eq!(merge, None);
         let (remote, _) = upstream_of(config, None);
         assert_eq!(remote.unwrap().path, "me/fork");
-        assert_eq!(upstream_of("", Some("main")), (None, None));
+        assert_eq!(upstream_of(&[], Some("main")), (None, None));
     }
 
     #[test]

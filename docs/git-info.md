@@ -52,22 +52,29 @@ plugin **GitHub** uses it to show the pull request and CI status of your branch.
 - A status with more than about 1 MiB of output (tens of thousands of changed files), or one
   that takes longer than three seconds, shows nothing.
 - Changes inside submodules are not counted (a submodule at another commit is).
+- Git 2.26 or newer (older versions cannot tell where a setting comes from: no Git info then).
 - Repositories of other users are refused by Git itself (`safe.directory`); folders you cannot
   read are never looked at.
 
 ## Security
 
 - **Read only, local only.** Patina runs exactly three Git commands, with fixed arguments and
-  without a shell: `git status --porcelain=v2 --branch`, `git log -1` and
-  `git config -z --get-regexp` for the remotes and upstreams. It never fetches, pulls, pushes or
+  without a shell: `git config -z --show-scope --list` for the remotes, upstreams and filters,
+  `git status --porcelain=v2 --branch` and `git log -1`. It never fetches, pulls, pushes or
   writes; a test checks every command against a list of read-only ones, and another one that a
   repository is byte for byte the same afterwards.
 - `--no-optional-locks` and `GIT_OPTIONAL_LOCKS=0` keep `git status` from rewriting the index;
-  `GIT_NO_LAZY_FETCH=1` keeps a partial clone from fetching missing objects;
-  `GIT_TERMINAL_PROMPT=0` makes sure Git never waits for input; `core.fsmonitor=false` keeps a
-  repository's configuration from starting a file system monitor; `--no-show-signature` keeps
-  `git log` from running gpg.
+  `GIT_NO_LAZY_FETCH=1` and an empty `GIT_ALLOW_PROTOCOL` keep a partial clone from fetching
+  missing objects; `GIT_TERMINAL_PROMPT=0` makes sure Git never waits for input;
+  `--no-show-signature` keeps `git log` from running gpg.
+- **Nothing from the repository runs.** A `.git` folder can come from anywhere (an unpacked
+  archive, a copied folder), so no command its configuration names is started:
+  `core.fsmonitor=false` stops a file system monitor, every filter driver the repository defines
+  itself gets an empty `clean` and `process` command for `git status` (a driver whose name holds
+  `=` cannot be switched off that way: such a folder shows no Git info), and
+  `safe.bareRepository=explicit` refuses a bare repository checked in as plain files. Filters
+  from your global or system configuration (such as Git LFS installed with `git lfs install`)
+  still work; one set up only in the repository (`git lfs install --local`) is switched off, so a
+  file whose stat data changed may count as changed.
 - Every command has a time limit and a cap on its output (see [Limits](#limits)), runs in the
   background and never holds up the window.
-- Like every Git prompt, `git status` can still run a *clean* filter that the repository's own
-  `.git/config` names (for example Git LFS). Only use repositories whose `.git` folder you trust.
