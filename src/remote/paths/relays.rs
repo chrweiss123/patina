@@ -548,7 +548,7 @@ pub fn save(path: &Path, paths: &Paths) -> Result<config::Saved, config::SaveErr
 
 /// What a `patina-relay invite` line gives: where the relay is, its pinned identity and the
 /// one-time code (`patina-relay://host[:port][/path]?mode=tls|wss|proxy&fp=…&code=…`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Invite {
     pub host: String,
     pub port: u16,
@@ -556,6 +556,19 @@ pub struct Invite {
     pub path: String,
     pub fingerprint: RelayFingerprint,
     pub code: String,
+}
+
+// The one-time code is a secret: never in a debug text.
+impl std::fmt::Debug for Invite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Invite")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("mode", &self.mode)
+            .field("path", &self.path)
+            .field("fingerprint", &self.fingerprint)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Reads an invitation line (the parser of `patina-relay`, so both sides agree on the format).
@@ -743,6 +756,7 @@ pub(crate) mod tests {
         assert_eq!(invite.port, 7443);
         assert_eq!(invite.mode, Mode::Tls);
         assert_eq!(invite.code, CODE);
+        assert!(!format!("{invite:?}").contains("abcd"), "the code in a debug text");
         assert_eq!(invite.fingerprint, RelayFingerprint::parse(FP).unwrap());
         let ws = parse_invite(&format!(
             "patina-relay://relay.example.org/patina?mode=proxy&fp={FP}&code={CODE}"
