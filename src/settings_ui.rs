@@ -938,6 +938,8 @@ impl State {
                             self.hosts.open(base);
                             self.selections.reopen();
                         }
+                        // Its evidence log rows are fields of the hosts page's state.
+                        Category::Terminal => self.hosts.open(base),
                         Category::Profiles => self.profiles.open(base),
                         Category::Snippets => self.snippets.open(base),
                         Category::Layouts => {
@@ -1085,8 +1087,7 @@ impl State {
                     match drag.from {
                         None => drag.from = Some(at),
                         Some(from) => {
-                            let start = panel_rect(window, drag.start);
-                            self.place = Some(dragged(drag.kind, start, at - from, window));
+                            self.place = Some(dragged(drag.kind, drag.start, at - from, window));
                         }
                     }
                 }
@@ -1113,9 +1114,12 @@ impl State {
             Message::Reset(key) => {
                 let base = self.flush_pending(current);
                 let reset = settings_index::reset(base.as_ref().unwrap_or(current), key);
-                if reset.is_some() {
-                    // The typed numbers would show the old value.
+                if let Some(reset) = &reset {
+                    // The typed numbers and texts would show the old value.
                     self.clear_edits();
+                    self.hosts.settings_reloaded(reset);
+                    self.meter.settings_reloaded(reset);
+                    self.focus_control_of_reset(key);
                 }
                 reset.or(base).map_or(Outcome::Nothing, Outcome::Apply)
             }
@@ -1185,6 +1189,37 @@ impl State {
     /// The list box to scroll after the last message (its id and offset), once.
     pub fn take_reveal(&mut self) -> Option<(&'static str, f32)> {
         self.reveal.take()
+    }
+
+    /// The keyboard pressed "Reset" of `key`: the button goes away, so the focus moves to the
+    /// row's control before it (not to the control of the next row, which a second Enter
+    /// would then work).
+    fn focus_control_of_reset(&mut self, key: &'static str) {
+        let Some(index) = self.focus.shown() else {
+            return;
+        };
+        if focus::press::<Message>(Scope::Settings, index) != Some(Message::Reset(key)) {
+            return;
+        }
+        let slots = focus::slots(Scope::Settings);
+        if let Some(control) = focus::next_stop(&slots, Some(index), false) {
+            self.focus.set(control, &slots);
+            // Shown on a text field, not entered: Enter does nothing there.
+            self.focus.leave_text();
+        }
+    }
+
+    /// A drag of the panel ends without being saved (the dialog moved to another window, whose
+    /// pointer positions would move it from the old one's).
+    pub fn stop_drag(&mut self) {
+        self.dragging = None;
+        self.place = None;
+    }
+
+    /// A drag of the panel is in progress.
+    #[cfg(test)]
+    pub fn dragging(&self) -> bool {
+        self.dragging.is_some()
     }
 
     /// Whether `feature` is set up, so its options show.
@@ -1893,9 +1928,12 @@ fn percent_of(offset: f32, free: f32) -> u32 {
     }
 }
 
-/// The place after a drag of `kind` by `delta` from a panel at `start`, in a window of size
-/// `window`: moved, or resized at its right and/or bottom edge with its top left corner kept.
-fn dragged(kind: Drag, start: Rectangle, delta: iced::Vector, window: Size) -> DialogPlace {
+/// The place after a drag of `kind` by `delta` from a panel placed at `place`, in a window of
+/// size `window`: moved, or resized at its right and/or bottom edge with its top left corner
+/// kept. A side the drag does not change keeps its stored size (0, the preferred one, follows
+/// the interface size and the window).
+fn dragged(kind: Drag, place: DialogPlace, delta: iced::Vector, window: Size) -> DialogPlace {
+    let start = panel_rect(window, place);
     let margin = dim::scaled(PANEL_MARGIN);
     let room = room(window);
     let (left, top) = (start.x - margin, start.y - margin);
@@ -1923,9 +1961,21 @@ fn dragged(kind: Drag, start: Rectangle, delta: iced::Vector, window: Size) -> D
             )
         }
     };
+    let (right, bottom) = match kind {
+        Drag::Move => (false, false),
+        Drag::Resize { right, bottom } => (right, bottom),
+    };
     DialogPlace {
-        width: width.round() as u32,
-        height: height.round() as u32,
+        width: if right {
+            width.round() as u32
+        } else {
+            place.width
+        },
+        height: if bottom {
+            height.round() as u32
+        } else {
+            place.height
+        },
         x: percent_of(left, room.width - width),
         y: percent_of(top, room.height - height),
     }
@@ -2491,6 +2541,88 @@ mod tests {
     }
 
     #[test]
+    fn the_terminal_page_shows_the_stored_redaction_patterns_and_keeps_them() {
+        use iced::widget::text_editor::{Action, Edit};
+        let mut settings = Settings::default();
+        settings.recording.redact_patterns = vec!["ticket-[0-9]+".into()];
+        let mut state = State::with_hosts(settings_hosts::State::with_paths(None, None));
+        // Straight to the Terminal page, without the Hosts page first.
+        let _ = state.update(
+            Message::Select(Category::Terminal),
+            &settings,
+            &Keymap::default(),
+        );
+        assert_eq!(
+            state.hosts.redact_patterns.text().trim_end(),
+            "ticket-[0-9]+"
+        );
+        // A pattern typed at the end is added, the stored one stays.
+        let edit = |edit| Message::Hosts(settings_hosts::Msg::RedactPatterns(Action::Edit(edit)));
+        let _ = state.update(
+            Message::Hosts(settings_hosts::Msg::RedactPatterns(Action::Move(
+                iced::widget::text_editor::Motion::DocumentEnd,
+            ))),
+            &settings,
+            &Keymap::default(),
+        );
+        let _ = state.update(
+            edit(Edit::Paste(std::sync::Arc::new(
+                "\ncustomer [0-9]{6}".to_owned(),
+            ))),
+            &settings,
+            &Keymap::default(),
+        );
+        let applied = state.finish(&settings).expect("the patterns are applied");
+        assert_eq!(
+            applied.recording.redact_patterns,
+            ["ticket-[0-9]+", "customer [0-9]{6}"]
+        );
+    }
+
+    #[test]
+    fn reset_shows_the_default_in_the_text_field_of_the_row() {
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        let keymap = Keymap::default();
+        let settings = Settings::default();
+        let mut state = State::with_hosts(settings_hosts::State::with_paths(None, None));
+        let _ = state.update(Message::Select(Category::Hosts), &settings, &keymap);
+        let _ = state.update(
+            Message::Hosts(settings_hosts::Msg::PatternInput("prod-*".into())),
+            &settings,
+            &keymap,
+        );
+        let _ = state.update(
+            Message::Hosts(settings_hosts::Msg::ShareExceptInput("db-*".into())),
+            &settings,
+            &keymap,
+        );
+        let Outcome::Apply(typed) =
+            state.update(Message::Select(Category::Hosts), &settings, &keymap)
+        else {
+            panic!("the typed patterns are applied");
+        };
+        assert_eq!(typed.broadcast.live_pattern, "prod-*");
+        assert_eq!(typed.hosts.share_except, "db-*");
+        for key in ["broadcast.live_pattern", "hosts.share_except"] {
+            let Outcome::Apply(reset) = state.update(Message::Reset(key), &typed, &keymap) else {
+                panic!("{key} resets");
+            };
+            // The fields show what is stored now, not the text typed before.
+            assert_eq!(state.hosts.pattern, reset.broadcast.live_pattern, "{key}");
+            assert_eq!(
+                state
+                    .hosts
+                    .share_except
+                    .as_deref()
+                    .unwrap_or(&reset.hosts.share_except),
+                reset.hosts.share_except,
+                "{key}"
+            );
+        }
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
     fn hosts_page_text_is_applied_when_leaving_the_page_or_closing() {
         let mut state = State::with_hosts(settings_hosts::State::with_paths(None, None));
         let settings = Settings::default();
@@ -2807,6 +2939,40 @@ mod tests {
     }
 
     #[test]
+    fn after_a_reset_by_keyboard_the_focus_is_on_the_control_of_the_row() {
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        let keymap = Keymap::default();
+        let mut settings = Settings::default();
+        settings.terminal.scrollback_lines = 500;
+        let mut state = state();
+        let _ = state.update(Message::Select(Category::Terminal), &settings, &keymap);
+        let slots = slots_of(&mut state, Category::Terminal, &settings);
+        let reset = (0..slots.len())
+            .find(|&i| {
+                focus::press::<Message>(Scope::Settings, i)
+                    == Some(Message::Reset("terminal.scrollback_lines"))
+            })
+            .expect("a reset button");
+        let control = focus::next_stop(&slots, Some(reset), false).expect("the row's control");
+        let row_control = focus::press::<Message>(Scope::Settings, control);
+        state.focus.set(reset, &slots);
+        let enter = Key::Named(iced::keyboard::key::Named::Enter);
+        let (message, _) = state.key(&enter, Modifiers::empty());
+        assert_eq!(message, Some(Message::Reset("terminal.scrollback_lines")));
+        let Outcome::Apply(after) = state.update(message.unwrap(), &settings, &keymap) else {
+            panic!("reset applies");
+        };
+        assert_eq!(state.focus.shown(), Some(control));
+        // The focused slot is still the row's control once the button is gone.
+        state.rebuild(&after, &keymap);
+        assert_eq!(
+            focus::press::<Message>(Scope::Settings, control),
+            row_control
+        );
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
     fn what_the_policy_holds_shows_a_lock_and_never_a_reset() {
         use settings_pages::RecordKind;
         crate::policy::set_policy_for_test(crate::policy::Policy::strictest());
@@ -2949,6 +3115,8 @@ mod tests {
         );
         let moved = state.place.expect("moved");
         assert_eq!((moved.x, moved.y), (0, 0), "to the top left, not beyond");
+        // A move keeps the preferred size (it follows the interface size and the window).
+        assert_eq!((moved.width, moved.height), (0, 0));
         let Outcome::Apply(saved) = state.update(Message::DragEnd, &settings, &keymap) else {
             panic!("the end saves the place");
         };
@@ -2984,6 +3152,18 @@ mod tests {
             panic!("a double click applies");
         };
         assert_eq!(back.general.settings_dialog, DialogPlace::default());
+        // The right edge changes the width only: the height stays the preferred one.
+        let wider = dragged(
+            Drag::Resize {
+                right: true,
+                bottom: false,
+            },
+            DialogPlace::default(),
+            iced::Vector::new(10.0, 30.0),
+            window,
+        );
+        assert_eq!(wider.height, 0, "the bottom edge was not dragged");
+        assert_eq!(wider.width as f32, (preferred_size().width + 10.0).round());
     }
 
     #[test]

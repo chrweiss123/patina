@@ -1,6 +1,6 @@
-//! The presentation mode's part of the settings: its rows on Settings → Terminal and the
-//! change of its mask. Kept apart from `present_app.rs` (which needs the whole `App`) so the
-//! settings pages build without it.
+//! The presentation mode's part of the settings: its rows on Settings → Security & privacy →
+//! Privacy and the change of its mask. Kept apart from `present_app.rs` (which needs the whole
+//! `App`) so the settings pages build without it.
 
 use crate::present_view::text;
 use iced::widget::{column, row};

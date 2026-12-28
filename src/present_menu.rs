@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The menu of the presentation mode button (a right click on it): the mode on or off, what
-//! is masked (the same choices as Settings → Terminal → Presentation mode) and the way to
+//! is masked (the same choices as Settings → Security & privacy → Privacy) and the way to
 //! the settings. A tick changes the setting at once and keeps the menu open.
 
 use crate::present_view::text;
