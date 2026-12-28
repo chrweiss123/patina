@@ -4688,7 +4688,8 @@ mod tests {
             (
                 include_str!("../examples/plugins/alarm-list/manifest.toml"),
                 r#"{"actions":[{"header":{"text":"Alarms","level":"error","icon":"bell","click":{"panel":"alarms"},"counters":[{"count":2,"color":"danger"},{"count":2,"color":"orange"}]}}],"timers":[{"name":"poll","every_secs":60}],"status_bar":[{"text":"fetched 02:00","level":"ok"}]}"#,
-                false,
+                // Host names without a click (hover.host) and the network: powerful.
+                true,
             ),
         ] {
             let parsed = crate::plugin::manifest::parse(manifest).expect("a valid manifest");

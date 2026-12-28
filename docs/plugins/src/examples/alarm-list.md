@@ -14,7 +14,8 @@ their details and row actions), a second sidebar with a form
 dialog, and what API 4 adds to Patina's interface: an entry in the header bar, a card on host
 names and a context menu entry on host names.
 **Rights:** `network` (with its server), `panel`, `status`, `palette`, `status.bar`,
-`hover.host` (off until the user ticks it in the install review), `menu.host`. API 3 and later
+`hover.host` (off until the user ticks it in the install review; with it and `network` the
+plugin is marked [powerful](../rights.md#powerful-plugins)), `menu.host`. API 3 and later
 requests carry the time and the time zone, and the store needs no right.
 
 ## The manifest
