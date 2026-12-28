@@ -377,6 +377,9 @@ pub struct Session {
     recording: Option<recorder::Recording>,
     /// Set when the event loop has ended (`None` for an idle session, see `tap::LoopEnd`).
     loop_ended: Option<Arc<AtomicBool>>,
+    /// A session without a process whose far side wants the terminal's answers (a kept shell
+    /// of a paired device; tmux answers its programs itself).
+    answers: bool,
     /// Tests: every byte given to `write`, also for an idle session (see `take_sent`).
     #[cfg(test)]
     sent: Mutex<Vec<u8>>,
@@ -608,6 +611,7 @@ impl Session {
             recorder_slot,
             recording: None,
             loop_ended: Some(loop_ended),
+            answers: false,
             #[cfg(test)]
             sent: Mutex::new(Vec::new()),
         })
@@ -650,6 +654,7 @@ impl Session {
             recorder_slot: recorder::Slot::new(|| {}),
             recording: None,
             loop_ended: None,
+            answers: false,
             #[cfg(test)]
             sent: Mutex::new(Vec::new()),
         }
@@ -710,6 +715,7 @@ impl Session {
             recorder_slot,
             recording: None,
             loop_ended: Some(loop_ended),
+            answers: false,
             #[cfg(test)]
             sent: Mutex::new(Vec::new()),
         };
@@ -721,6 +727,12 @@ impl Session {
                 restored,
             },
         ))
+    }
+
+    /// The terminal's answers to queries go to the far side of this session without a process
+    /// (`virtual_pane`), as a PTY's would.
+    pub fn answer_queries(&mut self) {
+        self.answers = true;
     }
 
     /// Whether this is a session without a process (`virtual_pane`).
@@ -1113,7 +1125,7 @@ impl Session {
     /// counted it already (see [`MAX_BACKLOG`]).
     pub fn write_answer(&self, bytes: impl Into<std::borrow::Cow<'static, [u8]>>) {
         if let Some(io) = &self.io {
-            if io.child_pid == NO_PROCESS {
+            if io.child_pid == NO_PROCESS && !self.answers {
                 // tmux answers its programs itself (see `virtual_pane`).
                 let bytes: std::borrow::Cow<'static, [u8]> = bytes.into();
                 self.signals.release(bytes.len());
@@ -1127,7 +1139,7 @@ impl Session {
     /// `QUESTION_RESERVE` bytes for the question, which the answer's own length replaces.
     pub fn write_question_answer(&self, bytes: impl Into<std::borrow::Cow<'static, [u8]>>) {
         self.signals.release(QUESTION_RESERVE);
-        if !self.is_virtual() {
+        if !self.is_virtual() || self.answers {
             self.write(bytes);
         }
     }
@@ -2251,6 +2263,20 @@ mod tests {
         let mut first = [0u8; 1];
         (&port.peer).read_exact(&mut first).unwrap();
         assert_eq!(&first, b"x");
+    }
+
+    #[test]
+    fn a_virtual_pane_that_answers_queries_sends_the_answers_to_the_far_side() {
+        use std::io::Read;
+        // A kept shell of a paired device: no tmux answers for its programs.
+        let (mut session, port, _rx) = virtual_session();
+        session.answer_queries();
+        session.write_answer(b"\x1b[?62c".as_slice());
+        session.write_question_answer(b"\x1b]11;rgb:0000/0000/0000\x1b\\".as_slice());
+        let want = b"\x1b[?62c\x1b]11;rgb:0000/0000/0000\x1b\\";
+        let mut got = vec![0u8; want.len()];
+        (&port.peer).read_exact(&mut got).unwrap();
+        assert_eq!(got, want);
     }
 
     #[test]

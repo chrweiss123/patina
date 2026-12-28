@@ -486,6 +486,14 @@ fn a_held_address_is_taken_over_only_with_the_guard_of_its_device() {
         matches!(a2.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"to the new holder")
     );
 
+    // The same registration again on the holding connection is answered, never a takeover of
+    // itself: the connection stays.
+    assert_eq!(a2.register(&contact, &own_a).unwrap(), addr_c);
+    b.send(&addr_b, &addr_c, b"still held").unwrap();
+    assert!(
+        matches!(a2.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"still held")
+    );
+
     // An address registered without a guard (an older client) is never taken over.
     let legacy = AddressKey::generate().unwrap();
     a2.send_frame(&with_guard(&a2, &legacy, None)).unwrap();

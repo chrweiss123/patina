@@ -227,7 +227,7 @@ impl App {
             self.tx.clone(),
             self.fx.options.clone(),
         );
-        let (session, port) = match made {
+        let (mut session, port) = match made {
             Ok(made) => made,
             Err(error) => {
                 log::warn!(
@@ -238,6 +238,8 @@ impl App {
             }
         };
         self.next_id += 1;
+        // The shell over there runs programs that wait for the terminal's answers.
+        session.answer_queries();
         let mut pane = Pane::new(pane_id, session);
         pane.name = Some(fill(
             tr("{shell} on {device}"),
