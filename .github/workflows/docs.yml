@@ -12,7 +12,8 @@ on:
     paths:
       - 'docs/**'
       - '**.md'
-      - 'examples/plugins/sdk/**'
+      # The SDK (its API reference) and the example plugins the plugin book includes.
+      - 'examples/plugins/**'
       - 'ci/check_*.py'
       - '.github/workflows/docs.yml'
   workflow_call:

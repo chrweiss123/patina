@@ -89,6 +89,17 @@ def built_in_files():
     return found
 
 
+def book_includes():
+    """The files the two books include ({{#include}}), also from outside docs/."""
+    found = set()
+    for path in glob.glob(os.path.join(ROOT, "docs", "**", "*.md"), recursive=True):
+        with open(path, encoding="utf-8") as file:
+            for rel in re.findall(r"\{\{#(?:rustdoc_)?include ([^}:\s]+)", file.read()):
+                full = os.path.normpath(os.path.join(os.path.dirname(path), rel))
+                found.add(os.path.relpath(full, ROOT))
+    return found
+
+
 class Workflows(unittest.TestCase):
     def test_shared_pins_agree(self):
         seen = {}
@@ -121,6 +132,14 @@ class Workflows(unittest.TestCase):
         # The documentation alone is left to docs.yml.
         self.assertFalse(push_runs(checks, "README.md"))
         self.assertFalse(push_runs(checks, "docs/install.md"))
+
+    def test_a_push_builds_the_books_for_every_file_they_include(self):
+        docs = read("docs.yml")
+        files = book_includes()
+        self.assertIn("examples/plugins/alarm-feed/src/lib.rs", files)
+        for path in sorted(files | {"docs/install.md", "README.md"}):
+            self.assertTrue(push_runs(docs, path), f"docs.yml skips a push of {path}")
+        self.assertFalse(push_runs(docs, "src/main.rs"))
 
     def test_the_filter_patterns(self):
         self.assertTrue(glob_regex("**.md").fullmatch("docs/a/b.md"))

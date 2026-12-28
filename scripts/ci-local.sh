@@ -79,7 +79,7 @@ fi
 # Documentation: what changed since the last push (or since main) and is not committed yet.
 base=$(git merge-base HEAD '@{upstream}' 2>/dev/null || git merge-base HEAD origin/main)
 changed=$( { git diff --name-only "$base"; git ls-files --others --exclude-standard; } |
-  grep -E '^(docs/|examples/plugins/sdk/|ci/check_[^/]*\.py$|\.github/workflows/docs\.yml$)|\.md$' || true)
+  grep -E '^(docs/|examples/plugins/|ci/check_[^/]*\.py$|\.github/workflows/docs\.yml$)|\.md$' || true)
 if $full || [ -n "$changed" ]; then
   step "2 · Documentation"
   python3 -I -B ci/check_md_links.py README.md SECURITY.md RELEASING.md ROADMAP.md \
