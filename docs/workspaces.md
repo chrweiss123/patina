@@ -81,7 +81,5 @@ env = ["KUBECONFIG=/home/me/.kube/lab", "STAGE=lab"]
 ## Limits
 
 * One workspace is active for the whole application, not per window.
-* Switching adds tabs; it does not close or replace the tabs of the workspace
-  before. Close them yourself if you no longer need them.
 * Only new local shells get the variables; ssh sessions and running shells do
   not.

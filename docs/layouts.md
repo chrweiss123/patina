@@ -2,7 +2,8 @@
 
 A layout is a tab, a whole window or all windows kept under a name: its tabs, splits with
 their ratios, and per pane the working directory, name and profile, plus the
-tab names and tab options. Host panes keep only host, user and ssh or tsh.
+tab names and tab options. Host panes keep only host, user and
+[connection type](connection-types.md).
 
 * Save one from the [command palette](command-palette.md): "Save tab as
   layout…", "Save window as layout…" or, with several windows, "Save all
@@ -16,9 +17,9 @@ tab names and tab options. Host panes keep only host, user and ssh or tsh.
   Patina opens **on start**: the last session (default), a start layout,
   or both (the start layout, then the other tabs of the last session). With
   both, the start layout's tabs open as saved at every start: changes in them
-  are kept only by saving the layout again. Starting Patina again while it
-  runs opens one new window with a fresh tab in the running Patina (a
-  separate `patina --new-instance` starts with one fresh tab).
+  are kept only by saving the layout again. Only the Patina that owns the
+  [session](session.md) opens it, and not while
+  [kept shells](persistent-sessions.md) come back.
 * They live in `$XDG_CONFIG_HOME/patina/layouts.toml` (mode 600, written
   atomically; at most 100 layouts, 64 tabs and 256 panes each); the start
   layout is `general.on_start` and `general.start_layout` in `config.toml`.
@@ -46,7 +47,7 @@ cwd = "/srv/api"
 [[layout.tab.pane]]
 host = "web01"
 user = "admin"
-connect = "ssh"               # or "tsh"
+connect = "ssh"               # or tsh, mosh, telnet, telnet:2001, serial
 
 [[layout.tab.pane]]
 profile = "Work"

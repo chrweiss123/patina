@@ -55,18 +55,14 @@ with `[ssh] connection_sharing = false` (see [System policy](policy.md)).
   the connection and with it every pane that uses it. When other panes still
   run over it, Patina asks first. The question also counts panes to the same
   host that leave the user to ssh, and a [tmux connection](tmux.md) to the
-  host, which detaches (the tmux session keeps running there). The menu entry
-  can be hidden like the others. An alias and the host name it stands for can
+  host, which detaches (the tmux session keeps running there). An alias and the host name it stands for can
   end up on the same connection; their panes then end together (Reconnect
   starts them again).
-- **Reconnect** after a network warning first stops the shared connection, so
-  the pane logs in anew instead of waiting on a dead connection. Any other way
-  back to that host after the network went away (Connect after Disconnect, a
-  group's **Reconnect all**, a new pane, connecting or reconnecting tmux)
-  stops it first the same way, once; a new pane waits for that. This also
-  holds for a connection Patina opened earlier whose panes had all ended: it
-  may still be open for the time set under **Keep an unused connection open
-  for**.
+- After a network warning, the first way back to that host (**Reconnect**,
+  Connect after Disconnect, a group's **Reconnect all**, a new pane, connecting
+  or reconnecting tmux) stops the shared connection first, so the pane logs in
+  anew instead of waiting on a dead connection. This also holds for an unused
+  connection that is still within its keep time.
 
 ## How long a connection lives
 

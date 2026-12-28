@@ -1,26 +1,26 @@
 # Session
 
 Patina remembers the windows (with their size and whether they were
-maximised), their tabs (order and active tab), the split
-layout including
-the divider ratios, the working directory, name and profile name of each pane, and the
-title of group tabs (see [Groups and broadcast](broadcast.md)).
-Screen contents are never saved.
+maximised), their tabs (order and active tab), the split layout including the
+divider ratios, the working directory, name and profile name of each pane, and
+the title of group tabs (see [Groups and broadcast](broadcast.md)). Screen
+contents are never saved.
 
-Host panes and groups are saved too: per pane the host, the user and ssh or
-tsh, per group its name, how it is spread over tabs and which panes are
-excluded from broadcast. Never passwords or commands. They come back
-disconnected: each host pane shows its host with "Connect" (Enter) and, in a
-group, "Connect all"; nothing connects by itself, and broadcast starts off. A saved host or user name that
-fails the usual checks turns that pane into a plain shell; a group whose
-saved tabs do not fit together comes back as plain tabs.
+Host panes and groups are saved too: per pane the host, the user and the
+[connection type](connection-types.md), per group its name, how it is spread
+over tabs and which panes are excluded from broadcast. Never passwords or
+commands. They come back disconnected: each host pane shows its host with
+"Connect" (Enter) and, in a group, "Connect all"; nothing connects by itself,
+and broadcast starts off. A saved host or user name that fails the usual
+checks turns that pane into a plain shell; a group whose saved tabs do not fit
+together comes back as plain tabs.
 
 The state is written to `$XDG_STATE_HOME/patina/session.json`, by default
 `~/.local/state/patina/session.json` (directory mode 700, file mode 600),
 when you close the window, when Patina is ended with SIGTERM or SIGHUP (for
 example at logout; a second signal two or more seconds later ends a Patina
 that hangs at once) and every few seconds while something changes. At
-the next start it is restored if "Restore session" is on. A directory that no
+the next start it is restored if "Restore session at startup" is on. A directory that no
 longer exists falls back to your home directory; an unreadable or foreign
 file is ignored and a single fresh tab opens. Closing the last pane with
 `exit` does not overwrite the saved session with an empty one. Only the first
@@ -42,8 +42,7 @@ output at the next start.
 
 Closing windows one after another removes them from the session one after
 another, as in a browser: the next start brings back the windows that were
-open when the last one closed. Versions before 0.8 open all saved tabs in one
-window.
+open when the last one closed.
 
 ## After a crash
 
@@ -51,11 +50,11 @@ If Patina did not end cleanly last time (a crash, a kill, a power cut), a bar
 offers to bring back the tabs and panes of that session: **Restore** opens them
 after the tabs there are (host panes disconnected, as always), **Dismiss** drops
 the offer. Nothing else comes back: no output, no commands. The offer appears
-only when the session did not come back by itself: with "Restore session" off,
+only when the session did not come back by itself: with "Restore session at startup" off,
 or when a start layout opened instead of the session.
 
 For this, the Patina that owns the session keeps two small files in the state
 folder (mode 600, never followed when they are links): `running` (process id,
 start time and whether the first picture was drawn) and, while "Restore
-session" is off, `recovery.json` (the same content as `session.json`). Both
+session at startup" is off, `recovery.json` (the same content as `session.json`). Both
 are deleted when Patina ends cleanly.

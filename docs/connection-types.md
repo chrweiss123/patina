@@ -64,10 +64,9 @@ to install it.
 ## Files and compatibility
 
 The types are kept in `hosts.toml` as `[[connection]]` tables (see [Files and
-formats](formats.md)). An older Patina ignores those tables and backs the file up before it
-rewrites it. mosh, telnet and serial connections are not added to the host history: older
-versions could not read such an entry. They are kept in saved sessions and layouts; an older
-version does not reconnect such panes.
+formats](formats.md)). Saved sessions and layouts keep the type of each pane; the host history
+does not take mosh, telnet and serial connections. An older Patina ignores the tables (and
+backs the file up before it rewrites it) and does not reconnect such panes.
 
 ## Limits
 

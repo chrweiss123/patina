@@ -18,7 +18,7 @@ network change, not from a rule, a plugin, a session or a layout.
 
 Settings → **Tunnels**, "Add tunnel". Each tunnel has:
 
-- **Name**: shown in the list, the header bar and the command palette.
+- **Name**: shown in the list, on the console and in the command palette.
 - **Kind of tunnel**: Local, SOCKS or Remote.
 - **SSH host**: an alias of your `~/.ssh/config`, a host name or an IP
   address. **Choose from your hosts** fills it from your host lists.
@@ -51,7 +51,7 @@ a shell), every value is checked first, and the host comes last, after `--`.
 
 ## Starting and stopping
 
-- **Header bar**: the pill "Tunnels {n}" shows how many tunnels are active.
+- **Title bar**: the pill "Tunnels {n}" shows how many tunnels are active.
   Red when one failed or may be broken, green when one is active, copper while
   one starts or stops. A click opens the list. The pill appears only when you
   have tunnels.
@@ -103,9 +103,9 @@ tunnels that run stop too".
 ## Connection loss and Reconnect
 
 - A tunnel whose connection drops is **Failed** ("The connection was lost.")
-  with **Reconnect** in the list; the header pill turns red.
+  with **Reconnect** in the list; the title bar pill turns red.
 - An ssh pane that ends shows the bar "Connection ended" with
-  **Reconnect (R)**, as before.
+  **Reconnect (R)**.
 - When the network goes away (no default route any more) or a VPN goes down
   while tunnels or ssh panes run, Patina says so once. Running tunnels get
   **Reconnect** in the list, running ssh panes a bar with **Reconnect** and
@@ -159,7 +159,7 @@ allowed_kinds = ["local", "socks", "remote"]  # the kinds that may start
 loopback_only = false                         # true: listen addresses 127.0.0.1 or ::1 only
 ```
 
-Without tunnels allowed, the header pill, the palette entries and the menu
+Without tunnels allowed, the title bar pill, the palette entries and the menu
 entry are gone and the settings page is read-only. A tunnel whose kind or
 listen address is not allowed cannot start, and the list says why. The policy
 never changes `tunnels.toml`.
@@ -172,7 +172,5 @@ To rule out listeners on SSH hosts, leave `"remote"` out of `allowed_kinds`.
 ## Export and import
 
 Tunnels are an area of their own ("SSH tunnels") in Settings → Export &
-Import. An export that holds tunnels uses format 3, which Patina 0.12 or newer
-reads; one without tunnels keeps the older format. Tunnels via a host that
-only lists marked "Only on this device" hold are left out. See
-[Export and import](export-import.md).
+Import (see [Export and import](export-import.md)). Tunnels via a host that
+only lists marked "Only on this device" hold are left out.
