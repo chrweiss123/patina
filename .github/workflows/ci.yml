@@ -416,8 +416,9 @@ jobs:
             target=$1
             mkdir -p "fuzz-corpus/$target" "fuzz-crash/$target"
             # stderr of the target is closed (some parsers log every dropped entry); the
-            # panic message is shown below by running the crash input once more.
-            args=(-max_total_time="$SECONDS_PER_TARGET" -timeout=10 -rss_limit_mb=2048
+            # panic message is shown below by running the crash input once more. Timeout 20 s,
+            # not 10: the targets share the cores, and a link_handshake seed alone takes 6 s.
+            args=(-max_total_time="$SECONDS_PER_TARGET" -timeout=20 -rss_limit_mb=2048
               -close_fd_mask=2 -print_final_stats=1 -artifact_prefix="fuzz-crash/$target/")
             if [ -f "fuzz/dicts/$target.dict" ]; then args+=(-dict="fuzz/dicts/$target.dict"); fi
             # New inputs go to the first folder; the seeds and the regressions are only read.
