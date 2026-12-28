@@ -24,17 +24,13 @@ use super::client::{self, AiError, Answer};
 use super::docs::{self, Entry};
 use super::docs_card::{self, Ask, Msg, Setup, Stage, State};
 use super::gate::{self, Purpose};
-use super::{context, provider, upload};
+use super::{context, keys, provider, upload};
 use crate::focus::{self, Scope};
 use crate::i18n::{fill, tr};
 use crate::menu::BlockRef;
-use crate::plugin::secret::SecretError;
+use crate::plugin::secret::{SecretError, SecretStore};
 use crate::session::PaneId;
 use crate::{blocks, runbook, App, Message, Win};
-
-fn card_message(message: Msg) -> Message {
-    Message::Docs(message)
-}
 
 impl App {
     /// The newest finished blocks of `pane` (at most `docs::MAX_BLOCKS`), oldest first,
@@ -105,23 +101,6 @@ impl App {
         }
         focus::clear(Scope::Docs);
         self.refocus_open_field().unwrap_or_else(Task::none)
-    }
-
-    /// Why nothing can be written now (the assistant is off, not allowed or has no provider).
-    pub(crate) fn docs_not_ready(&self) -> Option<&'static str> {
-        if !crate::policy::current().ai_allowed() {
-            Some(tr("The system policy does not allow the AI assistant."))
-        } else if !self.ai.config.enabled {
-            Some(tr(
-                "The AI assistant is off. Switch it on and approve a provider in the settings.",
-            ))
-        } else if self.ai.config.approved().next().is_none() {
-            Some(tr(
-                "No approved AI provider: add one in Settings → AI assistant.",
-            ))
-        } else {
-            None
-        }
     }
 
     pub(crate) fn docs_message(&mut self, message: Msg) -> Task<Message> {
@@ -262,7 +241,7 @@ impl App {
 
     /// Sends the ticked blocks through the gate.
     fn docs_generate(&mut self) -> Task<Message> {
-        if let Some(why) = self.docs_not_ready() {
+        if let Some(why) = self.ai.not_ready() {
             if let Some(state) = self.w.docs.as_deref_mut() {
                 state.set_note(why, true);
             }
@@ -304,7 +283,7 @@ impl App {
         let gen = state.gen + 1;
         let key = self.w.key;
         let route: Route = Arc::new(move |event| {
-            Message::For(key, Box::new(card_message(Msg::Ai { gen, event })))
+            Message::For(key, Box::new(Message::Docs(Msg::Ai { gen, event })))
         });
         let label = self.present_text(provider.label());
         let request = gate::Request {
@@ -449,7 +428,7 @@ impl App {
                     };
                     emit(Message::For(
                         key,
-                        Box::new(card_message(Msg::Uploaded(result))),
+                        Box::new(Message::Docs(Msg::Uploaded(result))),
                     ));
                 }))
             }
@@ -496,19 +475,12 @@ impl App {
                 if token.is_none() && !moved {
                     return Task::none();
                 }
-                self.ai_job(Box::new(move |emit| {
-                    // A token belongs to the address it was saved for: another address drops
-                    // it (were that to fail, it is still never sent there).
-                    let result = match &token {
-                        Some(token) => upload::set_token(store.as_ref(), &url, token),
-                        None => upload::delete_token(store.as_ref()),
-                    }
-                    .map_err(|e| e.message());
-                    emit(Message::For(
-                        key,
-                        Box::new(card_message(Msg::TokenSaved(result))),
-                    ));
-                }))
+                // A token belongs to the address it was saved for: another address drops it
+                // (were that to fail, it is still never sent there).
+                self.docs_token_job(move |store| match &token {
+                    Some(token) => upload::set_token(store, &url, token),
+                    None => upload::delete_token(store),
+                })
             }
         }
     }
@@ -551,32 +523,33 @@ impl App {
 
     /// Removes the wiki target and its token.
     fn docs_setup_remove(&mut self) -> Task<Message> {
-        let key = self.w.key;
-        let store = self.ai.store();
         let path = self.docs_target_path();
         let Some(state) = self.w.docs.as_deref_mut() else {
             return Task::none();
         };
-        if let Some(path) = path {
-            if let Err(error) = std::fs::remove_file(&path) {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    state.set_note(write_error(&error), true);
-                    return Task::none();
-                }
-            }
+        if let Err(error) = remove_target(path.as_deref()) {
+            state.set_note(write_error(&error), true);
+            return Task::none();
         }
         state.target = None;
         state.setup = None;
         state.ask = None;
         state.set_note(tr("Wiki upload removed."), false);
+        self.docs_token_job(|store| keys::forgotten(upload::delete_token(store)))
+    }
+
+    /// Runs `change` on the keyring on a thread; the card hears whether it worked.
+    pub(super) fn docs_token_job(
+        &mut self,
+        change: impl FnOnce(&dyn SecretStore) -> Result<(), SecretError> + Send + 'static,
+    ) -> Task<Message> {
+        let key = self.w.key;
+        let store = self.ai.store();
         self.ai_job(Box::new(move |emit| {
-            let result = match upload::delete_token(store.as_ref()) {
-                Err(SecretError::Unavailable) => Ok(()),
-                other => other.map_err(|error| error.message()),
-            };
+            let result = change(store.as_ref()).map_err(|error| error.message());
             emit(Message::For(
                 key,
-                Box::new(card_message(Msg::TokenSaved(result))),
+                Box::new(Message::Docs(Msg::TokenSaved(result))),
             ));
         }))
     }
@@ -596,7 +569,7 @@ impl App {
             return Task::none();
         }
         let (message, task) = state.key(key, modifiers);
-        let task = task.map(card_message);
+        let task = task.map(Message::Docs);
         match message {
             Some(message) => Task::batch([task, self.docs_message(message)]),
             None => task,
@@ -610,7 +583,7 @@ impl App {
         anim: f32,
     ) -> Option<iced::Element<'a, Message>> {
         let state = win.docs.as_deref()?;
-        Some(docs_card::view(state, self.docs_not_ready(), anim).map(card_message))
+        Some(docs_card::view(state, self.ai.not_ready(), anim).map(Message::Docs))
     }
 }
 
@@ -644,7 +617,15 @@ fn saved_text(path: &Path) -> String {
     )
 }
 
-fn write_error(error: &std::io::Error) -> String {
+/// Removes the target file `path` (a missing one is fine).
+pub(super) fn remove_target(path: Option<&Path>) -> std::io::Result<()> {
+    match path.map(std::fs::remove_file) {
+        Some(Err(error)) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+pub(super) fn write_error(error: &std::io::Error) -> String {
     fill(
         tr("The file could not be written: {error}"),
         &[("error", &error.to_string())],

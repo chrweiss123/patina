@@ -122,15 +122,13 @@ pub fn save(path: &Path, target: &Target) -> std::io::Result<()> {
 /// The token in the keyring for the wiki at `url` (one saved for another address, or without
 /// one, is an error: it is never sent, see `ai::keys::bind`).
 pub fn token(store: &dyn SecretStore, url: &str) -> Result<Option<Token>, SecretError> {
-    match store.get(SLOT, KEY_ATTR)? {
-        None => Ok(None),
-        Some(kept) => super::keys::unbind(url, &kept).map(Some).ok_or_else(|| {
-            SecretError::Failed(
-                tr("The wiki token was saved for another address; enter it again in the wiki settings.")
-                    .to_owned(),
-            )
-        }),
-    }
+    super::keys::get_bound(
+        store,
+        SLOT,
+        KEY_ATTR,
+        url,
+        tr("The wiki token was saved for another address; enter it again in the wiki settings."),
+    )
 }
 
 /// The token of BookStack from its two parts (`id:secret`); `None` if one is empty or holds a
@@ -145,14 +143,8 @@ pub fn make_token(id: &str, secret: &str) -> Option<Token> {
 
 /// Saves `token` for the wiki at `url`.
 pub fn set_token(store: &dyn SecretStore, url: &str, token: &Token) -> Result<(), SecretError> {
-    let bound = super::keys::bind(url, token)
-        .ok_or_else(|| SecretError::Failed(tr("The key is too long to be saved.").to_owned()))?;
-    store.set(
-        SLOT,
-        KEY_ATTR,
-        "Patina wiki upload: BookStack API token",
-        &bound,
-    )
+    let label = "Patina wiki upload: BookStack API token";
+    super::keys::set_bound(store, SLOT, KEY_ATTR, label, url, token)
 }
 
 pub fn delete_token(store: &dyn SecretStore) -> Result<(), SecretError> {
@@ -219,49 +211,15 @@ pub fn send(ready: &Ready, token: &Token, title: &str, markdown: &str) -> Result
     let url = format!("{}/api/pages", ready.endpoint.base);
     let body = page_body(ready.book_id, title, markdown);
     let auth = format!("Token {}", token.expose());
-    let result = super::client::agent(ready.endpoint.secure, TIMEOUTS)
-        .post(&url)
-        .header("Content-Type", "application/json")
-        .header("Accept", "application/json")
-        .header("Authorization", &auth)
-        .send(body.as_bytes());
-    let mut response = result.map_err(|error| {
-        fill(
-            tr("The wiki could not be reached: {error}"),
-            &[("error", &shown(&error.to_string(), token))],
-        )
-    })?;
-    let status = response.status().as_u16();
-    let mut answer = Vec::new();
-    let _ = response
-        .body_mut()
-        .with_config()
-        .limit(MAX_ANSWER)
-        .reader()
-        .take(MAX_ANSWER)
-        .read_to_end(&mut answer);
-    let value = serde_json::from_slice::<Value>(&answer).ok();
-    if !(200..300).contains(&status) {
-        let text = value
-            .as_ref()
-            .and_then(|value| value.get("error"))
-            .and_then(|error| error.get("message").or(Some(error)))
-            .and_then(Value::as_str)
-            .map(|text| shown(text, token))
-            .unwrap_or_default();
-        return Err(if text.is_empty() {
-            fill(
-                tr("The wiki answered with error {status}."),
-                &[("status", &status.to_string())],
-            )
-        } else {
-            fill(
-                tr("The wiki answered with error {status}: {text}"),
-                &[("status", &status.to_string()), ("text", &text)],
-            )
-        });
-    }
-    let value = value.unwrap_or(Value::Null);
+    let error_text = |value: &Value| {
+        let error = value.get("error")?;
+        error
+            .get("message")
+            .unwrap_or(error)
+            .as_str()
+            .map(str::to_owned)
+    };
+    let value = post_json(&ready.endpoint, &url, &auth, &[], &body, token, error_text)?;
     let slug = |key: &str| {
         value
             .get(key)
@@ -286,10 +244,104 @@ fn valid_slug(slug: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
-/// A text from the wiki or the transport, on one line, without the token.
+/// Posts the JSON `body` to `url` of `endpoint` with the `Authorization` header `auth` (and
+/// `extra` headers) and reads the JSON answer (`Null` if it is none). An error status is a
+/// sentence with the text `error_text` finds in the answer; `token` never shows in one.
+pub(super) fn post_json(
+    endpoint: &Endpoint,
+    url: &str,
+    auth: &str,
+    extra: &[(&str, &str)],
+    body: &str,
+    token: &Token,
+    error_text: impl FnOnce(&Value) -> Option<String>,
+) -> Result<Value, String> {
+    let mut request = super::client::agent(endpoint.secure, TIMEOUTS)
+        .post(url)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json")
+        .header("Authorization", auth);
+    for (name, value) in extra {
+        request = request.header(*name, *value);
+    }
+    let mut response = request.send(body.as_bytes()).map_err(|error| {
+        fill(
+            tr("The wiki could not be reached: {error}"),
+            &[("error", &shown(&error.to_string(), token))],
+        )
+    })?;
+    let status = response.status().as_u16();
+    let mut answer = Vec::new();
+    let _ = response
+        .body_mut()
+        .with_config()
+        .limit(MAX_ANSWER)
+        .reader()
+        .take(MAX_ANSWER)
+        .read_to_end(&mut answer);
+    let value = serde_json::from_slice::<Value>(&answer).unwrap_or(Value::Null);
+    if (200..300).contains(&status) {
+        return Ok(value);
+    }
+    let text = error_text(&value)
+        .map(|text| shown(&text, token))
+        .unwrap_or_default();
+    Err(if text.is_empty() {
+        fill(
+            tr("The wiki answered with error {status}."),
+            &[("status", &status.to_string())],
+        )
+    } else {
+        fill(
+            tr("The wiki answered with error {status}: {text}"),
+            &[("status", &status.to_string()), ("text", &text)],
+        )
+    })
+}
+
+/// A text from the wiki or the transport, on one line, without the credential: neither as
+/// typed, nor its secret half, nor in base64 (as `Basic` sends it), nor the word after an echoed
+/// `Basic` or `Bearer`.
 pub(super) fn shown(text: &str, token: &Token) -> String {
-    let text = text.replace(token.expose(), "***");
-    crate::cleantext::one_line_max(&text, MAX_ERROR_CHARS)
+    let mut text = text.replace(token.expose(), "***");
+    if let Some((_, secret)) = token.expose().split_once(':') {
+        text = text.replace(secret, "***");
+    }
+    let encoded = crate::plugin::file::encode_base64(token.expose().as_bytes());
+    text = text.replace(&encoded, "***");
+    text = text.replace(encoded.trim_end_matches('='), "***");
+    crate::cleantext::one_line_max(&mask_schemes(&text), MAX_ERROR_CHARS)
+}
+
+/// `text` with the word after `Basic ` or `Bearer ` (any case) as `***`.
+fn mask_schemes(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let (mut last, mut i) = (0, 0);
+    while i < bytes.len() {
+        let after = [&b"basic "[..], b"bearer "].iter().find_map(|scheme| {
+            let at = bytes.get(i..i + scheme.len())?;
+            let word = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+            (word && at.eq_ignore_ascii_case(scheme)).then_some(i + scheme.len())
+        });
+        let Some(after) = after else {
+            i += 1;
+            continue;
+        };
+        // ASCII up to here, so every index is on a character boundary.
+        let start = after + bytes[after..].iter().take_while(|&&b| b == b' ').count();
+        let end = text[start..]
+            .find(char::is_whitespace)
+            .map_or(text.len(), |len| start + len);
+        if end > start {
+            out.push_str(&text[last..start]);
+            out += "***";
+            last = end;
+        }
+        i = end.max(after);
+    }
+    out.push_str(&text[last..]);
+    out
 }
 
 #[cfg(test)]
@@ -353,6 +405,8 @@ mod tests {
         assert!(make_token("id", "with space").is_none());
         let token = make_token(" abc ", "s3cret").expect("a token");
         assert_eq!(token.expose(), "abc:s3cret");
+        // An error text never shows the token, not even its secret half.
+        assert_eq!(shown("bad abc:s3cret, s3cret", &token), "bad ***, ***");
         let store = MemoryStore::default();
         let url = "https://wiki.example.org";
         set_token(&store, url, &token).unwrap();

@@ -11,11 +11,12 @@ use iced::widget::{column, row, Id};
 use iced::{Element, Length, Task};
 
 use super::docs::{self};
+use super::docs_app;
 use super::docs_card::{self, Ask, Msg};
 use super::{confluence, confluence_upload as cu, provider};
 use crate::focus::{self, Spec};
 use crate::i18n::{fill, tr};
-use crate::plugin::secret::{SecretError, SecretText};
+use crate::plugin::secret::SecretText;
 use crate::present_view::text_input;
 use crate::theme::{dim, ButtonKind};
 use crate::{overlay, App, Message};
@@ -335,18 +336,11 @@ impl App {
                 if token.is_none() && !moved {
                     return Task::none();
                 }
-                self.ai_job(Box::new(move |emit| {
-                    // A token belongs to the address it was saved for: another address drops it.
-                    let result = match &token {
-                        Some(token) => cu::set_token(store.as_ref(), &url, token),
-                        None => cu::delete_token(store.as_ref()),
-                    }
-                    .map_err(|e| e.message());
-                    emit(Message::For(
-                        key,
-                        Box::new(Message::Docs(Msg::TokenSaved(result))),
-                    ));
-                }))
+                // A token belongs to the address it was saved for: another address drops it.
+                self.docs_token_job(move |store| match &token {
+                    Some(token) => cu::set_token(store, &url, token),
+                    None => cu::delete_token(store),
+                })
             }
             other => {
                 state.ask = other;
@@ -357,40 +351,19 @@ impl App {
 
     /// Removes the Confluence target and its credential.
     fn docs_confluence_remove(&mut self) -> Task<Message> {
-        let key = self.w.key;
-        let store = self.ai.store();
         let path = self.docs_confluence_path();
         let Some(state) = self.w.docs.as_deref_mut() else {
             return Task::none();
         };
-        if let Some(path) = path {
-            if let Err(error) = std::fs::remove_file(&path) {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    state.set_note(
-                        fill(
-                            tr("The file could not be written: {error}"),
-                            &[("error", &error.to_string())],
-                        ),
-                        true,
-                    );
-                    return Task::none();
-                }
-            }
+        if let Err(error) = docs_app::remove_target(path.as_deref()) {
+            state.set_note(docs_app::write_error(&error), true);
+            return Task::none();
         }
         state.confluence = None;
         state.confluence_setup = None;
         state.ask = None;
         state.set_note(tr("Confluence upload removed."), false);
-        self.ai_job(Box::new(move |emit| {
-            let result = match cu::delete_token(store.as_ref()) {
-                Err(SecretError::Unavailable) => Ok(()),
-                other => other.map_err(|error| error.message()),
-            };
-            emit(Message::For(
-                key,
-                Box::new(Message::Docs(Msg::TokenSaved(result))),
-            ));
-        }))
+        self.docs_token_job(|store| super::keys::forgotten(cu::delete_token(store)))
     }
 }
 
