@@ -355,11 +355,12 @@ pub fn dry_run(rule: &Rule, facts: &Facts, event: &Event<'_>) -> Result<Option<V
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::rules::Spec;
 
-    fn spec(name: &str, edit: impl FnOnce(&mut Spec)) -> Spec {
+    /// A rule `name` that shows "Look" on "error", changed by `edit`.
+    pub(crate) fn spec(name: &str, edit: impl FnOnce(&mut Spec)) -> Spec {
         let mut spec = Spec {
             name: name.to_owned(),
             pattern: "error".to_owned(),
