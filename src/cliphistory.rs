@@ -80,14 +80,17 @@ impl History {
     }
 }
 
-/// Whether the redaction finds a secret in `text` (also the body of a private key).
+/// Whether the redaction finds a secret in `text` (also the body of a private key), or a line
+/// it could not search (fail closed).
 pub fn has_secret(text: &str) -> bool {
     let mut redactor = Redactor::new(Options {
         categories: [Category::Secret].into_iter().collect(),
         ..Options::default()
     });
     redactor.text(text);
-    redactor.counts().contains_key(&Category::Secret)
+    let counts = redactor.counts();
+    // Without own patterns, a line counted as Custom is one that took too long to search.
+    counts.contains_key(&Category::Secret) || counts.contains_key(&Category::Custom)
 }
 
 #[cfg(test)]
@@ -139,6 +142,17 @@ mod tests {
         assert!(history.push("ls -la /etc\npasswd shadow group", now));
         assert!(history.push("Enter password:", now));
         assert_eq!(history.entries().count(), 2);
+    }
+
+    #[test]
+    fn a_line_too_long_to_search_counts_as_a_secret() {
+        // More finds in one line than the redaction searches: the line is replaced whole,
+        // and nobody knows what else it held.
+        let line = "token=abc ".repeat(5000);
+        assert!(line.len() <= MAX_BYTES);
+        assert!(has_secret(&line));
+        let mut history = History::default();
+        assert!(!history.push(&line, Instant::now()));
     }
 
     #[test]
