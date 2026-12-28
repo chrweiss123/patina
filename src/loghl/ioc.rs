@@ -292,22 +292,13 @@ pub fn load(paths: &[String], home: Option<&Path>) -> (IocSet, Vec<String>) {
 }
 
 /// The text of a regular file of at most [`MAX_FILE_BYTES`] (invalid UTF-8 replaced), or why
-/// not.
+/// not. A FIFO is refused without waiting for a writer (`config::read_capped_to`).
 fn read_bounded(path: &Path) -> Result<String, String> {
-    use std::io::Read;
-    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
-    let meta = file.metadata().map_err(|error| error.to_string())?;
-    if !meta.is_file() {
-        return Err(tr("not a regular file").to_owned());
-    }
-    if meta.len() > MAX_FILE_BYTES {
+    let bytes =
+        crate::config::read_capped_to(path, MAX_FILE_BYTES).map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(tr("larger than 4 MiB").to_owned());
     }
-    // The file may grow while it is read: never more than the limit.
-    let mut bytes = Vec::new();
-    file.take(MAX_FILE_BYTES)
-        .read_to_end(&mut bytes)
-        .map_err(|error| error.to_string())?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
@@ -402,6 +393,23 @@ mod tests {
         let home = dir.0.clone();
         let (set, notices) = load(&["~/list.txt".to_owned()], Some(&home));
         assert_eq!((set.len(), notices.len()), (2, 0));
+    }
+
+    #[test]
+    fn a_fifo_is_refused_without_waiting_for_a_writer() {
+        let dir = crate::test_dir::TempDir::new();
+        let fifo = dir.0.join("feed.txt");
+        crate::config::make_fifo(&fifo);
+        let (done, waited) = std::sync::mpsc::channel();
+        let paths = vec![fifo.display().to_string()];
+        std::thread::spawn(move || {
+            let _ = done.send(load(&paths, None));
+        });
+        let (set, notices) = waited
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .expect("the read does not wait for a writer");
+        assert!(set.is_empty());
+        assert!(notices[0].contains("not a regular file"), "{notices:?}");
     }
 
     #[test]

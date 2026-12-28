@@ -13,7 +13,7 @@
 //! A run is only sent while the shell waits at a marked prompt with an empty command line and
 //! no question about the pane is open; otherwise it waits (it is never queued twice). The next
 //! run is due one interval after the last was sent, once that one ended. Ticks only run while
-//! there is a watch.
+//! a watch runs (a stopped one keeps its bar and history without them).
 //!
 //! Safety: nothing runs before the user presses "Start watch"; on a live host that needs the
 //! form's confirmation first, and a pane that turns live later stops a watch that was not
@@ -191,19 +191,23 @@ impl App {
         task
     }
 
+    /// The live host `pane` is on, as the form names it; `None` when the guard does not count
+    /// the pane as live.
+    fn watch_live_host(&self, pane: &Pane) -> Option<String> {
+        self.guard_live(pane).then(|| {
+            pane.host
+                .clone()
+                .or_else(|| pane.prompt.current().map(|identity| identity.host.clone()))
+                .or_else(|| pane.foreground_connection().map(|seen| seen.host))
+                .unwrap_or_else(|| Self::pane_label(pane))
+        })
+    }
+
     /// The live host `pane` is on, with the guard's rule `command` matches; `None` when the
     /// guard does not count the pane as live.
     fn watch_live_note(&self, pane: &Pane, command: &str) -> Option<LiveNote> {
-        if !self.guard_live(pane) {
-            return None;
-        }
-        let host = pane
-            .host
-            .clone()
-            .or_else(|| pane.prompt.current().map(|identity| identity.host.clone()))
-            .unwrap_or_else(|| Self::pane_label(pane));
         Some(LiveNote {
-            host,
+            host: self.watch_live_host(pane)?,
             rule: self.watch_rule(command),
         })
     }
@@ -257,9 +261,10 @@ impl App {
         }
     }
 
-    /// "Start watch" in the form: checked once more (the pane may have turned live since the
-    /// form opened: then the form asks first), then the watch replaces any old one of the pane
-    /// and its first run goes out right away if the shell waits.
+    /// "Start watch" in the form: checked once more (the pane may have turned live, or gone to
+    /// another live host, since the form opened: then the form asks first), then the watch
+    /// replaces any old one of the pane and its first run goes out right away if the shell
+    /// waits.
     fn start_watch(&mut self) -> Task<Message> {
         let Some(card) = &self.w.watch_card else {
             return Task::none();
@@ -277,16 +282,17 @@ impl App {
         ) else {
             return Task::none();
         };
-        let (stop_on_error, live_confirmed, asked) = (
+        let (stop_on_error, confirmed, asked) = (
             setup.stop_on_error,
             setup.confirm_live,
-            setup.live.is_some(),
+            setup.live.as_ref().map(|live| live.host.clone()),
         );
         let Some(pane) = self.any_pane(id).filter(|pane| pane.status.is_running()) else {
             self.w.watch_card = None;
             return Task::none();
         };
-        if !asked {
+        let live = self.watch_live_host(pane);
+        if live.is_some() && live != asked {
             if let Some(live) = self.watch_live_note(pane, &command) {
                 if let Some(Mode::Setup(setup)) =
                     self.w.watch_card.as_mut().map(|card| &mut card.mode)
@@ -301,7 +307,7 @@ impl App {
             command,
             Duration::from_secs(interval),
             stop_on_error,
-            asked && live_confirmed,
+            live.filter(|_| confirmed),
             Instant::now(),
         );
         self.watches.insert(id, watch);
@@ -341,6 +347,14 @@ impl App {
         pane.session.open_prompt_block()
     }
 
+    /// Whether the watches need ticks: one runs, or the pane of a stopped one is gone (the
+    /// tick takes it away). A stopped watch alone changes nothing over time.
+    pub(crate) fn watch_ticking(&self) -> bool {
+        self.watches
+            .iter()
+            .any(|(id, watch)| watch.is_active() || self.any_pane(*id).is_none())
+    }
+
     /// One look at every watch at `now`: a closed pane takes its watch along, an ended run is
     /// recorded, a due run goes out when the shell waits.
     pub(crate) fn watch_tick(&mut self, now: Instant) {
@@ -371,8 +385,13 @@ impl App {
                         }
                     }
                     Phase::Due(_) if !watch.due(now) => continue,
-                    // Checked before every run: the pane may have gone to a live host.
-                    Phase::Due(_) if !watch.live_confirmed && self.guard_live(pane) => {
+                    // Checked before every run: the pane may have gone to a live host, or to
+                    // another one than the start was confirmed for.
+                    Phase::Due(_)
+                        if self
+                            .watch_live_host(pane)
+                            .is_some_and(|host| watch.live_confirmed.as_ref() != Some(&host)) =>
+                    {
                         Step::Stop(Stop::Live)
                     }
                     Phase::Due(_) => match self.watch_prompt(pane) {
@@ -710,6 +729,8 @@ mod tests {
         app.watch_tick(start + Duration::from_secs(30));
         assert_eq!(app.watches[&pane].runs, 2);
         assert_eq!(app.watches[&pane].stopped, Some(Stop::User));
+        // A stopped watch alone needs no ticks.
+        assert!(!app.watch_ticking());
     }
 
     #[test]
@@ -733,7 +754,10 @@ mod tests {
         assert!(app.w.watch_card.is_some());
         card(&mut app, CardMsg::ConfirmLive(true));
         card(&mut app, CardMsg::Start);
-        assert!(app.watches[&pane].live_confirmed);
+        assert_eq!(
+            app.watches[&pane].live_confirmed.as_deref(),
+            Some("db-live-1")
+        );
         assert_eq!(app.watches[&pane].runs, 1);
     }
 
@@ -761,6 +785,37 @@ mod tests {
         app.watch_tick(start + Duration::from_secs(2));
         assert_eq!(app.watches[&pane].stopped, Some(Stop::Live));
         assert_eq!(app.watches[&pane].runs, 1);
+    }
+
+    #[test]
+    fn a_watch_confirmed_for_one_live_host_stops_on_another() {
+        let mut app = app();
+        let pane = app.focused().id;
+        prompt(&mut app, pane);
+        {
+            let found = app.pane_mut(pane).expect("pane");
+            found.live = true;
+            found.host = Some("db-live-1".into());
+        }
+        form(&mut app, pane, "date", false);
+        card(&mut app, CardMsg::ConfirmLive(true));
+        card(&mut app, CardMsg::Start);
+        let start = Instant::now();
+        wait_for(&app, pane, "$ date");
+        answer(&mut app, pane, "Mon", 0);
+        app.watch_tick(start);
+        assert_eq!(app.watches[&pane].history.len(), 1);
+        // Still the confirmed host: the next run goes out.
+        app.watch_tick(start + Duration::from_secs(1));
+        assert_eq!(app.watches[&pane].runs, 2);
+        wait_count(&app, pane, "$ date", 2);
+        answer(&mut app, pane, "Tue", 0);
+        app.watch_tick(start + Duration::from_secs(1));
+        // Another live host: stopped before the next run.
+        app.pane_mut(pane).expect("pane").host = Some("db-live-2".into());
+        app.watch_tick(start + Duration::from_secs(2));
+        assert_eq!(app.watches[&pane].stopped, Some(Stop::Live));
+        assert_eq!(app.watches[&pane].runs, 2);
     }
 
     #[test]
@@ -801,12 +856,16 @@ mod tests {
             app.w.watch_card.as_ref().map(|card| &card.mode),
             Some(Mode::Runs { shown: None })
         ));
-        // Closing the pane ends the watch and its card.
+        assert!(app.watch_ticking());
+        // Closing the pane ends the watch and its card (a stopped one too).
+        let _ = app.update(Message::Watch(Msg::Stop(pane)));
         let handle = app.w.locate(pane).expect("pane").1;
         let _ = app.close_pane(handle);
+        assert!(app.watch_ticking(), "the tick takes the watch away");
         app.watch_tick(Instant::now());
         assert!(app.watches.is_empty());
         assert!(app.w.watch_card.is_none());
+        assert!(!app.watch_ticking());
     }
 
     #[test]

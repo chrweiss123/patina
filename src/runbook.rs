@@ -153,12 +153,8 @@ impl Runbook {
     }
 
     fn text(&mut self, item: Item) {
-        let texts = self
-            .items
-            .iter()
-            .filter(|item| !matches!(item, Item::Step(_)))
-            .count();
-        if texts >= MAX_TEXTS {
+        // Every step has one item; the rest are headings and paragraphs.
+        if self.items.len() - self.steps.len() >= MAX_TEXTS {
             self.problem(Problem::TooManyTexts);
         } else {
             self.items.push(item);
@@ -362,8 +358,12 @@ fn here_documents(line: &str) -> Vec<(String, bool)> {
             rest = after.trim_start_matches('<');
             continue;
         }
-        let tabs = rest.starts_with('-');
-        let word = rest.trim_start_matches('-').trim_start_matches([' ', '\t']);
+        // Only one `-` belongs to the operator: in `<<--EOF` the delimiter is `-EOF`.
+        let (tabs, word) = match rest.strip_prefix('-') {
+            Some(word) => (true, word),
+            None => (false, rest),
+        };
+        let word = word.trim_start_matches([' ', '\t']);
         let end = word
             .find(|c: char| c.is_whitespace() || ";|&<>()".contains(c))
             .unwrap_or(word.len());
@@ -556,6 +556,15 @@ mod tests {
         assert!(shown.chars().count() <= MAX_TEXT_CHARS + 1);
         let title = parse(&format!("# {}", "t".repeat(500))).title;
         assert!(title.chars().count() <= MAX_TITLE_CHARS + 1);
+        // The largest file of nothing but paragraphs is read in linear time (CPU time, loose).
+        let started = crate::cpu_time::CpuInstant::now();
+        let book = parse(&"p\n\n".repeat(MAX_FILE_BYTES as usize / 3));
+        assert_eq!(book.items.len(), MAX_TEXTS);
+        assert!(
+            started.elapsed().as_millis() < 500,
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     fn values(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -609,6 +618,8 @@ mod tests {
             "cat <<EOF >/tmp/x\nhost={{v}}\nEOF",
             "cat <<-'END' | sh\n\t{{v}}\n\tEND",
             "cat <<A <<B\na\nA\n{{v}}\nB",
+            // `<<-` takes one dash: the delimiter is `-EOF`, the line `EOF` is still text.
+            "cat <<--EOF\nEOF\n{{v}}\n-EOF",
         ] {
             let book = parse(&format!("```\n{code}\n```"));
             assert!(
