@@ -275,7 +275,7 @@ mod tests {
         ] {
             assert!(parse_card(broken.as_bytes()).is_err(), "{broken}");
         }
-        let lines = vec!["\"l\""; MAX_CARD_LINES + 1].join(",");
+        let lines = ["\"l\""; MAX_CARD_LINES + 1].join(",");
         assert!(parse_card(format!(r#"{{"card":{{"lines":[{lines}]}}}}"#).as_bytes()).is_err());
     }
 
