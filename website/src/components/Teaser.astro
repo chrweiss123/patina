@@ -1,0 +1,24 @@
+---
+import { useLang } from '../lib/i18n.js';
+import { version, onRoadmap } from '../lib/repo.js';
+
+const { lang } = Astro.props;
+const { t } = useLang(lang);
+const current = version.split('.').slice(0, 2).join('.');
+// Short texts of ROADMAP.md. A card for a later release only shows while ROADMAP.md lists it.
+const all = [
+  { v: '2.0', text: t('Persistent sessions, AI assistant, relay with post-quantum crypto, VPN per pane.', 'Persistente Sitzungen, KI-Assistent, Relay mit Post-Quanten-Krypto, VPN pro Pane.') },
+  { v: '2.1', text: t('Reworked settings, host notes, time zone help, documentation links per host, clipboard history.', 'Neue Einstellungen, Host-Notizen, Zeitzonenhilfe, Doku-Links pro Host, Zwischenablage-Verlauf.') },
+  { v: '2.2', label: '2.2 – 2.6', text: t('Plugin API v4, relay management, connection checks for servers and network gear, SOC tools.', 'Plugin-API v4, Relay-Verwaltung, Verbindungsprüfungen für Server und Netzgeräte, SOC-Werkzeuge.') },
+  { v: '3.0', text: t('Windows and macOS, native Teleport, quarantine pane, fleet queries, patina-hub.', 'Windows und macOS, natives Teleport, Quarantäne-Pane, Flottenabfragen, patina-hub.') },
+];
+const cards = all.filter((c) => c.v === current || (c.v > current && onRoadmap(c.v)));
+---
+<div class="grid">
+  {cards.map((c, i) => (
+    <div class:list={['card', 'rv', { hl: c.v === current }]}>
+      <p class:list={['eyebrow', { copper: c.v !== current }]}>{c.label ?? c.v}{c.v === current ? t(' · now', ' · jetzt') : i === 1 ? t(' · next', ' · als Nächstes') : ''}</p>
+      <p>{c.text}</p>
+    </div>
+  ))}
+</div>

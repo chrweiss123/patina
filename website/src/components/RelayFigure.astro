@@ -1,0 +1,21 @@
+---
+import { useLang } from '../lib/i18n.js';
+
+const { lang } = Astro.props;
+const { t } = useLang(lang);
+---
+<figure>
+  <svg viewBox="0 0 420 240" role="img" aria-label={t('Laptop and desktop connect through your own relay, which only forwards ciphertext; in a LAN or WireGuard network they can also connect directly.', 'Laptop und Desktop verbinden sich über dein eigenes Relay, das nur Chiffrat weiterreicht; im LAN oder WireGuard-Netz geht es auch direkt.')}>
+    <path class="wire" d="M112 80H155" /><path class="wire" d="M265 80H308" />
+    <path class="wire" d="M57 112C57 210 363 210 363 112" />
+    <rect class="box" x="2" y="48" width="110" height="64" rx="12" />
+    <text x="57" y="76">Laptop</text><text class="sub" x="57" y="96">{t('own device', 'eigenes Gerät')}</text>
+    <rect class="box hl" x="155" y="48" width="110" height="64" rx="12" />
+    <text x="210" y="76">Relay</text><text class="sub" x="210" y="96">{t('self-hosted', 'selbst betrieben')}</text>
+    <rect class="box" x="308" y="48" width="110" height="64" rx="12" />
+    <text x="363" y="76">Desktop</text><text class="sub" x="363" y="96">{t('decides access', 'entscheidet')}</text>
+    <text class="warn" x="210" y="30">{t('the relay sees only ciphertext', 'das Relay sieht nur Chiffrat')}</text>
+    <text class="sub" x="210" y="205">{t('direct path in LAN or WireGuard', 'direkter Weg im LAN oder WireGuard')}</text>
+    <text class="sub" x="210" y="228">{t('end to end encrypted on both paths', 'auf beiden Wegen Ende-zu-Ende verschlüsselt')}</text>
+  </svg>
+</figure>

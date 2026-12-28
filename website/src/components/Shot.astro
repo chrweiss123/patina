@@ -1,0 +1,11 @@
+---
+import { useLang } from '../lib/i18n.js';
+
+// Placeholder for a real screenshot.
+const { lang, what } = Astro.props;
+const { t } = useLang(lang);
+---
+<div class="shot" role="img" aria-label={`${t('Screenshot placeholder', 'Platzhalter für Screenshot')}: ${what}`}>
+  <strong>{t('SCREENSHOT PLACEHOLDER', 'PLATZHALTER SCREENSHOT')}</strong>
+  <span>{what}</span>
+</div>

@@ -1,0 +1,39 @@
+---
+import { useLang } from '../lib/i18n.js';
+import { installs, fingerprint } from '../lib/repo.js';
+
+const { lang } = Astro.props;
+const { t } = useLang(lang);
+const note = (id) =>
+  id === 'appimage'
+    ? t('Download, check the minisign signature, run. The built-in updater replaces the file when you say so.',
+        'Laden, minisign-Signatur prüfen, starten. Der eingebaute Updater ersetzt die Datei, wenn du es sagst.')
+    : t('Signed package repository; your package manager installs and updates Patina. Compare the key fingerprint:',
+        'Signiertes Paket-Repository; deine Paketverwaltung installiert und aktualisiert Patina. Vergleiche den Fingerabdruck des Schlüssels:');
+---
+<div class="install" data-install>
+  <div class="tabs" role="group" aria-label={t('System', 'System')}>
+    {installs.map((o, i) => <button type="button" class="chip" data-tab={o.id} aria-pressed={String(i === 0)}>{o.label}</button>)}
+  </div>
+  {installs.map((o, i) => (
+    <div class="os" data-panel={o.id} hidden={i > 0}>
+      <pre tabindex="0"><code>{o.code}</code></pre>
+      <div class="row">
+        <p class="note">{note(o.id)} {o.id !== 'appimage' && <code>{fingerprint}</code>}</p>
+        <button type="button" class="chip" data-copy data-done={t('Copied', 'Kopiert')} data-fail={t('Select and copy', 'Markieren und kopieren')}>{t('Copy', 'Kopieren')}</button>
+      </div>
+    </div>
+  ))}
+  <p class="sr" aria-live="polite" data-status></p>
+</div>
+
+<style>
+  .install { max-width: 860px; margin: 0 auto; border-radius: 18px; background: var(--bg-card); border: 1px solid var(--line); overflow: hidden; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px; border-bottom: 1px solid var(--line); }
+  .os { padding: 18px; }
+  .row { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; justify-content: space-between; margin-top: 14px; }
+  .row p { flex: 1 1 320px; margin: 0; min-width: 0; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
+</style>
+
+<script src="../scripts/install.js"></script>

@@ -1,0 +1,9 @@
+---
+const { eyebrow, title, level = 'h2', copper = false, center = false } = Astro.props;
+const H = level;
+---
+<div class:list={['intro', { center, rv: level !== 'h1' }]}>
+  <p class:list={['eyebrow', { copper }]}>{eyebrow}</p>
+  <H>{title}</H>
+  {Astro.slots.has('default') && <p><slot /></p>}
+</div>

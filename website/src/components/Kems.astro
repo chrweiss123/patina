@@ -1,0 +1,50 @@
+---
+import { useLang } from '../lib/i18n.js';
+
+const { lang } = Astro.props;
+const { t } = useLang(lang);
+const kems = [
+  { id: 'x25519', label: 'X25519', title: t('X25519 – classical, proven', 'X25519 – klassisch, bewährt'),
+    text: t('Elliptic-curve Diffie-Hellman (RFC 7748), used across the web today. Fast and battle-tested, but not resistant to quantum computers on its own.',
+            'Diffie-Hellman auf elliptischen Kurven (RFC 7748), heute überall im Web. Schnell und erprobt, allein aber nicht gegen Quantencomputer sicher.') },
+  { id: 'mlkem', label: 'ML-KEM-1024', title: t('ML-KEM-1024 – the NIST post-quantum standard', 'ML-KEM-1024 – der Post-Quanten-Standard des NIST'),
+    text: t('Lattice-based key encapsulation (Module-LWE), standardised as FIPS 203, at its highest security level.',
+            'Gitterbasierte Schlüsselkapselung (Module-LWE), als FIPS 203 standardisiert, in der höchsten Sicherheitsstufe.') },
+  { id: 'frodo', label: 'FrodoKEM-1344', title: t('FrodoKEM-1344 – the conservative backup', 'FrodoKEM-1344 – die konservative Reserve'),
+    text: t('Plain LWE on unstructured lattices: fewer assumptions, much larger keys. It stands even if the structure of ML-KEM were ever broken. The German BSI recommends it (TR-02102-1).',
+            'Reines LWE auf unstrukturierten Gittern: weniger Annahmen, deutlich größere Schlüssel. Es hält auch, falls die Struktur von ML-KEM gebrochen wird. Das BSI empfiehlt es (TR-02102-1).') },
+];
+---
+<div data-kems>
+  <div class="row" role="group" aria-label={t('Key exchange algorithms', 'Verfahren des Schlüsselaustauschs')}>
+    {kems.map((k) => <button type="button" class="kem mono" data-tab={k.id} aria-pressed={String(k.id === 'mlkem')}>{k.label}</button>)}
+  </div>
+  {kems.map((k) => (
+    <div class="info" data-panel={k.id} hidden={k.id !== 'mlkem'}>
+      <strong>{k.title}</strong>
+      <p>{k.text}</p>
+    </div>
+  ))}
+  <p class="note">{t('All three run in every exchange. A recorded session stays confidential as long as one of them holds (X25519 only until a quantum computer exists).',
+                     'Alle drei laufen in jedem Austausch. Eine mitgeschnittene Sitzung bleibt vertraulich, solange eines davon hält (X25519 nur, bis es Quantencomputer gibt).')}</p>
+</div>
+
+<style>
+  .row { display: flex; flex-wrap: wrap; gap: 10px; }
+  .kem { min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--text-3); font-size: 14px; font-weight: 600; }
+  .kem[aria-pressed='true'] { background: var(--teal-bg); color: var(--teal-pale); border-color: var(--teal); }
+  .info { margin-top: 18px; padding: 18px 20px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); }
+  .info p { margin: 6px 0 0; color: var(--muted); font-size: 15px; }
+</style>
+
+<script>
+  for (const root of document.querySelectorAll('[data-kems]')) {
+    const tabs = root.querySelectorAll<HTMLButtonElement>('[data-tab]');
+    tabs.forEach((tab) =>
+      tab.addEventListener('click', () => {
+        tabs.forEach((el) => el.setAttribute('aria-pressed', String(el === tab)));
+        for (const panel of root.querySelectorAll<HTMLElement>('[data-panel]')) panel.hidden = panel.dataset.panel !== tab.dataset.tab;
+      }),
+    );
+  }
+</script>

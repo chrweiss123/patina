@@ -1,9 +1,147 @@
 ---
 import Base from '../../layouts/Base.astro';
+import TerminalDemo from '../../components/TerminalDemo.astro';
+import Intro from '../../components/Intro.astro';
+import Icon from '../../components/Icon.astro';
+import Kems from '../../components/Kems.astro';
+import RelayFigure from '../../components/RelayFigure.astro';
+import Install from '../../components/Install.astro';
+import Teaser from '../../components/Teaser.astro';
 import { paths, useLang } from '../../lib/i18n.js';
+import { version } from '../../lib/repo.js';
+import manifest from '../../../../examples/plugins/alarm-feed/manifest.toml?raw';
 
 export const getStaticPaths = paths;
-const { lang } = useLang(Astro.params.lang);
+const { lang, t, url } = useLang(Astro.params.lang);
+
+const teams = [
+  ['SOC', '', t('Evidence you can hand over', 'Belege, die du weitergeben kannst'), t('Per-pane evidence log, case files with a hash chain and a presentation mode that hides secrets when you share your screen.', 'Evidence-Log pro Pane, Fallakten mit Hash-Kette und ein Präsentationsmodus, der Geheimnisse beim Bildschirmteilen verbirgt.')],
+  ['SoD', 'copper', t('Fleets, not single hosts', 'Flotten statt einzelner Hosts'), t('Broadcast input to chosen panes, a quick host picker, runbooks and a question before a dangerous command reaches a live host.', 'Eingaben an ausgewählte Panes senden, Hosts schnell auswählen, Runbooks und eine Rückfrage, bevor ein gefährlicher Befehl einen Live-Host erreicht.')],
+  ['NOC', 'blue', t('Every way in', 'Jeder Weg hinein'), t('SSH tunnels (-L, -D, -R), serial, Mosh and Telnet, plus a WireGuard VPN that belongs to a single pane.', 'SSH-Tunnel (-L, -D, -R), Seriell, Mosh und Telnet, dazu ein WireGuard-VPN, das nur einem Pane gehört.')],
+];
+const tour = [
+  ['panes', t('Split panes & tabs', 'Panes und Tabs'), t('Terminator-style shortcuts, splits you can move and maximise, saved layouts and workspaces.', 'Tastenkürzel wie in Terminator, verschiebbare und maximierbare Splits, gespeicherte Layouts und Arbeitsbereiche.')],
+  ['broadcast', 'Broadcast', t('Type once into chosen panes across tabs and windows and compare what they answer. Live hosts are marked red.', 'Einmal tippen, in ausgewählte Panes über Tabs und Fenster hinweg, und die Antworten vergleichen. Live-Hosts sind rot markiert.')],
+  ['blocks', t('Command blocks', 'Befehlsblöcke'), t('Every command with its exit code and duration: jump to failed ones, copy their output, put them back on the line.', 'Jeder Befehl mit Exit-Code und Dauer: zu fehlgeschlagenen springen, Ausgabe kopieren, Befehl zurück in die Zeile holen.')],
+  ['tunnel', t('SSH tunnels', 'SSH-Tunnel'), t('Local, SOCKS and remote forwards with jump hosts, started with one click and never by themselves.', 'Lokale, SOCKS- und Remote-Weiterleitungen mit Jump-Hosts, per Klick gestartet und nie von selbst.')],
+  ['log', 'Evidence-Log', t('Switch it on per pane: commands and output with UTC times, export as Markdown or text with redaction.', 'Pro Pane einschalten: Befehle und Ausgaben mit UTC-Zeiten, Export als Markdown oder Text mit Schwärzung.')],
+  ['runbook', t('Runbooks & snippets', 'Runbooks und Snippets'), t('Runbooks with confirmed steps and a team library of snippets and runbooks shared through Git.', 'Runbooks mit bestätigten Schritten und eine Team-Bibliothek für Snippets und Runbooks über Git.')],
+  ['mask', t('Presentation mode', 'Präsentationsmodus'), t('Masks IP addresses, host names, tokens and passwords while you share your screen. You choose what is masked.', 'Maskiert IP-Adressen, Hostnamen, Tokens und Passwörter beim Bildschirmteilen. Du wählst, was.')],
+  ['rules', t('Rules', 'Regeln'), t('React to output, command ends and connections: suggest or ask. Only commands on your allow list run by themselves, never on a live host.', 'Auf Ausgaben, Befehlsende und Verbindungen reagieren: vorschlagen oder fragen. Nur Befehle deiner Erlaubnisliste laufen von selbst, nie auf Live-Hosts.')],
+];
+const minor = version.split('.').slice(0, 2).join('.');
 ---
-<Base lang={lang} title="Patina" description="Patina">
+<Base lang={lang} title={t('Patina – the terminal for ops', 'Patina – das Terminal für den Betrieb')} description={t('Open-source Linux terminal for SOC, sysadmin and network teams: split panes, broadcast, SSH tunnels, evidence log and an AI assistant you control.', 'Freies Linux-Terminal für SOC-, Sysadmin- und Netzwerk-Teams: Split-Panes, Broadcast, SSH-Tunnel, Evidence-Log und ein KI-Assistent unter deiner Kontrolle.')}>
+  <section class="hero wrap">
+    <p class="pill"><span></span>Patina {minor} {t('is out', 'ist da')} · Open Source · GPL-3.0</p>
+    <h1>{lang === 'de'
+      ? <>Das Terminal, das im Betrieb <span class="teal">erwachsen</span> wurde.</>
+      : <>The terminal that <span class="teal">grew up</span> in operations.</>}</h1>
+    <p class="lead">{t('Split panes, broadcast to whole fleets, SSH tunnels, an evidence log and an AI assistant you control. A Linux terminal written in Rust for SOC, sysadmin and network teams.', 'Split-Panes, Broadcast an ganze Flotten, SSH-Tunnel, ein Evidence-Log und ein KI-Assistent unter deiner Kontrolle. Ein in Rust geschriebenes Linux-Terminal für SOC-, Sysadmin- und Netzwerk-Teams.')}</p>
+    <div class="cta">
+      <a class="btn primary" href="#install">{t('Install Patina', 'Patina installieren')}</a>
+      <a class="btn" href="#demo">{t('See it in action', 'In Aktion ansehen')}</a>
+    </div>
+    <TerminalDemo lang={lang} />
+  </section>
+
+  <section class="block wrap">
+    <div class="grid wide">
+      {teams.map(([team, colour, title, text]) => (
+        <div class="card rv">
+          <p class:list={['eyebrow', colour]}>{team}</p>
+          <h2>{title}</h2>
+          <p>{text}</p>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <section class="block wrap" id="features">
+    <Intro eyebrow={t('Features', 'Funktionen')} title={t('Everything you reach for during a shift.', 'Alles, was du in der Schicht brauchst.')}>
+      {t('Built on alacritty_terminal and iced, native on Wayland and X11. No Electron, no account, no telemetry.', 'Auf alacritty_terminal und iced gebaut, nativ unter Wayland und X11. Kein Electron, kein Konto, keine Telemetrie.')}
+    </Intro>
+    <div class="grid">
+      {tour.map(([icon, title, text]) => (
+        <div class="card rv"><Icon name={icon} /><h3>{title}</h3><p>{text}</p></div>
+      ))}
+    </div>
+    <a class="more" href={url('features/')}>{t('All features', 'Alle Funktionen')} →</a>
+  </section>
+
+  <section class="block wrap" id="security">
+    <div class="panel split rv">
+      <div>
+        <p class="eyebrow copper">Relay &amp; Remote Access</p>
+        <h2 class="big">{t('Reach your own sessions. Post-quantum by default.', 'Erreiche deine Sitzungen. Von Haus aus post-quanten-sicher.')}</h2>
+        <p class="sub">{t('Connect your work laptop and your desktop through a relay you host yourself. The key exchange combines three algorithms, so it stays safe even if one of them falls.', 'Verbinde Arbeitslaptop und Desktop über ein Relay, das du selbst betreibst. Der Schlüsselaustausch kombiniert drei Verfahren und bleibt sicher, auch wenn eines fällt.')}</p>
+        <Kems lang={lang} />
+        <a class="more" href={url('security/')}>{t('Security in detail', 'Sicherheit im Detail')} →</a>
+      </div>
+      <RelayFigure lang={lang} />
+    </div>
+  </section>
+
+  <section class="block wrap split" id="ai">
+    <div class="rv">
+      <p class="eyebrow">{t('AI assistant', 'KI-Assistent')}</p>
+      <h2 class="big">{t('Local first. You decide what it sees.', 'Zuerst lokal. Du entscheidest, was er sieht.')}</h2>
+      <p class="sub">{t('Use a local model through Ollama or an OpenAI-compatible API, self-hosted or hosted. The assistant is off until you approve a provider and sends only what you attach.', 'Nutze ein lokales Modell über Ollama oder eine OpenAI-kompatible API, selbst betrieben oder gehostet. Der Assistent ist aus, bis du einen Anbieter freigibst, und sendet nur, was du anhängst.')}</p>
+      <ul class="bullets">
+        <li>{t('The chat runs nothing: commands only go into the input line', 'Der Chat führt nichts aus: Befehle landen nur in der Eingabezeile')}</li>
+        <li>{t('The agent proposes read-only commands and you approve each one', 'Der Agent schlägt nur lesende Befehle vor, du gibst jeden einzeln frei')}</li>
+        <li>{t('Optional classification levels and redaction, never forced on you', 'Optionale Klassifizierungsstufen und Schwärzung, ohne Zwang')}</li>
+      </ul>
+      <a class="more" href={url('ai/')}>{t('How the assistant works', 'So arbeitet der Assistent')} →</a>
+    </div>
+    <div class="chat rv">
+      <p class="level"><span class="mono">AI mode • INTERNAL</span></p>
+      <pre><code>$ df -h /var
+/dev/sda3   40G   38G   2G  95% /var</code></pre>
+      <p class="answer">{t('/var is 95 % full. Old journal data is often the largest consumer. Check it with:', '/var ist zu 95 % voll. Oft belegen alte Journal-Daten am meisten. Prüfe das mit:')} <code>journalctl --disk-usage</code></p>
+    </div>
+  </section>
+
+  <section class="block wrap" id="plugins">
+    <div class="grid wide rv">
+      <div class="card">
+        <p class="eyebrow">Plugins</p>
+        <h2 class="big">{t('Extend it with WebAssembly.', 'Erweitere es mit WebAssembly.')}</h2>
+        <p>{t('Plugins run in a sandbox and only get the rights you confirm. They can share data over channels, so a consumer never needs its own credentials. Install from a file or from signed repositories.', 'Plugins laufen in einer Sandbox und bekommen nur die Rechte, die du bestätigst. Über Kanäle teilen sie Daten, sodass Abnehmer keine eigenen Zugangsdaten brauchen. Installation aus einer Datei oder aus signierten Repositories.')}</p>
+        <a class="more" href={url('plugins/')}>{t('About plugins', 'Mehr zu Plugins')} →</a>
+      </div>
+      <pre tabindex="0"><code>{manifest.replace(/\[\[setting\]\][\s\S]*?(?=\[\[channel)/, '').replace(/^#.*\n|^(title|description)\w* = .*\n/gm, '').trim()}</code></pre>
+    </div>
+    <p class="note rv">{t('The plugin SDK is licensed MIT OR Apache-2.0, so your plugins can use any licence.', 'Das Plugin-SDK steht unter MIT OR Apache-2.0, deine Plugins können also jede Lizenz haben.')}</p>
+  </section>
+
+  <section class="block wrap" id="install">
+    <Intro center eyebrow={t('Install', 'Installation')} title={t('Pick your system.', 'Wähle dein System.')} />
+    <div class="rv"><Install lang={lang} /></div>
+    <p class="center"><a class="more" href={url('install/')}>{t('All packages and signature checks', 'Alle Pakete und Signaturprüfung')} →</a></p>
+  </section>
+
+  <section class="block wrap" id="roadmap">
+    <Intro eyebrow="Roadmap" title={t('Where Patina is heading.', 'Wohin Patina geht.')} />
+    <Teaser lang={lang} />
+    <a class="more" href={url('roadmap/')}>{t('Full roadmap', 'Ganze Roadmap')} →</a>
+  </section>
 </Base>
+
+<style>
+  .hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 28px; padding-block: 72px 56px; }
+  .hero p { margin: 0; }
+  .pill { display: inline-flex; align-items: center; gap: 10px; padding: 7px 14px; border-radius: 999px; background: var(--teal-bg); border: 1px solid var(--teal-line); color: var(--teal-pale); font-size: 13px; font-weight: 600; }
+  .pill span { width: 7px; height: 7px; border-radius: 50%; background: var(--teal); }
+  h1 { margin: 0; font-size: clamp(40px, 6.4vw, 84px); line-height: 1.04; letter-spacing: -0.045em; font-weight: 800; max-width: 980px; }
+  .lead { font-size: 20px; color: var(--muted); max-width: 720px; }
+  .cta { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; }
+  .big { font-size: clamp(28px, 4vw, 42px); margin: 0 0 14px; }
+  .sub { font-size: 17px; color: var(--muted); margin: 0 0 24px; }
+  .chat { border-radius: 18px; background: var(--bg-term); border: 1px solid var(--line-strong); padding: 22px; }
+  .chat p { margin: 0; }
+  .level { text-align: right; margin-bottom: 14px !important; }
+  .level span { font-size: 12px; padding: 5px 10px; border-radius: 6px; background: var(--copper-bg); color: var(--copper-light); border: 1px solid var(--copper-line); }
+  .answer { margin-top: 16px !important; padding: 14px; border-radius: 12px; background: var(--bg-side); border: 1px solid var(--line); font-size: 14px; color: var(--text-2); }
+  .center { text-align: center; }
+</style>
