@@ -248,7 +248,11 @@ pub fn parse(chars: &[char], now: u64, local: &dyn Fn(u64) -> i32) -> Option<Sta
         let secs = cursor.time(false)?;
         let millis = cursor.fraction();
         let wall = civil_secs(year, month, day, secs)?;
-        match cursor.zone() {
+        // The zone may follow after a space (`ls --full-time`, `stat`, git).
+        let zone = cursor
+            .zone()
+            .or_else(|| cursor.eat(' ').then(|| cursor.zone()).flatten());
+        match zone {
             Some(offset) => (wall - offset, millis, Zone::Given),
             None => (from_local(wall, local), millis, Zone::Assumed),
         }
@@ -354,6 +358,11 @@ mod tests {
         assert_eq!(parsed("2024-05-01T10:20:30,5+0200"), given(t, Some(500)));
         assert_eq!(parsed("2024-05-01 05:20:30-03"), given(t, None));
         assert_eq!(parsed("2024-05-01T08:20Z"), given(t - 30, None));
+        // A space before the zone, as `ls --full-time`, `stat` and git write it.
+        assert_eq!(parsed("2024-05-01 10:20:30.5 +0200"), given(t, Some(500)));
+        let row = chars("Modify: 2024-05-01 10:20:30 +0200");
+        let (range, stamp) = at(&row, 10, NOW, &|_| 3600).unwrap();
+        assert_eq!((range, stamp), (8..33, given(t, None).unwrap()));
         // No zone: local (UTC+1 here) assumed.
         let assumed = parsed("2024-05-01 09:20:30").unwrap();
         assert_eq!((assumed.unix, assumed.zone), (t, Zone::Assumed));

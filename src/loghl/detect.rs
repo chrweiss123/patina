@@ -315,7 +315,15 @@ fn iso_at(chars: &[char], at: usize) -> Option<usize> {
     else {
         return Some(date);
     };
-    Some(zone_at(chars, time).unwrap_or(time))
+    // `ls --full-time`, `stat` and git put a space before the zone; there only one with minutes
+    // counts (`+10 points` is no zone).
+    let zone = match chars.get(time) {
+        Some(' ') => zone_at(chars, time + 1).filter(|end| {
+            *end >= time + 6 && ends_word(chars, *end) && chars.get(*end) != Some(&':')
+        }),
+        _ => zone_at(chars, time),
+    };
+    Some(zone.unwrap_or(time))
 }
 
 /// The syslog form `Jan  5 10:20:30` (one or two spaces before a one-digit day).
@@ -500,6 +508,19 @@ mod tests {
         assert_eq!(
             found("[01/May/2024:10:20:30 +0200] \"GET /\""),
             ["01/May/2024:10:20:30 +0200"]
+        );
+        // `ls --full-time`, `stat` and git put a space before a zone with minutes.
+        assert_eq!(
+            found("me 0 2024-05-01 10:20:30.123456789 +0200 x"),
+            ["2024-05-01 10:20:30.123456789 +0200"]
+        );
+        assert_eq!(
+            found("Date: 2024-05-01 10:20:30 -05:00"),
+            ["2024-05-01 10:20:30 -05:00"]
+        );
+        assert_eq!(
+            found("2024-05-01 10:20:30 +10 points"),
+            ["2024-05-01 10:20:30"]
         );
         assert_eq!(found("10:20:30.123 INFO"), ["10:20:30.123"]);
         for none in [
