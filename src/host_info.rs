@@ -505,13 +505,17 @@ pub fn spans(text: &str) -> Vec<Span> {
         }
     };
     let mut rest = text;
+    let mut prev: Option<char> = None;
     while let Some(c) = rest.chars().next() {
         let styled = match c {
             '`' => delimited(rest, "`").map(|(inner, after)| (inner, Style::Code, None, after)),
             '*' if rest.starts_with("**") => {
                 delimited(rest, "**").map(|(inner, after)| (inner, Style::Bold, None, after))
             }
-            '*' | '_' => delimited(rest, &rest[..1])
+            '*' => delimited(rest, "*").map(|(inner, after)| (inner, Style::Italic, None, after)),
+            // As in CommonMark, `_` inside a word (`nginx_worker_pool`) is no mark.
+            '_' if !prev.is_some_and(char::is_alphanumeric) => delimited(rest, "_")
+                .filter(|(_, after)| !after.starts_with(char::is_alphanumeric))
                 .map(|(inner, after)| (inner, Style::Italic, None, after)),
             '[' => link(rest).map(|(label, url, after)| (label, Style::Plain, Some(url), after)),
             _ => None,
@@ -521,10 +525,12 @@ pub fn spans(text: &str) -> Vec<Span> {
                 push(&mut out, &plain, Style::Plain, None);
                 plain.clear();
                 push(&mut out, inner, style, url);
+                prev = rest[..rest.len() - after.len()].chars().last();
                 rest = after;
             }
             None => {
                 plain.push(c);
+                prev = Some(c);
                 rest = &rest[c.len_utf8()..];
             }
         }
@@ -694,5 +700,31 @@ mod tests {
         assert!(last
             .iter()
             .any(|span| span.text.contains("[bad](file:///x) ** x**")));
+    }
+
+    #[test]
+    fn underscores_inside_words_stay_text() {
+        let plain = |text: &str| Span {
+            text: text.into(),
+            style: Style::Plain,
+            link: None,
+        };
+        assert_eq!(
+            spans("restart nginx_worker_pool now"),
+            [plain("restart nginx_worker_pool now")]
+        );
+        assert_eq!(spans("see _a_b x"), [plain("see _a_b x")]);
+        assert_eq!(
+            spans("an _italic_ word"),
+            [
+                plain("an "),
+                Span {
+                    text: "italic".into(),
+                    style: Style::Italic,
+                    link: None,
+                },
+                plain(" word"),
+            ]
+        );
     }
 }
