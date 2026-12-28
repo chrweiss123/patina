@@ -7,7 +7,7 @@
 //! per tab and leaf, the id of the shell it holds. The ids never reach `session.json`, the
 //! layouts or copies of tabs: they exist only in the service's memory and here.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -139,6 +139,44 @@ impl Kept {
             layouts,
         })
     }
+}
+
+/// Per held shell of a kept layout (`Link::layout`): the name of its pane (else of its tab) and
+/// the host the pane was connected to, as far as the window gave them.
+pub(crate) fn kept_labels(json: &[u8]) -> HashMap<u64, (String, String)> {
+    fn leaves<'a>(layout: &'a session_state::Layout, out: &mut Vec<&'a session_state::Layout>) {
+        match layout {
+            session_state::Layout::Split { a, b, .. } => {
+                leaves(a, out);
+                leaves(b, out);
+            }
+            pane => out.push(pane),
+        }
+    }
+    let Some(Checked {
+        snapshot,
+        held: Some(held),
+        ..
+    }) = serde_json::from_slice::<Kept>(json)
+        .ok()
+        .and_then(Kept::checked)
+    else {
+        return HashMap::new();
+    };
+    let mut labels = HashMap::new();
+    for (tab, ids) in snapshot.tabs.iter().zip(&held) {
+        let mut panes = Vec::new();
+        leaves(&tab.layout, &mut panes);
+        for (pane, id) in panes.into_iter().zip(ids) {
+            let (Some(id), session_state::Layout::Pane { name, launch, .. }) = (id, pane) else {
+                continue;
+            };
+            let name = name.clone().or_else(|| tab.options.name.clone());
+            let host = launch.as_ref().map(|l| l.host().to_owned());
+            labels.insert(*id, (name.unwrap_or_default(), host.unwrap_or_default()));
+        }
+    }
+    labels
 }
 
 /// The socket at the start: the one in the runtime folder; in tests the one a test chose.
@@ -854,6 +892,18 @@ pub(crate) mod tests {
         first.persist_release_all();
         drop(first);
         make_second_leaf_a_host(&setup.link());
+        // What the remote shells view lists of them: the host of the host pane.
+        let json = setup.link().layout().unwrap().unwrap();
+        let kept: Kept = serde_json::from_slice(&json).unwrap();
+        let (first_leaf, second_leaf) = (kept.held[0][0].unwrap(), kept.held[0][1].unwrap());
+        let labels = kept_labels(&json);
+        assert_eq!(labels.len(), 2);
+        assert_eq!(
+            labels[&second_leaf],
+            (String::new(), "example.org".to_owned())
+        );
+        assert_eq!(labels[&first_leaf].1, "");
+        assert!(kept_labels(b"{").is_empty());
         let app = setup.app(true);
         assert!(app.persist.reattached);
         assert_eq!(app.w.tabs.len(), 1, "no extra tab, no session file restore");

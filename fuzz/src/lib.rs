@@ -137,6 +137,7 @@ mod patina {
             pub mod page;
             pub mod policy;
             pub mod relays;
+            pub mod shell_proto;
         }
         // Live sharing without the application side (`app.rs`, `lock.rs`, `status.rs`).
         pub mod share {
@@ -250,6 +251,7 @@ mod serial_files;
 mod sessions;
 mod sftp_replies;
 mod share;
+mod shell_messages;
 mod stream;
 mod table_view;
 mod tmux;
@@ -290,6 +292,7 @@ pub use serial_files::serial_profile;
 pub use sessions::session_protocol;
 pub use sftp_replies::sftp_replies;
 pub use share::share_messages;
+pub use shell_messages::shell_messages;
 pub use stream::terminal;
 pub use table_view::table_parser;
 pub use tmux::tmux_control;

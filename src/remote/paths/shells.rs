@@ -6,8 +6,7 @@
 //! (`EXISTING_SESSIONS`, `NEW_SESSIONS`, `VIEW`, `TYPE`), checked anew for every message.
 //! When a remote session ends, its shell is detached, never killed.
 //!
-//! The messages travel as session data (tags 0x30–0x3F of the range patina-link reserves for
-//! sessions and sharing): a tag byte and big-endian fields.
+//! The messages are those of `shell_proto.rs`.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -19,213 +18,12 @@ use alacritty_terminal::event::WindowSize;
 use patina_link::{Rights, SessionInfo};
 
 use super::endpoint::Service;
+pub use super::shell_proto::{Listed, Refusal, ShellMsg};
 use crate::persist_client::{HeldHandle, HeldPty, HeldReader, HeldWriter, Link, Release};
 use crate::persist_proto::{SpawnRequest, Winsize};
 
 /// Most output bytes sent per message (well below the 64 KiB a transport frame carries).
 const OUTPUT_CHUNK: usize = 32 * 1024;
-/// Most shells listed.
-const MAX_LISTED: usize = 256;
-
-/// A message of the shell service.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ShellMsg {
-    /// device → target: which shells are kept.
-    List,
-    /// target → device: the kept shells (id, columns, rows, start time, attached).
-    Shells(Vec<(u64, u16, u16, u64, bool)>),
-    /// device → target: attach to a kept shell.
-    Attach {
-        id: u64,
-        cols: u16,
-        rows: u16,
-    },
-    /// device → target: start the user's shell.
-    Spawn {
-        cols: u16,
-        rows: u16,
-    },
-    /// target → device: attached to (or started) the shell `id`.
-    Attached {
-        id: u64,
-    },
-    /// target → device: output of the attached shell.
-    Output(Vec<u8>),
-    /// device → target: input for the attached shell.
-    Input(Vec<u8>),
-    Resize {
-        cols: u16,
-        rows: u16,
-    },
-    /// device → target: let the shell go (it keeps running).
-    Detach,
-    /// target → device: the attached shell ended.
-    Exit,
-    /// target → device: refused (see [`Refusal`]).
-    Refused(Refusal),
-}
-
-/// Why the shell service refused a request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum Refusal {
-    /// The grant does not include this.
-    Rights = 1,
-    /// No such shell, or nothing attached.
-    Unknown = 2,
-    /// The session service could not do it.
-    Unavailable = 3,
-    /// A message that could not be read.
-    Malformed = 4,
-}
-
-const T_LIST: u8 = 0x30;
-const T_SHELLS: u8 = 0x31;
-const T_ATTACH: u8 = 0x32;
-const T_SPAWN: u8 = 0x33;
-const T_ATTACHED: u8 = 0x34;
-const T_OUTPUT: u8 = 0x35;
-const T_INPUT: u8 = 0x36;
-const T_RESIZE: u8 = 0x37;
-const T_DETACH: u8 = 0x38;
-const T_EXIT: u8 = 0x39;
-const T_REFUSED: u8 = 0x3A;
-
-struct Reader<'a>(&'a [u8]);
-
-impl Reader<'_> {
-    fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
-        let (head, rest) = self.0.split_first_chunk::<N>()?;
-        self.0 = rest;
-        Some(*head)
-    }
-    fn u16(&mut self) -> Option<u16> {
-        self.take::<2>().map(u16::from_be_bytes)
-    }
-    fn u64(&mut self) -> Option<u64> {
-        self.take::<8>().map(u64::from_be_bytes)
-    }
-    fn end(self) -> Option<()> {
-        self.0.is_empty().then_some(())
-    }
-}
-
-impl ShellMsg {
-    pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        match self {
-            ShellMsg::List => out.push(T_LIST),
-            ShellMsg::Shells(list) => {
-                out.push(T_SHELLS);
-                let list = &list[..list.len().min(MAX_LISTED)];
-                out.extend_from_slice(&(list.len() as u16).to_be_bytes());
-                for (id, cols, rows, created, attached) in list {
-                    out.extend_from_slice(&id.to_be_bytes());
-                    out.extend_from_slice(&cols.to_be_bytes());
-                    out.extend_from_slice(&rows.to_be_bytes());
-                    out.extend_from_slice(&created.to_be_bytes());
-                    out.push(u8::from(*attached));
-                }
-            }
-            ShellMsg::Attach { id, cols, rows } => {
-                out.push(T_ATTACH);
-                out.extend_from_slice(&id.to_be_bytes());
-                out.extend_from_slice(&cols.to_be_bytes());
-                out.extend_from_slice(&rows.to_be_bytes());
-            }
-            ShellMsg::Spawn { cols, rows } => {
-                out.push(T_SPAWN);
-                out.extend_from_slice(&cols.to_be_bytes());
-                out.extend_from_slice(&rows.to_be_bytes());
-            }
-            ShellMsg::Attached { id } => {
-                out.push(T_ATTACHED);
-                out.extend_from_slice(&id.to_be_bytes());
-            }
-            ShellMsg::Output(data) => {
-                out.push(T_OUTPUT);
-                out.extend_from_slice(data);
-            }
-            ShellMsg::Input(data) => {
-                out.push(T_INPUT);
-                out.extend_from_slice(data);
-            }
-            ShellMsg::Resize { cols, rows } => {
-                out.push(T_RESIZE);
-                out.extend_from_slice(&cols.to_be_bytes());
-                out.extend_from_slice(&rows.to_be_bytes());
-            }
-            ShellMsg::Detach => out.push(T_DETACH),
-            ShellMsg::Exit => out.push(T_EXIT),
-            ShellMsg::Refused(r) => {
-                out.push(T_REFUSED);
-                out.push(*r as u8);
-            }
-        }
-        out
-    }
-
-    /// Reads a message; `None` for anything malformed (unknown tag, wrong length, trailing
-    /// bytes, a size of 0).
-    pub fn decode(data: &[u8]) -> Option<Self> {
-        let (&tag, rest) = data.split_first()?;
-        let mut r = Reader(rest);
-        let size = |r: &mut Reader| -> Option<(u16, u16)> {
-            let (c, w) = (r.u16()?, r.u16()?);
-            (c > 0 && w > 0).then_some((c, w))
-        };
-        let msg = match tag {
-            T_LIST => ShellMsg::List,
-            T_SHELLS => {
-                let n = r.u16()? as usize;
-                if n > MAX_LISTED {
-                    return None;
-                }
-                let mut list = Vec::with_capacity(n);
-                for _ in 0..n {
-                    let id = r.u64()?;
-                    let (cols, rows) = (r.u16()?, r.u16()?);
-                    let created = r.u64()?;
-                    let attached = match r.take::<1>()?[0] {
-                        0 => false,
-                        1 => true,
-                        _ => return None,
-                    };
-                    list.push((id, cols, rows, created, attached));
-                }
-                ShellMsg::Shells(list)
-            }
-            T_ATTACH => {
-                let id = r.u64()?;
-                let (cols, rows) = size(&mut r)?;
-                ShellMsg::Attach { id, cols, rows }
-            }
-            T_SPAWN => {
-                let (cols, rows) = size(&mut r)?;
-                ShellMsg::Spawn { cols, rows }
-            }
-            T_ATTACHED => ShellMsg::Attached { id: r.u64()? },
-            T_OUTPUT => return Some(ShellMsg::Output(rest.to_vec())),
-            T_INPUT => return Some(ShellMsg::Input(rest.to_vec())),
-            T_RESIZE => {
-                let (cols, rows) = size(&mut r)?;
-                ShellMsg::Resize { cols, rows }
-            }
-            T_DETACH => ShellMsg::Detach,
-            T_EXIT => ShellMsg::Exit,
-            T_REFUSED => ShellMsg::Refused(match r.take::<1>()?[0] {
-                1 => Refusal::Rights,
-                2 => Refusal::Unknown,
-                3 => Refusal::Unavailable,
-                4 => Refusal::Malformed,
-                _ => return None,
-            }),
-            _ => return None,
-        };
-        r.end()?;
-        Some(msg)
-    }
-}
 
 /// One shell a remote session is attached to.
 struct Attached {
@@ -239,6 +37,15 @@ impl Attached {
     fn let_go(self) {
         self.handle.release(Release::Detach);
     }
+}
+
+/// When the terminal of the shell `pid` last had input or output: the times of its terminal
+/// device (as `w` shows idle times; the kernel keeps them to a few seconds). 0: unknown.
+fn last_active(pid: u32) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(format!("/proc/{pid}/fd/0"))
+        .map(|m| m.atime().max(m.mtime()).max(0) as u64)
+        .unwrap_or(0)
 }
 
 fn winsize(cols: u16, rows: u16) -> Winsize {
@@ -300,13 +107,34 @@ impl ShellService {
                 if !may(Rights::EXISTING_SESSIONS) {
                     return refused;
                 }
-                let Some(shells) = self.link().and_then(|l| l.list().ok()) else {
+                let Some(link) = self.link() else {
                     return Some(ShellMsg::Refused(Refusal::Unavailable));
                 };
+                let Ok(shells) = link.list() else {
+                    return Some(ShellMsg::Refused(Refusal::Unavailable));
+                };
+                let labels = link
+                    .layout()
+                    .ok()
+                    .flatten()
+                    .map(|json| crate::persist_app::kept_labels(&json))
+                    .unwrap_or_default();
                 Some(ShellMsg::Shells(
                     shells
                         .iter()
-                        .map(|s| (s.id, s.size.cols, s.size.rows, s.created, s.attached))
+                        .map(|s| {
+                            let (name, host) = labels.get(&s.id).cloned().unwrap_or_default();
+                            Listed {
+                                id: s.id,
+                                cols: s.size.cols,
+                                rows: s.size.rows,
+                                created: s.created,
+                                last_active: last_active(s.pid),
+                                attached: s.attached,
+                                name,
+                                host,
+                            }
+                        })
                         .collect(),
                 ))
             }
@@ -458,37 +286,6 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn messages_round_trip_and_junk_is_refused() {
-        let msgs = [
-            ShellMsg::List,
-            ShellMsg::Shells(vec![(1, 80, 24, 5, true), (2, 100, 30, 6, false)]),
-            ShellMsg::Attach {
-                id: 7,
-                cols: 80,
-                rows: 24,
-            },
-            ShellMsg::Spawn { cols: 1, rows: 1 },
-            ShellMsg::Attached { id: 9 },
-            ShellMsg::Output(b"out".to_vec()),
-            ShellMsg::Input(b"in".to_vec()),
-            ShellMsg::Resize { cols: 3, rows: 4 },
-            ShellMsg::Detach,
-            ShellMsg::Exit,
-            ShellMsg::Refused(Refusal::Rights),
-        ];
-        for m in msgs {
-            let e = m.encode();
-            assert_eq!(ShellMsg::decode(&e), Some(m));
-        }
-        assert_eq!(ShellMsg::decode(&[]), None);
-        assert_eq!(ShellMsg::decode(&[T_LIST, 0]), None);
-        assert_eq!(ShellMsg::decode(&[T_SPAWN, 0, 0, 0, 1]), None);
-        assert_eq!(ShellMsg::decode(&[T_REFUSED, 9]), None);
-        assert_eq!(ShellMsg::decode(&[0x01]), None);
-        assert_eq!(ShellMsg::decode(&[0x05]), None);
-    }
-
     fn wait_output(service: &mut ShellService, session: u32, needle: &[u8]) -> Vec<u8> {
         let end = Instant::now() + Duration::from_secs(10);
         let mut seen = Vec::new();
@@ -561,7 +358,14 @@ mod tests {
         let Some(ShellMsg::Shells(list)) = ask(&mut service, ShellMsg::List, all) else {
             panic!()
         };
-        assert!(list.iter().any(|s| s.0 == id), "{list:?}");
+        let listed = list.iter().find(|s| s.id == id).expect("listed");
+        // Its terminal was just used; no window named it.
+        let now = crate::clock::now_secs();
+        assert!(
+            listed.last_active + 120 > now && listed.last_active <= now + 1,
+            "{listed:?}"
+        );
+        assert_eq!((listed.name.as_str(), listed.host.as_str()), ("", ""));
         assert_eq!(
             ask(
                 &mut service,
