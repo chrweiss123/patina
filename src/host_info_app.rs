@@ -53,6 +53,17 @@ pub fn read(path: Option<&Path>) -> (Vec<Entry>, usize) {
     }
 }
 
+/// The notice when `dropped` entries or lines of the file were left out (none for none).
+pub fn dropped_notice(dropped: usize) -> Option<String> {
+    (dropped > 0).then(|| {
+        count_text(
+            dropped,
+            "host-info.toml: 1 entry or line could not be read and was left out.",
+            "host-info.toml: {count} entries or lines could not be read and were left out.",
+        )
+    })
+}
+
 /// A target of the host `host` alone (a pane that is just opening, a row of the cockpit).
 pub fn host_target(host: &str) -> Target {
     let mut target = Target::default();
@@ -116,12 +127,8 @@ impl App {
     pub(crate) fn host_info_reload(&mut self) {
         let _ = self.info_file.take_change();
         let (entries, dropped) = read(self.info_file.path.as_deref());
-        if dropped > 0 {
-            self.add_notice(count_text(
-                dropped,
-                "host-info.toml: 1 entry or line could not be read and was left out.",
-                "host-info.toml: {count} entries or lines could not be read and were left out.",
-            ));
+        if let Some(notice) = dropped_notice(dropped) {
+            self.add_notice(notice);
         }
         self.host_info = Arc::new(entries);
         self.cockpit_info_refresh();
@@ -532,6 +539,14 @@ mod tests {
         let bad = format!("{FILE_TEXT}\n[[info]]\nname = \"no hosts\"\ntext = \"x\"\n\n");
         std::fs::write(&path, bad).unwrap();
         let _ = app.update(Message::ConfigPoll);
+        assert_eq!(app.host_info.len(), 2);
+        assert!(
+            app.notices.iter().any(|n| n.contains("host-info.toml")),
+            "{:?}",
+            app.notices
+        );
+        // The same notice at the next start.
+        app = crate::test_env::app_with_config(&dir);
         assert_eq!(app.host_info.len(), 2);
         assert!(
             app.notices.iter().any(|n| n.contains("host-info.toml")),

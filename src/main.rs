@@ -1837,6 +1837,8 @@ impl App {
             }
             notices.truncate(MAX_NOTICES);
         }
+        let (host_info, info_dropped) = host_info_app::read(info_path.as_deref());
+        notices.extend(host_info_app::dropped_notice(info_dropped));
         // The saved broadcast selections (their own file next to the config file).
         let (selections, selection_notices) =
             broadcast_saved::Store::open(broadcast_saved::default_path());
@@ -1966,7 +1968,7 @@ impl App {
             failures: failures::Failures::default(),
             case: None,
             host_notes: Arc::new(notes_app::read()),
-            host_info: Arc::new(host_info_app::read(info_path.as_deref()).0),
+            host_info: Arc::new(host_info),
             info_file: WatchedFile::new(info_path),
             transfer: transfer_app::State::new(),
             tunnels: tunnel_app::Tunnels::default(),
