@@ -26,8 +26,8 @@
 
 use std::sync::Arc;
 
+use aws_lc_rs::hkdf;
 use patina_link::{AddressKey, Fingerprint, PairSecret};
-use ring::hkdf;
 use zeroize::Zeroizing;
 
 use super::relays::{Addr, Paths, Relay, RelayFingerprint};

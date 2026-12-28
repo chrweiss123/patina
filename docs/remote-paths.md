@@ -32,9 +32,8 @@ and add the relay only if they are the same. Nothing is stored before you confir
   minute).
 - **Remove** deletes the relay and its access key from the keyring.
 - Every relay row shows its state and the **outer layer**: the TLS key exchange group and
-  whether it is post-quantum. With "Outer layer post-quantum only" (Settings → Remote access →
-  Sharing; on by default) a relay without a post-quantum key exchange is refused before the
-  access key is sent.
+  whether it is post-quantum. A relay (or the reverse proxy in front of it) without a
+  post-quantum key exchange is always refused before the access key is sent.
 
 ## Reachability
 
@@ -120,9 +119,8 @@ direct_path = false                # false: no direct path
 ```
 
 Preset relays appear in every user's list and cannot be edited or removed; each user still
-needs an access key (an invitation) for them. Whether a relay's outer layer must be
-post-quantum is the sharing key `outer_pq_only` of the same table. More in
-[System policy](policy.md).
+needs an access key (an invitation) for them. The outer layer of every relay connection is
+always post-quantum. More in [System policy](policy.md).
 
 ## Limits
 

@@ -5,7 +5,7 @@
 //! signed, not its BLAKE2b hash), which `updater::check_signature` accepts; the global signature
 //! covers the signature and the trusted comment, as minisign makes it.
 
-use ring::signature::{Ed25519KeyPair, KeyPair};
+use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 
 use super::archive;
 

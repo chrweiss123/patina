@@ -25,6 +25,10 @@
   pane you [share](sharing.md), to the devices you share it with; a plugin
   with screen reading and network access could, which is why it is marked as
   powerful.
+- All HTTPS of Patina (update check, plugins, plugin repositories, AI
+  providers) uses one TLS stack, rustls with AWS-LC, and offers the hybrid
+  post-quantum key exchange X25519MLKEM768 first; servers without it get
+  classical TLS. Relays get only the hybrid groups.
 - A [VPN for a pane](vpn.md) runs that pane's shell in a user and network
   namespace of its own, without root: only the tunnel's routes, no way out while
   it is down, its own DNS only inside the namespace. Its keys are only in the
@@ -137,9 +141,8 @@
   [Relay](relay.md)): Patina contacts only relays you registered (or the
   system policy presets) and pins their identity. A relay forwards only
   encrypted frames between random addresses; it never sees a name, a key or
-  what is typed or shown. With "Outer layer post-quantum only" (on by
-  default) a relay without a post-quantum TLS key exchange is refused before
-  the access key is sent. The direct path is off by default and listens only
+  what is typed or shown. A relay or reverse proxy without a post-quantum
+  TLS key exchange is always refused before the access key is sent. The direct path is off by default and listens only
   on the addresses you approve, never on all interfaces.
 - Live sharing (see [Live sharing](sharing.md)): viewers only watch until you
   allow one of them to type, and their input goes through the live host guard

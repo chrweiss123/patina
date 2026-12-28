@@ -20,9 +20,6 @@ address = "0.0.0.0:7443"
 mode = "tls"
 # Additionally bind to this interface (SO_BINDTODEVICE).
 # interface = "wg0"
-# Refuse TLS clients without a hybrid post-quantum key exchange (SECP384R1MLKEM1024 or
-# X25519MLKEM768). Patina always offers them.
-pq_only = true
 # Mode ws only: the proxy's address, whose X-Forwarded-For header names the real client for
 # the per-address limits and the brake.
 # trusted_proxies = ["127.0.0.1"]

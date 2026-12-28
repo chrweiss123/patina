@@ -2163,8 +2163,13 @@ impl Reader<'_> {
                     base.idle_minutes,
                 );
             }
+            // Older files: the outer layer of relay connections is always post-quantum now.
             "outer_pq_only" => {
-                self.out.sharing.outer_pq_only = self.boolean(name, &value, base.outer_pq_only);
+                if value == Value::Bool(false) {
+                    log::warn!(
+                        "{name} = false is ignored: relay connections are always post-quantum"
+                    );
+                }
             }
             _ => return false,
         }
@@ -3033,8 +3038,7 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!("hint_hosts = {}\n", quote(&sharing.hint_hosts)));
     out.push_str(&format!("hint_vpn = {}\n", sharing.hint_vpn));
     out.push_str(&format!("guest_minutes = {}\n", sharing.guest_minutes));
-    out.push_str(&format!("idle_minutes = {}\n", sharing.idle_minutes));
-    out.push_str(&format!("outer_pq_only = {}\n\n", sharing.outer_pq_only));
+    out.push_str(&format!("idle_minutes = {}\n\n", sharing.idle_minutes));
 
     let hidden: Vec<String> = settings
         .menu
@@ -5578,6 +5582,14 @@ mod tests {
             .is_empty());
         assert_eq!(parse("version = \"one\"\n").notices.len(), 1);
         assert_eq!(parse("version = 0\n").notices.len(), 1);
+    }
+
+    #[test]
+    fn an_old_outer_pq_only_key_loads_without_a_notice_and_is_not_written_again() {
+        let report = parse("[sharing]\nguest_minutes = 30\nouter_pq_only = false\n");
+        assert_eq!(report.notices, Vec::<String>::new());
+        assert_eq!(report.settings.sharing.guest_minutes, 30);
+        assert!(!serialize(&report.settings).contains("outer_pq_only"));
     }
 
     #[test]

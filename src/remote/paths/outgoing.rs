@@ -555,7 +555,6 @@ pub(crate) mod tests {
             registry,
             Box::new(Echo::default()),
             true,
-            true,
             Arc::new(FakeConnector(Arc::clone(net))),
             store,
         )

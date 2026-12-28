@@ -326,12 +326,13 @@ More in [Remote access: relays and the direct path](remote-paths.md).
 sharing = true                # false: no pane can be shared, offers from others are declined
 guest_sharing = true          # false: no one-time codes for guests
 share_flagged = true          # false: panes on hosts of the hint patterns or with a VPN cannot be shared
-outer_pq_only = false         # true: connections whose outer TLS layer is not post-quantum end
 ```
 
 - These keys share the `[remote]` table with the device keys above.
 - A value that is not understood makes that setting as strict as possible (no sharing, no
-  guests, no flagged panes, post-quantum outer layer only).
+  guests, no flagged panes).
+- The outer TLS layer of relay connections is always post-quantum; an `outer_pq_only` key of
+  older policies is accepted and ignored.
 - The emergency stop is always available, whatever the policy says.
 
 More in [Live sharing](sharing.md).

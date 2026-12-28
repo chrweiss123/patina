@@ -118,7 +118,7 @@ impl Relay {
         log: Sink,
     ) -> Result<Self, String> {
         let tls = match config.listen.mode {
-            Mode::Tls | Mode::Wss => Some(crate::tls::server_config(config.listen.pq_only)?),
+            Mode::Tls | Mode::Wss => Some(crate::tls::server_config()?),
             Mode::Ws => None,
         };
         let limits = &config.limits;
@@ -198,10 +198,9 @@ impl Relay {
     ) {
         let l = &self.config.listen;
         self.log(&format!(
-            "listening on {} mode={:?} pq_only={} identity={}",
+            "listening on {} mode={:?} identity={}",
             l.address,
             l.mode,
-            l.pq_only,
             self.identity.fingerprint()
         ));
         let sweeper = tokio::spawn(Arc::clone(&self).sweep());

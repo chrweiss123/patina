@@ -72,9 +72,10 @@ hand needs `chmod 700`.
 `mode = "tls"`, any free port (`address = "0.0.0.0:7443"`), open it in the firewall. The relay
 terminates TLS 1.3 itself: hybrid post-quantum key exchange (SECP384R1MLKEM1024 preferred,
 X25519MLKEM768), only 256-bit ciphers, an ML-DSA-87 certificate made fresh at every start, no
-session resumption. With `pq_only = true` (the default) clients without a hybrid group are
-refused. No certificate to manage and no ACME: Patina checks the relay's pinned identity, bound to
-the TLS connection (see *Protocol* below). `mode = "wss"` is the same with WebSocket inside, for
+session resumption. Clients without a hybrid group are always refused (an old
+`pq_only = false` line stops the relay at start; remove it). No certificate to manage and no
+ACME: Patina checks the relay's pinned identity, bound to the TLS connection (see *Protocol*
+below). `mode = "wss"` is the same with WebSocket inside, for
 networks that pass only web traffic.
 
 ### 2. Behind a reverse proxy on 443 (WebSocket)
@@ -107,8 +108,10 @@ location /patina {
 }
 ```
 
-Notes: the outer layer is then the proxy's TLS, so whether it is post-quantum depends on the
-proxy (Patina shows it in the connection status). The relay's identity proof cannot be bound to
+Notes: the outer layer is then the proxy's TLS, and Patina offers only hybrid post-quantum
+groups there too: the proxy must support X25519MLKEM768 (for example nginx built with OpenSSL
+3.5 or newer, or Caddy built with Go 1.24 or newer; check your proxy's documentation), otherwise
+Patina refuses the connection with "The relay's outer layer is not post-quantum (refused)." The relay's identity proof cannot be bound to
 the proxy's TLS; it is still signed and checked. Plain `ws` refuses addresses other than
 loopback unless `allow_plain_remote = true` (proxy in another container): access keys then cross
 that network without TLS. With `trusted_proxies` the relay takes the client address from

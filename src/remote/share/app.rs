@@ -151,13 +151,11 @@ impl App {
     /// carries out what it leaves to do.
     fn share_run<R>(&mut self, f: impl FnOnce(&mut Hub, &mut Env<'_>) -> R) -> (R, Task<Message>) {
         let policy = crate::policy::current();
-        let outer_pq_only = self.settings.sharing.outer_pq_only || policy.sharing.outer_pq_only;
         let state = &mut self.share;
         let mut env = Env {
             links: &mut *state.links,
             devices: &mut *state.devices,
             policy: &policy.sharing,
-            outer_pq_only,
             now: unix_now(),
             effects: Vec::new(),
         };

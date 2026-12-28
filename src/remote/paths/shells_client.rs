@@ -328,7 +328,6 @@ pub(crate) mod tests {
             registry,
             Box::new(ShellService::new(socket.to_owned())),
             true,
-            true,
             Arc::new(FakeConnector(Arc::clone(net))),
             store,
         )

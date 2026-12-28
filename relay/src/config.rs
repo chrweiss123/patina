@@ -45,7 +45,8 @@ pub struct Listen {
     /// Bind to this network interface as well (SO_BINDTODEVICE), e.g. `wg0`.
     #[serde(default)]
     pub interface: Option<String>,
-    /// Refuse TLS clients that do not offer a hybrid post-quantum key exchange.
+    /// Only so that older files still parse: the relay always refuses TLS clients without a
+    /// hybrid post-quantum key exchange, and `false` is refused at start.
     #[serde(default = "yes")]
     pub pq_only: bool,
     /// Mode `ws`: peers (the reverse proxy) whose `X-Forwarded-For` names the real client
@@ -183,6 +184,13 @@ impl Config {
                     .into(),
             );
         }
+        if !self.listen.pq_only {
+            return Err(
+                "listen.pq_only = false is no longer supported: the relay always requires \
+                 a hybrid post-quantum key exchange; remove the line"
+                    .into(),
+            );
+        }
         for key in &self.access_keys {
             if crate::codes::parse_hex::<32>(&key.verifier).is_none()
                 || !crate::codes::valid_id(&key.id)
@@ -239,6 +247,19 @@ mod tests {
         assert_eq!(c.listen.mode, Mode::Tls);
         assert!(c.listen.pq_only);
         assert_eq!(c.limits.bandwidth_per_key, 8 << 20);
+    }
+
+    #[test]
+    fn an_old_pq_only_line_parses_but_false_is_refused() {
+        let file = |value: &str| {
+            format!("state_dir = \"/s\"\n[listen]\naddress = \"0.0.0.0:7443\"\npq_only = {value}\n")
+        };
+        assert!(Config::parse(&file("true")).is_ok());
+        let error = Config::parse(&file("false")).unwrap_err();
+        assert!(
+            error.contains("pq_only = false is no longer supported"),
+            "{error}"
+        );
     }
 
     #[test]

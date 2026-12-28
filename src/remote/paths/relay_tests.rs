@@ -2,13 +2,11 @@
 //! The relay connections against real relays on loopback (the `patina-relay` server in this
 //! process) and against a classical-only TLS relay made here.
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
-use patina_link::relay::{relay_hello, RelayFrame};
 use patina_link::sign::SigningKey;
 use patina_relay::config::Config;
 use patina_relay::identity::{Identity, IDENTITY_FILE};
@@ -102,7 +100,7 @@ impl TestRelay {
 
 /// Redeems an invitation of `relay` into `store`, as the settings page does.
 pub(crate) fn join(relay: &TestRelay, entry: &Relay, store: &MemoryStore) {
-    let (key, outer) = RelayConnector.redeem(entry, true, &relay.invite()).unwrap();
+    let (key, outer) = RelayConnector.redeem(entry, &relay.invite()).unwrap();
     assert!(outer.pq);
     store
         .set(&entry.fingerprint, &Credentials::new(key))
@@ -124,12 +122,8 @@ fn an_invitation_gives_an_access_key_and_frames_pass_the_relay() {
     // Different devices, different keys and addresses.
     assert_ne!(*pc.access_key, *laptop.access_key);
     assert_ne!(pc.address(), laptop.address());
-    let mut a = RelayConnector
-        .connect(&entry, true, &pc.access_key)
-        .unwrap();
-    let mut b = RelayConnector
-        .connect(&entry, true, &laptop.access_key)
-        .unwrap();
+    let mut a = RelayConnector.connect(&entry, &pc.access_key).unwrap();
+    let mut b = RelayConnector.connect(&entry, &laptop.access_key).unwrap();
     // The outer layer: the strongest hybrid group, bound to this connection.
     assert!(a.outer().pq && a.outer().bound);
     assert_eq!(a.outer().group.as_deref(), Some("secp384r1MLKEM1024"));
@@ -164,14 +158,14 @@ fn an_invitation_gives_an_access_key_and_frames_pass_the_relay() {
     // Trust on first use shows the relay's identity without any key.
     let mut unknown = entry.clone();
     unknown.fingerprint = RelayFingerprint::parse(&"0".repeat(64)).unwrap();
-    let (shown, outer) = RelayConnector.probe(&unknown, true).unwrap();
+    let (shown, outer) = RelayConnector.probe(&unknown).unwrap();
     assert_eq!(shown, entry.fingerprint);
     assert!(outer.pq);
     // A used invitation does not work twice.
     let code = relay.invite();
-    RelayConnector.redeem(&entry, true, &code).unwrap();
+    RelayConnector.redeem(&entry, &code).unwrap();
     assert!(matches!(
-        RelayConnector.redeem(&entry, true, &code),
+        RelayConnector.redeem(&entry, &code),
         Err(LinkError::Refused(_))
     ));
 }
@@ -184,27 +178,16 @@ fn a_new_invitation_takes_the_addresses_over_while_the_old_connection_is_open() 
     join(&relay, &entry, &store);
     let old = store.get(&entry.fingerprint, false).unwrap().unwrap();
     let contact = patina_link::AddressKey::generate().unwrap();
-    let mut a = RelayConnector
-        .connect(&entry, true, &old.access_key)
-        .unwrap();
+    let mut a = RelayConnector.connect(&entry, &old.access_key).unwrap();
     a.register(&old.address_key, &old.address_key).unwrap();
     let addr_c = a.register(&contact, &old.address_key).unwrap();
 
     // Redeemed again (as the settings page does): another access key, the same address key.
-    super::super::app::redeem(
-        &RelayConnector,
-        &store,
-        entry.clone(),
-        true,
-        &relay.invite(),
-    )
-    .unwrap();
+    super::super::app::redeem(&RelayConnector, &store, entry.clone(), &relay.invite()).unwrap();
     let new = store.get(&entry.fingerprint, false).unwrap().unwrap();
     assert_ne!(*new.access_key, *old.access_key);
     assert_eq!(new.address(), old.address());
-    let mut b = RelayConnector
-        .connect(&entry, true, &new.access_key)
-        .unwrap();
+    let mut b = RelayConnector.connect(&entry, &new.access_key).unwrap();
     // No "address in use" until the old connection times out: both addresses move at once.
     assert_eq!(
         b.register(&new.address_key, &new.address_key).unwrap(),
@@ -229,11 +212,11 @@ fn a_relay_with_another_identity_is_refused_before_the_key_is_used() {
     let key = store.get(&entry.fingerprint, false).unwrap().unwrap();
     entry.fingerprint = RelayFingerprint::parse(&"0".repeat(64)).unwrap();
     assert_eq!(
-        RelayConnector.connect(&entry, true, &key.access_key).err(),
+        RelayConnector.connect(&entry, &key.access_key).err(),
         Some(LinkError::Identity)
     );
     assert_eq!(
-        RelayConnector.redeem(&entry, true, "abcd").err(),
+        RelayConnector.redeem(&entry, "abcd").err(),
         Some(LinkError::Identity)
     );
 }
@@ -245,7 +228,7 @@ fn websocket_mode_works_too() {
     let store = MemoryStore::default();
     join(&relay, &entry, &store);
     let c = store.get(&entry.fingerprint, false).unwrap().unwrap();
-    let mut link = RelayConnector.connect(&entry, true, &c.access_key).unwrap();
+    let mut link = RelayConnector.connect(&entry, &c.access_key).unwrap();
     assert!(link.outer().pq);
     link.register(&c.address_key, &c.address_key).unwrap();
     link.ping().unwrap();
@@ -276,7 +259,6 @@ fn the_pool_fails_over_when_a_real_relay_is_killed() {
             let (sink, rx) = mpsc::channel();
             let pool = Pool::start(Setup {
                 relays: entries.to_vec(),
-                pq_only: true,
                 connector: Arc::new(RelayConnector),
                 store: Arc::clone(store) as Arc<dyn AccessStore>,
                 sink,
@@ -311,8 +293,8 @@ fn the_pool_fails_over_when_a_real_relay_is_killed() {
     assert!(matches!(got.via, Via::Relay { ref relay, .. } if relay == "two"));
 }
 
-/// A relay whose TLS offers only X25519 (no post-quantum group); it answers the hello, the
-/// access key and registrations, nothing else.
+/// A relay whose TLS offers only X25519 (no post-quantum group), as an old relay or a reverse
+/// proxy without one would.
 fn classical_relay() -> (u16, String) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -337,88 +319,47 @@ fn classical_relay() -> (u16, String) {
     );
     std::thread::spawn(move || {
         for stream in listener.incoming() {
-            let Ok(tcp) = stream else { return };
-            let config = Arc::clone(&config);
-            let identity = SigningKey::from_seed(identity.seed());
-            std::thread::spawn(move || serve_classical(tcp, config, &identity));
+            let Ok(mut tcp) = stream else { return };
+            let Ok(mut conn) = rustls::ServerConnection::new(Arc::clone(&config)) else {
+                return;
+            };
+            while conn.is_handshaking() {
+                if conn.complete_io(&mut tcp).is_err() {
+                    break;
+                }
+            }
         }
     });
     (port, fingerprint)
 }
 
-fn serve_classical(mut tcp: TcpStream, config: Arc<rustls::ServerConfig>, identity: &SigningKey) {
-    let Ok(mut conn) = rustls::ServerConnection::new(config) else {
-        return;
-    };
-    while conn.is_handshaking() {
-        if conn.complete_io(&mut tcp).is_err() {
-            return;
-        }
-    }
-    let mut binding = [0u8; patina_relay::tls::EXPORTER_LEN];
-    let binding = conn
-        .export_keying_material(&mut binding, patina_relay::tls::EXPORTER_LABEL, None)
-        .unwrap()
-        .to_vec();
-    let mut s = rustls::StreamOwned::new(conn, tcp);
-    let read = |s: &mut rustls::StreamOwned<rustls::ServerConnection, TcpStream>| {
-        let mut len = [0u8; 4];
-        s.read_exact(&mut len).ok()?;
-        let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
-        s.read_exact(&mut frame).ok()?;
-        RelayFrame::decode(&frame).ok()
-    };
-    let write = |s: &mut rustls::StreamOwned<rustls::ServerConnection, TcpStream>,
-                 f: RelayFrame| {
-        let frame = f.encode();
-        let _ = s.write_all(&(frame.len() as u32).to_be_bytes());
-        let _ = s.write_all(&frame);
-        let _ = s.flush();
-    };
-    let Some(RelayFrame::ClientHello { nonce, .. }) = read(&mut s) else {
-        return;
-    };
-    let (hello, _) = relay_hello(identity, &nonce, &binding).unwrap();
-    write(&mut s, hello);
-    while let Some(frame) = read(&mut s) {
-        match frame {
-            RelayFrame::Auth { .. } => write(&mut s, RelayFrame::AuthOk),
-            RelayFrame::Register { address, .. } => write(&mut s, RelayFrame::Registered(address)),
-            _ => {}
-        }
-    }
-}
-
 #[test]
-fn only_post_quantum_refuses_a_relay_without_a_hybrid_group() {
+fn a_relay_or_proxy_without_a_hybrid_group_is_refused_in_every_mode() {
     let (port, fingerprint) = classical_relay();
-    let entry = Relay {
-        name: "old".into(),
-        host: "localhost".into(),
-        port,
-        mode: Mode::Tls,
-        path: "/".into(),
-        fingerprint: RelayFingerprint::parse(&fingerprint).unwrap(),
-    };
     let key = patina_link::AccessKey::generate().unwrap().to_code();
-    assert_eq!(
-        RelayConnector.connect(&entry, true, &key).err(),
-        Some(LinkError::NotPq)
-    );
-    assert_eq!(
-        RelayConnector.redeem(&entry, true, "abcd").err(),
-        Some(LinkError::NotPq)
-    );
-    // Without the option it connects, and the status shows the classical group.
-    let mut link = RelayConnector.connect(&entry, false, &key).unwrap();
-    assert_eq!(
-        link.outer(),
-        &OuterLayer {
-            group: Some("X25519".into()),
-            pq: false,
-            bound: true
-        }
-    );
-    let own = patina_link::AddressKey::generate().unwrap();
-    link.register(&own, &own).unwrap();
+    for mode in [Mode::Tls, Mode::Wss, Mode::Proxy] {
+        let entry = Relay {
+            name: "old".into(),
+            host: "localhost".into(),
+            port,
+            mode,
+            path: "/".into(),
+            fingerprint: RelayFingerprint::parse(&fingerprint).unwrap(),
+        };
+        assert_eq!(
+            RelayConnector.connect(&entry, &key).err(),
+            Some(LinkError::NotPq),
+            "{mode:?}"
+        );
+        assert_eq!(
+            RelayConnector.redeem(&entry, "abcd").err(),
+            Some(LinkError::NotPq),
+            "{mode:?}"
+        );
+        assert_eq!(
+            RelayConnector.probe(&entry).err(),
+            Some(LinkError::NotPq),
+            "{mode:?}"
+        );
+    }
 }

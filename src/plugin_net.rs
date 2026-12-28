@@ -314,6 +314,13 @@ mod tests {
     }
 
     #[test]
+    fn the_handshake_is_post_quantum_with_a_server_that_offers_it() {
+        let server = Server::start(Leaf::Trusted);
+        fetch(&server, "/ok").unwrap();
+        assert_eq!(server.seen()[0].group, "X25519MLKEM768");
+    }
+
+    #[test]
     fn a_request_reaches_the_server_as_planned() {
         let server = Server::start(Leaf::Trusted);
         let fetched = fetch(&server, "/ok?x=1").unwrap();

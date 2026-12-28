@@ -51,7 +51,7 @@ pub(crate) struct State {
     /// A remote end that is stopping (the next one starts once it is gone).
     stopping: Option<std::thread::JoinHandle<()>>,
     /// What the running remote end was started with (a change restarts it).
-    started: Option<(Paths, RemoteRules, bool)>,
+    started: Option<(Paths, RemoteRules)>,
     lock: Option<WindowLock>,
     connector: Arc<dyn Connector>,
     store: Arc<dyn AccessStore>,
@@ -205,12 +205,9 @@ pub(super) fn redeem(
     connector: &dyn Connector,
     store: &dyn AccessStore,
     relay: Relay,
-    pq_only: bool,
     code: &str,
 ) -> Result<Relay, String> {
-    let (key, _outer) = connector
-        .redeem(&relay, pq_only, code)
-        .map_err(|e| e.message())?;
+    let (key, _outer) = connector.redeem(&relay, code).map_err(|e| e.message())?;
     let credentials = match store.get(&relay.fingerprint, true) {
         Ok(Some(old)) => Credentials {
             access_key: key,
@@ -225,12 +222,6 @@ pub(super) fn redeem(
 }
 
 impl App {
-    /// Relays whose TLS has no post-quantum group are refused: the sharing's setting
-    /// "Outer layer post-quantum only" (on by default) or the policy's `outer_pq_only`.
-    pub(crate) fn remote_pq_only(&self) -> bool {
-        self.settings.sharing.outer_pq_only || crate::policy::current().sharing.outer_pq_only
-    }
-
     pub(crate) fn remote_paths_subscription(&self) -> Subscription<Message> {
         if self.remote_paths.configured(&rules()) || self.remote_paths.end.is_some() {
             Subscription::run(ticks)
@@ -305,7 +296,6 @@ impl App {
     /// Starts, restarts or stops the window's remote end, and keeps the pairing rendezvous.
     fn remote_paths_tick(&mut self) -> Task<Message> {
         let rules = rules();
-        let pq_only = self.remote_pq_only();
         let registry = self.remote_devices.registry().clone();
         let state = &mut self.remote_paths;
         // The pairing meets on the allowed relays.
@@ -316,7 +306,6 @@ impl App {
                 (!relays.is_empty()).then(|| {
                     Arc::new(RelayRendezvous {
                         relays: relays.clone(),
-                        pq_only,
                         connector: Arc::clone(&state.connector),
                         store: Arc::clone(&state.store),
                     }) as Arc<_>
@@ -348,7 +337,7 @@ impl App {
             );
         }
         let wanted = set_up && registry.identity().is_some();
-        let current = Some((state.paths.clone(), rules.clone(), pq_only));
+        let current = Some((state.paths.clone(), rules.clone()));
         if state.end.is_some() && (!wanted || state.started != current) {
             if let Some(end) = state.end.take() {
                 state.table.set_dialer(None);
@@ -369,7 +358,7 @@ impl App {
             && Instant::now() >= state.next_try
         {
             state.next_try = Instant::now() + RETRY;
-            state.status = Some(match start_window_end(state, &rules, pq_only, registry) {
+            state.status = Some(match start_window_end(state, &rules, registry) {
                 Ok(()) => (
                     tr("Remote access is running in this window.").to_owned(),
                     false,
@@ -386,7 +375,6 @@ impl App {
     /// The page shows the relays, the switches and the paths to the paired devices.
     pub(crate) fn remote_paths_refresh(&mut self) {
         let rules = rules();
-        let pq_only = self.remote_pq_only();
         let registry = self.remote_devices.registry().clone();
         let state = &self.remote_paths;
         let Some(dialog) = &mut self.settings_dialog else {
@@ -445,7 +433,6 @@ impl App {
         page.devices = devices;
         page.reachable = state.paths.reachable;
         page.while_closed = state.paths.while_closed;
-        page.pq_only = pq_only;
         page.direct = state.paths.direct.enabled;
         page.direct_locked = rules.check_direct().is_err();
         if page.listen.is_empty() {
@@ -466,7 +453,6 @@ impl App {
     /// A request of the "Relays" sections.
     pub(crate) fn remote_paths_request(&mut self, request: Request) -> Task<Message> {
         let rules = rules();
-        let pq_only = self.remote_pq_only();
         let state = &mut self.remote_paths;
         let mut changed = false;
         let task = match request {
@@ -500,9 +486,7 @@ impl App {
                 let code = Zeroizing::new(invite.code);
                 let (connector, store) = (Arc::clone(&state.connector), Arc::clone(&state.store));
                 Task::perform(
-                    crate::updater::blocking(move || {
-                        redeem(&*connector, &*store, relay, pq_only, &code)
-                    }),
+                    crate::updater::blocking(move || redeem(&*connector, &*store, relay, &code)),
                     |r| Message::RemotePaths(Msg::Added(r.and_then(|inner| inner))),
                 )
             }
@@ -537,7 +521,7 @@ impl App {
                 let connector = Arc::clone(&state.connector);
                 Task::perform(
                     crate::updater::blocking(move || {
-                        connector.probe(&relay, pq_only).map_err(|e| e.message())
+                        connector.probe(&relay).map_err(|e| e.message())
                     }),
                     |r| Message::RemotePaths(Msg::Probed(r.and_then(|inner| inner))),
                 )
@@ -553,9 +537,7 @@ impl App {
                 }
                 let (connector, store) = (Arc::clone(&state.connector), Arc::clone(&state.store));
                 Task::perform(
-                    crate::updater::blocking(move || {
-                        redeem(&*connector, &*store, relay, pq_only, &code)
-                    }),
+                    crate::updater::blocking(move || redeem(&*connector, &*store, relay, &code)),
                     |r| Message::RemotePaths(Msg::Added(r.and_then(|inner| inner))),
                 )
             }
@@ -664,7 +646,6 @@ fn take_lock(state: &mut State) -> Result<(), NotStarted> {
 fn start_window_end(
     state: &mut State,
     rules: &RemoteRules,
-    pq_only: bool,
     registry: crate::remote::devices::access::Registry,
 ) -> Result<(), NotStarted> {
     take_lock(state)?;
@@ -679,7 +660,6 @@ fn start_window_end(
             Arc::clone(&state.table),
         )),
         true,
-        pq_only,
         Arc::clone(&state.connector),
         Arc::clone(&state.store),
     )?;
@@ -688,7 +668,7 @@ fn start_window_end(
     }
     state.table.set_dialer(Some(end.dialer()));
     state.end = Some(end);
-    state.started = Some((state.paths.clone(), rules.clone(), pq_only));
+    state.started = Some((state.paths.clone(), rules.clone()));
     Ok(())
 }
 

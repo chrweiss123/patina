@@ -73,7 +73,13 @@ wildcards = "deny"
 allow-wildcard-paths = true
 highlight = "all"
 # frodo-kem and aws-lc have optional OpenSSL backends; Patina never links OpenSSL.
-deny = [{ crate = "openssl-sys" }]
+# One TLS stack: rustls with aws-lc-rs (hybrid post-quantum key exchange). ring is allowed only
+# as a direct dependency of boringtun (the pane VPN), which needs it unconditionally for one
+# constant-time comparison; a crate that would make ring a TLS provider again fails here.
+deny = [
+    { crate = "openssl-sys" },
+    { crate = "ring", wrappers = ["boringtun"], reason = "one TLS stack: rustls with aws-lc-rs" },
+]
 
 [sources]
 # Only crates.io (the default for allow-registry); no git dependencies, no other registries.

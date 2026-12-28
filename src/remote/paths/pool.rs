@@ -63,7 +63,8 @@ impl Backoff {
         let factor = 1u32 << failures.saturating_sub(1).min(16);
         let base = self.first.saturating_mul(factor).min(self.max);
         let mut byte = [0u8; 1];
-        let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut byte);
+        let _ =
+            aws_lc_rs::rand::SecureRandom::fill(&aws_lc_rs::rand::SystemRandom::new(), &mut byte);
         base + base.mul_f64(f64::from(byte[0]) / 255.0 * 0.2)
     }
 }
@@ -116,7 +117,6 @@ struct Shared {
 pub struct Setup {
     /// The relays in effect, already checked against the policy.
     pub relays: Vec<Relay>,
-    pub pq_only: bool,
     pub connector: Arc<dyn Connector>,
     pub store: Arc<dyn AccessStore>,
     /// Where incoming frames go.
@@ -147,7 +147,6 @@ impl Pool {
                     .insert(relay.name.clone(), RelayState::Connecting);
                 let job = Job {
                     relay: relay.clone(),
-                    pq_only: setup.pq_only,
                     connector: Arc::clone(&setup.connector),
                     store: Arc::clone(&setup.store),
                     sink: setup.sink.clone(),
@@ -270,7 +269,6 @@ impl Drop for Pool {
 /// One relay's thread.
 struct Job {
     relay: Relay,
-    pq_only: bool,
     connector: Arc<dyn Connector>,
     store: Arc<dyn AccessStore>,
     sink: mpsc::Sender<Inbound>,
@@ -356,10 +354,10 @@ impl Job {
             .get(&self.relay.fingerprint, false)
             .map_err(|e| LinkError::Refused(e.message()))?
             .ok_or(LinkError::NoAccessKey)?;
-        let mut link =
-            self.connector
-                .connect(&self.relay, self.pq_only, &credentials.access_key)?;
-        if self.pq_only && !link.outer().pq {
+        let mut link = self
+            .connector
+            .connect(&self.relay, &credentials.access_key)?;
+        if !link.outer().pq {
             return Err(LinkError::NotPq);
         }
         let own = credentials.address_key.clone();
@@ -639,7 +637,6 @@ pub(crate) mod tests {
         fn connect(
             &self,
             relay: &Relay,
-            pq_only: bool,
             access_key: &str,
         ) -> Result<Box<dyn RelayLink>, LinkError> {
             let mut relays = self.0.relays.lock().unwrap();
@@ -653,8 +650,8 @@ pub(crate) mod tests {
             let generation = r.generation;
             let pq = r.pq;
             drop(relays);
-            // As the real client: the access key never goes to a relay without PQ then.
-            if pq_only && !pq {
+            // As the real client: the access key never goes to a relay without PQ.
+            if !pq {
                 return Err(LinkError::NotPq);
             }
             self.0.record(&relay.name, access_key.as_bytes().to_vec());
@@ -674,17 +671,12 @@ pub(crate) mod tests {
         fn redeem(
             &self,
             _relay: &Relay,
-            _pq_only: bool,
             _code: &str,
         ) -> Result<(Zeroizing<String>, OuterLayer), LinkError> {
             Err(LinkError::Refused("not in the fake".into()))
         }
 
-        fn probe(
-            &self,
-            relay: &Relay,
-            _pq_only: bool,
-        ) -> Result<(RelayFingerprint, OuterLayer), LinkError> {
+        fn probe(&self, relay: &Relay) -> Result<(RelayFingerprint, OuterLayer), LinkError> {
             Ok((relay.fingerprint.clone(), OuterLayer::default()))
         }
     }
@@ -722,12 +714,11 @@ pub(crate) mod tests {
         }
     }
 
-    fn start(net: &Arc<FakeNet>, names: &[&str], pq_only: bool) -> (Pool, mpsc::Receiver<Inbound>) {
+    fn start(net: &Arc<FakeNet>, names: &[&str]) -> (Pool, mpsc::Receiver<Inbound>) {
         let (relays, store) = relays_with_keys(names);
         let (sink, rx) = mpsc::channel();
         let pool = Pool::start(Setup {
             relays,
-            pq_only,
             connector: Arc::new(FakeConnector(Arc::clone(net))),
             store,
             sink,
@@ -753,7 +744,6 @@ pub(crate) mod tests {
         let (sink, _rx) = mpsc::channel();
         let pool = Pool::start(Setup {
             relays,
-            pq_only: true,
             connector: Arc::new(FakeConnector(Arc::clone(&net))),
             store,
             sink,
@@ -786,8 +776,8 @@ pub(crate) mod tests {
         net.add("a", true);
         net.add("b", true);
         // Two devices on the same two relays.
-        let (pc, pc_rx) = start(&net, &["a", "b"], true);
-        let (laptop, laptop_rx) = start(&net, &["a", "b"], true);
+        let (pc, pc_rx) = start(&net, &["a", "b"]);
+        let (laptop, laptop_rx) = start(&net, &["a", "b"]);
         wait_for("connections", || {
             all_connected(&pc) && all_connected(&laptop)
         });
@@ -838,7 +828,7 @@ pub(crate) mod tests {
         let net = Arc::new(FakeNet::default());
         net.add("a", true);
         net.kill("a");
-        let (pool, _rx) = start(&net, &["a"], true);
+        let (pool, _rx) = start(&net, &["a"]);
         wait_for("four attempts", || net.attempts("a").len() >= 4);
         let at = net.attempts("a");
         let gaps: Vec<Duration> = at.windows(2).map(|w| w[1] - w[0]).collect();
@@ -858,11 +848,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_outer_layer_is_reported_and_pq_only_refuses_a_relay_without_it() {
+    fn the_outer_layer_is_reported_and_a_relay_without_pq_is_refused() {
         let net = Arc::new(FakeNet::default());
         net.add("pq", true);
         net.add("classic", false);
-        let (pool, _rx) = start(&net, &["pq", "classic"], true);
+        let (pool, _rx) = start(&net, &["pq", "classic"]);
         wait_for("states", || {
             let s = pool.status();
             matches!(s[0].1, RelayState::Connected { .. })
@@ -881,16 +871,9 @@ pub(crate) mod tests {
                 ..
             }
         ));
-        // The refused relay never got an address registered.
+        // The refused relay never got an access key or an address.
         assert!(pool.address("classic").is_none());
-        pool.stop();
-        // Without "only post-quantum" it connects and reports the classical group.
-        let (pool, _rx) = start(&net, &["classic"], false);
-        wait_for("classic", || all_connected(&pool));
-        let RelayState::Connected { outer } = &pool.status()[0].1 else {
-            unreachable!()
-        };
-        assert_eq!((outer.pq, outer.group.as_deref()), (false, Some("X25519")));
+        assert!(!net.seen.lock().unwrap().contains_key("classic"));
         pool.stop();
     }
 
@@ -899,8 +882,8 @@ pub(crate) mod tests {
         let net = Arc::new(FakeNet::default());
         net.add("a", true);
         net.add("b", true);
-        let (pool, _rx) = start(&net, &["a", "b"], true);
-        let (peer, _peer_rx) = start(&net, &["a", "b"], true);
+        let (pool, _rx) = start(&net, &["a", "b"]);
+        let (peer, _peer_rx) = start(&net, &["a", "b"]);
         wait_for("connections", || {
             all_connected(&pool) && all_connected(&peer)
         });
@@ -949,7 +932,6 @@ pub(crate) mod tests {
         let (sink, _rx) = mpsc::channel();
         let pool = Pool::start(Setup {
             relays: vec![relay("a")],
-            pq_only: true,
             connector: Arc::new(FakeConnector(Arc::clone(&net))),
             store: Arc::new(MemoryStore::default()),
             sink,
@@ -978,8 +960,8 @@ pub(crate) mod tests {
         let net = Arc::new(FakeNet::default());
         net.add("a", true);
         net.add("b", true);
-        let (pc, _pc_rx) = start(&net, &["a", "b"], true);
-        let (laptop, laptop_rx) = start(&net, &["b"], true);
+        let (pc, _pc_rx) = start(&net, &["a", "b"]);
+        let (laptop, laptop_rx) = start(&net, &["b"]);
         wait_for("connections", || {
             all_connected(&pc) && all_connected(&laptop)
         });

@@ -32,7 +32,6 @@ const POLL: Duration = Duration::from_millis(20);
 pub struct RelayRendezvous {
     /// Allowed by the policy, in the user's order.
     pub relays: Vec<Relay>,
-    pub pq_only: bool,
     pub connector: Arc<dyn Connector>,
     pub store: Arc<dyn AccessStore>,
 }
@@ -142,8 +141,7 @@ impl RelayRendezvous {
             };
             let (out_tx, out_rx) = mpsc::channel();
             let leg = legs.len();
-            let (relay, connector, pq_only) =
-                (relay.clone(), Arc::clone(&self.connector), self.pq_only);
+            let (relay, connector) = (relay.clone(), Arc::clone(&self.connector));
             let (inbox_tx, stop) = (inbox_tx.clone(), Arc::clone(&stop));
             let started = std::thread::Builder::new()
                 .name("pairing relay".into())
@@ -151,7 +149,6 @@ impl RelayRendezvous {
                     let result = run_leg(
                         &*connector,
                         &relay,
-                        pq_only,
                         &credentials.access_key,
                         &address_key,
                         &credentials.address_key,
@@ -193,7 +190,6 @@ impl RelayRendezvous {
 fn run_leg(
     connector: &dyn Connector,
     relay: &Relay,
-    pq_only: bool,
     access_key: &str,
     address_key: &AddressKey,
     own: &AddressKey,
@@ -202,8 +198,8 @@ fn run_leg(
     inbox: &mpsc::Sender<Arrived>,
     stop: &AtomicBool,
 ) -> Result<(), LinkError> {
-    let mut link = connector.connect(relay, pq_only, access_key)?;
-    if pq_only && !link.outer().pq {
+    let mut link = connector.connect(relay, access_key)?;
+    if !link.outer().pq {
         return Err(LinkError::NotPq);
     }
     let me = link.register(address_key, own)?;
@@ -252,7 +248,6 @@ mod tests {
         let (relays, store) = relays_with_keys(names);
         RelayRendezvous {
             relays,
-            pq_only: true,
             connector: Arc::new(FakeConnector(Arc::clone(net))),
             store,
         }

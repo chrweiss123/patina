@@ -90,7 +90,6 @@ hint_hosts = "prod-*, *.prod.example.net"   # sharing a pane on a matching host 
 hint_vpn = true            # the same for panes with a VPN
 guest_minutes = 60         # a guest's one-time code and access, 5 to 480
 idle_minutes = 15          # guests end after this long without typing in Patina, 1 to 240
-outer_pq_only = true       # end connections whose outer TLS layer is not post-quantum
 
 [meter]                    # performance meter in the title bar
 enabled = false
@@ -225,8 +224,9 @@ The relays, which relays each paired device is reached through, reachability and
 path are not in `config.toml` but in their own file `relays.toml` next to it (Settings, Remote
 access, Relays). Its keys are described in
 [Remote access: relays and the direct path](remote-paths.md#relaystoml); access keys and
-address keys are in the keyring, never in a file. `[sharing] outer_pq_only` (above) also
-decides whether a relay without a post-quantum TLS key exchange is refused.
+address keys are in the keyring, never in a file. A relay or reverse proxy without a
+post-quantum TLS key exchange is always refused; an `outer_pq_only` key of older versions is
+ignored.
 
 ## Context menu entries
 

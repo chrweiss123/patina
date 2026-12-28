@@ -47,7 +47,7 @@ pub enum LinkError {
     Io(String),
     /// The relay showed another identity than the pinned one (red in the status, no retry).
     Identity,
-    /// The outer layer has no hybrid post-quantum group while "only post-quantum" is on.
+    /// The outer layer has no hybrid post-quantum group (a relay or reverse proxy without one).
     NotPq,
     /// The relay refused the access key, the invitation or a request.
     Refused(String),
@@ -104,27 +104,17 @@ pub trait RelayLink: Send {
 /// Opens connections to registered relays.
 pub trait Connector: Send + Sync {
     /// Connects, checks the pinned identity (before the access key leaves the device),
-    /// refuses a non-PQ outer layer when `pq_only`, and authenticates with `access_key`.
-    fn connect(
-        &self,
-        relay: &Relay,
-        pq_only: bool,
-        access_key: &str,
-    ) -> Result<Box<dyn RelayLink>, LinkError>;
+    /// refuses an outer layer that is not post-quantum, and authenticates with `access_key`.
+    fn connect(&self, relay: &Relay, access_key: &str) -> Result<Box<dyn RelayLink>, LinkError>;
 
     /// Redeems a `patina-relay invite` code for an access key (to keep in the keyring).
     fn redeem(
         &self,
         relay: &Relay,
-        pq_only: bool,
         code: &str,
     ) -> Result<(Zeroizing<String>, OuterLayer), LinkError>;
 
     /// The identity a relay shows, for pinning on first use (the user confirms it). Nothing
     /// but the TLS handshake and the relay's signed hello: no access key is sent.
-    fn probe(
-        &self,
-        relay: &Relay,
-        pq_only: bool,
-    ) -> Result<(RelayFingerprint, OuterLayer), LinkError>;
+    fn probe(&self, relay: &Relay) -> Result<(RelayFingerprint, OuterLayer), LinkError>;
 }

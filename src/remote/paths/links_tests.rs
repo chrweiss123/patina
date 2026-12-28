@@ -52,7 +52,6 @@ impl Side {
                 Arc::clone(&table),
             )),
             true,
-            true,
             Arc::new(RelayConnector),
             store as Arc<dyn AccessStore>,
         )
@@ -84,7 +83,6 @@ impl Side {
             links: &mut self.links,
             devices: &mut self.devices,
             policy: &self.policy,
-            outer_pq_only: true,
             now: crate::clock::now_millis() / 1000,
             effects: Vec::new(),
         };
@@ -323,7 +321,6 @@ fn the_inbound_path_shown_follows_the_session_to_the_relay_it_failed_over_to() {
                 ShellService::new(PathBuf::from("/nonexistent")),
                 Arc::clone(&table),
             )),
-            true,
             true,
             Arc::new(FakeConnector(Arc::clone(&net))),
             store,

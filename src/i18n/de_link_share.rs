@@ -110,10 +110,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "This device shows a new key (signed by its root key). Continue only if you expected a key change.",
         "Dieses Gerät zeigt einen neuen Schlüssel (von seinem Wurzelschlüssel signiert). Fahre nur fort, wenn du einen Schlüsselwechsel erwartet hast.",
     ),
-    (
-        "The outer layer of this connection is not post-quantum (the end-to-end layer still is). Continue?",
-        "Die äußere Schicht dieser Verbindung ist nicht post-quanten-sicher (die Ende-zu-Ende-Schicht weiterhin). Fortfahren?",
-    ),
     ("Continue", "Fortfahren"),
     (
         "The connection to “{name}” was ended: its outer layer is not post-quantum.",
@@ -191,8 +187,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Sharing panes of flagged hosts and VPNs",
         "Panes markierter Hosts und VPNs teilen",
     ),
-    ("Outer layer", "Äußere Schicht"),
-    ("Post-quantum only", "Nur post-quanten-sicher"),
     // Settings
     ("Hint for these hosts", "Hinweis bei diesen Hosts"),
     (
@@ -209,11 +203,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "Without typing in Patina for this long; locking the screen ends their access at once.",
         "So lange ohne Tippen in Patina; das Sperren des Bildschirms beendet ihren Zugang sofort.",
-    ),
-    ("Outer layer post-quantum only", "Äußere Schicht nur post-quanten-sicher"),
-    (
-        "Refuses relays whose TLS has no post-quantum key exchange (the access key is never sent to them) and ends such connections instead of asking.",
-        "Lehnt Relays ab, deren TLS keinen Post-Quanten-Schlüsselaustausch hat (der Zugangsschlüssel wird ihnen nie geschickt), und beendet solche Verbindungen, statt nachzufragen.",
     ),
     ("1 minute", "1 Minute"),
     ("{count} minutes", "{count} Minuten"),
