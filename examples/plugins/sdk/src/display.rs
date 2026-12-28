@@ -140,6 +140,16 @@ pub struct Header {
     pub click: Option<Click>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub secs: Option<u32>,
+    /// Numbers after the text, each in a colour of its own (API 4, at most 4).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub counters: Vec<Counter>,
+}
+
+/// A counter of the header element (API 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Counter {
+    pub count: u32,
+    pub color: super::panel::Color,
 }
 
 impl Header {

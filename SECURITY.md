@@ -312,6 +312,14 @@ keep their old limits and behave as before.
   notifications and timers in a sidebar answer take the same paths, rights
   and rate limits as in any other answer. The `panel` right is confirmed once
   with the other rights at install and can be denied with `deny_rights`.
+  Plugin API 4 adds, only in answer to something the user started: opening
+  the plugin's own settings page, and copying a text to the clipboard (right
+  `clipboard`), which goes through the clipboard history (no secrets kept) and
+  presentation-mode masking. `open_host` may choose a tab or a split and may
+  mark the pane live; it can never lift the live-host protection. Sidebar
+  answers may publish to the plugin's own channels (a sidebar call never
+  carries screen content), and so may commands of a plugin without
+  `screen.read`.
 - **Forms.** Forms are declarative: a plugin sends a JSON description that
   Patina validates (generous limits against exhaustion: 500 fields, 5,000
   entries per list, nesting 4 deep) and draws itself; plugins never run code

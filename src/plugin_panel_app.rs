@@ -41,8 +41,9 @@ use crate::plugin::form::{FormMsg, FormState};
 use crate::plugin::ui::{self, Align, ButtonStyle, Color, Event, Line, PanelAction, Sort, Tree};
 use crate::plugin::{CallError, Right};
 use crate::plugin_app::{file, Kind, Plugin};
+use crate::plugin_display::{color_pill, color_text};
 use crate::sidebar::{self, Content, Panel};
-use crate::theme::{self, dim, ButtonKind, PillKind};
+use crate::theme::{self, dim, ButtonKind};
 use crate::{fonts, hosts, updater, App, Message, Win};
 
 /// The pause after typing in a filter field before the plugin hears it.
@@ -65,6 +66,15 @@ const BADGE_PADDING: f32 = 10.0;
 /// The height of one table line (unscaled pixels).
 fn line_height() -> f32 {
     dim::scaled(28.0)
+}
+
+/// The height of a line of `table`: two lines high when a cell has a second line (API 4).
+fn row_height(table: &ui::Table) -> f32 {
+    if table.tall {
+        dim::scaled(44.0)
+    } else {
+        line_height()
+    }
 }
 
 /// The plugin sidebar of one window.
@@ -99,6 +109,10 @@ pub struct Open {
     pub forms: HashMap<String, FormState>,
     /// The number of the last filter edit (only the last one is sent after the pause).
     pub filter_edit: u64,
+    /// API 4: the `form_change` of the last typing in a form, sent after the pause unless a
+    /// newer edit (its number) or another event of the form came first.
+    form_typed: Option<(u64, Event)>,
+    form_edit: u64,
     /// Tests: every event handed to the plugin.
     #[cfg(test)]
     pub sent: Vec<Event>,
@@ -150,6 +164,11 @@ impl Open {
                 .is_some_and(|key| table.row(key).is_none())
             {
                 state.selected = None;
+            }
+            if table.expandable {
+                state.expanded.retain(|key| table.row(key).is_some());
+            } else {
+                state.expanded.clear();
             }
             state.lines = ui::arrange(table, state.sort, &state.filter, &state.collapsed);
             state.widest = widest(table);
@@ -205,6 +224,8 @@ pub struct TableState {
     pub filter: String,
     pub selected: Option<String>,
     pub collapsed: HashSet<String>,
+    /// The keys of the unfolded rows (API 4, `Table::expandable`).
+    pub expanded: HashSet<String>,
     /// The lines as shown (cached: `ui::arrange`).
     pub lines: Vec<Line>,
     /// The scroll position and visible height (pixels), as the table last reported them.
@@ -267,6 +288,10 @@ pub enum Msg {
     FilterDue(String, u64),
     /// Fold or unfold a group of a table.
     Group(String, String),
+    /// Unfold or fold a row of a table (API 4).
+    Expand(String, String),
+    /// The pause after the typing `u64` in a form is over (API 4).
+    FormDue(u64),
     /// A table was scrolled: its offset and height in pixels.
     Scrolled(String, u32, u32),
     /// A message of the form `String`.
@@ -523,7 +548,7 @@ impl App {
         };
         let parsed = match result {
             // A file to save or open (API 3) only from an event the user started.
-            Ok(bytes) => ui::parse_answer(bytes).and_then(|answer| {
+            Ok(bytes) => ui::parse_answer(bytes, api).and_then(|answer| {
                 let ask = file::ask_of(api, Kind::Panel, user, bytes)?;
                 // The timers it starts, changes or stops, as in any API 3 answer (one that gets
                 // them wrong is refused whole).
@@ -585,7 +610,11 @@ impl App {
                     name,
                     user: login,
                     connect,
-                } if user => self.plugin_panel_open_host(plugin, name, login, connect),
+                    target,
+                    live,
+                } if user => {
+                    self.plugin_panel_open_host(plugin, name, login, connect, target, live)
+                }
                 // A selection or a filter text never starts a connection.
                 PanelAction::OpenHost { .. } => {
                     self.plugins
@@ -634,19 +663,63 @@ impl App {
                     self.plugin_notify(plugin, desktop);
                     Task::none()
                 }
+                // API 4. Its own settings page and the clipboard only after a click.
+                PanelAction::OpenSettings if user => {
+                    self.plugins.record(plugin, Right::Panel, None, Outcome::Ok);
+                    self.open_settings();
+                    let name = plugin.to_owned();
+                    Task::batch([
+                        self.settings_message(crate::settings_ui::Message::Select(
+                            crate::settings_ui::Category::Plugins,
+                        )),
+                        self.settings_message(crate::settings_ui::Message::Plugins(
+                            crate::settings_plugins::Msg::OpenSettings(name),
+                        )),
+                    ])
+                }
+                PanelAction::Copy(text)
+                    if user
+                        && self
+                            .plugins
+                            .find(plugin)
+                            .is_some_and(|found| found.may(Right::Clipboard)) =>
+                {
+                    self.plugins
+                        .record(plugin, Right::Clipboard, None, Outcome::Ok);
+                    self.copy_to_clipboard(text)
+                }
+                PanelAction::OpenSettings => {
+                    self.plugins
+                        .record(plugin, Right::Panel, None, Outcome::Refused);
+                    Task::none()
+                }
+                PanelAction::Copy(_) => {
+                    self.plugins
+                        .record(plugin, Right::Clipboard, None, Outcome::Refused);
+                    Task::none()
+                }
+                // A sidebar call never carries what a pane shows (`plugin_publish` checks the
+                // right and the rate).
+                PanelAction::Publish { channel, data } => {
+                    self.plugin_publish(plugin, &channel, data);
+                    Task::none()
+                }
             });
         }
         Task::batch(tasks)
     }
 
-    /// A pane to a host, the way of the host picker (`App::open_hosts` checks the host again
-    /// and starts ssh or tsh with an argument vector).
+    /// A pane to a host, the way of the host picker (`App::open_hosts_to` checks the host again
+    /// and starts ssh or tsh with an argument vector), at `target`; `live`: protected as a live
+    /// host whatever its name.
     fn plugin_panel_open_host(
         &mut self,
         plugin: &str,
         name: String,
         user: Option<String>,
         connect: hosts::Connect,
+        target: ui::Target,
+        live: bool,
     ) -> Task<Message> {
         let Some(label) = self.plugins.find(plugin).map(|p| p.title().to_owned()) else {
             return Task::none();
@@ -661,7 +734,13 @@ impl App {
             connect,
         };
         let before = self.focused().id;
-        let task = self.open_hosts(String::new(), vec![host], None);
+        let place = match target {
+            ui::Target::Pane => Some(iced::widget::pane_grid::Axis::Vertical),
+            ui::Target::Split => Some(iced::widget::pane_grid::Axis::Horizontal),
+            ui::Target::Tab => None,
+        };
+        let title = host.name.clone();
+        let task = self.open_hosts_to(title, vec![host], None, place, live);
         let opened = self.focused().id != before;
         self.plugins.record(
             plugin,
@@ -748,7 +827,12 @@ impl App {
                     .and_then(|open| open.tree.as_ref()?.table(&table))
                     .and_then(|found| {
                         let row = found.row(&row)?;
-                        Some(found.actions_of(row).iter().any(|a| a.id == action))
+                        Some(
+                            found
+                                .actions_of(row)
+                                .iter()
+                                .any(|a| a.id == action && !a.look.disabled),
+                        )
                     })
                     .unwrap_or(false);
                 if offered {
@@ -809,6 +893,35 @@ impl App {
                     open.rearrange(&table);
                 }
             }
+            Msg::Expand(table, row) => {
+                let Some(open) = self.w.plugin_panel.open.as_mut() else {
+                    return Task::none();
+                };
+                let known = open
+                    .tree
+                    .as_ref()
+                    .and_then(|tree| tree.table(&table))
+                    .is_some_and(|found| found.expandable && found.row(&row).is_some());
+                if let Some(state) = open.tables.get_mut(&table).filter(|_| known) {
+                    if !state.expanded.remove(&row) {
+                        state.expanded.insert(row);
+                    }
+                }
+            }
+            Msg::FormDue(edit) => {
+                let Some(open) = self.w.plugin_panel.open.as_mut() else {
+                    return Task::none();
+                };
+                if open
+                    .form_typed
+                    .as_ref()
+                    .is_some_and(|(due, _)| *due == edit)
+                {
+                    if let Some((_, event)) = open.form_typed.take() {
+                        return self.plugin_panel_event(event);
+                    }
+                }
+            }
             Msg::Scrolled(table, offset, height) => {
                 if let Some(state) = self
                     .w
@@ -832,9 +945,30 @@ impl App {
                 let Some(form) = tree.form(&id) else {
                     return Task::none();
                 };
-                if let Some(event) = state.update(form, message) {
-                    return self.plugin_panel_event(Event::Form(event));
+                let typed = matches!(message, FormMsg::Edit(..));
+                let Some(event) = state.update(form, message) else {
+                    return Task::none();
+                };
+                let event = Event::Form(event);
+                let v4 = self
+                    .plugins
+                    .find(&open.plugin)
+                    .is_some_and(|plugin| plugin.installed.manifest.api >= 4);
+                // API 4: typing reaches the plugin after a pause, not with every key.
+                let change = matches!(&event, Event::Form(value)
+                    if value.get("event") == Some(&serde_json::Value::from("form_change")));
+                if v4 && typed && change {
+                    open.form_edit += 1;
+                    let edit = open.form_edit;
+                    open.form_typed = Some((edit, event));
+                    return Task::perform(
+                        updater::blocking(|| std::thread::sleep(DEBOUNCE)),
+                        move |_| panel_message(Msg::FormDue(edit)),
+                    );
                 }
+                // Anything else of the form says more than the typing before it.
+                open.form_typed = None;
+                return self.plugin_panel_event(event);
             }
         }
         Task::none()
@@ -1040,7 +1174,7 @@ fn scroll_to_selected(table: &ui::Table, state: &mut TableState) -> Task<Message
     else {
         return Task::none();
     };
-    let height = line_height();
+    let height = row_height(table);
     let top = at as f32 * height;
     let view = state.view_height();
     let offset = if top < state.offset {
@@ -1079,25 +1213,7 @@ fn scroll_id(table: &str) -> iced::widget::Id {
 
 /// The colour of the theme for `color` (text).
 fn text_color(color: Color) -> iced::Color {
-    let t = theme::tokens();
-    match color {
-        Color::Default => t.text,
-        Color::Dim => t.text_tertiary,
-        Color::Accent | Color::Success => t.verdigris_text,
-        Color::Warning => t.copper_text,
-        Color::Danger => t.live_text,
-        Color::Info => t.info_text,
-    }
-}
-
-fn pill_kind(color: Color) -> PillKind {
-    match color {
-        Color::Default | Color::Dim => PillKind::Neutral,
-        Color::Accent | Color::Success => PillKind::Verdigris,
-        Color::Warning => PillKind::Copper,
-        Color::Danger => PillKind::Live,
-        Color::Info => PillKind::Info,
-    }
+    color_text(color)
 }
 
 fn button_kind(style: ButtonStyle) -> ButtonKind {
@@ -1108,8 +1224,123 @@ fn button_kind(style: ButtonStyle) -> ButtonKind {
     }
 }
 
+/// A button or row action: its style, or (API 4) its variant and colour; a dimmed one has no
+/// click.
+fn action_button<'a>(
+    label: &'a str,
+    style: ButtonStyle,
+    look: ui::Look,
+    message: Message,
+) -> Element<'a, Message> {
+    let press = (!look.disabled).then_some(message);
+    let Some(color) = look.color else {
+        let kind = match (look.variant, style) {
+            (ui::Variant::Solid, _) => button_kind(style),
+            (ui::Variant::Ghost, _) => ButtonKind::Ghost,
+            (ui::Variant::Soft, ButtonStyle::Danger) => ButtonKind::SoftCopper,
+            (ui::Variant::Soft, _) => ButtonKind::Soft,
+        };
+        return overlay::compact_action(label, kind, press);
+    };
+    let (soft, strong) = theme::pill_colors(color_pill(color));
+    let variant = look.variant;
+    let disabled = press.is_none();
+    button(
+        container(
+            text(label)
+                .size(dim::font_ui())
+                .font(fonts::UI_SEMIBOLD)
+                .wrapping(text::Wrapping::None),
+        )
+        .center_y(Length::Fill),
+    )
+    .padding([0.0, dim::space_l()])
+    .height(Length::Fixed(dim::scaled(30.0)))
+    .on_press_maybe(press)
+    .style(move |_, status| {
+        let t = theme::tokens();
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let (fill, label) = match variant {
+            ui::Variant::Solid => (strong, t.window),
+            ui::Variant::Soft => (soft, strong),
+            ui::Variant::Ghost => (iced::Color::TRANSPARENT, strong),
+        };
+        let fill = if hovered && variant != ui::Variant::Solid {
+            soft
+        } else {
+            fill
+        };
+        let alpha = if disabled { 0.45 } else { 1.0 };
+        button::Style {
+            background: Some(iced::Background::Color(iced::Color {
+                a: fill.a * alpha,
+                ..fill
+            })),
+            text_color: iced::Color {
+                a: label.a * alpha,
+                ..label
+            },
+            border: iced::Border {
+                radius: dim::radius_button().into(),
+                ..iced::Border::default()
+            },
+            ..button::Style::default()
+        }
+    })
+    .into()
+}
+
 fn badge<'a>(label: impl text::IntoFragment<'a>, color: Color) -> Element<'a, Message> {
-    overlay::chip(label, pill_kind(color))
+    overlay::chip(label, color_pill(color))
+}
+
+/// A badge or tile with an id (API 4): a click is a `click` event.
+fn clickable<'a>(content: Element<'a, Message>, id: &Option<String>) -> Element<'a, Message> {
+    match id {
+        Some(id) => button(content)
+            .padding(0)
+            .on_press(panel_message(Msg::Click(id.clone())))
+            .style(theme::button_style_with_radius(
+                ButtonKind::Ghost,
+                dim::radius_button(),
+            ))
+            .into(),
+        None => content,
+    }
+}
+
+/// Tiles side by side, wrapping: the value large in its colour, the label small below.
+fn tiles<'a>(items: &'a [ui::Tile]) -> Element<'a, Message> {
+    let t = theme::tokens();
+    row(items.iter().map(|tile| {
+        let (soft, _) = theme::pill_colors(color_pill(tile.color));
+        let body = column![
+            text(tile.value.as_str())
+                .size(dim::font_heading())
+                .font(fonts::UI_SEMIBOLD)
+                .color(text_color(tile.color))
+                .wrapping(text::Wrapping::None),
+            text(tile.label.as_str())
+                .size(dim::font_small())
+                .color(t.text_tertiary)
+                .wrapping(text::Wrapping::None),
+        ]
+        .spacing(dim::space_xxs());
+        let card = container(body)
+            .padding([dim::space_s(), dim::space_m()])
+            .style(move |_| container::Style {
+                background: Some(iced::Background::Color(soft)),
+                border: iced::Border {
+                    radius: dim::radius_button().into(),
+                    ..iced::Border::default()
+                },
+                ..container::Style::default()
+            });
+        clickable(card.into(), &tile.id)
+    }))
+    .spacing(dim::space_xs())
+    .wrap()
+    .into()
 }
 
 fn both_buttons(a: &ui::Element, b: &ui::Element) -> bool {
@@ -1169,10 +1400,13 @@ fn element_view<'a>(open: &'a Open, element: &'a ui::Element, top: bool) -> Elem
             }
             .into()
         }
-        ui::Element::Badges(items) => row(items.iter().map(|item| badge(&item.text, item.color)))
-            .spacing(dim::space_xs())
-            .wrap()
-            .into(),
+        ui::Element::Badges(items) => row(items
+            .iter()
+            .map(|item| clickable(badge(&item.text, item.color), &item.id)))
+        .spacing(dim::space_xs())
+        .wrap()
+        .into(),
+        ui::Element::Tiles(items) => tiles(items),
         ui::Element::Properties(items) => properties(items),
         ui::Element::Row(children) => row(children
             .iter()
@@ -1194,10 +1428,11 @@ fn element_view<'a>(open: &'a Open, element: &'a ui::Element, top: bool) -> Elem
             column(parts).spacing(dim::space_xs()).into()
         }
         ui::Element::Divider => overlay::divider(),
-        ui::Element::Button(item) => overlay::compact_action(
+        ui::Element::Button(item) => action_button(
             item.label.as_str(),
-            button_kind(item.style),
-            Some(panel_message(Msg::Click(item.id.clone()))),
+            item.style,
+            item.look,
+            panel_message(Msg::Click(item.id.clone())),
         ),
         ui::Element::Table(table) => table_view(open, table, top),
         ui::Element::Form { id, form } => match open.forms.get(id) {
@@ -1272,22 +1507,14 @@ fn table_view<'a>(open: &'a Open, table: &'a ui::Table, top: bool) -> Element<'a
     } else if total == 0 {
         parts.push(overlay::hint(tr("No row matches the filter.")));
     }
-    let height = line_height();
-    let (first, last) = visible_range(state, total, height);
+    let height = row_height(table);
+    let (first, last, above, below) = window(table, state, height);
     let mut lines: Vec<Element<'a, Message>> = Vec::with_capacity(last - first + 2);
-    lines.push(
-        Space::new()
-            .height(Length::Fixed(first as f32 * height))
-            .into(),
-    );
+    lines.push(Space::new().height(Length::Fixed(above)).into());
     for line in &state.lines[first..last] {
         lines.push(line_view(table, state, line, height, &widths));
     }
-    lines.push(
-        Space::new()
-            .height(Length::Fixed((total - last) as f32 * height))
-            .into(),
-    );
+    lines.push(Space::new().height(Length::Fixed(below)).into());
     let id = table.id.clone();
     let list = scrollable(column(lines))
         .id(scroll_id(&table.id))
@@ -1315,7 +1542,13 @@ fn table_view<'a>(open: &'a Open, table: &'a ui::Table, top: bool) -> Element<'a
             ],
         )));
     }
-    if let Some(row) = state.selected.as_deref().and_then(|key| table.row(key)) {
+    // Unfolding rows show their details in place.
+    if let Some(row) = state
+        .selected
+        .as_deref()
+        .and_then(|key| table.row(key))
+        .filter(|_| !table.expandable)
+    {
         if let Some(detail) = detail_view(table, row) {
             parts.push(detail);
         }
@@ -1354,7 +1587,14 @@ fn widest(table: &ui::Table) -> Vec<(f32, f32)> {
     let mut widest = vec![(0.0_f32, 0.0_f32); table.columns.len()];
     for row in &table.rows {
         for (cell, widest) in row.cells.iter().zip(&mut widest) {
-            let em = crate::titlebar::text_width(&cell.text, 1.0);
+            let mut em = crate::titlebar::text_width(&cell.text, 1.0);
+            // API 4: a second line (smaller) and bold text.
+            if let Some(sub) = &cell.sub {
+                em = em.max(crate::titlebar::text_width(sub, 1.0));
+            }
+            if cell.style.bold || cell.style.mono {
+                em *= 1.1;
+            }
             if cell.badge {
                 widest.1 = widest.1.max(em);
             } else {
@@ -1473,6 +1713,71 @@ fn rows_shown(state: &TableState) -> usize {
         .count()
 }
 
+/// Whether `row` of `table` has something to unfold (API 4).
+fn unfolds(table: &ui::Table, row: &ui::Row) -> bool {
+    table.expandable && !(row.detail.is_empty() && table.actions_of(row).is_empty())
+}
+
+/// The height an unfolded row adds below its line: its details in `detail_columns` columns and
+/// a line of its actions.
+fn unfolded_height(table: &ui::Table, row: &ui::Row) -> f32 {
+    let columns = usize::from(table.detail_columns.max(1));
+    let lines = row.detail.len().div_ceil(columns);
+    let actions = usize::from(!table.actions_of(row).is_empty());
+    let gaps = (lines + actions).saturating_sub(1) + 2;
+    lines as f32 * dim::scaled(20.0)
+        + actions as f32 * dim::scaled(30.0)
+        + gaps as f32 * dim::space_s()
+}
+
+/// The lines of `table` to lay out (`first..last`) and the room above and below them: those in
+/// view and [`OVERSCAN`] more on each side. Unfolded rows are taller than `height`.
+fn window(table: &ui::Table, state: &TableState, height: f32) -> (usize, usize, f32, f32) {
+    let total = state.lines.len();
+    if state.expanded.is_empty() {
+        let (first, last) = visible_range(state, total, height);
+        return (
+            first,
+            last,
+            first as f32 * height,
+            (total - last) as f32 * height,
+        );
+    }
+    let extent = |line: &Line| match line {
+        Line::Row(index) if state.expanded.contains(&table.rows[*index].key) => {
+            height + unfolded_height(table, &table.rows[*index])
+        }
+        _ => height,
+    };
+    let room = OVERSCAN as f32 * height;
+    let (top, bottom) = (
+        state.offset - room,
+        state.offset + state.view_height() + room,
+    );
+    let (mut first, mut last) = (None, total);
+    let (mut y, mut above, mut shown) = (0.0, 0.0, 0.0);
+    for (index, line) in state.lines.iter().enumerate() {
+        let next = y + extent(line);
+        if first.is_none() && next > top {
+            first = Some(index);
+            above = y;
+        }
+        if first.is_some() && last == total && y >= bottom {
+            last = index;
+            shown = y;
+        }
+        y = next;
+    }
+    let first = first.unwrap_or(total);
+    if first == total {
+        above = y;
+    }
+    if last == total {
+        shown = y;
+    }
+    (first, last.max(first), above, (y - shown).max(0.0))
+}
+
 /// The lines to lay out: those in view (by the table's last reported scroll position and
 /// height) and [`OVERSCAN`] more on each side.
 fn visible_range(state: &TableState, total: usize, height: f32) -> (usize, usize) {
@@ -1549,11 +1854,7 @@ fn line_view<'a>(
                         cell.color,
                     )
                 } else {
-                    text(fit_shown(&cell.text, room))
-                        .size(dim::font_small())
-                        .color(text_color(cell.color))
-                        .wrapping(text::Wrapping::None)
-                        .into()
+                    cell_view(cell, room)
                 };
                 let width = widths.length(index);
                 let place = container(content).width(width).clip(true);
@@ -1566,20 +1867,139 @@ fn line_view<'a>(
             .spacing(dim::space_xs())
             .align_y(iced::Alignment::Center);
             let choose = panel_message(Msg::Select(table.id.clone(), item.key.clone()));
-            let body = button(
-                row![mark, cells]
-                    .spacing(dim::space_xs())
-                    .align_y(iced::Alignment::Center),
-            )
-            .on_press(choose.clone())
-            .width(Length::Fill)
-            .height(Length::Fixed(height))
-            .padding([0.0, dim::space_s()])
-            .style(overlay::row_style(selected, dim::radius_button()));
+            let unfolds = unfolds(table, item);
+            let expanded = unfolds && state.expanded.contains(&item.key);
+            let mut line = row![mark, cells]
+                .spacing(dim::space_xs())
+                .align_y(iced::Alignment::Center);
+            if unfolds {
+                line = line.push(
+                    button(
+                        text(if expanded { "▾" } else { "▸" })
+                            .size(dim::font_small())
+                            .color(t.text_tertiary),
+                    )
+                    .padding([0.0, dim::space_xs()])
+                    .on_press(panel_message(Msg::Expand(
+                        table.id.clone(),
+                        item.key.clone(),
+                    )))
+                    .style(theme::button_style_with_radius(
+                        ButtonKind::Ghost,
+                        dim::radius_small(),
+                    )),
+                );
+            }
+            let body = button(line)
+                .on_press(choose.clone())
+                .width(Length::Fill)
+                .height(Length::Fixed(height))
+                .padding([0.0, dim::space_s()])
+                .style(overlay::row_style(selected, dim::radius_button()));
             // A right click selects the row too: its actions are below the table.
-            mouse_area(body).on_right_press(choose).into()
+            let body = mouse_area(body).on_right_press(choose);
+            if !expanded {
+                return body.into();
+            }
+            column![body, unfolded_view(table, item)].into()
         }
     }
+}
+
+/// A cell's text in its colour and style (API 4: bold, dimmed, monospace, a second line).
+fn cell_view<'a>(cell: &ui::Cell, room: f32) -> Element<'a, Message> {
+    let t = theme::tokens();
+    let mut first = text(fit_shown(&cell.text, room))
+        .size(dim::font_small())
+        .color(if cell.style.dim {
+            t.text_tertiary
+        } else {
+            text_color(cell.color)
+        })
+        .wrapping(text::Wrapping::None);
+    if cell.style.mono {
+        first = first.font(fonts::TERMINAL_FONT);
+    } else if cell.style.bold {
+        first = first.font(fonts::UI_SEMIBOLD);
+    }
+    match &cell.sub {
+        None => first.into(),
+        Some(sub) => column![
+            first,
+            text(fit_shown(sub, room))
+                .size(dim::font_caption())
+                .color(t.text_tertiary)
+                .wrapping(text::Wrapping::None),
+        ]
+        .into(),
+    }
+}
+
+/// An unfolded row (API 4): its details in a grid of `detail_columns` columns and its actions,
+/// exactly as high as `unfolded_height` says (the table lays out its lines by that height).
+fn unfolded_view<'a>(table: &'a ui::Table, row: &'a ui::Row) -> Element<'a, Message> {
+    let t = theme::tokens();
+    let columns = usize::from(table.detail_columns.max(1));
+    let mut parts: Vec<Element<'a, Message>> = row
+        .detail
+        .chunks(columns)
+        .map(|line| {
+            let mut cells: Vec<Element<'a, Message>> = line
+                .iter()
+                .map(|item| {
+                    iced::widget::Row::with_children([
+                        text(item.label.as_str())
+                            .size(dim::font_small())
+                            .color(t.text_tertiary)
+                            .wrapping(text::Wrapping::None)
+                            .into(),
+                        text(item.value.as_str())
+                            .size(dim::font_small())
+                            .color(text_color(item.color))
+                            .wrapping(text::Wrapping::None)
+                            .into(),
+                    ])
+                    .spacing(dim::space_xs())
+                    .width(Length::FillPortion(1))
+                    .clip(true)
+                    .into()
+                })
+                .collect();
+            cells.resize_with(columns, || {
+                Space::new().width(Length::FillPortion(1)).into()
+            });
+            iced::widget::Row::with_children(cells)
+                .spacing(dim::space_s())
+                .height(Length::Fixed(dim::scaled(20.0)))
+                .into()
+        })
+        .collect();
+    let actions = table.actions_of(row);
+    if !actions.is_empty() {
+        parts.push(
+            iced::widget::Row::with_children(actions.into_iter().map(|action| {
+                action_button(
+                    action.label.as_str(),
+                    action.style,
+                    action.look,
+                    panel_message(Msg::RowAction(
+                        table.id.clone(),
+                        row.key.clone(),
+                        action.id.clone(),
+                    )),
+                )
+            }))
+            .spacing(dim::space_xs())
+            .clip(true)
+            .into(),
+        );
+    }
+    container(column(parts).spacing(dim::space_s()))
+        .padding([dim::space_s(), dim::space_l()])
+        .width(Length::Fill)
+        .height(Length::Fixed(unfolded_height(table, row)))
+        .clip(true)
+        .into()
 }
 
 /// The details and actions of the selected row, if it has any.
@@ -1595,14 +2015,15 @@ fn detail_view<'a>(table: &'a ui::Table, row: &'a ui::Row) -> Option<Element<'a,
     if !actions.is_empty() {
         parts.push(
             iced::widget::Row::with_children(actions.into_iter().map(|action| {
-                overlay::compact_action(
+                action_button(
                     action.label.as_str(),
-                    button_kind(action.style),
-                    Some(panel_message(Msg::RowAction(
+                    action.style,
+                    action.look,
+                    panel_message(Msg::RowAction(
                         table.id.clone(),
                         row.key.clone(),
                         action.id.clone(),
-                    ))),
+                    )),
                 )
             }))
             .spacing(dim::space_xs())

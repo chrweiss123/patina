@@ -1083,3 +1083,320 @@ fn cells_are_cut_with_an_ellipsis_at_their_end_only() {
     assert_eq!(super::fit_shown("short", 300.0), "short");
     assert_eq!(super::fit_shown(long, 0.0), "…");
 }
+
+/// A plugin of API 4 with a sidebar, the clipboard and a channel.
+const MANIFEST_4: &str = "api = 4\nname = \"alarms\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"Alarms.\"\nrights = [\"panel\", \"palette\", \"clipboard\", \"channel.publish\"]\n\n[[command]]\nid = \"sync\"\ntitle = \"Sync\"\n\n[[panel]]\nid = \"list\"\ntitle = \"Alarms\"\n\n[[channel]]\nname = \"alarms\"\ndescription = \"Open alarms\"\n";
+
+/// A tree with the parts of API 4 that the view draws.
+fn tree_4(rows: usize) -> Value {
+    let rows: Vec<Value> = (0..rows)
+        .map(|index| {
+            json!({
+                "key": format!("r{index}"),
+                "cells": [{"text": format!("db-{index:04}.example.com"), "style": ["bold"], "sub": format!("10.0.{}.{}", index / 250, index % 250)}, {"text": "open", "color": "orange", "badge": true}],
+                "detail": [{"label": "Since", "value": "10:42"}, {"label": "Rack", "value": "4", "color": "purple"}, {"label": "Owner", "value": "ops"}],
+            })
+        })
+        .collect();
+    json!({"panel": [
+        {"type": "tiles", "items": [{"id": "critical", "label": "Critical", "value": 3, "color": "orange"}, {"label": "Minor", "value": 12, "color": "yellow"}]},
+        {"type": "badges", "items": [{"text": "only open", "id": "only-open", "color": "purple"}]},
+        {"type": "row", "children": [
+            {"type": "button", "id": "ack", "label": "Ack all", "color": "purple", "variant": "soft"},
+            {"type": "button", "id": "off", "label": "Off", "disabled": true},
+        ]},
+        {"type": "table", "id": "alarms", "expandable": true, "detail_columns": 2,
+            "columns": [{"id": "host", "title": "Host", "width": 3}, {"id": "state", "title": "State"}],
+            "actions": [{"id": "connect", "label": "Connect", "color": "accent"}, {"id": "ack", "label": "Ack", "disabled": true}],
+            "rows": rows},
+    ]})
+}
+
+#[test]
+fn api_4_tiles_badges_and_buttons_click_and_dimmed_ones_do_not() {
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree_4(3));
+    layout(&app, &renderer());
+    for id in ["critical", "only-open", "ack", "off", "nothing"] {
+        let _ = app.update(panel_message(Msg::Click(id.into())));
+        if open(&app).calling.is_some() {
+            answer(&mut app, &json!({}));
+        }
+    }
+    let clicks: Vec<String> = sent(&app)
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Click { id } => Some(id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(clicks, ["critical", "only-open", "ack"]);
+    // A dimmed row action does nothing either.
+    let _ = app.update(panel_message(Msg::RowAction(
+        "alarms".into(),
+        "r0".into(),
+        "ack".into(),
+    )));
+    let _ = app.update(panel_message(Msg::RowAction(
+        "alarms".into(),
+        "r0".into(),
+        "connect".into(),
+    )));
+    assert!(matches!(
+        sent(&app).last(),
+        Some(Event::RowAction { action, .. }) if action == "connect"
+    ));
+    assert_eq!(
+        sent(&app)
+            .iter()
+            .filter(|event| matches!(event, Event::RowAction { .. }))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn api_4_rows_unfold_in_place_and_the_table_still_lays_out_only_what_is_in_view() {
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree_4(2_000));
+    for key in ["r1", "r5", "r1999"] {
+        let _ = app.update(panel_message(Msg::Expand("alarms".into(), key.into())));
+    }
+    let _ = app.update(panel_message(Msg::Expand("alarms".into(), "r5".into())));
+    let _ = app.update(panel_message(Msg::Expand("alarms".into(), "nope".into())));
+    let state = &open(&app).tables["alarms"];
+    let mut expanded: Vec<&str> = state.expanded.iter().map(String::as_str).collect();
+    expanded.sort_unstable();
+    assert_eq!(expanded, ["r1", "r1999"]);
+    let renderer = renderer();
+    layout(&app, &renderer);
+    // The room above and below and the lines laid out add up to the whole table, wherever it
+    // is scrolled to.
+    let table = open(&app)
+        .tree
+        .as_ref()
+        .and_then(|shown| shown.table("alarms"))
+        .unwrap()
+        .clone();
+    let table = &table;
+    let height = super::row_height(table);
+    assert!(table.tall && height > super::line_height());
+    let unfolded = super::unfolded_height(table, &table.rows[1]);
+    let whole = 2_000.0 * height + 2.0 * unfolded;
+    for offset in [0, 600, 40_000, 200_000] {
+        let _ = app.update(panel_message(Msg::Scrolled("alarms".into(), offset, 700)));
+        layout(&app, &renderer);
+        let state = &open(&app).tables["alarms"];
+        let (first, last, above, below) = super::window(table, state, height);
+        assert!(first <= last && last - first < 100, "{first}..{last}");
+        let shown: f32 = state.lines[first..last]
+            .iter()
+            .map(|line| match line {
+                Line::Row(index) if state.expanded.contains(&table.rows[*index].key) => {
+                    height + unfolded
+                }
+                _ => height,
+            })
+            .sum();
+        assert!(
+            (above + shown + below - whole).abs() < 0.5,
+            "{offset}: {above} + {shown} + {below} != {whole}"
+        );
+    }
+    // Rows that are gone are folded; a table that no longer unfolds forgets them all.
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(&mut app, &tree_4(3));
+    assert_eq!(
+        open(&app).tables["alarms"]
+            .expanded
+            .iter()
+            .collect::<Vec<_>>(),
+        [&"r1".to_owned()]
+    );
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(&mut app, &tree(3));
+    assert!(open(&app).tables["alarms"].expanded.is_empty());
+}
+
+#[test]
+fn api_4_typing_reaches_the_plugin_after_a_pause() {
+    let form = json!({"panel": [{"type": "form", "id": "f", "live": true, "fields": [
+        {"id": "q", "type": "text", "label": "Search"},
+        {"id": "state", "type": "select", "label": "State", "inline": true, "options": [{"value": "open", "label": "Open"}, {"value": "all", "label": "All"}]},
+    ]}]});
+    let changes = |app: &App| {
+        sent(app)
+            .iter()
+            .filter(|event| matches!(event, Event::Form(value) if value["event"] == "form_change"))
+            .count()
+    };
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &form);
+    for typed in ["d", "db", "db-"] {
+        let _ = app.update(panel_message(Msg::Form(
+            "f".into(),
+            FormMessage(FormMsg::Edit(vec![0], typed.into())),
+        )));
+    }
+    assert_eq!(changes(&app), 0, "nothing while typing");
+    // Only the pause after the last key counts.
+    let last = open(&app).form_edit;
+    let _ = app.update(panel_message(Msg::FormDue(last - 1)));
+    assert_eq!(changes(&app), 0);
+    let _ = app.update(panel_message(Msg::FormDue(last)));
+    assert_eq!(changes(&app), 1);
+    answer(&mut app, &json!({}));
+    let Some(Event::Form(event)) = sent(&app).last().cloned() else {
+        panic!("no form event");
+    };
+    assert_eq!(event["values"]["q"], "db-");
+    let _ = app.update(panel_message(Msg::FormDue(last)));
+    assert_eq!(changes(&app), 1, "once");
+    // A choice goes out at once and takes the place of the typing before it.
+    let _ = app.update(panel_message(Msg::Form(
+        "f".into(),
+        FormMessage(FormMsg::Edit(vec![0], "db-1".into())),
+    )));
+    let _ = app.update(panel_message(Msg::Form(
+        "f".into(),
+        FormMessage(FormMsg::Select(vec![1], 1)),
+    )));
+    assert_eq!(changes(&app), 2);
+    let _ = app.update(panel_message(Msg::FormDue(open(&app).form_edit)));
+    assert_eq!(changes(&app), 2, "the typing went out with the choice");
+}
+
+/// API 1 to 3 plugins run as before: the keys of API 4 in a tree are not read, its colours and
+/// actions are refused, and typing in a live form goes out at once.
+#[test]
+fn an_api_3_sidebar_renders_and_runs_unchanged() {
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    let old = json!({"panel": [
+        {"type": "badges", "items": [{"text": "open", "id": "x", "color": "danger"}]},
+        {"type": "button", "id": "b", "label": "B", "disabled": true, "color": "nope"},
+        {"type": "table", "id": "alarms", "expandable": true,
+            "columns": [{"id": "a", "title": "A"}],
+            "actions": [{"id": "go", "label": "Go", "disabled": true}],
+            "rows": [{"key": "k", "cells": [{"text": "x", "style": "bold", "sub": "y"}], "detail": [{"label": "L", "value": "V"}]}]},
+        {"type": "form", "id": "f", "live": true, "fields": [{"id": "q", "type": "text", "inline": true}]},
+    ]});
+    answer(&mut app, &old);
+    assert!(open(&app).error.is_none());
+    layout(&app, &renderer());
+    let tree = open(&app).tree.as_ref().unwrap();
+    let table = tree.table("alarms").unwrap();
+    assert!(!table.expandable && !table.tall);
+    // The "dimmed" button is a button, the badge is no button, the row action works.
+    let _ = app.update(panel_message(Msg::Click("x".into())));
+    let _ = app.update(panel_message(Msg::Click("b".into())));
+    answer(&mut app, &json!({}));
+    let _ = app.update(panel_message(Msg::RowAction(
+        "alarms".into(),
+        "k".into(),
+        "go".into(),
+    )));
+    answer(&mut app, &json!({}));
+    let _ = app.update(panel_message(Msg::Expand("alarms".into(), "k".into())));
+    assert!(open(&app).tables["alarms"].expanded.is_empty());
+    let _ = app.update(panel_message(Msg::Form(
+        "f".into(),
+        FormMessage(FormMsg::Edit(vec![0], "d".into())),
+    )));
+    let events = sent(&app);
+    assert!(
+        matches!(&events[1], Event::Click { id } if id == "b"),
+        "{events:?}"
+    );
+    assert!(matches!(&events[2], Event::RowAction { action, .. } if action == "go"));
+    assert!(matches!(&events[3], Event::Form(value) if value["event"] == "form_change"));
+    assert_eq!(events.len(), 4);
+    // Colours and actions of API 4 are unknown to it: the answer is refused whole.
+    for refused in [
+        json!({"panel": [{"type": "text", "text": "x", "color": "purple"}]}),
+        json!({"panel": [{"type": "tiles", "items": []}]}),
+        json!({"actions": [{"copy": {"text": "x"}}]}),
+        json!({"actions": [{"open_host": {"name": "db-1.example.com", "target": "tab"}}]}),
+    ] {
+        let mut app = super::tests::app();
+        let _ = app.open_plugin_panel("alarms", "list");
+        answer(&mut app, &refused);
+        assert!(open(&app).error.is_some(), "{refused}");
+    }
+}
+
+#[test]
+fn api_4_answers_copy_open_the_settings_publish_and_place_hosts() {
+    let dir = TempDir::sub("plugin-panel-v4-actions");
+    let mut app = crate::test_env::app_with_config(&dir);
+    app.plugins = Plugins::with(vec![fixtures::installed_from(MANIFEST_4)], Arc::new(Silent));
+    app.launch_program = Some(crate::Shell::new(
+        "sh".to_owned(),
+        vec!["-c".into(), "sleep 60".into()],
+    ));
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree_4(3));
+    let copy = json!({"actions": [{"copy": {"text": "db-1.example.com"}}]});
+    // Only after a click: a selection copies nothing.
+    let _ = app.update(panel_message(Msg::Select("alarms".into(), "r1".into())));
+    answer(&mut app, &copy);
+    assert!(app.present.copies.borrow().is_empty());
+    assert_eq!(
+        fixtures::outcomes(&app, Right::Clipboard),
+        [Outcome::Refused]
+    );
+    let _ = app.update(panel_message(Msg::Click("ack".into())));
+    answer(&mut app, &copy);
+    assert_eq!(*app.present.copies.borrow(), ["db-1.example.com"]);
+    // Without the right nothing is copied.
+    app.plugins
+        .find_mut("alarms")
+        .expect("installed")
+        .installed
+        .grants
+        .rights
+        .remove(&Right::Clipboard);
+    let _ = app.update(panel_message(Msg::Click("ack".into())));
+    answer(&mut app, &copy);
+    assert_eq!(app.present.copies.borrow().len(), 1);
+    // Publishing from a sidebar: with the right and the rate of every publish.
+    let _ = app.update(panel_message(Msg::Click("ack".into())));
+    answer(
+        &mut app,
+        &json!({"actions": [{"publish": {"channel": "alarms", "data": {"count": 3}}}]}),
+    );
+    assert_eq!(
+        fixtures::outcomes(&app, Right::ChannelPublish),
+        [Outcome::Ok]
+    );
+    // A host in a tab of its own, protected as live although its name is not.
+    let (tabs, panes) = (app.w.tabs.len(), app.tab().panes.len());
+    let _ = app.update(panel_message(Msg::Click("ack".into())));
+    answer(
+        &mut app,
+        &json!({"actions": [{"open_host": {"name": "db-1.example.com", "target": "tab", "live": true}}]}),
+    );
+    assert_eq!(app.w.tabs.len(), tabs + 1);
+    assert!(app.focused().live, "protected as a live host");
+    // Below the focused pane, not live.
+    let panes_before = app.tab().panes.len();
+    let _ = app.update(panel_message(Msg::Click("ack".into())));
+    answer(
+        &mut app,
+        &json!({"actions": [{"open_host": {"name": "db-2.example.com", "target": "split"}}]}),
+    );
+    assert_eq!(app.tab().panes.len(), panes_before + 1);
+    assert!(!app.focused().live);
+    assert!(panes >= 1);
+    // Its own settings page, after a click only.
+    let _ = app.update(panel_message(Msg::Select("alarms".into(), "r2".into())));
+    answer(&mut app, &json!({"actions": [{"open_settings": {}}]}));
+    assert!(app.settings_dialog.is_none());
+    let _ = app.update(panel_message(Msg::Click("ack".into())));
+    answer(&mut app, &json!({"actions": [{"open_settings": {}}]}));
+    let dialog = app.settings_dialog.as_ref().expect("the settings are open");
+    assert!(dialog.plugins.form.is_some(), "on the plugin's own page");
+}

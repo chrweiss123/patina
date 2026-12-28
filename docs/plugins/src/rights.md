@@ -30,6 +30,7 @@ refused and written to the action log as "refused".
 | `hover.host` | 4 | **off** | the host name under the pointer, answered with a card ([Cards](extensions.md#cards-on-host-names)) |
 | `pane.badge` | 4 | on | badges in the header row of panes to the hosts it names |
 | `shortcut` | 4 | on | default shortcuts of its commands, which the user can change |
+| `clipboard` | 4 | on | text to the clipboard from a sidebar, after a click ([Building blocks](blocks.md#actions)) |
 | `files` | – | never | known, always refused in this version (a save or open dialog needs no right: [Files](files.md)) |
 | `programs` | – | never | known, always refused in this version |
 
@@ -138,6 +139,12 @@ API 3: sidebars of its own, declared with `[[panel]]` (the right and the tables 
 Patina draws them; their answers may open a pane to a host, put a line into the input editor,
 run one of the plugin's commands (with that command's rights) or show another of its sidebars.
 See [Sidebars](panels.md).
+
+### `clipboard`
+
+API 4: a sidebar's answer may put a text into the clipboard (`copy`), only after something the
+user started (opening, a click, a row action, a submit). It goes through Patina's clipboard
+history, which keeps no secrets, and presentation mode masks it.
 
 ### `pane.git`
 

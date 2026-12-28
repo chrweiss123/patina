@@ -62,7 +62,14 @@ fn check_settings(manifest: &Manifest) {
     if manifest.api == 1 {
         assert!(manifest.settings.is_empty());
     }
-    assert!(manifest.settings.len() <= settings::MAX_SETTINGS);
+    assert!(manifest.settings.len() <= settings::max_settings(manifest.api));
+    assert!(
+        manifest.api >= 4
+            || manifest
+                .settings
+                .iter()
+                .all(|def| def.section.is_none() && def.unit.is_none())
+    );
     assert!(
         manifest
             .settings
@@ -705,11 +712,11 @@ pub fn plugin_index(data: &[u8]) {
 }
 
 /// Settings fields and their values file. The input is split at its first 0xFF byte: the first
-/// part is appended to a valid API 2 manifest (as `[[setting]]` tables), the second is the
-/// values file. Accepted fields read a values file into valid values (defaults where the file
-/// is wrong) that are written back to the same values and fit into a request.
+/// part is appended to a valid API 2 manifest and to the same as API 4 (as `[[setting]]`
+/// tables), the second is the values file. Accepted fields read a values file into valid values
+/// (defaults where the file is wrong) that are written back to the same values and fit into a
+/// request.
 pub fn plugin_settings(data: &[u8]) {
-    use crate::plugin::settings;
     const HEADER: &str = "api = 2\nname = \"settings-test\"\nversion = \"1.0.0\"\nauthor = \"A\"\ndescription = \"D\"\nrights = [\"network\"]\n\n[network]\nhosts = [\"a.example.com\", \"b.example.com:8443\"]\n";
     let (fields, values) = match data.iter().position(|&b| b == 0xff) {
         Some(at) => (&data[..at], &data[at + 1..]),
@@ -718,18 +725,34 @@ pub fn plugin_settings(data: &[u8]) {
     let Ok(fields) = std::str::from_utf8(fields) else {
         return;
     };
-    let Ok(manifest) = manifest::parse(&format!("{HEADER}\n{fields}")) else {
+    settings_of(&format!("{HEADER}\n{fields}"), values);
+    settings_of(
+        &format!("{}\n{fields}", HEADER.replace("api = 2", "api = 4")),
+        values,
+    );
+}
+
+/// Checks the settings of `manifest` (if it is accepted) with the values file `values`.
+fn settings_of(manifest: &str, values: &[u8]) {
+    use crate::plugin::settings;
+    let Ok(manifest) = manifest::parse(manifest) else {
         return;
     };
     check_manifest(&manifest);
     let defs = &manifest.settings;
-    assert!(defs.len() <= settings::MAX_SETTINGS);
+    assert!(defs.len() <= settings::max_settings(manifest.api));
     assert!(defs.iter().filter(|def| def.is_secret()).count() <= settings::MAX_SECRET_SETTINGS);
     let mut keys = BTreeSet::new();
     for def in defs {
         assert!(valid_name(&def.key), "{:?}", def.key);
         assert!(keys.insert(def.key.clone()), "{} twice", def.key);
         check_text(&def.label, settings::MAX_LABEL);
+        for section in [&def.section, &def.section_de].into_iter().flatten() {
+            check_text(section, settings::MAX_SECTION);
+        }
+        for unit in [&def.unit, &def.unit_de].into_iter().flatten() {
+            check_text(unit, settings::MAX_UNIT);
+        }
         match def.default_value() {
             Some(value) => assert_eq!(settings::validate(def, &value), Ok(())),
             None => assert!(def.is_secret()),
@@ -764,10 +787,17 @@ pub fn plugin_settings(data: &[u8]) {
 /// on (element and row counts, one cell per column, texts without hidden characters, valid
 /// ids), its actions are harmless (valid ssh targets, a line for the input without control
 /// characters), and arranging any table by any column and filter shows each row at most once.
+/// Read as the answer of an API 3 and of an API 4 plugin.
 pub fn plugin_ui_tree(data: &[u8]) {
+    for api in [3, 4] {
+        plugin_ui_tree_of(data, api);
+    }
+}
+
+fn plugin_ui_tree_of(data: &[u8], api: u32) {
     use crate::plugin::ui::{self, Element, Line, PanelAction, Sort};
     use std::collections::HashSet;
-    let Ok(answer) = ui::parse_answer(data) else {
+    let Ok(answer) = ui::parse_answer(data, api) else {
         return;
     };
     let clean_line = |text: &str| {
@@ -801,6 +831,19 @@ pub fn plugin_ui_tree(data: &[u8]) {
                 }
             }
             PanelAction::Notify(desktop) => clean_line(&desktop.title),
+            PanelAction::OpenSettings | PanelAction::Copy(_) | PanelAction::Publish { .. }
+                if api < 4 =>
+            {
+                panic!("an action of API 4 in an older answer")
+            }
+            PanelAction::OpenSettings => {}
+            PanelAction::Copy(text) => assert!(ui::copy_text_ok(text)),
+            PanelAction::Publish { channel, data } => {
+                assert!(crate::plugin::valid_name(channel));
+                assert!(
+                    serde_json::to_vec(data).unwrap().len() <= crate::plugin::channels::MAX_DATA
+                );
+            }
         }
     }
     assert!(answer.actions.len() <= ui::MAX_ACTIONS);
@@ -840,6 +883,10 @@ pub fn plugin_ui_tree(data: &[u8]) {
             assert!(keys.insert(row.key.as_str()), "two rows with one key");
             for cell in &row.cells {
                 clean(&cell.text, false);
+                if let Some(sub) = &cell.sub {
+                    assert!(api >= 4);
+                    clean(sub, false);
+                }
             }
             for action in table.actions_of(row) {
                 assert!(ui::valid_id(&action.id));

@@ -1543,6 +1543,7 @@ impl App {
         let right = plugin.log_right(kind);
         let plugin_api = plugin.installed.manifest.api;
         let min = plugin.installed.manifest.timer_min_interval;
+        let screen = plugin.may(Right::ScreenRead);
         let answer = match result {
             Ok(bytes) => file::ask_of(plugin_api, kind, false, &bytes).and_then(|ask| {
                 if declined && ask.is_some() {
@@ -1551,7 +1552,8 @@ impl App {
                             .to_owned(),
                     ));
                 }
-                let output = api::parse_output(&kind.call(), &bytes, name, &title, plugin_api)?;
+                let output =
+                    api::parse_output_with(&kind.call(), &bytes, name, &title, plugin_api, screen)?;
                 // API 3: the timers it starts, changes or stops (an answer that gets them wrong is
                 // refused whole, as any other).
                 if plugin_api >= 3 {
@@ -1833,7 +1835,7 @@ impl App {
 
     /// Keeps what plugin `name` published in its channel `channel` (its short name), with the
     /// right `channel.publish`, at most one value in ten seconds per channel. Logged with its size.
-    fn plugin_publish(&mut self, name: &str, channel: &str, data: serde_json::Value) {
+    pub(crate) fn plugin_publish(&mut self, name: &str, channel: &str, data: serde_json::Value) {
         let Some(plugin) = self
             .plugins
             .find(name)
@@ -3640,12 +3642,13 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
                 }
             }
         }
-        match api::parse_output(
+        match api::parse_output_with(
             &call,
             &answer,
             &manifest.name,
             &manifest.title,
             manifest.api,
+            manifest.rights.contains(&Right::ScreenRead),
         ) {
             Ok(Output::Hosts { hosts, dropped, .. }) => lines.push(format!(
                 "{label}: {} host(s), {dropped} left out",
@@ -5200,6 +5203,31 @@ mod tests {
         );
     }
 
+    /// API 4: a command the user started publishes too, unless the plugin may read the screen.
+    #[test]
+    fn api_4_commands_publish_when_the_plugin_cannot_read_the_screen() {
+        let four = FEED.replace("api = 2", "api = 4");
+        let reader = four
+            .replace("name = \"feed\"", "name = \"reader\"")
+            .replace("\"palette\"]", "\"palette\", \"screen.read\"]");
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::with(
+            vec![
+                fixtures::installed_from(&four),
+                fixtures::installed_from(&reader),
+            ],
+            Arc::new(Fake::default()),
+        );
+        reply_of(&mut app, "feed", Kind::Command, &publish("alarms", 4));
+        assert_eq!(channels_of(&app, "feed")["feed.alarms"]["data"]["count"], 4);
+        reply_of(&mut app, "reader", Kind::Command, &publish("alarms", 5));
+        assert_eq!(channels_of(&app, "reader"), serde_json::Value::Null);
+        assert_eq!(
+            fixtures::outcomes(&app, Right::Palette),
+            [Outcome::Ok, Outcome::Failed]
+        );
+    }
+
     #[test]
     fn channels_carry_what_a_plugin_publishes_to_the_plugins_allowed_to_read_it() {
         let mut app = crate::test_env::app();
@@ -5798,7 +5826,7 @@ mod tests {
             panel: "alarms".to_owned(),
             event: crate::plugin::ui::Event::Open,
         };
-        let tree = crate::plugin::ui::parse_answer(&run(&app, &panel))
+        let tree = crate::plugin::ui::parse_answer(&run(&app, &panel), 3)
             .expect("a valid sidebar")
             .tree
             .expect("a tree");

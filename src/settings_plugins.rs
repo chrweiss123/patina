@@ -1199,6 +1199,10 @@ fn right_hint(right: Right) -> Option<String> {
             tr("You can change or remove them in Settings → Keyboard shortcuts; Patina's own shortcuts win.")
                 .to_owned(),
         ),
+        Right::Clipboard => Some(
+            tr("Only after a click in its sidebar, through the clipboard history (which keeps no secrets).")
+                .to_owned(),
+        ),
         Right::PaneGit => Some(
             tr("Branch and remote (host and repository path, never a password) of a local pane's folder, from the Git info. With network access the plugin can send them to its servers.")
                 .to_owned(),
@@ -2990,6 +2994,81 @@ hosts = ["tickets.example.com"]
 
     fn edit(state: &mut State, edit: Edit) -> Option<Request> {
         state.update(Msg::Form(edit))
+    }
+
+    /// The settings section of the open plugin page, laid out 900 pixels wide: the texts
+    /// it shows and its height.
+    fn lay_out_settings(state: &State) -> (Vec<String>, f32) {
+        use iced::advanced::layout::Limits;
+        use iced::advanced::renderer::Headless;
+        use iced::advanced::widget::Tree;
+        let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            iced::Font::DEFAULT,
+            iced::Pixels(14.0),
+            Some("tiny-skia"),
+        ))
+        .expect("a renderer without a GPU");
+        let row = state.form_row().unwrap();
+        crate::present_view::start_recording();
+        let mut element = form::settings_section(state, state.form.as_ref().unwrap(), row).unwrap();
+        let mut tree = Tree::new(&element);
+        let limits = Limits::new(iced::Size::ZERO, iced::Size::new(900.0, f32::INFINITY));
+        let node = element
+            .as_widget_mut()
+            .layout(&mut tree, &renderer, &limits);
+        (crate::present_view::take_shown(), node.size().height)
+    }
+
+    #[test]
+    fn api_4_settings_show_sections_and_units_and_errors_do_not_move_the_page() {
+        let manifest = crate::plugin::manifest::parse(
+            r#"api = 4
+name = "timing"
+version = "1.0.0"
+author = "Jane"
+description = "Waits."
+rights = ["status"]
+
+[[setting]]
+key = "wait"
+type = "number"
+label = "Wait"
+min = 0
+max = 60
+default = 5
+unit = "s"
+section = "Timing"
+
+[[setting]]
+key = "retry"
+type = "switch"
+label = "Retry"
+section = "Timing"
+
+[[setting]]
+key = "name"
+type = "text"
+label = "Name"
+"#,
+        )
+        .unwrap();
+        let mut timing = row("timing");
+        timing.values = crate::plugin::settings::defaults(&manifest.settings);
+        timing.settings = manifest.settings;
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            rows: vec![timing],
+            ..Snapshot::default()
+        });
+        let _ = state.update(Msg::OpenSettings("timing".into()));
+        let (shown, before) = lay_out_settings(&state);
+        for label in ["TIMING", "Wait", "s", "Retry", "Name"] {
+            assert!(shown.iter().any(|text| text == label), "{label}: {shown:?}");
+        }
+        let _ = edit(&mut state, Edit::Number("wait".into(), "99".into()));
+        let (shown, after) = lay_out_settings(&state);
+        assert!(shown.iter().any(|text| text.contains("60")), "{shown:?}");
+        assert_eq!(before, after, "the message takes the line kept for it");
     }
 
     #[test]

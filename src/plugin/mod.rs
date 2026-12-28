@@ -100,6 +100,8 @@ pub enum Right {
     PaneBadge,
     /// Default shortcuts for its commands, which the user can change (API 4).
     Shortcut,
+    /// Text to the clipboard, from a sidebar after a click (API 4, see `ui.rs`).
+    Clipboard,
     /// Known, never granted in this version.
     Files,
     /// Known, never granted in this version.
@@ -107,7 +109,7 @@ pub enum Right {
 }
 
 impl Right {
-    pub const ALL: [Right; 22] = [
+    pub const ALL: [Right; 23] = [
         Right::Palette,
         Right::Status,
         Right::Hosts,
@@ -128,6 +130,7 @@ impl Right {
         Right::HoverHost,
         Right::PaneBadge,
         Right::Shortcut,
+        Right::Clipboard,
         Right::Files,
         Right::Programs,
     ];
@@ -155,6 +158,7 @@ impl Right {
             Right::HoverHost => "hover.host",
             Right::PaneBadge => "pane.badge",
             Right::Shortcut => "shortcut",
+            Right::Clipboard => "clipboard",
             Right::Files => "files",
             Right::Programs => "programs",
         }
@@ -213,6 +217,7 @@ impl Right {
             Right::HoverHost => tr("Cards on host names under the pointer"),
             Right::PaneBadge => tr("Badges in the header of panes"),
             Right::Shortcut => tr("Shortcuts for its commands"),
+            Right::Clipboard => tr("Copy text to the clipboard"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Run programs"),
         }
@@ -241,6 +246,7 @@ impl Right {
             Right::HoverHost => tr("Host cards"),
             Right::PaneBadge => tr("Badges"),
             Right::Shortcut => tr("Shortcuts"),
+            Right::Clipboard => tr("Clipboard"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Programs"),
         }

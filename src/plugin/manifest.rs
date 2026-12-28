@@ -354,7 +354,11 @@ const SETTING_COMMON: &[&str] = &[
     "label_de",
     "description",
     "description_de",
+    "section",
+    "section_de",
 ];
+/// The keys of a `[[setting]]` that API 4 adds.
+const SETTING_V4: &[&str] = &["section", "section_de", "unit", "unit_de"];
 /// Every other key a `[[setting]]` may have (which of them its type allows: `setting_keys`).
 const SETTING_KEYS: &[&str] = &[
     "default",
@@ -370,6 +374,8 @@ const SETTING_KEYS: &[&str] = &[
     "header",
     "prefix",
     "hosts",
+    "unit",
+    "unit_de",
 ];
 
 /// The keys a `[[setting]]` of type `kind` may have besides [`SETTING_COMMON`] (`None`: an
@@ -377,7 +383,7 @@ const SETTING_KEYS: &[&str] = &[
 fn setting_keys(kind: &str) -> Option<&'static [&'static str]> {
     Some(match kind {
         "text" => &["default", "required", "max_length", "pattern"],
-        "number" => &["default", "min", "max"],
+        "number" => &["default", "min", "max", "unit", "unit_de"],
         "switch" => &["default"],
         "choice" => &["options", "option_labels", "option_labels_de", "default"],
         "list" => &["default", "required", "max_items", "max_length", "pattern"],
@@ -457,7 +463,8 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
                 continue;
             }
             Line::TableArray(name) if name == "setting" => {
-                if setting_drafts.len() == settings::MAX_SETTINGS {
+                // The limit of the manifest's API is checked once the API is known.
+                if setting_drafts.len() == settings::MAX_SETTINGS_V4 {
                     return Err(ManifestError::Invalid("setting"));
                 }
                 setting_drafts.push(SettingDraft::default());
@@ -569,13 +576,14 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
 }
 
 /// The rights of API 4: an older manifest does not know them (as before).
-const API4_RIGHTS: [Right; 6] = [
+const API4_RIGHTS: [Right; 7] = [
     Right::MenuPane,
     Right::MenuSelection,
     Right::MenuHost,
     Right::HoverHost,
     Right::PaneBadge,
     Right::Shortcut,
+    Right::Clipboard,
 ];
 
 /// The `[[menu]]` tables (API 4): an id (a command name's rules, each once), a title and what
@@ -992,7 +1000,11 @@ fn setting_kind(
 fn setting_defs(
     drafts: Vec<SettingDraft>,
     network: &[HostEntry],
+    api: u32,
 ) -> Result<Vec<SettingDef>, ManifestError> {
+    if drafts.len() > settings::max_settings(api) {
+        return Err(ManifestError::Invalid("setting"));
+    }
     let mut defs: Vec<SettingDef> = Vec::with_capacity(drafts.len());
     for draft in drafts {
         let kind = match draft.values.iter().find(|(key, ..)| key == "type") {
@@ -1003,6 +1015,7 @@ fn setting_defs(
         let allowed = setting_keys(&kind).ok_or(ManifestError::Invalid("setting.type"))?;
         if let Some((key, _, line)) = draft.values.iter().find(|(key, ..)| {
             !SETTING_COMMON.contains(&key.as_str()) && !allowed.contains(&key.as_str())
+                || api < 4 && SETTING_V4.contains(&key.as_str())
         }) {
             return Err(ManifestError::Unknown(*line, key.clone()));
         }
@@ -1040,6 +1053,13 @@ fn setting_defs(
             "setting.description_de",
             settings::MAX_DESCRIPTION,
         )?;
+        let mut text = |key: &str, error: &'static str, max: usize| {
+            one_line_text(take(&mut values, key), error, max)
+        };
+        let section = text("section", "setting.section", settings::MAX_SECTION)?;
+        let section_de = text("section_de", "setting.section_de", settings::MAX_SECTION)?;
+        let unit = text("unit", "setting.unit", settings::MAX_UNIT)?;
+        let unit_de = text("unit_de", "setting.unit_de", settings::MAX_UNIT)?;
         let kind = setting_kind(&kind, &mut values, network, &label, label_de.as_deref())?;
         let def = SettingDef {
             key,
@@ -1047,6 +1067,10 @@ fn setting_defs(
             label_de,
             description,
             description_de,
+            section,
+            section_de,
+            unit,
+            unit_de,
             kind,
         };
         if let Some(default) = def.default_value() {
@@ -1253,7 +1277,7 @@ fn build(
         Some(table) => Some(secret_spec(table, &network)?),
         None => None,
     };
-    let settings = setting_defs(setting_drafts, &network)?;
+    let settings = setting_defs(setting_drafts, &network, api)?;
     let mut commands: Vec<CommandDef> = Vec::with_capacity(drafts.len());
     for draft in drafts {
         let id = draft.id.ok_or(ManifestError::Missing("command.id"))?;
@@ -1519,7 +1543,11 @@ on = "host"
             "kept the way the config writes it"
         );
         assert_eq!(manifest.commands[1].shortcut, None);
-        for right in API4_RIGHTS {
+        // The clipboard is not asked for here (its test is in `plugin_panel_app`).
+        for right in API4_RIGHTS
+            .into_iter()
+            .filter(|right| *right != Right::Clipboard)
+        {
             assert!(manifest.grantable(right), "{right:?}");
         }
         assert!(Right::MenuSelection.sensitive() && Right::HoverHost.sensitive());
@@ -2320,6 +2348,57 @@ hosts = ["tickets.example.com"]
         // API 1 knows none of it.
         let old = format!("{GOOD}{}", field(0));
         assert_eq!(parse(&old), Err(ManifestError::Invalid("api")));
+    }
+
+    #[test]
+    fn api_4_settings_have_sections_units_and_up_to_64_fields() {
+        let field =
+            |i: usize| format!("\n[[setting]]\nkey = \"f{i}\"\ntype = \"switch\"\nlabel = \"F\"\n");
+        let base = GOOD.replace("api = 1", "api = 4");
+        let many: String = (0..settings::MAX_SETTINGS_V4).map(field).collect();
+        assert_eq!(parse(&format!("{base}{many}")).unwrap().settings.len(), 64);
+        let too_many: String = (0..=settings::MAX_SETTINGS_V4).map(field).collect();
+        assert_eq!(
+            parse(&format!("{base}{too_many}")),
+            Err(ManifestError::Invalid("setting"))
+        );
+        // API 3 keeps its 16.
+        let three = GOOD.replace("api = 1", "api = 3");
+        let seventeen: String = (0..=settings::MAX_SETTINGS).map(field).collect();
+        assert_eq!(
+            parse(&format!("{three}{seventeen}")),
+            Err(ManifestError::Invalid("setting"))
+        );
+        let number = "\n[[setting]]\nkey = \"wait\"\ntype = \"number\"\nlabel = \"Wait\"\n\
+            min = 0\nmax = 60\ndefault = 5\nunit = \"s\"\nunit_de = \"Sek.\"\n\
+            section = \"Timing\"\nsection_de = \"Zeiten\"\n";
+        let manifest = parse(&format!("{base}{number}{}", field(1))).unwrap();
+        let def = &manifest.settings[0];
+        assert_eq!(def.unit_in(Lang::En), Some("s"));
+        assert_eq!(def.unit_in(Lang::De), Some("Sek."));
+        assert_eq!(def.section_in(Lang::De), Some("Zeiten"));
+        assert_eq!(manifest.settings[1].section_in(Lang::En), None);
+        // Before API 4 the keys are unknown; a unit only fits a number; both have limits.
+        assert!(matches!(
+            parse(&format!("{three}{number}")),
+            Err(ManifestError::Unknown(_, key)) if key == "unit"
+        ));
+        let switch = format!("{}section = \"S\"\n", field(2));
+        assert!(matches!(
+            parse(&format!("{three}{switch}")),
+            Err(ManifestError::Unknown(_, key)) if key == "section"
+        ));
+        assert!(parse(&format!("{base}{switch}")).is_ok());
+        let unit = format!("{}unit = \"s\"\n", field(3));
+        assert!(matches!(
+            parse(&format!("{base}{unit}")),
+            Err(ManifestError::Unknown(_, key)) if key == "unit"
+        ));
+        let long = number.replace("unit = \"s\"", &format!("unit = \"{}\"", "s".repeat(13)));
+        assert_eq!(
+            parse(&format!("{base}{long}")),
+            Err(ManifestError::Invalid("setting.unit"))
+        );
     }
 
     #[test]

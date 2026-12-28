@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! A small SDK for Patina plugins (plugin API version 3; plugins of API 1 and 2 work as before).
+//! A small SDK for Patina plugins (plugin API version 4; plugins of API 1 to 3 work as before).
 //!
 //! A plugin is a WebAssembly module. Patina calls it with one JSON request and reads one JSON
 //! answer; this crate has the types for both and, with [`patina_plugin!`], the two exported
@@ -79,8 +79,8 @@ pub use limits::*;
 pub use rules::RuleSuggestion;
 
 /// The highest plugin API version this crate speaks (`api` in the manifest and in every request).
-/// Requests of API 1 and 2 are handled too.
-pub const API: u32 = 3;
+/// Requests of API 1 to 3 are handled too.
+pub const API: u32 = 4;
 
 /// What Patina asks for.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -544,7 +544,8 @@ pub enum Action {
     /// Data for the plugin's channel `channel` (its short name from the manifest; right
     /// `channel.publish`, API 2): at most [`MAX_CHANNEL_DATA`] bytes of JSON, one value per
     /// channel in [`PUBLISH_SECONDS`] seconds, only from `status` and `refresh` calls (never from
-    /// a command).
+    /// a command). API 4: also from `panel` calls, and from commands of a plugin without the
+    /// right `screen.read`.
     Publish {
         channel: String,
         data: serde_json::Value,
@@ -556,7 +557,8 @@ pub enum Action {
     /// A desktop notification (API 3, right `notify`).
     Notify(display::Desktop),
     /// Open a pane to a host the way of Patina's host picker (only in answers to `panel` calls,
-    /// API 3): ssh, or `tsh` as `connect`.
+    /// API 3): ssh, or `tsh` as `connect`. API 4: where it opens (`target`), and `live` protects
+    /// the pane as a live host whatever its name.
     #[serde(rename = "open_host")]
     OpenHost {
         name: String,
@@ -564,7 +566,19 @@ pub enum Action {
         user: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         connect: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        target: Option<panel::HostTarget>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        live: bool,
     },
+    /// The plugin's own page in Patina's settings (API 4, only in answers to `panel` calls the
+    /// user started).
+    #[serde(rename = "open_settings")]
+    OpenSettings {},
+    /// Text to the clipboard, through Patina's clipboard history (API 4, right `clipboard`,
+    /// only in answers to `panel` calls the user started): at most 64 KiB, no control
+    /// characters but line breaks and tabs.
+    Copy { text: String },
     /// Put one line into the input editor of the focused pane, never Enter (only in answers to
     /// `panel` calls, API 3): no control characters, at most [`MAX_SEND`] bytes.
     Input { text: String },
@@ -1083,6 +1097,8 @@ mod tests {
             name: "db-1".into(),
             user: Some("ops".into()),
             connect: None,
+            target: None,
+            live: false,
         };
         assert_eq!(
             serde_json::to_value(vec![host, Action::OpenPanel { id: "x".into() }]).unwrap(),
@@ -1326,7 +1342,7 @@ mod tests {
     #[test]
     fn unreadable_requests_get_an_error_answer() {
         assert!(run("not json")["error"].is_string());
-        assert!(run(r#"{"api":4,"call":"hosts"}"#)["error"].is_string());
+        assert!(run(r#"{"api":5,"call":"hosts"}"#)["error"].is_string());
         assert!(run(r#"{"api":3,"call":"hosts"}"#)["hosts"].is_array());
         assert!(run(r#"{"api":0,"call":"hosts"}"#)["error"].is_string());
         assert!(run(r#"{"api":2,"call":"hosts"}"#)["hosts"].is_array());

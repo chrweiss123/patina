@@ -67,7 +67,7 @@ Besides these, the answer may start, change or stop timers (`timers`, see [Timer
 ask for requests (`fetch` and `state`, see above) and, after an event the user started (`open`,
 `click`, `row_action`, `form_submit`), for a save or open dialog (`file`, see
 [Files](files.md)). Other members are ignored; an action of another kind (`send`, `status`,
-`publish`) in `actions` refuses the answer.
+and before API 4 `publish`) in `actions` refuses the answer.
 
 An answer `{"error": "…"}` shows your message in the sidebar. A tree that breaks a rule is
 refused whole with a message that names the place (`panel[1].rows[17].cells[2]: an unknown
@@ -165,6 +165,11 @@ thousand rows stay smooth.
 | `{"command": {"id": "sync"}}` | runs one of your `[[command]]`s, with its rights (`palette`, and `screen.read` / `pane.send` if it uses them); only in answers to `open`, `click`, `row_action` and `form_submit` (what the user started), otherwise refused |
 | `{"open_panel": {"id": "filters"}}` | shows another of your sidebars, only in answers to `open`, `click`, `row_action` and `form_submit` (its `open` counts as the user's); in the answer to the `open` of a sidebar shown this way, a further `open_panel` is not followed (so two sidebars never open each other without end) |
 | `{"notice": {...}}`, `{"header": {...}}`, `{"notify": {...}}` | a notice, the header element (right `status`), a desktop notification (right `notify`), exactly as in the answers of other calls ([Notices, header element and desktop notifications](display.md)) |
+
+## API 4
+
+Plugins of API 4 get tiles, coloured and dimmed buttons, cell styles, rows that unfold and
+more actions: [Sidebar and form building blocks](blocks.md).
 
 ## Forms
 

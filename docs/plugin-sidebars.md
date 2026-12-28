@@ -23,7 +23,10 @@ sidebar stays open), a click into the sidebar takes it again.
   type; typing while the sidebar has the keyboard goes into it. Groups have a heading that
   folds them. **Up/Down**, **Page Up/Down**, **Home** and **End** choose a row; a click does
   too, and so does a right click. The selected row's details and its actions (for example
-  "Connect" or "Acknowledge") show below the table.
+  "Connect" or "Acknowledge") show below the table; in a table whose rows unfold (plugin API
+  4), the ▸ at a row's end shows them in place.
+- **Tiles** and **badges** of plugins of API 4 may be clicked like buttons; a dimmed button
+  does nothing.
 - **Buttons** and **forms** (text, numbers, switches, choices, dates, lists with an eye and
   invert for filter rules) send what you did to the plugin; see the plugin's own description.
 - **F5** or the clock button in the title reads the sidebar again.
@@ -37,7 +40,12 @@ it, a button, a row action, submitting a form; never on a selection or while you
 - put one line into the input editor of the focused pane (the editor is switched on for it).
   It never presses Enter: nothing runs until you send it yourself, with the editor's checks;
 - run one of its own palette commands, with the rights of that command;
-- show another of its own sidebars.
+- show another of its own sidebars;
+- (API 4) open a host in a new tab or below the focused pane, and mark that pane as live (a
+  plugin can add the live-host protection, never take it away);
+- (API 4) open its own page in the settings, or copy a text to the clipboard (right
+  "Copy text to the clipboard", `clipboard`), through the clipboard history, which keeps no
+  secrets.
 
 ## Rights and limits
 

@@ -13,10 +13,10 @@ crates.io. Pin the Patina release whose SDK you want:
 
 ```toml
 [dependencies]
-patina-plugin-sdk = { git = "https://github.com/chrweiss123/patina", tag = "v2.0.0" }
+patina-plugin-sdk = { git = "https://github.com/chrweiss123/patina", tag = "v2.2.0" }
 ```
 
-Patina 2.0 comes with SDK 0.6 (plugin API 3). The SDK is licensed under MIT OR Apache-2.0.
+Patina 2.2 comes with SDK 0.7 (plugin API 4; Patina 2.0 and 2.1: SDK 0.6, API 3). The SDK is licensed under MIT OR Apache-2.0.
 
 ## The most used items
 

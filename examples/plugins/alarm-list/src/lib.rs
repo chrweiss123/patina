@@ -191,6 +191,8 @@ fn row_action(request: &Request, row: &str, action: &str) -> Response {
             name: alarm.host.clone(),
             user: view::user_ok(cx.user).then(|| cx.user.to_owned()),
             connect: None,
+            target: None,
+            live: false,
         },
         view::TO_INPUT => match view::input_line(cx.input, alarm) {
             Some(text) => Action::Input { text },

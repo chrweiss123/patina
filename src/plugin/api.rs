@@ -988,7 +988,7 @@ pub(super) fn invalid(what: &'static str) -> OutputError {
 }
 
 /// Checks the answer of plugin `plugin` (its name; `label`: its title, for host sources; `api`:
-/// its manifest API) to `call`.
+/// its manifest API) to `call`, for a plugin that may read the screen.
 pub fn parse_output(
     call: &Call,
     bytes: &[u8],
@@ -996,6 +996,30 @@ pub fn parse_output(
     label: &str,
     api: u32,
 ) -> Result<Output, OutputError> {
+    parse_output_with(call, bytes, plugin, label, api, true)
+}
+
+/// [`parse_output`]; `screen`: the plugin may read the screen. Without that right a command of
+/// an API 4 plugin (also after its requests) may publish too: what the user asked for by hand
+/// cannot hold what a pane shows.
+pub fn parse_output_with(
+    call: &Call,
+    bytes: &[u8],
+    plugin: &str,
+    label: &str,
+    api: u32,
+    screen: bool,
+) -> Result<Output, OutputError> {
+    let manual = api >= 4
+        && !screen
+        && matches!(
+            call,
+            Call::Command { context: None, .. }
+                | Call::Fetched {
+                    origin: FetchFor::Command,
+                    ..
+                }
+        );
     if bytes.len() > max_output(api) {
         return Err(invalid("the answer is too large"));
     }
@@ -1051,7 +1075,7 @@ pub fn parse_output(
                         Action::Notice(display::notice(notice).map_err(invalid)?)
                     }
                     RawAction::Header(header) => {
-                        Action::Header(display::header(header).map_err(invalid)?)
+                        Action::Header(display::header(header, api >= 4).map_err(invalid)?)
                     }
                     RawAction::Notify(notify) => {
                         Action::Notify(display::desktop(notify).map_err(invalid)?)
@@ -1090,7 +1114,7 @@ pub fn parse_output(
                     }
                     RawAction::Publish(publish) => {
                         // What a command answers may come from the screen.
-                        if !call.may_publish() {
+                        if !(call.may_publish() || manual) {
                             return Err(invalid("a command may not publish"));
                         }
                         if !super::valid_name(&publish.channel) {
@@ -1246,6 +1270,13 @@ mod sdk_hidden;
 #[path = "../../examples/plugins/sdk/src/display.rs"]
 #[allow(dead_code, reason = "only the icon names are compared")]
 mod sdk_display;
+
+/// What the SDK's `display.rs` names of its `panel` module (only a colour of a counter).
+#[cfg(test)]
+mod panel {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+    pub struct Color;
+}
 
 /// The SDK's copy of the limits (examples/plugins/sdk), checked below.
 #[cfg(test)]
@@ -2089,7 +2120,27 @@ mod tests {
                 matches!(parse(&call, publish), Err(OutputError::Invalid(_))),
                 "{call:?}"
             );
+            // API 4: a command of a plugin that cannot read the screen may publish; one that
+            // can, or an older plugin, may not.
+            let with = |api, screen| {
+                parse_output_with(&call, publish.as_bytes(), "demo", "Demo", api, screen)
+            };
+            assert_eq!(with(4, false), expected, "{call:?}");
+            assert!(
+                with(4, true).is_err() && with(3, false).is_err(),
+                "{call:?}"
+            );
         }
+        let screen = Call::Command {
+            id: "go".into(),
+            context: Some(Context {
+                screen: String::new(),
+                selection: None,
+                live: false,
+                host: None,
+            }),
+        };
+        assert!(parse_output_with(&screen, publish.as_bytes(), "d", "D", 4, false).is_err());
         let big = serde_json::json!({
             "actions": [{"publish": {"channel": "alarms", "data": "x".repeat(channels::MAX_DATA - 1)}}]
         })

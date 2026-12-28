@@ -36,6 +36,7 @@
 # API 4
 
 - [Menu entries, host cards, badges and shortcuts](extensions.md)
+- [Sidebar and form building blocks](blocks.md)
 
 # Shipping
 

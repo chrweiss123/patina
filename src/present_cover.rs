@@ -1097,6 +1097,7 @@ fn presentation_mode_masks_bars_headers_menus_and_notices() {
                 tip: format!("Plugin: Alarms\n{SAMPLE}"),
                 tip_chars: crate::plugin::display::MAX_TIP_CHARS,
                 clickable: true,
+                counters: Vec::new(),
             }];
             true
         }),
