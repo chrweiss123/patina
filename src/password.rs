@@ -40,6 +40,8 @@
 
 use std::collections::HashMap;
 
+use zeroize::Zeroize;
+
 use crate::broadcast_history;
 use crate::hosts::{validate_host, validate_user};
 use crate::plugin::secret::SecretError;
@@ -433,7 +435,7 @@ impl Secret {
 
 impl Drop for Secret {
     fn drop(&mut self) {
-        wipe(&mut self.0);
+        self.0.zeroize();
     }
 }
 
@@ -441,15 +443,6 @@ impl std::fmt::Debug for Secret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Secret(***)")
     }
-}
-
-/// Overwrites `bytes` with zeros in a way the compiler does not drop as a dead store.
-pub fn wipe(bytes: &mut [u8]) {
-    for byte in bytes.iter_mut() {
-        // SAFETY: `byte` is a valid, aligned, exclusive reference.
-        unsafe { std::ptr::write_volatile(byte, 0) };
-    }
-    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
 /// Tests: a keyring in memory (`items`; `missing`: no keyring at all), counting what was read.
@@ -818,7 +811,7 @@ mod tests {
     }
 
     #[test]
-    fn only_plain_secrets_are_typed_and_they_are_wiped() {
+    fn only_plain_secrets_are_typed() {
         assert!(checked(Secret::new(b"hunter2 x".to_vec())).is_ok());
         assert!(checked(Secret::new("Grüße€".as_bytes().to_vec())).is_ok());
         assert_eq!(checked(Secret::new(Vec::new())).err(), Some(Refused::Empty));
@@ -847,8 +840,5 @@ mod tests {
             format!("{:?}", Secret::new(b"hunter2".to_vec())),
             "Secret(***)"
         );
-        let mut bytes = b"hunter2".to_vec();
-        wipe(&mut bytes);
-        assert_eq!(bytes, [0; 7]);
     }
 }

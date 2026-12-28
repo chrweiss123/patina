@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use boringtun::noise::{errors::WireGuardError, Tunn, TunnResult};
 use boringtun::x25519::{PublicKey, StaticSecret};
+use zeroize::Zeroize;
 
 use super::{Cidr, Profile, Secrets};
 
@@ -54,10 +55,10 @@ pub struct Config {
 
 impl Drop for Config {
     fn drop(&mut self) {
-        super::wipe(&mut self.private_key);
+        self.private_key.zeroize();
         for peer in &mut self.peers {
             if let Some(key) = peer.preshared.as_mut() {
-                super::wipe(key);
+                key.zeroize();
             }
         }
     }

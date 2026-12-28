@@ -6,6 +6,8 @@
 
 use std::collections::HashMap;
 
+use zeroize::Zeroize;
+
 use crate::keyring::{store_error, Keyring};
 use crate::plugin::secret::SecretError;
 
@@ -48,7 +50,7 @@ impl KeyStore for Keyring {
         let secrets = std::str::from_utf8(&secret)
             .ok()
             .and_then(|text| Secrets::from_text(text, peers));
-        super::wipe(&mut secret);
+        secret.zeroize();
         secrets.map(Some).ok_or_else(|| {
             SecretError::Failed(
                 crate::i18n::tr("The keys saved for this VPN profile are not valid.").to_owned(),
@@ -64,7 +66,7 @@ impl KeyStore for Keyring {
         let label = format!("Patina VPN profile “{profile}”: WireGuard keys");
         let created =
             collection.create_item(&label, attributes(profile), &text, true, "text/plain");
-        super::wipe(&mut text);
+        text.zeroize();
         let created = created.map_err(store_error)?;
         // A keyring that does not replace items keeps the old one too: remove it.
         let found = service
