@@ -142,8 +142,9 @@ pub enum Msg {
     Name(String, String),
     /// "Look again": read the tunnels anew.
     Rescan,
-    /// Show or hide the header bar entries of a plugin (by its name).
-    ShowPlugin(String, bool),
+    /// Show or hide the header bar entries of a plugin (by its name); the names of the installed
+    /// plugins (the others leave the list).
+    ShowPlugin(String, bool, std::sync::Arc<[String]>),
     /// Timer while a text edit waits to be applied.
     Tick(Instant),
 }
@@ -296,7 +297,9 @@ impl State {
             Msg::Move(id, up) => change(&|m| move_item(m, &id, up), self),
             Msg::Threshold(id, warn, crit) => change(&|m| set_threshold(m, &id, warn, crit), self),
             Msg::VpnByType(on) => change(&|m| m.vpn_by_type = on, self),
-            Msg::ShowPlugin(name, on) => change(&|m| show_plugin(m, &name, on), self),
+            Msg::ShowPlugin(name, on, installed) => {
+                change(&|m| show_plugin(m, &name, on, &installed), self)
+            }
             Msg::Name(pattern, text) => {
                 if let Some(row) = self.names.iter_mut().find(|row| row.pattern == pattern) {
                     row.text = text;
@@ -458,8 +461,11 @@ fn show(settings: &mut MeterSettings, id: &str, on: bool) {
     settings.items = ids;
 }
 
-fn show_plugin(settings: &mut MeterSettings, name: &str, on: bool) {
-    settings.hidden_plugins.retain(|hidden| hidden != name);
+fn show_plugin(settings: &mut MeterSettings, name: &str, on: bool, installed: &[String]) {
+    // Names of removed plugins go, so they never fill the list.
+    settings
+        .hidden_plugins
+        .retain(|hidden| hidden != name && installed.contains(hidden));
     if !on && settings.hidden_plugins.len() < crate::config::MAX_HIDDEN_PLUGINS {
         settings.hidden_plugins.push(name.to_owned());
     }
@@ -555,16 +561,20 @@ fn plugins_section<'a>(
     meter: &'a MeterSettings,
     plugins: &'a [crate::settings_plugins::Row],
 ) -> Option<Element<'a, Message>> {
+    let installed: std::sync::Arc<[String]> = plugins.iter().map(|row| row.name.clone()).collect();
     let rows: Vec<Element<'a, Message>> = plugins
         .iter()
         .filter(|row| row.api >= 4 && row.granted.contains(&crate::plugin::Right::StatusBar))
         .map(|row| {
             let shown = !meter.hidden_plugins.contains(&row.name);
             let name = row.name.clone();
+            let installed = installed.clone();
             setting(
                 row.title.clone(),
                 None,
-                switch_with(shown, move |on| msg(Msg::ShowPlugin(name.clone(), on))),
+                switch_with(shown, move |on| {
+                    msg(Msg::ShowPlugin(name.clone(), on, installed.clone()))
+                }),
             )
         })
         .collect();
@@ -1338,17 +1348,40 @@ mod tests {
     fn plugin_entries_can_be_hidden_and_shown_again() {
         let mut state = State::default();
         let settings = Settings::default();
+        let installed: std::sync::Arc<[String]> = vec!["alarms".to_owned()].into();
         let hidden = state
-            .update(Msg::ShowPlugin("alarms".into(), false), &settings)
+            .update(
+                Msg::ShowPlugin("alarms".into(), false, installed.clone()),
+                &settings,
+            )
             .expect("changed");
         assert_eq!(hidden.meter.hidden_plugins, ["alarms"]);
         assert!(!hidden.meter.enabled, "the meter itself stays off");
-        let again = state.update(Msg::ShowPlugin("alarms".into(), false), &hidden);
+        let again = state.update(
+            Msg::ShowPlugin("alarms".into(), false, installed.clone()),
+            &hidden,
+        );
         assert_eq!(again, None, "hidden once");
         let shown = state
-            .update(Msg::ShowPlugin("alarms".into(), true), &hidden)
+            .update(
+                Msg::ShowPlugin("alarms".into(), true, installed.clone()),
+                &hidden,
+            )
             .expect("changed");
         assert!(shown.meter.hidden_plugins.is_empty());
+        // Plugins no longer installed leave the list when it is written: a full list of them
+        // never keeps the user from hiding one.
+        let mut full = Settings::default();
+        full.meter.hidden_plugins = (0..crate::config::MAX_HIDDEN_PLUGINS)
+            .map(|n| format!("gone{n}"))
+            .collect();
+        let pruned = state
+            .update(
+                Msg::ShowPlugin("alarms".into(), false, installed.clone()),
+                &full,
+            )
+            .expect("changed");
+        assert_eq!(pruned.meter.hidden_plugins, ["alarms"]);
         // Only plugins of API 4 with the right get a switch.
         let mut entries = crate::settings_plugins::tests::row("alarms");
         entries.api = 4;
