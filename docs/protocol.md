@@ -16,7 +16,7 @@ sizes and timing.
 | Attacker | Can | Protocol answer |
 |---|---|---|
 | **Relay operator** (or someone who took over a relay) | read, drop, delay, reorder, replay and inject every byte it forwards; log addresses, sizes, times | Everything between devices is end-to-end encrypted and authenticated; the relay sees only random per-relay addresses and random session indexes, never an identity, a key or a plaintext. It cannot connect devices it does not hold keys for. It can deny service (then the device fails over to another relay). |
-| **Network attacker** (between device and relay, or on the direct path) | the same as the relay operator, plus everything on the outer link | Outer TLS 1.3 with a hybrid post-quantum group; the end-to-end layer does not rely on it. |
+| **Network attacker** (between device and relay, or on the direct path) | the same as the relay operator, plus everything on the outer link | Towards relays: outer TLS 1.3 with a hybrid post-quantum group. The direct path has no outer layer. The end-to-end layer relies on neither. |
 | **Quantum attacker, "harvest now, decrypt later"** | records traffic today, breaks X25519, Ed25519 and ristretto255 later | Key exchange is ML-KEM-1024 + FrodoKEM-1344 + X25519; device keys are Ed25519 + ML-DSA-87; root keys SLH-DSA (hash-based only); symmetric keys are 256-bit; the pair secret from pairing is mixed into every handshake. Recorded sessions stay confidential as long as ML-KEM-1024 *or* FrodoKEM-1344 *or* (before the quantum computer) X25519 holds. |
 | **Malicious peer** (a paired device that turns hostile, or a guest) | send any message it can produce with valid keys | The target alone decides what a peer may do (rights per device, clamped to its trust level); every message is parsed with limits and never trusted for more than its grant; revocation takes effect immediately. |
 | **Stolen device** | holds the device's keys | Secrets live in the system keyring (Secret Service), never in files; the owner blocks the device on all others (its fingerprint stops being accepted at once, running sessions end). Forward secrecy keeps sessions recorded before the theft closed. |
@@ -202,7 +202,9 @@ An offer without an acceptable suite is refused, never answered with a weaker on
   derives its key from the 20-bit rendezvous id, a QR code carries the address of a random key
   that only the showing device holds.
 - The relay has an **identity key** (hybrid Ed25519 + ML-DSA-87, as device keys) that devices
-  pin when they register the relay (its fingerprint comes with the invitation). The device
+  pin when they register the relay (its fingerprint comes with the invitation). The relay's
+  fingerprint is the first 32 bytes of SHA-384 of the identity public key, written as 16 groups
+  of 4 lowercase hex digits separated by `:`. The device
   opens with a fresh nonce; the relay answers with a fresh challenge and signs (context
   `patina-relay hello v1`) the transcript `version ‖ nonce ‖ challenge ‖ len(binding) ‖ binding`.
   The channel binding is the TLS exporter of RFC 9266 (label `EXPORTER-patina-relay-hello`, 64
@@ -229,7 +231,8 @@ A paired device that is reachable holds a **contact address** per pairing, relay
 where the other device finds it without a directory. Both devices derive its address key from
 their pair secret: `HKDF-SHA-512(salt = "patina contact address v1", ikm = pair secret,
 info = relay fingerprint ‖ responder fingerprint ‖ day)`, 32 bytes, the seed of an address key
-as above; `day` is the UTC day number (Unix seconds / 86400) as 8 bytes, big-endian. The
+as above; the relay fingerprint enters as its text form (ASCII, with the colons), the
+responder's device fingerprint as its 32 bytes; `day` is the UTC day number (Unix seconds / 86400) as 8 bytes, big-endian. The
 responder registers it like any address (proving the key); the initiator sends its handshake
 there from its own random address, and the answer comes from the responder's random address.
 In the last and first hour of a UTC day the responder also holds the neighbouring day's address,
@@ -312,8 +315,9 @@ suites u16×n); MixHash(R's static KEM public key).
 
 1. R decrypts message 1 (trying its current, then its previous KEM key). If the identity is
    not a paired, unblocked device, if its chain does not verify up to the pinned root, if it
-   is older than the pinned one, if the timestamp does not decrypt under the pair secret, or if
-   it is not above the last accepted one, R **sends nothing**. Otherwise R stores the
+   is older than the pinned one, if the timestamp does not decrypt under the pair secret, if
+   it is not above the last accepted one, or if it is more than an hour ahead of R's clock (so a
+   peer's clock set to the future once cannot lock it out), R **sends nothing**. Otherwise R stores the
    timestamp (persistently, under a lock against parallel handshakes) **before** it answers, as
    WireGuard does: a recorded message 1 gets no second answer, whether its handshake finished
    or not.
@@ -371,9 +375,9 @@ Inner types: data, rekey request, rekey reply, close. Plaintext per frame at mos
   into the session root and switch to epoch *n*+1. Each update brings new post-quantum key
   material (healing after a key leak), not only a hash ratchet. Old receive keys are kept until
   the first frame of the new epoch arrives. When both start at once, the handshake initiator's
-  request wins. Defaults: update after 10 minutes, 1 GiB or 2³¹ frames; data is refused
-  (sent and received) after 15 minutes, 2 GiB or 2³² frames without an update (the session
-  then has to rekey or reconnect). Key updates and the close stay possible at those limits:
+  request wins. Defaults: update after 10 minutes, 1 GiB or 2³¹ frames. Without an update,
+  data is no longer sent after 15 minutes, 2 GiB or 2³² frames, and no longer accepted past
+  2³² frames (the session then has to rekey or reconnect). Key updates and the close stay possible at those limits:
   past the frame limit 16 further key update or close frames are sent and accepted, then
   nothing at all.
 
@@ -461,6 +465,11 @@ viewer; the viewer accepts, declines, leaves, and sends keys and pastes, which t
 only while it allows that viewer to type and the connection's current rights hold the right
 to type (checked for every frame). The same limits and rules apply as everywhere here: lengths
 checked before allocation, trailing bytes refused, an unknown tag in the range is an error.
+
+The tags 0x30–0x39 carry the shell service, which lists, opens and starts the kept shells of a
+paired device (`src/remote/paths/shell_proto.rs`): the list needs the right "existing
+sessions", attaching also "view", a new shell "new sessions" and "view", input "type"; the
+rights are checked anew for every message, and losing "view" detaches the shell.
 
 ## Error handling
 

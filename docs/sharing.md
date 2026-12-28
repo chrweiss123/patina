@@ -55,26 +55,27 @@ program reaches the viewer's terminal.
 ## Hints before sharing
 
 Sharing a pane that is connected to a host of your hint patterns (Settings → Remote access →
-Sharing → "Hint for these hosts", patterns as for live hosts) or that has a VPN shows a hint in
-the form first. The system policy can forbid sharing such panes.
+Sharing → "Hint for these hosts", patterns as for live hosts) or that has a VPN ("Hint for panes
+with a VPN", on by default) shows a hint in the form first. The system policy can forbid sharing
+such panes.
 
 ## Security status
 
 The panel lists every remote connection with:
 
-- **End to end**: encrypted, and every procedure of the session's suite as the session
-  names it (key exchange, signatures, encryption; see [Protocol of remote access](protocol.md)).
-- **Peer**: the device's name and fingerprint, verified at pairing.
+- **End-to-end encrypted**, and **Post-quantum** with every procedure of the session's suite
+  (key exchange, signatures, encryption; see [Protocol of remote access](protocol.md)).
+- **Peer verified**: the device's fingerprint, verified at pairing.
 - **Path**: direct, or the relay's name.
-- **Outer layer**: the TLS between this device and the relay, and whether its key exchange is
-  post-quantum. The direct path has none.
+- **Outer layer**: the TLS between this device and the relay and its key exchange group. The
+  direct path has none.
 - **Next key update** of the end-to-end session.
 
 A connection turns red and asks first when the peer shows a new key (a renewed device key,
 still signed by its root key). Until you answer **Continue**, nothing is shared over it and
-nothing typed over it (keys, pastes) is accepted or sent; **Disconnect** ends it. A connection
-whose outer layer is not post-quantum never comes up: relays and reverse proxies without a
-post-quantum key exchange are refused.
+nothing typed over it (keys, pastes) is accepted or sent; **Disconnect** ends it. A relay
+connection without a post-quantum outer layer never comes up (see
+[Relays and the direct path](remote-paths.md#add-a-relay)).
 
 ## Emergency stop
 
@@ -101,8 +102,7 @@ note in its own recording. The watching device notes what it watched.
 
 Settings → Remote access → **Sharing**; in the configuration file the `[sharing]` table (see
 [Configuration file](configuration.md)). The system policy's `[remote]` table can forbid
-sharing, guests, flagged panes and outer layers without post-quantum key exchange (see
-[System policy](policy.md)).
+sharing, guests and flagged panes (see [System policy](policy.md#remote-access)).
 
 ## The messages
 

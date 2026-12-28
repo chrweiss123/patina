@@ -59,22 +59,18 @@ use, in order, separated by commas. Empty: all relays, in the list's order.
 
 ## How devices find each other
 
-- At every relay, a device has its own **random address** (one per relay, its key in the
-  keyring); addresses at different relays cannot be linked to each other.
-- A reachable device also holds a **contact address** per paired device, relay and day. Both
-  devices of a pairing compute it from their pair secret, the relay's fingerprint and the UTC
-  day; nobody else can compute or claim it. The relay therefore sees addresses that change
-  every day and differ at every relay, so relays cannot link them to each other. One relay
-  can link the contact addresses it holds for a device, also across days: the device
-  registers them on its one connection there, with its access key and next to its random
-  address, and the relay sees which of its clients send to which address. Contact addresses
-  keep a device findable only for its paired devices; they do not hide it, or its pairings,
-  from a relay it uses. Around midnight UTC (one hour on each side) the neighbouring day's
-  address is held too, so clocks that differ by less than an hour still meet. A blocked or removed device's contact addresses are given back to the relay within
+- At every relay, a device has its own **random address**; addresses at different relays
+  cannot be linked to each other.
+- A reachable device also holds a **contact address** per paired device, relay and UTC day,
+  which only the two devices of the pairing can compute. Relays cannot link these addresses to
+  each other, but each relay sees which contact addresses a device holds there (also across
+  days). They keep a device findable for its paired devices only; they do not hide it from its
+  relay.
+- Around midnight UTC the neighbouring day's address is held too, so clocks that differ by less
+  than an hour still meet. A blocked or removed device's contact addresses are given back within
   30 seconds.
-- The calling device sends its handshake to the contact address from its own random address;
-  the answer comes from the other device's random address. The handshake, the access request
-  and everything after it are end-to-end encrypted.
+- The handshake and everything after it are end-to-end encrypted. The details are in
+  [Protocol: contact addresses](protocol.md#contact-addresses).
 
 ## `relays.toml`
 
@@ -109,18 +105,9 @@ Patina writes it again.
 
 ## System policy
 
-```toml
-[remote]
-enabled = true                     # false: no remote access at all (no relay, no direct path)
-preset_relays = ["office=patina-relay://relay.corp.example:7443?mode=tls&fp=ab12…"]
-relays = ["ab12…", "relay.corp.example"]   # only relays with these fingerprints or hosts
-forbidden_relays = ["relay.other.example"] # never these
-direct_path = false                # false: no direct path
-```
-
-Preset relays appear in every user's list and cannot be edited or removed; each user still
-needs an access key (an invitation) for them. The outer layer of every relay connection is
-always post-quantum. More in [System policy](policy.md).
+The `[remote]` table of the [system policy](policy.md#remote-access) can switch remote access
+off, preset relays for every user (each user still needs an invitation for them), allow or
+forbid relays and forbid the direct path.
 
 ## Limits
 
