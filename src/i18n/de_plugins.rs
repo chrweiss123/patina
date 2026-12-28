@@ -235,6 +235,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Ein Plugin will das eintippen. Sende es nur, wenn du damit rechnest.",
     ),
     (
+        "This Patina version cannot use the plugin, so it stays off ({error}). Install an update of the plugin or remove it.",
+        "Diese Patina-Version kann das Plugin nicht verwenden, es bleibt aus ({error}). Installiere eine neuere Version des Plugins oder entferne es.",
+    ),
+    ("Plugins: {problem}", "Plugins: {problem}"),
+    (
         "Plugin “{plugin}” could not be loaded: {error}",
         "Plugin „{plugin}“ konnte nicht geladen werden: {error}",
     ),

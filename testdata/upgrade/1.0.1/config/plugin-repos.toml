@@ -1,0 +1,22 @@
+# Plugin repositories (Patina, Settings → Plugins).
+version = 1
+check_daily = true
+
+[official]
+enabled = false
+
+[[repo]]
+id = "team-tools"
+name = "Team tools"
+url = "https://plugins.example.org/patina/"
+key = "RWTadeB+jkBUYx1X6c0FDGUvtauBTnarDKiH+r5moRWJM92n8B5EByTK"
+enabled = true
+added = 1765000000
+
+[[repo]]
+id = "lab"
+name = "Lab \"beta\""
+url = "https://lab.example.org:8443/"
+key = "RWT/fKNVi7jNb/HsXCeRgm5M8XryAjFTMSAqCjcu0zwDviHBu70pmE91"
+enabled = false
+added = 1765000100

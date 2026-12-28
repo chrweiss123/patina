@@ -1073,6 +1073,12 @@ impl App {
         self.plugins.problems.clone_from(&startup.problems);
         for problem in &startup.problems {
             log::warn!("plugins: {problem}");
+            // Not only on the plugins page (shown as there): a plugin left out must not go
+            // unnoticed.
+            self.add_notice(fill(
+                tr("Plugins: {problem}"),
+                &[("problem", &plugin::shown(problem, 300))],
+            ));
         }
         let now = Instant::now();
         self.plugins.list = startup
@@ -6222,6 +6228,43 @@ mod tests {
         assert_eq!(run(), Ok("net".to_owned()));
         assert!(store.kept("net").is_empty());
         assert!(!values.exists());
+    }
+
+    /// An installed plugin this version cannot read (after an upgrade or a downgrade) is not
+    /// dropped silently: a notice names it, says it stays off and what to do.
+    #[test]
+    fn an_installed_plugin_this_version_cannot_read_gets_a_notice() {
+        let dir = crate::test_dir::TempDir::new();
+        let folder = crate::plugin::plugins_dir(dir.path()).join("old");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("manifest.toml"),
+            fixtures::manifest("old", &["palette"], &[]).replace("api = 1", "api = 2\nbogus = 1"),
+        )
+        .unwrap();
+        let startup = super::startup(
+            dir.path(),
+            None,
+            false,
+            &crate::policy::Policy::unrestricted(),
+        );
+        assert!(startup.plugins.is_empty());
+        let [problem] = startup.problems.clone().try_into().unwrap();
+        assert!(problem.starts_with("old: "), "{problem}");
+        assert!(problem.contains("bogus"), "{problem}");
+        assert!(problem.contains("stays off"), "{problem}");
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::with(Vec::new(), Arc::new(Fake::default()));
+        app.notices.clear();
+        let generation = app.plugins.generation;
+        let _ = app.plugin_message(Msg::Loaded(generation, Arc::new(startup)));
+        assert!(
+            app.notices
+                .iter()
+                .any(|notice| notice.contains(problem.as_str())),
+            "{:?}",
+            app.notices
+        );
     }
 
     #[test]

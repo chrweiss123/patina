@@ -367,6 +367,20 @@ pub(crate) mod tests {
         }
     }
 
+    /// The attributes of 1.0: a changed name would lose every token saved before an upgrade.
+    #[test]
+    fn the_item_attributes_stay_those_of_1_0() {
+        assert_eq!(
+            attributes("alarm-feed/api-key", Some("unsigned")),
+            HashMap::from([
+                ("xdg:schema", "io.github.chrweiss123.Patina.PluginToken"),
+                ("application", "patina"),
+                ("patina-plugin", "alarm-feed/api-key"),
+                ("patina-plugin-key", "unsigned"),
+            ])
+        );
+    }
+
     #[test]
     fn a_token_is_kept_per_plugin_and_key_and_removed_with_it() {
         let Some(bus) = start(true) else {

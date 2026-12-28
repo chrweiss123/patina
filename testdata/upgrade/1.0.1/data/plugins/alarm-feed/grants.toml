@@ -1,0 +1,11 @@
+# What this plugin may do (Patina, Settings → Plugins).
+version = 1
+enabled = true
+rights = [
+    "network",
+    "channel.publish",
+]
+hosts = [
+    "alarms.example.com",
+]
+installed = 1766500000
