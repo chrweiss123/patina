@@ -97,7 +97,7 @@ impl State {
 
     /// What the ssh configuration says about sharing (scanned again after `SCAN_REUSE`).
     /// Without an environment nothing can be known.
-    fn sharing(&self) -> ssh_config::Sharing {
+    pub(crate) fn sharing(&self) -> ssh_config::Sharing {
         let Some(env) = &self.env else {
             return ssh_config::Sharing::Unknown;
         };

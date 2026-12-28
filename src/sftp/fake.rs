@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Component, Path, PathBuf};
 
@@ -15,11 +15,17 @@ use super::{encode, read_packet, Attrs, Client, Fields, Name, Response, MAX_NAME
 /// The two ends of a connection as the file browser holds them.
 pub type Ends = (Box<dyn Read + Send>, Box<dyn Write + Send>);
 
-/// Starts a server on `root`; the ends for a client.
+/// Starts a server on `root` that offers `posix-rename@openssh.com`, as OpenSSH's does; the
+/// ends for a client.
 pub fn start(root: &Path) -> Ends {
+    start_with(root, true)
+}
+
+/// [`start`]; `posix_rename`: whether the server offers that extension.
+pub fn start_with(root: &Path, posix_rename: bool) -> Ends {
     let (ours, theirs) = UnixStream::pair().expect("socket pair");
     let root = root.to_path_buf();
-    std::thread::spawn(move || serve(&root, theirs));
+    std::thread::spawn(move || serve(&root, theirs, posix_rename));
     let writer = ours.try_clone().expect("clone");
     (Box::new(ours), Box::new(writer))
 }
@@ -78,20 +84,25 @@ fn local(root: &Path, path: &[u8]) -> Option<PathBuf> {
     Some(out)
 }
 
-fn serve(root: &Path, mut stream: UnixStream) {
+fn serve(root: &Path, mut stream: UnixStream, posix_rename: bool) {
     let mut handles: HashMap<Vec<u8>, Open> = HashMap::new();
     let mut next = 0u32;
     while let Ok(packet) = read_packet(&mut stream) {
         let mut fields = Fields::new(&packet);
         let Ok(kind) = fields.u8() else { return };
         let Ok(id) = fields.u32() else { return };
-        let response = if kind == super::INIT {
-            Response::Version(3)
+        let reply = if kind == super::INIT {
+            let mut reply = encode(&Response::Version(3));
+            if posix_rename {
+                super::put_string(&mut reply, super::POSIX_RENAME);
+                super::put_string(&mut reply, b"1");
+            }
+            reply
         } else {
-            answer(root, kind, id, &mut fields, &mut handles, &mut next)
-                .unwrap_or_else(|| status(id, 5))
+            let response = answer(root, kind, id, &mut fields, &mut handles, &mut next)
+                .unwrap_or_else(|| status(id, 5));
+            encode(&response)
         };
-        let reply = encode(&response);
         let mut framed = (reply.len() as u32).to_be_bytes().to_vec();
         framed.extend_from_slice(&reply);
         if stream.write_all(&framed).is_err() {
@@ -234,6 +245,29 @@ fn answer(
             if to.symlink_metadata().is_ok() {
                 return Some(status(id, 4));
             }
+            match fs::rename(&from, &to) {
+                Ok(()) => status(id, super::OK),
+                Err(err) => error_status(id, &err),
+            }
+        }
+        super::SETSTAT => {
+            let path = local(root, fields.string(MAX_NAME).ok()?)?;
+            let attrs = fields.attrs().ok()?;
+            let done = match attrs.permissions {
+                Some(mode) => fs::set_permissions(&path, fs::Permissions::from_mode(mode)),
+                None => Ok(()),
+            };
+            match done {
+                Ok(()) => status(id, super::OK),
+                Err(err) => error_status(id, &err),
+            }
+        }
+        super::EXTENDED => {
+            if fields.string(MAX_NAME).ok()? != super::POSIX_RENAME {
+                return Some(status(id, 8));
+            }
+            let from = local(root, fields.string(MAX_NAME).ok()?)?;
+            let to = local(root, fields.string(MAX_NAME).ok()?)?;
             match fs::rename(&from, &to) {
                 Ok(()) => status(id, super::OK),
                 Err(err) => error_status(id, &err),

@@ -41,6 +41,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "nur die Antwort auf einen Befehl darf nach einer Datei fragen",
     ),
     (
+        "the answer to a cancelled file dialog may not ask for a file again",
+        "die Antwort auf einen abgebrochenen Dateidialog darf nicht erneut nach einer Datei fragen",
+    ),
+    (
         "The plugin accepts only these files: {types}",
         "Das Plugin nimmt nur diese Dateien an: {types}",
     ),

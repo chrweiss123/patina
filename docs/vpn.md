@@ -93,7 +93,7 @@ is a plain shell again.
 
 The shell runs in a network namespace of its own with two devices: `lo` and
 `wg0` with the addresses of the profile. The only routes are the `AllowedIPs` of
-the peers. There is no other way out: while the tunnel is not up, or when it
+the peers. There is no other route out: while the tunnel is not up, or when it
 stops, nothing leaves the pane (no leak to the normal network).
 
 The encrypted WireGuard packets are sent by Patina itself, outside the namespace,
@@ -104,17 +104,36 @@ DNS inside the pane uses the `DNS` servers of the profile (and its search
 domains): the pane gets a `resolv.conf` of its own, only in its namespace; the
 real `/etc/resolv.conf` is never touched. The sockets of local resolvers
 (systemd-resolved, nscd, avahi) are hidden there, so no lookup goes around the
-tunnel. A profile without DNS servers resolves no names in the pane.
+tunnel; when they cannot be hidden, the shell does not start. A profile without
+DNS servers resolves no names in the pane.
 
 The shell runs as your user, with the same files and folders. `sudo` and other
 programs that change the user do not work inside (the namespace maps only your user).
 
-The namespace separates the network, not local services: a program in the pane can
-still use socket files of programs outside it, and what they send goes over the
-normal network. An ssh `ControlMaster` connection opened outside the pane is
-reused by `ssh` inside it (use `-o ControlPath=none` or a separate `ControlPath`
-in the pane), and D-Bus, `systemd-run --user` or a running browser act outside the
-tunnel too.
+The namespace separates the network, not the files. So that no shell or connection
+outside is reached through a socket file, these are hidden in the pane (empty
+folders in their place); when that fails, the shell does not start:
+
+- tmux's socket folder (`/tmp/tmux-<uid>` and the one in `$TMUX_TMPDIR`): `tmux`
+  in the pane starts its own server instead of attaching to one outside;
+- screen's socket folders (`/run/screen`, `~/.screen`, `$SCREENDIR`): a `screen`
+  in the pane may refuse the empty folder (tmux works);
+- Patina's runtime folder (its window and session service), except the shell
+  integration: a `patina` started in the pane cannot open a window;
+- the session bus (`$XDG_RUNTIME_DIR/bus`, and `DBUS_SESSION_BUS_ADDRESS` is
+  removed): programs that need it, such as keyring helpers (`secret-tool`, git's
+  libsecret helper), `notify-send` or `systemd-run --user`, do not work in the pane.
+
+Still reached outside the VPN:
+
+- an ssh connection shared through `ControlMaster`/`ControlPath` in your ssh
+  configuration: `ssh host` in the pane reuses a connection to that host that is
+  already open outside the pane. Patina shows a notice when the VPN starts and
+  your ssh configuration shares connections; start ssh in the pane with
+  `ssh -o ControlPath=none host`. The folders of control sockets are not hidden:
+  they are often `~/.ssh` itself;
+- any other service that listens on a socket file you start outside and that
+  connects on your behalf (an ssh agent only signs and connects nowhere).
 
 ## Status and errors
 

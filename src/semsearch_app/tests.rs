@@ -337,3 +337,71 @@ fn a_history_kept_off_the_disk_stays_out_of_the_index() {
         .set_mode(crate::config::HistoryMode::File, max, false);
     assert!(!app.search_history().is_empty());
 }
+
+/// Results from a case file that is not open and from an evidence log name their hosts and
+/// users: while presenting, the masking knows them (the list, and the log a result opens).
+#[test]
+fn the_names_of_results_are_masked_while_presenting() {
+    use crate::case::{store, Draft, Kind as CaseKind};
+    let dir = TempDir::new();
+    let logs = dir.join("logs");
+    std::fs::create_dir(&logs).unwrap();
+    std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let log =
+        LOG.replace("db-live-1.example.com", "lb-four") + "2026-12-25T10:00:11.000Z @ user dora\n";
+    let log_name = "lb-four-20261225-095958.log";
+    std::fs::write(logs.join(log_name), log).unwrap();
+    let cases = store::folder(&logs);
+    let (path, _) = store::create(&cases, "INC-9", "Outage", 1_798_192_800_000).unwrap();
+    let draft = Draft {
+        kind: Some(CaseKind::Note),
+        host: "pg-seven".into(),
+        user: "carol".into(),
+        text: "vacuum stuck".into(),
+        ..Draft::default()
+    };
+    let case = store::append(&path, &draft, 1_798_192_801_000).unwrap();
+    let case_name = path.file_name().unwrap().to_str().unwrap().to_owned();
+    let mut found: Vec<(search_index::Entry, f32)> = semsearch::case_pieces(&case_name, &case)
+        .into_iter()
+        .map(|piece| (piece.entry, 0.9))
+        .collect();
+    let read = crate::evidence::store::read_log(&logs.join(log_name)).unwrap();
+    found.extend(
+        semsearch::evidence_pieces(log_name, &read)
+            .into_iter()
+            .map(|piece| (piece.entry, 0.8)),
+    );
+    let folders = semsearch::Folders {
+        evidence: Some(logs.clone()),
+        cases: Some(cases),
+    };
+    let hits = semsearch::resolve(&found, &Vec::new(), &folders);
+    assert!(hits.iter().any(|hit| hit.kind == Kind::Case));
+    assert!(hits.iter().any(|hit| hit.kind == Kind::Evidence));
+
+    let mut app = crate::test_env::app();
+    app.settings.presentation.mask = crate::evidence::redact::Category::ALL.to_vec();
+    let gen = app.w.search.gen;
+    ui(
+        &mut app,
+        Msg::Resolved {
+            gen,
+            hits: Reply::new(hits),
+        },
+    );
+    let _ = app.present_toggle();
+    let masker = app.present_masker().expect("presenting");
+    for name in ["pg-seven", "carol", "lb-four", "dora"] {
+        assert!(
+            masker.text(name).contains(crate::present::MASK),
+            "{name} is masked"
+        );
+    }
+    // The names stay known when the results are gone (a log a result opened stays open).
+    app.w.search.results.clear();
+    let _ = app.present_toggle();
+    let _ = app.present_toggle();
+    let masker = app.present_masker().expect("presenting");
+    assert!(masker.text("pg-seven").contains(crate::present::MASK));
+}

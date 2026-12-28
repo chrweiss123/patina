@@ -114,10 +114,11 @@ and `refused`. The model list sends nothing of yours and has no level.
 
 ## Redaction
 
-Optional, off by default: **Redact before sending** replaces what the
-[evidence log's redaction](evidence-log.md) finds in every text a request sends, before it
-leaves: IP addresses, host names, user names, tokens and passwords, e-mail addresses and your
-own patterns (choose which). The places become placeholders such as `[IP-1]` or `[SECRET]`; the
+**Redact before sending** replaces what the [evidence log's redaction](evidence-log.md) finds
+in every text a request sends, before it leaves: IP addresses, host names, user names, tokens
+and passwords, e-mail addresses and your own patterns (choose which). It is on by default for
+tokens and passwords only (values of password, token and key settings and options,
+`Authorization` headers, private key blocks); you can switch it off or tick more. The places become placeholders such as `[IP-1]` or `[SECRET]`; the
 same value keeps its number in the whole request. Below the question the chat says how many
 places were redacted; the chat itself keeps what you typed and attached.
 

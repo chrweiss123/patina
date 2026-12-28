@@ -99,7 +99,7 @@ pub fn state(store: &dyn SecretStore, id: &str, url: &str) -> Result<TokenState,
     }
 }
 
-/// The keyring work of the providers' keys, run one job after another in the order it was
+/// The keyring work of the providers' keys and the wiki tokens, run one job after another in the order it was
 /// queued (each still on a thread of its own, never the window's): a removal queued before a
 /// save never ends after it, and a reading sees every change queued before it.
 #[derive(Default)]

@@ -143,6 +143,8 @@ const GIVEN_UP: u8 = 2;
 #[derive(Clone, Debug)]
 pub struct Runtime {
     jobs: SyncSender<Job>,
+    /// Unloads that found the job queue full: never dropped, taken before the next job.
+    unloads: mpsc::Sender<String>,
     /// How long one call may run, in ticks (without the extra time of a large request).
     ticks: u64,
     /// Tests: gone once the worker thread has ended.
@@ -164,6 +166,7 @@ impl Runtime {
 
     fn spawn(fuel: u64, queue: usize, ticks: u64) -> io::Result<Runtime> {
         let (jobs, rx) = mpsc::sync_channel(queue);
+        let (unloads, unloaded) = mpsc::channel();
         let alive = Arc::new(());
         #[cfg(test)]
         let watched = Arc::downgrade(&alive);
@@ -172,10 +175,11 @@ impl Runtime {
             .stack_size(THREAD_STACK)
             .spawn(move || {
                 let _alive = alive;
-                worker(rx, fuel, ticks);
+                worker(rx, unloaded, fuel, ticks);
             })?;
         Ok(Runtime {
             jobs,
+            unloads,
             ticks,
             #[cfg(test)]
             alive: watched,
@@ -241,11 +245,15 @@ impl Runtime {
         Self::wait(&rx, timeout).map_err(|err| err.message())?
     }
 
-    /// Forgets the module of plugin `name`.
+    /// Forgets the module of plugin `name`; never lost, never waits (a full queue: the worker
+    /// takes it before its next job).
     pub fn unload(&self, name: &str) {
-        let _ = self.send(Job::Unload {
+        let job = Job::Unload {
             name: name.to_owned(),
-        });
+        };
+        if let Err(TrySendError::Full(_)) = self.jobs.try_send(job) {
+            let _ = self.unloads.send(name.to_owned());
+        }
     }
 
     #[cfg(test)]
@@ -633,7 +641,7 @@ fn start_clock(engine: &Engine) -> Result<mpsc::Sender<()>, String> {
     Ok(stop)
 }
 
-fn worker(rx: Receiver<Job>, fuel: u64, ticks: u64) {
+fn worker(rx: Receiver<Job>, unloads: Receiver<String>, fuel: u64, ticks: u64) {
     let setup = engine()
         .map_err(|err| first_line(&err))
         .and_then(|engine| start_clock(&engine).map(|clock| (engine, clock)));
@@ -663,6 +671,9 @@ fn worker(rx: Receiver<Job>, fuel: u64, ticks: u64) {
     }
     let mut plugins: HashMap<String, (InstancePre<State>, Option<Arc<kv::Store>>)> = HashMap::new();
     for job in rx {
+        for name in unloads.try_iter() {
+            plugins.remove(&name);
+        }
         // A panic drops the job's reply sender: the caller sees `Crashed`, the worker goes on.
         let result = catch_unwind(AssertUnwindSafe(|| match job {
             Job::Validate { wasm, api, reply } => {
@@ -1097,11 +1108,42 @@ mod tests {
         drop(rx);
         let gone = Runtime {
             jobs,
+            unloads: mpsc::channel().0,
             ticks: 1,
             alive: std::sync::Weak::new(),
         };
         assert_eq!(gone.call("p", Vec::new(), T), Err(CallError::Stopped));
         assert!(gone.load("p", fixtures::echo_wasm(), T).is_err());
+    }
+
+    #[test]
+    fn an_unload_is_never_lost_when_the_queue_is_full() {
+        let runtime = Runtime::with_limits(FUEL_PER_CALL, 1, CALL_TICKS).unwrap();
+        runtime
+            .load("slow", module("", "(loop $l (br $l)) (i64.const 0)"), T)
+            .unwrap();
+        runtime.load("echo", fixtures::echo_wasm(), T).unwrap();
+        let worker = runtime.clone();
+        let first = std::thread::spawn(move || worker.call("slow", Vec::new(), T));
+        let mut queued = Vec::new();
+        loop {
+            let (job, state) = job("echo");
+            if runtime.send(job) == Err(CallError::Busy) {
+                break;
+            }
+            queued.push(state);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The queue is full: the unload still reaches the worker.
+        runtime.unload("echo");
+        for state in queued {
+            let _ = state.compare_exchange(WAITING, GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst);
+        }
+        let _ = first.join();
+        assert_eq!(
+            runtime.call("echo", Vec::new(), T),
+            Err(CallError::NotLoaded)
+        );
     }
 
     /// Clears 31 MiB per loop: a few instructions each, so fuel lasts for days of it.

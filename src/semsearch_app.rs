@@ -357,6 +357,9 @@ impl App {
                         panel.searching = false;
                         panel.notice = hits.is_empty().then(|| tr("Nothing found.").to_owned());
                         panel.results = hits;
+                        for hit in &self.w.search.results {
+                            self.present.note_names(&hit.hosts, &hit.users);
+                        }
                     }
                 }
             }

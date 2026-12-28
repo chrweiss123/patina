@@ -59,7 +59,9 @@ pub fn sftp_replies(data: &[u8]) {
     }
     assert!(out.len() <= 1000, "read past the limit");
     let _ = client.stat("/f", true);
-    let _ = client.write("/g", &mut &b"abc"[..], false, &mut |_| {});
+    let _ = client.write("/g", &mut &b"abc"[..], &mut |_| {});
+    let _ = client.set_permissions("/g", 0o640);
+    let _ = client.posix_rename("/g", "/h");
     let _ = client.rename("/g", "/h");
     let _ = client.remove("/h", false);
 }

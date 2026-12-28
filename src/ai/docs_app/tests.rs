@@ -329,6 +329,55 @@ fn a_markdown_file_is_new_or_written_over_only_after_asking() {
     assert!(task.units() > 0);
 }
 
+/// The wiki setup with `url`, and the token if `token`; approved, its keyring work not run.
+fn set_up_wiki_queued(app: &mut App, url: &str, token: bool) {
+    ui(app, Msg::Setup(true));
+    ui(app, Msg::SetupUrl(url.into()));
+    ui(app, Msg::SetupBook("5".into()));
+    if token {
+        ui(app, Msg::SetupTokenId("tid".into()));
+        ui(app, Msg::SetupSecret(SecretText::new(SECRET.into())));
+    }
+    ui(app, Msg::SetupSave);
+    ui(app, Msg::Confirm);
+}
+
+#[test]
+fn a_token_saved_right_after_a_removal_is_kept() {
+    let server = Server::start();
+    let dir = TempDir::new();
+    let (mut app, store) = app_with(&server, dir.path());
+    ui(&mut app, Msg::Open(None));
+    set_up_wiki(&mut app, "https://wiki.example.org", true);
+    // A new address drops the old token, and right after, a token for it is saved.
+    set_up_wiki_queued(&mut app, "https://wiki2.example.org", false);
+    set_up_wiki_queued(&mut app, "https://wiki2.example.org", true);
+    let mut jobs = std::mem::take(&mut app.ai.jobs);
+    assert_eq!(jobs.len(), 2, "removal, then saving");
+    let save = jobs.pop().unwrap();
+    let remove = jobs.pop().unwrap();
+    // The threads start the other way round: the save still waits for the removal.
+    let saving = std::thread::spawn(move || {
+        let mut messages = Vec::new();
+        save(&mut |message| messages.push(message));
+        messages
+    });
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let mut messages = Vec::new();
+    remove(&mut |message| messages.push(message));
+    messages.extend(saving.join().unwrap());
+    for message in messages {
+        let _ = app.update(message);
+    }
+    assert!(
+        matches!(
+            upload::token(store.as_ref(), "https://wiki2.example.org"),
+            Ok(Some(_))
+        ),
+        "the token is saved"
+    );
+}
+
 /// The wiki setup with `url`, and the token if `token`; approved.
 fn set_up_wiki(app: &mut App, url: &str, token: bool) {
     ui(app, Msg::Setup(true));

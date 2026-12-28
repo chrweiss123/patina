@@ -95,16 +95,23 @@ pub fn stdout_of(command: &mut Command, timeout: Duration, max: u64) -> Option<S
 }
 
 fn spawn(command: &mut Command) -> std::io::Result<std::process::Child> {
-    // "Text file busy": the program is being replaced right now; try again shortly.
-    for _ in 0..3 {
-        match command.spawn() {
-            Err(err) if err.raw_os_error() == Some(libc::ETXTBSY) => {
+    retry_busy(|| command.spawn())
+}
+
+/// Runs `start` (which starts a program) again while it fails with "Text file busy", for up to
+/// about a second: the program is being written right now. That is an update replacing it, or
+/// a file just written while another thread forked: the child holds the descriptor until its
+/// exec.
+pub fn retry_busy<T>(mut start: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    for _ in 0..20 {
+        match start() {
+            Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy => {
                 std::thread::sleep(Duration::from_millis(50))
             }
             other => return other,
         }
     }
-    command.spawn()
+    start()
 }
 
 #[cfg(test)]
@@ -118,6 +125,30 @@ mod tests {
         let mut command = Command::new("/bin/sh");
         command.args(["-c", script]);
         command
+    }
+
+    #[test]
+    fn a_program_still_open_for_writing_is_started_once_it_is_closed() {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let dir = crate::test_dir::TempDir::new();
+        let path = dir.0.join("busy");
+        // As when another thread forked while the file was being written: the child holds the
+        // descriptor until it reaches exec.
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o755)
+            .open(&path)
+            .unwrap();
+        file.write_all(b"#!/bin/sh\nexit 7\n").unwrap();
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            drop(file);
+        });
+        let status = retry_busy(|| Command::new(&path).status()).unwrap();
+        assert_eq!(status.code(), Some(7));
+        closer.join().unwrap();
     }
 
     #[test]

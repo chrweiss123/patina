@@ -444,7 +444,12 @@ impl App {
         for win in self.windows_mut() {
             for tab in &mut win.tabs {
                 for (_, pane) in tab.panes.iter_mut() {
-                    if pane.launch.is_some() && pane.status.is_running() {
+                    // A serial console does not go over the network.
+                    let networked = pane
+                        .launch
+                        .as_ref()
+                        .is_some_and(|launch| launch.connect != crate::hosts::Connect::Serial);
+                    if networked && pane.status.is_running() {
                         pane.net_warning = Some(cause.clone());
                         pane.cache.clear();
                         marked += 1;

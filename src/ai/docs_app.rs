@@ -538,15 +538,19 @@ impl App {
         self.docs_token_job(|store| keys::forgotten(upload::delete_token(store)))
     }
 
-    /// Runs `change` on the keyring on a thread; the card hears whether it worked.
+    /// Runs `change` on the keyring on a thread, after the keyring work queued before it
+    /// (`keys::Queue`); the card hears whether it worked.
     pub(super) fn docs_token_job(
         &mut self,
         change: impl FnOnce(&dyn SecretStore) -> Result<(), SecretError> + Send + 'static,
     ) -> Task<Message> {
         let key = self.w.key;
         let store = self.ai.store();
+        let ticket = self.ai.key_queue.ticket();
         self.ai_job(Box::new(move |emit| {
-            let result = change(store.as_ref()).map_err(|error| error.message());
+            let result = ticket
+                .run(|| change(store.as_ref()))
+                .map_err(|error| error.message());
             emit(Message::For(
                 key,
                 Box::new(Message::Docs(Msg::TokenSaved(result))),

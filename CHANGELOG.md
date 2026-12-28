@@ -36,14 +36,67 @@ nothing is fetched from the network.
 - An installed plugin this version cannot read is named in a notice that says it stays off and what to do, not only on the plugins page.
 - Error messages that end with a reason no longer get a second final period; "A new shell could not be started" and the ai-levels.toml read error name the reason after a colon. The context menu entry is now "Save output to a file", like "Save scrollback to a file".
 - Handbook, README and SECURITY.md checked against the code: wrong or outdated statements fixed, repeated text replaced by links, a release checklist for every major version.
+- Git info now needs Git 2.26 or newer; with older Git it shows nothing.
+- AI assistant: tokens and passwords are redacted before anything is sent, by default. Other categories stay your choice, and redaction can still be switched off; an ai-levels.toml that already says `redact = false` keeps it off.
+- A sharing connection turns red only for a renewed device key, not for a renewed key-exchange key.
+- `policy.example.toml` shows `[remote]`, `[library]` and `[ai] agent`.
+- A tmux pane's terminal is at most 1000 columns × 1000 lines; larger panes are shown cut to that size.
 
 ### Fixed
 
 - The plugin action log shows response sizes with a decimal comma in German.
+- The last output of a program that ends (such as ssh's "Connection closed") no longer gets lost when the window is busy drawing at that moment.
+- Closing a pane now also ends a program that ignores SIGHUP (SIGKILL after 5 s) instead of leaving it running.
+- Starting a shell, ssh (SFTP, tmux), git or the session service no longer fails with "Text file busy" while the program is being replaced, for example during an update; Patina tries again for up to a second.
+- Replacing a file on a host (drag & drop, file browser) never loses its old content: the new copy takes the name only when complete, with the old file's permission bits.
+- In the file browser, a delete or rename confirmed after opening another folder hit the entry of the same name there; the question now goes away when the folder changes.
+- Git info vanished when a changed file's name was not UTF-8 and `core.quotePath` was off.
+- Downloading a file with a long name of wide characters failed.
+- Serial consoles are no longer marked as perhaps broken (with a Reconnect that failed) when the network or a VPN goes away.
+- A folder listing from an SFTP server that never ends it now stops after the usual limit instead of keeping the connection busy.
+- Serial consoles and paired devices: a backup of content a rewrite would drop goes to a new `.bak`/`.bak.N` file and never overwrites an older backup.
+- A pane VPN no longer uses a full CPU core while the peer's port is unreachable, and starting one can no longer leak descriptors.
+- After "Renew device key", paired devices that had learned the new key could not connect to this device until Patina was restarted.
+- Table view: JSON output with a very long key no longer exhausts memory (tree paths are shortened at the start).
+- Log highlighting: an IOC list path that is a FIFO no longer freezes the window; changes to lists given as `~/…` are picked up when the settings are applied.
+- Runbooks with many paragraphs open quickly; a stopped watch no longer wakes the app twice a second.
+- Renaming the active workspace keeps it active; deleting it ends it, so a workspace that later gets its name is not activated unasked.
+- A case-file check or opening that finishes after the case was closed or another was opened no longer reopens that case.
+- Switching to a workspace names a host list that no longer exists.
+- A long streamed AI answer is kept, cut off, instead of failing as "too large".
+- AI provider keys and wiki/Confluence tokens could be lost when a new address and a new key or token were saved quickly one after the other. The AI settings page no longer shows a saved key as missing after an older keyring reading.
+- A plugin sidebar said "The plugin is not running." also when the plugin runs but lost the right or the policy denies it; it now says which of these it is.
+- Letters typed into a sidebar's table filter from the sidebar's keyboard were dropped once no row matched.
+- Stopping or removing a plugin while the plugin runtime's job queue was full left its module and store in memory until the next restart.
+- The rule dry run shows that a plugin's rule does not run while the policy forbids rules from plugins.
+- Copying the crash report's path is masked in presentation mode, and so is the notice of a cancelled upload.
 
 ### Security
 
 - Documentation upload: BookStack error messages now hide the token's secret half and an echoed Authorization header too, as the Confluence upload already did.
+- AI agent: a command with a backslash inside single quotes, or with `!` anywhere, is no longer offered as read-only (fish reads `\'` and csh/tcsh read `!` differently and could run another command); `journalctl` counts as read-only only with `--no-pager` as an option of its own.
+- AI agent: the classification level a pane had when an approved command ended counts; output taken on a host of a higher level is no longer sent after the pane leaves that host.
+- AI assistant: changing a provider's URL also drops its classification level, as it already dropped its key.
+- Rules and runbooks: a value from the output with `$(`, `${` or a backtick is refused (zsh evaluates numeric arguments as arithmetic and ran a substitution in an array subscript), and so is a placeholder among the arguments of eval, source, alias, watch and other commands that run their argument as code, after the `-c` of a shell, su or flock, in zsh's hook arrays, or after `command -p`, `time -p`, `noglob` or `nocorrect` before `trap`.
+- Runbooks: a variable in the text of a here-document opened with `<<--EOF` is now refused, as for every other here-document.
+- Watch mode: a watch confirmed for one live host stops when its pane moves to another live host.
+- Plugin sidebars: hosts and other sidebars open only in answer to something the user did (opening the sidebar, a button, a row action, submitting a form), never to a selection, filter text or form change. An answer that arrives after the `panel` right was revoked does nothing.
+- Plugins: after the user cancels a plugin's file dialog, the answer to it cannot open the dialog again.
+- Git info no longer lets a repository's own configuration run commands: its filter drivers are switched off for `git status`, a bare repository checked in as plain files is refused, and partial clones never fetch, also on older Git.
+- The file browser never opens a local device or FIFO for a preview or upload; a download stops at the size the host states plus 1 MiB, so a host cannot fill the disk.
+- Uploading with "Replace" no longer writes through a link at that name on the host into the file it points to.
+- The password filler also treats telnet started under another name (inetutils-telnet, telnet-ssl) as the far side, so its server can no longer pass a prompt off as one of this computer.
+- Pane VPN: tmux and screen servers, the session bus and Patina's own sockets outside the pane are hidden in its namespace, so `tmux attach` or a program started through the session bus no longer runs outside the tunnel; the pane does not start when they, or the sockets of local name resolvers, cannot be hidden. A notice warns when your ssh configuration shares connections (ControlMaster).
+- When the session service stops (asked to, at logout, or because the policy forbids kept shells), kept shells that ignore SIGHUP are killed after a second instead of surviving the service.
+- tmux layouts with more than about 2 million cells are refused, and pane terminals are bounded, so a host can no longer make Patina allocate gigabytes of memory.
+- Remote access renews this device's key for the key exchange weekly and deletes the one before it, once every paired device holds the current one, so a stolen key no longer reveals which devices started every recorded handshake.
+- Security keys: a USB device that kept sending reports could hold the key check, and with it every connection to devices with a security key, past its 30-second limit.
+- The session service applies a changed `[remote]` policy within seconds (it restarts its remote end); before, it kept the policy of its start. With `require_security_key`, removing a device's key also ends outgoing connections to it.
+- Policy `share_flagged = false`: a pane with a VPN counts as flagged whatever the user's hint switch, and a shared pane that becomes flagged stops being shared.
+- "Fetch fingerprint" no longer contacts relays the policy forbids or does not list.
+- Presentation mode hides relay one-time codes and a shown pairing code at once, and masks the names of paired devices, the hosts of their kept shells, the hosts and users of the open case file, of workspaces and of listed evidence logs, and those of search results from case files and evidence logs.
+- A case export in which something was redacted no longer contains the entry hashes and the head hash, from which redacted values with few candidates (addresses, known host names) could be recovered.
+- With the input history kept off the disk ("this session only" or the policy), the semantic search index leaves it out.
 
 ### Known limitations
 
@@ -55,7 +108,8 @@ nothing is fetched from the network.
 - A relay sees which contact addresses belong to the same device and how many pairings it serves; contact addresses are unlinkable only across relays.
 - A relay and the network see the sizes and timing of remote access and live sharing (frames are not padded); a relay can drop frames.
 - The container and seccomp profile of patina-relay are tested only on x86_64.
-- Whoever later gets a device's static KEM key can learn which devices started recorded handshakes with it, not what the sessions carried.
+- A device's key for the key exchange is renewed only once every paired device has connected since the last renewal, and only while a window runs remote access; until then, whoever later gets it can learn which devices started recorded handshakes with it, not what the sessions carried. A downgrade to a 2.0 beta drops paired devices.
+- In a pane VPN, keyring helpers (`secret-tool`, git's libsecret helper), `notify-send` and `systemd-run --user` do not work (the session bus is hidden), and an ssh connection already shared outside the pane through `ControlMaster` still goes past the tunnel (Patina warns).
 - A client can squat a free relay address whose key it knows; a pairing then fails visibly.
 - Any program in a pane can write shell integration marks (OSC 133) and print the text an output rule waits for: keep the allow list of rules to harmless commands.
 - Evidence logs are not tamper-evident (case files are), and redaction finds typical patterns only.

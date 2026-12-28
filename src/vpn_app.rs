@@ -575,6 +575,14 @@ impl App {
                 *slot = Phase::Failed(tr("The VPN could not be started.").to_owned());
             }
         }
+        // Without an environment (tests) nothing can be known about the ssh configuration.
+        if self.mux.env.is_some() && self.mux.sharing() != crate::hosts::ssh_config::Sharing::Unset
+        {
+            self.add_notice(fill(
+                tr("VPN “{name}”: your ssh configuration shares connections (ControlMaster, ControlPath or ControlPersist). An ssh in this pane can use a connection that is open outside it and so go past the VPN; start it there with “ssh -o ControlPath=none”."),
+                &[("name", &profile.name)],
+            ));
+        }
         if let Some(pane) = self.pane_mut(new_id) {
             pane.vpn = Some(PaneVpn {
                 name: profile.name,
@@ -1071,6 +1079,46 @@ mod tests {
         });
         assert_eq!(app.vpn_menu_entry(id), None);
         assert_eq!(app.palette_vpn(), (Vec::new(), None));
+    }
+
+    /// An ssh configuration that shares connections gets a notice when the VPN starts (an ssh
+    /// in the pane would use a connection open outside); one without gets none.
+    #[test]
+    fn a_vpn_start_warns_when_the_ssh_configuration_shares_connections() {
+        let started = |config: &str| {
+            let home = crate::test_dir::TempDir::new();
+            let ssh = home.0.join(".ssh");
+            std::fs::create_dir_all(&ssh).unwrap();
+            std::fs::write(ssh.join("config"), config).unwrap();
+            let mut app = quiet_app();
+            app.mux.env = Some(crate::sshmux_app::Env {
+                runtime: None,
+                roots: vec![crate::hosts::ssh_config::Root {
+                    file: ssh.join("config"),
+                    bases: vec![ssh],
+                }],
+                homes: vec![home.0.clone()],
+            });
+            app.vpn.profiles.push(crate::vpn::file::tests::sample());
+            let config = Config {
+                private_key: [1; 32],
+                peers: Vec::new(),
+                bind: None,
+            };
+            let old = app.focused().id;
+            let _ = app.vpn_message(Msg::Prepared(
+                old,
+                "office".into(),
+                Prepared(Arc::new(Mutex::new(Some(Ok(config))))),
+            ));
+            app.notices
+                .iter()
+                .any(|notice| notice.contains("ControlPath=none"))
+        };
+        assert!(started(
+            "Host *\n    ControlMaster auto\n    ControlPath ~/.ssh/cm-%C\n"
+        ));
+        assert!(!started("Host web\n    User admin\n"));
     }
 
     /// The pane gets a new shell through the helper (in tests a shell that only ends): the

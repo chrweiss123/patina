@@ -27,9 +27,9 @@ its Secret Service integration switched on. Patina keeps no passwords of its own
   only passwords of the host the pane is connected to are offered (the host Patina opened, or
   the one on the ssh command line in the foreground): the remote side could claim any name. A
   prompt there that names another host gets no offer, and neither does a key passphrase.
-- telnet counts as the far side as well (a pane opened as a telnet connection, or telnet in the
-  foreground): its server can switch the local echo off, so its prompt looks like one of this
-  computer.
+- telnet counts as the far side as well (a pane opened as a telnet connection, or a program
+  named like telnet in the foreground, such as `inetutils-telnet`): its server can switch the
+  local echo off, so its prompt looks like one of this computer.
 - Not in full-screen programs and not in tmux panes.
 - Ctrl+Shift+Alt+K at a prompt without an offer looks again and says when nothing was found.
   Away from a password prompt the key goes to the program.

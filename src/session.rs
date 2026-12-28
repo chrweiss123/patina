@@ -451,7 +451,7 @@ impl Session {
             ..Options::default()
         };
         let window_size = window_size(size, cell);
-        let pty = tty::new(&pty_options, window_size, id)?;
+        let pty = crate::subprocess::retry_busy(|| tty::new(&pty_options, window_size, id))?;
         let child_pid = pty.child().id();
         // Without the handle a password prompt is only recognised by its text.
         let master = pty.file().try_clone().ok();

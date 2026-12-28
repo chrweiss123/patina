@@ -395,6 +395,39 @@ mod tests {
     }
 
     #[test]
+    fn secrets_are_masked_by_default_and_nothing_else() {
+        use crate::ai::levels::Settings;
+        let url = "http://127.0.0.1:11434";
+        let config = config(url, Some(url));
+        let context = |settings: &Settings| Context {
+            policy_allows: true,
+            agent_allowed: true,
+            config: &config,
+            rules: Rules::new(settings, &crate::policy::AiPolicy::unrestricted()),
+        };
+        let text = "mail ops@example.org from 10.1.2.3 with password=hunter2-secret";
+        let request = Request::chat(
+            config.providers[0].clone(),
+            vec![ChatMessage {
+                role: super::super::client::Role::User,
+                content: text.into(),
+            }],
+        );
+        let sent = check_and_prepare(&context(&Settings::default()), request.clone()).unwrap();
+        let content = &sent.request().messages[0].content;
+        assert!(!content.contains("hunter2"), "{content}");
+        assert!(content.contains("ops@example.org") && content.contains("10.1.2.3"));
+        assert_eq!(sent.redacted(), 1);
+        // The user can switch it off.
+        let off = Settings {
+            redact: false,
+            ..Settings::default()
+        };
+        let sent = check_and_prepare(&context(&off), request).unwrap();
+        assert_eq!(sent.request().messages[0].content, text);
+    }
+
+    #[test]
     fn data_never_goes_to_a_provider_with_too_low_a_level() {
         let url = "http://127.0.0.1:11434";
         let config = config(url, Some(url));
@@ -469,11 +502,15 @@ mod tests {
             crate::policy::parse("[ai]\nproviders = [\"127.0.0.1:11434\"]\nredact = true\n")
                 .policy
                 .ai;
+        let every_category = crate::ai::levels::Settings {
+            categories: crate::evidence::redact::Category::ALL.to_vec(),
+            ..crate::ai::levels::Settings::default()
+        };
         let context = Context {
             policy_allows: true,
             agent_allowed: true,
             config: &config,
-            rules: Rules::new(&crate::ai::levels::Settings::default(), &policy),
+            rules: Rules::new(&every_category, &policy),
         };
         let passed = check_and_prepare(&context, chat_of(&config, None)).unwrap();
         let sent = &passed.request().messages[0].content;
