@@ -2820,6 +2820,7 @@ mod tests {
         settings.editor.history = crate::config::HistoryMode::Off;
         settings.recording.auto_hosts = "db-*".into();
         settings.terminal.clipboard_history_minutes = 60;
+        settings.hosts.share_keep_seconds = 60;
         let dir = crate::test_dir::TempDir::new();
         for category in Category::ALL {
             let recorded = every_row_of(category, &dir);
@@ -2841,6 +2842,7 @@ mod tests {
             "editor.history",
             "recording.auto_hosts",
             "terminal.clipboard_history_minutes",
+            "hosts.share_keep_seconds",
         ] {
             assert!(!settings_index::resettable(key), "{key}");
             assert_eq!(

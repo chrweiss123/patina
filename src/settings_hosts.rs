@@ -31,9 +31,9 @@ use crate::i18n::{count_text, fill, tr};
 use crate::listwindow;
 use crate::overlay;
 use crate::settings_pages::{
-    button_of, card_row, confirm_row, error_hint, field, muted, page, range_hint, row_label,
-    section, segmented, segmented_of, setting, step_targets, stepper, stepper_value, switch,
-    switch_with, text_area, value_input, SaveTimer,
+    button_of, card_row, confirm_row, error_hint, field, locked_value, muted, page, range_hint,
+    row_label, section, segmented, segmented_of, setting, step_targets, stepper, stepper_value,
+    switch, switch_with, text_area, value_input, SaveTimer,
 };
 use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind};
@@ -1129,9 +1129,13 @@ fn sharing<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message>
         return section(
             title,
             vec![
-                setting(switch_label, hint(), muted(tr("Not allowed").to_owned())),
-                setting(keep_label, hint(), muted(keep)),
-                setting(except_label, hint(), muted(except.to_owned())),
+                setting(
+                    switch_label,
+                    hint(),
+                    locked_value(tr("Not allowed").to_owned()),
+                ),
+                setting(keep_label, hint(), locked_value(keep)),
+                setting(except_label, hint(), locked_value(except.to_owned())),
             ],
         );
     }
@@ -1357,7 +1361,7 @@ fn auto_hosts_rows<'a>(state: &'a State, settings: &'a Settings) -> Vec<Element<
         return vec![setting(
             label,
             Some(crate::settings_pages::policy_hint()),
-            muted(shown.to_owned()),
+            locked_value(shown.to_owned()),
         )];
     }
     let mut rows = vec![setting(

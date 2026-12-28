@@ -500,14 +500,18 @@ pub const ENTRIES: &[Entry] = &[
         Some("Shared ssh connections"),
         "Share one connection per host",
     )
-    .key("hosts.share_connections"),
+    .key("hosts.share_connections")
+    .locked_by(Locked::ConnectionSharing),
     row(
         Hosts,
         Some("Shared ssh connections"),
         "Keep an unused connection open for",
     )
-    .key("hosts.share_keep_seconds"),
-    row(Hosts, Some("Shared ssh connections"), "Not for these hosts").key("hosts.share_except"),
+    .key("hosts.share_keep_seconds")
+    .locked_by(Locked::ConnectionSharing),
+    row(Hosts, Some("Shared ssh connections"), "Not for these hosts")
+        .key("hosts.share_except")
+        .locked_by(Locked::ConnectionSharing),
     part(Hosts, "Live hosts").keywords(&["production", "prod"]),
     row(Hosts, Some("Live hosts"), "Live host pattern").key("broadcast.live_pattern"),
     row(Hosts, Some("Live hosts"), "Try a host name"),

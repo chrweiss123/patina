@@ -551,6 +551,15 @@ pub(crate) fn locked_switch<'a>(on: bool) -> Element<'a, Message> {
     .into()
 }
 
+/// A value the system policy holds, shown as text after the lock.
+pub(crate) fn locked_value<'a>(value: String) -> Element<'a, Message> {
+    record(RecordKind::Locked, "value");
+    row![lock_mark(), muted(value)]
+        .spacing(dim::space_s())
+        .align_y(Alignment::Center)
+        .into()
+}
+
 /// The lock before a control the system policy holds.
 fn lock_mark<'a>() -> Element<'a, Message> {
     tip::tip(

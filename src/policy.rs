@@ -428,6 +428,9 @@ pub enum Locked {
     // Clipboard history
     /// Terminal: the clipboard history (held off).
     ClipboardHistory,
+    // Shared ssh connections
+    /// Hosts: shared ssh connections (`[ssh] connection_sharing`).
+    ConnectionSharing,
 }
 
 impl Policy {
@@ -711,6 +714,8 @@ impl Policy {
             Locked::PersistentSessions => !self.persistent_sessions,
             // Clipboard history
             Locked::ClipboardHistory => !self.clipboard_history,
+            // Shared ssh connections
+            Locked::ConnectionSharing => !self.connection_sharing,
         }
     }
 
