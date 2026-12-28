@@ -30,6 +30,8 @@ pub const MAX_ROWS: usize = 10_000;
 pub const MAX_COLUMNS: usize = 100;
 /// The deepest nesting of JSON arrays and objects read (a deeper text is not offered).
 pub const MAX_DEPTH: usize = 32;
+/// The longest path of a tree row kept, in characters (its start goes: the end names the node).
+pub const MAX_PATH_CHARS: usize = 1000;
 /// Share of CSV data rows (in per cent) that must have as many fields as the header (the
 /// others are ragged: padded or widened).
 const CSV_CONSISTENT_PERCENT: usize = 50;
@@ -394,12 +396,12 @@ fn add_children(json: &Json, path: &str, depth: u16, model: &mut Model) {
             .enumerate()
             .map(|(index, item)| {
                 let name = format!("[{index}]");
-                (format!("{path}{name}"), name, item)
+                (bounded_path(format!("{path}{name}")), name, item)
             })
             .collect(),
         Json::Object(entries) => entries
             .iter()
-            .map(|(key, item)| (join_key(path, key), clean(key), item))
+            .map(|(key, item)| (bounded_path(join_key(path, key)), clean(key), item))
             .collect(),
         _ => return,
     };
@@ -412,6 +414,18 @@ fn add_children(json: &Json, path: &str, depth: u16, model: &mut Model) {
         model.tree.push(TreeNode { depth, name });
         add_children(item, &child_path, depth.saturating_add(1), model);
     }
+}
+
+/// `path` without its start beyond [`MAX_PATH_CHARS`] characters (`…` in its place): every
+/// node below a long key would otherwise repeat it.
+fn bounded_path(path: String) -> String {
+    let count = path.chars().count();
+    if count <= MAX_PATH_CHARS {
+        return path;
+    }
+    std::iter::once('…')
+        .chain(path.chars().skip(count - MAX_PATH_CHARS + 1))
+        .collect()
 }
 
 /// `path.key`, or `path["key"]` for a key that is not a plain name.
@@ -839,6 +853,23 @@ mod tests {
         assert_eq!(model.tree[3].name, "[0]");
         // An array of mixed items is a tree too.
         assert!(table("[1, {\"a\": 2}]").is_tree());
+    }
+
+    #[test]
+    fn a_long_key_does_not_make_every_path_below_it_long() {
+        // Each of the items' paths would repeat the key: 10,000 items under a key of a few
+        // MiB would need tens of GiB.
+        let key = "k ".repeat(5_000);
+        let items = vec!["1"; 1_000].join(",");
+        let model = table(&format!("{{\"{key}\":[{items}]}}"));
+        assert_eq!(model.rows.len(), 1_001);
+        assert!(model
+            .rows
+            .iter()
+            .all(|row| row[0].chars().count() <= MAX_PATH_CHARS));
+        // The end of a path is kept: it names the node.
+        assert!(model.rows[1_000][0].ends_with("\"][999]"));
+        assert!(model.rows[1_000][0].starts_with('…'));
     }
 
     #[test]
