@@ -1,0 +1,78 @@
+# A source plugin (API 3): fetches the open alarms from a server on a timer of its own, with an
+# API token that Patina keeps in the system keyring and adds to the request (the plugin never
+# sees it), and publishes a summary in its channel "alarms" for other plugins. It remembers the
+# alarms it has seen in its key-value store and announces new ones with a notice and a desktop
+# notification; the open alarms show in the header through the example "alarm-hint".
+# alarms.example.com stands for your own monitoring server. Its settings fields (Settings →
+# Plugins → Settings…) choose the path of the list, the severity that counts, the hosts it
+# watches and how often it asks.
+api = 3
+name = "alarm-feed"
+version = "0.3.0"
+title = "Alarm feed"
+title_de = "Alarm-Feed"
+author = "Patina examples"
+description = "Fetches the open alarms from alarms.example.com every minute, announces new ones and publishes them for other plugins."
+description_de = "Holt jede Minute die offenen Alarme von alarms.example.com, meldet neue und veröffentlicht sie für andere Plugins."
+rights = ["network", "channel.publish", "notify"]
+# Its timer never runs more often than a channel takes a value (one in 10 seconds).
+timer_min_interval = 10
+
+[network]
+hosts = ["alarms.example.com"]
+
+[secret]
+label = "API token"
+label_de = "API-Token"
+header = "Authorization"
+prefix = "Bearer "
+hosts = ["alarms.example.com"]
+
+[[setting]]
+key = "path"
+type = "text"
+label = "Path of the alarm list"
+label_de = "Pfad der Alarmliste"
+description = "Where the open alarms are on alarms.example.com."
+description_de = "Wo die offenen Alarme auf alarms.example.com liegen."
+default = "/api/v1/alarms"
+required = true
+max_length = 100
+pattern = "/[A-Za-z0-9/_.-]*"
+
+[[setting]]
+key = "severity"
+type = "choice"
+label = "Count from severity"
+label_de = "Zählen ab Schweregrad"
+description = "Alarms without a severity always count."
+description_de = "Alarme ohne Schweregrad zählen immer."
+options = ["minor", "major", "critical"]
+option_labels = ["Minor", "Major", "Critical"]
+option_labels_de = ["Gering", "Hoch", "Kritisch"]
+default = "minor"
+
+[[setting]]
+key = "hosts"
+type = "list"
+label = "Only these hosts"
+label_de = "Nur diese Hosts"
+description = "Host names or their first part, one per line; empty: every host."
+description_de = "Hostnamen oder ihr erster Teil, einer pro Zeile; leer: alle Hosts."
+max_items = 32
+max_length = 253
+pattern = "[A-Za-z0-9._-]+"
+
+[[setting]]
+key = "interval"
+type = "number"
+label = "Ask every (seconds)"
+label_de = "Abfragen alle (Sekunden)"
+default = 60
+min = 10
+max = 3600
+
+[[channel]]
+name = "alarms"
+description = "Open alarms: count, affected hosts and the highest severity"
+description_de = "Offene Alarme: Anzahl, betroffene Hosts und der höchste Schweregrad"

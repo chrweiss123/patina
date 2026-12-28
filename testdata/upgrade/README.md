@@ -15,8 +15,31 @@ writers, with unusual but valid values in every section.
   `alarm-feed` and `alarm-feed/api-key` with the key `unsigned`.
 - `data/plugins/demo/` and `data/plugin-keys.toml`: a signed API 1 plugin and its remembered key.
 
-The tests in `src/upgrade_fixtures.rs` read these folders with this version. The CI job
-"Upgrade from 1.x" installs the last 1.x release from the package repositories, puts these files
-into a home folder, upgrades to the package of the run and runs `patina --check-config`.
+`2.1.0/config/` and `2.1.0/data/` are the same folders as Patina 2.1.0 wrote them, again every
+file from its own writers (settings through its config writer, plugins through its installer
+from plugin files, the other files through their `save` functions):
+
+- `config.toml`: the 1.0.1 settings with every setting 2.0 and 2.1 added changed from its
+  default (among them `clipboard_history_minutes`, `time_hover`, `settings_width`/`height`/`x`/`y`,
+  `tz:` meter items, a profile's `log_highlight`).
+- `hosts.toml` with the connection types of 2.0 (mosh, telnet with a port, serial, tsh);
+  `snippets.toml`, `layouts.toml`, `rules.toml`, `tunnels.toml`, `broadcast-selections.json`
+  as in 1.0.1 (unchanged formats).
+- `host-info.toml`, `workspaces.toml`, `serial.toml`, `ai-levels.toml`.
+- `plugin-repos.toml`: the repositories of 1.0.1, the first one trusted (`[[trusted_repo]]`), and
+  the signing key of `alarm-feed` trusted (`[[trusted_key]]`).
+- `data/plugins/`: the API 3 examples `alarm-feed` (signed with the test key of seed 7, from the
+  repository "team-tools", network, channel, notifications), `alarm-hint` (reads its channel),
+  `alarm-list` (panel, network) and `github` (switched off), each with the module that answers
+  `{}`; `data/plugin-keys.toml` remembers the key of `alarm-feed`. Their settings values in
+  `config/plugin-settings/`.
+- `data/plugin-data/alarm-list/store.json`: what `alarm-list` stored.
+- `data/library/ops-team/library.json`: a team library with what was last synced (two snippets,
+  one not yet published, and a shared store entry of `alarm-list`); its clone is not included.
+
+The tests in `src/upgrade_fixtures.rs` read these folders with this version. The CI jobs
+"Upgrade from <old>" install the last 1.x and the last 2.1 release from the package
+repositories, put the files of that release into a home folder, upgrade to the package of the
+run and run `patina --check-config`.
 
 Do not edit these files: they stand for what users have on disk.

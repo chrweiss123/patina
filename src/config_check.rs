@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `patina --check-config`: reads the user's settings, lists, colour schemes and plugins as a
+//! `patina --check-config`: reads the user's settings, lists, host info, serial consoles, AI
+//! levels, colour schemes, plugins (with their settings and stored data) and team libraries as a
 //! start does and prints the notices a start would show. Changes none of the user's files (no
 //! migration, no backup); for checks after an upgrade and for bug reports.
 
@@ -33,6 +34,18 @@ pub fn notices(config: &Path, data: Option<&Path>) -> Vec<String> {
     }
     let selections = config.with_file_name(crate::broadcast_saved::FILE_NAME);
     notices.extend(crate::broadcast_saved::Store::open(Some(selections)).1);
+    let info = config.with_file_name(crate::host_info::FILE);
+    let (_, dropped) = crate::host_info_app::read(Some(&info));
+    notices.extend(crate::host_info_app::dropped_notice(dropped));
+    match crate::serial::load(&config.with_file_name(crate::serial::FILE_NAME)) {
+        Ok(parsed) if parsed.dropped > 0 || parsed.newer => notices.push(
+            tr("serial.toml: some lines could not be read and would be lost on the next save.")
+                .to_owned(),
+        ),
+        Ok(_) => {}
+        Err(notice) => notices.push(notice),
+    }
+    notices.extend(crate::ai::levels::load(&crate::ai::levels::path_beside(config)).1);
     if let Some(data) = data {
         let (installed, problems) = crate::plugin::install::list(data);
         notices.extend(
@@ -43,6 +56,17 @@ pub fn notices(config: &Path, data: Option<&Path>) -> Vec<String> {
         // The plugins' settings files are in `<config home>/patina/plugin-settings/`.
         let home = config.parent().and_then(Path::parent).unwrap_or(config);
         for plugin in &installed {
+            match crate::plugin::store::check(data, plugin.name()) {
+                Some(crate::plugin::store::Unreadable::Corrupt(why)) => notices.push(fill(
+                    tr("Plugin “{plugin}”: its stored data cannot be used: {why}"),
+                    &[("plugin", plugin.name()), ("why", &why)],
+                )),
+                Some(crate::plugin::store::Unreadable::Newer(version)) => notices.push(fill(
+                    tr("Plugin “{plugin}”: its stored data is from a newer Patina (format {version}) and is not used."),
+                    &[("plugin", plugin.name()), ("version", &version.to_string())],
+                )),
+                None => {}
+            }
             let path = crate::plugin::settings::values_path(home, plugin.name());
             let loaded = crate::plugin::settings::load(&path, &plugin.manifest.settings);
             notices.extend(loaded.problems.iter().map(|(key, _)| {
@@ -51,6 +75,15 @@ pub fn notices(config: &Path, data: Option<&Path>) -> Vec<String> {
                     &[("plugin", plugin.name()), ("key", key)],
                 )
             }));
+        }
+        let (_, unreadable) =
+            crate::library::store::load_all(&data.join(crate::library::store::DIR));
+        if unreadable > 0 {
+            notices.push(crate::i18n::count_text(
+                unreadable,
+                "1 library folder could not be read; Patina leaves it alone.",
+                "{count} library folders could not be read; Patina leaves them alone.",
+            ));
         }
     }
     notices

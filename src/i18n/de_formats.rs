@@ -37,4 +37,16 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Plugin “{plugin}”: the setting “{key}” is not valid and uses its default.",
         "Plugin „{plugin}“: Die Einstellung „{key}“ ist ungültig und hat ihren Standardwert.",
     ),
+    (
+        "serial.toml: some lines could not be read and would be lost on the next save.",
+        "serial.toml: Einige Zeilen konnten nicht gelesen werden und gingen beim nächsten Speichern verloren.",
+    ),
+    (
+        "Plugin “{plugin}”: its stored data cannot be used: {why}",
+        "Plugin „{plugin}“: Seine gespeicherten Daten sind nicht verwendbar: {why}",
+    ),
+    (
+        "Plugin “{plugin}”: its stored data is from a newer Patina (format {version}) and is not used.",
+        "Plugin „{plugin}“: Seine gespeicherten Daten stammen von einem neueren Patina (Format {version}) und werden nicht verwendet.",
+    ),
 ];
