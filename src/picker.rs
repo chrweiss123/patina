@@ -40,6 +40,9 @@ const PAGE_ROWS: isize = 10;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// Source id of the row offered for a typed host name.
 pub const SOURCE_TYPED: &str = "typed";
+/// Source id prefix of a paired device's row (its fingerprint follows): it opens the device's
+/// kept shells (`remote/shells_app.rs`), never a connection to a host of that name.
+pub const SOURCE_DEVICE: &str = "paired-device:";
 /// Longest host note shown in a row (cut with "…").
 const NOTE_CHARS: usize = 50;
 
@@ -533,6 +536,11 @@ pub fn seen_connection(argv: &[String]) -> Option<Seen> {
     })
 }
 
+/// Whether `host` is the row of a paired device (see [`SOURCE_DEVICE`]).
+pub fn is_device_row(host: &Host) -> bool {
+    matches!(&host.source, SourceId::Other { id, .. } if id.starts_with(SOURCE_DEVICE))
+}
+
 /// Records each connection of a pane once: `last` is what was seen in the pane
 /// before, `current` what runs now. Returns the connection to add to the
 /// history (a new one) and remembers it; when the connection ends, the next one
@@ -643,6 +651,10 @@ impl Picker {
             .into()
         } else if typed {
             text(fill(tr("Connect to {host}"), &[("host", &host.target())]))
+                .size(dim::font_ui())
+                .into()
+        } else if is_device_row(host) {
+            text(fill(tr("Kept shells on “{name}”"), &[("name", &host.name)]))
                 .size(dim::font_ui())
                 .into()
         } else {
