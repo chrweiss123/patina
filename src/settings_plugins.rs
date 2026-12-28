@@ -885,7 +885,11 @@ impl State {
                 if row.blocked {
                     return None;
                 }
-                let form = Form::new(row);
+                // Its page open already (its sidebar asks for it): what was typed stays.
+                let form = match self.form.as_ref().filter(|form| form.plugin == name) {
+                    Some(open) => open.clone(),
+                    None => Form::new(row),
+                };
                 // "Settings…" leads to the settings, if the plugin has any.
                 self.tab = if row.settings.is_empty() && row.secret.is_none() {
                     Tab::Overview
@@ -3853,6 +3857,23 @@ label = "Name"
         short.set_data(data);
         let (_, page) = laid_out(&short);
         assert_eq!(long.height, page.height);
+    }
+
+    #[test]
+    fn asking_for_the_open_page_again_keeps_what_was_typed() {
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            rows: vec![fields_row()],
+            ..Snapshot::default()
+        });
+        let _ = state.update(Msg::OpenSettings("feed".into()));
+        let _ = edit(&mut state, Edit::Number("min-count".into(), "4".into()));
+        let typed = state.form.clone();
+        let _ = state.update(Msg::Tab(Tab::Rights));
+        // The plugin's sidebar asks for its page (`open_settings`) while it is open.
+        let _ = state.update(Msg::OpenSettings("feed".into()));
+        assert_eq!(state.form, typed, "not saved yet, and not lost");
+        assert_eq!(state.tab, Tab::Settings);
     }
 
     #[test]
