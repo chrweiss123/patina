@@ -13,7 +13,9 @@ use iced::widget::pane_grid;
 use iced::{Subscription, Task};
 use patina_link::Fingerprint;
 
+use crate::hosts::{Connect, Host, SourceId};
 use crate::i18n::{fill, tr};
+use crate::picker;
 use crate::remote::devices::page::Shells;
 use crate::remote::paths::shells_client::{refusal_text, Event, RemoteShells};
 use crate::session::{PaneId, Session};
@@ -80,8 +82,12 @@ impl App {
         self.remote_shells.panes.iter().any(|(id, ..)| *id == pane)
     }
 
-    /// The paired devices that are not blocked, for the palette.
+    /// The paired devices that are not blocked, for the palette and the host picker (none
+    /// while the system policy forbids remote access).
     pub(crate) fn remote_shells_devices(&self) -> Vec<(Fingerprint, String)> {
+        if !crate::policy::current().remote.enabled {
+            return Vec::new();
+        }
         self.remote_devices
             .registry()
             .list()
@@ -89,6 +95,33 @@ impl App {
             .filter(|device| !device.blocked)
             .map(|device| (device.fingerprint, device.name))
             .collect()
+    }
+
+    /// The paired devices as rows of the host picker.
+    pub(crate) fn remote_shells_picker_rows(&self) -> Vec<Host> {
+        self.remote_shells_devices()
+            .into_iter()
+            .map(|(fingerprint, name)| Host {
+                name,
+                user: None,
+                source: SourceId::Other {
+                    id: format!("{}{fingerprint}", picker::SOURCE_DEVICE),
+                    label: tr("Paired device").to_owned(),
+                },
+                connect: Connect::Ssh,
+            })
+            .collect()
+    }
+
+    /// The paired device a picker row stands for.
+    pub(crate) fn remote_shells_picked(&self, row: &Host) -> Option<Fingerprint> {
+        let SourceId::Other { id, .. } = &row.source else {
+            return None;
+        };
+        self.remote_shells_devices()
+            .into_iter()
+            .map(|(fingerprint, _)| fingerprint)
+            .find(|fingerprint| *id == format!("{}{fingerprint}", picker::SOURCE_DEVICE))
     }
 
     /// Connects to `device` and shows its kept shells (`None`: closes the list).
@@ -287,6 +320,39 @@ mod tests {
         app.settings_dialog
             .as_ref()
             .and_then(|dialog| dialog.remote_devices.shells.clone())
+    }
+
+    #[test]
+    fn the_host_picker_lists_paired_devices_and_opens_their_shells() {
+        let mut app = crate::test_env::app();
+        pair(&registry(), app.remote_devices.registry(), TrustLevel::Own);
+        let pc_fp = identities()[0].fingerprint();
+        let load = |app: &mut App| {
+            let _ = app.open_picker(None);
+            let id = app.w.picker.as_ref().unwrap().load_id;
+            let _ = app.update(Message::Picker(picker::Msg::Loaded(
+                id,
+                Ok((Vec::new(), Vec::new(), Default::default())),
+            )));
+        };
+        // Forbidden by the policy: no row.
+        let mut policy = crate::policy::Policy::unrestricted();
+        policy.remote.enabled = false;
+        crate::policy::set_policy_for_test(policy);
+        load(&mut app);
+        assert!(app.w.picker.as_ref().unwrap().rows().is_empty());
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        load(&mut app);
+        let picker = app.w.picker.as_ref().unwrap();
+        // The device's name is among the loaded hosts, so presentation mode masks it.
+        assert_eq!(picker.all_hosts().len(), 1);
+        assert_eq!(picker.rows()[0].name, "PC");
+        assert!(picker::is_device_row(&picker.rows()[0]));
+        let _ = app.update(Message::Picker(picker::Msg::Connect));
+        assert!(app.w.picker.is_none());
+        assert_eq!(app.w.tabs.len(), 1, "no connection to a host named PC");
+        let page = shown(&app).expect("the list on the page");
+        assert_eq!(page.device, pc_fp);
     }
 
     #[test]

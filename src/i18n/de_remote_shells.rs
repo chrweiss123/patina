@@ -20,6 +20,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Kept shells on “{name}”…",
         "Gehaltene Shells auf „{name}“ …",
     ),
+    ("Kept shells on “{name}”", "Gehaltene Shells auf „{name}“"),
+    ("Paired device", "Gekoppeltes Gerät"),
     (
         "Remote access is not running: add a relay or turn on the direct path first.",
         "Der Fernzugriff läuft nicht: Füge zuerst ein Relay hinzu oder schalte den Direktweg ein.",
