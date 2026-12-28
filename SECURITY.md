@@ -325,8 +325,9 @@ keep their old limits and behave as before.
   pipes or devices), checked against the plugin's extensions and size limit
   (at most 64 MiB; a file to save is bounded by the 16 MiB answer limit). The
   plugin receives only the chosen file's name, never its path or folder.
-  Background calls cannot open the dialog, and in presentation mode the
-  dialog's paths and names are masked. No separate right is needed because
+  Background calls cannot open the dialog, nor can the answer to a dialog the
+  user cancelled, and in presentation mode the dialog's paths and names are
+  masked. No separate right is needed because
   every use is confirmed by the user; the `files` right for direct access
   remains unavailable.
 

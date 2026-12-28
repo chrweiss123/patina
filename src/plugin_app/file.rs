@@ -490,6 +490,7 @@ impl App {
         };
         if let Some(plugin) = self.plugins.find_mut(name) {
             plugin.busy = true;
+            plugin.file_declined = *outcome == Outcome::Cancelled;
         }
         Ok(self.run_plugin_job(name, Kind::Command, job, pane))
     }
@@ -977,6 +978,22 @@ mod tests {
         reply(&mut app, Kind::Command, r#"{"file":{"open":{}}}"#);
         assert!(app.w.plugin_file.as_ref().unwrap().request.is_save());
         assert_eq!(files_log(&app), [Logged::Refused]);
+    }
+
+    #[test]
+    fn the_answer_to_a_cancelled_dialog_cannot_open_it_again() {
+        let mut app = demo_app(FILES);
+        let open = r#"{"file":{"open":{}}}"#;
+        reply(&mut app, Kind::Command, open);
+        send(&mut app, Msg::Cancel);
+        assert!(app.w.plugin_file.is_none());
+        // The answer to the `file` call with `cancelled` asks again: the user said no, so it is
+        // refused (a plugin could otherwise keep the dialog open for ever).
+        reply(&mut app, Kind::Command, open);
+        assert!(app.w.plugin_file.is_none());
+        // A command the user starts later may ask again.
+        reply(&mut app, Kind::Command, open);
+        assert!(app.w.plugin_file.is_some());
     }
 
     #[test]
