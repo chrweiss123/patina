@@ -21,7 +21,7 @@ use super::fs::{Fs, RealFs, MAX_ENTRIES, MAX_READ};
 use super::history::Ring;
 use super::sample::{self, CpuTimes};
 use super::vpn;
-use super::{CardData, Item, Plan, Proc, Readings, Shown, Slot, Snapshot};
+use super::{CardData, Item, Plan, Proc, Readings, Shown, Slot, Snapshot, ZoneName};
 
 /// Sources read less often than every sample.
 const FILL_EVERY: Duration = Duration::from_secs(30);
@@ -93,6 +93,8 @@ pub struct Sampler {
     discovered: Option<(Instant, Plan)>,
     /// The tunnel types looked up, forgotten at every rediscovery.
     vpn_kinds: vpn::Kinds,
+    /// The time zones of the zone clocks, read once each (`None`: not in the database).
+    pub(crate) zones: HashMap<ZoneName, Option<crate::tzif::Tz>>,
     fill: Option<(Instant, Option<f32>)>,
     battery: Option<(Instant, Option<sample::Battery>)>,
     /// Sources that were slow once, and those no longer read.
@@ -141,6 +143,7 @@ impl Sampler {
             sources: Sources::default(),
             discovered: None,
             vpn_kinds: vpn::Kinds::new(),
+            zones: HashMap::new(),
             fill: None,
             battery: None,
             slow: HashSet::new(),
@@ -539,6 +542,22 @@ impl Sampler {
                 }
                 shown
             }
+            Item::Zone(name) => {
+                let zone = self
+                    .zones
+                    .entry(name)
+                    .or_insert_with(|| crate::tzif::load(name.as_str()));
+                match zone {
+                    Some(zone) => {
+                        let (offset, abbr) = zone.at(wall as i64);
+                        let mut shown = Shown::new(item, crate::clock::fmt_hm(wall, offset));
+                        shown.second = Some(abbr.chars().take(5).collect());
+                        shown.detail = crate::clock::offset_caption(offset);
+                        shown
+                    }
+                    None => Shown::unknown(item),
+                }
+            }
             Item::SelfCpu => {
                 let ticks = fs
                     .read("/proc/self/stat", SMALL)
@@ -794,9 +813,13 @@ fn history_value(
         Item::Load1 | Item::Load5 | Item::Load15 => {
             raw.load.map(|load| (load[load_index(shown.item)], None))
         }
-        Item::CpuFreq | Item::Fan | Item::Uptime | Item::Clock | Item::ClockOther | Item::Vpn => {
-            None
-        }
+        Item::CpuFreq
+        | Item::Fan
+        | Item::Uptime
+        | Item::Clock
+        | Item::ClockOther
+        | Item::Zone(_)
+        | Item::Vpn => None,
         Item::Ssh => shown.text.parse::<f32>().ok().map(|v| (v, None)),
         _ => shown.level.map(|v| (v, None)),
     }
@@ -1412,6 +1435,31 @@ mod tests {
             );
         }
         assert!(touched.contains(&"/proc/stat".to_owned()));
+    }
+
+    #[test]
+    fn zone_clocks_show_their_zone_and_unknown_zones_a_dash() {
+        let fs = machine();
+        let mut sampler = Sampler::new();
+        let berlin = ZoneName::new("Europe/Berlin").unwrap();
+        // The zone as read from the database, without depending on this computer's.
+        sampler
+            .zones
+            .insert(berlin, Some(crate::tzif::tests::berlin()));
+        let plan = plan(&["tz:Europe/Berlin", "tz:Nowhere/Nothing"]);
+        let readings = sampler.sample(&fs, &plan, Instant::now(), 1_798_082_100, STALE);
+        let clock = readings.get(Item::Zone(berlin)).unwrap();
+        assert_eq!(clock.text, "04:15");
+        assert_eq!(clock.second.as_deref(), Some("CET"));
+        assert_eq!(clock.detail, "+01");
+        let nowhere = Item::Zone(ZoneName::new("Nowhere/Nothing").unwrap());
+        assert!(readings.get(nowhere).unwrap().is_unknown());
+        assert!(
+            fs.take().is_empty(),
+            "zone clocks read nothing of /proc or /sys"
+        );
+        let tip = super::super::view::tooltip(&readings, &plan.items);
+        assert!(tip.contains("Europe/Berlin: 04:15 CET (+01)"), "{tip}");
     }
 
     #[test]

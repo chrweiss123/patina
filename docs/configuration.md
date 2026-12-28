@@ -47,6 +47,7 @@ log_highlight = false      # colour IPs, hashes, URLs, timestamps, error words (
 ioc_files = []             # IOC lists (.txt / .csv, absolute or ~/), at most 16; never exported
 git_info = true            # branch, changes, ahead/behind, last commit in local panes' header (read-only git)
 csv_formula_guard = true   # table view's CSV copy: ' before cells starting with = + - @ tab CR (spreadsheet formulas)
+time_hover = true          # pointer over a timestamp: it in UTC and local time (see Time zones)
 
 [editor]                   # the input editor, see Input editor
 enabled = false            # true: new panes start with it; Ctrl+Shift+J toggles it per pane
@@ -96,8 +97,8 @@ idle_minutes = 15          # guests end after this long without typing in Patina
 [meter]                    # performance meter in the title bar
 enabled = false
 interval_ms = 2000         # 500 to 60000
-items = ["cpu", "load1", "ram", "net", "vpn", "clock"]   # order = shown order
-# more: cpu_cores cpu_freq load5 load15 swap psi_cpu psi_mem psi_io "net:<interface>"
+items = ["cpu", "load1", "ram", "net", "vpn", "clock", "clock_other"]   # order = shown order
+# more: cpu_cores cpu_freq load5 load15 swap psi_cpu psi_mem psi_io "net:<interface>" "tz:<zone>"
 #       disk disk_fill temp fan gpu gpu_temp battery uptime clock_other self_cpu self_ram ssh
 clock = "utc"              # "utc" or "local"; clock_other shows the other one
 vpn_interfaces = ["cscotun*", "tun*", "vpn*", "wg*"]

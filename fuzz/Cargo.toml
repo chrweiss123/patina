@@ -508,3 +508,17 @@ path = "fuzz_targets/relay_invite.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "timestamp"
+path = "fuzz_targets/timestamp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tzif"
+path = "fuzz_targets/tzif.rs"
+test = false
+doc = false
+bench = false
