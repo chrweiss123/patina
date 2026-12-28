@@ -11,7 +11,19 @@ name: Checks
 on:
   push:
     branches: ['paket-*', 'p[0-9]*-*']
-    paths-ignore: ['docs/**', '**.md']
+    # Not for the documentation alone, except the files built into the binary and checked by
+    # its tests (include_str!; ci/test_workflows.py keeps this list complete).
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!*.md'
+      - 'CHANGELOG.md'
+      - 'docs/colour-schemes.md'
+      - 'docs/compatibility.md'
+      - 'docs/configuration.md'
+      - 'docs/formats.md'
+      - 'docs/policy.md'
+      - 'docs/plugins/tutorial/hello-plugin/manifest.toml'
   pull_request:
   workflow_dispatch:
   workflow_call:
