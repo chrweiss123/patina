@@ -1071,7 +1071,10 @@ every key.
 - **VPN for a pane.** A pane VPN runs that pane's shell in an unprivileged user,
   network and mount namespace (no root, no setuid helper). Inside it there are
   only the loopback device and the tunnel device with the routes of the
-  profile's AllowedIPs, so nothing leaves the pane while the tunnel is down. The
+  profile's AllowedIPs, so nothing leaves the pane while the tunnel is down. It
+  separates the network, not local services: socket files of programs outside
+  (an ssh ControlMaster opened outside the pane, D-Bus, `systemd-run --user`)
+  stay reachable and send over the normal network. The
   WireGuard packets are encrypted by Patina (boringtun) and sent only to the
   endpoints of the profile the user started. DNS inside the pane uses the
   profile's servers through a `resolv.conf` mounted only inside the namespace;
