@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Stage 2, the documentation: two mdBook books (a pinned release binary with a verified
+# checksum) in one site, the relative links of the README and of every page, and the tutorial
+# plugin. On a push that changes the documentation (or what it is built from), and called by
+# ci.yml for pull requests to main, main, tags and the nightly run; the release job publishes
+# its artifact "docs".
+name: Docs
+
+on:
+  push:
+    branches: ['paket-*', 'p[0-9]*-*']
+    paths:
+      - 'docs/**'
+      - '**.md'
+      - 'examples/plugins/sdk/**'
+      - 'ci/check_*.py'
+      - '.github/workflows/docs.yml'
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.workflow == 'Docs' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref_type != 'tag' }}
+
+env:
+  # Keep RUST_TOOLCHAIN in step with ci.yml (ci/test_workflows.py checks it).
+  RUST_TOOLCHAIN: '1.93.1'
+  # A pinned mdBook release binary, verified checksum (the same as the asset digest GitHub
+  # lists for the release).
+  MDBOOK_VERSION: '0.5.4'
+  MDBOOK_SHA256: 3f28de05dafca9d0f2eab99c662116b0e37b89b1d96a08f8f430b9eeae958cd7
+
+jobs:
+  plugin-docs:
+    name: 2 · Documentation (handbook and plugin book)
+    # The handbook (docs/, the user documentation) at its root and the plugin documentation
+    # (docs/plugins) below plugins/, with the rustdoc of the plugin SDK in plugins/api/. Every
+    # relative link and #fragment of the site is checked (ci/check_links.py), every page of
+    # docs/ must be in the handbook's SUMMARY.md and README.md (ci/check_book.py), and the
+    # tutorial plugin of the plugin book is tested and built against the SDK of this commit. The
+    # release job publishes the artifact at https://chrweiss123.github.io/patina/docs/. The job
+    # id stays plugin-docs (the release job needs it).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
+          rustup default "$RUST_TOOLCHAIN"
+      - name: Install mdBook (pinned version, verified checksum)
+        run: |
+          bash ci/fetch-tool.sh \
+            "https://github.com/rust-lang/mdBook/releases/download/v${MDBOOK_VERSION}/mdbook-v${MDBOOK_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+            "$MDBOOK_SHA256" mdbook
+      # The README is short and links into docs/: every relative link and anchor must resolve.
+      - name: Relative links of the README and the documentation
+        run: |
+          python3 -I -B ci/check_md_links.py README.md SECURITY.md RELEASING.md ROADMAP.md \
+            examples/plugins/README.md fuzz/README.md docs/*.md
+      - name: Every page is in the handbook (ci/check_book.py)
+        run: python3 -I -B ci/check_book.py docs
+      - name: Build the handbook
+        run: |
+          # A warning of mdBook (such as text in <angle brackets> taken for an HTML tag, which
+          # hides it on the page) fails the job.
+          mdbook build docs --dest-dir "$RUNNER_TEMP/docs" 2>&1 | tee "$RUNNER_TEMP/handbook.log"
+          if grep -q ' WARN ' "$RUNNER_TEMP/handbook.log"; then
+            echo "::error::mdBook warned about the handbook (above)"
+            exit 1
+          fi
+          # mdBook copies every file of its source folder that is not Markdown: the plugin
+          # book's sources (built on their own below) and book.toml are no pages.
+          rm -rf "$RUNNER_TEMP/docs/plugins" "$RUNNER_TEMP/docs/book.toml"
+          test -f "$RUNNER_TEMP/docs/index.html"
+          test -f "$RUNNER_TEMP/docs/getting-started.html"
+          # An include mdBook could not resolve stays in the page as written.
+          if grep -rl '{{#include' "$RUNNER_TEMP/docs"; then
+            echo "::error::an {{#include}} of the handbook was not resolved"
+            exit 1
+          fi
+      - name: Build the plugin book
+        run: |
+          mdbook build docs/plugins --dest-dir "$RUNNER_TEMP/docs/plugins" 2>&1 | tee "$RUNNER_TEMP/plugin-book.log"
+          if grep -q ' WARN ' "$RUNNER_TEMP/plugin-book.log"; then
+            echo "::error::mdBook warned about the plugin book (above)"
+            exit 1
+          fi
+          if grep -rl '{{#include' "$RUNNER_TEMP/docs/plugins"; then
+            echo "::error::an {{#include}} of the plugin book was not resolved"
+            exit 1
+          fi
+      - name: Build the API reference (rustdoc of the plugin SDK)
+        working-directory: examples/plugins
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo doc --locked --no-deps -p patina-plugin-sdk
+          cp -R target/doc "$RUNNER_TEMP/docs/plugins/api"
+          # rustdoc of one crate has no index.html at its root (its help and settings pages link
+          # there): one that leads to the crate.
+          printf '%s\n' '<!DOCTYPE html>' '<meta charset="utf-8">' \
+            '<meta http-equiv="refresh" content="0; url=patina_plugin_sdk/index.html">' \
+            '<title>patina_plugin_sdk</title>' \
+            '<a href="patina_plugin_sdk/index.html">patina_plugin_sdk</a>' \
+            > "$RUNNER_TEMP/docs/plugins/api/index.html"
+      - name: Check the links
+        run: |
+          python3 -I -B ci/check_links.py "$RUNNER_TEMP/docs" --site-url /patina/docs/ \
+            --no-fragments 'plugins/api/*' --no-fragments print.html \
+            --no-fragments plugins/print.html
+      - name: Test and build the tutorial plugin (with the SDK of this commit)
+        env:
+          RUSTFLAGS: -D warnings
+        run: |
+          work="$RUNNER_TEMP/hello-plugin"
+          cp -R docs/plugins/tutorial/hello-plugin "$work"
+          sdk="$GITHUB_WORKSPACE/examples/plugins/sdk"
+          sed -i "s|^patina-plugin-sdk = .*|patina-plugin-sdk = { path = \"$sdk\" }|" "$work/Cargo.toml"
+          grep -q "path = \"$sdk\"" "$work/Cargo.toml"
+          cd "$work"
+          cargo test
+          cargo build --release --target wasm32-unknown-unknown
+          ls -la target/wasm32-unknown-unknown/release/hello_plugin.wasm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs
+          path: ${{ runner.temp }}/docs
+          if-no-files-found: error

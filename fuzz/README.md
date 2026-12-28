@@ -1,9 +1,10 @@
 # Fuzzing
 
 Fuzz targets for the parts of Patina that read input it does not control: program
-output, its own files and pasted or typed text. They run in CI (job `fuzz` in
-`.github/workflows/ci.yml`): about two minutes per target on every push, pull request
-and manual run, fifteen minutes per target in the weekly scheduled run.
+output, its own files and pasted or typed text. Every push runs them over their seeds on
+stable (`tests/seeds.rs`, job "Fuzz targets over their seeds" in
+`.github/workflows/checks.yml`). The full CI (`.github/workflows/ci.yml`, four shard jobs)
+fuzzes each about two minutes, the nightly run (`nightly.yml`) fifteen minutes.
 
 Targets (60):
 

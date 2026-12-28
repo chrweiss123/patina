@@ -1,0 +1,259 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Stage 5, signing and publishing, called by ci.yml after every other job of a v* tag passed:
+# signed as a GitHub release (its description made from the version's section of
+# CHANGELOG.md by ci/release_notes.py), and the package repositories, the official plugin
+# repository and the documentation (branch gh-pages) updated.
+# With dry_run (ci.yml, workflow_dispatch input release_dry_run) the same job runs on the
+# artifacts of its run without the environment "release": no secret, nothing signed or
+# published, a read-only token.
+name: Release
+
+on:
+  workflow_call:
+    inputs:
+      dry_run:
+        type: boolean
+        default: false
+
+jobs:
+  release:
+    name: Sign and publish
+    # Only plain versions (vX.Y.Z) are released; a pre-release tag (vX.Y.Z-alpha.N, -beta.N,
+    # -rc.N: any tag with a '-') is tested from the artifacts of its run (RELEASING.md,
+    # section 3).
+    runs-on: ubuntu-latest
+    # Only this job sees the signing secrets and may write: the release, the branch gh-pages
+    # with the package repositories, and one commit on main with the AUR PKGBUILD. contents:
+    # write covers all three; nothing else is granted.
+    # The environment requires manual approval and only applies to v* tags; the caller job
+    # grants contents: write (the dry run's caller does not).
+    environment: ${{ !inputs.dry_run && 'release' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history: the last step checks that the tag commit is on main.
+          fetch-depth: 0
+      - name: 'Dry run: the tag of the version in Cargo.toml'
+        if: inputs.dry_run
+        run: echo "DRY_RUN_TAG=v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)" >> "$GITHUB_ENV"
+      # Before anything is signed or published: no release without its CHANGELOG section.
+      - name: Release notes from the CHANGELOG
+        run: python3 -I -B ci/release_notes.py "${DRY_RUN_TAG:-$GITHUB_REF_NAME}" > "$RUNNER_TEMP/notes.md"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arch-package
+          path: out
+      # Not into out/: the database is signed with the repository key, not published as a file.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arch-repo
+          path: arch-repo
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            minisign apt-utils createrepo-c rpm gnupg
+      - name: Sign and cross-check with the built-in key
+        if: ${{ !inputs.dry_run }}
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          umask 077
+          keyfile=$(mktemp)
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$keyfile"
+          for file in out/*; do
+            printf '%s\n' "$MINISIGN_PASSWORD" \
+              | minisign -S -s "$keyfile" -m "$file" -t "Patina ${GITHUB_REF_NAME}"
+            # The public key built into the app must confirm the signature.
+            minisign -V -p assets/minisign.pub -m "$file"
+          done
+          ls -la out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: binary
+          path: bin
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plugin-examples-raw
+          path: plugin-examples-raw
+      - name: Build the official plugin repository
+        if: ${{ !inputs.dry_run }}
+        # The example plugins, packed and signed with the release key (the official repository's
+        # key built into Patina), listed in index.json, signed and checked with
+        # assets/minisign.pub. Published with the package repositories below at
+        # https://chrweiss123.github.io/patina/plugins/ (plain versions only). Not in out/:
+        # these are no release assets.
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          umask 077
+          keys=$(mktemp -d)
+          trap 'rm -rf "$keys"' EXIT
+          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$keys/release.key"
+          printf '%s\n' "$MINISIGN_PASSWORD" > "$keys/pass"
+          umask 022
+          sh ci/plugin-repo.sh "$GITHUB_WORKSPACE/bin/patina" plugin-examples-raw \
+            "$RUNNER_TEMP/site-extra/plugins" "$keys/release.key" assets/minisign.pub "$keys/pass"
+      - name: The documentation
+        # The handbook, the plugin book and the SDK's API reference of the job plugin-docs,
+        # published with the package repositories below at
+        # https://chrweiss123.github.io/patina/docs/ (plain versions only).
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docs
+          path: ${{ runner.temp }}/site-extra/docs
+      - name: Create release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          # Re-runnable: when a later step failed, "Re-run failed jobs" continues without a new
+          # tag (it keeps this run's packages; minisign signatures are deterministic). The
+          # repositories and the PKGBUILD below are built from out/, so an existing release
+          # must be published and carry every file of out/ with the same bytes.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            redo="delete the release $GITHUB_REF_NAME, then re-run"
+            if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft -q .isDraft)" != false ]; then
+              echo "::error::The release $GITHUB_REF_NAME is a draft (an upload was cut off?): $redo."
+              exit 1
+            fi
+            existing="$RUNNER_TEMP/existing-release"
+            rm -rf "$existing"
+            mkdir -p "$existing"
+            gh release download "$GITHUB_REF_NAME" -D "$existing"
+            for file in out/*; do
+              name=${file#out/}
+              if ! cmp -s "$file" "$existing/$name"; then
+                echo "::error::The release $GITHUB_REF_NAME has no $name with the bytes of this run (packages built again?): $redo."
+                exit 1
+              fi
+            done
+            rm -rf "$existing"
+            echo "::notice::The release $GITHUB_REF_NAME exists already with the files of this run: not created again."
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag \
+              --title "Patina $version" --notes-file "$RUNNER_TEMP/notes.md" out/*
+          fi
+      - name: Update the package repositories (gh-pages)
+        if: ${{ !inputs.dry_run }}
+        # packaging/repo/publish.sh with the repository key: this release and the two previous
+        # ones (each checked with minisign), signed, checked with the public key in the
+        # repository and pushed as the only commit of gh-pages. Only plain versions whose tag
+        # commit is on main and that are the newest release; before the AUR step, which leaves
+        # the tag's checkout.
+        id: repos
+        env:
+          REPO_GPG_SECRET_KEY: ${{ secrets.REPO_GPG_SECRET_KEY }}
+          REPO_GPG_PASSWORD: ${{ secrets.REPO_GPG_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          GNUPGHOME=$(mktemp -d)
+          REPO_PASSFILE=$(mktemp)
+          export GNUPGHOME REPO_PASSFILE
+          trap 'gpgconf --kill all; rm -rf "$GNUPGHOME" "$REPO_PASSFILE"' EXIT
+          printf '%s\n' "$REPO_GPG_PASSWORD" > "$REPO_PASSFILE"
+          printf '%s\n' "$REPO_GPG_SECRET_KEY" | gpg --batch --quiet --pinentry-mode loopback \
+            --passphrase-file "$REPO_PASSFILE" --import
+          umask 022
+          REPO_PUSH=1 SITE_EXTRA="$RUNNER_TEMP/site-extra" \
+            sh packaging/repo/publish.sh "$GITHUB_REF_NAME" out arch-repo "$RUNNER_TEMP/site"
+      - name: Update the AUR PKGBUILD on main
+        if: ${{ !inputs.dry_run }}
+        # A commit of its own on main with the bot identity that changes only pkgver, pkgrel and
+        # sha256sums (update.sh refuses anything else), from the tarball signed and published
+        # above. Pushed with the job's token: no new rights, and such a push starts no workflow
+        # run. Only plain versions (no -alpha/-beta/-rc) whose tag commit is on main.
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          case "$version" in
+            *[!0-9.]*) echo "Not a plain version: the PKGBUILD stays as it is."; exit 0 ;;
+          esac
+          tarball="out/patina-$version-x86_64-linux.tar.gz"
+          minisign -V -p assets/minisign.pub -m "$tarball"
+          for attempt in 1 2 3; do
+            git fetch --no-tags -q origin main
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then
+              echo "::warning::The tag is not on main: the PKGBUILD stays as it is."
+              exit 0
+            fi
+            git checkout -q --detach FETCH_HEAD
+            sh packaging/arch/update.sh "$version" "$tarball"
+            if git diff --quiet; then
+              echo "The PKGBUILD is up to date."
+              exit 0
+            fi
+            changed=$(git diff --name-only)
+            if [ "$changed" != packaging/arch/PKGBUILD ]; then
+              echo "::error::Unexpected changes: $changed"
+              exit 1
+            fi
+            git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -q -m "AUR PKGBUILD: patina-bin $version" -- packaging/arch/PKGBUILD
+            git show --stat HEAD
+            if git push origin HEAD:refs/heads/main; then
+              exit 0
+            fi
+            echo "main moved on (attempt $attempt); trying again."
+          done
+          echo "::error::Could not push the PKGBUILD to main."
+          exit 1
+      - name: Check that the Pages site serves the new version
+        # Pages builds the site from gh-pages within minutes. Only a warning: if no build
+        # started, start it under Settings, Pages (or POST repos/<repo>/pages/builds).
+        if: steps.repos.outputs.pushed != ''
+        continue-on-error: true
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          url="https://chrweiss123.github.io/patina/apt/dists/stable/main/binary-amd64/Packages"
+          for attempt in $(seq 1 20); do
+            if curl -fsSL "$url" 2>/dev/null | grep -qx "Version: $version"; then
+              echo "The Pages site serves $version (attempt $attempt)."
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::warning::$url does not list $version after 10 minutes: check the Pages build."
+      - name: Check that the Pages site serves the handbook
+        if: steps.repos.outputs.pushed != ''
+        continue-on-error: true
+        run: |
+          url="https://chrweiss123.github.io/patina/docs/"
+          for attempt in $(seq 1 20); do
+            if curl -fsSI "$url" >/dev/null 2>&1; then
+              echo "The Pages site serves the handbook (attempt $attempt)."
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::warning::$url does not answer after 10 minutes: check the Pages build."
+      - name: Check that the Pages site serves the official plugin repository
+        if: steps.repos.outputs.pushed != ''
+        continue-on-error: true
+        run: |
+          generated=$(git log -1 --format=%ct "$GITHUB_SHA")
+          url="https://chrweiss123.github.io/patina/plugins/index.json"
+          for attempt in $(seq 1 20); do
+            if curl -fsSL "$url" 2>/dev/null | grep -q "\"generated\": *$generated\b"; then
+              echo "The Pages site serves the plugin list of this release (attempt $attempt)."
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::warning::$url is not the list of this release after 10 minutes: check the Pages build."
+      - name: 'Dry run: what a release would sign and publish'
+        if: inputs.dry_run
+        run: |
+          ls -la out arch-repo plugin-examples-raw "$RUNNER_TEMP/site-extra/docs"
+          test -n "$(ls out)"
+          test -f "$RUNNER_TEMP/site-extra/docs/index.html"
+          head -n 20 "$RUNNER_TEMP/notes.md"

@@ -3,13 +3,14 @@
 cache step of a job whose artifacts reach the release job, directly or through another job,
 is skipped on tag builds. python3 -I -m unittest discover -s ci (standard library only)."""
 
+import glob
 import os
 import re
 import unittest
 
-WORKFLOW = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows",
-                        "ci.yml")
+WORKFLOWS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows")
 NO_CACHE_ON_TAGS = "if: github.ref_type != 'tag'"
+CACHES = ("actions/cache@", "Swatinem/rust-cache@")
 
 
 def jobs(text):
@@ -67,8 +68,15 @@ def feeding_release(all_jobs):
 
 class ReleaseCaches(unittest.TestCase):
     def setUp(self):
-        with open(WORKFLOW, encoding="utf-8") as file:
-            self.jobs = jobs(file.read())
+        # The jobs of every workflow file; the release job lives in release.yml (ci.yml only
+        # calls it: a job without steps), its artifacts come from ci.yml and docs.yml.
+        self.jobs = {}
+        for path in sorted(glob.glob(os.path.join(WORKFLOWS, "*.yml"))):
+            with open(path, encoding="utf-8") as file:
+                for name, steps in jobs(file.read()).items():
+                    if steps:
+                        self.assertNotIn(name, self.jobs, f"job {name} in two workflow files")
+                        self.jobs[name] = steps
 
     def test_the_jobs_that_feed_the_release_are_found(self):
         feeding = feeding_release(self.jobs)
@@ -81,7 +89,7 @@ class ReleaseCaches(unittest.TestCase):
         caches = 0
         for job in sorted(feeding_release(self.jobs)):
             for step in self.jobs[job]:
-                if "actions/cache@" not in step:
+                if not any(cache in step for cache in CACHES):
                     continue
                 caches += 1
                 self.assertIn(NO_CACHE_ON_TAGS, step,
