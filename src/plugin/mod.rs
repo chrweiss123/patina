@@ -17,6 +17,7 @@ pub mod archive;
 pub mod channels;
 pub mod display;
 pub mod exchange;
+pub mod extend;
 pub mod file;
 pub mod form;
 pub mod install;
@@ -83,6 +84,22 @@ pub enum Right {
     /// Sidebars of its own, drawn by Patina from the elements it describes (API 3; see
     /// `ui.rs`).
     Panel,
+    /// Entries of its own in a pane's context menu; a click hands it whether the pane is live
+    /// (API 4, `[[menu]]` with `on = "pane"`; see `extend.rs`).
+    MenuPane,
+    /// Entries in the context menu while text is selected; a click hands it the selection
+    /// (API 4, `on = "selection"`).
+    MenuSelection,
+    /// Entries in the context menu for a host name: the one under the pointer, else the pane's
+    /// host; a click hands it that name (API 4, `on = "host"`).
+    MenuHost,
+    /// A card while the pointer rests on a host name in the output: the plugin gets that name
+    /// and answers with the card's text (API 4).
+    HoverHost,
+    /// Badges in the header row of panes to the hosts it names (API 4).
+    PaneBadge,
+    /// Default shortcuts for its commands, which the user can change (API 4).
+    Shortcut,
     /// Known, never granted in this version.
     Files,
     /// Known, never granted in this version.
@@ -90,7 +107,7 @@ pub enum Right {
 }
 
 impl Right {
-    pub const ALL: [Right; 16] = [
+    pub const ALL: [Right; 22] = [
         Right::Palette,
         Right::Status,
         Right::Hosts,
@@ -105,6 +122,12 @@ impl Right {
         Right::PaneGit,
         Right::Notify,
         Right::Panel,
+        Right::MenuPane,
+        Right::MenuSelection,
+        Right::MenuHost,
+        Right::HoverHost,
+        Right::PaneBadge,
+        Right::Shortcut,
         Right::Files,
         Right::Programs,
     ];
@@ -126,6 +149,12 @@ impl Right {
             Right::PaneGit => "pane.git",
             Right::Notify => "notify",
             Right::Panel => "panel",
+            Right::MenuPane => "menu.pane",
+            Right::MenuSelection => "menu.selection",
+            Right::MenuHost => "menu.host",
+            Right::HoverHost => "hover.host",
+            Right::PaneBadge => "pane.badge",
+            Right::Shortcut => "shortcut",
             Right::Files => "files",
             Right::Programs => "programs",
         }
@@ -151,6 +180,8 @@ impl Right {
                 | Right::Network
                 | Right::RuleEvents
                 | Right::PaneGit
+                | Right::MenuSelection
+                | Right::HoverHost
         )
     }
 
@@ -176,6 +207,12 @@ impl Right {
             Right::PaneGit => tr("Git branch and remote of the active pane"),
             Right::Notify => tr("Desktop notifications"),
             Right::Panel => tr("Sidebars of its own"),
+            Right::MenuPane => tr("Entries in the context menu of a pane"),
+            Right::MenuSelection => tr("Entries in the context menu for the selection"),
+            Right::MenuHost => tr("Entries in the context menu for a host name"),
+            Right::HoverHost => tr("Cards on host names under the pointer"),
+            Right::PaneBadge => tr("Badges in the header of panes"),
+            Right::Shortcut => tr("Shortcuts for its commands"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Run programs"),
         }
@@ -198,6 +235,12 @@ impl Right {
             Right::PaneGit => tr("Git"),
             Right::Notify => tr("Notify"),
             Right::Panel => tr("Sidebars"),
+            Right::MenuPane => tr("Pane menu"),
+            Right::MenuSelection => tr("Selection menu"),
+            Right::MenuHost => tr("Host menu"),
+            Right::HoverHost => tr("Host cards"),
+            Right::PaneBadge => tr("Badges"),
+            Right::Shortcut => tr("Shortcuts"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Programs"),
         }
