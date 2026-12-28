@@ -39,7 +39,9 @@ impl App {
         if self.present.on || self.clip_minutes() == 0 {
             return;
         }
-        self.clips.borrow_mut().push(text, Instant::now());
+        self.clips
+            .borrow_mut()
+            .push(text, Instant::now(), crate::clock::now_secs());
     }
 
     /// Forgets the expired entries, and all of them while the history is off.
@@ -49,7 +51,11 @@ impl App {
         if minutes == 0 {
             clips.clear();
         } else {
-            clips.expire(Instant::now(), Duration::from_secs(u64::from(minutes) * 60));
+            clips.expire(
+                Instant::now(),
+                crate::clock::now_secs(),
+                Duration::from_secs(u64::from(minutes) * 60),
+            );
         }
     }
 
