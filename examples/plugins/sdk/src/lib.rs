@@ -51,10 +51,10 @@
 //! badges in pane headers ([`Response::pane_badges`]) and default shortcuts of commands.
 //!
 //! The manifest's `api` decides what Patina sends and accepts, not this crate: a plugin built
-//! with this version may keep `api = 2` (or 1) in its manifest and simply not use what API 3
-//! added. Patina then sends requests of that version, and refuses an answer with anything of
-//! API 3 in it. The [`store`] functions are the only imports of a module, and only an `api = 3`
-//! plugin may use them.
+//! with this version may keep an older `api` (3, 2 or 1) in its manifest and simply not use what
+//! later versions added. Patina then sends requests of that version, and refuses (or ignores)
+//! anything of a later version in an answer. The [`store`] functions are the only imports of a
+//! module, and only a plugin of API 3 or later may use them.
 //!
 //! What Patina does with the answer depends on the rights the user granted: everything is checked
 //! again on Patina's side, so the limits ([`limits`]) are there to help, not to trust.
@@ -1061,6 +1061,44 @@ mod tests {
                 {"text": "3 open", "level": "warning", "tip": "Open alarms"},
                 {"text": "ok", "level": "ok"}
             ]})
+        );
+        let host: Request = serde_json::from_str(
+            r#"{"api":4,"call":"menu","menu":"ping","on":"host","live":true,"host":"web01","lang":"en"}"#,
+        )
+        .unwrap();
+        assert_eq!(host.call(), Call::Menu("ping"));
+        assert_eq!(
+            (host.on.as_deref(), host.host.as_deref(), host.live),
+            (Some("host"), Some("web01"), Some(true))
+        );
+        let mut long = extend::Card::new("web01");
+        for _ in 0..=extend::MAX_CARD_LINES {
+            long = long.line("x");
+        }
+        assert_eq!(long.lines.len(), extend::MAX_CARD_LINES);
+    }
+
+    #[test]
+    fn header_counters_and_publish_of_api_four() {
+        let mut header = display::Header::new("", display::Tone::Error)
+            .counter(2, panel::Color::Danger)
+            .counter(1, panel::Color::Orange);
+        assert_eq!(
+            serde_json::to_value(Response::header(Some(header.clone()))).unwrap(),
+            serde_json::json!({"actions": [{"header": {"text": "", "level": "error",
+                "counters": [{"count": 2, "color": "danger"}, {"count": 1, "color": "orange"}]}}]})
+        );
+        for count in 0..10 {
+            header = header.counter(count, panel::Color::Default);
+        }
+        assert_eq!(header.counters.len(), display::MAX_COUNTERS);
+        let publish = Response::panel(Vec::new()).with_actions(vec![Action::Publish {
+            channel: "alerts".into(),
+            data: serde_json::json!({"open": 3}),
+        }]);
+        assert_eq!(
+            serde_json::to_value(publish).unwrap(),
+            serde_json::json!({"panel": [], "actions": [{"publish": {"channel": "alerts", "data": {"open": 3}}}]})
         );
     }
 

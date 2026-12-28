@@ -4,7 +4,8 @@
 //! back as a `panel` call with a [`PanelEvent`] ([`Request::panel_event`](crate::Request)); the
 //! answer is a new tree ([`Response::panel`](crate::Response::panel)), actions
 //! ([`Action::OpenHost`](crate::Action::OpenHost), `Input`, `Command`, `OpenPanel`, and
-//! `Notice`, `Header`, `Notify` as in other answers), or both; timers
+//! `Notice`, `Header`, `Notify` as in other answers; API 4: `OpenSettings`, `Copy`, `Publish`),
+//! or both; timers
 //! ([`Response::timer`](crate::Response::timer)) as in any answer.
 //! The chapter "Sidebars" of the plugin book describes every key.
 //!
@@ -546,10 +547,11 @@ impl Table {
         }
     }
 
-    /// Rows unfold their details in `columns` columns and their actions in place (API 4).
+    /// Rows unfold their details in `columns` columns (1 to 4) and their actions in place (API 4).
     pub fn expandable(mut self, columns: u16) -> Self {
         self.expandable = true;
-        self.detail_columns = Some(columns);
+        // Patina refuses the whole tree for a value out of range.
+        self.detail_columns = Some(columns.clamp(1, 4));
         self
     }
 
@@ -705,6 +707,8 @@ mod tests {
         );
         assert_eq!(tree[3]["expandable"], true);
         assert_eq!(tree[3]["detail_columns"], 3);
+        let wide = Table::new("w", vec![Column::new("a", "A")]).expandable(9);
+        assert_eq!(wide.detail_columns, Some(4));
         assert_eq!(
             tree[3]["actions"][0],
             json!({"id": "go", "label": "Go", "color": "accent"})

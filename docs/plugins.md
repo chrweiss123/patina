@@ -365,5 +365,6 @@ a small Rust SDK, `pack.sh` and six example plugins: `hosts-list` (a host source
 suggests a rule), `send-selection` (sends the selection to the next pane), `alarm-feed` and
 `alarm-hint` (fetch alarms with an API token and share them in a channel), `github` (see
 above) and `alarm-list` (a template for real plugins with a sidebar table, a filter editor, a
-poll timer and the store). All of them use plugin API 3. `patina --check-plugin` checks a packed
+poll timer and the store; it also shows what plugin API 4 adds). alarm-list uses plugin API 4,
+the others API 3. `patina --check-plugin` checks a packed
 plugin without installing it.

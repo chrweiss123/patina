@@ -95,8 +95,11 @@ impl Card {
         }
     }
 
+    /// One more line; past [`MAX_CARD_LINES`] it is left out, since Patina would refuse the card.
     pub fn line(mut self, line: &str) -> Self {
-        self.lines.push(line.to_owned());
+        if self.lines.len() < MAX_CARD_LINES {
+            self.lines.push(line.to_owned());
+        }
         self
     }
 

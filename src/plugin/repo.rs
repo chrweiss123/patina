@@ -60,10 +60,11 @@ pub fn official_key() -> &'static str {
 }
 
 /// The version of this Patina for `min_patina`. A build with this module has repositories, so it
-/// counts as at least [`MIN_PATINA`] (also while the version number of a development build still
-/// names the release before).
+/// counts as at least [`MIN_PATINA`], and a build that speaks plugin API [`manifest::API`] as at
+/// least the release that brought it (also while the version number of a development build
+/// still names the release before).
 pub fn running_version() -> (u64, u64, u64) {
-    version_for_min_patina(env!("CARGO_PKG_VERSION"))
+    version_for_min_patina(env!("CARGO_PKG_VERSION")).max(api_min_patina(manifest::API))
 }
 
 /// `version` (this Patina's) as `min_patina` compares it: a pre-release `X.Y.Z-alpha.N`,
@@ -876,12 +877,20 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// with it the right `notify`) came with 2.0.0, plugin API 4 with 2.2.0. Pre-releases count as
 /// their release; an older pre-release refuses a newer manifest itself.
 pub fn min_patina(manifest: &Manifest) -> (u64, u64, u64) {
-    if manifest.api >= 4 {
-        (2, 2, 0)
-    } else if manifest.api >= 3 || manifest.requests(super::Right::PaneGit) {
+    let git = if manifest.requests(super::Right::PaneGit) {
         (2, 0, 0)
     } else {
         MIN_PATINA
+    };
+    api_min_patina(manifest.api).max(git)
+}
+
+/// The release that brought plugin API `api`.
+fn api_min_patina(api: u32) -> (u64, u64, u64) {
+    match api {
+        4.. => (2, 2, 0),
+        3 => (2, 0, 0),
+        _ => MIN_PATINA,
     }
 }
 
@@ -1444,10 +1453,9 @@ mod tests {
             assert_eq!(running, (2, 0, 0), "{version}");
             assert!((2, 0, 1) > running, "{version}");
         }
-        assert_eq!(
-            running_version(),
-            version_for_min_patina(env!("CARGO_PKG_VERSION"))
-        );
+        assert!(running_version() >= version_for_min_patina(env!("CARGO_PKG_VERSION")));
+        // A build that speaks API 4 takes plugins for 2.2.0, whatever its version number says.
+        assert!(running_version() >= (2, 2, 0));
     }
 
     #[test]

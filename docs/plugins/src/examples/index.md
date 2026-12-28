@@ -13,9 +13,9 @@ repository](../repository.md#the-official-repository).
 | [alarm-feed](alarm-feed.md) | a timer, HTTPS requests with a token, a channel, the key-value store, notices and desktop notifications, text, choice, list and number fields | `network`, `channel.publish`, `notify` |
 | [alarm-hint](alarm-hint.md) | reading another plugin's channel, a header element coloured by state, hosts with badges, number and switch fields | `channel.read`, `status`, `hosts` |
 | [github](github.md) | the pane's Git repository, two requests in one answer, an optional token with a second round without it, a header element, a palette command with a notice | `status`, `palette`, `network`, `pane.git` |
-| [alarm-list](alarm-list.md) | a template for real plugins: a poll timer, a large answer with gzip, the store, a header element, notices, a sidebar table with row actions, a filter editor form, export and import | `network`, `panel`, `status`, `palette` |
+| [alarm-list](alarm-list.md) | a template for real plugins: a poll timer, a large answer with gzip, the store, a header element with counters, notices, a sidebar with tiles and a table with unfolding rows, a filter editor form, export and import; API 4: a header bar entry, a card and a menu entry on host names | `network`, `panel`, `status`, `palette`, `status.bar`, `hover.host`, `menu.host` |
 
-All of them use plugin API 3 (`api = 3`, Patina 2.0). The tutorial plugin
+alarm-list uses plugin API 4 (`api = 4`, Patina 2.2), the others API 3 (`api = 3`, Patina 2.0). The tutorial plugin
 [hello-plugin](../tutorial.md) is the smallest one: a command, a notice, the `start` call and
 the store.
 

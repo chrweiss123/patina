@@ -1,4 +1,4 @@
-# alarm-list: a template for a real plugin (API 3)
+# alarm-list: a template for a real plugin (API 4)
 
 `alarm-list` shows the open alarms of a monitoring server in a sidebar and lets the user filter
 them in a second sidebar. It is the example to copy when you write a plugin for your own system:
@@ -6,13 +6,16 @@ a large JSON answer from a server, a list with filters, background polling, and 
 user sets up kept across restarts. `alarms.example.com` stands for your server.
 
 **Shows:** a timer that polls, a request with a token, gzip and the manifest's larger limits,
-the key-value store, a header element, notices, a sidebar with a table (columns, sorting, a
-filter field, groups, badges and colours, details, row actions), a second sidebar with a form
+the key-value store, a header element with coloured counters, notices, a sidebar with tiles
+and a table (columns, sorting, a filter field, groups, badges and colours, rows that unfold
+their details and row actions), a second sidebar with a form
 (a filter editor with a list of rules, an eye and an invert toggle per rule), sidebar actions
-(`open_host`, `input`, `command`, `open_panel`) and export and import through Patina's file
-dialog.
-**Rights:** `network` (with its server), `panel`, `status`, `palette`. API 3, so every
-request carries the time and the time zone, and the store needs no right.
+(`open_host`, `input`, `command`, `open_panel`), export and import through Patina's file
+dialog, and what API 4 adds to Patina's interface: an entry in the header bar, a card on host
+names and a context menu entry on host names.
+**Rights:** `network` (with its server), `panel`, `status`, `palette`, `status.bar`,
+`hover.host` (off until the user ticks it in the install review), `menu.host`. API 3 and later
+requests carry the time and the time zone, and the store needs no right.
 
 ## The manifest
 
@@ -25,7 +28,8 @@ request carries the time and the time zone, and the store needs no right.
 - `[network]`: one server, answers up to 32 MiB (the default would be 16), 90 seconds per
   request. All of it is part of the network right: the user confirms it once at install.
 - `[secret]`: the API token, kept in the keyring and added by Patina; the plugin never sees it.
-- One `[[command]]` (`refresh`, "fetch now"), two `[[panel]]`s and four settings fields: the
+- One `[[command]]` (`refresh`, "fetch now"), one `[[menu]]` on host names, two `[[panel]]`s
+  and four settings fields: the
   path of the list, the poll interval, the ssh user for "Open host" and the command template
   for "Command to input".
 
@@ -35,7 +39,7 @@ request carries the time and the time zone, and the store needs no right.
 |---|---|---|
 | `src/alarms.rs` | the server's answer (`Wire`, `Alarm`, `Severity`) and the cache kept in the store | the fields and levels of your system |
 | `src/filters.rs` | the filter set, its rules, the editor form, export and import | the fields a rule can look at |
-| `src/view.rs` | the table, the filter sidebar, the header element, the notice | columns, colours, texts |
+| `src/view.rs` | the tiles and the table, the filter sidebar, the header element, the header bar entry, the card, the notice | columns, colours, texts |
 | `src/lib.rs` | the flow: which call does what, the store keys | `SERVER`, `PATH` |
 | `src/tests.rs` | the handler as Patina calls it, with JSON | your own cases |
 
@@ -68,17 +72,20 @@ so the sidebar and the header still show something. The ids of the open critical
 `seen`, so the notice names only alarms that are new, also after a restart of Patina. The
 filters are kept under `filters`.
 
-**Header and notice.** The answer to `fetched` sets the plugin's element in the header (the
-counts of the alarms the filters let through, red with a critical one, yellow with a major
-one, a click opens the sidebar) and shows a notice for new critical alarms with a button that
-opens the list. Neither needs a prompt: the header belongs to the right `status`, notices need
-no right.
+**Header, header bar and notice.** The answer to `fetched` sets the plugin's element in the
+header (the critical and the major alarms the filters let through as counters in red and
+orange, the tooltip says which is which, a click opens the sidebar), its entry in the header
+bar (when the list was fetched, or that the fetch failed, with the reason in the tooltip) and
+shows a notice for new critical alarms with a button that opens the list. The header belongs
+to the right `status`, the header bar entry to `status.bar`, notices need no right.
 
 **The sidebar `alarms`** opens from the store, without asking the server. It is a table that
 Patina sorts (a click on a column title; severity and age sort by number through `Cell::sort`),
 filters (the field above it, while the user types), groups (one group per severity, in the
 order the rows come) and scrolls: only the rows in view are drawn, so thousands of rows are
-fine. A selected row shows its `detail` below the table. The row actions:
+fine. Above it, a tile per severity counts the alarms the filters let through. The table is
+`expandable(2)`: a row unfolds in place, its `detail` in two columns and its actions below. The
+row actions:
 
 - **Open host** answers with `open_host`: Patina opens a pane the way of its host picker,
   live-host protection included. Patina refuses a whole answer with an invalid host name, so
@@ -99,6 +106,12 @@ values, `FilterSet::from_form` reads a `form_submit` back. On "Apply" the plugin
 filters and answers with two actions: `open_panel` shows the list, `header` sets the header
 element for the new filters (a sidebar's answer may hold notices, the header element and
 timers like any other).
+
+**Host names in panes.** With `hover.host`, Patina asks the plugin while the pointer rests on a
+host name in a pane's output; `view::card` answers with that host's open alarms from the store,
+worst first (`{}` for a host without alarms). The context menu entry "Alarms of this host"
+(`[[menu]]` with `on = "host"`, right `menu.host`) answers with a notice that counts them and
+opens the list. Neither call may make requests, so both read the store.
 
 **Export and import.** "Export…" answers with `Response::save_text`, "Import…" with
 `Response::open_file(&["json"], …)`. Both come from a click, so the user started them; the user

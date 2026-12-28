@@ -10,18 +10,20 @@ without a new version. Patina runs plugins of every API version it knows.
 | 0.9.0 | 2 | 0.2 | HTTPS requests through Patina (`network`, `[network]`, `refresh`, `fetched`), an API token (`[secret]`), data channels (`channel.publish`, `channel.read`, `reads`) |
 | 0.11.0 | 2 | 0.3 | rules: `rule.events` (`rule_event` call) and `rule.suggest` (`rules` call); the system policy |
 | 0.12.0 | 2 | 0.4 | settings fields (`[[setting]]`, `settings` in requests), secret settings fields (`"secret": "<key>"`), plugin repositories, `patina --plugin-tool` |
-| 2.2.0 | 4 | 0.7 | context menu entries, host cards, pane badges and shortcuts; sidebar and form building blocks (tiles, coloured and dimmed buttons, cell styles, unfolding rows, multiple choice, segments, inline fields), settings sections and units, `open_settings`, `copy` (`clipboard`), host targets, publishing from sidebars and commands |
 | 2.0.0 | 3 | 0.6 | timers and the clock, a key-value store, larger network answers with gzip, notices, the header element, desktop notifications (`notify`), host extras, sidebars and forms (`panel`), save and open dialogs; for API 2 too: `pane.git`, the Git repository of the focused pane (`git` in `command`, `status` and `refresh` requests) |
+| 2.2.0 | 4 | 0.7 | context menu entries, host cards, pane badges, header bar entries (`status.bar`) and shortcuts; sidebar and form building blocks (tiles, coloured and dimmed buttons, cell styles, unfolding rows, multiple choice, segments, inline fields), settings sections and units, `open_settings`, `copy` (`clipboard`), host targets, publishing from sidebars and commands |
 
 ## Patina 2.2: API 4
 
 A plugin asks for it with `api = 4`. Plugins of API 1 to 3 run unchanged: everything below
 applies only to an `api = 4` manifest (an older one's trees and answers are read as before).
-A repository entry of an API 4 plugin gets `min_patina` 2.2.0.
+A repository entry of an API 4 plugin gets `min_patina` 2.2.0. How to move a plugin over:
+[Migration from API 3 to API 4](migration-v4.md).
 
 - **Extensions of Patina's interface**: context menu entries (`[[menu]]`, rights `menu.pane`,
   `menu.selection`, `menu.host`), cards on host names (`hover.host`), badges on panes
-  (`pane.badge`) and shortcuts of commands (`shortcut`).
+  (`pane.badge`), entries in the header bar (`status.bar`) and shortcuts of commands
+  (`shortcut`).
   [Menu entries, host cards, badges and shortcuts](extensions.md)
 - **Colours** `yellow`, `orange`, `purple`; the header element may have `counters`, each in its
   colour. [Display](display.md#header-element)
@@ -40,7 +42,8 @@ A repository entry of an API 4 plugin gets `min_patina` 2.2.0.
   `panel::Tile`, `Look`, `Variant`, `CellStyle`, `HostTarget`,
   `Element::Tiles`, `Element::button_with`, `Badge::id`, `Cell::style`, `Cell::second_line`,
   `Table::expandable`, `RowAction::look`; `Action::OpenSettings`, `Action::Copy`, `target` and
-  `live` of `Action::OpenHost`; `display::Counter`; `Field::multiselect`, `Field::segment`,
+  `live` of `Action::OpenHost`; `display::Counter`, `Header::counter`; `extend::StatusEntry`,
+  `Response::status_bar`; `Field::multiselect`, `Field::segment`,
   `Field::inline`, `FormEvent::chosen`.
 
 ## Patina 2.0: API 3

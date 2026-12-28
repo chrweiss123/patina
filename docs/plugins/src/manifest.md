@@ -83,8 +83,11 @@ title_de = "Auswahl an das nächste Pane senden"
 
 Use `api = 4` for a plugin that needs what Patina 2.2 adds ([API versions](changes.md)), `api =
 3` for new plugins that need Patina 2.0 anyway, and `api = 2` for a plugin that should also run
-on older versions. An `api = 3` manifest with the right `clipboard`, settings sections or units,
-or more than 16 settings fields is refused. An `api = 2` manifest with anything of API 3
+on older versions. An `api = 3` manifest with anything of API 4 (`[[menu]]`, `shortcut` in a
+`[[command]]`, one of the rights `menu.pane`, `menu.selection`, `menu.host`, `hover.host`,
+`pane.badge`, `shortcut`, `clipboard`, `status.bar`, settings sections or units, or more than 16
+settings fields) is refused; what API 4 changes is in [Migration from API 3 to
+API 4](migration-v4.md). An `api = 2` manifest with anything of API 3
 (`timer_min_interval`, `[[panel]]`, the `[network]` keys `max_response_mib`, `timeout`,
 `connect_timeout`, or one of the rights `notify`, `panel`) is refused; what API 3 changes is in
 [Migration from API 2 to API 3](migration-v3.md).
