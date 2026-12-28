@@ -26,4 +26,15 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "is from a newer Patina (format {version})",
         "stammt von einem neueren Patina (Format {version})",
     ),
+    // patina --check-config
+    (
+        "No config folder: neither XDG_CONFIG_HOME nor HOME is set.",
+        "Kein Konfigurationsordner: weder XDG_CONFIG_HOME noch HOME ist gesetzt.",
+    ),
+    ("Config folder: {path}", "Konfigurationsordner: {path}"),
+    ("No problems found.", "Keine Fehler gefunden."),
+    (
+        "Plugin “{plugin}”: the setting “{key}” is not valid and uses its default.",
+        "Plugin „{plugin}“: Die Einstellung „{key}“ ist ungültig und hat ihren Standardwert.",
+    ),
 ];

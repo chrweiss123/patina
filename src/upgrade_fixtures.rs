@@ -218,3 +218,14 @@ fn the_keyring_items_of_1_0_1_are_found_under_the_same_names() {
     assert_eq!(found, ["t-main", "t-field"]);
 }
 
+/// `patina --check-config` (what the package upgrade job of the CI runs on these files) finds
+/// nothing and writes nothing.
+#[test]
+fn the_check_of_the_1_0_1_folders_finds_nothing_and_writes_nothing() {
+    let temp = TempDir::new();
+    let (config_dir, data) = copied(&temp);
+    let before = fs::read_dir(&config_dir).unwrap().count();
+    let notices = crate::config_check::notices(&config_dir.join("config.toml"), Some(&data));
+    assert!(notices.is_empty(), "{notices:?}");
+    assert_eq!(fs::read_dir(&config_dir).unwrap().count(), before);
+}
