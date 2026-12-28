@@ -420,12 +420,13 @@ impl Client {
         Ok(key)
     }
 
-    /// Registers the address of `key` (one [`AddressKey`] per relay, kept in the keyring) on
-    /// this connection: signs this connection's transcript and the address. Returns the address.
-    pub fn register(&mut self, key: &AddressKey) -> Result<RelayAddress, Error> {
-        let frame = key
-            .register(&self.nonce, &self.challenge, &self.binding)
-            .map_err(|_| Error::Protocol)?;
+    /// Registers the address of `key` on this connection: signs this connection's transcript
+    /// and the address, with `key` and with the address's takeover guard, which comes from
+    /// `own`, this device's own address key at the relay (kept in the keyring; `key` itself for
+    /// that address). A stale connection of this device that holds the address loses it to
+    /// this one. Returns the address.
+    pub fn register(&mut self, key: &AddressKey, own: &AddressKey) -> Result<RelayAddress, Error> {
+        let frame = self.registration(key, own)?;
         let RelayFrame::Register { address, .. } = frame else {
             return Err(Error::Protocol);
         };
@@ -434,6 +435,12 @@ impl Client {
             RelayFrame::Registered(a) if a == address => Ok(address),
             _ => Err(Error::Protocol),
         }
+    }
+
+    /// The registration [`Client::register`] sends, for this connection only.
+    pub fn registration(&self, key: &AddressKey, own: &AddressKey) -> Result<RelayFrame, Error> {
+        key.register(Some(own), &self.nonce, &self.challenge, &self.binding)
+            .map_err(|_| Error::Protocol)
     }
 
     pub fn unregister(&mut self, addr: &RelayAddress) -> Result<(), Error> {

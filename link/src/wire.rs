@@ -118,6 +118,11 @@ impl<'a> Reader<'a> {
         std::str::from_utf8(self.bytes(max, what)?).map_err(|_| Error::Malformed(what))
     }
 
+    /// Whether the whole input was consumed.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.buf.is_empty()
+    }
+
     /// Everything that is left.
     pub(crate) fn rest(&mut self) -> &'a [u8] {
         std::mem::take(&mut self.buf)

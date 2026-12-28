@@ -133,8 +133,12 @@ fn an_invitation_gives_an_access_key_and_frames_pass_the_relay() {
     // The outer layer: the strongest hybrid group, bound to this connection.
     assert!(a.outer().pq && a.outer().bound);
     assert_eq!(a.outer().group.as_deref(), Some("secp384r1MLKEM1024"));
-    assert_eq!(a.register(&pc.address_key).unwrap(), pc.address());
-    b.register(&laptop.address_key).unwrap();
+    assert_eq!(
+        a.register(&pc.address_key, &pc.address_key).unwrap(),
+        pc.address()
+    );
+    b.register(&laptop.address_key, &laptop.address_key)
+        .unwrap();
     a.send(&pc.address(), &laptop.address(), b"sealed").unwrap();
     let got = loop {
         if let Some(e) = b.recv(Duration::from_millis(50)).unwrap() {
@@ -173,6 +177,50 @@ fn an_invitation_gives_an_access_key_and_frames_pass_the_relay() {
 }
 
 #[test]
+fn a_new_invitation_takes_the_addresses_over_while_the_old_connection_is_open() {
+    let relay = start("tls");
+    let entry = relay.entry("home", Mode::Tls);
+    let store = MemoryStore::default();
+    join(&relay, &entry, &store);
+    let old = store.get(&entry.fingerprint, false).unwrap().unwrap();
+    let contact = patina_link::AddressKey::generate().unwrap();
+    let mut a = RelayConnector
+        .connect(&entry, true, &old.access_key)
+        .unwrap();
+    a.register(&old.address_key, &old.address_key).unwrap();
+    let addr_c = a.register(&contact, &old.address_key).unwrap();
+
+    // Redeemed again (as the settings page does): another access key, the same address key.
+    super::super::app::redeem(
+        &RelayConnector,
+        &store,
+        entry.clone(),
+        true,
+        &relay.invite(),
+    )
+    .unwrap();
+    let new = store.get(&entry.fingerprint, false).unwrap().unwrap();
+    assert_ne!(*new.access_key, *old.access_key);
+    assert_eq!(new.address(), old.address());
+    let mut b = RelayConnector
+        .connect(&entry, true, &new.access_key)
+        .unwrap();
+    // No "address in use" until the old connection times out: both addresses move at once.
+    assert_eq!(
+        b.register(&new.address_key, &new.address_key).unwrap(),
+        old.address()
+    );
+    assert_eq!(b.register(&contact, &new.address_key).unwrap(), addr_c);
+    let closed = loop {
+        match a.recv(Duration::from_millis(50)) {
+            Ok(_) => continue,
+            Err(e) => break e,
+        }
+    };
+    assert!(matches!(closed, LinkError::Io(_)), "{closed:?}");
+}
+
+#[test]
 fn a_relay_with_another_identity_is_refused_before_the_key_is_used() {
     let relay = start("tls");
     let mut entry = relay.entry("home", Mode::Tls);
@@ -199,7 +247,7 @@ fn websocket_mode_works_too() {
     let c = store.get(&entry.fingerprint, false).unwrap().unwrap();
     let mut link = RelayConnector.connect(&entry, true, &c.access_key).unwrap();
     assert!(link.outer().pq);
-    link.register(&c.address_key).unwrap();
+    link.register(&c.address_key, &c.address_key).unwrap();
     link.ping().unwrap();
     let got = loop {
         if let Some(e) = link.recv(Duration::from_millis(50)).unwrap() {
@@ -371,6 +419,6 @@ fn only_post_quantum_refuses_a_relay_without_a_hybrid_group() {
             bound: true
         }
     );
-    link.register(&patina_link::AddressKey::generate().unwrap())
-        .unwrap();
+    let own = patina_link::AddressKey::generate().unwrap();
+    link.register(&own, &own).unwrap();
 }

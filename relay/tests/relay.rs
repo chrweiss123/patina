@@ -2,7 +2,7 @@
 //! blocking clients as Patina would use them.
 
 use patina_link::frame::MAX_FRAME_LEN;
-use patina_link::relay::{RelayAddress, RelayError, RelayFrame};
+use patina_link::relay::{Guard, RelayAddress, RelayError, RelayFrame};
 use patina_link::{AccessKey, AddressKey};
 use patina_relay::client::{Client, Error, Mode, Options};
 use patina_relay::codes;
@@ -129,6 +129,12 @@ impl TestRelay {
 
 fn tls() -> Mode {
     Mode::Tls
+}
+
+/// Registers the address of a fresh key that is also the device's own.
+fn fresh(client: &mut Client) -> Result<RelayAddress, Error> {
+    let key = AddressKey::generate().unwrap();
+    client.register(&key, &key)
 }
 
 fn wait_until(what: impl Fn() -> bool) {
@@ -319,8 +325,8 @@ fn frames_are_forwarded_between_addresses_only() {
         AddressKey::generate().unwrap(),
         AddressKey::generate().unwrap(),
     );
-    let addr_a = a.register(&own_a).unwrap();
-    let addr_b = b.register(&own_b).unwrap();
+    let addr_a = a.register(&own_a, &own_a).unwrap();
+    let addr_b = b.register(&own_b, &own_b).unwrap();
 
     a.send(&addr_a, &addr_b, b"sealed frame").unwrap();
     assert_eq!(
@@ -353,12 +359,12 @@ fn frames_are_forwarded_between_addresses_only() {
     b.close();
     wait_until(|| relay.relay.snapshot().connections == 1);
     let (mut b, _) = relay.joined(tls());
-    assert_eq!(b.register(&own_b).unwrap(), addr_b);
+    assert_eq!(b.register(&own_b, &own_b).unwrap(), addr_b);
 
     // Another client cannot take a held address over, even with its address key (anyone can
     // derive the rendezvous key of a typed pairing code): its first holder keeps it.
     assert!(matches!(
-        b.register(&own_a),
+        b.register(&own_a, &own_b),
         Err(Error::Refused(RelayError::AddressInUse))
     ));
     b.send(&addr_b, &addr_a, b"to the first holder").unwrap();
@@ -366,32 +372,26 @@ fn frames_are_forwarded_between_addresses_only() {
         matches!(a.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"to the first holder")
     );
 
-    // With the same access key, a new connection takes an address over from an old one (a
-    // device back from sleep whose old connection has not timed out yet): frames go to the new
-    // one, the old one may no longer send from it, and its unregistering does not free it.
+    // The same device takes its address over from an old connection (back from sleep before
+    // the old one timed out): frames go to the new one, and the old one is closed.
     let mut a2 = Client::connect(&relay.options(tls())).unwrap();
     a2.auth(&access_a).unwrap();
-    assert_eq!(a2.register(&own_a).unwrap(), addr_a);
+    assert_eq!(a2.register(&own_a, &own_a).unwrap(), addr_a);
     b.send(&addr_b, &addr_a, b"to the new holder").unwrap();
     assert!(
         matches!(a2.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"to the new holder")
     );
-    a.unregister(&addr_a).unwrap();
-    a.send(&addr_a, &addr_b, b"stale").unwrap();
-    assert!(matches!(
-        a.recv(),
-        Err(Error::Refused(RelayError::NotRegistered))
-    ));
+    assert!(a.recv().is_err(), "the old connection is closed");
     b.send(&addr_b, &addr_a, b"still here").unwrap();
     assert!(
         matches!(a2.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"still here")
     );
     a2.close();
     b.close();
-    wait_until(|| relay.relay.snapshot().connections == 1);
+    wait_until(|| relay.relay.snapshot().connections == 0);
     // The address of a closed connection is free again.
     let (mut c, _) = relay.joined(tls());
-    assert_eq!(c.register(&own_b).unwrap(), addr_b);
+    assert_eq!(c.register(&own_b, &own_b).unwrap(), addr_b);
 }
 
 /// Connects once the brake on this address has run out.
@@ -408,6 +408,122 @@ fn connect_after_brake(relay: &TestRelay) -> Client {
     }
 }
 
+/// A registration of `key` on `client`'s connection with another guard (`None`: none, as an
+/// older client sends it).
+fn with_guard(client: &Client, key: &AddressKey, guard: Option<Guard>) -> RelayFrame {
+    let RelayFrame::Register {
+        address,
+        public,
+        signature,
+        ..
+    } = client.registration(key, key).unwrap()
+    else {
+        panic!()
+    };
+    RelayFrame::Register {
+        address,
+        public,
+        signature,
+        guard,
+    }
+}
+
+fn guard_of(frame: RelayFrame) -> Option<Guard> {
+    let RelayFrame::Register { guard, .. } = frame else {
+        panic!()
+    };
+    guard
+}
+
+#[test]
+fn a_held_address_is_taken_over_only_with_the_guard_of_its_device() {
+    let relay = start(
+        "tls",
+        "",
+        "[limits]\nbrake_base_secs = 1\nbrake_max_secs = 1\nidle_timeout_secs = 600\n",
+    );
+    let (mut a, shared) = relay.joined(tls());
+    // A device's own address and a contact address, whose key its paired device knows too.
+    let (own_a, contact) = (
+        AddressKey::generate().unwrap(),
+        AddressKey::generate().unwrap(),
+    );
+    let addr_a = a.register(&own_a, &own_a).unwrap();
+    let addr_c = a.register(&contact, &own_a).unwrap();
+
+    // The paired device uses the same access key and derives the contact key: no takeover
+    // without the device's guard, neither with its own guard nor without one.
+    let mut b = Client::connect(&relay.options(tls())).unwrap();
+    b.auth(&shared).unwrap();
+    let own_b = AddressKey::generate().unwrap();
+    let addr_b = b.register(&own_b, &own_b).unwrap();
+    assert!(matches!(
+        b.register(&contact, &own_b),
+        Err(Error::Refused(RelayError::AddressInUse))
+    ));
+    b.send_frame(&with_guard(&b, &contact, None)).unwrap();
+    assert!(matches!(
+        b.recv(),
+        Err(Error::Refused(RelayError::AddressInUse))
+    ));
+    b.send(&addr_b, &addr_c, b"to the holder").unwrap();
+    assert!(
+        matches!(a.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"to the holder")
+    );
+
+    // The device itself, with a newly redeemed access key while its old connection is still
+    // open: its registrations take both addresses over at once and close the old connection.
+    let (mut a2, fresh_key) = relay.joined(tls());
+    assert_ne!(fresh_key.verifier(), shared.verifier());
+    let started = Instant::now();
+    assert_eq!(a2.register(&own_a, &own_a).unwrap(), addr_a);
+    assert_eq!(a2.register(&contact, &own_a).unwrap(), addr_c);
+    assert!(a.recv().is_err(), "the old connection is closed");
+    assert!(
+        started.elapsed() < Duration::from_secs(300),
+        "no idle timeout"
+    );
+    b.send(&addr_b, &addr_c, b"to the new holder").unwrap();
+    assert!(
+        matches!(a2.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"to the new holder")
+    );
+
+    // An address registered without a guard (an older client) is never taken over.
+    let legacy = AddressKey::generate().unwrap();
+    a2.send_frame(&with_guard(&a2, &legacy, None)).unwrap();
+    assert_eq!(a2.recv().unwrap(), RelayFrame::Registered(legacy.address()));
+    assert!(matches!(
+        b.register(&legacy, &legacy),
+        Err(Error::Refused(RelayError::AddressInUse))
+    ));
+
+    // A guard signed for another connection does not count: the device's genuine one from
+    // a2's connection, spliced into b's registration, is a wrong proof (denied, braked).
+    let genuine = guard_of(a2.registration(&contact, &own_a).unwrap());
+    b.send_frame(&with_guard(&b, &contact, genuine)).unwrap();
+    assert!(matches!(
+        b.recv(),
+        Err(Error::Refused(RelayError::AccessDenied))
+    ));
+    // Nor does the whole registration, replayed on another connection.
+    let mut c = connect_after_brake(&relay);
+    c.auth(&shared).unwrap();
+    c.send_frame(&a2.registration(&contact, &own_a).unwrap())
+        .unwrap();
+    assert!(matches!(
+        c.recv(),
+        Err(Error::Refused(RelayError::AccessDenied))
+    ));
+    b.close();
+    let mut d = connect_after_brake(&relay);
+    d.auth(&shared).unwrap();
+    let from = fresh(&mut d).unwrap();
+    d.send(&from, &addr_c, b"still the device").unwrap();
+    assert!(
+        matches!(a2.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"still the device")
+    );
+}
+
 #[test]
 fn an_address_is_claimed_only_with_its_key() {
     let relay = start(
@@ -417,7 +533,7 @@ fn an_address_is_claimed_only_with_its_key() {
     );
     let (mut owner, access) = relay.joined(tls());
     let own = AddressKey::generate().unwrap();
-    let addr = owner.register(&own).unwrap();
+    let addr = owner.register(&own, &own).unwrap();
     assert_eq!(addr, own.address());
     owner.close();
     let (mut thief, thief_access) = relay.joined(tls());
@@ -430,7 +546,7 @@ fn an_address_is_claimed_only_with_its_key() {
         public, signature, ..
     } = AddressKey::generate()
         .unwrap()
-        .register(&[0; 32], &[0; 32], b"")
+        .register(None, &[0; 32], &[0; 32], b"")
         .unwrap()
     else {
         panic!()
@@ -441,6 +557,7 @@ fn an_address_is_claimed_only_with_its_key() {
             address: addr,
             public,
             signature,
+            guard: None,
         })
         .unwrap();
     assert!(matches!(
@@ -457,7 +574,7 @@ fn an_address_is_claimed_only_with_its_key() {
     // Nor with the owner's public key and a registration signed for another connection.
     let mut thief = connect_after_brake(&relay);
     thief.auth(&thief_access).unwrap();
-    let stale = own.register(&[0; 32], &[0; 32], b"").unwrap();
+    let stale = own.register(Some(&own), &[0; 32], &[0; 32], b"").unwrap();
     thief.send_frame(&stale).unwrap();
     assert!(matches!(
         thief.recv(),
@@ -469,9 +586,9 @@ fn an_address_is_claimed_only_with_its_key() {
     // The owner gets the address back after a reconnect, and frames reach it.
     let mut owner = connect_after_brake(&relay);
     owner.auth(&access).unwrap();
-    assert_eq!(owner.register(&own).unwrap(), addr);
+    assert_eq!(owner.register(&own, &own).unwrap(), addr);
     let (mut other, _) = relay.joined(tls());
-    let from = other.register(&AddressKey::generate().unwrap()).unwrap();
+    let from = fresh(&mut other).unwrap();
     other.send(&from, &addr, b"for the owner").unwrap();
     assert!(
         matches!(owner.recv().unwrap(), RelayFrame::Deliver { payload, to, .. } if payload == b"for the owner" && to == addr)
@@ -498,8 +615,8 @@ fn websocket_modes_carry_the_same_protocol() {
             AddressKey::generate().unwrap(),
             AddressKey::generate().unwrap(),
         );
-        let addr_a = a.register(&own_a).unwrap();
-        let addr_b = b.register(&own_b).unwrap();
+        let addr_a = a.register(&own_a, &own_a).unwrap();
+        let addr_b = b.register(&own_b, &own_b).unwrap();
         a.send(&addr_a, &addr_b, b"over websocket").unwrap();
         assert!(
             matches!(b.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"over websocket")
@@ -764,10 +881,10 @@ fn limits_on_connections_addresses_frames_and_idleness() {
         Err(Error::Refused(RelayError::LimitReached))
     ));
 
-    let addr = a.register(&AddressKey::generate().unwrap()).unwrap();
-    a.register(&AddressKey::generate().unwrap()).unwrap();
+    let addr = fresh(&mut a).unwrap();
+    fresh(&mut a).unwrap();
     assert!(matches!(
-        a.register(&AddressKey::generate().unwrap()),
+        fresh(&mut a),
         Err(Error::Refused(RelayError::LimitReached))
     ));
 
@@ -865,10 +982,10 @@ fn a_revoked_key_ends_its_connections_also_when_they_stop_reading() {
     let code = relay.store().invite("phone", 3600, 1).unwrap();
     let mut phone = Client::connect(&relay.options(tls())).unwrap();
     phone.redeem(&code).unwrap();
-    let to = phone.register(&AddressKey::generate().unwrap()).unwrap();
+    let to = fresh(&mut phone).unwrap();
     // Another device floods the phone, which reads nothing: the relay's writes to it stall.
     let mut other = impatient(&relay, "dev");
-    let from = other.register(&AddressKey::generate().unwrap()).unwrap();
+    let from = fresh(&mut other).unwrap();
     flood(&mut other, &from, &to);
     std::thread::sleep(Duration::from_secs(1));
     assert!(relay.store().revoke("phone").unwrap());
@@ -881,9 +998,9 @@ fn a_revoked_key_ends_its_connections_also_while_a_receiver_is_slow() {
     let relay = start("tls", "", "[limits]\nbandwidth_per_key = 104857600\n");
     // A receiver that reads nothing: frames for it wait in the relay.
     let (mut slow, _) = relay.joined(tls());
-    let to = slow.register(&AddressKey::generate().unwrap()).unwrap();
+    let to = fresh(&mut slow).unwrap();
     let mut phone = impatient(&relay, "phone");
-    let from = phone.register(&AddressKey::generate().unwrap()).unwrap();
+    let from = fresh(&mut phone).unwrap();
     flood(&mut phone, &from, &to);
     std::thread::sleep(Duration::from_secs(1));
     // The phone's frames wait for the receiver; its revocation still ends it at once.
@@ -937,8 +1054,8 @@ fn the_relay_sees_no_plaintext_or_identities() {
         AddressKey::generate().unwrap(),
         AddressKey::generate().unwrap(),
     );
-    let addr_a = a.register(&own_a).unwrap();
-    let addr_b = b.register(&own_b).unwrap();
+    let addr_a = a.register(&own_a, &own_a).unwrap();
+    let addr_b = b.register(&own_b, &own_b).unwrap();
 
     let alice = DeviceIdentity::generate(1_700_000_000).unwrap();
     let bob = DeviceIdentity::generate(1_700_000_001).unwrap();
@@ -1078,7 +1195,7 @@ fn external_relay_smoke() {
     let mut client = Client::connect(&options).unwrap();
     assert!(client.info.pq && client.info.bound);
     let key = client.redeem(code).unwrap();
-    let addr = client.register(&AddressKey::generate().unwrap()).unwrap();
+    let addr = fresh(&mut client).unwrap();
     client.send(&addr, &addr, b"through the container").unwrap();
     assert!(
         matches!(client.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"through the container")

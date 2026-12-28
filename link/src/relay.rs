@@ -296,6 +296,32 @@ const ADDRESS_CODE_PREFIX: &str = "PRA1-";
 /// Signature context of a registration.
 const REGISTER_CONTEXT: &[u8] = b"patina-relay register v1";
 
+/// Signature context of a registration's takeover guard.
+const GUARD_CONTEXT: &[u8] = b"patina-relay takeover guard v1";
+
+/// What a registration may carry besides the address key's proof: a second public key and its
+/// signature over the same transcript and address. The relay keeps a hash of the key with the
+/// address ([`verify_register`]) and lets another connection take the held address over only
+/// with a valid signature by the same key. The key comes from the device's own address key at
+/// that relay ([`AddressKey::register`]), which only the device knows: a peer that can derive
+/// a contact or rendezvous address key cannot derive it, whatever access key it uses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Guard {
+    /// The guard key's public half.
+    pub public: VerifyingKey,
+    /// Its signature over the transcript and the address.
+    pub signature: Signature,
+}
+
+/// What the relay keeps of a registration's guard: SHA3-256 of a label and its public key.
+pub type GuardId = [u8; 32];
+
+fn guard_id(public: &VerifyingKey) -> GuardId {
+    let mut input = b"patina-relay guard v1".to_vec();
+    input.extend_from_slice(public.as_bytes());
+    sha3_256(&input)
+}
+
 /// The address of an address key's public half: the first 16 bytes of
 /// SHA3-256(`"patina-relay address v1"` ‖ public key).
 pub fn address_of(public: &VerifyingKey) -> RelayAddress {
@@ -347,10 +373,24 @@ impl AddressKey {
         parse_seed_code(ADDRESS_CODE_PREFIX, code).map(Self)
     }
 
+    /// The guard key of `address` when this is the device's own address key at the relay:
+    /// `Expand(Extract("patina-relay guard key v1", own key), "guard seed" ‖ address)`.
+    fn guard_key(&self, address: &RelayAddress) -> SigningKey {
+        let prk = hkdf_extract(b"patina-relay guard key v1", self.0.as_ref());
+        let mut info = b"guard seed".to_vec();
+        info.extend_from_slice(&address.0);
+        let mut seed = Zeroizing::new([0u8; HYBRID_SEED_LEN]);
+        hkdf_expand(prk.as_ref(), &info, seed.as_mut());
+        SigningKey::from_seed(&seed)
+    }
+
     /// The registration of this key's address on this connection: the address, the public
-    /// key and a signature over the transcript and the address.
+    /// key and a signature over the transcript and the address. With `owner` (the device's own
+    /// address key at this relay, possibly this key) it carries the address's [`Guard`], so
+    /// the device can take the address over from a stale connection of its own.
     pub fn register(
         &self,
+        owner: Option<&AddressKey>,
         nonce: &[u8; 32],
         challenge: &[u8; 32],
         binding: &[u8],
@@ -361,27 +401,39 @@ impl AddressKey {
         let mut message = transcript(RELAY_PROTOCOL_VERSION, nonce, challenge, binding);
         message.extend_from_slice(&address.0);
         let signature = key.sign(REGISTER_CONTEXT, &message)?;
+        let guard = match owner {
+            Some(owner) => {
+                let key = owner.guard_key(&address);
+                Some(Guard {
+                    public: key.verifying_key(),
+                    signature: key.sign(GUARD_CONTEXT, &message)?,
+                })
+            }
+            None => None,
+        };
         Ok(RelayFrame::Register {
             address,
             public,
             signature,
+            guard,
         })
     }
 }
 
 /// The relay's check of a [`RelayFrame::Register`]: the address is the hash of the public key
-/// and the signature over this connection's transcript and the address is valid. Returns the
-/// address.
+/// and the signature over this connection's transcript and the address is valid, and so is the
+/// guard's signature when there is one. Returns the address and the guard's id.
 pub fn verify_register(
     frame: &RelayFrame,
     nonce: &[u8; 32],
     challenge: &[u8; 32],
     binding: &[u8],
-) -> Result<RelayAddress> {
+) -> Result<(RelayAddress, Option<GuardId>)> {
     let RelayFrame::Register {
         address,
         public,
         signature,
+        guard,
     } = frame
     else {
         return Err(Error::State);
@@ -392,7 +444,14 @@ pub fn verify_register(
     let mut message = transcript(RELAY_PROTOCOL_VERSION, nonce, challenge, binding);
     message.extend_from_slice(&address.0);
     public.verify(REGISTER_CONTEXT, &message, signature)?;
-    Ok(*address)
+    let guard = match guard {
+        Some(g) => {
+            g.public.verify(GUARD_CONTEXT, &message, &g.signature)?;
+            Some(guard_id(&g.public))
+        }
+        None => None,
+    };
+    Ok((*address, guard))
 }
 
 /// The relay's hello: its identity key (what devices pin) signs the transcript.
@@ -456,8 +515,8 @@ pub enum RelayError {
     LimitReached = 3,
     /// The sender address is not registered on this connection.
     NotRegistered = 4,
-    /// The address is registered by a connection with another access key (one with the same
-    /// access key is taken over by a valid registration).
+    /// Another connection holds the address, and the registration has no valid signature by
+    /// the address's guard key (with one, the address is taken over).
     AddressInUse = 5,
     /// A frame the relay does not understand, or one not allowed in this state.
     Malformed = 6,
@@ -535,6 +594,9 @@ pub enum RelayFrame {
         public: VerifyingKey,
         /// Its signature over the transcript and the address.
         signature: Signature,
+        /// The takeover guard (missing in registrations of older clients: such an address is
+        /// never taken over).
+        guard: Option<Guard>,
     },
     /// Device → relay: stop delivering frames for this address.
     Unregister(RelayAddress),
@@ -598,11 +660,15 @@ impl RelayFrame {
                 address,
                 public,
                 signature,
+                guard,
             } => {
                 w.u8(4)
                     .raw(&address.0)
                     .raw(public.as_bytes())
                     .raw(signature.as_bytes());
+                if let Some(g) = guard {
+                    w.raw(g.public.as_bytes()).raw(g.signature.as_bytes());
+                }
             }
             RelayFrame::Unregister(a) => {
                 w.u8(5).raw(&a.0);
@@ -680,6 +746,15 @@ impl RelayFrame {
                 address: addr(&mut r)?,
                 public: public(&mut r)?,
                 signature: signature(&mut r)?,
+                // Optional at the end, so older clients' registrations still decode.
+                guard: if r.is_empty() {
+                    None
+                } else {
+                    Some(Guard {
+                        public: public(&mut r)?,
+                        signature: signature(&mut r)?,
+                    })
+                },
             },
             5 => RelayFrame::Unregister(addr(&mut r)?),
             6 => RelayFrame::Send {
@@ -775,6 +850,7 @@ mod tests {
         let key = AccessKey::generate().unwrap();
         let (hello, _) = relay_hello(&SigningKey::generate().unwrap(), &[1; 32], b"tls").unwrap();
         let a_key = AddressKey::generate().unwrap();
+        let key_b = AddressKey::generate().unwrap();
         let a = a_key.address();
         let b = RelayAddress::random().unwrap();
         let frames = vec![
@@ -787,7 +863,10 @@ mod tests {
             key.auth(&[1; 32], &[2; 32], b"", Some("abcd-efgh"))
                 .unwrap(),
             RelayFrame::AuthOk,
-            a_key.register(&[1; 32], &[2; 32], b"tls").unwrap(),
+            a_key.register(None, &[1; 32], &[2; 32], b"tls").unwrap(),
+            a_key
+                .register(Some(&key_b), &[1; 32], &[2; 32], b"tls")
+                .unwrap(),
             RelayFrame::Unregister(a),
             RelayFrame::Send {
                 from: a,
@@ -910,10 +989,10 @@ mod tests {
         assert_ne!(AddressKey::generate().unwrap().address(), k.address());
 
         let (nonce, challenge) = ([1; 32], [2; 32]);
-        let reg = k.register(&nonce, &challenge, b"binding").unwrap();
+        let reg = k.register(None, &nonce, &challenge, b"binding").unwrap();
         assert_eq!(
             verify_register(&reg, &nonce, &challenge, b"binding").unwrap(),
-            k.address()
+            (k.address(), None)
         );
         // Another connection does not accept the registration (no replay).
         assert!(verify_register(&reg, &nonce, &[3; 32], b"binding").is_err());
@@ -926,7 +1005,9 @@ mod tests {
         let thief = AddressKey::generate().unwrap();
         let RelayFrame::Register {
             public, signature, ..
-        } = thief.register(&nonce, &challenge, b"binding").unwrap()
+        } = thief
+            .register(None, &nonce, &challenge, b"binding")
+            .unwrap()
         else {
             panic!()
         };
@@ -934,13 +1015,16 @@ mod tests {
             address: k.address(),
             public,
             signature,
+            guard: None,
         };
         assert!(verify_register(&claim, &nonce, &challenge, b"binding").is_err());
         // The owner's public key with the thief's signature.
         let RelayFrame::Register {
             signature: thief_sig,
             ..
-        } = thief.register(&nonce, &challenge, b"binding").unwrap()
+        } = thief
+            .register(None, &nonce, &challenge, b"binding")
+            .unwrap()
         else {
             panic!()
         };
@@ -948,6 +1032,7 @@ mod tests {
             address: k.address(),
             public: k.public(),
             signature: thief_sig,
+            guard: None,
         };
         assert!(verify_register(&forged, &nonce, &challenge, b"binding").is_err());
         // An access proof is no registration (other context and message).
@@ -955,5 +1040,96 @@ mod tests {
             .auth(&nonce, &challenge, b"binding", None)
             .unwrap();
         assert!(verify_register(&access, &nonce, &challenge, b"binding").is_err());
+    }
+
+    #[test]
+    fn a_guard_comes_from_the_own_key_and_binds_to_the_connection() {
+        let (own, contact) = (
+            AddressKey::generate().unwrap(),
+            AddressKey::generate().unwrap(),
+        );
+        let (nonce, challenge) = ([1; 32], [2; 32]);
+        let guard_of = |frame: &RelayFrame| {
+            verify_register(frame, &nonce, &challenge, b"binding")
+                .unwrap()
+                .1
+                .unwrap()
+        };
+        let reg = contact
+            .register(Some(&own), &nonce, &challenge, b"binding")
+            .unwrap();
+        let id = guard_of(&reg);
+        // The same own key gives the same guard on every connection; another device (another
+        // own key) with the same contact key gets another one; every address its own.
+        let again = contact
+            .register(Some(&own), &[5; 32], &[6; 32], b"")
+            .unwrap();
+        assert_eq!(
+            verify_register(&again, &[5; 32], &[6; 32], b"").unwrap().1,
+            Some(id)
+        );
+        let peer = AddressKey::generate().unwrap();
+        let theirs = contact
+            .register(Some(&peer), &nonce, &challenge, b"binding")
+            .unwrap();
+        assert_ne!(guard_of(&theirs), id);
+        let mine = own
+            .register(Some(&own), &nonce, &challenge, b"binding")
+            .unwrap();
+        assert_ne!(guard_of(&mine), id);
+        // Neither secret is in the frame.
+        let bytes = reg.encode();
+        assert!(!bytes
+            .windows(32)
+            .any(|w| w == own.as_bytes() || w == contact.as_bytes()));
+
+        // The guard signature does not move to another connection, nor to another address.
+        assert!(verify_register(&reg, &nonce, &[3; 32], b"binding").is_err());
+        let RelayFrame::Register {
+            guard: Some(stolen),
+            ..
+        } = reg.clone()
+        else {
+            panic!()
+        };
+        let RelayFrame::Register {
+            address,
+            public,
+            signature,
+            ..
+        } = contact
+            .register(None, &[7; 32], &[8; 32], b"binding")
+            .unwrap()
+        else {
+            panic!()
+        };
+        let replayed = RelayFrame::Register {
+            address,
+            public,
+            signature,
+            guard: Some(stolen.clone()),
+        };
+        assert!(verify_register(&replayed, &[7; 32], &[8; 32], b"binding").is_err());
+        let RelayFrame::Register {
+            address,
+            public,
+            signature,
+            ..
+        } = peer.register(None, &nonce, &challenge, b"binding").unwrap()
+        else {
+            panic!()
+        };
+        let moved = RelayFrame::Register {
+            address,
+            public,
+            signature,
+            guard: Some(stolen),
+        };
+        assert!(verify_register(&moved, &nonce, &challenge, b"binding").is_err());
+        // A cut-off guard is malformed, not a registration without one.
+        let mut cut = bytes.clone();
+        cut.truncate(bytes.len() - 1);
+        assert!(RelayFrame::decode(&cut).is_err());
+        assert_eq!(RelayFrame::decode(&bytes).unwrap(), reg);
     }
 }

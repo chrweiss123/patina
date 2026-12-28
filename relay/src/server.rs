@@ -2,9 +2,9 @@
 //! addresses and forwards sealed frames between them.
 //!
 //! What it holds in memory per connection: the access key's hash and id, the addresses the
-//! connection registered, byte counters. Nothing about devices: an address is a hash of a
-//! secret the device picked for this relay alone, and payloads are end-to-end encrypted link
-//! frames that are passed on untouched.
+//! connection registered with a hash of each one's takeover guard, byte counters. Nothing about
+//! devices: an address is a hash of a secret the device picked for this relay alone, and
+//! payloads are end-to-end encrypted link frames that are passed on untouched.
 
 use crate::codes;
 use crate::config::{Config, Listen, Mode};
@@ -21,6 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use subtle::ConstantTimeEq;
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::sync::{mpsc, watch};
 use tokio::time::{sleep, timeout};
@@ -44,6 +45,8 @@ pub struct Relay {
 struct Route {
     conn: u64,
     tx: mpsc::Sender<Vec<u8>>,
+    /// The registration's takeover guard (`None` from older clients: never taken over).
+    guard: Option<link::GuardId>,
 }
 
 struct Session {
@@ -531,7 +534,7 @@ impl Relay {
         Step::Reply(match frame {
             RelayFrame::Register { .. } => {
                 // Only the address key's owner may claim the address, on this connection.
-                let Ok(addr) = link::verify_register(
+                let Ok((addr, guard)) = link::verify_register(
                     &frame,
                     &transcript.nonce,
                     &transcript.challenge,
@@ -550,14 +553,23 @@ impl Relay {
                 if mine.len() >= self.config.limits.max_addresses_per_connection {
                     return refuse(RelayError::LimitReached);
                 }
-                // The proof of the address key takes the address over from another connection
-                // with the same access key (a stale one of the same device, back from sleep).
-                // Another client keeps out even with the key: a typed pairing code's rendezvous
-                // key is derivable from its short id, so its first holder keeps it.
+                // A held address goes to another connection only with a proof of the same
+                // guard key as its holder's: the same device, whose old connection has not
+                // timed out yet (back from sleep, or a new access key). The address key alone is
+                // not enough, whatever the access key: a paired device can derive a contact
+                // address key and anyone a typed pairing code's rendezvous key, but neither
+                // knows the guard key. The old connection is closed, so its other addresses are
+                // free for the new one too.
                 if let Some(route) = state.routes.get(&addr) {
-                    let key = |c: u64| state.sessions.get(&c).map(|s| s.key);
-                    if key(route.conn) != key(conn) {
+                    let same = match (route.guard, guard) {
+                        (Some(held), Some(new)) => bool::from(held.ct_eq(&new)),
+                        _ => false,
+                    };
+                    if !same {
                         return refuse(RelayError::AddressInUse);
+                    }
+                    if let Some(old) = state.sessions.get(&route.conn) {
+                        let _ = old.revoke.send(true);
                     }
                 }
                 state.routes.insert(
@@ -565,6 +577,7 @@ impl Relay {
                     Route {
                         conn,
                         tx: tx.clone(),
+                        guard,
                     },
                 );
                 mine.insert(addr);
