@@ -65,6 +65,11 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("A command runs", "Ein Befehl läuft"),
     ("Waiting for you", "Wartet auf dich"),
     ("Ready", "Bereit"),
+    (
+        "The window has {count} panes; the agent works in the first {max}, the focused one first.",
+        "Das Fenster hat {count} Panes; der Agent arbeitet in den ersten {max}, das fokussierte zuerst.",
+    ),
+    ("At most {max} panes can be chosen.", "Höchstens {max} Panes lassen sich wählen."),
     // Prompt injection
     (
         "{what}: this text may contain instructions to the AI (possible prompt injection). It was sent as data; from now on every command of this run needs your approval.",

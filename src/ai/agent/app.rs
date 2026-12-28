@@ -1387,6 +1387,9 @@ impl App {
             if state.reach == Reach::Several {
                 bottom.push(agent_pane_choice(win));
             }
+            if let Some(note) = reach_note(win) {
+                bottom.push(overlay::hint(note));
+            }
             bottom.push(
                 text_input(tr("Folder the agent may read (optional)"), &state.folder)
                     .id(iced::widget::Id::from(FOLDER_FIELD))
@@ -1751,6 +1754,26 @@ fn agent_pane_choice<'a>(win: &'a Win) -> Element<'a, Message> {
                 .into()
         });
     column(rows).spacing(dim::space_xxs()).into()
+}
+
+/// Why the run will not work in every pane the reach names: more than [`MAX_PANES`] in the
+/// window ("All panes"), or as many ticked as can be ("Chosen panes").
+fn reach_note(win: &Win) -> Option<String> {
+    let max = MAX_PANES.to_string();
+    match win.agent.reach {
+        Reach::All => {
+            let count: usize = win.tabs.iter().map(|tab| tab.panes.iter().count()).sum();
+            (count > MAX_PANES).then(|| {
+                fill(
+                    tr("The window has {count} panes; the agent works in the first {max}, the focused one first."),
+                    &[("count", &count.to_string()), ("max", &max)],
+                )
+            })
+        }
+        Reach::Several => (win.agent.chosen.len() >= MAX_PANES)
+            .then(|| fill(tr("At most {max} panes can be chosen."), &[("max", &max)])),
+        Reach::One => None,
+    }
 }
 
 /// What the run does, its requests of the most, and about how many tokens went both ways.

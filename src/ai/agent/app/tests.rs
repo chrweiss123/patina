@@ -1150,3 +1150,36 @@ fn without_automatic_runs_in_the_policy_the_allow_list_runs_nothing_alone() {
     let _ = app.view();
     set_policy_for_test(Policy::unrestricted());
 }
+
+#[test]
+fn more_panes_than_the_agent_takes_get_a_note() {
+    let server = Server::start();
+    let dir = TempDir::new();
+    let mut app = app_with(&server, &dir.join("state"));
+    ui(&mut app, Msg::Reach(Reach::All));
+    for _ in 0..MAX_PANES - 1 {
+        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+    }
+    // Eight panes: all of them take part.
+    assert_eq!(reach_note(&app.w), None);
+    app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+    assert_eq!(
+        reach_note(&app.w).as_deref(),
+        Some("The window has 9 panes; the agent works in the first 8, the focused one first.")
+    );
+    let _ = app.view();
+    // Chosen panes: the ninth tick is not taken, and the panel says why.
+    ui(&mut app, Msg::Reach(Reach::Several));
+    let panes: Vec<PaneId> = app.agent_window_panes().collect();
+    for pane in &panes {
+        ui(&mut app, Msg::Choose(*pane, true));
+    }
+    assert_eq!(app.w.agent.chosen.len(), MAX_PANES);
+    assert_eq!(
+        reach_note(&app.w).as_deref(),
+        Some("At most 8 panes can be chosen.")
+    );
+    let _ = app.view();
+    ui(&mut app, Msg::Choose(panes[0], false));
+    assert_eq!(reach_note(&app.w), None);
+}

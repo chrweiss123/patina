@@ -20,7 +20,8 @@ chat** button goes back.
 1. **Rights**: what the agent may do with its commands (see [Rights](#rights)).
 2. **Reach**: **This pane** (the focused one, or the one whose context menu opened the
    agent), **Chosen panes** (tick them; at most 8) or **All panes** of the window (the first
-   8, the focused one first).
+   8, the focused one first). The panel notes when the window has more panes than that, or
+   when 8 are ticked.
 3. **Folder** (optional): the folder the agent may read. It starts with the directory of the
    focused pane when that pane is on this computer. Leave it empty for a task without files.
 4. **Task**: what the agent should find out. **Start** (or Enter) begins a run.
