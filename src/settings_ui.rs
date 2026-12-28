@@ -938,6 +938,8 @@ impl State {
                             self.hosts.open(base);
                             self.selections.reopen();
                         }
+                        // Its evidence log rows are fields of the hosts page's state.
+                        Category::Terminal => self.hosts.open(base),
                         Category::Profiles => self.profiles.open(base),
                         Category::Snippets => self.snippets.open(base),
                         Category::Layouts => {
@@ -2488,6 +2490,45 @@ mod tests {
                 Outcome::Nothing
             );
         }
+    }
+
+    #[test]
+    fn the_terminal_page_shows_the_stored_redaction_patterns_and_keeps_them() {
+        use iced::widget::text_editor::{Action, Edit};
+        let mut settings = Settings::default();
+        settings.recording.redact_patterns = vec!["ticket-[0-9]+".into()];
+        let mut state = State::with_hosts(settings_hosts::State::with_paths(None, None));
+        // Straight to the Terminal page, without the Hosts page first.
+        let _ = state.update(
+            Message::Select(Category::Terminal),
+            &settings,
+            &Keymap::default(),
+        );
+        assert_eq!(
+            state.hosts.redact_patterns.text().trim_end(),
+            "ticket-[0-9]+"
+        );
+        // A pattern typed at the end is added, the stored one stays.
+        let edit = |edit| Message::Hosts(settings_hosts::Msg::RedactPatterns(Action::Edit(edit)));
+        let _ = state.update(
+            Message::Hosts(settings_hosts::Msg::RedactPatterns(Action::Move(
+                iced::widget::text_editor::Motion::DocumentEnd,
+            ))),
+            &settings,
+            &Keymap::default(),
+        );
+        let _ = state.update(
+            edit(Edit::Paste(std::sync::Arc::new(
+                "\ncustomer [0-9]{6}".to_owned(),
+            ))),
+            &settings,
+            &Keymap::default(),
+        );
+        let applied = state.finish(&settings).expect("the patterns are applied");
+        assert_eq!(
+            applied.recording.redact_patterns,
+            ["ticket-[0-9]+", "customer [0-9]{6}"]
+        );
     }
 
     #[test]
