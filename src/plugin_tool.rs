@@ -1024,6 +1024,86 @@ mod tests {
         assert!(index_with(&dir, "", 100, &key.pub_file(), &key.key_line(), &mut sign).is_err());
     }
 
+    /// A plugin of API 4: a shortcut, a context menu entry and the rights of the extensions.
+    const V4: &str = "api = 4\nname = \"alarm-menu\"\nversion = \"1.0.0\"\nauthor = \"Patina examples\"\ndescription = \"A menu entry, a card and a shortcut.\"\nrights = [\"palette\", \"shortcut\", \"menu.host\", \"hover.host\", \"status.bar\", \"clipboard\"]\n\n[[command]]\nid = \"refresh\"\ntitle = \"Refresh\"\nshortcut = \"ctrl+alt+j\"\n\n[[menu]]\nid = \"host-alarms\"\ntitle = \"Alarms of this host\"\non = \"host\"\n";
+
+    #[test]
+    fn pack_index_and_verify_know_api_4() {
+        let tmp = TempDir::new();
+        let key = TestKey::new(8);
+        let dir = repo_dir(&tmp, &key);
+        // The parts of API 4 are checked as those of API 3: not in an older manifest, each
+        // with its right, no reserved shortcut.
+        for broken in [
+            V4.replace("api = 4", "api = 3"),
+            V4.replace("\"menu.host\", ", ""),
+            V4.replace("ctrl+alt+j", "ctrl+c"),
+        ] {
+            let (plugin, wasm) = plugin_dir(&tmp, "broken", &broken);
+            let out = tmp.path().join("broken.patina-plugin");
+            assert!(pack_signed(&key, &plugin, &wasm, &out).is_err(), "{broken}");
+        }
+        let (plugin, wasm) = plugin_dir(&tmp, "alarm-menu", V4);
+        let file = dir.join("files/alarm-menu-1.0.0.patina-plugin");
+        pack_signed(&key, &plugin, &wasm, &file).unwrap();
+        let mut closure = signer(&key);
+        let sign: &mut SignFn<'_> = &mut closure;
+        index_with(
+            &dir,
+            "Team plugins",
+            100,
+            &key.pub_file(),
+            &key.key_line(),
+            sign,
+        )
+        .unwrap();
+        let index = repo::parse_index(&fs::read(dir.join(repo::INDEX)).unwrap()).unwrap();
+        // Sorted by file name: between alarm-feed and hosts-list.
+        let entry = &index.entries[1];
+        assert_eq!(
+            (entry.name.as_str(), entry.api, entry.min_patina.as_str()),
+            ("alarm-menu", 4, "2.2.0")
+        );
+        assert!(!entry.unknown_rights);
+        let (ok, lines) = verify(&dir, None);
+        assert!(ok, "{lines:?}");
+        assert!(
+            lines.contains(&"  OK  alarm-menu 1.0.0".to_owned()),
+            "{lines:?}"
+        );
+        // A signed file of API 4 whose manifest is broken (a menu entry without its right),
+        // listed with its size and checksum: verify finds it.
+        let broken = V4.replace("\"menu.host\", ", "");
+        let bytes = signed_archive(
+            &broken,
+            archive::WASM_MAGIC,
+            &key.pub_file(),
+            &key.key_line(),
+            sign,
+        )
+        .unwrap();
+        fs::write(&file, &bytes).unwrap();
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join(repo::INDEX)).unwrap()).unwrap();
+        value["plugins"][1]["size"] = serde_json::json!(bytes.len());
+        value["plugins"][1]["sha256"] = serde_json::json!(repo::sha256_hex(&bytes));
+        let json = serde_json::to_vec(&value).unwrap();
+        fs::write(dir.join(repo::INDEX), &json).unwrap();
+        fs::write(
+            dir.join(repo::INDEX_SIG),
+            key.sign(&json, &repo::index_comment(100)),
+        )
+        .unwrap();
+        let (ok, lines) = verify(&dir, None);
+        assert!(!ok);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("Problem  alarm-menu 1.0.0") && line.contains("menu")),
+            "{lines:?}"
+        );
+    }
+
     #[test]
     fn verify_counts_one_broken_entry_in_the_singular() {
         let tmp = TempDir::new();
