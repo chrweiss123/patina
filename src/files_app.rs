@@ -762,6 +762,12 @@ impl App {
                         if at.dir != dir {
                             state.selected = 0;
                             state.preview = None;
+                            // A rename or delete names an entry of the folder left; confirmed
+                            // now, it would hit the entry of that name here.
+                            state.rename = None;
+                            if !matches!(state.ask, Some(Ask::Replace(_))) {
+                                state.ask = None;
+                            }
                         }
                         at.dir = dir.clone();
                         match &at.launch {
@@ -1430,6 +1436,48 @@ mod tests {
         ui(&mut app, Msg::Confirm);
         run_jobs(&mut app);
         assert!(!local.join("mine.txt").exists());
+    }
+
+    #[test]
+    fn a_question_about_an_entry_goes_when_another_folder_is_shown() {
+        let host = TempDir::sub("files-app-host3");
+        let local = TempDir::sub("files-app-local3");
+        std::fs::create_dir(host.join("sub")).unwrap();
+        std::fs::write(host.join("sub").join("notes.txt"), b"asked about").unwrap();
+        std::fs::write(host.join("notes.txt"), b"never asked about").unwrap();
+        let mut app = app_with_host(host.path(), local.path());
+        open_host(&mut app);
+        select(&mut app, "sub");
+        key(&mut app, Named::Enter, Modifiers::empty());
+        run_jobs(&mut app);
+        assert_eq!(names(&app), ["notes.txt"]);
+        // Asked about sub/notes.txt; the mouse goes up a folder before the answer.
+        ui(&mut app, Msg::Delete(0));
+        ui(&mut app, Msg::Up);
+        run_jobs(&mut app);
+        assert_eq!(app.w.files.at.as_ref().unwrap().dir, "/");
+        assert!(
+            app.w.files.ask.is_none(),
+            "the question names an entry of sub"
+        );
+        ui(&mut app, Msg::Confirm);
+        run_jobs(&mut app);
+        assert!(host.join("notes.txt").exists());
+        // A rename being typed goes as well.
+        select(&mut app, "sub");
+        key(&mut app, Named::Enter, Modifiers::empty());
+        run_jobs(&mut app);
+        ui(&mut app, Msg::Rename(0));
+        ui(&mut app, Msg::Up);
+        run_jobs(&mut app);
+        assert!(app.w.files.rename.is_none());
+        ui(&mut app, Msg::RenameInput("renamed.txt".into()));
+        ui(&mut app, Msg::RenameSubmit);
+        ui(&mut app, Msg::Confirm);
+        run_jobs(&mut app);
+        assert!(host.join("notes.txt").exists());
+        assert!(!host.join("renamed.txt").exists());
+        assert!(host.join("sub").join("notes.txt").exists());
     }
 
     #[test]
