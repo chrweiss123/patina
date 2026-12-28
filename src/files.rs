@@ -532,6 +532,15 @@ pub fn upload_until(
     }
     let mut input = Stoppable { inner: input, stop };
     let target = join(dir, name);
+    // The server's open follows links: a link someone put in a shared folder would have its
+    // target replaced (SFTP version 3 has no O_NOFOLLOW; the check narrows that to a race).
+    if replace
+        && session
+            .run(|client| client.stat(&target, false))
+            .is_ok_and(|attrs| attrs.kind() == Kind::Link)
+    {
+        return Err(tr("This is a link; it is not followed.").to_owned());
+    }
     match session.run(|client| client.write(&target, &mut input, replace, progress)) {
         Ok(_) if stop.load(Ordering::Relaxed) => {
             if replace {

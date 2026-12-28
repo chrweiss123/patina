@@ -71,4 +71,5 @@ is deleted recursively.
 - Nothing changes on a host unless you upload, rename or delete; rename, delete and
   replacing an existing file ask first.
 - A download never replaces a file without asking. It is written to a new private file
-  (mode 0600) and only then given its name; a link at that name is never followed.
+  (mode 0600) and only then given its name; a link at that name is never followed. An
+  upload does not replace a link on the host either.

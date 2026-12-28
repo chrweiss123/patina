@@ -1173,6 +1173,29 @@ mod tests {
     }
 
     #[test]
+    fn replace_never_writes_through_a_link_on_the_host() {
+        let host = TempDir::sub("dnd-link-host");
+        let here = TempDir::sub("dnd-link-here");
+        std::fs::write(here.join("a.txt"), b"dropped").unwrap();
+        // Someone else's link in a shared folder, pointing at a file of the user.
+        std::fs::write(host.join("victim"), b"precious").unwrap();
+        std::os::unix::fs::symlink(host.join("victim"), host.join("a.txt")).unwrap();
+        let mut app = app_with_host(host.path());
+        drop_files(&mut app, &[here.join("a.txt")]);
+        run_jobs(&mut app);
+        let _ = app.update(message(Msg::Upload));
+        run_jobs(&mut app);
+        assert_eq!(card(&app).stage, Stage::Asking);
+        key(&mut app, Named::Enter, Modifiers::CTRL);
+        run_jobs(&mut app);
+        assert_eq!(std::fs::read(host.join("victim")).unwrap(), b"precious");
+        assert!(matches!(
+            card(&app).items[0].outcome,
+            Some(Outcome::Failed(_))
+        ));
+    }
+
+    #[test]
     fn cancel_stops_the_upload_and_removes_the_partial_file() {
         let host = TempDir::sub("dnd-cancel-host");
         let here = TempDir::sub("dnd-cancel-here");

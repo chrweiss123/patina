@@ -30,7 +30,7 @@ relative to it. Enter or **Upload** starts the copy; the card shows the progress
 
 - A file that exists in the folder is never replaced without asking: after the copy the card
   lists those files, **Replace** (Ctrl+Enter) replaces them, **Keep them** (Enter, Escape)
-  leaves them as they are.
+  leaves them as they are. A link on the host is never replaced (its target would be).
 - **Cancel** (Escape) during the copy stops it. A file this copy created is removed from the
   host again; a file you chose to replace stays as far as the copy got (its old content is
   gone).
