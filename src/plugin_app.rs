@@ -4687,12 +4687,13 @@ mod tests {
             ),
             (
                 include_str!("../examples/plugins/alarm-list/manifest.toml"),
-                r#"{"actions":[{"header":{"text":"2 critical","level":"error","icon":"bell","click":{"panel":"alarms"}}}],"timers":[{"name":"poll","every_secs":60}]}"#,
+                r#"{"actions":[{"header":{"text":"Alarms","level":"error","icon":"bell","click":{"panel":"alarms"},"counters":[{"count":2,"color":"danger"},{"count":2,"color":"orange"}]}}],"timers":[{"name":"poll","every_secs":60}],"status_bar":[{"text":"fetched 02:00","level":"ok"}]}"#,
                 false,
             ),
         ] {
             let parsed = crate::plugin::manifest::parse(manifest).expect("a valid manifest");
-            assert_eq!(parsed.api, 3, "the examples show the current API");
+            // alarm-list shows what API 4 adds; the others stay on API 3, which runs unchanged.
+            assert!(matches!(parsed.api, 3 | 4), "{}", parsed.name);
             assert_eq!(
                 crate::plugin::powerful(parsed.api, &parsed.rights),
                 powerful
@@ -5720,7 +5721,7 @@ mod tests {
         assert_eq!(server.seen().len(), 2, "nothing sent without the token");
     }
 
-    /// The example plugin alarm-list (API 3) as built from examples/plugins: the start call
+    /// The example plugin alarm-list (API 4) as built from examples/plugins: the start call
     /// fetches about a megabyte of alarms (gzip, with the token), keeps them in the plugin's store,
     /// sets the header element and announces the critical alarms once; its sidebar shows all of
     /// them from the store. Run by the CI job Tests, which builds the module.
@@ -5737,7 +5738,7 @@ mod tests {
         let runtime = Runtime::start().unwrap();
         let kv = crate::plugin::store::Store::memory("alarm-list", crate::plugin::store::MAX_TOTAL);
         runtime
-            .load_with("alarm-list", wasm, super::LOAD_TIMEOUT, 3, Some(kv.clone()))
+            .load_with("alarm-list", wasm, super::LOAD_TIMEOUT, 4, Some(kv.clone()))
             .unwrap();
         let server = Server::start(Leaf::Trusted);
         let timeouts = crate::updater::Timeouts {
@@ -5802,10 +5803,12 @@ mod tests {
         // Header, notice and timer; Patina takes all of it.
         let parsed: serde_json::Value = serde_json::from_str(&answer).unwrap();
         let quarter = ALARM_LIST / 4;
+        assert_eq!(parsed["actions"][0]["header"]["text"], "Alarms");
         assert_eq!(
-            parsed["actions"][0]["header"]["text"],
-            format!("{quarter} critical · {quarter} major")
+            parsed["actions"][0]["header"]["counters"],
+            serde_json::json!([{"count": quarter, "color": "danger"}, {"count": quarter, "color": "orange"}])
         );
+        assert_eq!(parsed["status_bar"][0]["level"], "ok");
         assert!(parsed["actions"][1]["notice"]["text"]
             .as_str()
             .unwrap()
@@ -5815,14 +5818,16 @@ mod tests {
             serde_json::json!({"name": "poll", "every_secs": 60})
         );
         reply_of(&mut app, "alarm-list", Kind::Timer, &answer);
-        assert_eq!(
-            app.w
-                .plugin_items
-                .iter()
-                .map(|item| item.text.as_str())
-                .collect::<Vec<_>>(),
-            [format!("{quarter} critical · {quarter} major")],
-            "the header element is set"
+        let items: Vec<&str> = app
+            .w
+            .plugin_items
+            .iter()
+            .map(|item| item.text.as_str())
+            .collect();
+        assert_eq!(items[0], "Alarms", "the header element is set");
+        assert!(
+            items.len() == 2 && items[1].starts_with("fetched "),
+            "and the header bar entry: {items:?}"
         );
         assert!(app.w.toast.is_some(), "the notice shows");
         // The store holds the list and the critical alarms seen.
@@ -5833,7 +5838,7 @@ mod tests {
             panel: "alarms".to_owned(),
             event: crate::plugin::ui::Event::Open,
         };
-        let tree = crate::plugin::ui::parse_answer(&run(&app, &panel), 3)
+        let tree = crate::plugin::ui::parse_answer(&run(&app, &panel), 4)
             .expect("a valid sidebar")
             .tree
             .expect("a tree");

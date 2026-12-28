@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! What the user sees: the sidebar "alarms" (a table), the sidebar "filters" (the editor), the
-//! element in the header and the notice about new critical alarms. Patina draws all of it in
-//! its own style; the plugin only names colours and icons.
+//! What the user sees: the sidebar "alarms" (tiles and a table), the sidebar "filters" (the
+//! editor), the element in the header, the entry in the header bar, the card on host names and
+//! the notice about new critical alarms. Patina draws all of it in its own style; the plugin
+//! only names colours and icons.
 
 use patina_plugin_sdk::display::{Click, Header, Level, Notice, Tone};
+use patina_plugin_sdk::extend::{Card, StatusEntry};
 use patina_plugin_sdk::panel::{
-    ButtonStyle, Cell, Color, Column, Element, Property, Row, RowAction, Table,
+    ButtonStyle, Cell, Color, Column, Element, Property, Row, RowAction, Table, Tile,
 };
 use patina_plugin_sdk::MAX_SEND;
 
@@ -35,7 +37,8 @@ pub struct Context<'a> {
     pub input: &'a str,
 }
 
-/// The sidebar "alarms": a line about the filters and the fetch, two buttons, the table.
+/// The sidebar "alarms": a line about the filters and the fetch, a tile per severity, two
+/// buttons, the table.
 pub fn list(cache: &Cache, filters: &FilterSet, cx: &Context<'_>) -> Vec<Element> {
     let german = cx.german;
     let shown = shown(&cache.alarms, filters, cx.now);
@@ -68,6 +71,15 @@ pub fn list(cache: &Cache, filters: &FilterSet, cx: &Context<'_>) -> Vec<Element
             color: Color::Warning,
         });
     }
+    tree.push(Element::Tiles {
+        items: Severity::ALL
+            .iter()
+            .map(|&level| {
+                let count = shown.iter().filter(|alarm| alarm.severity == level).count();
+                Tile::new(level.label(german), &count.to_string(), color(level))
+            })
+            .collect(),
+    });
     tree.push(Element::Row {
         children: vec![
             Element::button(FETCH, t(german, "Fetch now", "Jetzt abrufen")),
@@ -108,8 +120,8 @@ pub fn shown<'a>(alarms: &'a [Alarm], filters: &FilterSet, now: u64) -> Vec<&'a 
     shown
 }
 
-/// The table: grouped by severity, a badge per row, the details below the table while a row is
-/// selected, and the two row actions. Patina sorts, filters (the field above the table) and
+/// The table: grouped by severity, a badge per row, and rows that unfold their details and the
+/// two row actions in place. Patina sorts, filters (the field above the table) and
 /// scrolls it by itself: only the rows in view are drawn, so thousands of rows are fine.
 pub fn table(shown: &[&Alarm], cx: &Context<'_>) -> Table {
     let german = cx.german;
@@ -131,6 +143,7 @@ pub fn table(shown: &[&Alarm], cx: &Context<'_>) -> Table {
             RowAction::new(TO_INPUT, t(german, "Command to input", "Befehl in Eingabe")),
         ])
         .empty(t(german, "No alarms.", "Keine Alarme."))
+        .expandable(2)
         .rows(rows);
     table.placeholder = Some(t(german, "Filter the list", "Liste filtern").to_owned());
     table
@@ -187,34 +200,27 @@ fn row(alarm: &Alarm, cx: &Context<'_>) -> Row {
 fn color(severity: Severity) -> Color {
     match severity {
         Severity::Critical => Color::Danger,
-        Severity::Major => Color::Warning,
+        Severity::Major => Color::Orange,
         Severity::Minor => Color::Info,
         Severity::Info => Color::Dim,
     }
 }
 
-/// The element in the header: the counts of the alarms the filters let through, its colour by
-/// the worst of them; a click opens the sidebar.
+/// The element in the header: the critical and the major alarms the filters let through as
+/// counters in their colours, the element's colour by the worst of them; a click opens the
+/// sidebar.
 pub fn header(cache: &Cache, filters: &FilterSet, cx: &Context<'_>) -> Header {
     let german = cx.german;
     let shown = shown(&cache.alarms, filters, cx.now);
     let count = |level: Severity| shown.iter().filter(|alarm| alarm.severity == level).count();
     let (critical, major) = (count(Severity::Critical), count(Severity::Major));
-    let (text, tone) = if critical > 0 {
-        let text = format!("{critical} {}", t(german, "critical", "kritisch"));
-        if major > 0 {
-            (
-                format!("{text} · {major} {}", t(german, "major", "hoch")),
-                Tone::Error,
-            )
+    let (text, tone) = if critical + major > 0 {
+        let tone = if critical > 0 {
+            Tone::Error
         } else {
-            (text, Tone::Error)
-        }
-    } else if major > 0 {
-        (
-            format!("{major} {}", t(german, "major", "hoch")),
-            Tone::Warning,
-        )
+            Tone::Warning
+        };
+        (t(german, "Alarms", "Alarme").to_owned(), tone)
     } else if !shown.is_empty() {
         (
             format!("{} {}", shown.len(), t(german, "alarms", "Alarme")),
@@ -223,7 +229,17 @@ pub fn header(cache: &Cache, filters: &FilterSet, cx: &Context<'_>) -> Header {
     } else {
         (t(german, "No alarms", "Keine Alarme").to_owned(), Tone::Ok)
     };
-    let mut tip = format!(
+    // The counters have no labels: the tooltip says what they count.
+    let mut tip = if critical + major > 0 {
+        format!(
+            "{critical} {} · {major} {}\n",
+            t(german, "critical", "kritisch"),
+            t(german, "major", "hoch")
+        )
+    } else {
+        String::new()
+    };
+    tip += &format!(
         "{} {} {} · {}",
         shown.len(),
         t(german, "of", "von"),
@@ -244,10 +260,67 @@ pub fn header(cache: &Cache, filters: &FilterSet, cx: &Context<'_>) -> Header {
         }
         None => tone,
     };
-    Header::new(&text, tone)
+    let mut header = Header::new(&text, tone)
         .icon("bell")
         .tip(&tip)
-        .click(Click::Panel(LIST.to_owned()))
+        .click(Click::Panel(LIST.to_owned()));
+    for (count, level) in [(critical, Severity::Critical), (major, Severity::Major)] {
+        if count > 0 {
+            header = header.counter(count as u32, color(level));
+        }
+    }
+    header
+}
+
+/// The entry in Patina's header bar: when the list was fetched, or that the last fetch failed.
+pub fn fetch_entry(cache: &Cache, cx: &Context<'_>) -> StatusEntry {
+    let german = cx.german;
+    match &cache.error {
+        Some(error) => StatusEntry::new(
+            t(german, "fetch failed", "Abruf fehlgeschlagen"),
+            Tone::Warning,
+        )
+        .tip(error),
+        None if cache.fetched_ms > 0 => StatusEntry::new(
+            &format!(
+                "{} {}",
+                t(german, "fetched", "abgerufen"),
+                clock(cache.fetched_ms / 1000, cx.offset)
+            ),
+            Tone::Ok,
+        ),
+        None => StatusEntry::new(t(german, "not fetched", "nicht abgerufen"), Tone::Neutral),
+    }
+}
+
+/// The alarms of `host` (compared without case) the filters let through, worst first.
+pub fn of_host<'a>(cache: &'a Cache, filters: &FilterSet, host: &str, now: u64) -> Vec<&'a Alarm> {
+    shown(&cache.alarms, filters, now)
+        .into_iter()
+        .filter(|alarm| alarm.host.eq_ignore_ascii_case(host))
+        .collect()
+}
+
+/// The card on a host name in a pane: its open alarms, worst first. `None`: no card.
+pub fn card(alarms: &[&Alarm], host: &str, german: bool) -> Option<Card> {
+    let worst = alarms.first()?.severity;
+    let mut card = Card::new(host)
+        .level(match worst {
+            Severity::Critical => Tone::Error,
+            Severity::Major => Tone::Warning,
+            _ => Tone::Info,
+        })
+        .line(&open_alarms(alarms.len(), german));
+    // Card::line leaves out what does not fit.
+    for alarm in alarms {
+        card = card.line(&format!(
+            "{} · {}: {}",
+            alarm.severity.label(german),
+            alarm.source,
+            alarm.text
+        ));
+    }
+    Some(card)
 }
 
 /// The notice about critical alarms that are new since the last fetch; a button opens the list.
@@ -346,6 +419,17 @@ pub fn user_ok(user: &str) -> bool {
         && user
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
+}
+
+/// "1 open alarm", "3 open alarms".
+pub fn open_alarms(count: usize, german: bool) -> String {
+    let text = match (count, german) {
+        (1, false) => "open alarm",
+        (_, false) => "open alarms",
+        (1, true) => "offener Alarm",
+        (_, true) => "offene Alarme",
+    };
+    format!("{count} {text}")
 }
 
 /// "45 s", "12 min", "3 h", "2 d".
@@ -477,7 +561,11 @@ pub(crate) mod tests {
         let header = header(&cache, &FilterSet::default(), &cx());
         assert_eq!(
             (header.text.as_str(), header.level),
-            ("2 critical · 2 major", Tone::Error)
+            ("Alarms", Tone::Error)
+        );
+        assert_eq!(
+            header.counters.iter().map(|c| c.count).collect::<Vec<_>>(),
+            [2, 2]
         );
         assert_eq!(header.click, Some(Click::Panel(LIST.to_owned())));
         cache

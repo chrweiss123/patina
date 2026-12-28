@@ -1,10 +1,12 @@
-# A template for a real plugin of API 3: the open alarms of a monitoring system in a sidebar
-# (a table with grouping, a filter field, details and row actions), a second sidebar with a
-# filter editor (a form), a timer that polls the server, the key-value store for the filters and
-# the alarms already seen, notices for new critical alarms, an element in the header with the
-# counts, and export and import of the filters through Patina's file dialog.
+# A template for a real plugin of API 4: the open alarms of a monitoring system in a sidebar
+# (tiles, a table with grouping, a filter field and rows that unfold their details and row
+# actions), a second sidebar with a filter editor (a form), a timer that polls the server, the
+# key-value store for the filters and the alarms already seen, notices for new critical alarms,
+# an element in the header with coloured counters, an entry in the header bar, a card and a
+# context menu entry on host names, and export and import of the filters through Patina's file
+# dialog.
 # alarms.example.com stands for your own server: put its name here and in SERVER in src/lib.rs.
-api = 3
+api = 4
 name = "alarm-list"
 version = "0.1.0"
 title = "Alarm list"
@@ -12,7 +14,7 @@ title_de = "Alarmliste"
 author = "Patina examples"
 description = "The open alarms of alarms.example.com in a sidebar, with filters, a header element and notices."
 description_de = "Die offenen Alarme von alarms.example.com in einer Seitenleiste, mit Filtern, Kopfleisten-Element und Hinweisen."
-rights = ["network", "panel", "status", "palette"]
+rights = ["network", "panel", "status", "palette", "status.bar", "hover.host", "menu.host"]
 # The poll timer may not run more often than every 15 seconds (the settings field below keeps
 # the user within this as well).
 timer_min_interval = 15
@@ -35,6 +37,12 @@ hosts = ["alarms.example.com"]
 id = "refresh"
 title = "Alarm list: fetch now"
 title_de = "Alarmliste: jetzt abrufen"
+
+[[menu]]
+id = "host-alarms"
+title = "Alarms of this host"
+title_de = "Alarme dieses Hosts"
+on = "host"
 
 [[panel]]
 id = "alarms"

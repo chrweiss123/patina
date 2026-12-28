@@ -11,7 +11,7 @@ const NOW_MS: u64 = 1_767_229_200_000;
 
 fn request(call: Value) -> Request {
     let mut base = json!({
-        "api": 3, "lang": "en", "now_ms": NOW_MS, "tz": {"name": "Europe/Berlin", "offset_secs": 3600},
+        "api": 4, "lang": "en", "now_ms": NOW_MS, "tz": {"name": "Europe/Berlin", "offset_secs": 3600},
         "settings": {"path": "/api/v2/alarms", "interval": 60, "user": "", "input": "journalctl -n 200 -u {source}"}
     });
     for (key, value) in call.as_object().unwrap() {
@@ -62,7 +62,19 @@ fn a_fetch_sets_the_header_tells_new_critical_alarms_once_and_keeps_the_timer() 
     let first = answer(fetched("start", fixture()));
     assert_eq!(first["timers"], json!([{"name": "poll", "every_secs": 60}]));
     let actions = first["actions"].as_array().unwrap();
-    assert_eq!(actions[0]["header"]["text"], "2 critical · 2 major");
+    assert_eq!(actions[0]["header"]["text"], "Alarms");
+    assert_eq!(
+        actions[0]["header"]["counters"],
+        json!([{"count": 2, "color": "danger"}, {"count": 2, "color": "orange"}])
+    );
+    assert!(actions[0]["header"]["tip"]
+        .as_str()
+        .unwrap()
+        .starts_with("2 critical · 2 major\n"));
+    assert_eq!(
+        first["status_bar"],
+        json!([{"text": "fetched 02:00", "level": "ok"}])
+    );
     assert_eq!(actions[0]["header"]["level"], "error");
     assert_eq!(actions[0]["header"]["click"], json!({"panel": "alarms"}));
     assert_eq!(
@@ -92,6 +104,10 @@ fn a_failed_fetch_keeps_the_last_list_and_says_why() {
     answer(fetched("start", fixture()));
     let failed = answer(json!({"call": "fetched", "for": "timer",
                                "responses": [{"id": "alarms", "error": "timeout"}]}));
+    assert_eq!(
+        failed["status_bar"],
+        json!([{"text": "fetch failed", "level": "warning", "tip": "timeout"}])
+    );
     let header = &failed["actions"][0]["header"];
     assert_eq!(
         header["level"], "error",
@@ -114,14 +130,27 @@ fn the_sidebar_shows_the_kept_list_and_its_row_actions_open_hosts_and_fill_the_i
     store::clear().unwrap();
     let empty = answer(json!({"call": "panel", "panel": "alarms", "event": {"event": "open"}}));
     assert_eq!(
-        empty["panel"][2]["rows"],
+        empty["panel"][3]["rows"],
         json!([]),
         "no rows before the first fetch"
     );
     answer(fetched("start", fixture()));
     let open = answer(json!({"call": "panel", "panel": "alarms", "event": {"event": "open"}}));
-    let table = &open["panel"][2];
+    assert_eq!(
+        open["panel"][1],
+        json!({"type": "tiles", "items": [
+            {"label": "Critical", "value": "2", "color": "danger"},
+            {"label": "Major", "value": "2", "color": "orange"},
+            {"label": "Minor", "value": "1", "color": "info"},
+            {"label": "Info", "value": "1", "color": "dim"}
+        ]})
+    );
+    let table = &open["panel"][3];
     assert_eq!(table["type"], "table");
+    assert_eq!(
+        (&table["expandable"], &table["detail_columns"]),
+        (&json!(true), &json!(2))
+    );
     assert_eq!(table["rows"].as_array().unwrap().len(), 6);
     assert_eq!(table["rows"][0]["group"], "Critical");
     assert_eq!(table["rows"][0]["key"], "a-1001");
@@ -139,7 +168,7 @@ fn the_sidebar_shows_the_kept_list_and_its_row_actions_open_hosts_and_fill_the_i
     );
     // An alarm that is gone: the list as it is now.
     assert_eq!(
-        row_action("a-9999", "open-host")["panel"][2]["rows"]
+        row_action("a-9999", "open-host")["panel"][3]["rows"]
             .as_array()
             .unwrap()
             .len(),
@@ -153,7 +182,7 @@ fn the_sidebar_shows_the_kept_list_and_its_row_actions_open_hosts_and_fill_the_i
     let mut call = fetched("panel", fixture());
     call["panel"] = json!("alarms");
     let refreshed = answer(call);
-    assert_eq!(refreshed["panel"][2]["rows"].as_array().unwrap().len(), 6);
+    assert_eq!(refreshed["panel"][3]["rows"].as_array().unwrap().len(), 6);
     assert!(
         refreshed.get("actions").is_none(),
         "a sidebar answer carries no header"
@@ -184,7 +213,7 @@ fn the_filter_editor_keeps_the_filters_and_the_list_follows() {
     assert!(submit["actions"][1]["header"]["text"].is_string());
     assert_eq!(load_filters().name, "Databases");
     let list = answer(json!({"call": "panel", "panel": "alarms", "event": {"event": "open"}}));
-    assert_eq!(list["panel"][2]["rows"].as_array().unwrap().len(), 2);
+    assert_eq!(list["panel"][3]["rows"].as_array().unwrap().len(), 2);
     assert!(list["panel"][0]["text"]
         .as_str()
         .unwrap()
@@ -254,8 +283,8 @@ fn a_large_answer_of_about_a_megabyte_is_read_and_kept() {
     assert!(body.len() > 600 << 10, "{} bytes", body.len());
     let answer = answer(fetched("timer", &body));
     assert_eq!(
-        answer["actions"][0]["header"]["text"],
-        "1000 critical · 1000 major"
+        answer["actions"][0]["header"]["counters"],
+        json!([{"count": 1000, "color": "danger"}, {"count": 1000, "color": "orange"}])
     );
     assert_eq!(load_cache().alarms.len(), 4000);
     let open = super::handle(&request(
@@ -266,4 +295,31 @@ fn a_large_answer_of_about_a_megabyte_is_read_and_kept() {
     };
     let json = serde_json::to_vec(&tree).unwrap();
     assert!(json.len() < patina_plugin_sdk::MAX_PANEL_ANSWER);
+}
+
+#[test]
+fn host_names_in_panes_get_a_card_and_a_menu_entry_from_the_kept_list() {
+    store::clear().unwrap();
+    let hover = |host: &str| answer(json!({"call": "hover", "host": host}));
+    assert_eq!(hover("db-1.example.com"), json!({}), "nothing fetched yet");
+    answer(fetched("start", fixture()));
+    assert_eq!(
+        hover("DB-1.example.com"),
+        json!({"card": {"title": "DB-1.example.com", "level": "error", "lines": [
+            "1 open alarm", "Critical · postgresql: Replication lag over 5 minutes"
+        ]}})
+    );
+    assert_eq!(hover("web-1.example.com")["card"]["level"], "warning");
+    assert_eq!(hover("other.example.com"), json!({}));
+    let menu = answer(json!({"call": "menu", "menu": "host-alarms", "on": "host",
+                             "live": false, "host": "db-2.example.com"}));
+    assert_eq!(
+        menu["actions"][0]["notice"]["text"],
+        "db-2.example.com: 1 open alarm"
+    );
+    assert_eq!(menu["actions"][0]["notice"]["action"]["panel"], "alarms");
+    assert_eq!(
+        answer(json!({"call": "menu", "menu": "other", "on": "pane", "live": false})),
+        json!({})
+    );
 }
