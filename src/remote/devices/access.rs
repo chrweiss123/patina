@@ -318,6 +318,9 @@ impl Inner {
                 match self.book.find(&fingerprint) {
                     None => end(&live, Ending::Removed, &mut actions),
                     Some(device) if device.blocked => end(&live, Ending::Blocked, &mut actions),
+                    Some(device) if self.keyless(device) => {
+                        end(&live, Ending::Policy, &mut actions)
+                    }
                     Some(_) => keep.push(live),
                 }
                 continue;
@@ -1946,6 +1949,24 @@ pub(crate) mod tests {
             spy.0.lock().unwrap().last().unwrap(),
             &format!("end {} Removed", id.0)
         );
+    }
+
+    #[test]
+    fn a_device_that_loses_its_required_security_key_loses_its_outgoing_connections() {
+        use crate::remote::devices::fido::tests::SoftKey;
+        let registry = registry();
+        registry.set_security_keys(Arc::new(SoftKey::plugged(1)));
+        let mut rules = DeviceRules::unrestricted();
+        rules.require_security_key = true;
+        registry.set_rules(rules);
+        let own = pair(&registry, 1, TrustLevel::Own);
+        registry.set_security_key(&own, true).unwrap();
+        let identity = registry.peer(&own).unwrap().identity;
+        assert!(registry
+            .outgoing_as(None, &identity, "direct", Rights::VIEW, None)
+            .is_some());
+        registry.set_security_key(&own, false).unwrap();
+        assert!(registry.connections().is_empty(), "it still runs");
     }
 
     #[test]
