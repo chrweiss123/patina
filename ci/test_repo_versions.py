@@ -26,6 +26,18 @@ class Kept(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(tags, ["v0.9.0", "v0.8.1", "v0.7.1"])
 
+    def test_a_new_major_release_replaces_its_pre_releases_and_keeps_the_last_majors(self):
+        # As gh lists the releases when 2.0.0 is published (1.0.1 was tagged, never released).
+        listed = ["v2.0.0-beta.2", "v2.0.0-alpha.1", "v1.0.0", "v1.0.0-rc.2", "v1.0.0-rc.1",
+                  "v0.13.0", "v0.11.0"]
+        code, tags = run(listed, "v2.0.0", 3)
+        self.assertEqual((code, tags), (0, ["v2.0.0", "v1.0.0", "v0.13.0"]))
+        code, tags = run(listed + ["v1.0.1"], "v2.0.0", 3)
+        self.assertEqual((code, tags), (0, ["v2.0.0", "v1.0.1", "v1.0.0"]))
+        # A 1.0.x published after 2.0.0 never takes the repositories back.
+        code, tags = run(["v2.0.0", "v1.0.0"], "v1.0.2", 3)
+        self.assertEqual(code, 3)
+
     def test_the_current_tag_counts_before_the_listing_shows_it(self):
         code, tags = run(["v0.8.1", "v0.8.0", "v0.7.1"], "v0.9.0", 3)
         self.assertEqual(code, 0)

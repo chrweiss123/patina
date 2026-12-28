@@ -916,7 +916,7 @@ jobs:
           test "$alpha" = 2.0.0~alpha.1
           test "$(sh packaging/pkg-version.sh rpm 2.0.0-alpha.1)" = "$alpha"
           test "$(sh packaging/pkg-version.sh deb 2.0.0-beta.1)" = 2.0.0~beta.1
-          set -- 1.0.0 "$alpha" 2.0.0~alpha.2 2.0.0~beta.1 2.0.0~rc.1 2.0.0
+          set -- 1.0.0 1.0.1 "$alpha" 2.0.0~alpha.2 2.0.0~beta.1 2.0.0~beta.2 2.0.0~rc.1 2.0.0 2.0.1
           low=$1
           shift
           for high in "$@"; do
@@ -1018,7 +1018,7 @@ jobs:
           alpha=$(sh packaging/pkg-version.sh arch 2.0.0-alpha.1)
           test "$alpha" = 2.0.0alpha.1
           test "$(sh packaging/pkg-version.sh arch 2.0.0-beta.1)" = 2.0.0beta.1
-          set -- 1.0.0 "$alpha" 2.0.0alpha.2 2.0.0beta.1 2.0.0rc.1 2.0.0
+          set -- 1.0.0 1.0.1 "$alpha" 2.0.0alpha.2 2.0.0beta.1 2.0.0beta.2 2.0.0rc.1 2.0.0 2.0.1
           low=$1
           shift
           for high in "$@"; do
