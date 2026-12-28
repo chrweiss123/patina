@@ -15,7 +15,7 @@
 //! to the request log.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::present_view::{text, text_input};
@@ -106,32 +106,7 @@ pub enum Msg {
 }
 
 /// An answer for the settings page, taken once.
-#[derive(Clone)]
-pub struct Reply(Arc<Mutex<Option<PageEvent>>>);
-
-impl Reply {
-    fn new(event: PageEvent) -> Self {
-        Reply(Arc::new(Mutex::new(Some(event))))
-    }
-
-    fn take(&self) -> Option<PageEvent> {
-        self.0.lock().ok().and_then(|mut event| event.take())
-    }
-}
-
-impl PartialEq for Reply {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl Eq for Reply {}
-
-impl std::fmt::Debug for Reply {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.pad("Reply")
-    }
-}
+pub type Reply = crate::files_app::Reply<PageEvent>;
 
 /// What the work for the settings page answers.
 pub enum PageEvent {

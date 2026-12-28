@@ -18,7 +18,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use crate::present_view::{text, text_input};
 use iced::widget::{button, column, container, row, scrollable};
@@ -30,6 +30,7 @@ use crate::ai::gate;
 use crate::ai::provider::Provider;
 use crate::case_card::{self, Mode};
 use crate::comfort_app::Viewed;
+use crate::files_app::Reply;
 use crate::i18n::{count_text, fill, tr};
 use crate::icons::Glyph;
 use crate::search_index::{self, Entry, Index, Kind};
@@ -51,39 +52,6 @@ pub const MAX_QUERY_CHARS: usize = 500;
 const SNIPPET_LINES: usize = 3;
 /// Characters of a result's line shown.
 const SNIPPET_CHARS: usize = 120;
-
-/// A result of work on a thread, taken once (the messages must compare; this one by identity).
-pub struct Reply<T>(Arc<Mutex<Option<T>>>);
-
-impl<T> Reply<T> {
-    fn new(value: T) -> Self {
-        Reply(Arc::new(Mutex::new(Some(value))))
-    }
-
-    fn take(&self) -> Option<T> {
-        self.0.lock().ok().and_then(|mut value| value.take())
-    }
-}
-
-impl<T> Clone for Reply<T> {
-    fn clone(&self) -> Self {
-        Reply(self.0.clone())
-    }
-}
-
-impl<T> PartialEq for Reply<T> {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl<T> Eq for Reply<T> {}
-
-impl<T> std::fmt::Debug for Reply<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.pad("Reply")
-    }
-}
 
 /// The evidence log for the viewer: its name, text and the line to start at.
 type View = Result<(String, String, usize, bool), String>;
