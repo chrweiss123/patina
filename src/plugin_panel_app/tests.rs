@@ -415,6 +415,22 @@ fn a_host_opens_only_in_answer_to_what_the_user_did() {
 }
 
 #[test]
+fn a_selection_cannot_open_a_sidebar_whose_open_runs_what_only_the_user_may() {
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree(3));
+    // The `open` of a sidebar shown this way would count as the user's and could put a line
+    // into the editor, open a host or run a command.
+    let _ = app.update(panel_message(Msg::Select("alarms".into(), "r1".into())));
+    answer(
+        &mut app,
+        &json!({"actions": [{"open_panel": {"id": "filters"}}]}),
+    );
+    assert_eq!(open(&app).panel, "list");
+    assert_eq!(open(&app).calling, None);
+}
+
+#[test]
 fn an_answer_after_the_right_was_revoked_does_nothing() {
     let mut app = app();
     let _ = app.open_plugin_panel("alarms", "list");

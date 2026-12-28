@@ -304,9 +304,10 @@ keep their old limits and behave as before.
   presentation-mode masking. Actions from a sidebar take the normal paths:
   opening a host is validated like the host picker, and live-host protection
   applies; text goes into the input editor and is never run without the user
-  pressing Enter; a host opens, a line goes into the editor and a plugin
-  command runs only in answer to something the user did in the sidebar (never
-  to a selection or typing), and only with the rights confirmed at install. At most
+  pressing Enter; a host or another sidebar opens, a line goes into the editor
+  and a plugin command runs only in answer to something the user did in the
+  sidebar (never to a selection or typing), and only with the rights confirmed
+  at install. At most
   8 such actions per sidebar answer. Notices, the header element, desktop
   notifications and timers in a sidebar answer take the same paths, rights
   and rate limits as in any other answer. The `panel` right is confirmed once
