@@ -183,6 +183,15 @@ pub(crate) mod tests {
             let count = master.read(&mut buffer).unwrap();
             got.extend_from_slice(&buffer[..count]);
         }
+        // A lost network says nothing about a serial line: no warning, no Reconnect offered
+        // (which would find the device still claimed by this pane).
+        let net = |online| crate::netwatch::NetState {
+            online,
+            vpns: Default::default(),
+        };
+        let _ = app.net_probed(net(true));
+        let _ = app.net_probed(net(false));
+        assert!(app.pane_by_id(id).unwrap().net_warning.is_none());
         // Unplugged: the session ends with a line saying so; the pane stays with Reconnect.
         drop(master);
         wait("session ended", || {

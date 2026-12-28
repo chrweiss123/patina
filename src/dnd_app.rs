@@ -710,7 +710,7 @@ impl App {
                     if let Some(done) = self.dnd_close() {
                         notice = format!("{notice} {done}");
                     }
-                    self.show_toast(notice);
+                    self.show_toast(self.present_text(notice));
                     return;
                 }
                 if card.session.as_ref().is_some_and(Shared::broken) {
@@ -1173,6 +1173,29 @@ mod tests {
     }
 
     #[test]
+    fn replace_never_writes_through_a_link_on_the_host() {
+        let host = TempDir::sub("dnd-link-host");
+        let here = TempDir::sub("dnd-link-here");
+        std::fs::write(here.join("a.txt"), b"dropped").unwrap();
+        // Someone else's link in a shared folder, pointing at a file of the user.
+        std::fs::write(host.join("victim"), b"precious").unwrap();
+        std::os::unix::fs::symlink(host.join("victim"), host.join("a.txt")).unwrap();
+        let mut app = app_with_host(host.path());
+        drop_files(&mut app, &[here.join("a.txt")]);
+        run_jobs(&mut app);
+        let _ = app.update(message(Msg::Upload));
+        run_jobs(&mut app);
+        assert_eq!(card(&app).stage, Stage::Asking);
+        key(&mut app, Named::Enter, Modifiers::CTRL);
+        run_jobs(&mut app);
+        assert_eq!(std::fs::read(host.join("victim")).unwrap(), b"precious");
+        assert!(matches!(
+            card(&app).items[0].outcome,
+            Some(Outcome::Failed(_))
+        ));
+    }
+
+    #[test]
     fn cancel_stops_the_upload_and_removes_the_partial_file() {
         let host = TempDir::sub("dnd-cancel-host");
         let here = TempDir::sub("dnd-cancel-here");
@@ -1250,5 +1273,18 @@ mod tests {
         let host = app.present_text(card(&app).launch.title());
         assert!(!host.contains("10.20.30.40"), "{host}");
         let _ = app.view();
+        // A cancelled upload's notice is masked too (an error of the host may name it).
+        let gen = card(&app).gen;
+        app.w.dnd.card.as_mut().unwrap().stage = Stage::Stopping;
+        app.dnd_event(Event::Uploaded {
+            gen,
+            result: Ok(vec![(
+                0,
+                Err("The host refused: /srv/10.20.30.40/a.txt".into()),
+            )]),
+            stopped: true,
+        });
+        let toast = &app.w.toast.as_ref().unwrap().text;
+        assert!(!toast.contains("10.20.30.40"), "{toast}");
     }
 }

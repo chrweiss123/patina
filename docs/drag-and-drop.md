@@ -30,10 +30,13 @@ relative to it. Enter or **Upload** starts the copy; the card shows the progress
 
 - A file that exists in the folder is never replaced without asking: after the copy the card
   lists those files, **Replace** (Ctrl+Enter) replaces them, **Keep them** (Enter, Escape)
-  leaves them as they are.
+  leaves them as they are. A link on the host is never replaced (its target would be).
+- A replaced file keeps its old content until the new copy is complete: the copy goes to a
+  new file beside it, which takes the old file's permission bits (not its owner) and then its
+  name (in one step where the host's SFTP server offers `posix-rename@openssh.com`, as
+  OpenSSH's does; otherwise the old file is removed right before the rename).
 - **Cancel** (Escape) during the copy stops it. A file this copy created is removed from the
-  host again; a file you chose to replace stays as far as the copy got (its old content is
-  gone).
+  host again; a file you chose to replace stays as it was.
 - Folders and special files are not uploaded; links are followed (the file they point to is
   uploaded under the link's name).
 - On a **live host** (see [Live hosts](live-hosts.md)) the card is red: only Ctrl+Enter or
