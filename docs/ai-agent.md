@@ -130,7 +130,8 @@ offered. The check is an allow-list:
   options count as the full ones. These programs get no unquoted `*`, `?` or `[` (the shell
   would turn it into other words, such as a second file for `uniq` or a file named
   `-delete` for `find`); quote patterns (`find . -name '*.log'`).
-- The line: one line, no redirections (`<`, `>`), no `$` or backquotes, no `!` and no
+- The line: one line without tabs (a shell without bracketed paste completes at a tab and
+  may join two words into one, such as `-` and `delete`), no redirections (`<`, `>`), no `$` or backquotes, no `!` and no
   backslashes (not even in quotes: csh and tcsh expand `!` there, fish reads `\'`), no `&`,
   parentheses or braces, no comments, no word that starts with `^` (older fish versions
   redirect with it), no variable assignments. Pipes only between allowed programs; `;`, `&&`

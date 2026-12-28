@@ -8,7 +8,8 @@
 //! backquotes), no history expansion (`!`, also in single quotes: csh and tcsh expand it there),
 //! no background jobs, subshells or groups (`&`, parentheses, braces), no backslashes (also in
 //! single quotes: fish reads `\'` there), no comments, no word that starts with `^` (older fish
-//! redirects with it), no assignments before a command, a single line. Pipes are allowed
+//! redirects with it), no assignments before a command, a single line without tabs (a shell without bracketed
+//! paste completes at a tab and so may join two words into one). Pipes are allowed
 //! between allowed programs; `;`, `&&` and `||` join commands that must each pass. Every program must be on the list by its bare name (no path, so no
 //! `sudo`, no `/tmp/ls`), and some programs only with the options that cannot change
 //! anything (`find` without `-exec` or `-delete`, `sort` without `-o`, `journalctl` and
@@ -173,6 +174,10 @@ impl Refusal {
 
 /// `Ok` if `line` only reads (see the module docs), else why not.
 pub fn check(line: &str) -> Result<(), Refusal> {
+    // Before trimming: a tab at the end completes too (`find . -del` + tab: `-delete`).
+    if line.contains('\t') {
+        return Err(Refusal::Hidden);
+    }
     let line = line.trim();
     if line.is_empty() {
         return Err(Refusal::Empty);
@@ -185,7 +190,7 @@ pub fn check(line: &str) -> Result<(), Refusal> {
     }
     if line
         .chars()
-        .any(|c| (c.is_control() && c != '\t') || crate::cleantext::is_invisible_format(c))
+        .any(|c| c.is_control() || crate::cleantext::is_invisible_format(c))
     {
         return Err(Refusal::Hidden);
     }
@@ -785,6 +790,12 @@ mod tests {
             ("sed -i s/a/b/ f", Refusal::NotListed("sed".into())),
             ("less app.log", Refusal::NotListed("less".into())),
             ("ls\u{202e}", Refusal::Hidden),
+            // Typed into a shell without bracketed paste a tab completes, mostly to nothing,
+            // and joins the words around it: `find . -delete`, `sort -o out in`.
+            ("find . -\tdelete", Refusal::Hidden),
+            ("sort -\to out in", Refusal::Hidden),
+            ("ls\t-l", Refusal::Hidden),
+            ("find . -del\t", Refusal::Hidden),
             ("ls ;", Refusal::Empty),
             ("| ls", Refusal::Empty),
         ] {
