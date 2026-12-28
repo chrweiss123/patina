@@ -629,54 +629,35 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     reset_pane_zoom(snapshot, &mut entries);
     tab_choices(snapshot, &mut entries);
     scrollback(snapshot, &mut entries);
-    entries.push(bilingual_entry(
-        "terminal:reset".to_owned(),
-        Kind::Action,
-        "Reset terminal",
-        None,
-        None,
-        Command::ResetTerminal,
-    ));
-    entries.push(bilingual_entry(
-        "ai:log".to_owned(),
-        Kind::Action,
-        "AI request log",
-        None,
-        None,
-        Command::AiLog,
-    ));
-    entries.push(bilingual_entry(
-        "ai:docs".to_owned(),
-        Kind::Action,
-        "Create documentation from blocks…",
-        None,
-        None,
-        Command::AiDocs,
-    ));
-    entries.push(bilingual_entry(
-        "ai:agent".to_owned(),
-        Kind::Action,
-        "AI agent",
-        None,
-        None,
-        Command::AiAgent,
-    ));
-    entries.push(bilingual_entry(
-        "search:open".to_owned(),
-        Kind::Action,
-        "Semantic search…",
-        None,
-        None,
-        Command::Search(crate::semsearch::Cmd::Open),
-    ));
-    entries.push(bilingual_entry(
-        "search:delete".to_owned(),
-        Kind::Action,
-        "Delete search index…",
-        None,
-        None,
-        Command::Search(crate::semsearch::Cmd::DeleteIndex),
-    ));
+    for (id, english, command) in [
+        ("terminal:reset", "Reset terminal", Command::ResetTerminal),
+        ("ai:log", "AI request log", Command::AiLog),
+        (
+            "ai:docs",
+            "Create documentation from blocks…",
+            Command::AiDocs,
+        ),
+        ("ai:agent", "AI agent", Command::AiAgent),
+        (
+            "search:open",
+            "Semantic search…",
+            Command::Search(crate::semsearch::Cmd::Open),
+        ),
+        (
+            "search:delete",
+            "Delete search index…",
+            Command::Search(crate::semsearch::Cmd::DeleteIndex),
+        ),
+    ] {
+        entries.push(bilingual_entry(
+            id.to_owned(),
+            Kind::Action,
+            english,
+            None,
+            None,
+            command,
+        ));
+    }
     remote(&mut entries);
     broadcast(snapshot, &mut entries);
     recording(snapshot, &mut entries);
