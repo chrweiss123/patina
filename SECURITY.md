@@ -147,10 +147,8 @@ Patina has: code from someone else that runs inside it. They are kept small:
   four channels of its own, always under its own name (`<plugin>.<channel>`),
   and read channels of other plugins only when you approve each channel for
   that reader. Only background calls publish, never a command or its
-  follow-ups, so with API 1 and 2 screen text cannot flow into a channel. An
-  API 3 plugin can keep screen text from a command in its store and publish it
-  in a later background call; a plugin with `screen.read` and
-  `channel.publish` is therefore marked powerful. At most 16 KiB of
+  follow-ups, so with API 1 and 2 screen text cannot flow into a channel (an
+  API 3 plugin can, through its store: see "powerful" above). At most 16 KiB of
   JSON per value and one value per channel in 10 seconds; channels live in
   memory only and go when their plugin stops. A reader with the network right
   could send what it reads to its servers; that is why each channel is
@@ -229,7 +227,7 @@ example plugins); the system policy and the user can add more.
 
 ## Plugin API v3 (2.0)
 
-Plugin API 3 (2.0.0-alpha.4) is made for real plugins, such as a company
+Plugin API 3 is made for real plugins, such as a company
 plugin that lists and filters the alarms of a monitoring system. Its stance:
 the rights are explained in the manifest and confirmed once as a list at
 install; after that there are no further questions, no confirmation per
@@ -377,7 +375,10 @@ service (`patina --session-daemon`) that keeps the shells while no window is
 open.
 
 - **Runs as you, offline.** The service runs as your user and opens no
-  network connection. It ends with your login, when its socket or the runtime
+  network connection, except with remote access set to "Also while Patina is
+  closed" (off by default): then it reaches your relays and the direct path
+  for your own devices only (see "Remote access, relays and live sharing
+  (2.0)"). It ends with your login, when its socket or the runtime
   folder goes away, on SIGTERM, SIGHUP or SIGINT, when no shell and no window
   is left, and when the system policy forbids it (read again at every
   connection and every 5 seconds, also while no window is open; a Patina
@@ -443,13 +444,10 @@ A second host pane to the same host and user reuses the open ssh connection
   when no ssh configuration file (`~/.ssh/config` of the passwd home and of
   `$HOME`, `/etc/ssh/ssh_config` and every file they include, also inside
   `Match`) mentions `ControlMaster`, `ControlPath` or `ControlPersist`, and
-  only when all of them could be read (bounded reads, limited depth and number
-  of files). Keywords are read as ssh reads them (also quoted or after `=`),
-  and relative includes of your file are looked for below the `.ssh` folder of
-  both homes. An include with `%`, `${}`, `~user`, `[…]` or `\`, a folder of
-  an include pattern that cannot be listed or holds a name that is not UTF-8,
-  and a pattern with too many matches count as unreadable. It only reads these
-  files and never writes them; it does not run `ssh -G`.
+  only when all of them could be read for sure (bounded reads, limited depth
+  and number of files; keywords read as ssh reads them; the cases that count
+  as unreadable are listed in [Shared ssh connections](docs/ssh-sharing.md)).
+  It only reads these files and never writes them; it does not run `ssh -G`.
 - **No shell, constant options.** ssh is started directly; host and user are
   validated as for every pane and the host comes after `--`. Patina's options
   are constants plus the socket folder, whose path is limited to
@@ -528,8 +526,9 @@ Rules (see [Rules](docs/rules.md)) let output, a command's end, a connection
 or a plugin channel cause an action. Since any program in a pane can print
 text, the output is treated as hostile:
 
-- **Who makes rules.** Only the user, in Settings → Rules or `rules.toml`, or
-  by accepting a plugin's suggestion one by one. A rule Patina cannot use is
+- **Who makes rules.** Only the user, in Settings → Rules or `rules.toml`, by
+  accepting a plugin's suggestion one by one, or by fetching a team library
+  (its rules always arrive switched off and never automatic). A rule Patina cannot use is
   kept but switched off with the reason, never a crash. An import lists the
   rules it adds or changes and marks new allow-list entries "Check".
 - **Nothing is sent by output alone.** "Suggest" puts a command into the
@@ -754,21 +753,12 @@ network access and record no keystrokes.
 ## System policy
 
 An administrator can limit Patina for every user of a machine with
-`/etc/patina/policy.toml` (see [System policy](docs/policy.md)):
-plugins off or only those signed with listed keys (or with listed names), plugin
-rights that are never granted, the servers plugins may reach, a smaller or no
-plugin store (`[plugins] store_mib`), no or only listed trusted plugin sources
-(`trusted_sources`, `trusted_repos`, `trusted_keys`), plugin
-repositories (`[plugin_repos]`: none, without the official one, without the
-user's own, only with listed keys; `[[plugin_repo]]`: repositories every user
-gets), SSH tunnels (`[tunnels]`: none, only some kinds, loopback listen
-addresses only), no rule commands run without asking, no rules from plugins,
-updates only announced or not checked, no evidence logs (`[recording] enabled
-= false`; logs written before stay readable), an input history kept in memory
-only or not at all (`[input_editor] history = "memory"` or `"off"`), no
-persistent sessions (`[sessions] persistent = false`), no shared ssh
-connections (`[ssh] connection_sharing = false`) and no tmux integration
-(`[tmux] enabled = false`).
+`/etc/patina/policy.toml`: plugins, their rights, servers, stores, trusted
+sources and repositories, SSH tunnels, automatic rule runs and rules from
+plugins, updates, evidence logs, the input history, persistent sessions,
+shared ssh connections, tmux, the AI assistant, the pane VPN, remote access
+and live sharing, and team libraries. [System policy](docs/policy.md) lists
+every key.
 
 - **Trusted file only.** The file is used only if it is a regular file owned
   by root that only root can change, and `/`, `/etc` and `/etc/patina` are
@@ -780,11 +770,10 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   a lax policy as well.
 - **Fail closed.** A trusted file that cannot be read completely (no
   permission, larger than 64 KiB, not UTF-8) or has a line Patina does not
-  understand gives the strictest settings (no plugins, every right denied, no
-  servers, no plugin repositories, no SSH tunnels, no automatic runs, no rules
-  from plugins, no update checks, no input history, no evidence logs, no
-  persistent sessions, no shared ssh connections, no tmux integration) until
-  it is fixed. A value Patina does not understand makes that one setting as
+  understand gives the strictest value of every setting until it is fixed:
+  every feature the policy covers is off (no plugins, no update checks, no
+  evidence logs, no AI assistant, no pane VPN, no remote access, no team
+  libraries, and so on) and every right is denied. A value Patina does not understand makes that one setting as
   strict as possible; a setting it does not know (from a newer version) is
   ignored and reported. `patina --check-policy` shows what applies and every
   problem.
@@ -803,7 +792,9 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   `[recording]` forbids it, and the input history is neither read nor written
   when `[input_editor]` keeps it off the disk; the
   update install refuses, and so does the root step that pkexec starts (it
-  reads the policy with the same check). The settings only show it (greyed
+  reads the policy with the same check). `[ai]`, `[vpn]`, `[remote]` and
+  `[library]` are checked by their feature before it connects or starts (see
+  the sections below). The settings only show it (greyed
   out, "Set by the system policy"). The user's own choices stay in their
   files and count again when the policy allows them.
 - **Limit.** The policy binds Patina, not the user: a user can run another
@@ -869,20 +860,18 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   user's own patterns in the terminal text, in every text of its own interface
   (cards, panels, lists, menus, notices, pane headers, titles, the window title,
   desktop notifications) and in everything copied from the terminal. Images
-  are hidden as well: kitty graphics and Sixel images in panes (also those shown
+  are hidden: kitty graphics and Sixel images in panes (also those shown
   before the mode was switched on) and the file browser's image preview show a
-  neutral box instead. All
-  interface texts are built with one set of text widgets that mask while the
-  mode is on; a test keeps the toolkit's own text widgets out of the code and
-  another renders every card and panel with sample data. An input field that
+  neutral box instead. All interface texts are built with one set of text
+  widgets that mask while the mode is on (tests keep the toolkit's own text
+  widgets out of the code). An input field that
   holds a find shows its value as dots; multi-line editors draw finds invisible.
   Detection uses the evidence log's redaction patterns on the linear regex
   engine with a time limit per line; a line that cannot be searched in time is
   masked whole (fail closed). The masking is display-only: programs in the
   panes, the shell, logs, recordings, case files and saved files keep the real
-  data, and plugins reading the screen get the real text. Not masked: images
-  (terminal graphics, the file browser's image preview), short host or user
-  names Patina does not know, a value cut at the edge of a shortened text,
+  data, and plugins reading the screen get the real text. Not masked: short
+  host or user names Patina does not know, a value cut at the edge of a shortened text,
   desktop dialogs and other applications. Detection is pattern-based and can
   miss secrets in unusual shapes. It is no access control. Masked values are
   never logged.
@@ -975,15 +964,12 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   command goes to one pane only). Only commands that pass Patina's read-only
   allow-list are offered, on local and ssh panes alike, and the check is
   repeated right before the command is written. The agent reads files only
-  inside the folder the user chose. The folder is opened once; every path the
-  model asks for is resolved relative to it, one component at a time, with
-  `openat` and `O_NOFOLLOW`. Hidden names and `..` are refused, and symbolic
-  links are never followed, also not inside the folder or ones swapped in while
-  the agent reads, so there is no window between check and read. A file is
-  looked at with `fstatat` (without following) before it is opened, only a
-  regular file is opened at all, and the open file is checked again with
-  `fstat` before any byte is read: devices, FIFOs and sockets are never read.
-  Reading is bounded in count and bytes and runs off the window's thread. Stop
+  inside the folder the user chose ([docs](docs/ai-agent.md)): every path is
+  resolved below the opened folder one component at a time (`openat` with
+  `O_NOFOLLOW`), hidden names and `..` are refused, symbolic links are never
+  followed (also not ones swapped in while it reads), and only regular files
+  are read (never devices, FIFOs or sockets), bounded in count and bytes and
+  off the window's thread. Stop
   ends only the agent's own command, and only while the shell integration still
   marks it as running: the pane's foreground process group, and only when it
   runs a program of the agent's command line. It gets SIGTERM, then SIGKILL
@@ -1017,37 +1003,27 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   something about the text (for example, confirm a guessed command), so the
   index is protected like the evidence logs. Results re-read their sources;
   nothing of a result is written to the log.
-- **Wiki upload (documentation from command blocks).** Besides approved AI
-  providers, Patina connects to one more kind of target, and only after you set
-  it up: a BookStack wiki you approved by its exact address in the documentation
-  card (`https://`, or `http://` only to this computer; a changed address must
-  be approved again). Pages are created with `POST /api/pages`, only after a
-  confirmation that names the wiki and the page title. No redirects are
-  followed. The API token is stored only in the system keyring (slot
-  `docs:bookstack`), bound to the address it was saved for (another address
-  drops it, and a token saved for another address is refused), sent only in the
-  `Authorization` header, and removed from
-  any error text shown. `wiki.toml` (mode 0600) holds the address, the approved
-  address and the book id, never the token. Documentation files are created new
-  with mode 0600 and never written through a symbolic link. An existing file is
-  written over only after a confirmation.
-- **Confluence upload (documentation from command blocks).** Like the BookStack
-  upload, it is off until you set it up. It goes only to a Confluence site you
-  approved by its exact address in the documentation card (`https://`, or
-  `http://` only to this computer); a changed address must be approved again.
-  Pages are created with `POST /rest/api/content`, only after a confirmation
-  that names the site, the space and the page title. No redirects are followed,
-  and the page address shown is built from the approved address, never from one
-  the server names. The credential (Cloud: e-mail and API token; Data Center:
-  personal access token) is stored only in the system keyring (slot
-  `docs:confluence`), bound to the address it was saved for, sent only in the
-  `Authorization` header (Basic for Cloud, Bearer for Data Center) and removed
-  from any error text (also in base64 and after an echoed `Basic` or `Bearer`). `confluence.toml` (mode 0600) holds the address, the
-  approved address, the space key and the parent page id, never the token or
-  the e-mail. Markdown is converted locally: HTML in it is escaped, links go
-  only to `http`, `https` and `mailto`, and the output is always well-formed
-  XML (fuzz target `confluence_storage`). `.xhtml` files are created new with
-  mode 0600, never through a symbolic link, and written over only after a
+- **Documentation upload (BookStack, Confluence).** Off until you set it up
+  in the documentation card ([docs](docs/ai-docs.md)). It goes only to the
+  wiki or Confluence site you approved by its exact address (`https://`, or
+  `http://` only to this computer; a changed address must be approved again),
+  with no redirects followed, and only after a confirmation that names the
+  target and the page title (and the Confluence space). Pages are created
+  with `POST /api/pages` (BookStack) or `POST /rest/api/content`
+  (Confluence); a page address shown is built from the approved address,
+  never from one the server names. The token or credential (BookStack: API
+  token; Confluence Cloud: e-mail and API token; Data Center: personal access
+  token) is kept only in the system keyring (slots `docs:bookstack`,
+  `docs:confluence`), bound to the address it was saved for (another address
+  drops it, and one saved for another address is refused), sent only in the
+  `Authorization` header and removed from any error text (also in base64 and
+  after an echoed `Basic` or `Bearer`). `wiki.toml` and `confluence.toml`
+  (mode 0600) hold addresses, the book or space and parent page, never a
+  token or e-mail. Markdown for Confluence is converted locally: HTML in it is
+  escaped, links go only to `http`, `https` and `mailto`, and the output is
+  always well-formed XML (fuzz target `confluence_storage`). Documentation
+  files (also `.xhtml`) are created new with mode 0600, never written through
+  a symbolic link, and an existing file is written over only after a
   confirmation.
 
 ## Network comfort and VPN (2.0)
@@ -1105,9 +1081,10 @@ connections (`[ssh] connection_sharing = false`) and no tmux integration
   size limits, and commands in them are never run. The system policy can forbid
   the pane VPN or limit its profiles and endpoints. When a settings import
   removes VPN profiles, their keys are deleted from the keyring; keys of
-  profiles that remain are never touched. On Ubuntu the `.deb`, and the `.rpm`
-  too, install an unconfined AppArmor profile that only allows `/usr/bin/patina`
-  to create user namespaces and restricts nothing else. The tarball and the
+  profiles that remain are never touched. The `.deb` and the `.rpm` install an
+  unconfined AppArmor profile (needed on Ubuntu 23.10 and later) that only
+  allows `/usr/bin/patina` to create user namespaces and restricts nothing
+  else. The tarball and the
   AppImage carry a copy with install notes; for the AppImage it should only be
   used on a root-owned unpacked copy, never on a wildcard path.
 
@@ -1175,11 +1152,12 @@ forward secret.
   number of contact addresses), not which, and it can link the contact
   addresses a device uses at that relay, also across days.
 - **A network attacker** between a device and a relay, or on the direct path,
-  can do what a relay can, plus attack the outer TLS. The outer layer is
-  TLS 1.3 with a hybrid post-quantum group; the end-to-end layer does not
-  rely on it. Before a device proves anything, the relay signs the
-  connection with its pinned identity key, bound to the TLS connection, so a
-  man in the middle is detected before an access key is used.
+  can do what a relay can. Towards a relay it can also attack the outer
+  layer, TLS 1.3 with a hybrid post-quantum group; the direct path has no
+  outer layer. The end-to-end layer relies on neither. Before a device
+  proves anything, the relay signs the connection with its pinned identity
+  key, bound to the TLS connection, so a man in the middle is detected
+  before an access key is used.
 - **A future quantum computer ("harvest now, decrypt later")** that breaks
   X25519, Ed25519 and ristretto255 does not open recorded sessions: they stay
   confidential while ML-KEM-1024 or FrodoKEM-1344 holds, and every handshake
@@ -1393,9 +1371,10 @@ the network.
   always set explicitly. TLS 1.3 to relays and in the relay with only the
   hybrid post-quantum groups;
   every other HTTPS client (update check, plugin network access and
-  repositories, AI providers) offers X25519MLKEM768 first, then
-  SECP384R1MLKEM1024, and classical groups only for servers without a hybrid
-  one. AWS-LC is always built from the locked source. `rcgen` makes the
+  repositories, AI providers, documentation uploads) offers X25519MLKEM768
+  first, then SECP384R1MLKEM1024, and classical groups only for servers
+  without a hybrid one. AWS-LC is always built from the locked source. Team
+  libraries use the system `git` with its own TLS. `rcgen` makes the
   relay's throwaway ML-DSA-87 certificate.
 - `ring` is in the build only because `boringtun` needs it for one
   constant-time comparison; it is no TLS or crypto provider anywhere, and
@@ -1426,10 +1405,9 @@ the network.
 - **Relay certificate ML-DSA-87 only.** rustls has no hybrid certificate
   signatures. The certificate is throwaway; the relay's pinned identity is
   hybrid and signs the TLS exporter of the connection.
-- **Behind a reverse proxy** the outer TLS is the proxy's: it must offer a
-  hybrid post-quantum group (Patina refuses it otherwise), and the relay's
-  identity proof cannot be bound to it. It is still signed and
-  checked.
+- **Behind a reverse proxy** the outer TLS is the proxy's (it must offer a
+  hybrid post-quantum group, see "Relays"), so the relay's identity proof
+  cannot be bound to it. It is still signed and checked.
 - **No ACME.** The relay is identified by its pinned key, not by a public
   certificate; behind a reverse proxy the proxy does ACME.
 - **Container and seccomp** are tested only in CI, on x86_64; the profile
@@ -1442,8 +1420,6 @@ the network.
   than an hour ahead is refused; contact addresses overlap by an hour around
   midnight UTC. Clocks of paired devices must therefore stay within an hour
   of each other.
-- **No padding.** Frames are not padded to fixed sizes, so a relay or the
-  network sees sizes and timing.
 - **Security key.** The touch proves presence at this device only: it is
   not a second factor of the connecting device. U2F means ECDSA P-256 only
   and no user verification (PIN); the attestation and the signature counter
@@ -1488,8 +1464,8 @@ See also the [Security](docs/security.md) page of the documentation.
   disk or logged; the result card has no control that writes to a pane. The
   list of failed connections is kept in memory only, its lines cleaned of
   control and invisible characters.
-- **Clipboard.** Patina writes the clipboard only when you ask for it (copying
-  a selection, PuTTY mode's copy on select, "Copy host names", the comparison
+- **Clipboard.** Patina writes the clipboard only when you ask for it (such
+  as copying a selection, PuTTY mode's copy on select, "Copy host names", the comparison
   report, a click on a pane's `user@host` label), never for a program in a
   pane: OSC 52 stays disabled. Copied host names are
   checked host names only, one per line; the label click copies only the host
@@ -1506,11 +1482,12 @@ See also the [Security](docs/security.md) page of the documentation.
   by the reader of the file it stands for; fuzzed). An import keeps the
   settings of this computer, marks settings worth a second look ("Check": the
   live host pattern, the commands that ask before broadcast, keeping the
-  broadcast history on disk, desktop notifications, the plugins switch, the
-  update check, a profile's shell or arguments, "Delete evidence logs
-  after", which makes the clean-up delete logs, keeping shells running in the
-  background, and shared ssh connections with the hosts kept out of them) and
-  never installs or grants a
+  broadcast history or the input history on disk, desktop notifications, the
+  plugins switch, the update check, a new profile or a profile's shell or
+  arguments, evidence logs that start by themselves, the redaction defaults,
+  "Delete evidence logs after", which makes the clean-up delete logs, keeping
+  shells running in the background, and shared ssh connections with the hosts
+  kept out of them) and never installs or grants a
   plugin by itself: every plugin goes through the install review again, with
   its signature checked; only the rights and servers the other computer
   granted are ticked, and an update from another publisher starts with the
@@ -1598,13 +1575,15 @@ See also the [Security](docs/security.md) page of the documentation.
   offered version is still a plain release, checked exactly as above, and
   nothing older than the installed version is ever offered.
 - **Network.** Patina connects only for the update check, for plugin
-  repositories (on Fetch/Check, install/update, or the opt-in daily check; see
-  "Plugin repositories" above), for requests of plugins to servers you
-  approved (see "Network right" above), for the relays you registered or
-  the system policy presets and the direct path on the addresses you approved
-  (see "Remote access, relays and live sharing (2.0)" above), and for the SSH
-  connections and tunnels you start; there is no telemetry. OSC 52 (clipboard access by
-  programs) is disabled.
+  repositories (see "Plugin repositories"), for requests of plugins to
+  servers you approved (see "Network right"), for AI providers and
+  documentation targets you approved (see "AI assistant (2.0)"), for team
+  libraries at the address you entered, for the relays you registered or the
+  system policy presets and the direct path on the addresses you approved
+  (see "Remote access, relays and live sharing (2.0)"), for the endpoints of
+  a pane VPN you start, for the reachability check of the host cockpit, and
+  for the SSH, SFTP, mosh and telnet connections and tunnels you start. There
+  is no telemetry.
 
 ## Known limits
 
@@ -1640,9 +1619,9 @@ See also the [Security](docs/security.md) page of the documentation.
 - The input editor's password detection is best effort on the far side of ssh
   (a text match on the prompt).
 - Remote access needs the clocks of paired devices within an hour of each
-  other; with a larger difference they may not reach each other.
+  other (see "Clocks" under "Deviations from the strictest choice").
 - HTTPS servers without a hybrid post-quantum group (still many plugin
-  targets and some AI providers) get classical TLS: such a connection could
+  targets, AI providers and wikis) get classical TLS: such a connection could
   be recorded now and broken by a future quantum computer. The update check
   and the plugin repositories carry signed data, so this exposes contents,
   not integrity.
@@ -1673,21 +1652,12 @@ CI runs on every push to `main`, every pull request and every release tag:
   show up without a code change. The plugin SDK and examples are checked with
   their own `examples/plugins/deny.toml`, which allows only permissive
   licences.
-- Fuzzing of the parsers (terminal input including images, configuration and
-  state files, colour schemes, shortcuts, the link check, the prompt
-  detection, the instance socket's requests, the plugin archive, manifest,
-  answers and request check, plugin settings fields and their values file,
-  the plugin repository list and the repository file, the performance meter's
-  `/proc` and `/sys` readers, the text tools, host lists, the broadcast
-  filter, the output comparison and its report, the export file, the command
-  blocks, the rules file and the placeholder quoting, the tunnels file and
-  the ssh command of each tunnel, the system policy, evidence log files and
-  their export, the redaction, the input editor's text, history file, colours
-  and suggestions, the kitty keyboard encoder, the keyboard-mode stack guard,
-  the run marker, the session service's protocol, the tmux control mode
-  lines and layouts, the end-to-end protocol of remote access with its
-  handshake and pairing, and the messages of live sharing):
-  briefly on every run, longer in the weekly run.
+- Fuzzing of every parser that reads untrusted input (terminal output,
+  configuration, state and import files, plugin archives and answers, the
+  system policy, the session service's and tmux's protocols, the end-to-end
+  protocol of remote access, and more; the targets are listed in
+  [`fuzz/README.md`](fuzz/README.md)): briefly on every run, longer in the
+  weekly run.
 - The example plugins and their SDK are linted, tested, built for WebAssembly,
   packed (signed and unsigned) and checked with `patina --check-plugin`; the
   official plugin repository is built from them in a dry run with a throwaway
@@ -1719,10 +1689,12 @@ CI runs on every push to `main`, every pull request and every release tag:
   `ci/test_release_caches.py`.
 - The package repositories are built in a dry run with a throwaway key and
   installed from on six systems, which must refuse a tampered copy because of
-  its signature.
+  its signature. On five systems the last 1.x release from the package
+  repositories is upgraded to the new packages; the new Patina must read a
+  1.0.1 configuration (`patina --check-config`) without changing it.
 - A release is only published when the tests, stress tests, conformance
-  tests, lint, dependency checks, fuzzing, packages, smoke tests, plugin
-  examples, the documentation and the repository build and smoke tests pass,
+  tests, lint, dependency checks, fuzzing, packages, smoke and upgrade tests,
+  plugin examples, the documentation and the repository build and smoke tests pass,
   and only after a manual approval.
 
 ## Signed releases
@@ -1741,8 +1713,8 @@ and the job has no rights beyond `contents: write`. Verify a download with:
 minisign -Vm <file> -P RWRkA0pqWKUD4hkGAuf8KcUeRlD/dLcItPYUhpc8XAjCQ5dXlivoXBOx
 ```
 
-The built-in updater installs only packages that carry a valid signature from
-this key. The same job signs the example plugins and the list of the official
+The built-in updater installs only packages signed with this key (see
+"Updates" under "Other protections"). The same job signs the example plugins and the list of the official
 plugin repository (<https://chrweiss123.github.io/patina/plugins/>) with this
 key and checks them against `assets/minisign.pub` before they are published.
 
@@ -1777,7 +1749,5 @@ Only the release job (manual approval, the secret key and its passphrase are
 secrets of that environment only) publishes the repositories, and only from
 CI-built packages that pass the minisign check, byte-identical to the GitHub
 release. Every repository signature is checked with the public key file before
-the push. The built-in updater still trusts only the minisign release key; it
-never installs from the repositories (installed from one, Patina only shows a
-notice). If the key were ever compromised, it would be revoked, replaced by a
+the push. The built-in updater never uses this key or the repositories. If the key were ever compromised, it would be revoked, replaced by a
 new one and the change announced in the README.
