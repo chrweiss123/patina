@@ -295,3 +295,76 @@ fn only_sharing_payloads_go_to_the_hub() {
     assert!(!is_sharing(&[0x1f]));
     assert!(!is_sharing(&[]));
 }
+
+#[test]
+fn the_inbound_path_shown_follows_the_session_to_the_relay_it_failed_over_to() {
+    use crate::remote::paths::pool::tests::{relays_with_keys, wait_for, FakeConnector, FakeNet};
+    use crate::remote::paths::relays::DeviceRoute;
+
+    let net = Arc::new(FakeNet::default());
+    net.add("a", true);
+    net.add("b", true);
+    let (pc_registry, laptop_registry) = paired(TrustLevel::Own);
+    let pc_fp = identities()[0].fingerprint();
+    let start = |registry: Registry, reachable: bool, devices: Vec<DeviceRoute>| {
+        let (relays, store) = relays_with_keys(&["a", "b"]);
+        let table = Arc::new(Table::default());
+        let paths = Paths {
+            relays,
+            devices,
+            reachable,
+            ..Paths::default()
+        };
+        let end = RemoteEnd::start(
+            &paths,
+            &RemoteRules::unrestricted(),
+            registry.clone(),
+            Box::new(Mux::new(
+                ShellService::new(PathBuf::from("/nonexistent")),
+                Arc::clone(&table),
+            )),
+            true,
+            true,
+            Arc::new(FakeConnector(Arc::clone(&net))),
+            store,
+        )
+        .unwrap();
+        (end, PathsLinks { table, registry })
+    };
+    let (pc, pc_links) = start(pc_registry, true, Vec::new());
+    let route = DeviceRoute {
+        device: pc_fp.0.iter().map(|b| format!("{b:02x}")).collect(),
+        relays: vec!["a".into(), "b".into()],
+        direct: None,
+    };
+    let (laptop, _) = start(laptop_registry, false, vec![route]);
+    let dialer = laptop.dialer();
+    let mut link = None;
+    wait_for("a connection", || {
+        link = dialer.connect(&pc_fp, Rights::ALL).ok();
+        link.is_some()
+    });
+    let mut link = link.unwrap();
+    let shown = |links: &PathsLinks| {
+        links
+            .connections()
+            .first()
+            .and_then(|c| links.facts(*c))
+            .map(|f| f.path)
+    };
+    // Any shell message gets an answer (here: refused as malformed), so a round trip shows
+    // the frame arrived.
+    link.send(b"one").unwrap();
+    assert!(link.recv(Duration::from_secs(10)).unwrap().is_some());
+    assert_eq!(shown(&pc_links), Some(PathKind::Relay("a".into())));
+
+    net.kill("a");
+    wait_for("failover", || {
+        link.send(b"two").is_ok() && link.recv(Duration::from_millis(500)).unwrap().is_some()
+    });
+    assert_eq!(link.route(), "b");
+    assert_eq!(shown(&pc_links), Some(PathKind::Relay("b".into())));
+    drop(link);
+    pc.stop();
+    laptop.stop();
+}

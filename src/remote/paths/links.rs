@@ -196,6 +196,17 @@ impl Service for Mux {
     fn rights_changed(&mut self, session: u32, rights: Rights) {
         self.shells.rights_changed(session, rights);
     }
+
+    fn moved(&mut self, session: u32, via: &Via) {
+        let Some(conn) = self.conns.get(&session) else {
+            return;
+        };
+        if let Some(entry) = self.table.lock().conns.get_mut(conn) {
+            entry.via = Some(via.clone());
+            // The outer layer seen was the old relay's: claim nothing of it for the new path.
+            entry.outer = None;
+        }
+    }
 }
 
 /// The sharing's `Links` on Patina's paths.
