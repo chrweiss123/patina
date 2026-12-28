@@ -22,6 +22,10 @@ animations = true          # subtle fades; see Troubleshooting
 persistent_sessions = false # keep shells running in the background; see Persistent sessions
 default_profile = ""       # name of the profile for new tabs; empty = built-in Default
 log_level = "info"         # "error", "warn", "info", "debug", "trace"; PATINA_LOG overrides
+settings_width = 0         # size of the settings dialog in pixels as last left; 0 = preferred
+settings_height = 0
+settings_x = 50            # its place in the free room of the window: 0 left, 50 centred, 100 right
+settings_y = 50            # 0 top, 50 centred, 100 bottom; these four are never exported
 
 [appearance]
 scheme = "patina-dark"     # "system", a scheme id (see Colour schemes) or "custom:<file name>"

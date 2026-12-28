@@ -19,12 +19,17 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, responsive, row, scrollable, space};
-use iced::{Alignment, Background, Border, Element, Length, Size, Subscription, Task};
+use iced::widget::{
+    button, column, container, mouse_area, responsive, row, scrollable, space, stack,
+};
+use iced::{
+    mouse, Alignment, Background, Border, Element, Length, Point, Rectangle, Size, Subscription,
+    Task,
+};
 
 use crate::config::{
-    CursorShapeSetting, GroupLayout, LanguageSetting, SchemeSetting, Settings, MAX_FONT_SIZE,
-    MAX_SCROLLBACK_LINES, MIN_FONT_SIZE,
+    CursorShapeSetting, DialogPlace, GroupLayout, LanguageSetting, SchemeSetting, Settings,
+    MAX_FONT_SIZE, MAX_SCROLLBACK_LINES, MIN_FONT_SIZE,
 };
 use crate::focus::{self, Effect, Scope, Spec};
 use crate::fonts;
@@ -64,68 +69,75 @@ pub const SEARCH_FIELD: &str = "settings-search";
 /// The focus stop of the search field: the first of the dialog.
 pub const SEARCH_STOP: usize = 0;
 /// The focus stops of the sidebar: the search field, then the categories.
-pub const SIDEBAR_STOPS: usize = 1 + Category::ALL.len();
+pub const SIDEBAR_STOPS: usize = 1 + Section::ALL.len();
 
 /// Preferred height of the panel (design 5); the width is `dim::settings_width`.
 /// The panel shrinks with the window.
 const PANEL_HEIGHT: f32 = 620.0;
 /// Space kept free around the panel.
 const PANEL_MARGIN: f32 = 16.0;
+/// The smallest panel (design pixels) a drag leaves; a smaller window makes it smaller still.
+const MIN_PANEL: Size = Size::new(640.0, 420.0);
 
 /// Preferred size of the panel.
 fn preferred_size() -> Size {
     Size::new(dim::settings_width(), dim::scaled(PANEL_HEIGHT))
 }
 
-/// The pages, in display order.
+/// The pages, in the order of the sidebar's sections (see [`Section`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Category {
     General,
-    Appearance,
-    Terminal,
-    Meter,
-    Profiles,
-    Snippets,
     Layouts,
+    Appearance,
+    Meter,
+    Terminal,
+    Profiles,
+    Keys,
     Hosts,
     Tunnels,
     Vpn,
     /// Remote access: paired devices, relays, sharing (see `remote/`).
     Remote,
-    Extras,
-    Keys,
+    /// Presentation mode and the AI classification levels.
+    Privacy,
+    Policy,
+    Snippets,
     Rules,
+    Extras,
     /// Team libraries (see `settings_library.rs`).
     Library,
-    Plugins,
     /// The AI assistant (see `settings_ai.rs`).
     Ai,
+    Plugins,
+    /// Program-wide options for experts: one instance, the log level, software rendering.
+    System,
     Transfer,
-    /// Always the last page.
-    Policy,
 }
 
 impl Category {
-    pub const ALL: [Category; 19] = [
+    pub const ALL: [Category; 21] = [
         Category::General,
-        Category::Appearance,
-        Category::Terminal,
-        Category::Meter,
-        Category::Profiles,
-        Category::Snippets,
         Category::Layouts,
+        Category::Appearance,
+        Category::Meter,
+        Category::Terminal,
+        Category::Profiles,
+        Category::Keys,
         Category::Hosts,
         Category::Tunnels,
         Category::Vpn,
         Category::Remote,
-        Category::Extras,
-        Category::Keys,
-        Category::Rules,
-        Category::Library,
-        Category::Plugins,
-        Category::Ai,
-        Category::Transfer,
+        Category::Privacy,
         Category::Policy,
+        Category::Snippets,
+        Category::Rules,
+        Category::Extras,
+        Category::Library,
+        Category::Ai,
+        Category::Plugins,
+        Category::System,
+        Category::Transfer,
     ];
 
     /// English name of the page (the translation key).
@@ -142,46 +154,132 @@ impl Category {
             Category::Tunnels => "Tunnels",
             Category::Vpn => "VPN",
             Category::Remote => "Remote access",
+            Category::Privacy => "Privacy",
             Category::Extras => "Extras",
             Category::Keys => "Keyboard shortcuts",
             Category::Rules => "Rules",
             Category::Library => "Team library",
             Category::Plugins => "Plugins",
             Category::Ai => "AI assistant",
+            Category::System => "System",
             Category::Transfer => "Export & Import",
             Category::Policy => "Policy",
         }
     }
 
-    /// Name in the category list and title of the page.
+    /// Name of the page (its tab, and the title of a section with only this page).
     pub fn label(self) -> &'static str {
         tr(self.english_label())
     }
 
-    /// The icon in the category list.
-    pub fn glyph(self) -> Glyph {
+    /// The section of the sidebar the page belongs to.
+    pub fn section(self) -> Section {
+        Section::ALL
+            .into_iter()
+            .find(|section| section.pages().contains(&self))
+            .unwrap_or(Section::General)
+    }
+}
+
+/// The sections of the sidebar. A section with more than one page shows them as tabs above
+/// the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    General,
+    Appearance,
+    Terminal,
+    Connections,
+    Security,
+    Tools,
+    Plugins,
+    Advanced,
+}
+
+impl Section {
+    pub const ALL: [Section; 8] = [
+        Section::General,
+        Section::Appearance,
+        Section::Terminal,
+        Section::Connections,
+        Section::Security,
+        Section::Tools,
+        Section::Plugins,
+        Section::Advanced,
+    ];
+
+    /// English name (the translation key).
+    pub const fn english_label(self) -> &'static str {
         match self {
-            Category::General => Glyph::Clock,
-            Category::Appearance => Glyph::Palette,
-            Category::Terminal => Glyph::Prompt,
-            Category::Meter => Glyph::Gauge,
-            Category::Profiles => Glyph::List,
-            Category::Snippets => Glyph::Snippet,
-            Category::Layouts => Glyph::SplitBeside,
-            Category::Hosts => Glyph::Server,
-            Category::Tunnels => Glyph::Tunnel,
-            Category::Vpn => Glyph::Lock,
-            Category::Remote => Glyph::Devices,
-            Category::Extras => Glyph::Sparkle,
-            Category::Keys => Glyph::Keyboard,
-            Category::Rules => Glyph::Rule,
-            Category::Library => Glyph::Disk,
-            Category::Plugins => Glyph::Bolt,
-            Category::Ai => Glyph::Cpu,
-            Category::Transfer => Glyph::Swap,
-            Category::Policy => Glyph::Shield,
+            Section::General => "General",
+            Section::Appearance => "Appearance",
+            Section::Terminal => "Terminal",
+            Section::Connections => "Connections",
+            Section::Security => "Security & privacy",
+            Section::Tools => "Tools",
+            Section::Plugins => "Plugins",
+            Section::Advanced => "Advanced",
         }
     }
+
+    pub fn label(self) -> &'static str {
+        tr(self.english_label())
+    }
+
+    /// The pages of the section, in the order of their tabs (the first opens).
+    pub const fn pages(self) -> &'static [Category] {
+        match self {
+            Section::General => &[Category::General, Category::Layouts],
+            Section::Appearance => &[Category::Appearance, Category::Meter],
+            Section::Terminal => &[Category::Terminal, Category::Profiles, Category::Keys],
+            Section::Connections => &[
+                Category::Hosts,
+                Category::Tunnels,
+                Category::Vpn,
+                Category::Remote,
+            ],
+            Section::Security => &[Category::Privacy, Category::Policy],
+            Section::Tools => &[
+                Category::Snippets,
+                Category::Rules,
+                Category::Extras,
+                Category::Library,
+                Category::Ai,
+            ],
+            Section::Plugins => &[Category::Plugins],
+            Section::Advanced => &[Category::System, Category::Transfer],
+        }
+    }
+
+    /// The icon in the sidebar.
+    pub fn glyph(self) -> Glyph {
+        match self {
+            Section::General => Glyph::Clock,
+            Section::Appearance => Glyph::Palette,
+            Section::Terminal => Glyph::Prompt,
+            Section::Connections => Glyph::Server,
+            Section::Security => Glyph::Shield,
+            Section::Tools => Glyph::Sparkle,
+            Section::Plugins => Glyph::Bolt,
+            Section::Advanced => Glyph::Gear,
+        }
+    }
+}
+
+/// What a drag with the mouse does to the panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drag {
+    /// The title moves the panel.
+    Move,
+    /// An edge or the corner resizes it.
+    Resize { right: bool, bottom: bool },
+}
+
+/// A drag in progress: what it does, where the panel was, and the first cursor position.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Dragging {
+    kind: Drag,
+    start: DialogPlace,
+    from: Option<Point>,
 }
 
 /// One change of one setting, as emitted by a control.
@@ -527,6 +625,16 @@ pub enum Message {
     SearchSubmit,
     /// A search hit (an index into `settings_index::ENTRIES`) was chosen.
     SearchOpen(usize),
+    /// "Reset" of a changed option: its config key goes back to the default.
+    Reset(&'static str),
+    /// The mouse went down on the title (move) or an edge (resize).
+    DragStart(Drag),
+    /// The mouse moved during a drag: where, in a window of this size.
+    DragMove(Point, Size),
+    /// The mouse button went up (or the cursor left the window): the place is kept.
+    DragEnd,
+    /// A double click on the title: preferred size, centred.
+    ResetPlace,
 }
 
 /// What the application has to do after a dialog message.
@@ -645,6 +753,10 @@ pub struct State {
     hits: Vec<usize>,
     /// The chosen hit, highlighted on its page until the next change.
     target: Option<usize>,
+    /// A drag of the panel in progress.
+    dragging: Option<Dragging>,
+    /// The panel's place during a drag (saved when it ends).
+    place: Option<DialogPlace>,
 }
 
 impl State {
@@ -689,6 +801,8 @@ impl State {
             search: String::new(),
             hits: Vec::new(),
             target: None,
+            dragging: None,
+            place: None,
         }
     }
 
@@ -788,12 +902,19 @@ impl State {
                 let flushed = self.flush_pending(current);
                 // The page that is shown already stays as it is (an unsaved editor, the selected entry).
                 let changed = category != self.category;
-                // The controls of the new page are others; only a move within the category list keeps the ring.
+                // The controls of the new page are others; only a move within the section list
+                // or the tabs of one section keeps the ring.
+                let pages = self.category.section().pages();
+                let tabs = if category.section() == self.category.section() && pages.len() > 1 {
+                    pages.len()
+                } else {
+                    0
+                };
                 if changed
                     && self
                         .focus
                         .current()
-                        .is_none_or(|index| index >= SIDEBAR_STOPS)
+                        .is_none_or(|index| index >= SIDEBAR_STOPS + tabs)
                 {
                     self.focus.reset();
                 }
@@ -936,9 +1057,58 @@ impl State {
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Library),
             Message::SearchInput(text) => {
-                self.hits = settings_index::search(&text);
+                let hits = settings_index::search(&text, |feature| self.ready(feature));
+                self.hits = hits;
                 self.search = text;
                 Outcome::Nothing
+            }
+            Message::DragStart(kind) => {
+                self.dragging = Some(Dragging {
+                    kind,
+                    start: self.place.unwrap_or(current.general.settings_dialog),
+                    from: None,
+                });
+                Outcome::Nothing
+            }
+            Message::DragMove(at, window) => {
+                if let Some(drag) = &mut self.dragging {
+                    // The press itself carries no position: the first move is the anchor.
+                    match drag.from {
+                        None => drag.from = Some(at),
+                        Some(from) => {
+                            let start = panel_rect(window, drag.start);
+                            self.place = Some(dragged(drag.kind, start, at - from, window));
+                        }
+                    }
+                }
+                Outcome::Nothing
+            }
+            Message::DragEnd => {
+                self.dragging = None;
+                match self.place.take() {
+                    Some(place) if place != current.general.settings_dialog => {
+                        let mut settings = current.clone();
+                        settings.general.settings_dialog = place;
+                        Outcome::Apply(settings)
+                    }
+                    _ => Outcome::Nothing,
+                }
+            }
+            Message::ResetPlace => {
+                self.dragging = None;
+                self.place = None;
+                let mut settings = current.clone();
+                settings.general.settings_dialog = DialogPlace::default();
+                Outcome::Apply(settings)
+            }
+            Message::Reset(key) => {
+                let base = self.flush_pending(current);
+                let reset = settings_index::reset(base.as_ref().unwrap_or(current), key);
+                if reset.is_some() {
+                    // The typed numbers would show the old value.
+                    self.clear_edits();
+                }
+                reset.or(base).map_or(Outcome::Nothing, Outcome::Apply)
             }
             Message::SearchSubmit => match self.hits.first() {
                 Some(&first) => self.update(Message::SearchOpen(first), current, keymap),
@@ -1006,6 +1176,31 @@ impl State {
     /// The list box to scroll after the last message (its id and offset), once.
     pub fn take_reveal(&mut self) -> Option<(&'static str, f32)> {
         self.reveal.take()
+    }
+
+    /// Whether `feature` is set up, so its options show.
+    pub fn ready(&self, feature: settings_index::Feature) -> bool {
+        match feature {
+            settings_index::Feature::AiProvider => !self.ai.data.config.providers.is_empty(),
+        }
+    }
+
+    /// The rows of the shown page that differ from the default and can be reset, by their
+    /// label as shown.
+    fn changed_rows(&self, settings: &Settings) -> Vec<(String, &'static str)> {
+        let changed = settings_index::changed_keys(settings);
+        settings_index::ENTRIES
+            .iter()
+            .filter(|entry| {
+                entry.page == self.category
+                    && entry.anchor == settings_index::Anchor::Row(entry.label)
+            })
+            .filter_map(|entry| {
+                let key = entry.key?;
+                (changed.contains(key) && settings_index::resettable(key))
+                    .then(|| (tr(entry.label).to_owned(), key))
+            })
+            .collect()
     }
 
     /// Whether the page area shows the hits of a search instead of the page.
@@ -1100,14 +1295,37 @@ impl State {
         anim: f32,
     ) -> Element<'a, Message> {
         responsive(move |window| {
-            let size = panel_size(window);
+            let place = self.place.unwrap_or(settings.general.settings_dialog);
+            let rect = panel_rect(window, place);
             // A click beside the panel closes the dialog; the layer keeps everything below inert.
-            overlay::modal(
-                self.panel(settings, keymap, update_check, size, anim),
-                Place::Center,
+            let layer = overlay::modal(
+                self.panel(settings, keymap, update_check, rect.size(), anim),
+                Place::At(rect.x, rect.y),
                 Some(Message::Close),
                 anim,
-            )
+            );
+            // Always there (the tree keeps its shape); it only listens during a drag, so the
+            // mouse does not rebuild the dialog on every move.
+            let area = mouse_area(layer);
+            if self.dragging.is_some() {
+                area.on_move(move |at| Message::DragMove(at, window))
+                    .on_release(Message::DragEnd)
+                    .on_exit(Message::DragEnd)
+                    .interaction(match self.dragging.map(|drag| drag.kind) {
+                        Some(Drag::Resize {
+                            right: true,
+                            bottom: true,
+                        }) => mouse::Interaction::ResizingDiagonallyDown,
+                        Some(Drag::Resize { right: true, .. }) => {
+                            mouse::Interaction::ResizingHorizontally
+                        }
+                        Some(Drag::Resize { .. }) => mouse::Interaction::ResizingVertically,
+                        _ => mouse::Interaction::Grabbing,
+                    })
+                    .into()
+            } else {
+                area.into()
+            }
         })
         .into()
     }
@@ -1135,16 +1353,19 @@ impl State {
             left: dim::scaled(10.0),
             ..iced::Padding::ZERO
         });
-        // Up and Down move between the categories and show their pages; Tab stops at the shown one.
+        // Up and Down move between the sections and show their first pages; Tab stops at the
+        // shown one.
         let group = focus::new_group();
-        let items = Category::ALL.map(|category| {
-            let selected = category == self.category;
+        let shown = self.category.section();
+        let items = Section::ALL.map(|section| {
+            let selected = section == shown;
+            let category = section.pages()[0];
             let icon_color = if selected {
                 t.verdigris_text
             } else {
                 t.text_secondary
             };
-            let label = text(category.label())
+            let label = text(section.label())
                 .size(dim::font_ui())
                 .font(if selected {
                     fonts::UI_MEDIUM
@@ -1152,7 +1373,7 @@ impl State {
                     fonts::UI_FONT
                 });
             let content = row![
-                icons::icon(category.glyph(), icon_color, dim::scaled(16.0)),
+                icons::icon(section.glyph(), icon_color, dim::scaled(16.0)),
                 label
             ]
             .spacing(dim::space_m() + dim::space_xxs())
@@ -1171,7 +1392,7 @@ impl State {
         });
         let radius = dim::radius_card_large() - dim::border_width();
         container(column![
-            container(overlay::title(tr("Settings"))).padding(iced::Padding {
+            container(grip(overlay::title(tr("Settings")))).padding(iced::Padding {
                 bottom: dim::scaled(14.0),
                 left: dim::scaled(10.0),
                 right: dim::scaled(10.0),
@@ -1233,6 +1454,16 @@ impl State {
         let searching = self.searching();
         let panel = focus::scoped(Scope::Settings, self.focus.shown(), || {
             let sidebar = self.sidebar();
+            // The pages of a section with several: tabs above the page (after the sidebar in
+            // the order of the keyboard focus, before the page).
+            let pages = self.category.section().pages();
+            let tabs = (!searching && pages.len() > 1).then(|| {
+                let options = pages
+                    .iter()
+                    .map(|&page| (page, page.label().to_owned()))
+                    .collect();
+                settings_pages::segmented_of(options, self.category, Message::Select)
+            });
             let page = if searching {
                 self.search_results()
             } else {
@@ -1248,9 +1479,12 @@ impl State {
                         settings_index::Anchor::Page => None,
                     }
                 });
-                let (page, ctx) = settings_pages::with_build(build.with_target(target), || {
-                    self.page(settings, keymap, update_check)
-                });
+                let build = settings_pages::BuildCtx {
+                    changed: self.changed_rows(settings),
+                    ..build.with_target(target)
+                };
+                let (page, ctx) =
+                    settings_pages::with_build(build, || self.page(settings, keymap, update_check));
                 built = ctx;
                 page
             };
@@ -1300,12 +1534,15 @@ impl State {
             );
             let heading = if searching {
                 tr("Search results")
+            } else if pages.len() > 1 {
+                self.category.section().label()
             } else {
                 self.category.label()
             };
             let title = row![
-                overlay::title_sized(heading, dim::font_title()),
-                space::horizontal(),
+                grip(
+                    container(overlay::title_sized(heading, dim::font_title())).width(Length::Fill)
+                ),
                 close
             ]
             .align_y(Alignment::Center);
@@ -1313,16 +1550,19 @@ impl State {
                 tr("Changes apply immediately and are saved to {path}"),
                 &[("path", &self.env.config_location())],
             ));
-            let content = column![title, body, footer]
+            let content = column![title]
+                .push(tabs)
+                .push(body)
+                .push(footer)
                 .spacing(dim::space_xxl())
                 .padding([dim::scaled(22.0), dim::scaled(28.0)])
                 .width(Length::Fill)
                 .height(Length::Fill);
-            overlay::card(row![sidebar, content], CardKind::Dialog, anim)
+            let card = overlay::card(row![sidebar, content], CardKind::Dialog, anim)
                 .padding(dim::border_width())
                 .width(Length::Fixed(size.width))
-                .height(Length::Fixed(size.height))
-                .into()
+                .height(Length::Fixed(size.height));
+            stack![card, resize_edges()].into()
         });
         (panel, built)
     }
@@ -1362,6 +1602,18 @@ impl State {
     ) -> Element<'a, Message> {
         match self.category {
             Category::General => settings_pages::general(settings, update_check, &self.env),
+            Category::System => settings_pages::system(settings, &self.env),
+            Category::Privacy => {
+                let mut sections = vec![settings_pages::section(
+                    Some(tr("Presentation mode")),
+                    crate::present_settings::settings_rows(settings, keymap),
+                )];
+                // Without an AI provider the levels have nothing to apply to.
+                if self.ready(settings_index::Feature::AiProvider) {
+                    sections.extend(crate::settings_ai::levels_sections(&self.ai));
+                }
+                settings_pages::page(sections)
+            }
             Category::Appearance => {
                 settings_pages::appearance(settings, &self.edits, &self.fonts, &self.env)
             }
@@ -1412,13 +1664,14 @@ impl State {
             Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
             Category::Rules => settings_rules::view(&self.rules, settings),
             Category::Plugins => settings_plugins::view(&self.plugins, settings),
-            Category::Ai => column![
-                crate::settings_ai::view(&self.ai),
-                crate::settings_search::view(&self.semsearch, &self.ai.data, settings),
-            ]
-            .spacing(dim::space_xxl())
-            .width(Length::Fill)
-            .into(),
+            Category::Ai => column![crate::settings_ai::view(&self.ai)]
+                // The semantic search needs a provider for its embeddings.
+                .push(self.ready(settings_index::Feature::AiProvider).then(|| {
+                    crate::settings_search::view(&self.semsearch, &self.ai.data, settings)
+                }))
+                .spacing(dim::space_xxl())
+                .width(Length::Fill)
+                .into(),
             Category::Transfer => settings_transfer::view(&self.transfer),
             Category::Policy => settings_policy::view(),
         }
@@ -1547,17 +1800,138 @@ impl State {
     }
 }
 
-/// The panel size for a window: the preferred size, but never larger than the window minus a margin.
-pub fn panel_size(window: Size) -> Size {
+/// The title of the panel: dragging it moves the panel, a double click puts it back.
+fn grip<'a>(title: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    mouse_area(title)
+        .on_press(Message::DragStart(Drag::Move))
+        .on_double_click(Message::ResetPlace)
+        .interaction(mouse::Interaction::Grab)
+        .into()
+}
+
+/// The right and bottom edge and the corner between them, which resize the panel.
+fn resize_edges<'a>() -> Element<'a, Message> {
+    let edge = dim::scaled(6.0);
+    let corner = dim::scaled(14.0);
+    let handle = |right: bool, bottom: bool, interaction: mouse::Interaction| {
+        mouse_area(space::horizontal())
+            .on_press(Message::DragStart(Drag::Resize { right, bottom }))
+            .interaction(interaction)
+    };
+    stack![
+        container(
+            container(handle(
+                true,
+                false,
+                mouse::Interaction::ResizingHorizontally
+            ))
+            .width(Length::Fixed(edge))
+            .height(Length::Fill)
+        )
+        .align_right(Length::Fill),
+        container(
+            container(handle(false, true, mouse::Interaction::ResizingVertically))
+                .width(Length::Fill)
+                .height(Length::Fixed(edge))
+        )
+        .align_bottom(Length::Fill),
+        container(
+            container(handle(
+                true,
+                true,
+                mouse::Interaction::ResizingDiagonallyDown
+            ))
+            .width(Length::Fixed(corner))
+            .height(Length::Fixed(corner))
+        )
+        .align_right(Length::Fill)
+        .align_bottom(Length::Fill),
+    ]
+    .into()
+}
+
+/// Where the panel is in a window of size `window`: the stored size (the preferred one for 0),
+/// at least [`MIN_PANEL`] and never larger than the window minus a margin, placed in the free
+/// room as `place` says.
+pub fn panel_rect(window: Size, place: DialogPlace) -> Rectangle {
+    let margin = dim::scaled(PANEL_MARGIN);
+    let room = Size::new(
+        (window.width - 2.0 * margin).max(0.0),
+        (window.height - 2.0 * margin).max(0.0),
+    );
     let preferred = preferred_size();
-    Size::new(
-        preferred
-            .width
-            .min((window.width - 2.0 * dim::scaled(PANEL_MARGIN)).max(0.0)),
-        preferred
-            .height
-            .min((window.height - 2.0 * dim::scaled(PANEL_MARGIN)).max(0.0)),
+    let min = Size::new(dim::scaled(MIN_PANEL.width), dim::scaled(MIN_PANEL.height));
+    let side = |stored: u32, preferred: f32, min: f32, room: f32| {
+        let wanted = if stored == 0 {
+            preferred
+        } else {
+            stored as f32
+        };
+        wanted.max(min).min(room)
+    };
+    let size = Size::new(
+        side(place.width, preferred.width, min.width, room.width),
+        side(place.height, preferred.height, min.height, room.height),
+    );
+    let along = |free: f32, percent: u32| free * percent.min(100) as f32 / 100.0;
+    Rectangle::new(
+        iced::Point::new(
+            margin + along(room.width - size.width, place.x),
+            margin + along(room.height - size.height, place.y),
+        ),
+        size,
     )
+}
+
+/// The place (in percent of the free room) of a panel whose top left corner is `offset` from
+/// the margin, with `free` room beside it; 50 when there is none.
+fn percent_of(offset: f32, free: f32) -> u32 {
+    if free < 1.0 {
+        50
+    } else {
+        (offset / free * 100.0).round().clamp(0.0, 100.0) as u32
+    }
+}
+
+/// The place after a drag of `kind` by `delta` from a panel at `start`, in a window of size
+/// `window`: moved, or resized at its right and/or bottom edge with its top left corner kept.
+fn dragged(kind: Drag, start: Rectangle, delta: iced::Vector, window: Size) -> DialogPlace {
+    let margin = dim::scaled(PANEL_MARGIN);
+    let room = Size::new(
+        (window.width - 2.0 * margin).max(0.0),
+        (window.height - 2.0 * margin).max(0.0),
+    );
+    let (left, top) = (start.x - margin, start.y - margin);
+    let (width, height, left, top) = match kind {
+        Drag::Move => (
+            start.width,
+            start.height,
+            (left + delta.x).clamp(0.0, (room.width - start.width).max(0.0)),
+            (top + delta.y).clamp(0.0, (room.height - start.height).max(0.0)),
+        ),
+        Drag::Resize { right, bottom } => {
+            let min = Size::new(dim::scaled(MIN_PANEL.width), dim::scaled(MIN_PANEL.height));
+            let grow = |on: bool, size: f32, by: f32, min: f32, max: f32| {
+                if on {
+                    (size + by).min(max).max(min.min(max))
+                } else {
+                    size
+                }
+            };
+            (
+                grow(right, start.width, delta.x, min.width, room.width - left),
+                grow(bottom, start.height, delta.y, min.height, room.height - top),
+                left,
+                top,
+            )
+        }
+    };
+    DialogPlace {
+        width: width.round() as u32,
+        height: height.round() as u32,
+        x: percent_of(left, room.width - width),
+        y: percent_of(top, room.height - height),
+    }
 }
 
 /// The config file as shown in the footer: `~` for the home folder, a note when there is none.
@@ -2389,8 +2763,239 @@ mod tests {
     }
 
     #[test]
-    fn the_policy_page_comes_last() {
-        assert_eq!(Category::ALL.last(), Some(&Category::Policy));
+    fn a_changed_option_is_marked_and_reset_puts_back_only_its_default() {
+        use settings_pages::RecordKind;
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        let keymap = Keymap::default();
+        let mut settings = Settings::default();
+        settings.terminal.scrollback_lines = 500;
+        settings.terminal.cursor_blink = !settings.terminal.cursor_blink;
+        let mut state = state();
+        let _ = state.update(Message::Select(Category::Terminal), &settings, &keymap);
+        let changed: Vec<_> = state
+            .rebuild_recorded(&settings, &keymap)
+            .into_iter()
+            .filter(|seen| seen.kind == RecordKind::Changed)
+            .map(|seen| seen.label)
+            .collect();
+        assert_eq!(changed, ["Scrollback lines", "Cursor blink"]);
+        // "Reset" is a keyboard stop right after the control.
+        let slots = slots_of(&mut state, Category::Terminal, &settings);
+        let reset = (0..slots.len())
+            .find(|&i| {
+                focus::press::<Message>(Scope::Settings, i)
+                    == Some(Message::Reset("terminal.scrollback_lines"))
+            })
+            .expect("a reset button");
+        assert!(slots[reset].tab_stop && slots[reset].enabled);
+        let Outcome::Apply(after) = state.update(
+            Message::Reset("terminal.scrollback_lines"),
+            &settings,
+            &keymap,
+        ) else {
+            panic!("reset applies");
+        };
+        let default = Settings::default();
+        assert_eq!(
+            after.terminal.scrollback_lines,
+            default.terminal.scrollback_lines
+        );
+        assert_eq!(after.terminal.cursor_blink, settings.terminal.cursor_blink);
+        // An unknown key changes nothing.
+        assert_eq!(
+            state.update(Message::Reset("terminal.nothing"), &settings, &keymap),
+            Outcome::Nothing
+        );
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
+    fn what_the_policy_holds_shows_a_lock_and_never_a_reset() {
+        use settings_pages::RecordKind;
+        crate::policy::set_policy_for_test(crate::policy::Policy::strictest());
+        let keymap = Keymap::default();
+        let mut settings = Settings::default();
+        settings.general.check_updates = false;
+        settings.general.persistent_sessions = true;
+        settings.editor.history = crate::config::HistoryMode::Off;
+        settings.recording.auto_hosts = "db-*".into();
+        settings.terminal.clipboard_history_minutes = 60;
+        settings.hosts.share_keep_seconds = 60;
+        let dir = crate::test_dir::TempDir::new();
+        for category in Category::ALL {
+            let recorded = every_row_of(category, &dir);
+            // A row with a locked control: no "Reset" (the lock comes first, then the row).
+            for pair in recorded.windows(3) {
+                if pair[0].kind == RecordKind::Locked && pair[1].kind == RecordKind::Row {
+                    assert!(
+                        !(pair[2].kind == RecordKind::Changed && pair[2].label == pair[1].label),
+                        "{category:?}: “{}” is held and offers a reset",
+                        pair[1].label
+                    );
+                }
+            }
+        }
+        let mut state = state();
+        for key in [
+            "general.check_updates",
+            "general.persistent_sessions",
+            "editor.history",
+            "recording.auto_hosts",
+            "terminal.clipboard_history_minutes",
+            "hosts.share_keep_seconds",
+        ] {
+            assert!(!settings_index::resettable(key), "{key}");
+            assert_eq!(
+                state.update(Message::Reset(key), &settings, &keymap),
+                Outcome::Nothing,
+                "{key}"
+            );
+        }
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        assert!(settings_index::resettable("general.check_updates"));
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
+    fn options_of_a_feature_not_set_up_stay_hidden() {
+        let settings = Settings::default();
+        let keymap = Keymap::default();
+        let mut state = state();
+        let found = |state: &mut State| {
+            let _ = state.update(
+                Message::SearchInput("classification".into()),
+                &settings,
+                &keymap,
+            );
+            state
+                .hits
+                .iter()
+                .any(|&i| settings_index::ENTRIES[i].page == Category::Privacy)
+        };
+        assert!(!found(&mut state));
+        let _ = state.update(Message::Select(Category::Privacy), &settings, &keymap);
+        let headings = |state: &State| {
+            state
+                .rebuild_recorded(&settings, &keymap)
+                .into_iter()
+                .filter(|seen| seen.kind == settings_pages::RecordKind::Section)
+                .map(|seen| seen.label)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(headings(&state), ["Presentation mode"]);
+        state.ai.data.config.providers = vec![a_provider()];
+        assert!(found(&mut state));
+        let _ = state.update(Message::Select(Category::Privacy), &settings, &keymap);
+        assert!(headings(&state).contains(&"Classification levels".to_owned()));
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
+    fn the_panel_keeps_its_size_and_place_within_the_window() {
+        let window = Size::new(1600.0, 1000.0);
+        let margin = dim::scaled(PANEL_MARGIN);
+        let centred = panel_rect(window, DialogPlace::default());
+        assert_eq!(centred.size(), preferred_size());
+        assert!((centred.center_x() - 800.0).abs() < 0.5);
+        // Too small grows to the minimum, too large shrinks to the window.
+        let tiny = DialogPlace {
+            width: 10,
+            height: 10,
+            ..DialogPlace::default()
+        };
+        let rect = panel_rect(window, tiny);
+        assert_eq!(
+            rect.size(),
+            Size::new(dim::scaled(MIN_PANEL.width), dim::scaled(MIN_PANEL.height))
+        );
+        let huge = DialogPlace {
+            width: 9000,
+            height: 9000,
+            x: 0,
+            y: 100,
+        };
+        let rect = panel_rect(window, huge);
+        assert_eq!(
+            rect.size(),
+            Size::new(1600.0 - 2.0 * margin, 1000.0 - 2.0 * margin)
+        );
+        // Top left and bottom right.
+        let corner = panel_rect(
+            window,
+            DialogPlace {
+                x: 0,
+                y: 100,
+                ..DialogPlace::default()
+            },
+        );
+        assert_eq!(
+            (corner.x, corner.y + corner.height),
+            (margin, 1000.0 - margin)
+        );
+    }
+
+    #[test]
+    fn dragging_moves_and_resizes_the_panel_and_saves_it_at_the_end() {
+        let keymap = Keymap::default();
+        let settings = Settings::default();
+        let window = Size::new(1600.0, 1000.0);
+        let mut state = state();
+        // A move: the first position is the anchor, the next one moves.
+        let _ = state.update(Message::DragStart(Drag::Move), &settings, &keymap);
+        let _ = state.update(
+            Message::DragMove(Point::new(500.0, 100.0), window),
+            &settings,
+            &keymap,
+        );
+        assert_eq!(state.place, None);
+        let _ = state.update(
+            Message::DragMove(Point::new(-5000.0, -5000.0), window),
+            &settings,
+            &keymap,
+        );
+        let moved = state.place.expect("moved");
+        assert_eq!((moved.x, moved.y), (0, 0), "to the top left, not beyond");
+        let Outcome::Apply(saved) = state.update(Message::DragEnd, &settings, &keymap) else {
+            panic!("the end saves the place");
+        };
+        assert_eq!(saved.general.settings_dialog, moved);
+        assert!(state.dragging.is_none() && state.place.is_none());
+        // A resize at the corner keeps the top left corner.
+        let before = panel_rect(window, saved.general.settings_dialog);
+        let _ = state.update(
+            Message::DragStart(Drag::Resize {
+                right: true,
+                bottom: true,
+            }),
+            &saved,
+            &keymap,
+        );
+        for at in [Point::new(100.0, 100.0), Point::new(150.0, 80.0)] {
+            let _ = state.update(Message::DragMove(at, window), &saved, &keymap);
+        }
+        let Outcome::Apply(resized) = state.update(Message::DragEnd, &saved, &keymap) else {
+            panic!("the end saves the size");
+        };
+        let after = panel_rect(window, resized.general.settings_dialog);
+        assert!((after.x - before.x).abs() < 1.0 && (after.y - before.y).abs() < 1.0);
+        assert!((after.width - (before.width + 50.0)).abs() < 1.0);
+        assert!((after.height - (before.height - 20.0)).abs() < 1.0);
+        // A drag without a move saves nothing; a double click puts the panel back.
+        let _ = state.update(Message::DragStart(Drag::Move), &resized, &keymap);
+        assert_eq!(
+            state.update(Message::DragEnd, &resized, &keymap),
+            Outcome::Nothing
+        );
+        let Outcome::Apply(back) = state.update(Message::ResetPlace, &resized, &keymap) else {
+            panic!("a double click applies");
+        };
+        assert_eq!(back.general.settings_dialog, DialogPlace::default());
+    }
+
+    #[test]
+    fn the_policy_page_is_in_the_security_section() {
+        assert_eq!(Category::Policy.section(), Section::Security);
+        assert_eq!(Category::Privacy.section(), Section::Security);
     }
 
     #[test]
@@ -2486,8 +3091,11 @@ mod tests {
                 .collect();
             assert_eq!(
                 chosen,
-                [Category::ALL.iter().position(|c| *c == category).unwrap()],
-                "one tab stop: the shown category"
+                [Section::ALL
+                    .iter()
+                    .position(|section| *section == category.section())
+                    .unwrap()],
+                "one tab stop: the shown section"
             );
             let last = slots.last().unwrap();
             assert_eq!(
@@ -2637,29 +3245,33 @@ mod tests {
         let count = |slots: &[focus::Slot], kind: focus::Kind| {
             slots.iter().filter(|slot| slot.kind == kind).count()
         };
+        // The sections of the sidebar and the tabs of the section's pages.
+        let navigation = |page: Category| Section::ALL.len() + page.section().pages().len();
         let general = slots_of(&mut state, Category::General, &settings);
-        // Language (3) and dropdown screen (5) segments, six switches; the log level and one
-        // switch are in the closed "Advanced" block.
+        // Language (3) and dropdown screen (5) segments, six switches.
         assert_eq!(
-            count(&general, focus::Kind::Radio) - Category::ALL.len(),
+            count(&general, focus::Kind::Radio) - navigation(Category::General),
             3 + 5
         );
         assert_eq!(
             count(&general, focus::Kind::Press),
-            6 + 1 + 1 + 1,
-            "six switches, \"Check for updates now\", the \"Advanced\" header and the close button"
+            6 + 1 + 1,
+            "six switches, \"Check for updates now\" and the close button"
         );
-        state.advanced.insert(Category::General);
-        let general = slots_of(&mut state, Category::General, &settings);
+        let system = slots_of(&mut state, Category::System, &settings);
         assert_eq!(
-            count(&general, focus::Kind::Radio) - Category::ALL.len(),
-            3 + 5 + 5,
-            "with the log level"
+            count(&system, focus::Kind::Radio) - navigation(Category::System),
+            5,
+            "the log level"
         );
-        assert_eq!(count(&general, focus::Kind::Press), 7 + 1 + 1 + 1);
+        assert_eq!(
+            count(&system, focus::Kind::Press),
+            2 + 1,
+            "one instance, software rendering and the close button"
+        );
         let appearance = slots_of(&mut state, Category::Appearance, &settings);
         assert_eq!(
-            count(&appearance, focus::Kind::Radio) - Category::ALL.len(),
+            count(&appearance, focus::Kind::Radio) - navigation(Category::Appearance),
             crate::settings_pages::scheme_choices().len(),
             "a card for every scheme and for following the system"
         );
@@ -2786,8 +3398,7 @@ mod tests {
     }
 
     /// The pages with an "Advanced" block.
-    const ADVANCED_PAGES: [Category; 11] = [
-        Category::General,
+    const ADVANCED_PAGES: [Category; 10] = [
         Category::Appearance,
         Category::Terminal,
         Category::Meter,
@@ -2932,7 +3543,6 @@ mod tests {
     #[test]
     fn the_advanced_headers_count_the_options_that_differ_from_the_default() {
         let default = Settings::default();
-        assert_eq!(settings_pages::general_changed(&default), 0);
         assert_eq!(settings_pages::appearance_changed(&default), 0);
         assert_eq!(settings_pages::terminal_changed(&default), 0);
         assert_eq!(settings_meter::changed(&default.meter), 0);
@@ -2952,8 +3562,6 @@ mod tests {
         );
 
         let mut changed = default.clone();
-        changed.general.single_instance = false;
-        changed.general.log_level = crate::config::LogLevelSetting::Debug;
         changed.appearance.blur = true;
         changed.shell.integration = false;
         changed.terminal.highlight_user_host = false;
@@ -2964,7 +3572,6 @@ mod tests {
         changed.hosts.teleport = false;
         changed.broadcast.history_file = true;
         changed.extras.word_boundaries = crate::extras::WordBoundaries::Hosts;
-        assert_eq!(settings_pages::general_changed(&changed), 2);
         assert_eq!(settings_pages::appearance_changed(&changed), 1);
         assert_eq!(settings_pages::terminal_changed(&changed), 3);
         assert_eq!(settings_meter::changed(&changed.meter), 3);
@@ -3022,9 +3629,23 @@ mod tests {
         base.extras.dim_inactive_panes = true;
         base.extras.block_timestamps = true;
         base.extras.word_boundaries = crate::extras::WordBoundaries::Custom;
+        // With an AI provider, so the options that need one show.
+        state.ai.data.config.providers = vec![a_provider()];
         let settings = shown_with_an_item(&mut state, category, &base);
         state.advanced = Category::ALL.into_iter().collect();
         state.rebuild_recorded(&settings, &Keymap::default())
+    }
+
+    /// An approved Ollama provider on this computer.
+    fn a_provider() -> crate::ai::provider::Provider {
+        crate::ai::provider::Provider {
+            id: "p1".into(),
+            name: "Here".into(),
+            kind: crate::ai::provider::Kind::Ollama,
+            url: "http://localhost:11434".into(),
+            model: "m".into(),
+            approved: Some("http://localhost:11434".into()),
+        }
     }
 
     #[test]
@@ -3113,14 +3734,14 @@ mod tests {
         // One character searches nothing and keeps the page.
         let _ = state.update(Message::SearchInput("l".into()), &settings, &keymap);
         assert!(!state.searching() && state.hits.is_empty());
-        let _ = state.update(Message::SearchInput("log level".into()), &settings, &keymap);
+        let _ = state.update(Message::SearchInput("blur".into()), &settings, &keymap);
         assert!(state.searching());
         let index = state
             .hits
             .iter()
             .copied()
-            .find(|&index| settings_index::ENTRIES[index].label == "Log level")
-            .expect("Log level is found");
+            .find(|&index| settings_index::ENTRIES[index].label == "Blur behind the terminal")
+            .expect("the blur is found");
         // The panel shows the hits, one press per hit (the field first).
         state.rebuild(&settings, &keymap);
         let presses = (0..focus::slots(Scope::Settings).len())
@@ -3133,8 +3754,8 @@ mod tests {
             state.update(Message::SearchOpen(index), &settings, &keymap),
             Outcome::Nothing
         );
-        assert_eq!(state.category, Category::General);
-        assert!(state.advanced.contains(&Category::General));
+        assert_eq!(state.category, Category::Appearance);
+        assert!(state.advanced.contains(&Category::Appearance));
         assert_eq!(state.target, Some(index));
         assert!(state.search.is_empty() && state.hits.is_empty());
         assert_eq!(state.take_scroll_to(), [settings_pages::SEARCH_TARGET_ID]);
@@ -3144,7 +3765,7 @@ mod tests {
             .filter(|seen| seen.kind == RecordKind::Target)
             .collect();
         assert_eq!(targets.len(), 1, "{recorded:?}");
-        assert_eq!(targets[0].label, "Log level");
+        assert_eq!(targets[0].label, "Blur behind the terminal");
         assert!(targets[0].advanced);
         // The highlight lasts through focus moves, not through the next change.
         let _ = state.update(Message::FieldBlurred, &settings, &keymap);
@@ -3455,24 +4076,40 @@ mod tests {
             labels,
             [
                 "General",
-                "Appearance",
-                "Terminal",
-                "Performance meter",
-                "Profiles",
-                "Snippets",
                 "Layouts",
+                "Appearance",
+                "Performance meter",
+                "Terminal",
+                "Profiles",
+                "Keyboard shortcuts",
                 "Hosts & Broadcast",
                 "Tunnels",
                 "VPN",
                 "Remote access",
-                "Extras",
-                "Keyboard shortcuts",
+                "Privacy",
+                "Policy",
+                "Snippets",
                 "Rules",
+                "Extras",
                 "Team library",
-                "Plugins",
                 "AI assistant",
+                "Plugins",
+                "System",
                 "Export & Import",
-                "Policy"
+            ]
+        );
+        let sections: Vec<_> = Section::ALL.iter().map(|s| s.label()).collect();
+        assert_eq!(
+            sections,
+            [
+                "General",
+                "Appearance",
+                "Terminal",
+                "Connections",
+                "Security & privacy",
+                "Tools",
+                "Plugins",
+                "Advanced",
             ]
         );
     }
@@ -3522,11 +4159,20 @@ mod tests {
     }
 
     #[test]
-    fn categories_have_their_own_icons() {
-        for (i, a) in Category::ALL.iter().enumerate() {
-            for b in &Category::ALL[i + 1..] {
+    fn sections_have_their_own_icons_and_every_page_one_section() {
+        for (i, a) in Section::ALL.iter().enumerate() {
+            for b in &Section::ALL[i + 1..] {
                 assert_ne!(a.glyph(), b.glyph(), "{a:?} and {b:?}");
             }
+        }
+        // Each page is in exactly one section, in the order of `Category::ALL`.
+        let pages: Vec<Category> = Section::ALL
+            .iter()
+            .flat_map(|section| section.pages().iter().copied())
+            .collect();
+        assert_eq!(pages, Category::ALL);
+        for page in Category::ALL {
+            assert!(page.section().pages().contains(&page));
         }
     }
 
@@ -3577,9 +4223,10 @@ mod tests {
 
     #[test]
     fn panel_fits_into_small_windows() {
-        assert_eq!(panel_size(Size::new(1920.0, 1080.0)), preferred_size());
-        assert_eq!(panel_size(Size::new(500.0, 300.0)), Size::new(468.0, 268.0));
-        assert_eq!(panel_size(Size::new(10.0, 10.0)), Size::new(0.0, 0.0));
+        let size = |window| panel_rect(window, DialogPlace::default()).size();
+        assert_eq!(size(Size::new(1920.0, 1080.0)), preferred_size());
+        assert_eq!(size(Size::new(500.0, 300.0)), Size::new(468.0, 268.0));
+        assert_eq!(size(Size::new(10.0, 10.0)), Size::new(0.0, 0.0));
     }
 
     /// The index of the search entry with `label` on `page`.

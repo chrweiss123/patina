@@ -145,6 +145,9 @@ pub(crate) struct BuildCtx {
     pub open: BTreeSet<Category>,
     /// The row or heading to highlight (the first one with this text).
     pub target: Option<Target>,
+    /// The rows of the shown page whose value differs from the default and can be reset:
+    /// their label as shown and their key (see `settings_index::changed_keys`).
+    pub changed: Vec<(String, &'static str)>,
     /// The target was built (only the first match is highlighted).
     pub found: bool,
     /// Tests: what the builders saw (labels of rows and headings, locked controls).
@@ -161,6 +164,7 @@ impl BuildCtx {
         Self {
             open,
             target: None,
+            changed: Vec::new(),
             found: false,
             #[cfg(test)]
             record: None,
@@ -202,6 +206,8 @@ pub(crate) enum RecordKind {
     Locked,
     /// The row or heading a search hit leads to, highlighted.
     Target,
+    /// A row marked as changed, with "Reset".
+    Changed,
 }
 
 thread_local! {
@@ -246,6 +252,18 @@ fn target_hit(kind: RecordKind, label: &str) -> bool {
         record(RecordKind::Target, label);
     }
     hit
+}
+
+/// The key of the row with `label` when its value differs from the default and can be reset.
+fn changed_key(label: &str) -> Option<&'static str> {
+    BUILD.with(|cell| {
+        cell.borrow().as_ref().and_then(|ctx| {
+            ctx.changed
+                .iter()
+                .find(|(shown, _)| shown == label)
+                .map(|(_, key)| *key)
+        })
+    })
 }
 
 /// The search target, on a soft verdigris ground.
@@ -399,20 +417,57 @@ pub(crate) fn setting<'a>(
         record(RecordKind::Row, &label);
         target_hit(RecordKind::Row, &label)
     };
-    let mut texts = column![text(label).size(dim::font_ui())].spacing(dim::space_xxs());
+    let changed = changed_key(&label);
+    let mut name = row![text(label.clone()).size(dim::font_ui())]
+        .spacing(dim::space_s())
+        .align_y(Alignment::Center);
+    if changed.is_some() {
+        record(RecordKind::Changed, &label);
+        name = name.push(changed_dot());
+    }
+    let mut texts = column![name].spacing(dim::space_xxs());
     if let Some(hint) = hint {
         texts = texts.push(overlay::hint(hint));
     }
-    let line: Element<'a, Message> = row![container(texts).width(Length::Fill), control]
+    let mut line = row![container(texts).width(Length::Fill), control]
         .spacing(dim::space_xl())
         .align_y(Alignment::Center)
-        .padding([dim::scaled(10.0), 0.0])
-        .into();
+        .padding([dim::scaled(10.0), 0.0]);
+    if let Some(key) = changed {
+        // After the control: the keyboard focus reaches it after the control, as it is shown.
+        line = line.push(tip::tip(
+            button_of(
+                tr("Reset"),
+                ButtonKind::Secondary,
+                Some(Message::Reset(key)),
+            ),
+            tr("Back to the default value"),
+            tip::Position::Bottom,
+        ));
+    }
+    let line: Element<'a, Message> = line.into();
     if hit {
         highlighted(line)
     } else {
         line
     }
+}
+
+/// The mark after the label of a changed option: a small verdigris dot.
+fn changed_dot<'a>() -> Element<'a, Message> {
+    let size = dim::scaled(6.0);
+    container(space::horizontal())
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
+        .style(move |_| container::Style {
+            background: Some(Background::Color(theme::tokens().verdigris_text)),
+            border: Border {
+                radius: (size / 2.0).into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        })
+        .into()
 }
 
 /// The label of an option that is no [`setting`] row (a list or text field below its label):
@@ -483,10 +538,38 @@ pub(crate) fn switch_with<'a>(
 /// A switch the system policy holds: greyed out, shows `on`, skipped by the keyboard focus.
 pub(crate) fn locked_switch<'a>(on: bool) -> Element<'a, Message> {
     record(RecordKind::Locked, "switch");
-    focus::control(
-        overlay::switch_locked(on),
-        Spec::press(None),
-        dim::scaled(10.0),
+    row![
+        lock_mark(),
+        focus::control(
+            overlay::switch_locked(on),
+            Spec::press(None),
+            dim::scaled(10.0),
+        )
+    ]
+    .spacing(dim::space_s())
+    .align_y(Alignment::Center)
+    .into()
+}
+
+/// A value the system policy holds, shown as text after the lock.
+pub(crate) fn locked_value<'a>(value: String) -> Element<'a, Message> {
+    record(RecordKind::Locked, "value");
+    row![lock_mark(), muted(value)]
+        .spacing(dim::space_s())
+        .align_y(Alignment::Center)
+        .into()
+}
+
+/// The lock before a control the system policy holds.
+fn lock_mark<'a>() -> Element<'a, Message> {
+    tip::tip(
+        icons::icon(
+            Glyph::Lock,
+            theme::tokens().text_tertiary,
+            dim::scaled(14.0),
+        ),
+        tr("Set by the system policy."),
+        tip::Position::Bottom,
     )
 }
 
@@ -518,7 +601,8 @@ pub(crate) fn locked_tick<'a>(label: &str) -> Element<'a, Message> {
         overlay::checkbox_mark(true),
         text(label.to_owned())
             .size(dim::font_ui())
-            .color(theme::tokens().text_tertiary)
+            .color(theme::tokens().text_tertiary),
+        lock_mark(),
     ]
     .spacing(dim::space_m())
     .align_y(Alignment::Center);
@@ -1182,7 +1266,6 @@ pub fn general<'a>(
                 .to_owned()
         })
     };
-    let log_override = env.log_override;
     page(vec![
         section(
             None,
@@ -1220,24 +1303,25 @@ pub fn general<'a>(
             Some(tr("Dropdown window")),
             dropdown_rows(&settings.dropdown, env.wayland),
         ),
-        advanced(Category::General, general_changed(settings), || {
-            vec![section(
-            None,
-            vec![
-                setting(
-                    tr("One Patina for all windows").to_owned(),
-                    Some(tr("Starting Patina again opens a window in the running one (patina --toggle always reaches the Patina with the dropdown window). Applies from the next start.").to_owned()),
-                    switch(settings.general.single_instance, Change::SingleInstance),
-                ),
-                setting(
-                    tr("Log level").to_owned(),
-                    Some(log_level_hint(log_override)),
-                    segmented(log_levels(), settings.general.log_level, Change::LogLevel),
-                ),
-            ],
-        )]
-        }),
     ])
+}
+
+/// The System page: program-wide options that are rarely needed.
+pub fn system<'a>(settings: &'a Settings, env: &Environment) -> Element<'a, Message> {
+    let mut rows = vec![
+        setting(
+            tr("One Patina for all windows").to_owned(),
+            Some(tr("Starting Patina again opens a window in the running one (patina --toggle always reaches the Patina with the dropdown window). Applies from the next start.").to_owned()),
+            switch(settings.general.single_instance, Change::SingleInstance),
+        ),
+        setting(
+            tr("Log level").to_owned(),
+            Some(log_level_hint(env.log_override)),
+            segmented(log_levels(), settings.general.log_level, Change::LogLevel),
+        ),
+    ];
+    rows.extend(software_rendering_rows(settings));
+    page(vec![section(None, rows)])
 }
 
 /// "Clipboard history": how long Patina keeps its copies (see `cliphistory.rs`); off and locked
@@ -1286,13 +1370,6 @@ fn persistent_sessions_row(settings: &Settings) -> Element<'_, Message> {
             Change::PersistentSessions,
         ),
     )
-}
-
-/// How many options of the General page's "Advanced" block differ from the default.
-pub(crate) fn general_changed(settings: &Settings) -> usize {
-    let general = &settings.general;
-    usize::from(!general.single_instance)
-        + usize::from(general.log_level != LogLevelSetting::default())
 }
 
 /// The steps of the dropdown window's height and width, in percent.
@@ -1884,17 +1961,17 @@ pub fn appearance<'a>(
             .spacing(dim::space_s())
             .into(),
         advanced(Category::Appearance, appearance_changed(settings), || {
-            vec![
-                section(Some(tr("Transparency")), vec![blur_row(settings, blur)]),
-                section(None, software_rendering_rows(settings)),
-            ]
+            vec![section(
+                Some(tr("Transparency")),
+                vec![blur_row(settings, blur)],
+            )]
         }),
     ])
 }
 
 /// How many options of the Appearance page's "Advanced" block differ from the default.
 pub(crate) fn appearance_changed(settings: &Settings) -> usize {
-    usize::from(settings.appearance.blur) + usize::from(settings.appearance.software_rendering)
+    usize::from(settings.appearance.blur)
 }
 
 /// Software rendering: the switch, what draws now, and a hint while a change waits for a
@@ -2210,10 +2287,6 @@ pub fn terminal<'a>(
         section(
             Some(tr("Evidence log")),
             crate::settings_hosts::recording_rows(hosts, settings),
-        ),
-        section(
-            Some(tr("Presentation mode")),
-            crate::present_settings::settings_rows(settings, keymap),
         ),
         advanced(Category::Terminal, terminal_changed(settings), || {
             vec![
