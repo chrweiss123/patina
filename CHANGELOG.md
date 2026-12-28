@@ -57,6 +57,7 @@ nothing is fetched from the network.
 - Serial consoles and paired devices: a backup of content a rewrite would drop goes to a new `.bak`/`.bak.N` file and never overwrites an older backup.
 - A pane VPN no longer uses a full CPU core while the peer's port is unreachable, and starting one can no longer leak descriptors.
 - Remote access: programs in a kept shell of a paired device get the terminal's answers again (device attributes, cursor position, colours); fish no longer waits and warns at startup there.
+- With a security key, a cancelled connection request could use up the touch meant for the next request.
 - After "Renew device key", paired devices that had learned the new key could not connect to this device until Patina was restarted.
 - Table view: JSON output with a very long key no longer exhausts memory (tree paths are shortened at the start).
 - Log highlighting: an IOC list path that is a FIFO no longer freezes the window; changes to lists given as `~/…` are picked up when the settings are applied.
