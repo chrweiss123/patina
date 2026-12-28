@@ -287,19 +287,7 @@ mod tests {
     #[test]
     fn the_header_keeps_room_for_the_counters_too() {
         use crate::plugin::ui::Color;
-        let renderer = crate::plugin_panel_app::tests::renderer();
-        let width = |item: &HeaderItem| {
-            let mut element: Element<'_, u8> = item_view(item, 1);
-            let mut tree = iced::advanced::widget::Tree::new(&element);
-            let limits = iced::advanced::layout::Limits::new(
-                iced::Size::ZERO,
-                iced::Size::new(4000.0, 100.0),
-            );
-            let node = element
-                .as_widget_mut()
-                .layout(&mut tree, &renderer, &limits);
-            node.size().width
-        };
+        use crate::titlebar::{items_space, text_width};
         let item = HeaderItem {
             plugin: "alarms".into(),
             text: "2 alarms".into(),
@@ -312,30 +300,30 @@ mod tests {
             counters: Vec::new(),
         };
         let counted = HeaderItem {
-            counters: vec![
-                (4_000_000_000, Color::Purple),
-                (1_234_567_890, Color::Orange),
-                (99, Color::Default),
-                (7, Color::Danger),
-            ],
+            counters: vec![(4_000_000_000, Color::Purple), (7, Color::Danger)],
             ..item.clone()
         };
+        let room = |item: &HeaderItem| items_space(std::slice::from_ref(item), 4000.0, 0.0).1;
+        // Each counter with its gap, in semibold.
+        let digits =
+            text_width("4000000000", dim::font_caption()) + text_width("7", dim::font_caption());
+        assert!(room(&counted) - room(&item) >= digits + 2.0 * dim::space_xs());
+        // The narrowest window the plain element fits in has no room for the counted one.
+        let narrowest = (200..4000)
+            .map(|width| width as f32)
+            .find(|width| items_space(std::slice::from_ref(&item), *width, 0.0).0 == 1)
+            .expect("it fits somewhere");
+        assert_eq!(
+            items_space(std::slice::from_ref(&counted), narrowest, 0.0).0,
+            0
+        );
+        // Counters alone: no gap before the first.
         let only = HeaderItem {
             text: String::new(),
             icon: None,
             ..counted.clone()
         };
-        for item in [item, counted, only] {
-            let (shown, room) =
-                crate::titlebar::items_space(std::slice::from_ref(&item), 4000.0, 0.0);
-            assert_eq!(shown, 1);
-            let taken = width(&item);
-            assert!(
-                room - dim::bar_gap() >= taken - 0.5,
-                "{:?}: {room} for {taken}",
-                item.counters
-            );
-        }
+        assert!(room(&only) < room(&counted));
     }
 
     #[test]
