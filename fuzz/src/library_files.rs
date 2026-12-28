@@ -142,3 +142,40 @@ pub fn library_conflict(data: &[u8]) {
         assert_eq!(change == Change::Removed, outcome.tree.get(&path).is_none());
     }
 }
+
+/// `host-info.toml` (host notes and documentation links, written by hand or from a library):
+/// what reads writes back to the same entries; every kept entry has a host pattern or list,
+/// a clean text and only http(s) links; the Markdown of a text only ever links to http(s).
+pub fn host_info(data: &[u8]) {
+    use crate::host_info::{self, Block};
+    let text = String::from_utf8_lossy(data);
+    let parsed = host_info::parse(&text);
+    assert!(parsed.entries.len() <= host_info::MAX_ENTRIES);
+    for entry in &parsed.entries {
+        assert!(!entry.scope.hosts.is_empty() || !entry.scope.host_lists.is_empty());
+        assert!(entry.scope.profiles.is_empty() && !entry.scope.local);
+        assert!(entry.text.chars().count() <= host_info::MAX_TEXT_CHARS);
+        assert!(!entry
+            .text
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\t'));
+        assert!(entry
+            .links
+            .iter()
+            .all(|link| crate::links::validate_link(&link.url).is_ok()));
+        for block in host_info::blocks(&entry.text) {
+            let spans = match block {
+                Block::Heading(spans) | Block::Paragraph(spans) | Block::Item(_, spans) => spans,
+                Block::Code(_) => continue,
+            };
+            for span in spans {
+                if let Some(url) = &span.link {
+                    assert!(crate::links::validate_link(url).is_ok(), "{url}");
+                }
+            }
+        }
+    }
+    let again = host_info::parse(&host_info::serialize(&parsed.entries));
+    assert_eq!(again.entries, parsed.entries);
+    assert_eq!(again.dropped, 0);
+}

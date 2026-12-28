@@ -233,6 +233,8 @@ pub enum Command {
     ClearEditorHistory,
     /// End the shared ssh connection of the focused pane (as its context menu, see `sshmux.rs`).
     DisconnectShared,
+    /// The documentation links of the focused pane's host info (as its context menu).
+    HostDocs,
     /// The watch mode card of the focused pane: the form, or the runs while it has a watch
     /// (see `watch_app.rs`).
     Watch,
@@ -476,6 +478,8 @@ pub struct Snapshot<'a> {
     pub editor_history: Option<String>,
     /// The focused pane was started with a shared ssh connection: its target (`user@host`).
     pub shared_connection: Option<String>,
+    /// The focused pane's host info has documentation links.
+    pub host_docs: bool,
     /// The focused pane can have a watch: `Some(true)` while it has a running one.
     pub watch: Option<bool>,
     /// The paired devices whose kept shells can be asked for (not blocked), with their names.
@@ -674,6 +678,16 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     broadcast(snapshot, &mut entries);
     recording(snapshot, &mut entries);
     shared_connection(snapshot, &mut entries);
+    if snapshot.host_docs {
+        entries.push(bilingual_entry(
+            "host:docs".to_owned(),
+            Kind::Action,
+            "Open documentation",
+            None,
+            Some(tr("Opens the documentation links of the host").to_owned()),
+            Command::HostDocs,
+        ));
+    }
     watch(snapshot, &mut entries);
     evidence_logs(&mut entries);
     case_entries(&mut entries);
@@ -1935,6 +1949,7 @@ mod tests {
             tmux: None,
             editor_history: None,
             shared_connection: None,
+            host_docs: false,
             watch: None,
             remote_devices: Vec::new(),
         }
@@ -3100,6 +3115,7 @@ mod tests {
                 panel: false,
             }],
             shared_connection: Some("root@web01".into()),
+            host_docs: true,
             watch: Some(false),
             ..snapshot(keymap)
         }

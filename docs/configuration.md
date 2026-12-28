@@ -271,6 +271,7 @@ and change nothing. `open_settings` cannot be hidden.
 | `ai_level`            | AI level for this pane…                  | pane          |
 | `vpn`                 | VPN for this pane or turn it off         | pane          |
 | `share`               | Share pane                               | pane          |
+| `docs`                | Open documentation                       | pane          |
 | `block.copy_command`  | Copy command                             | command block |
 | `block.copy_output`   | Copy output                              | command block |
 | `block.copy_block`    | Copy command and output                  | command block |
