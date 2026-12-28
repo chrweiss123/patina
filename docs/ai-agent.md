@@ -72,17 +72,19 @@ offered. The check is an allow-list:
   only (no path), never with `sudo`, `su` or `doas`.
 - Options: `find` without `-exec`, `-ok`, `-delete` or `-fprint…`; `sort` without `-o` or
   `--compress-program`; `uniq` with one file only; `date` and `hostname` only to show;
-  `journalctl --no-pager` without `--vacuum-…`, `--rotate`, `--flush` and the like;
+  `journalctl --no-pager` (an option of its own, not the value of `-u` or the like) without
+  `--vacuum-…`, `--rotate`, `--flush` and the like;
   `systemctl --no-pager` only with `status`, `is-active`, `is-enabled`, `is-failed`,
   `list-units`, `list-unit-files`, `list-timers` or `show`; `ip` only to show addresses,
   routes, rules, links and neighbours; `ss` only with its listing flags. Abbreviated long
   options count as the full ones. These programs get no unquoted `*`, `?` or `[` (the shell
   would turn it into other words, such as a second file for `uniq` or a file named
   `-delete` for `find`); quote patterns (`find . -name '*.log'`).
-- The line: one line, no redirections (`<`, `>`), no `$`, backquotes or `!`, no `&`,
-  parentheses or braces, no backslashes (not even in quotes) or comments, no word that starts with `^` (older
-  fish versions redirect with it), no variable assignments. Pipes only
-  between allowed programs; `;`, `&&` and `||` only when every part is allowed.
+- The line: one line, no redirections (`<`, `>`), no `$` or backquotes, no `!` and no
+  backslashes (not even in quotes: csh and tcsh expand `!` there, fish reads `\'`), no `&`,
+  parentheses or braces, no comments, no word that starts with `^` (older fish versions
+  redirect with it), no variable assignments. Pipes only between allowed programs; `;`, `&&`
+  and `||` only when every part is allowed.
 
 The check runs when the model proposes a command and again right before it is typed.
 

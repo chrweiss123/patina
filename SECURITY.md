@@ -325,8 +325,9 @@ keep their old limits and behave as before.
   pipes or devices), checked against the plugin's extensions and size limit
   (at most 64 MiB; a file to save is bounded by the 16 MiB answer limit). The
   plugin receives only the chosen file's name, never its path or folder.
-  Background calls cannot open the dialog, and in presentation mode the
-  dialog's paths and names are masked. No separate right is needed because
+  Background calls cannot open the dialog, nor can the answer to a dialog the
+  user cancelled, and in presentation mode the dialog's paths and names are
+  masked. No separate right is needed because
   every use is confirmed by the user; the `files` right for direct access
   remains unavailable.
 
@@ -1006,10 +1007,11 @@ every key.
   provider without a level as the lowest, and a renamed level as unclassified.
   The check runs in one place, before any connection; refusals are logged with
   the level and never with content. Redaction replaces what the evidence
-  redaction finds in every text of a request before it leaves. A system policy
-  can limit providers to listed hosts and hold levels and redaction on. Levels
-  and redaction protect only what Patina sends: they do not classify what
-  programs in the panes do.
+  redaction finds in every text of a request before it leaves; it is on by
+  default for tokens and passwords (the user can switch it off or choose more
+  categories). A system policy can limit providers to listed hosts and hold
+  levels and redaction on. Levels and redaction protect only what Patina sends:
+  they do not classify what programs in the panes do.
 - **Semantic search.** Off by default. Pieces of the input history, evidence
   logs and case files are sent for embedding only to an approved Ollama provider
   whose URL is on this computer (`localhost`, `127.0.0.1`, `::1`). The AI

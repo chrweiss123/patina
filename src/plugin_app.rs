@@ -276,6 +276,9 @@ pub(crate) struct Plugin {
     status: RateLimit,
     /// A command is running (one at a time per plugin).
     busy: bool,
+    /// The running command is the `file` call of a dialog the user cancelled: its answer may
+    /// not ask for a file again.
+    pub(crate) file_declined: bool,
     /// A status call is out.
     status_busy: bool,
     /// When the next status call is due (plugins with a status interval).
@@ -316,6 +319,7 @@ impl Plugin {
             sends: RateLimit::sends(),
             status: RateLimit::status(),
             busy: false,
+            file_declined: false,
             status_busy: false,
             next_status: None,
             refresh_busy: false,
@@ -1482,6 +1486,7 @@ impl App {
         let Some(plugin) = self.plugins.find_mut(name) else {
             return Task::none();
         };
+        let declined = kind == Kind::Command && std::mem::take(&mut plugin.file_declined);
         match kind {
             Kind::Command => plugin.busy = false,
             Kind::Status => plugin.status_busy = false,
@@ -1500,6 +1505,12 @@ impl App {
         let min = plugin.installed.manifest.timer_min_interval;
         let answer = match result {
             Ok(bytes) => file::ask_of(plugin_api, kind, false, &bytes).and_then(|ask| {
+                if declined && ask.is_some() {
+                    return Err(OutputError::Invalid(
+                        tr("the answer to a cancelled file dialog may not ask for a file again")
+                            .to_owned(),
+                    ));
+                }
                 let output = api::parse_output(&kind.call(), &bytes, name, &title, plugin_api)?;
                 // API 3: the timers it starts, changes or stops (an answer that gets them wrong is
                 // refused whole, as any other).

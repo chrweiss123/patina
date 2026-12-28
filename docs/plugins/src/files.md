@@ -70,7 +70,8 @@ Only a regular file is read (no folder, pipe or device), and a link is not follo
 
 The request carries the plugin's settings (and channels and Git, as a command's would). The
 answer is handled like the answer to a command: it may show a hint, type into the pane the
-command started in, ask for requests, or ask for another file.
+command started in, ask for requests, or ask for another file (not after `cancelled`: the user
+said no, and an answer that asks again is refused as invalid).
 
 ## Rules
 
@@ -78,7 +79,8 @@ command started in, ask for requests, or ask for another file.
   a `file` call, or a sidebar event the user started (opening the sidebar, a button, a row
   action, submitting a form; not a selection, a filter or a form change). A background call
   (`status`, `refresh`, `start`, `timer`, rule events) that does is refused as an invalid
-  answer. A dialog never pops up on its own.
+  answer. A dialog never pops up on its own, and never again in the answer to the `file` call
+  of a dialog the user cancelled.
 - One dialog per window at a time: a request while one is open is dropped (the action log says
   so).
 - A `file` key in the answer of an API 1 or API 2 plugin is ignored, as before.
