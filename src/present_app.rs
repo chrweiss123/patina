@@ -375,7 +375,7 @@ impl App {
                 self.present.menu = None;
                 self.open_settings();
                 self.settings_message(SettingsMessage::Select(
-                    crate::settings_ui::Category::Terminal,
+                    crate::settings_ui::Category::Privacy,
                 ))
             }
         }
@@ -396,6 +396,18 @@ mod tests {
     use super::*;
     use crate::hosts::lists::ListHost;
     use crate::i18n::tr;
+
+    #[test]
+    fn the_menu_opens_the_settings_page_of_the_presentation_mode() {
+        let mut app = crate::test_env::app();
+        let _ = app.present_menu_message(present_menu::Message::Choose(
+            present_menu::Choice::Settings,
+        ));
+        assert_eq!(
+            app.settings_dialog.as_ref().map(|dialog| dialog.category),
+            Some(crate::settings_ui::Category::Privacy)
+        );
+    }
 
     #[test]
     fn ticking_keeps_the_order_of_the_categories() {
