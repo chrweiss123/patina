@@ -4,9 +4,10 @@
 //! patterns and redactor (`evidence::redact`), the same escaping of values in Markdown
 //! (`evidence::export::shown_value`).
 //!
-//! The hashes are those of the case file as written. Redacted values no longer match them, so
-//! only an export without redaction can be checked against its hashes; a redacted one still
-//! names the hashes of the original file, which the file itself proves.
+//! The hashes are those of the case file as written. An export in which something was redacted
+//! carries none: each hash covers a whole entry, so with the rest of the entry shown, a redacted
+//! value with few candidates (an address, a host of a known inventory) could be found again by
+//! hashing each candidate. An export without redaction carries them all and checks.
 
 use std::collections::BTreeMap;
 
@@ -140,6 +141,11 @@ pub fn render(case: &Case, format: Format, options: redact::Options, now: Millis
     Rendered { text, counts }
 }
 
+/// Whether the redaction changed anything: the export then carries no hashes.
+fn redacted(counts: &BTreeMap<Category, usize>) -> bool {
+    counts.values().any(|count| *count > 0)
+}
+
 fn md(text: &str) -> String {
     shown_value(EvidenceFormat::Markdown, text.to_owned())
 }
@@ -161,15 +167,18 @@ fn markdown(
         md(title)
     );
     let fact = |label: &'static str, value: &str| format!("- {}: {value}\n", tr(label));
+    let hashes = !redacted(counts);
     out += &fact("Exported", &utc(now));
     out += &fact("Patina", env!("CARGO_PKG_VERSION"));
     out += &format!("- {}\n", check_text(case));
-    out += &fact("Head hash", &format!("`{}`", case.head()));
+    if hashes {
+        out += &fact("Head hash", &format!("`{}`", case.head()));
+    }
     out += &format!("- {}\n", redacted_line(counts, lang));
-    if !counts.is_empty() {
+    if !hashes {
         out += &format!(
             "- {}\n",
-            tr("The hashes are those of the case file; redacted values no longer match them.")
+            tr("Hashes left out: redacted values could be found again from them. An export without redaction has them.")
         );
     }
     out += &format!("\n## {}\n", tr("Timeline (UTC)"));
@@ -219,7 +228,9 @@ fn markdown(
                 }
             }
         }
-        out += &format!("prev `{}`  \nhash `{}`\n", entry.prev, entry.hash);
+        if hashes {
+            out += &format!("prev `{}`  \nhash `{}`\n", entry.prev, entry.hash);
+        }
     }
     out
 }
@@ -230,10 +241,11 @@ fn json(
     counts: &BTreeMap<Category, usize>,
     now: Millis,
 ) -> String {
+    let hashes = !redacted(counts);
     let list: Vec<serde_json::Value> = entries
         .iter()
         .map(|(entry, shown)| {
-            serde_json::json!({
+            let mut value = serde_json::json!({
                 "seq": entry.seq,
                 "at": format::stamp(entry.at),
                 "kind": entry.kind.id(),
@@ -245,9 +257,12 @@ fn json(
                 "title": shown.title,
                 "text": shown.text,
                 "exit": entry.exit.map(|code| code.to_string()).unwrap_or_default(),
-                "prev": entry.prev,
-                "hash": entry.hash,
-            })
+            });
+            if hashes {
+                value["prev"] = entry.prev.clone().into();
+                value["hash"] = entry.hash.clone().into();
+            }
+            value
         })
         .collect();
     let redacted: BTreeMap<&str, usize> = counts
@@ -266,7 +281,7 @@ fn json(
             "entry": broken.entry,
             "reason": broken.problem.reason(),
         })),
-        "head": case.head(),
+        "head": if hashes { case.head() } else { "" },
         "redacted": redacted,
         "entries": list,
     });
@@ -327,13 +342,43 @@ mod tests {
                 assert!(!rendered.text.contains(secret), "{format:?}: {secret}");
             }
             assert!(rendered.counts.values().sum::<usize>() > 0);
-            // The hashes stay those of the file.
-            assert!(rendered.text.contains(case.head()));
         }
         assert_eq!(file_label(&case, all), "INC-42");
         let mut named = options(&[Category::Host]);
         named.known_hosts.push("INC-42".into());
         assert_eq!(file_label(&case, named), "case");
+    }
+
+    /// Each hash covers the whole entry, so with one value redacted and the rest shown, a
+    /// value with few candidates (an address, a host of a known inventory) could be found
+    /// again by hashing each candidate: an export that redacted something has no hashes.
+    #[test]
+    fn a_redacted_value_cannot_be_found_again_from_the_export() {
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        let mut case = read(&sample());
+        let mut extra = case.entries[3].clone();
+        extra.seq = 5;
+        extra.prev = case.head().to_owned();
+        extra.text = "ping 10.1.2.3".into();
+        extra.hash = extra.computed_hash();
+        case.entries.push(extra);
+        assert!(case.intact());
+        for format in [Format::Markdown, Format::Json] {
+            let rendered = render(&case, format, options(&[Category::Ip]), T0);
+            assert!(!rendered.text.contains("10.1.2.3"));
+            assert!(rendered.counts.values().sum::<usize>() > 0);
+            for entry in &case.entries {
+                assert!(!rendered.text.contains(&entry.hash), "{format:?}");
+            }
+            if format == Format::Markdown {
+                assert!(rendered.text.contains("5 entries"));
+            }
+        }
+        // Redaction ticked but nothing found: the export is the file's, hashes and all.
+        let plain = read(&sample());
+        let rendered = render(&plain, Format::Json, options(&[Category::Ip]), T0);
+        assert_eq!(rendered.counts.values().sum::<usize>(), 0);
+        assert!(rendered.text.contains(plain.head()));
     }
 
     #[test]

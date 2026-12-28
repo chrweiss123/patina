@@ -846,8 +846,10 @@ every key.
   hash with a copy kept elsewhere. Patina never appends to a case file whose
   chain does not check. Case files are treated as untrusted input: line
   length, file size, entry count and every value are bounded and validated
-  before use (fuzz target `case_file`). Redaction applies to exports only; the
-  hashes in an export always refer to the unredacted file. Appending holds an
+  before use (fuzz target `case_file`). Redaction applies to exports only; an
+  export in which something was redacted carries no hashes (a redacted value
+  with few candidates could be found again by hashing each candidate), an
+  unredacted one carries every hash of the file. Appending holds an
   exclusive `flock` on the case file and checking a shared one, so two Patina
   processes cannot chain onto the same entry; the card shows the entry count
   and head hash to note elsewhere and compares a noted head with the file.
