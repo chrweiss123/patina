@@ -10,10 +10,15 @@ Patina is a private project. This roadmap shows direction, not dates.
 
 ## 2.2
 
-- Plugin API v4, declarative: context menu entries, detections in the pane with hover cards, badges in the pane header, status bar, command palette and shortcuts
+- Plugin display fixed: no doubled titles, content heights instead of fixed ones, badges that never wrap, table columns with minimum widths, buttons that flow side by side; the plugin page in the settings with tabs per plugin (Overview, Settings, Rights, Log)
+- Plugin API v4, building blocks: more colours, buttons with colours and variants, clickable tiles and badges, rows of fields, richer table cells, expandable table rows, multi-select, segmented choices, debounced text fields, plugin settings in sections; actions to open the plugin's settings, copy to the clipboard, open a host in a tab, pane or split, publish from manual calls
+- Plugin API v4, declarative extensions: context menu entries, hover cards on detected host names, badges in the pane header, status bar and command palette entries, shortcuts the user can change; each one a right of its own; v3 plugins run unchanged
+- SDK, example and documentation for v4, `--plugin-tool verify` for v4
+- AI comfort: the AI sidebar for a pane from its context menu, visible progress, a reach of one, several or all panes, levels from read to autonomous (time-limited, with a warning), live hosts always confirmed, policy can forbid levels, a notice on possible prompt injection
 
 ## 2.3
 
+- Support for coding agents and a tool check (to be specified)
 - Relay management in Patina: a one-time admin code, roles (admin, approver, member), optional approval by members, a queue, blocks, invitations, activations, a signed log
 - Sharing over the relay: end-to-end encrypted storage, folders, write rights per folder (inherited)
 
