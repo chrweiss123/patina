@@ -74,6 +74,9 @@ pub trait Service: Send {
     fn closed(&mut self, session: u32);
     /// The rights of a session's connection were narrowed (it stays open).
     fn rights_changed(&mut self, _session: u32, _rights: Rights) {}
+    /// An authenticated frame of an open session came on another path (failover): the way
+    /// back and the path shown from now on.
+    fn moved(&mut self, _session: u32, _via: &Via) {}
 }
 
 /// What the caller has to do after [`Endpoint::handle`].
@@ -105,6 +108,11 @@ pub enum Action {
     Rights {
         session: u32,
         rights: Rights,
+    },
+    /// An authenticated frame of an open session came on another path: tell the service.
+    Moved {
+        session: u32,
+        via: Via,
     },
 }
 
@@ -368,11 +376,18 @@ impl Endpoint {
     ) -> Option<Vec<Action>> {
         let peer = self.sessions.get_mut(&index)?;
         let incoming = peer.session.decrypt(frame, now).ok()?;
-        // Authenticated: this is the way back from now on.
+        let mut actions = Vec::new();
+        // Authenticated: this is the way back from now on (never moved by a frame that does
+        // not decrypt, so nobody but the peer can change the path shown).
         if peer.via != *via {
             peer.via = via.clone();
+            if matches!(peer.stage, Stage::Open(_)) {
+                actions.push(Action::Moved {
+                    session: index,
+                    via: via.clone(),
+                });
+            }
         }
-        let mut actions = Vec::new();
         match incoming {
             Incoming::Data(data) => match &peer.stage {
                 Stage::Request {
@@ -745,6 +760,7 @@ pub fn run(
                     }
                     Action::Closed { session } => service.closed(session),
                     Action::Rights { session, rights } => service.rights_changed(session, rights),
+                    Action::Moved { session, via } => service.moved(session, &via),
                 }
             }
             queue = next;
@@ -905,12 +921,23 @@ pub(crate) mod tests {
         let frame = session.encrypt(b"ls\n", now).unwrap();
         let actions = ep.handle(inbound(&other, frame.clone()), now);
         assert!(
-            matches!(&actions[..], [Action::Data { data, rights, .. }] if data.as_slice() == b"ls\n" && *rights == Rights::ALL),
+            matches!(&actions[..], [Action::Moved { session, via: moved }, Action::Data { data, rights, .. }] if *session == index && *moved == other && data.as_slice() == b"ls\n" && *rights == Rights::ALL),
             "{actions:?}"
         );
         assert_eq!(ep.sessions()[0].2, other);
         // The same frame again: a replay, nothing happens.
-        assert!(ep.handle(inbound(&other, frame), now).is_empty());
+        assert!(ep.handle(inbound(&other, frame.clone()), now).is_empty());
+        // Frames that do not authenticate on a third path (a replay, a forgery with the
+        // session's index) neither move the session nor change the path shown.
+        let third = Via::Relay {
+            relay: "t".into(),
+            peer: [7; 16],
+        };
+        let mut forged = session.encrypt(b"rm\n", now).unwrap();
+        *forged.last_mut().unwrap() ^= 1;
+        assert!(ep.handle(inbound(&third, frame), now).is_empty());
+        assert!(ep.handle(inbound(&third, forged), now).is_empty());
+        assert_eq!(ep.sessions()[0].2, other);
         // The way back is the new path.
         let Some(Action::Send { via: back, frame }) = ep.seal(index, b"out", now) else {
             panic!("no frame")
@@ -1004,7 +1031,7 @@ pub(crate) mod tests {
         };
         assert!(matches!(
             &send(&mut ep, &mut session, &fresh, b"c")[..],
-            [Action::Data { .. }]
+            [Action::Moved { .. }, Action::Data { .. }]
         ));
         // Frames still in flight after the session ended do not brake the device's next
         // handshake.

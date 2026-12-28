@@ -1320,7 +1320,7 @@ the network.
   (`0.0.0.0`, `::` and `::ffff:0.0.0.0` are refused); it sends nothing on its
   own and does not answer unknown devices. Connections that have not passed
   the handshake take at most 16 of its 32 slots, 4 per IPv4 address or IPv6
-  /64, for 20 seconds each. Only one process holds the device key: the window
+  /64 and 8 per IPv6 /48, for 20 seconds each. Only one process holds the device key: the window
   that holds the window lock, or the session service while no window is open. The
   session service admits only your own devices (nobody is there to confirm
   others) and writes the evidence log too.
