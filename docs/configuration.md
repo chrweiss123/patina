@@ -259,17 +259,21 @@ and change nothing. `open_settings` cannot be hidden.
 | `reset_terminal`      | Reset terminal                           | pane          |
 | `bookmark`            | Toggle bookmark                          | pane          |
 | `tunnels`             | SSH tunnels…                             | pane          |
+| `disconnect_shared`   | Disconnect shared connection             | pane          |
 | `plugin_commands`     | Plugin commands…                         | pane          |
+| `watch`               | Watch command or stop the watch          | pane          |
 | `ask_ai`              | Ask AI about the selection               | pane          |
 | `ai_level`            | AI level for this pane…                  | pane          |
+| `vpn`                 | VPN for this pane or turn it off         | pane          |
+| `share`               | Share pane                               | pane          |
 | `block.copy_command`  | Copy command                             | command block |
 | `block.copy_output`   | Copy output                              | command block |
 | `block.copy_block`    | Copy command and output                  | command block |
 | `block.copy_markdown` | Copy as Markdown                         | command block |
 | `block.copy_evidence` | Copy block as evidence                   | command block |
-| `block.add_to_case`  | Add to case                              | command block |
+| `block.add_to_case`   | Add to case                              | command block |
 | `block.select_output` | Select output                            | command block |
-| `block.save_output`   | Save output to file                      | command block |
+| `block.save_output`   | Save output to a file                    | command block |
 | `block.open_table`    | Open as table                            | command block |
 | `block.run_again`     | Run again                                | command block |
 | `block.create_rule`   | Create rule from this block              | command block |

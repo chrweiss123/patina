@@ -562,7 +562,7 @@ pub const ENTRIES: &[EntryDef] = &[
     ),
     def(
         "block.save_output",
-        "Save output to file",
+        "Save output to a file",
         Place::Block,
         Elsewhere::Palette("block:save_output"),
         None,
@@ -728,7 +728,7 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 state.block_output,
             ),
             (
-                "Save output to file",
+                "Save output to a file",
                 Glyph::Disk,
                 BlockOp::SaveOutput,
                 state.block_output,
@@ -1545,7 +1545,7 @@ mod tests {
                 "Copy block as evidence",
                 "Add to case",
                 "Select output",
-                "Save output to file",
+                "Save output to a file",
                 "Create rule from this block",
                 "Exclude from broadcast"
             ]
@@ -1598,7 +1598,7 @@ mod tests {
                 "Copy block as evidence",
                 "Add to case",
                 "Select output",
-                "Save output to file",
+                "Save output to a file",
                 "Create rule from this block"
             ]
         );

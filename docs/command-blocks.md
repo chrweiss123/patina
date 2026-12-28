@@ -24,7 +24,7 @@ left edge, **More…**, a right click inside a block, Shift+F10 on the selected
 block; also "Command block: …" in the palette) offers **Copy command**, **Copy
 output**, **Copy as Markdown**, **Copy block as evidence** (redacted Markdown,
 see [Evidence log](evidence-log.md#copy-block-as-evidence)), **Select output**,
-**Save output to file** (`<pane>-output-<date-time>.txt`, mode 600, in the
+**Save output to a file** (`<pane>-output-<date-time>.txt`, mode 600, in the
 evidence log folder), **Open as table** (when the output is CSV or JSON, see
 [Table view](table-view.md)) and **Run again**, which only puts the command
 into the command line: Enter is yours.
