@@ -391,6 +391,49 @@ fn a_host_opens_the_way_of_the_host_picker() {
 }
 
 #[test]
+fn a_host_opens_only_in_answer_to_what_the_user_did() {
+    let dir = TempDir::sub("plugin-panel-host-user");
+    let mut app = crate::test_env::app_with_config(&dir);
+    app.plugins = Plugins::with(vec![fixtures::installed_from(MANIFEST)], Arc::new(Silent));
+    app.launch_program = Some(crate::Shell::new(
+        "sh".to_owned(),
+        vec!["-c".into(), "sleep 60".into()],
+    ));
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree(3));
+    let (panes, started) = (app.tab().panes.len(), app.mux.started.borrow().len());
+    let host = json!({"actions": [{"open_host": {"name": "db-1.example.com"}}]});
+    // Moving through the rows or typing a filter starts no ssh connection.
+    let _ = app.update(panel_message(Msg::Select("alarms".into(), "r1".into())));
+    answer(&mut app, &host);
+    assert_eq!(app.tab().panes.len(), panes);
+    assert_eq!(app.mux.started.borrow().len(), started);
+    // A click does.
+    let _ = app.update(panel_message(Msg::Click("reload".into())));
+    answer(&mut app, &host);
+    assert_eq!(app.tab().panes.len(), panes + 1);
+}
+
+#[test]
+fn an_answer_after_the_right_was_revoked_does_nothing() {
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    // The user takes the right back while the call runs.
+    app.plugins
+        .find_mut("alarms")
+        .expect("installed")
+        .installed
+        .grants
+        .rights
+        .remove(&Right::Panel);
+    answer(
+        &mut app,
+        &json!({"actions": [{"input": {"text": "journalctl -u alarmd"}}]}),
+    );
+    assert!(app.focused().editor.is_none());
+}
+
+#[test]
 fn text_goes_into_the_input_editor_and_never_presses_enter() {
     let mut app = app();
     let pane = app.focused().id;
