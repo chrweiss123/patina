@@ -52,8 +52,8 @@ links = ["Wiki https://wiki.example.org/web", "https://bookstack.example.org/boo
   characters; control and invisible characters are removed.
 - `links`: at most 16, each an `http` or `https` address, optionally after a
   label (`"Wiki https://…"`).
-- An entry that breaks a rule is left out and a notice says how many were;
-  Patina never rewrites such a file. The file is read up to 256 KiB and 500
+- An entry that breaks a rule, or a table other than `[[info]]`, is left out
+  and a notice says how many were; Patina never rewrites such a file. The file is read up to 256 KiB and 500
   entries.
 
 ## Team library

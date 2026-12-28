@@ -180,7 +180,7 @@ pub fn parse(text: &str) -> Parsed {
         .lines()
         .collect();
     let mut draft: Option<Draft> = None;
-    // Inside a table Patina does not know: its keys are skipped.
+    // Inside a table Patina does not know (counted once): its keys are skipped.
     let mut other = false;
     let mut index = 0;
     while index < lines.len() {
@@ -230,6 +230,7 @@ pub fn parse(text: &str) -> Parsed {
             }
             Some(Line::Table(_) | Line::TableArray(_)) => {
                 finish(&mut draft, &mut parsed);
+                parsed.dropped += 1;
                 other = true;
             }
             Some(Line::Pair(key, value)) => match draft.as_mut() {
@@ -617,6 +618,9 @@ mod tests {
         let parsed = entry("hosts = [\"a\"]\ntext = \"a\\u0007b\\u202Ec\\nd\"");
         assert_eq!(parsed.entries[0].text, "abc\nd");
         assert_eq!(parse(&"#".repeat(MAX_FILE_BYTES as usize + 1)).dropped, 1);
+        // A table Patina does not know counts too, so the file is never rewritten without it.
+        let other = parse(&format!("{SAMPLE}\n[team]\nowner = \"ops\"\n"));
+        assert_eq!((other.entries.len(), other.dropped), (2, 1));
         assert_eq!(parse("version = 9\n").newer, Some(9));
     }
 
