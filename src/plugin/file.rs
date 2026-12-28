@@ -18,7 +18,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::api::OutputError;
+use super::api::{invalid, OutputError};
 use crate::i18n::{fill, tr};
 
 /// The largest file a plugin may open (bytes; the request of the `file` call may be as large as
@@ -106,10 +106,6 @@ struct RawOpen {
     max_bytes: Option<u64>,
     #[serde(default)]
     binary: bool,
-}
-
-fn invalid(what: &'static str) -> OutputError {
-    OutputError::Invalid(tr(what).to_owned())
 }
 
 /// The file request of an answer (`None`: it asks for none). Called only for API 3 plugins; the
