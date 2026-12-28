@@ -109,6 +109,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Die Sockets von tmux, screen, dem Sitzungsbus oder Patina konnten im VPN-Namespace nicht verborgen werden.",
     ),
     (
+        "VPN “{name}”: your ssh configuration shares connections (ControlMaster, ControlPath or ControlPersist). An ssh in this pane can use a connection that is open outside it and so go past the VPN; start it there with “ssh -o ControlPath=none”.",
+        "VPN „{name}“: Deine ssh-Konfiguration teilt Verbindungen (ControlMaster, ControlPath oder ControlPersist). Ein ssh in diesem Pane kann eine außerhalb offene Verbindung nutzen und so am VPN vorbeigehen; starte es dort mit „ssh -o ControlPath=none“.",
+    ),
+    (
         "The VPN helper got arguments it does not understand.",
         "Der VPN-Helfer hat unverständliche Argumente bekommen.",
     ),
