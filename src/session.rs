@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,14 +16,15 @@ use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::{Config, Osc52, Term, TermMode};
-use alacritty_terminal::tty::{self, Options, Shell};
+use alacritty_terminal::tty::{self, Options};
 use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle};
 use iced::futures::channel::mpsc::UnboundedSender;
 
 use crate::blocks::{self, BlockId, FinishedBlock};
 use crate::graphics;
+use crate::persist_client::{HeldConn, HeldHandle, HeldPty, Link, Release};
 use crate::recorder;
-use crate::tap::{LoopEnd, TapPty};
+use crate::tap::{LoopEnd, PtyBackend, TapPty, VirtualEnd};
 
 /// Identifier of a pane; routes events to the right session.
 pub type PaneId = u64;
@@ -32,6 +34,24 @@ pub const TERM_PROGRAM: &str = "patina";
 
 /// Maximum length of a window title in characters.
 const MAX_TITLE_CHARS: usize = 128;
+
+/// A program to start in a pane: its path (or name, looked up in `PATH`) and arguments.
+/// Patina's own type, so a kept shell's program can travel to the session service.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Shell {
+    pub program: String,
+    pub args: Vec<String>,
+}
+
+impl Shell {
+    pub fn new(program: String, args: Vec<String>) -> Self {
+        Self { program, args }
+    }
+
+    fn to_tty(&self) -> tty::Shell {
+        tty::Shell::new(self.program.clone(), self.args.clone())
+    }
+}
 
 /// Lines of scrollback unless the settings say otherwise.
 pub const DEFAULT_SCROLLBACK_LINES: usize = crate::config::DEFAULT_SCROLLBACK_LINES as usize;
@@ -99,6 +119,9 @@ pub struct Listener {
     images: graphics::Shared,
     /// Bells and progress reports waiting for the GUI.
     signals: Arc<Signals>,
+    /// The kept output of a held shell is being replayed (see `persist_client.rs`): what the
+    /// terminal would answer to it, and its bells, are dropped.
+    replaying: Arc<AtomicBool>,
 }
 
 /// Most bytes of input that may wait for the PTY (written by the GUI, not yet by the event loop)
@@ -171,6 +194,11 @@ impl Signals {
 }
 
 impl Listener {
+    /// The kept output of a held shell is being replayed.
+    pub fn replaying(&self) -> bool {
+        self.replaying.load(Ordering::Acquire)
+    }
+
     /// A program reported its progress: kept for the GUI, which is woken if it changed.
     pub fn report_progress(&self, update: crate::progress::Update) {
         let changed = {
@@ -222,6 +250,19 @@ impl EventListener for Listener {
             Event::ChildExit(status) => self.record_exit(status.code()),
             Event::Exit => self.record_exit(None),
             _ => {}
+        }
+        // Old output replayed into a fresh terminal: never answers that would reach the shell
+        // as input now, never bells of the past.
+        if self.replaying()
+            && matches!(
+                event,
+                Event::PtyWrite(_)
+                    | Event::ColorRequest(..)
+                    | Event::TextAreaSizeRequest(..)
+                    | Event::Bell
+            )
+        {
+            return;
         }
         match event {
             // Security: programs may neither read nor write the clipboard.
@@ -336,10 +377,28 @@ pub struct Session {
     recording: Option<recorder::Recording>,
     /// Set when the event loop has ended (`None` for an idle session, see `tap::LoopEnd`).
     loop_ended: Option<Arc<AtomicBool>>,
+    /// A session without a process whose far side wants the terminal's answers (a kept shell
+    /// of a paired device; tmux answers its programs itself).
+    answers: bool,
     /// Tests: every byte given to `write`, also for an idle session (see `take_sent`).
     #[cfg(test)]
     sent: Mutex<Vec<u8>>,
 }
+
+/// The far side of a session without a process (a tmux pane, see `tmux_link.rs`): what is
+/// written to `peer` is the program's output, and what the session's input writes can be read
+/// from `peer`. Closing `end` (or writing a byte to it) ends the session's event loop.
+pub struct VirtualPort {
+    pub peer: UnixStream,
+    pub end: UnixStream,
+    /// Restored old content about to be written to `peer` adds its length here first: it is
+    /// shown but never recorded (see `TapReader`).
+    pub restored: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// `Io::child_pid` of a session without a local process (`Session::virtual_pane`): `/proc`
+/// has nothing under it and `signal_group` refuses it, so every process lookup finds nothing.
+const NO_PROCESS: u32 = 0;
 
 /// The process side of a session.
 struct Io {
@@ -349,11 +408,13 @@ struct Io {
     /// `echo_hidden`). Closed once the event loop has ended, so it never keeps the PTY open
     /// after the child (programs that still hold the other side then see the hang-up).
     master: Mutex<Option<std::fs::File>>,
+    /// The shell is held by the session service (`persist_daemon.rs`).
+    held: Option<HeldHandle>,
 }
 
 impl Session {
-    /// Starts a shell in a PTY, optionally in a working directory. Without `shell`,
-    /// `$SHELL` is used (fallback: the shell from the user database).
+    /// Like [`Session::start`], without more environment variables (tests).
+    #[cfg(test)]
     pub fn new(
         id: PaneId,
         shell: Option<Shell>,
@@ -366,8 +427,10 @@ impl Session {
         Self::start(id, shell, working_directory, size, cell, tx, options, &[])
     }
 
-    /// Like [`Session::new`], with more environment variables for the program (the
-    /// shell integration passes its settings this way, see `shellint.rs`).
+    /// Starts a shell in a PTY, optionally in a working directory. Without `shell`,
+    /// `$SHELL` is used (fallback: the shell from the user database). `extra_env` adds
+    /// environment variables for the program (the shell integration passes its settings this
+    /// way, see `shellint.rs`).
     #[allow(
         clippy::too_many_arguments,
         reason = "few call sites that pass the values straight through; a parameter struct would only repeat the names"
@@ -383,43 +446,126 @@ impl Session {
         extra_env: &[(String, String)],
     ) -> io::Result<Self> {
         let scrollback_lines = options.scrollback_lines;
-        let (term, listener, wakeup_pending, exit, images, signals) =
-            new_term(id, size, tx, options);
-        let mut env = HashMap::from([
-            ("TERM".to_owned(), "xterm-256color".to_owned()),
-            ("COLORTERM".to_owned(), "truecolor".to_owned()),
-            // Lets programs and the shell integration know which terminal they run in.
-            ("TERM_PROGRAM".to_owned(), TERM_PROGRAM.to_owned()),
-            (
-                "TERM_PROGRAM_VERSION".to_owned(),
-                env!("CARGO_PKG_VERSION").to_owned(),
-            ),
-            // `tty::new` sets both to the id it is given, here the pane id (1, 2, ...): no X11 window
-            // id, and Patina is not Alacritty. Tools that act on `$WINDOWID` (image previews,
-            // xdotool, "is my terminal focused?" checks) would hit some other X11 resource. These
-            // entries are applied after alacritty's own; empty counts as unset for `[ -n ... ]`.
-            ("WINDOWID".to_owned(), String::new()),
-            ("ALACRITTY_WINDOW_ID".to_owned(), String::new()),
-        ]);
-        // Tests: a fixed shell and environment, never the machine's (see `test_env.rs`).
-        // Programs never inherit an ICED_BACKEND Patina set for itself (see `render_mode`).
-        env.extend(crate::render_mode::child_env());
-        #[cfg(test)]
-        let shell = shell.or_else(|| Some(crate::test_env::shell()));
-        #[cfg(test)]
-        env.extend(crate::test_env::child_env());
-        env.extend(extra_env.iter().cloned());
+        let parts = new_term(id, size, tx, options);
         let pty_options = Options {
-            shell,
-            env,
+            shell: default_shell(shell).map(|shell| shell.to_tty()),
+            env: child_env(extra_env),
             working_directory,
             ..Options::default()
         };
         let window_size = window_size(size, cell);
-        let pty = tty::new(&pty_options, window_size, id)?;
+        let pty = crate::subprocess::retry_busy(|| tty::new(&pty_options, window_size, id))?;
         let child_pid = pty.child().id();
         // Without the handle a password prompt is only recognised by its text.
         let master = pty.file().try_clone().ok();
+        Self::run(
+            PtyBackend::Local(pty),
+            Started {
+                child_pid,
+                master,
+                held: None,
+            },
+            parts,
+            window_size,
+            cell,
+            scrollback_lines,
+        )
+    }
+
+    /// Like [`Session::start`], with the shell held by the session service (`link`): it keeps
+    /// running when the window goes away (see `persist_daemon.rs`).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the same values as `Session::start`, plus the service"
+    )]
+    pub fn start_held(
+        id: PaneId,
+        shell: Option<Shell>,
+        working_directory: Option<PathBuf>,
+        size: GridSize,
+        cell: (u16, u16),
+        tx: UnboundedSender<(PaneId, Event)>,
+        options: TermOptions,
+        extra_env: &[(String, String)],
+        link: &Link,
+    ) -> io::Result<Self> {
+        let scrollback_lines = options.scrollback_lines;
+        let shell = default_shell(shell);
+        // The service runs in `/`: a shell without a folder starts where Patina was started.
+        let cwd = working_directory
+            .or_else(|| std::env::current_dir().ok())
+            .filter(|dir| dir.is_absolute())
+            .and_then(|dir| dir.to_str().map(str::to_owned));
+        let mut env: Vec<(String, String)> = child_env(extra_env).into_iter().collect();
+        env.sort();
+        let req = crate::persist_proto::SpawnRequest {
+            program: shell.as_ref().map(|shell| shell.program.clone()),
+            args: shell.map(|shell| shell.args).unwrap_or_default(),
+            cwd,
+            env,
+            size: winsize(size, cell),
+        };
+        let conn = link.spawn(&req)?;
+        let parts = new_term(id, size, tx, options);
+        Self::held(conn, parts, window_size(size, cell), cell, scrollback_lines)
+    }
+
+    /// A pane for the shell `held` the session service kept: its kept output is replayed into
+    /// the fresh terminal, then the live output follows.
+    pub fn attach(
+        id: PaneId,
+        held: u64,
+        size: GridSize,
+        cell: (u16, u16),
+        tx: UnboundedSender<(PaneId, Event)>,
+        options: TermOptions,
+        link: &Link,
+    ) -> io::Result<Self> {
+        let scrollback_lines = options.scrollback_lines;
+        let conn = link.attach(held, winsize(size, cell))?;
+        let parts = new_term(id, size, tx, options);
+        Self::held(conn, parts, window_size(size, cell), cell, scrollback_lines)
+    }
+
+    fn held(
+        mut conn: HeldConn,
+        parts: NewTerm,
+        window_size: WindowSize,
+        cell: (u16, u16),
+        scrollback_lines: usize,
+    ) -> io::Result<Self> {
+        let child_pid = conn.pid;
+        let master = conn.master.take();
+        let (pty, handle) = HeldPty::new(conn, parts.1.replaying.clone())?;
+        Self::run(
+            PtyBackend::Held(pty),
+            Started {
+                child_pid,
+                master,
+                held: Some(handle),
+            },
+            parts,
+            window_size,
+            cell,
+            scrollback_lines,
+        )
+    }
+
+    /// Runs the event loop of a started PTY (local or held).
+    fn run(
+        pty: PtyBackend,
+        started: Started,
+        parts: NewTerm,
+        window_size: WindowSize,
+        cell: (u16, u16),
+        scrollback_lines: usize,
+    ) -> io::Result<Self> {
+        let (term, listener, wakeup_pending, exit, images, signals) = parts;
+        let Started {
+            child_pid,
+            master,
+            held,
+        } = started;
         images.set_child(child_pid);
         images.set_cell(cell.0, cell.1);
 
@@ -454,6 +600,7 @@ impl Session {
                 notifier,
                 child_pid,
                 master: Mutex::new(master),
+                held,
             }),
             wakeup_pending,
             window_size,
@@ -464,9 +611,23 @@ impl Session {
             recorder_slot,
             recording: None,
             loop_ended: Some(loop_ended),
+            answers: false,
             #[cfg(test)]
             sent: Mutex::new(Vec::new()),
         })
+    }
+
+    /// The id of the shell in the session service, for a held one.
+    pub fn held_id(&self) -> Option<u64> {
+        self.io.as_ref()?.held.as_ref().map(HeldHandle::id)
+    }
+
+    /// Lets go of a held shell now: it keeps running in the service (`Detach`) or ends
+    /// (`Kill`). Nothing for a local shell, whose end comes with the pane.
+    pub fn release(&self, how: Release) {
+        if let Some(held) = self.io.as_ref().and_then(|io| io.held.as_ref()) {
+            held.release(how);
+        }
     }
 
     /// A terminal of the given size without a process or PTY: it shows an empty
@@ -493,9 +654,92 @@ impl Session {
             recorder_slot: recorder::Slot::new(|| {}),
             recording: None,
             loop_ended: None,
+            answers: false,
             #[cfg(test)]
             sent: Mutex::new(Vec::new()),
         }
+    }
+
+    /// A terminal whose "PTY" is one end of a socket pair, without any process: a tmux pane
+    /// (see `tmux_link.rs`). Output, blocks, recordings and images work as for a PTY; the
+    /// size is only the terminal's (the far side decides it), and the terminal's answers to
+    /// queries are dropped (tmux answers the program itself; a second answer would land in
+    /// its input). No PTY device, no termios; the sockets are close-on-exec.
+    pub fn virtual_pane(
+        id: PaneId,
+        size: GridSize,
+        cell: (u16, u16),
+        tx: UnboundedSender<(PaneId, Event)>,
+        options: TermOptions,
+    ) -> io::Result<(Self, VirtualPort)> {
+        let scrollback_lines = options.scrollback_lines;
+        let (term, listener, wakeup_pending, exit, images, signals) =
+            new_term(id, size, tx, options);
+        let (ours, peer) = UnixStream::pair()?;
+        let (our_end, end) = UnixStream::pair()?;
+        let restored = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        images.set_cell(cell.0, cell.1);
+        let blocks = blocks::shared();
+        blocks::lock(&blocks).set_scrollback(scrollback_lines);
+        let wake = listener.clone();
+        let recorder_slot = recorder::Slot::new(move || wake.send_event(Event::Wakeup));
+        let loop_ended = Arc::new(AtomicBool::new(false));
+        let wake = listener.clone();
+        let loop_end = LoopEnd::new(loop_ended.clone(), move || wake.send_event(Event::Wakeup));
+        let tap = TapPty::new(
+            PtyBackend::Virtual(VirtualEnd::new(ours, our_end, restored.clone())?),
+            term.clone(),
+            blocks.clone(),
+            images.clone(),
+            listener.clone(),
+            recorder_slot.clone(),
+            loop_end,
+        )?;
+        let event_loop = EventLoop::new(term.clone(), listener, tap, true, false)?;
+        let notifier = Notifier(event_loop.channel());
+        drop(event_loop.spawn());
+        let session = Self {
+            term,
+            io: Some(Io {
+                notifier,
+                child_pid: NO_PROCESS,
+                master: Mutex::new(None),
+                held: None,
+            }),
+            wakeup_pending,
+            window_size: window_size(size, cell),
+            exit,
+            blocks,
+            images,
+            signals,
+            recorder_slot,
+            recording: None,
+            loop_ended: Some(loop_ended),
+            answers: false,
+            #[cfg(test)]
+            sent: Mutex::new(Vec::new()),
+        };
+        Ok((
+            session,
+            VirtualPort {
+                peer,
+                end,
+                restored,
+            },
+        ))
+    }
+
+    /// The terminal's answers to queries go to the far side of this session without a process
+    /// (`virtual_pane`), as a PTY's would.
+    pub fn answer_queries(&mut self) {
+        self.answers = true;
+    }
+
+    /// Whether this is a session without a process (`virtual_pane`).
+    pub fn is_virtual(&self) -> bool {
+        self.io
+            .as_ref()
+            .is_some_and(|io| io.child_pid == NO_PROCESS)
     }
 
     /// Tests: the bytes given to `write` since the last call.
@@ -543,7 +787,6 @@ impl Session {
     }
 
     /// The id of the child process (`None` for an idle session).
-    #[cfg(test)]
     pub fn child_pid(&self) -> Option<u32> {
         self.io.as_ref().map(|io| io.child_pid)
     }
@@ -626,6 +869,13 @@ impl Session {
     pub fn recording_context(&self, context: crate::evidence::Context) {
         if self.recording.is_some() {
             self.recorder_slot.context(context);
+        }
+    }
+
+    /// Adds a note to a running recording (a runbook step was sent to this pane).
+    pub fn recording_note(&self, text: String) {
+        if self.recording.is_some() {
+            self.recorder_slot.note(text);
         }
     }
 
@@ -761,6 +1011,12 @@ impl Session {
             .flatten()
     }
 
+    /// The newest block while the shell integration marked it and its command has not ended
+    /// (see `Blocks::open_marked`).
+    pub fn open_marked_block(&self) -> Option<BlockId> {
+        blocks::lock(&self.blocks).open_marked()
+    }
+
     /// Whether the shell can take a command now as far as the screen shows: `None` while a
     /// full-screen program has it, else whether a prompt the shell integration marked waits.
     pub fn marked_prompt_waits(&self) -> Option<bool> {
@@ -868,6 +1124,12 @@ impl Session {
     /// counted it already (see [`MAX_BACKLOG`]).
     pub fn write_answer(&self, bytes: impl Into<std::borrow::Cow<'static, [u8]>>) {
         if let Some(io) = &self.io {
+            if io.child_pid == NO_PROCESS && !self.answers {
+                // tmux answers its programs itself (see `virtual_pane`).
+                let bytes: std::borrow::Cow<'static, [u8]> = bytes.into();
+                self.signals.release(bytes.len());
+                return;
+            }
             io.notifier.notify(bytes);
         }
     }
@@ -876,7 +1138,9 @@ impl Session {
     /// `QUESTION_RESERVE` bytes for the question, which the answer's own length replaces.
     pub fn write_question_answer(&self, bytes: impl Into<std::borrow::Cow<'static, [u8]>>) {
         self.signals.release(QUESTION_RESERVE);
-        self.write(bytes);
+        if !self.is_virtual() || self.answers {
+            self.write(bytes);
+        }
     }
 
     /// The latest title change a program made since the last call (`Some(None)`: reset), if
@@ -980,6 +1244,26 @@ impl Session {
         modes.c_lflag & libc::ECHO == 0 && modes.c_lflag & libc::ICANON != 0
     }
 
+    /// Writes a password from the keyring straight to the PTY's master side (see
+    /// `password_app.rs`): not through the event loop's queue, whose copy of the bytes is freed
+    /// without being overwritten, and past everything that sees typed input (line buffer,
+    /// broadcast, histories, the test record of [`Session::write`]). `false` when it could not
+    /// be written whole (an idle or virtual session, a full PTY).
+    pub fn write_secret(&self, bytes: &[u8]) -> bool {
+        use std::io::Write;
+        let Some(io) = &self.io else {
+            return false;
+        };
+        let master = io
+            .master
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(mut file) = master.as_ref() else {
+            return false;
+        };
+        file.write_all(bytes).is_ok()
+    }
+
     /// Whether the session's own process (the shell) is the foreground process group of the
     /// PTY, read with one `tcgetpgrp` on the master side. `None` when it cannot be told (an
     /// idle session, the process ended).
@@ -994,6 +1278,26 @@ impl Session {
         let group = unsafe { libc::tcgetpgrp(file.as_raw_fd()) };
         let shell = libc::pid_t::try_from(io.child_pid).ok()?;
         (group > 0).then_some(group == shell)
+    }
+
+    /// The foreground process group of the PTY when it is not the session's own process (a
+    /// command the shell runs, such as `sleep` in the shell), with the command lines of its
+    /// members, leader first (as [`foreground_argvs`], for this group). `None` when the shell
+    /// itself is in front, the session has no process or has ended, or nothing can be read.
+    pub fn foreground_group(&self) -> Option<(u32, Vec<Vec<String>>)> {
+        let child = self.io.as_ref()?.child_pid;
+        if self.exit().is_some() {
+            return None;
+        }
+        let stat = std::fs::read_to_string(format!("/proc/{child}/stat")).ok()?;
+        let pgid = foreground_pgid(&stat).filter(|&pgid| pgid > 1 && pgid != child)?;
+        let mut argvs: Vec<Vec<String>> = read_cmdline(pgid).into_iter().collect();
+        argvs.extend(
+            group_members(child, pgid)
+                .into_iter()
+                .filter_map(read_cmdline),
+        );
+        Some((pgid, argvs))
     }
 
     /// The GUI has handled the last bell; the next one may be reported again.
@@ -1328,6 +1632,7 @@ fn new_term(
         exit: exit.clone(),
         images: images.clone(),
         signals: signals.clone(),
+        replaying: Arc::new(AtomicBool::new(false)),
     };
     let term = Arc::new(FairMutex::new(Term::new(
         options.config(),
@@ -1335,6 +1640,58 @@ fn new_term(
         listener.clone(),
     )));
     (term, listener, wakeup_pending, exit, images, signals)
+}
+
+/// What a started PTY brings along for the session.
+struct Started {
+    child_pid: u32,
+    master: Option<std::fs::File>,
+    held: Option<HeldHandle>,
+}
+
+/// The environment of everything started in a pane (besides what the PTY sets itself).
+fn child_env(extra_env: &[(String, String)]) -> HashMap<String, String> {
+    let mut env = HashMap::from([
+        ("TERM".to_owned(), "xterm-256color".to_owned()),
+        ("COLORTERM".to_owned(), "truecolor".to_owned()),
+        // Lets programs and the shell integration know which terminal they run in.
+        ("TERM_PROGRAM".to_owned(), TERM_PROGRAM.to_owned()),
+        (
+            "TERM_PROGRAM_VERSION".to_owned(),
+            env!("CARGO_PKG_VERSION").to_owned(),
+        ),
+        // `tty::new` sets both to the id it is given, here the pane id (1, 2, ...): no X11 window
+        // id, and Patina is not Alacritty. Tools that act on `$WINDOWID` (image previews,
+        // xdotool, "is my terminal focused?" checks) would hit some other X11 resource. These
+        // entries are applied after alacritty's own; empty counts as unset for `[ -n ... ]`.
+        ("WINDOWID".to_owned(), String::new()),
+        ("ALACRITTY_WINDOW_ID".to_owned(), String::new()),
+    ]);
+    // Programs never inherit an ICED_BACKEND Patina set for itself (see `render_mode`).
+    env.extend(crate::render_mode::child_env());
+    // Tests: a fixed environment, never the machine's (see `test_env.rs`).
+    #[cfg(test)]
+    env.extend(crate::test_env::child_env());
+    env.extend(extra_env.iter().cloned());
+    env
+}
+
+/// The program of a pane; `None` is the user's shell. Tests: a fixed shell (see `test_env.rs`).
+fn default_shell(shell: Option<Shell>) -> Option<Shell> {
+    #[cfg(test)]
+    let shell = shell.or_else(|| Some(crate::test_env::shell()));
+    shell
+}
+
+/// The size of a grid for the session service.
+fn winsize(size: GridSize, cell: (u16, u16)) -> crate::persist_proto::Winsize {
+    let clamp = |value: usize| u16::try_from(value).unwrap_or(u16::MAX).max(1);
+    crate::persist_proto::Winsize {
+        cols: clamp(size.columns),
+        rows: clamp(size.lines),
+        cell_w: cell.0,
+        cell_h: cell.1,
+    }
 }
 
 /// Environment variables of the startup notification (X11 or Wayland, xdg-activation).
@@ -1593,6 +1950,222 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
+    /// A held session (shell `sh` of the tests) of an in-process session service.
+    fn held_session(link: &Link) -> Session {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        Session::start_held(
+            1,
+            None,
+            None,
+            GridSize {
+                columns: 80,
+                lines: 24,
+            },
+            (8, 16),
+            tx,
+            TermOptions::default(),
+            &[],
+            link,
+        )
+        .unwrap()
+    }
+
+    fn process_alive(pid: u32) -> bool {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        let state = stat
+            .rsplit(')')
+            .next()
+            .and_then(|rest| rest.split_whitespace().next());
+        !stat.is_empty() && state != Some("Z")
+    }
+
+    fn eventually(check: impl FnMut() -> bool) -> bool {
+        eventually_within(Duration::from_secs(5), check)
+    }
+
+    fn eventually_within(limit: Duration, mut check: impl FnMut() -> bool) -> bool {
+        let end = Instant::now() + limit;
+        while Instant::now() < end {
+            if check() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        check()
+    }
+
+    #[test]
+    fn a_held_session_runs_and_reports_its_exit_code() {
+        let (_tmp, _service, path) = crate::persist_daemon::serve_for_test();
+        let link = Link::connect(&path).unwrap();
+        let session = held_session(&link);
+        assert!(session.held_id().is_some());
+        session.write(b"echo held-$((6*7)); exit 4\n".as_slice());
+        assert!(wait_for(&session, "held-42"), "{}", session.visible_text());
+        // The exit code proves the child-event key of the held PTY.
+        assert!(eventually(|| session.exit() == Some(Some(4))));
+        assert!(eventually(|| link.list().unwrap().is_empty()));
+    }
+
+    #[test]
+    fn a_held_session_resizes() {
+        let (_tmp, _service, path) = crate::persist_daemon::serve_for_test();
+        let link = Link::connect(&path).unwrap();
+        let mut session = held_session(&link);
+        session.resize(
+            GridSize {
+                columns: 40,
+                lines: 10,
+            },
+            (8, 16),
+        );
+        session.write(b"stty size\n".as_slice());
+        assert!(wait_for(&session, "10 40"), "{}", session.visible_text());
+    }
+
+    #[test]
+    fn attaching_replays_the_scrollback() {
+        let (_tmp, _service, path) = crate::persist_daemon::serve_for_test();
+        let link = Link::connect(&path).unwrap();
+        let session = held_session(&link);
+        let id = session.held_id().unwrap();
+        session.write(
+            b"i=1; while [ $i -le 300 ]; do echo line$i; i=$((i+1)); done; echo done-$((1+1))\n"
+                .as_slice(),
+        );
+        assert!(wait_for(&session, "done-2"), "{}", session.visible_text());
+        session.release(Release::Detach);
+        drop(session);
+        assert!(eventually(|| link
+            .list()
+            .unwrap()
+            .iter()
+            .any(|shell| shell.id == id && !shell.attached)));
+
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let session = Session::attach(
+            2,
+            id,
+            GridSize {
+                columns: 80,
+                lines: 24,
+            },
+            (8, 16),
+            tx,
+            TermOptions::default(),
+            &link,
+        )
+        .unwrap();
+        assert!(wait_for(&session, "done-2"), "{}", session.visible_text());
+        let all = session.tail_lines(1000).join("\n");
+        assert!(all.contains("line150"), "{all}");
+        assert!(all.contains("line300"));
+        // The shell is the same one and takes input.
+        session.write(b"echo again-$((2*3))\n".as_slice());
+        assert!(wait_for(&session, "again-6"), "{}", session.visible_text());
+    }
+
+    #[test]
+    fn dropping_a_held_session_ends_its_shell() {
+        let (_tmp, _service, path) = crate::persist_daemon::serve_for_test();
+        let link = Link::connect(&path).unwrap();
+        let session = held_session(&link);
+        let pid = session.child_pid().unwrap();
+        assert!(process_alive(pid));
+        drop(session);
+        // SIGHUP at once; a shell that misses it (busy machine, its start-up) gets SIGKILL after
+        // the service's grace time of 5 s.
+        assert!(eventually_within(Duration::from_secs(15), || {
+            !process_alive(pid)
+        }));
+        assert!(eventually(|| link.list().unwrap().is_empty()));
+    }
+
+    #[test]
+    fn a_held_session_ends_when_the_service_goes_away() {
+        let (tmp, service, path) = crate::persist_daemon::serve_for_test();
+        let link = Link::connect(&path).unwrap();
+        let session = held_session(&link);
+        drop(link);
+        // The service ends with its shells and closes every connection at once.
+        drop(service);
+        drop(tmp);
+        // The loop sees the hang-up as the shell's end (instead of spinning on it).
+        assert!(eventually(
+            || session.take_dead_loop() || session.exit().is_some()
+        ));
+    }
+
+    #[test]
+    fn password_prompts_are_seen_in_held_sessions() {
+        let (_tmp, _service, path) = crate::persist_daemon::serve_for_test();
+        let link = Link::connect(&path).unwrap();
+        let session = held_session(&link);
+        assert!(!session.echo_hidden());
+        session.write(b"stty -echo; sleep 600\n".as_slice());
+        assert!(eventually(|| session.echo_hidden()));
+    }
+
+    #[test]
+    fn replayed_answers_and_bells_are_dropped() {
+        let (tx, mut rx) = iced::futures::channel::mpsc::unbounded();
+        let (_term, listener, ..) = new_term(
+            1,
+            GridSize {
+                columns: 10,
+                lines: 2,
+            },
+            tx,
+            TermOptions::default(),
+        );
+        listener.replaying.store(true, Ordering::Release);
+        listener.send_event(Event::PtyWrite("\x1b[?6c".to_owned()));
+        listener.send_event(Event::Bell);
+        listener.send_event(Event::TextAreaSizeRequest(Arc::new(|_| String::new())));
+        listener.send_event(Event::Title("kept".to_owned()));
+        listener.replaying.store(false, Ordering::Release);
+        listener.send_event(Event::Bell);
+        let mut got = Vec::new();
+        while let Ok((_, event)) = rx.try_recv() {
+            got.push(format!("{event:?}"));
+        }
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got[0].starts_with("Title"), "{got:?}");
+        assert!(got[1].starts_with("Bell"), "{got:?}");
+    }
+
+    #[test]
+    fn commands_finished_in_the_replay_are_not_reported() {
+        let (_tmp, _service, path) = crate::persist_daemon::serve_for_test();
+        let link = Link::connect(&path).unwrap();
+        let session = held_session(&link);
+        let id = session.held_id().unwrap();
+        session.write(
+            b"printf '\\033]133;A\\007$ \\033]133;B\\007true\\033]133;C\\007\\r\\nout-%s\\r\\n\\033]133;D;0\\007' 7\n"
+                .as_slice(),
+        );
+        assert!(wait_for(&session, "out-7"), "{}", session.visible_text());
+        session.release(Release::Detach);
+        drop(session);
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let session = Session::attach(
+            2,
+            id,
+            GridSize {
+                columns: 80,
+                lines: 24,
+            },
+            (8, 16),
+            tx,
+            TermOptions::default(),
+            &link,
+        )
+        .unwrap();
+        assert!(wait_for(&session, "out-7"), "{}", session.visible_text());
+        assert!(eventually(|| session.newest_finished_block().is_some()));
+        assert!(session.take_finished().is_empty());
+    }
+
     #[test]
     fn title_without_control_characters() {
         assert_eq!(sanitize_title("a\x1b[31mb\nc\u{7}d"), "a[31mbcd");
@@ -1619,6 +2192,110 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         false
+    }
+
+    /// A tmux-style session: a terminal on a socket pair, without a process.
+    fn virtual_session() -> (
+        Session,
+        VirtualPort,
+        iced::futures::channel::mpsc::UnboundedReceiver<(PaneId, Event)>,
+    ) {
+        let (tx, rx) = iced::futures::channel::mpsc::unbounded();
+        let (session, port) = Session::virtual_pane(
+            7,
+            GridSize {
+                columns: 40,
+                lines: 10,
+            },
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .expect("socket pair");
+        port.peer
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        (session, port, rx)
+    }
+
+    #[test]
+    fn a_virtual_pane_shows_what_is_written_and_sends_what_is_typed() {
+        use std::io::{Read, Write};
+        let (session, port, _rx) = virtual_session();
+        assert!(session.is_virtual() && session.has_process());
+        (&port.peer)
+            .write_all(b"hello \x1b[1mtmux\x1b[0m\r\n")
+            .unwrap();
+        assert!(wait_for(&session, "hello tmux"));
+        session.write(b"ls\r".as_slice());
+        let mut typed = [0u8; 3];
+        (&port.peer).read_exact(&mut typed).unwrap();
+        assert_eq!(&typed, b"ls\r");
+        // No process: nothing to signal, no folder, no job, no echo modes.
+        assert!(!session.signal_group(libc::SIGTERM));
+        assert_eq!(session.working_directory(), None);
+        assert_eq!(session.foreground_command(), None);
+        assert_eq!(session.foreground_job(), None);
+        assert!(!session.echo_hidden());
+    }
+
+    #[test]
+    fn a_virtual_pane_never_answers_queries_itself() {
+        use std::io::{Read, Write};
+        let (session, port, mut rx) = virtual_session();
+        (&port.peer).write_all(b"\x1b[c").unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut answer = None;
+        while answer.is_none() && Instant::now() < end {
+            while let Ok((_, event)) = rx.try_recv() {
+                if let Event::PtyWrite(text) = event {
+                    answer = Some(text);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let answer = answer.expect("the terminal core answers DA1");
+        // The GUI hands answers to the session as for every pane; nothing reaches the socket.
+        session.write_answer(answer.into_bytes());
+        session.write_question_answer(b"\x1b]11;rgb:0000/0000/0000\x1b\\".as_slice());
+        session.write(b"x".as_slice());
+        let mut first = [0u8; 1];
+        (&port.peer).read_exact(&mut first).unwrap();
+        assert_eq!(&first, b"x");
+    }
+
+    #[test]
+    fn a_virtual_pane_that_answers_queries_sends_the_answers_to_the_far_side() {
+        use std::io::Read;
+        // A kept shell of a paired device: no tmux answers for its programs.
+        let (mut session, port, _rx) = virtual_session();
+        session.answer_queries();
+        session.write_answer(b"\x1b[?62c".as_slice());
+        session.write_question_answer(b"\x1b]11;rgb:0000/0000/0000\x1b\\".as_slice());
+        let want = b"\x1b[?62c\x1b]11;rgb:0000/0000/0000\x1b\\";
+        let mut got = vec![0u8; want.len()];
+        (&port.peer).read_exact(&mut got).unwrap();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn closing_the_end_ends_a_virtual_pane_and_dropping_it_closes_the_socket() {
+        use std::io::Read;
+        let (session, port, mut rx) = virtual_session();
+        drop(port.end);
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut exited = false;
+        while !exited && Instant::now() < end {
+            while let Ok((_, event)) = rx.try_recv() {
+                exited |= matches!(event, Event::Exit);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(exited, "the loop reports the end");
+        assert_eq!(session.exit(), Some(None));
+        drop(session);
+        let mut byte = [0u8; 1];
+        assert_eq!((&port.peer).read(&mut byte).unwrap(), 0);
     }
 
     /// A session without a process, 80 columns by `lines` rows, after `count` commands ("c0", "c1", ...)
@@ -2025,7 +2702,7 @@ mod tests {
         .unwrap();
 
         session.write(b"seq 1 100; echo done\n".as_slice());
-        assert!(wait_for(&session, "done\n$"));
+        assert!(wait_for(&session, "\ndone\n$"));
         assert!(!session.visible_text().contains("\n50\n"));
 
         // Scroll back 50 lines: line 50 (history) must become visible, the end must not.
@@ -2263,7 +2940,7 @@ mod tests {
         assert_eq!(session.selection_text(), None);
         assert!(!session.has_selection());
         session.write(b"seq 1 30; echo done\n".as_slice());
-        assert!(wait_for(&session, "done\n$"));
+        assert!(wait_for(&session, "\ndone\n$"));
 
         session.select_all();
         assert!(
@@ -2360,7 +3037,9 @@ mod tests {
         let session =
             Session::new(6, Some(shell), None, size, (8, 16), tx, options.clone()).unwrap();
         session.write(b"seq 1 300; echo done\n".as_slice());
-        assert!(wait_for(&session, "done\n$"));
+        // The output's line: the echo of the typed line can come before the shell's first
+        // prompt, so "done" right before a prompt may also be the command itself.
+        assert!(wait_for(&session, "\ndone\n$"));
         assert_eq!(session.term.lock().history_size(), 100);
 
         session.set_options(TermOptions {
@@ -2413,6 +3092,42 @@ mod tests {
                 "{event:?}"
             );
         }
+    }
+
+    #[test]
+    fn closing_a_pane_ends_a_program_that_ignores_the_hang_up() {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let program = Shell::new(
+            crate::test_env::sh(),
+            vec![
+                "-c".to_owned(),
+                "trap '' HUP; echo ignoring-$((6*7)); sleep 600; :".to_owned(),
+            ],
+        );
+        let size = GridSize {
+            columns: 40,
+            lines: 5,
+        };
+        let session = Session::new(
+            9,
+            Some(program),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .unwrap();
+        assert!(
+            wait_for(&session, "ignoring-42"),
+            "{}",
+            session.visible_text()
+        );
+        let pid = session.child_pid().unwrap();
+        drop(session);
+        assert!(eventually_within(Duration::from_secs(15), || {
+            !process_alive(pid)
+        }));
     }
 
     #[test]
@@ -2745,7 +3460,8 @@ mod foreground_tests {
         let mut seen = None;
         while Instant::now() < end {
             seen = session.foreground_job();
-            if seen.is_some() {
+            // Between fork and exec the job still carries the shell's name.
+            if seen.as_deref() == Some("sleep") {
                 break;
             }
             std::thread::sleep(Duration::from_millis(50));

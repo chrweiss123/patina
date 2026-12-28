@@ -7,7 +7,11 @@
 //! Paths: `/ok` (JSON), `/echo` (the request body), `/echo-auth` (the `Authorization` header it
 //! got), `/redirect` (302 to another server), `/big` (one byte over the plugin limit), `/binary`
 //! (not UTF-8), `/slow` (answers later than the tests' read timeout), `/status/500`,
-//! `/api/v1/alarms` (the open alarms as the example plugin alarm-feed reads them).
+//! `/api/v1/alarms` (the open alarms as the example plugin alarm-feed reads them), `/huge`
+//! (16 MiB of JSON text, the API 3 default limit), `/huge-plus` (one byte more), `/gzip`
+//! (gzip-compressed JSON), `/gzip-bomb` (a few KiB that unpack to 17 MiB), `/brotli` (an
+//! encoding nobody asked for), `/api/v2/alarms` (the open alarms as the example plugin alarm-list
+//! reads them: [`ALARM_LIST`] alarms, about 1 MB of JSON, gzip-compressed).
 //!
 //! Files set with [`Server::set_file`] (the plugin repository tests) are served before these
 //! paths: a status with its body; for a 3xx the body is the `Location`.
@@ -48,6 +52,8 @@ pub struct Seen {
     pub path: String,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// The key exchange group of the TLS handshake (`X25519MLKEM768`).
+    pub group: String,
 }
 
 pub struct Server {
@@ -97,11 +103,8 @@ impl Server {
                 leaf("localhost", other_params, &other_key)
             }
         };
-        #[allow(
-            deprecated,
-            reason = "rustls deprecates ring for lacking post-quantum key exchange; tests use what the client uses"
-        )]
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        // The provider's default groups, as a public server offers them.
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let config = rustls::ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .expect("TLS versions")
@@ -123,8 +126,11 @@ impl Server {
                     if stop.load(Ordering::SeqCst) {
                         break;
                     }
+                    // A thread per connection: a request the client gave up on (`/slow`) must
+                    // not hold up the next one.
                     if let Ok(stream) = stream {
-                        serve(stream, &config, &seen, &files);
+                        let (config, seen, files) = (config.clone(), seen.clone(), files.clone());
+                        std::thread::spawn(move || serve(stream, &config, &seen, &files));
                     }
                 }
             })
@@ -219,6 +225,11 @@ fn serve(
         path: path.clone(),
         headers,
         body: body.clone(),
+        group: tls
+            .conn
+            .negotiated_key_exchange_group()
+            .map(|group| format!("{:?}", group.name()))
+            .unwrap_or_default(),
     });
     let route = path.split('?').next().unwrap_or_default();
     let file = files.lock().unwrap().get(route).cloned();
@@ -266,7 +277,18 @@ fn file_answer(code: u16, body: Vec<u8>) -> (String, String, Vec<u8>) {
 
 /// The answer of a fixed path: status line, extra headers, body.
 fn route_answer(route: &str, body: Vec<u8>, auth: String) -> (&'static str, &'static str, Vec<u8>) {
+    const JSON: &str = "Content-Type: application/json\r\n";
+    const GZIP: &str = "Content-Type: application/json\r\nContent-Encoding: gzip\r\n";
     match route {
+        "/huge" => ("200 OK", JSON, huge(HUGE)),
+        "/huge-plus" => ("200 OK", JSON, huge(HUGE + 1)),
+        "/gzip" => ("200 OK", GZIP, gzip(br#"{"ok":"unpacked"}"#)),
+        "/gzip-bomb" => ("200 OK", GZIP, gzip(&vec![b' '; HUGE + (1 << 20)])),
+        "/brotli" => (
+            "200 OK",
+            "Content-Type: application/json\r\nContent-Encoding: br\r\n",
+            b"{}".to_vec(),
+        ),
         "/ok" => (
             "200 OK",
             "Content-Type: application/json\r\n",
@@ -300,8 +322,53 @@ fn route_answer(route: &str, body: Vec<u8>, auth: String) -> (&'static str, &'st
             "Content-Type: application/json\r\n",
             br#"{"alarms":[{"host":"cam-7.example.org"},{"host":"db-1.example.org"}]}"#.to_vec(),
         ),
+        // The open alarms as the example plugin alarm-list reads them, compressed.
+        "/api/v2/alarms" => ("200 OK", GZIP, gzip(&alarm_list())),
         _ => ("404 Not Found", "", Vec::new()),
     }
+}
+
+/// The number of alarms of `/api/v2/alarms`: a quarter of them of each severity.
+pub const ALARM_LIST: usize = 4000;
+
+/// The JSON of `/api/v2/alarms`, about 1 MB: the size of a real alarm system's answer.
+pub fn alarm_list() -> Vec<u8> {
+    const SEVERITIES: [&str; 4] = ["critical", "major", "minor", "info"];
+    const SOURCES: [&str; 4] = ["disk", "backup", "nginx", "cron"];
+    let alarms: Vec<String> = (0..ALARM_LIST)
+        .map(|index| {
+            format!(
+                r#"{{"id":"a-{index}","host":"host-{:04}.example.com","severity":"{}","source":"{}","text":"Check {index} failed: the last three probes timed out, see the runbook of the service for the next steps","since":{},"acknowledged":false,"tags":["rack-{}","team-ops"]}}"#,
+                index % 500,
+                SEVERITIES[index % 4],
+                SOURCES[index % 4],
+                1_767_200_000 + index,
+                index % 40
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"total":{ALARM_LIST},"alarms":[{}]}}"#,
+        alarms.join(",")
+    )
+    .into_bytes()
+}
+
+/// The size of `/huge`: the API 3 default answer limit.
+pub const HUGE: usize = 16 << 20;
+
+/// A JSON string of `len` bytes: `"xxx…"`.
+fn huge(len: usize) -> Vec<u8> {
+    let mut body = vec![b'x'; len];
+    body[0] = b'"';
+    body[len - 1] = b'"';
+    body
+}
+
+fn gzip(data: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    encoder.write_all(data).unwrap();
+    encoder.finish().unwrap()
 }
 
 /// The request line and headers, up to the empty line.

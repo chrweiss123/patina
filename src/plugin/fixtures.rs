@@ -93,12 +93,14 @@ fn wat_bytes(bytes: &[u8]) -> String {
 }
 
 /// A plugin module that answers every call with `answer` (a test plugin for any right: the
-/// answer decides what it does). Memory: 8 pages; requests are written from offset 64 KiB.
+/// answer decides what it does). Memory: 8 pages; requests are written from offset 64 KiB (a
+/// larger answer moves both beyond it, so an API 3 answer of many KiB fits).
 pub fn answer_wasm(answer: &str) -> Vec<u8> {
+    let next = (16 + answer.len()).next_multiple_of(65536).max(65536);
     wat::parse_str(format!(
         r#"(module
-            (memory (export "memory") 8)
-            (global $next (mut i32) (i32.const 65536))
+            (memory (export "memory") {pages})
+            (global $next (mut i32) (i32.const {next}))
             (data (i32.const 16) "{data}")
             (func (export "patina_alloc") (param $len i32) (result i32)
                 (local $p i32)
@@ -108,7 +110,8 @@ pub fn answer_wasm(answer: &str) -> Vec<u8> {
             (func (export "patina_call") (param $ptr i32) (param $len i32) (result i64)
                 (i64.or (i64.shl (i64.const 16) (i64.const 32)) (i64.const {len}))))"#,
         data = wat_bytes(answer.as_bytes()),
-        len = answer.len()
+        len = answer.len(),
+        pages = (next / 65536 + 7).max(8),
     ))
     .expect("valid test module")
 }
@@ -129,6 +132,41 @@ pub fn echo_wasm() -> Vec<u8> {
                     (i64.shl (i64.extend_i32_u (local.get $ptr)) (i64.const 32))
                     (i64.extend_i32_u (local.get $len)))))"#,
     )
+    .expect("valid test module")
+}
+
+/// Held by tests that move many MiB (API 3 answers), so that not all of them hold their memory
+/// at once. (A test that measures the resident memory of the process runs alone, see
+/// `test_env::alone`.)
+pub static LARGE_MEMORY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A module whose `patina_alloc` grows the memory as needed, and whose `patina_call` first
+/// asks for `factor` times the request's size more (as a parser would) and answers with the
+/// request's last byte.
+pub fn growing_wasm(factor: i32) -> Vec<u8> {
+    wat::parse_str(format!(
+        r#"(module
+            (memory (export "memory") 1)
+            (global $next (mut i32) (i32.const 1024))
+            (func $alloc (export "patina_alloc") (param $len i32) (result i32)
+                (local $p i32) (local $end i32)
+                (local.set $p (global.get $next))
+                (local.set $end (i32.add (local.get $p) (local.get $len)))
+                (global.set $next (local.get $end))
+                (if (i32.gt_u (local.get $end) (i32.mul (memory.size) (i32.const 65536)))
+                    (then (if (i32.eq (memory.grow (i32.sub
+                            (i32.add (i32.shr_u (local.get $end) (i32.const 16)) (i32.const 1))
+                            (memory.size))) (i32.const -1))
+                        (then unreachable))))
+                (local.get $p))
+            (func (export "patina_call") (param $ptr i32) (param $len i32) (result i64)
+                (drop (call $alloc (i32.mul (local.get $len) (i32.const {factor}))))
+                (i64.or
+                    (i64.shl (i64.extend_i32_u
+                        (i32.sub (i32.add (local.get $ptr) (local.get $len)) (i32.const 1)))
+                        (i64.const 32))
+                    (i64.const 1))))"#
+    ))
     .expect("valid test module")
 }
 
@@ -161,4 +199,16 @@ pub fn installed_from(text: &str) -> super::install::Installed {
         key: None,
         origin: super::install::Origin::File,
     }
+}
+
+/// The outcomes logged for `right`, oldest first.
+pub fn outcomes(app: &crate::App, right: super::Right) -> Vec<super::actlog::Outcome> {
+    let mut list: Vec<_> = app
+        .plugin_log()
+        .into_iter()
+        .filter(|entry| entry.right == right)
+        .map(|entry| entry.outcome)
+        .collect();
+    list.reverse();
+    list
 }

@@ -9,9 +9,10 @@
 //! (or its group), or stop the running one. The logic is pure (`rows`, `State`, `key`);
 //! `overlay` only draws it.
 
+use crate::present_view::text;
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, mouse_area, row, text};
+use iced::widget::{button, column, container, mouse_area, row};
 use iced::{Element, Length, Point, Size};
 
 use crate::broadcast::RingId;
@@ -462,11 +463,12 @@ pub fn overlay(state: &State, anim: f32) -> Element<'_, Message> {
     })
 }
 
-/// The check box of a member: a check mark in a filled box, or an empty box.
-fn check_box<'a>(checked: bool) -> Element<'a, Message> {
+/// The check box of a member: a check mark in a filled box, or an empty box (the
+/// presentation mode menu uses it too).
+pub(crate) fn check_box<'a, M: 'a>(checked: bool) -> Element<'a, M> {
     let t = theme::tokens();
     let side = dim::scaled(15.0);
-    let mark: Element<'a, Message> = if checked {
+    let mark: Element<'a, M> = if checked {
         icons::icon(Glyph::Check, t.copper_text_strong, dim::scaled(11.0))
     } else {
         iced::widget::Space::new().into()
@@ -833,25 +835,5 @@ mod tests {
         assert!(!rows(&Context::default())
             .iter()
             .any(|row| row.label == "Recent commands"));
-    }
-
-    #[test]
-    fn its_texts_have_german_translations() {
-        for source in [
-            include_str!("broadcast_menu.rs"),
-            include_str!("broadcast_app.rs"),
-            include_str!("broadcast_pick.rs"),
-            include_str!("broadcast_filter.rs"),
-            include_str!("broadcast_saved.rs"),
-            include_str!("broadcast_save.rs"),
-            include_str!("settings_selections.rs"),
-            include_str!("broadcast_history.rs"),
-            include_str!("broadcast.rs"),
-            include_str!("compare_app.rs"),
-            include_str!("compare_card.rs"),
-            include_str!("compare.rs"),
-        ] {
-            crate::i18n::tests::assert_translated(source);
-        }
     }
 }

@@ -6,7 +6,8 @@
 //! vector: every (re)connect builds the command again through
 //! [`crate::hosts::command`], which validates host and user again.
 
-use iced::widget::{container, text};
+use crate::present_view::text;
+use iced::widget::container;
 use iced::{Element, Length};
 
 use crate::hosts::{self, Connect, Host, SourceId};
@@ -46,6 +47,20 @@ impl Launch {
     /// `user@host`, or `host` without a user.
     pub fn title(&self) -> String {
         self.host().target()
+    }
+
+    /// The target as the connection bar shows it: with the warning for telnet, so the user sees
+    /// it before pressing Connect (a telnet pane never connects by itself, see
+    /// `App::spawn_member`).
+    pub fn bar_title(&self) -> String {
+        if self.connect.unencrypted() {
+            fill(
+                tr("{host} – Telnet, unencrypted"),
+                &[("host", &self.title())],
+            )
+        } else {
+            self.title()
+        }
     }
 }
 
@@ -408,5 +423,10 @@ mod tests {
             key_command(Status::Running, &enter, none),
             KeyCommand::Nothing
         );
+    }
+
+    #[test]
+    fn the_texts_are_translated() {
+        crate::i18n::tests::assert_translated(include_str!("connection.rs"));
     }
 }

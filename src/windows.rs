@@ -64,6 +64,7 @@ pub(crate) fn for_window(key: WinKey, message: Message) -> Message {
             | Message::Palette(_)
             | Message::AllSearch(_)
             | Message::SnippetCard(_)
+            | Message::Sidebar(_)
             | Message::LinkCard(_)
             | Message::SnippetScope(_)
             | Message::WhatsNew(_)
@@ -310,6 +311,10 @@ impl App {
     /// dialog's own messages go to its window; everything else (timers, answers of background
     /// work, tests) goes to the current window. `None`: the window or pane is gone.
     pub(crate) fn route(&self, message: Message) -> Option<(WinKey, Message)> {
+        // A tmux connection's news go to the window with its tabs.
+        if let Message::Tmux(msg) = &message {
+            return Some((self.tmux_window(msg), message));
+        }
         let pane = match &message {
             Message::In(id, _) => {
                 let key = self.key_of(*id)?;
@@ -579,6 +584,13 @@ impl App {
         if self.w.dropdown && self.serving {
             return self.hide_dropdown();
         }
+        // Closing ends Patina while shells are held: keep them running, or end them all?
+        if self.window_close_quits() && self.persist_asks() {
+            return self.ask_close(tabmenu::PendingClose::new(
+                Vec::new(),
+                tabmenu::CloseWhy::KeepShells,
+            ));
+        }
         let protected = self.w.tabs.iter().filter(|tab| tab.protected).count();
         // With "Ask before closing running programs": the programs other than the shells.
         let all: Vec<usize> = (0..self.w.tabs.len()).collect();
@@ -605,7 +617,7 @@ impl App {
 
     /// Whether closing the acting window ends Patina: it is the last one, or only hidden
     /// windows stay that no later start can show again.
-    fn window_close_quits(&self) -> bool {
+    pub(crate) fn window_close_quits(&self) -> bool {
         let nothing_shown = self.parked.iter().all(|win| win.hidden());
         self.parked.is_empty() || (nothing_shown && !self.serving)
     }
@@ -622,8 +634,9 @@ impl App {
             return self.quit();
         }
         // "Quit" was answered for a quit that did not happen (another window came meanwhile):
-        // a later quit asks again.
+        // a later quit asks again; so does "Keep your shells running?".
         self.tunnels.quit_confirmed = false;
+        self.persist.answer = None;
         // Its tabs can be opened again, the first one first (the history keeps the ten newest:
         // with more tabs, the first ten).
         for index in (0..self.w.tabs.len()).rev() {
@@ -655,8 +668,15 @@ impl App {
             .max_by_key(|(_, win)| (!win.hidden(), win.serial))
             .map(|(index, _)| index)
         else {
+            // Its last tab closed: its held shells end with it, as with any closed tab (the
+            // panes are not dropped at the end, see `quit`).
+            self.persist.answer = None;
+            self.persist_release_all();
             self.stop_all_tunnels();
+            self.tmux_kill_all();
             self.view_env.pending.delete_all();
+            // What plugins stored and is not yet written (as `quit` does).
+            crate::plugin::store::flush_all();
             return iced::exit();
         };
         // Tunnels belong to the application: the consoles of its tabs hide, the tunnels run on.
@@ -682,6 +702,8 @@ impl App {
         // Its tabs go with it: their shells end (and broadcasts only they took part in).
         drop(closed);
         self.prune_input_lines();
+        // tmux connections without tabs now detach.
+        self.tmux_prune_links();
         Task::batch([settings, close])
     }
 
@@ -760,6 +782,11 @@ impl App {
         let Some(index) = self.tab_index(id) else {
             return Task::none();
         };
+        // tmux keeps a session's windows in one Patina window.
+        if self.w.tabs[index].tmux.is_some() {
+            self.show_toast(tr("Not available in tmux tabs.").to_owned());
+            return Task::none();
+        }
         let alone = self.w.tabs.len() == 1;
         match to {
             // Its window already is "that tab".
@@ -928,9 +955,12 @@ impl App {
             .windows()
             .find(|win| win.window == Some(id))
             .map_or_else(|| self.tab(), Win::tab);
-        Self::tab_title(tab, self.settings.extras.tab_name_from_host)
-            .unwrap_or(crate::APP_TITLE)
-            .to_owned()
+        // Screen sharing pickers and task bars show it too: masked in presentation mode.
+        self.present_text(
+            Self::tab_title(tab, self.settings.extras.tab_name_from_host)
+                .unwrap_or(crate::APP_TITLE)
+                .to_owned(),
+        )
     }
 
     /// Every window has the same theme.
@@ -1026,6 +1056,8 @@ impl Win {
             self.window_width,
             meter,
         );
+        let hint =
+            hint + titlebar::items_space(&self.plugin_items, self.window_width, meter + hint).1;
         // The pills next to the meter, as the header lays them out (`titlebar::view`).
         let (automatic, tunnels) = &self.header_pills;
         let automatic = titlebar::automatic_space(*automatic, self.window_width, meter + hint);

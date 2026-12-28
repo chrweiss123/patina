@@ -14,13 +14,12 @@
 //! text fields are applied after a pause in typing, when the page is left and
 //! when the dialog closes (`State::finish`).
 
+use crate::present_view::{text, text_input};
 use std::collections::BTreeSet;
 use std::path::Path;
 
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{
-    button, column, container, responsive, row, scrollable, space, text, text_input,
-};
+use iced::widget::{button, column, container, responsive, row, scrollable, space};
 use iced::{Alignment, Background, Border, Element, Length, Size, Subscription, Task};
 
 use crate::config::{
@@ -39,6 +38,7 @@ use crate::settings_hosts;
 use crate::settings_index;
 use crate::settings_keys;
 use crate::settings_layouts;
+use crate::settings_library;
 use crate::settings_meter;
 use crate::settings_pages;
 use crate::settings_plugins;
@@ -49,6 +49,8 @@ use crate::settings_selections;
 use crate::settings_snippets;
 use crate::settings_transfer;
 use crate::settings_tunnels;
+use crate::settings_vpn;
+use crate::settings_workspaces;
 use crate::theme::{self, dim, ButtonKind};
 use crate::tip;
 use crate::update_check::ManualCheck;
@@ -87,17 +89,24 @@ pub enum Category {
     Layouts,
     Hosts,
     Tunnels,
+    Vpn,
+    /// Remote access: paired devices, relays, sharing (see `remote/`).
+    Remote,
     Extras,
     Keys,
     Rules,
+    /// Team libraries (see `settings_library.rs`).
+    Library,
     Plugins,
+    /// The AI assistant (see `settings_ai.rs`).
+    Ai,
     Transfer,
     /// Always the last page.
     Policy,
 }
 
 impl Category {
-    pub const ALL: [Category; 15] = [
+    pub const ALL: [Category; 19] = [
         Category::General,
         Category::Appearance,
         Category::Terminal,
@@ -107,10 +116,14 @@ impl Category {
         Category::Layouts,
         Category::Hosts,
         Category::Tunnels,
+        Category::Vpn,
+        Category::Remote,
         Category::Extras,
         Category::Keys,
         Category::Rules,
+        Category::Library,
         Category::Plugins,
+        Category::Ai,
         Category::Transfer,
         Category::Policy,
     ];
@@ -127,10 +140,14 @@ impl Category {
             Category::Layouts => "Layouts",
             Category::Hosts => "Hosts & Broadcast",
             Category::Tunnels => "Tunnels",
+            Category::Vpn => "VPN",
+            Category::Remote => "Remote access",
             Category::Extras => "Extras",
             Category::Keys => "Keyboard shortcuts",
             Category::Rules => "Rules",
+            Category::Library => "Team library",
             Category::Plugins => "Plugins",
+            Category::Ai => "AI assistant",
             Category::Transfer => "Export & Import",
             Category::Policy => "Policy",
         }
@@ -153,10 +170,14 @@ impl Category {
             Category::Layouts => Glyph::SplitBeside,
             Category::Hosts => Glyph::Server,
             Category::Tunnels => Glyph::Tunnel,
+            Category::Vpn => Glyph::Lock,
+            Category::Remote => Glyph::Devices,
             Category::Extras => Glyph::Sparkle,
             Category::Keys => Glyph::Keyboard,
             Category::Rules => Glyph::Rule,
+            Category::Library => Glyph::Disk,
             Category::Plugins => Glyph::Bolt,
+            Category::Ai => Glyph::Cpu,
             Category::Transfer => Glyph::Swap,
             Category::Policy => Glyph::Shield,
         }
@@ -170,6 +191,7 @@ pub enum Change {
     LogLevel(crate::config::LogLevelSetting),
     CheckUpdates(bool),
     RestoreSession(bool),
+    PersistentSessions(bool),
     SingleInstance(bool),
     /// The dropdown window's height and width, in percent of the screen.
     DropdownHeight(u32),
@@ -203,6 +225,11 @@ pub enum Change {
     KittyKeyboard(bool),
     /// The prompt's `user@host` in bold colour and in the pane's header row.
     HighlightUserHost(bool),
+    /// Log highlighting in panes whose profile has no value of its own.
+    LogHighlight(bool),
+    /// Git info in the header row of local panes.
+    GitInfo(bool),
+    CsvFormulaGuard(bool),
     ShellIntegration(bool),
     /// New panes start with the input editor.
     EditorEnabled(bool),
@@ -227,6 +254,8 @@ pub enum Change {
     RecordingRedact(crate::evidence::redact::Category, bool),
     /// The own redaction patterns.
     RecordingRedactPatterns(Vec<String>),
+    /// A category presentation mode masks, or not.
+    PresentationMask(crate::evidence::redact::Category, bool),
     HostsSshConfig(bool),
     HostsLists(bool),
     HostsHistory(bool),
@@ -234,6 +263,12 @@ pub enum Change {
     HostsPerTab(u32),
     HostsLayout(GroupLayout),
     HostsKeepEnded(bool),
+    // Shared ssh connections
+    HostsShare(bool),
+    /// The keep time of an unused shared connection, in seconds.
+    HostsShareKeep(u32),
+    /// The host patterns that never share.
+    HostsShareExcept(String),
     BroadcastGroupsDefault(bool),
     LivePattern(String),
     ConfirmCommands(Vec<String>),
@@ -266,6 +301,12 @@ pub enum Change {
     },
     /// Show every context menu entry again.
     MenuShowAll,
+    /// The semantic search on or off.
+    SearchEnabled(bool),
+    /// The AI provider (its id) that makes the semantic search's embeddings.
+    SearchProvider(String),
+    /// The semantic search's embedding model.
+    SearchModel(String),
 }
 
 impl Change {
@@ -277,6 +318,7 @@ impl Change {
             Change::LogLevel(value) => settings.general.log_level = value,
             Change::CheckUpdates(value) => settings.general.check_updates = value,
             Change::RestoreSession(value) => settings.general.restore_session = value,
+            Change::PersistentSessions(value) => settings.general.persistent_sessions = value,
             Change::SingleInstance(value) => settings.general.single_instance = value,
             Change::DropdownHeight(value) => settings.dropdown.height = value,
             Change::DropdownWidth(value) => settings.dropdown.width = value,
@@ -300,6 +342,9 @@ impl Change {
             Change::ImagesSsh(value) => settings.terminal.images_ssh = value,
             Change::KittyKeyboard(value) => settings.terminal.kitty_keyboard = value,
             Change::HighlightUserHost(value) => settings.terminal.highlight_user_host = value,
+            Change::LogHighlight(value) => settings.terminal.log_highlight = value,
+            Change::GitInfo(value) => settings.terminal.git_info = value,
+            Change::CsvFormulaGuard(value) => settings.terminal.csv_formula_guard = value,
             Change::ShellIntegration(value) => settings.shell.integration = value,
             Change::EditorEnabled(value) => settings.editor.enabled = value,
             Change::EditorSuggestions(value) => settings.editor.suggestions = value,
@@ -323,6 +368,13 @@ impl Change {
                     .collect();
             }
             Change::RecordingRedactPatterns(value) => settings.recording.redact_patterns = value,
+            Change::PresentationMask(category, on) => {
+                settings.presentation.mask = crate::present_settings::ticked(
+                    std::mem::take(&mut settings.presentation.mask),
+                    category,
+                    on,
+                );
+            }
             Change::HostsSshConfig(value) => settings.hosts.ssh_config = value,
             Change::HostsLists(value) => settings.hosts.lists = value,
             Change::HostsHistory(value) => settings.hosts.history = value,
@@ -330,6 +382,10 @@ impl Change {
             Change::HostsPerTab(value) => settings.hosts.per_tab = value,
             Change::HostsLayout(value) => settings.hosts.layout = value,
             Change::HostsKeepEnded(value) => settings.hosts.keep_ended_connections = value,
+            // Shared ssh connections
+            Change::HostsShare(value) => settings.hosts.share_connections = value,
+            Change::HostsShareKeep(value) => settings.hosts.share_keep_seconds = value,
+            Change::HostsShareExcept(value) => settings.hosts.share_except = value,
             Change::BroadcastGroupsDefault(value) => settings.broadcast.groups_default = value,
             Change::LivePattern(value) => settings.broadcast.live_pattern = value,
             Change::ConfirmCommands(value) => settings.broadcast.confirm_commands = value,
@@ -381,6 +437,9 @@ impl Change {
                 .menu
                 .hidden
                 .retain(|id| !crate::menu::is_hideable(id)),
+            Change::SearchEnabled(value) => settings.search.enabled = value,
+            Change::SearchProvider(value) => settings.search.provider = value,
+            Change::SearchModel(value) => settings.search.model = value,
         }
         settings.clamped()
     }
@@ -419,12 +478,24 @@ pub enum Message {
     Hosts(settings_hosts::Msg),
     /// A message of the "Tunnels" page.
     Tunnels(settings_tunnels::Msg),
+    /// A message of the "VPN" page.
+    Vpn(settings_vpn::Msg),
+    /// A message of the "Sharing" section of the "Remote access" page.
+    Sharing(crate::remote::share::settings::Msg),
+    /// A message of the "Remote access" page (its devices sections).
+    RemoteDevices(crate::remote::devices::page::Msg),
+    /// A message of the "Remote access" page (its relay sections).
+    RemotePaths(crate::remote::paths::page::Msg),
+    /// A message of the "Team library" page.
+    Library(settings_library::Msg),
     /// A message of the "Profiles" page.
     Profiles(settings_profiles::Msg),
     /// A message of the "Snippets" page.
     Snippets(settings_snippets::Msg),
     /// A message of the "Layouts" page.
     Layouts(settings_layouts::Msg),
+    /// A message of the "Workspaces" section on the "Layouts" page.
+    Workspaces(settings_workspaces::Msg),
     /// A message of the "Performance meter" page.
     Meter(settings_meter::Msg),
     /// A message of the "Extras" page.
@@ -433,6 +504,10 @@ pub enum Message {
     Rules(settings_rules::Msg),
     /// A message of the "Plugins" page.
     Plugins(settings_plugins::Msg),
+    /// A message of the "AI assistant" page.
+    Ai(crate::settings_ai::Msg),
+    /// A message of the "Semantic search" section of the "AI assistant" page.
+    Search(crate::settings_search::Msg),
     /// A message of the broadcast sections of the "Hosts & Broadcast" page (saved selections).
     Selections(settings_selections::Msg),
     /// A message of the "Input editor" section of the "Terminal" page (its history).
@@ -469,6 +544,8 @@ pub enum Outcome {
     /// Something for the plugins (installing, removing, rights): files and the runtime are the
     /// application's.
     Plugins(settings_plugins::Request),
+    /// Something for the AI assistant (its file, the keyring, requests are the application's).
+    Ai(crate::settings_ai::Request),
     /// Something for the broadcast (the saved selections changed): its file is the
     /// application's.
     Broadcast(settings_selections::Request),
@@ -476,6 +553,16 @@ pub enum Outcome {
     Editor(settings_editor::Request),
     /// Something for the export or import (the files are the application's).
     Transfer(settings_transfer::Request),
+    /// "Delete search index…" was confirmed (the index is the application's).
+    DeleteSearchIndex,
+    /// Something for the VPN profiles (their file and keys are the application's).
+    Vpn(settings_vpn::Request),
+    /// Something for the paired devices (the registry is the application's).
+    RemoteDevices(crate::remote::devices::page::Request),
+    /// Something for the relays and the direct path (`relays.toml` is the application's).
+    RemotePaths(crate::remote::paths::page::Request),
+    /// Something for the team libraries (their clones and state are the application's).
+    Library(settings_library::Request),
 }
 
 /// Text typed into the number fields that has not (yet) become a valid value.
@@ -511,6 +598,8 @@ pub struct State {
     pub snippets: settings_snippets::State,
     /// State of the "Layouts" page (the selected layout, its name being edited).
     pub layouts: settings_layouts::State,
+    /// State of the "Workspaces" section on the "Layouts" page.
+    pub workspaces: settings_workspaces::State,
     /// State of the "Performance meter" page (text being edited, what the machine has).
     pub meter: settings_meter::State,
     /// State of the "Extras" page (the word separators being typed).
@@ -519,6 +608,10 @@ pub struct State {
     pub rules: settings_rules::State,
     /// State of the "Plugins" page (the path typed, the review, what the application shows).
     pub plugins: settings_plugins::State,
+    /// State of the "AI assistant" page (the form; the application fills in what it shows).
+    pub ai: crate::settings_ai::State,
+    /// State of the "Semantic search" section of the "AI assistant" page.
+    pub semsearch: crate::settings_search::State,
     /// State of the broadcast sections of the "Hosts & Broadcast" page (saved selections; the
     /// application fills in its list).
     pub selections: settings_selections::State,
@@ -527,6 +620,13 @@ pub struct State {
     pub editor: settings_editor::State,
     /// State of the "Export & Import" page (the areas and paths, what the application shows).
     pub transfer: settings_transfer::State,
+    pub vpn: settings_vpn::State,
+    pub sharing: crate::remote::share::settings::State,
+    /// The devices sections of the "Remote access" page (what the application shows).
+    pub remote_devices: crate::remote::devices::page::State,
+    /// The relay sections of the "Remote access" page.
+    pub remote_paths: crate::remote::paths::page::State,
+    pub library: settings_library::State,
     /// A list box to scroll (its id and offset) because its selection moved out of view.
     reveal: Option<(&'static str, f32)>,
     /// The pages whose "Advanced" block is open (all closed at every opening of the dialog).
@@ -563,13 +663,21 @@ impl State {
             profiles: settings_profiles::State::new(),
             snippets: settings_snippets::State::new(),
             layouts: settings_layouts::State::new(),
+            workspaces: settings_workspaces::State::new(),
             meter: settings_meter::State::new(),
             extras: settings_extras::State::default(),
             rules: settings_rules::State::default(),
             plugins: settings_plugins::State::default(),
+            ai: crate::settings_ai::State::default(),
+            semsearch: crate::settings_search::State::default(),
             selections: settings_selections::State::default(),
             editor: settings_editor::State::default(),
             transfer: settings_transfer::State::default(),
+            vpn: settings_vpn::State::default(),
+            sharing: crate::remote::share::settings::State::default(),
+            remote_devices: crate::remote::devices::page::State::default(),
+            remote_paths: crate::remote::paths::page::State::default(),
+            library: settings_library::State::default(),
             reveal: None,
             advanced: BTreeSet::new(),
             scroll_to: Vec::new(),
@@ -597,9 +705,11 @@ impl State {
         step(&mut out, current, |s| self.profiles.flush(s));
         step(&mut out, current, |s| self.snippets.flush(s));
         step(&mut out, current, |s| self.layouts.flush(s));
+        step(&mut out, current, |s| self.workspaces.flush(s));
         step(&mut out, current, |s| self.tunnels.flush(s));
         step(&mut out, current, |s| self.meter.flush(s));
         step(&mut out, current, |s| self.extras.flush(s));
+        step(&mut out, current, |s| self.sharing.flush(s));
         step(&mut out, current, |s| self.commit_ui_scale(s));
         out
     }
@@ -694,7 +804,10 @@ impl State {
                         }
                         Category::Profiles => self.profiles.open(base),
                         Category::Snippets => self.snippets.open(base),
-                        Category::Layouts => self.layouts.open(base),
+                        Category::Layouts => {
+                            self.layouts.open(base);
+                            self.workspaces.open(base);
+                        }
                         Category::Tunnels => self.tunnels.open(base),
                         Category::Meter => self.meter.open(base),
                         Category::Extras => self.extras.open(),
@@ -745,6 +858,15 @@ impl State {
                 }
                 applied.map_or(Outcome::Nothing, Outcome::Apply)
             }
+            Message::Workspaces(msg) => {
+                let before = (self.workspaces.selected, current.workspaces.list.len());
+                let applied = self.workspaces.update(msg, current);
+                let count = applied.as_ref().unwrap_or(current).workspaces.list.len();
+                if (self.workspaces.selected, count) != before {
+                    self.reveal = self.workspaces.reveal(count);
+                }
+                applied.map_or(Outcome::Nothing, Outcome::Apply)
+            }
             Message::Tunnels(msg) => {
                 let before = (self.tunnels.selected, current.tunnels.list.len());
                 let applied = self.tunnels.update(msg, current);
@@ -756,6 +878,10 @@ impl State {
             }
             Message::Meter(msg) => self
                 .meter
+                .update(msg, current)
+                .map_or(Outcome::Nothing, Outcome::Apply),
+            Message::Sharing(msg) => self
+                .sharing
                 .update(msg, current)
                 .map_or(Outcome::Nothing, Outcome::Apply),
             Message::Extras(msg) => self
@@ -779,10 +905,31 @@ impl State {
                 .plugins
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Plugins),
+            Message::Ai(msg) => self.ai.update(msg).map_or(Outcome::Nothing, Outcome::Ai),
+            Message::Search(msg) => {
+                if self.semsearch.update(msg) {
+                    Outcome::DeleteSearchIndex
+                } else {
+                    Outcome::Nothing
+                }
+            }
             Message::Transfer(msg) => self
                 .transfer
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Transfer),
+            Message::Vpn(msg) => self.vpn.update(msg).map_or(Outcome::Nothing, Outcome::Vpn),
+            Message::RemoteDevices(msg) => self
+                .remote_devices
+                .update(msg)
+                .map_or(Outcome::Nothing, Outcome::RemoteDevices),
+            Message::RemotePaths(msg) => self
+                .remote_paths
+                .update(msg)
+                .map_or(Outcome::Nothing, Outcome::RemotePaths),
+            Message::Library(msg) => self
+                .library
+                .update(msg)
+                .map_or(Outcome::Nothing, Outcome::Library),
             Message::SearchInput(text) => {
                 self.hits = settings_index::search(&text);
                 self.search = text;
@@ -912,6 +1059,7 @@ impl State {
         self.profiles.settings_reloaded(settings);
         self.snippets.settings_reloaded(settings);
         self.layouts.settings_reloaded(settings);
+        self.workspaces.settings_reloaded(settings);
         self.tunnels.settings_reloaded(settings);
         self.meter.settings_reloaded(settings);
         self.extras.settings_reloaded();
@@ -930,6 +1078,7 @@ impl State {
             self.profiles.subscription().map(Message::Profiles),
             self.snippets.subscription().map(Message::Snippets),
             self.layouts.subscription().map(Message::Layouts),
+            self.workspaces.subscription().map(Message::Workspaces),
             self.tunnels.subscription().map(Message::Tunnels),
             self.meter.subscription().map(Message::Meter),
             self.extras.subscription().map(Message::Extras),
@@ -1217,7 +1366,11 @@ impl State {
             Category::Meter => settings_meter::view(&self.meter, settings),
             Category::Profiles => settings_profiles::view(&self.profiles, settings),
             Category::Snippets => settings_snippets::view(&self.snippets, settings),
-            Category::Layouts => settings_layouts::view(&self.layouts, settings),
+            Category::Layouts => settings_layouts::view(
+                &self.layouts,
+                settings,
+                settings_workspaces::view(&self.workspaces, settings),
+            ),
             // One "Advanced" block for the hosts and the broadcast sections, at the end.
             Category::Hosts => column![
                 settings_hosts::view_main(&self.hosts, settings),
@@ -1239,10 +1392,28 @@ impl State {
             .width(Length::Fill)
             .into(),
             Category::Tunnels => settings_tunnels::view(&self.tunnels, settings),
+            Category::Vpn => settings_vpn::view(&self.vpn),
+            Category::Remote => {
+                let mut sections = crate::remote::devices::page::sections(&self.remote_devices);
+                sections.push(crate::remote::share::settings::sharing_section(
+                    &self.sharing,
+                    settings,
+                ));
+                sections.extend(crate::remote::paths::page::sections(&self.remote_paths));
+                crate::settings_pages::page(sections)
+            }
+            Category::Library => settings_library::view(&self.library),
             Category::Extras => settings_extras::view(&self.extras, settings, keymap),
             Category::Keys => settings_keys::view(&self.keys, keymap).map(Message::Keys),
             Category::Rules => settings_rules::view(&self.rules, settings),
             Category::Plugins => settings_plugins::view(&self.plugins, settings),
+            Category::Ai => column![
+                crate::settings_ai::view(&self.ai),
+                crate::settings_search::view(&self.semsearch, &self.ai.data, settings),
+            ]
+            .spacing(dim::space_xxl())
+            .width(Length::Fill)
+            .into(),
             Category::Transfer => settings_transfer::view(&self.transfer),
             Category::Policy => settings_policy::view(),
         }
@@ -1509,6 +1680,10 @@ mod tests {
                 Box::new(|s| s.general.restore_session = false),
             ),
             (
+                Change::PersistentSessions(true),
+                Box::new(|s| s.general.persistent_sessions = true),
+            ),
+            (
                 Change::SingleInstance(false),
                 Box::new(|s| s.general.single_instance = false),
             ),
@@ -1606,6 +1781,14 @@ mod tests {
                 Box::new(|s| s.terminal.highlight_user_host = false),
             ),
             (
+                Change::GitInfo(false),
+                Box::new(|s| s.terminal.git_info = false),
+            ),
+            (
+                Change::CsvFormulaGuard(false),
+                Box::new(|s| s.terminal.csv_formula_guard = false),
+            ),
+            (
                 Change::ShellIntegration(false),
                 Box::new(|s| s.shell.integration = false),
             ),
@@ -1674,6 +1857,18 @@ mod tests {
             (
                 Change::HostsKeepEnded(false),
                 Box::new(|s| s.hosts.keep_ended_connections = false),
+            ),
+            (
+                Change::HostsShare(false),
+                Box::new(|s| s.hosts.share_connections = false),
+            ),
+            (
+                Change::HostsShareKeep(900),
+                Box::new(|s| s.hosts.share_keep_seconds = 900),
+            ),
+            (
+                Change::HostsShareExcept("db-*".into()),
+                Box::new(|s| s.hosts.share_except = "db-*".into()),
             ),
             (
                 Change::BroadcastGroupsDefault(false),
@@ -2199,7 +2394,8 @@ mod tests {
         let free = disabled(crate::policy::Policy::unrestricted());
         let held = disabled(crate::policy::Policy::strictest());
         crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
-        assert_eq!(held, free + 1);
+        // The update check and persistent sessions.
+        assert_eq!(held, free + 2);
     }
 
     #[test]
@@ -2429,7 +2625,7 @@ mod tests {
             slots.iter().filter(|slot| slot.kind == kind).count()
         };
         let general = slots_of(&mut state, Category::General, &settings);
-        // Language (3) and dropdown screen (5) segments, five switches; the log level and one
+        // Language (3) and dropdown screen (5) segments, six switches; the log level and one
         // switch are in the closed "Advanced" block.
         assert_eq!(
             count(&general, focus::Kind::Radio) - Category::ALL.len(),
@@ -2437,8 +2633,8 @@ mod tests {
         );
         assert_eq!(
             count(&general, focus::Kind::Press),
-            5 + 1 + 1 + 1,
-            "five switches, \"Check for updates now\", the \"Advanced\" header and the close button"
+            6 + 1 + 1 + 1,
+            "six switches, \"Check for updates now\", the \"Advanced\" header and the close button"
         );
         state.advanced.insert(Category::General);
         let general = slots_of(&mut state, Category::General, &settings);
@@ -2447,7 +2643,7 @@ mod tests {
             3 + 5 + 5,
             "with the log level"
         );
-        assert_eq!(count(&general, focus::Kind::Press), 6 + 1 + 1 + 1);
+        assert_eq!(count(&general, focus::Kind::Press), 7 + 1 + 1 + 1);
         let appearance = slots_of(&mut state, Category::Appearance, &settings);
         assert_eq!(
             count(&appearance, focus::Kind::Radio) - Category::ALL.len(),
@@ -2599,6 +2795,8 @@ mod tests {
             Category::Profiles => Some(Message::Profiles(settings_profiles::Msg::Add)),
             Category::Snippets => Some(Message::Snippets(settings_snippets::Msg::Add)),
             Category::Tunnels => Some(Message::Tunnels(settings_tunnels::Msg::Add)),
+            Category::Layouts => Some(Message::Workspaces(settings_workspaces::Msg::Add)),
+            Category::Ai => Some(Message::Ai(crate::settings_ai::Msg::Add)),
             _ => None,
         };
         match add.map(|add| state.update(add, settings, &Keymap::default())) {
@@ -2863,6 +3061,28 @@ mod tests {
                     "{category:?}: the row “{}” has no line in settings_index::ENTRIES",
                     seen.label
                 );
+            }
+        }
+        focus::clear(Scope::Settings);
+    }
+
+    /// Row labels and headings read alike on every page: a capital first letter, no final
+    /// period or colon (hints carry the sentences).
+    #[test]
+    fn the_labels_of_the_pages_share_one_form() {
+        use settings_pages::RecordKind;
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        let dir = crate::test_dir::TempDir::new();
+        for category in Category::ALL {
+            for seen in every_row_of(category, &dir) {
+                if matches!(seen.kind, RecordKind::Row | RecordKind::Section) {
+                    let label = &seen.label;
+                    assert!(
+                        label.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit())
+                            && !label.ends_with(['.', ':']),
+                        "{category:?}: “{label}”"
+                    );
+                }
             }
         }
         focus::clear(Scope::Settings);
@@ -3230,10 +3450,14 @@ mod tests {
                 "Layouts",
                 "Hosts & Broadcast",
                 "Tunnels",
+                "VPN",
+                "Remote access",
                 "Extras",
                 "Keyboard shortcuts",
                 "Rules",
+                "Team library",
                 "Plugins",
+                "AI assistant",
                 "Export & Import",
                 "Policy"
             ]

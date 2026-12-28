@@ -747,12 +747,14 @@ pub fn fetch_all(ctx: &Ctx, repos: &[RepoView]) -> Vec<(String, Result<Index, Re
 /// Downloads a plugin file of `repo` and checks it against its entry (size, checksum,
 /// signature, key, manifest). Refused before any request: a repository or plugin the system
 /// policy does not allow, an older version than `installed_version`, a plugin this Patina
-/// cannot run, a signing key other than the one remembered for the plugin. Nothing is written.
+/// cannot run, a signing key other than the one remembered for the plugin (without a remembered
+/// one: `installed_key`, the installed version's). Nothing is written.
 pub fn download(
     ctx: &Ctx,
     repo: &RepoView,
     entry: &IndexEntry,
     installed_version: Option<&str>,
+    installed_key: Option<&str>,
 ) -> Result<Vec<u8>, RepoError> {
     ctx.allowed(repo, RepoWhat::Plugin)?;
     if let Err(reason) = ctx.policy.check_plugin(&entry.name, Some(&entry.key)) {
@@ -780,6 +782,7 @@ pub fn download(
         .map_err(|error| RepoError::Io(error.to_string()))?;
     if keys
         .get(&entry.name)
+        .or(installed_key)
         .is_some_and(|known| known != entry.key)
     {
         return Err(RepoError::PluginKeyChanged);
@@ -983,9 +986,16 @@ mod tests {
         assert!(cached[0].2.is_none());
         // Downloaded: the bytes of the file, nothing written.
         let entry = &index.entries[0];
-        let bytes = download(&ctx, &views[0], entry, None).unwrap();
+        let bytes = download(&ctx, &views[0], entry, None, None).unwrap();
         assert_eq!(bytes, files[&entry.file]);
         assert!(!dir.path().join("plugins").exists());
+        // Without a remembered key, the installed version's key decides: another one is refused.
+        let other_key = TestKey::new(9).key_line();
+        assert_eq!(
+            download(&ctx, &views[0], entry, Some("0.0.1"), Some(&other_key)),
+            Err(RepoError::PluginKeyChanged)
+        );
+        assert!(download(&ctx, &views[0], entry, Some("0.0.1"), Some(&entry.key)).is_ok());
         // Never fetched: nothing to show.
         let other = view(
             "other",
@@ -1023,7 +1033,7 @@ mod tests {
             .unwrap();
         // A list and a signature get the short timeout, a plugin file the long one.
         assert_eq!(*net.totals.lock().unwrap(), [SMALL.total, SMALL.total]);
-        assert!(download(&ctx, &team, &index.entries[0], None).is_ok());
+        assert!(download(&ctx, &team, &index.entries[0], None, None).is_ok());
         assert_eq!(net.totals.lock().unwrap().last(), Some(&PLUGIN_TOTAL));
         let cached = |view: &RepoView| load_cached(dir.path(), std::slice::from_ref(view));
         assert!(matches!(cached(&team)[0].1, RepoState::Fetched { .. }));
@@ -1157,17 +1167,20 @@ mod tests {
         flipped[last] ^= 0x01;
         server.set_file(&path, 200, flipped);
         assert_eq!(
-            download(&ctx, &mine, &entry, None),
+            download(&ctx, &mine, &entry, None, None),
             Err(RepoError::Checksum)
         );
         // Shorter, longer.
         server.set_file(&path, 200, good[..good.len() - 1].to_vec());
-        assert_eq!(download(&ctx, &mine, &entry, None), Err(RepoError::Size));
+        assert_eq!(
+            download(&ctx, &mine, &entry, None, None),
+            Err(RepoError::Size)
+        );
         let mut longer = good.clone();
         longer.extend_from_slice(b"extra");
         server.set_file(&path, 200, longer);
         assert_eq!(
-            download(&ctx, &mine, &entry, None),
+            download(&ctx, &mine, &entry, None, None),
             Err(RepoError::TooLarge)
         );
         assert!(!dir.path().join("plugins").exists());
@@ -1185,7 +1198,7 @@ mod tests {
         };
         server.set_file(&path, 200, unsigned);
         assert_eq!(
-            download(&ctx, &mine, &unsigned_entry, None),
+            download(&ctx, &mine, &unsigned_entry, None, None),
             Err(RepoError::Unsigned)
         );
         let foreign = TestKey::new(9).plugin(V1, &wasm());
@@ -1196,7 +1209,7 @@ mod tests {
         };
         server.set_file(&path, 200, foreign);
         assert_eq!(
-            download(&ctx, &mine, &foreign_entry, None),
+            download(&ctx, &mine, &foreign_entry, None, None),
             Err(RepoError::PluginKey)
         );
         server.set_file(&path, 200, good);
@@ -1205,10 +1218,10 @@ mod tests {
             ..entry.clone()
         };
         assert_eq!(
-            download(&ctx, &mine, &other_rights, None),
+            download(&ctx, &mine, &other_rights, None, None),
             Err(RepoError::ManifestMismatch("rights"))
         );
-        assert!(download(&ctx, &mine, &entry, None).is_ok());
+        assert!(download(&ctx, &mine, &entry, None, None).is_ok());
     }
 
     #[test]
@@ -1244,7 +1257,7 @@ mod tests {
         );
         let requests = server.seen().len();
         assert_eq!(
-            download(&ctx, &mine, entry, Some("2.0.0")),
+            download(&ctx, &mine, entry, Some("2.0.0"), None),
             Err(RepoError::Downgrade)
         );
         assert_eq!(server.seen().len(), requests, "no request for a downgrade");
@@ -1254,7 +1267,7 @@ mod tests {
             ..entry.clone()
         };
         assert_eq!(
-            download(&ctx, &mine, &future, None),
+            download(&ctx, &mine, &future, None, None),
             Err(RepoError::NeedsPatina("99.0.0".into()))
         );
         assert_eq!(server.seen().len(), requests);
@@ -1317,7 +1330,7 @@ mod tests {
                 from: "1.0.0".into()
             }
         );
-        let bytes = download(&ctx, &mine, entry, Some("1.0.0")).unwrap();
+        let bytes = download(&ctx, &mine, entry, Some("1.0.0"), None).unwrap();
         let old = crate::plugin::manifest::parse(V1).unwrap();
         let review =
             crate::plugin::install::inspect_bytes(&bytes, Path::new("repo"), dir.path()).unwrap();
@@ -1353,6 +1366,7 @@ mod tests {
                 )
                 .def,
             ],
+            trusted: Default::default(),
         };
         let company = PolicyRepo {
             name: "Company".into(),
@@ -1444,7 +1458,7 @@ mod tests {
             .unwrap();
         let requests = server.seen().len();
         assert!(matches!(
-            download(&ctx, &mine, &index.entries[0], None),
+            download(&ctx, &mine, &index.entries[0], None, None),
             Err(RepoError::Policy(_))
         ));
         assert_eq!(server.seen().len(), requests);

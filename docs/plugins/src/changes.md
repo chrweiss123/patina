@@ -1,7 +1,7 @@
 # API versions and changes
 
-The plugin API has a version (`api` in the manifest and in every request). Patina only raises
-it for changes a plugin could not ignore; additions that old plugins can safely ignore come
+The plugin API has a version (`api` in the manifest and in every request): 1, 2 or 3. Patina
+only raises it for changes a plugin could not ignore; additions that old plugins can safely ignore come
 without a new version. Patina runs plugins of every API version it knows.
 
 | Patina | API | SDK | What came |
@@ -10,6 +10,103 @@ without a new version. Patina runs plugins of every API version it knows.
 | 0.9.0 | 2 | 0.2 | HTTPS requests through Patina (`network`, `[network]`, `refresh`, `fetched`), an API token (`[secret]`), data channels (`channel.publish`, `channel.read`, `reads`) |
 | 0.11.0 | 2 | 0.3 | rules: `rule.events` (`rule_event` call) and `rule.suggest` (`rules` call); the system policy |
 | 0.12.0 | 2 | 0.4 | settings fields (`[[setting]]`, `settings` in requests), secret settings fields (`"secret": "<key>"`), plugin repositories, `patina --plugin-tool` |
+| 2.0.0 | 3 | 0.6 | timers and the clock, a key-value store, larger network answers with gzip, notices, the header element, desktop notifications (`notify`), host extras, sidebars and forms (`panel`), save and open dialogs; for API 2 too: `pane.git`, the Git repository of the focused pane (`git` in `command`, `status` and `refresh` requests) |
+
+## Patina 2.0: API 3
+
+A new API version: a plugin asks for it with `api = 3`. Plugins of API 1 and 2 run unchanged;
+every field, call and limit below applies only to a plugin whose manifest says `api = 3`. How
+to move a plugin over: [Migration from API 2 to API 3](migration-v3.md).
+
+**Patina version.** API 3 needs Patina 2.0 or newer; older versions refuse the manifest. A
+repository entry of an API 3 plugin gets `min_patina` 2.0.0 (written by
+`patina --plugin-tool index`).
+
+**Manifest.**
+
+- `api = 3`.
+- `timer_min_interval`: the shortest interval of the plugin's timers, 1 to 31536000 seconds
+  (default 1). [Timers](timers.md)
+- `[network]`: `max_response_mib` (1 to 64, default 16), `timeout` (1 to 300 seconds, default
+  60), `connect_timeout` (1 to 300, default 10). [Network in API 3](network-v3.md)
+- `[[panel]]` (at most 8): `id`, `title`, `title_de`; comes with the right `panel`.
+  [Sidebars](panels.md)
+
+**Rights.**
+
+- `notify`: desktop notifications. [Display](display.md#desktop-notifications)
+- `panel`: sidebars of its own. [Sidebars](panels.md)
+- `status` now also covers the header element of the plugin.
+- Both new rights are low-risk; like every right the manifest asks for, they are ticked in the
+  install review. A system policy can deny them (`deny_rights`).
+
+**Calls.**
+
+- `start`: once after the plugin is loaded (Patina's start, install, update, switched on).
+- `timer`: a tick of one of its timers; the request has `timer` (the name).
+- `panel`: opening a sidebar and everything the user does in it; the request has `panel` (the
+  sidebar's id) and `event` (`open`, `click`, `select`, `row_action`, `filter`, `form_change`,
+  `form_submit`, `form_cancel`).
+- `file`: the outcome of a save or open dialog; the request has `file` (`op`, `result`,
+  `name`, `text` or `base64`, `state`).
+- `fetched` may now follow `timer`, `start` and `panel` calls too (`for`).
+
+**Request fields.**
+
+- `now_ms` (every request): the time, UTC, in milliseconds since 1970.
+- `tz` (every request): `name` (IANA, when known) and `offset_secs`.
+- `timer`, `panel`, `event`, `file`: see the calls above.
+
+**Answer fields.**
+
+- `timers`: `[{"name", "every_secs"}]` starts, changes (`every_secs`) or stops (`0`) timers; in
+  the answer to every call except `hosts`, and not in an answer with `fetch`.
+- Actions `notice` (`text`, `level`, `secs`, `action`), `header` (`text`, `icon`, `level`,
+  `tip`, `click`, `secs`; `null` removes it), `notify` (`title`, `body`).
+- `file`: `{"save": {"name", "text" | "base64"}}` or `{"open": {"extensions", "max_bytes",
+  "binary"}}`, with an optional `state`.
+- `hosts` entries: `subtitle`, `severity` (`none`, `info`, `warning`, `critical`), `badge`.
+  [Host extras](host-extras.md)
+- The answer to a `panel` call: `panel` (the tree of elements, with `form` elements) and
+  `actions` (`open_host`, `input`, `command`, `open_panel`, and `notice`, `header`, `notify` as
+  elsewhere), `timers` as in other answers. [Sidebars](panels.md),
+  [Forms](forms.md)
+- Requests (`fetch`): `timeout` and `connect_timeout` per request, 1 to 300 seconds.
+- An `error` answer to a command shows as a notice with the level `error` (still not a
+  failure).
+
+**Host functions.** The module may import five functions of its key-value store from module
+`patina` (`store_get`, `store_set`, `store_delete`, `store_keys`, `store_clear`); they are the
+only imports allowed, and only with `api = 3`. [Storage](storage.md)
+
+**Limits:** larger answers, responses, timeouts and request rates, and limits for timers, the
+store, notices, sidebars, forms and files; all on [Limits](limits.md).
+
+**Also new in Patina 2.0, for every API:**
+
+- **Trusted sources.** Users can mark a repository or a signing key as trusted; plugins from it
+  install and update without the rights review. [Your own repository](repository.md#a-repository-users-trust)
+- **The review ticks every right the manifest asks for** (except what the system policy denies);
+  an update signed with the same key ticks its new rights.
+- Plugin files up to 32 MiB and modules up to 16 MiB (before: 8 and 4 MiB); up to 128
+  installed plugins (before: 32).
+
+**SDK 0.6:** `API` = 3; `Request::now_ms`, `tz`, `timer`, `panel_event()`, `form_event()`;
+`Call::Start`, `Call::Timer`, `Call::Panel`, `Call::File`; `Response::timer`, `notice`, `header`,
+`panel`, `save_text`, `save_bytes`, `open_file`; the modules `store`, `display`, `panel`, `form`
+and `file`; `Fetch::timeout`, `connect_timeout`; `Host::subtitle`, `severity`.
+
+## Patina 2.0: within API 2
+
+- **The right `pane.git`**: `command`, `status` and `refresh` requests carry
+  `git` with the branch, the upstream and the remote's host and path of the focused local pane.
+  Patina 1.0 and older refuse a manifest with this right, so a repository entry of such a
+  plugin needs Patina 2.0 (`min_patina` 2.0.0). See [Rights](rights.md#panegit).
+- **SDK 0.5:** `Request::git`, `PaneGit` (with `remote_branch()`), `GitRemote`.
+- **A new example:** [github](examples/github.md), the pull request and CI status of the
+  pane's branch.
+
+Plugins of 1.0 run unchanged.
 
 ## Patina 0.12
 

@@ -1,0 +1,49 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The user's side of the CI job "Upgrade from 1.x" (run as root in a container, from the
+# checkout).
+#   before <old version>  puts the files of testdata/upgrade/1.0.1/ (what Patina 1.0.1 wrote)
+#                         into a new home folder and checks that the installed Patina is <old>
+#   after <new version>   checks that the installed Patina is <new>, that it reads those files
+#                         without a problem (patina --check-config) and that it changed none
+# The package manager steps are in .github/workflows/ci.yml.
+set -eu
+
+usage='Usage: upgrade-check.sh <before|after> <version>'
+step=${1:?$usage}
+version=${2:?$usage}
+home="$PWD/upgrade-home"
+export HOME="$home"
+unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
+
+sums() {
+    (cd "$home" && find . -type f -exec sha256sum {} + | sort)
+}
+
+case "$step" in
+    before)
+        rm -rf "$home"
+        mkdir -p "$home/.config" "$home/.local/share"
+        cp -r testdata/upgrade/1.0.1/config "$home/.config/patina"
+        cp -r testdata/upgrade/1.0.1/data "$home/.local/share/patina"
+        chmod -R go-rwx "$home"
+        test "$(patina --version)" = "patina $version"
+        sums > upgrade-sums
+        ;;
+    after)
+        test "$(patina --version)" = "patina $version"
+        patina --check-config
+        # Without diff (not in every image): the lists, shown when they differ.
+        sums > upgrade-sums-after
+        if [ "$(sha256sum < upgrade-sums)" != "$(sha256sum < upgrade-sums-after)" ]; then
+            cat upgrade-sums upgrade-sums-after
+            echo "::error::the upgrade or the check changed the user's files"
+            exit 1
+        fi
+        echo "Patina $version reads the files of 1.0.1 without a problem and left them alone."
+        ;;
+    *)
+        echo "$usage" >&2
+        exit 2
+        ;;
+esac

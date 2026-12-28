@@ -1,16 +1,17 @@
 # Rights
 
-A plugin lists the rights it wants in `rights` of its manifest. At install the user sees each
-one with a switch and can take any of them back later. Patina checks the granted rights at
+A plugin lists the rights it wants in `rights` of its manifest. At install the user confirms
+them once, as a list (each one ticked, with a switch), and can take any of them back later.
+There are no further questions per function or per call. Patina checks the granted rights at
 every action: what the plugin was not granted, it does not get. An action without its right is
 refused and written to the action log as "refused".
 
 ## All rights
 
-| Right | API | At install | What the plugin gets |
+| Right | API | Low-risk | What the plugin gets |
 |---|---|---|---|
 | `palette` | 1 | on | its `[[command]]`s in the command palette (always shown with the plugin's name) |
-| `status` | 1 | on | a short hint in the header |
+| `status` | 1 | on | a short hint in the header; with API 3 an element of its own there ([Notices, header element](display.md)) |
 | `hosts` | 1 | on | a host source for quick connect and the host lists |
 | `snippets` | 1 | on | snippets in the palette (they never press Enter) |
 | `screen.read` | 1 | **off** | in command calls only: the visible text and the selection of the active pane, whether it is live and its host |
@@ -20,11 +21,28 @@ refused and written to the action log as "refused".
 | `channel.read` | 2 | on | the channels of other plugins it lists in `reads` that the user approved |
 | `rule.events` | 2 | **off** | events of the user's rules whose action names the plugin |
 | `rule.suggest` | 2 | on | suggest rules; the user accepts each one, and they never run without asking |
-| `files` | – | never | known, always refused in this version |
+| `pane.git` | 2 (Patina 2.0) | **off** | the Git repository of the focused local pane: branch, upstream, remote host and path |
+| `notify` | 3 | on | desktop notifications, named with the plugin ([Desktop notifications](display.md#desktop-notifications)) |
+| `panel` | 3 | on | sidebars of its own (`[[panel]]`), drawn by Patina; see [Sidebars](panels.md) |
+| `files` | – | never | known, always refused in this version (a save or open dialog needs no right: [Files](files.md)) |
 | `programs` | – | never | known, always refused in this version |
 
-Every server of `[network]` also starts off. Channels in `reads` start on (reading shares
-nothing with the outside).
+At install every right the manifest asks for, every server of `[network]` and every channel in
+`reads` is ticked: the review is the one confirmation, and the user can untick anything before
+pressing Install (and switch it off later). An update signed with the same key keeps what the
+user switched off and ticks what is new. Only an update from another publisher (a changed key,
+or unsigned where a signed version was) starts with the low-risk rights ("on" above) and every
+server off. The system policy can deny rights and servers; those are never ticked.
+
+From a **trusted source** (a repository or a signing key the user marked as trusted) a plugin
+installs and updates without the review: it gets every right, server and channel its manifest
+asks for, except what the policy denies and what the user switched off for the installed
+version. The rights stay visible on its tile and its page, where the user can switch them off
+as always. See [Your own repository](repository.md#a-repository-users-trust).
+
+Some features of API 3 need no right at all, because they reach nothing outside the plugin or
+the user confirms each use: timers and the clock, the key-value store, notices, host extras,
+forms inside a sidebar and the save and open dialogs.
 
 ## The rights in detail
 
@@ -37,7 +55,8 @@ The commands of `[[command]]` appear in the palette with the plugin's name. Runn
 
 The answer may hold a `status` action: a hint in the header for 1 to 300 seconds, at most 80
 characters, at most one per second. With `status_interval` the plugin also gets a `status` call
-every N seconds.
+every N seconds. With API 3 the same right gives the plugin a [header element](display.md#header-element)
+of its own (text, icon, colour, tooltip, a click).
 
 ```json
 {"actions":[{"status":{"text":"3 open alarms","secs":35}}]}
@@ -87,7 +106,7 @@ A command's answer may type text:
 - `text`: not empty, at most 4096 bytes, no control characters except line break and tab, no
   characters that hide or reorder text. The SDK's `sendable()` cleans a text.
 - `enter: true` presses Enter after it. Think twice: the user cannot review the line first.
-- At most 4 actions per answer and 5 sends per 10 seconds.
+- At most 4 actions per answer (API 3: 64) and 5 sends per 10 seconds.
 - A live pane, or several panes (broadcast), always asks the user first, showing the whole text.
 
 ### `network`
@@ -102,10 +121,53 @@ See [Data channels](channels.md).
 
 See [Rules](rules.md).
 
+### `notify`
+
+API 3: desktop notifications, with the plugin's title in front, at most 10 a minute. See
+[Desktop notifications](display.md#desktop-notifications).
+
+### `panel`
+
+API 3: sidebars of its own, declared with `[[panel]]` (the right and the tables come together).
+Patina draws them; their answers may open a pane to a host, put a line into the input editor,
+run one of the plugin's commands (with that command's rights) or show another of its sidebars.
+See [Sidebars](panels.md).
+
+### `pane.git`
+
+`command`, `status` and `refresh` calls carry `git`: the Git repository of the focused pane's
+folder, as Patina read it with read-only git commands (Patina 2.0; Rust: `request.git`).
+
+```json
+{"api":2,"call":"status","lang":"en",
+ "git":{"branch":"feature/x","upstream":"feature/x","remote":{"host":"github.com","path":"owner/repo"}}}
+```
+
+| Member | What it is |
+|---|---|
+| `branch` | the local branch; missing when HEAD is detached |
+| `upstream` | the name of the upstream branch on its remote, without the remote's name (`feature/x`, not `origin/feature/x`); missing without an upstream |
+| `remote` | the remote of the upstream, else `origin`: `host` (a lowercase DNS name without port and user) and `path` (without leading or trailing `/` and without `.git`, such as `owner/repo`); missing when there is no such remote or its URL is not an http(s), ssh, scp-like or git URL |
+
+Credentials in a remote's URL never reach the plugin. `git` is missing without the right, when
+the focused pane is a remote (ssh) pane, when its folder is not in a repository, and when the
+user switched Patina's Git info off (`git_info`, Settings → Terminal). It is never in
+`fetched`, `hosts`, `snippets`, `rules` or `rule_event` calls: keep what you need in the
+`state` of a request. Patina 1.0 and older refuse a manifest with this right; a repository
+entry of such a plugin gets `min_patina` 2.0.0. See [github](examples/github.md).
+
+Every hand-over is in the action log. With `network` the plugin can send the repository path
+and branch to its servers; the review says so, but the combination is not marked powerful (no
+screen text is involved).
+`patina --check-plugin` hands such a plugin a sample repository (`github.com`,
+`octocat/hello-world`, branch `main`), so the check shows the requests it would ask for.
+
 ## Powerful plugins
 
-A plugin with `screen.read` and `pane.send` (it can read a terminal and type into one), or with
-`screen.read` and `network` (it can send what it read to its servers), is marked **powerful**
+A plugin with `screen.read` and `pane.send` (it can read a terminal and type into one), with
+`screen.read` and `network` (it can send what it read to its servers), or with API 3 with
+`screen.read` and `channel.publish` (what a command read can stay in its
+[store](storage.md) until a background call publishes it), is marked **powerful**
 everywhere: in the review, on its tile and in its palette commands. Ask for this combination
 only if your plugin cannot work without it; many users will not grant it.
 
@@ -116,5 +178,9 @@ The user may switch any right off, and an administrator can deny rights for ever
 
 - No `screen.read`: `selection` and `screen` are missing. Say so in a hint instead of guessing.
 - No `network`: requests are refused (`"error": "refused"`). Publish or show the problem.
-- No `status`: a status action is refused. Do not rely on it to report errors from commands;
-  `{"error": "…"}` always reaches the user.
+- No `status`: a status action and the header element are refused. Do not rely on them to
+  report errors from commands; `{"error": "…"}` always reaches the user, and with API 3 a
+  `notice` does too (it needs no right).
+- No `notify`: desktop notifications are refused; show a notice instead.
+- No `panel`: the sidebars have no palette entry and their calls do not come; keep the
+  plugin's commands useful without them.

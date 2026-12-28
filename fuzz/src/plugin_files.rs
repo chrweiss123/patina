@@ -50,6 +50,8 @@ fn request_to(host: &HostEntry, secret: SecretRef) -> RawRequest {
         headers: Vec::new(),
         body: None,
         secret,
+        timeout: None,
+        connect_timeout: None,
     }
 }
 
@@ -327,7 +329,7 @@ pub fn plugin_fetch(data: &[u8]) {
             },
         ),
     ];
-    let Ok(Some(fetch)) = api::parse_fetch(data) else {
+    let Ok(Some(fetch)) = api::parse_fetch(data, 3) else {
         return;
     };
     assert!(!fetch.requests.is_empty() && fetch.requests.len() <= net::MAX_FETCHES);
@@ -397,6 +399,7 @@ pub fn plugin_fetch(data: &[u8]) {
 /// (valid ssh targets, snippets that never press Enter, few actions, harmless text to send).
 pub fn plugin_output(data: &[u8]) {
     use crate::plugin::api::{self, Action, Call, Output};
+    use crate::plugin::display;
     let calls = [
         Call::Command {
             id: "x".into(),
@@ -408,9 +411,23 @@ pub fn plugin_output(data: &[u8]) {
         Call::Refresh,
         Call::RuleEvent(Box::default()),
         Call::Rules,
+        Call::Timer {
+            name: "poll".into(),
+        },
+        Call::Start,
     ];
-    for call in &calls {
-        let Ok(output) = api::parse_output(call, data, "fuzz", "Fuzz") else {
+    // API 3: the timers of an answer keep to their names, count and the minimum asked for.
+    if let Ok(specs) = crate::plugin::timer::parse(data, 5) {
+        assert!(specs.len() <= crate::plugin::timer::MAX_TIMERS);
+        for spec in &specs {
+            assert!(valid_name(&spec.name), "{:?}", spec.name);
+            assert!(
+                spec.every == 0 || (5..=*crate::plugin::timer::SECS.end()).contains(&spec.every)
+            );
+        }
+    }
+    for (call, plugin_api) in calls.iter().flat_map(|call| [(call, 2), (call, 3)]) {
+        let Ok(output) = api::parse_output(call, data, "fuzz", "Fuzz", plugin_api) else {
             continue;
         };
         match output {
@@ -445,7 +462,12 @@ pub fn plugin_output(data: &[u8]) {
                 }
             }
             Output::Actions(actions) => {
-                assert!(actions.len() <= api::MAX_ACTIONS);
+                let most = if plugin_api >= 3 {
+                    api::MAX_ACTIONS_V3
+                } else {
+                    api::MAX_ACTIONS
+                };
+                assert!(actions.len() <= most);
                 for action in &actions {
                     match action {
                         Action::Send { text, .. } => {
@@ -465,14 +487,68 @@ pub fn plugin_output(data: &[u8]) {
                         }
                         Action::Publish { channel, data } => {
                             assert!(call.may_publish(), "a command or rule event publishes");
+                            assert!(!call.may_send(), "a call that publishes also sends");
                             assert!(crate::plugin::valid_name(channel), "{channel:?}");
                             let json = serde_json::to_vec(data).unwrap();
                             assert!(json.len() <= crate::plugin::channels::MAX_DATA);
+                        }
+                        Action::Notice(notice) => {
+                            assert!(plugin_api >= 3, "a notice of API {plugin_api}");
+                            assert!(!notice.text.is_empty());
+                            assert!(
+                                notice.text.chars().count()
+                                    <= display::MAX_NOTICE_CHARS * display::RAW_FACTOR
+                            );
+                            assert!(!notice.text.chars().any(crate::cleantext::is_hidden));
+                            assert!(display::NOTICE_SECS.contains(&notice.secs));
+                            if let Some((label, click)) = &notice.action {
+                                assert!(!label.is_empty());
+                                assert!(label.chars().count() <= display::MAX_LABEL_CHARS);
+                                check_click(click);
+                            }
+                        }
+                        Action::Header(header) => {
+                            assert!(plugin_api >= 3, "a header element of API {plugin_api}");
+                            if let Some(header) = header {
+                                assert!(!header.text.is_empty() || header.icon.is_some());
+                                assert!(
+                                    header.text.chars().count()
+                                        <= display::MAX_HEADER_CHARS * display::RAW_FACTOR
+                                );
+                                assert!(!header.text.chars().any(crate::cleantext::is_hidden));
+                                assert!(header
+                                    .icon
+                                    .is_none_or(|icon| display::ICONS.contains(&icon)));
+                                if let Some(tip) = &header.tip {
+                                    assert!(
+                                        tip.chars().count()
+                                            <= display::MAX_TIP_CHARS * display::RAW_FACTOR
+                                    );
+                                }
+                                if let Some(click) = &header.click {
+                                    check_click(click);
+                                }
+                            }
+                        }
+                        Action::Notify(desktop) => {
+                            assert!(plugin_api >= 3, "a notification of API {plugin_api}");
+                            assert!(!desktop.title.is_empty());
+                            for part in [&desktop.title, &desktop.body] {
+                                assert!(!part.contains(['<', '>', '&', '\n']));
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+/// A click of a notice or header element names one command or panel with a valid name.
+fn check_click(click: &crate::plugin::display::Click) {
+    use crate::plugin::display::Click;
+    match click {
+        Click::Command(id) | Click::Panel(id) => assert!(valid_name(id), "{id:?}"),
     }
 }
 
@@ -490,7 +566,7 @@ fn check_index_entry(entry: &repo::IndexEntry) {
     if let Some(text) = &entry.description_de {
         check_text(text, manifest::MAX_DESCRIPTION);
     }
-    assert!((1..=2).contains(&entry.api));
+    assert!(entry.api >= 1);
     let rights: BTreeSet<Right> = entry.rights.iter().copied().collect();
     assert_eq!(rights.len(), entry.rights.len(), "a right twice");
     assert!(entry.network.len() <= net::MAX_HOSTS);
@@ -631,4 +707,117 @@ pub fn plugin_settings(data: &[u8]) {
     assert_eq!(again.values, loaded.values);
     assert!(again.problems.is_empty(), "{:?}", again.problems);
     check(&again.values);
+}
+
+/// A plugin sidebar's answer (plugin API 3): what is accepted keeps the limits the view relies
+/// on (element and row counts, one cell per column, texts without hidden characters, valid
+/// ids), its actions are harmless (valid ssh targets, a line for the input without control
+/// characters), and arranging any table by any column and filter shows each row at most once.
+pub fn plugin_ui_tree(data: &[u8]) {
+    use crate::plugin::ui::{self, Element, Line, PanelAction, Sort};
+    use std::collections::HashSet;
+    let Ok(answer) = ui::parse_answer(data) else {
+        return;
+    };
+    let clean_line = |text: &str| {
+        assert!(
+            !text
+                .chars()
+                .any(|c| c == '\n' || crate::cleantext::is_hidden(c)),
+            "{text:?}"
+        );
+    };
+    for action in &answer.actions {
+        match action {
+            PanelAction::OpenHost { name, user, .. } => {
+                assert!(crate::hosts::validate_host(name) && !name.starts_with('-'));
+                if let Some(user) = user {
+                    assert!(crate::hosts::validate_user(user) && !user.starts_with('-'));
+                }
+            }
+            PanelAction::Input(text) => {
+                assert!(ui::input_text_ok(text));
+                assert!(!text.contains('\n') && !text.contains('\r'));
+            }
+            PanelAction::Command(id) | PanelAction::OpenPanel(id) => {
+                assert!(crate::plugin::valid_name(id))
+            }
+            // Shown texts are one line without hidden characters (`display.rs` cleans them).
+            PanelAction::Notice(notice) => clean_line(&notice.text),
+            PanelAction::Header(header) => {
+                if let Some(header) = header {
+                    clean_line(&header.text);
+                }
+            }
+            PanelAction::Notify(desktop) => clean_line(&desktop.title),
+        }
+    }
+    assert!(answer.actions.len() <= ui::MAX_ACTIONS);
+    let Some(tree) = answer.tree else {
+        return;
+    };
+    let clean = |text: &str, lines: bool| {
+        assert!(
+            !text
+                .chars()
+                .any(|c| crate::cleantext::is_hidden(c) && !(lines && c == '\n')),
+            "{text:?}"
+        );
+        assert!(text.chars().filter(|c| *c != '\n').count() <= ui::MAX_TEXT);
+    };
+    fn count(elements: &[Element], depth: usize) -> usize {
+        assert!(depth <= ui::MAX_DEPTH + 1);
+        elements
+            .iter()
+            .map(|element| match element {
+                Element::Row(children) | Element::Section { children, .. } => {
+                    1 + count(children, depth + 1)
+                }
+                _ => 1,
+            })
+            .sum()
+    }
+    assert!(count(&tree.elements, 0) <= ui::MAX_ELEMENTS);
+    let mut rows = 0;
+    for table in tree.tables() {
+        assert!(ui::valid_id(&table.id));
+        assert!(!table.columns.is_empty() && table.columns.len() <= ui::MAX_COLUMNS);
+        rows += table.rows.len();
+        let mut keys = HashSet::new();
+        for row in &table.rows {
+            assert_eq!(row.cells.len(), table.columns.len());
+            assert!(keys.insert(row.key.as_str()), "two rows with one key");
+            for cell in &row.cells {
+                clean(&cell.text, false);
+            }
+            for action in table.actions_of(row) {
+                assert!(ui::valid_id(&action.id));
+            }
+        }
+        let filter = String::from_utf8_lossy(&data[..data.len().min(3)]).into_owned();
+        let folded: HashSet<String> = table
+            .rows
+            .iter()
+            .filter_map(|row| row.group.clone())
+            .take(1)
+            .collect();
+        for column in 0..=table.columns.len() {
+            for descending in [false, true] {
+                let sort = Some(Sort { column, descending });
+                for (filter, folded) in [("", &HashSet::new()), (filter.as_str(), &folded)] {
+                    let lines = ui::arrange(table, sort, filter, folded);
+                    let mut seen = HashSet::new();
+                    for line in &lines {
+                        if let Line::Row(index) = line {
+                            assert!(*index < table.rows.len() && seen.insert(*index));
+                        }
+                    }
+                    if filter.is_empty() && folded.is_empty() {
+                        assert_eq!(seen.len(), table.rows.len());
+                    }
+                }
+            }
+        }
+    }
+    assert!(rows <= ui::MAX_ROWS);
 }

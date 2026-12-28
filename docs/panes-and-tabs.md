@@ -53,7 +53,10 @@ a new or another window, close others, close to the right, close.
   disconnected.
 - The dot in front of a tab title shows its state: green for an ordinary tab,
   copper for a host group or a tab that broadcasts, red for a tab with
-  [live hosts](live-hosts.md).
+  [live hosts](live-hosts.md) (red wins). A tab with panes in a broadcast also
+  shows how many of them receive in a small copper chip (not when pinned).
+- Dragging a tab: Esc cancels. An empty tab name brings the automatic title
+  back.
 - Name, colour, pinned and protected are saved with the
   [session](session.md).
 

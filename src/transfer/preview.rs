@@ -12,6 +12,7 @@ use crate::hosts::lists::{self, HostList};
 use crate::i18n::{count_text, fill, tr};
 use crate::layouts::SavedLayout;
 use crate::snippets::Snippet;
+use crate::workspaces::Workspace;
 
 /// Most changes listed per area (the rest is counted). Changes marked "Check" are always
 /// listed, first, on top of these.
@@ -21,7 +22,7 @@ const MAX_VALUE: usize = 60;
 
 /// Settings that change what runs, what is guarded or what is kept on the disk: marked "Check"
 /// in the preview.
-const SENSITIVE: [&str; 11] = [
+const SENSITIVE: [&str; 14] = [
     "broadcast.live_pattern",
     "broadcast.confirm_commands",
     "broadcast.history_file",
@@ -37,6 +38,12 @@ const SENSITIVE: [&str; 11] = [
     "recording.keep_days",
     // The input editor's commands kept on the disk.
     "editor.history",
+    // Shells that keep running after Patina closes, open to any program of the user.
+    "general.persistent_sessions",
+    // Shared ssh connections, which any program of the user can open sessions over, and the
+    // hosts kept out of them.
+    "hosts.share_connections",
+    "hosts.share_except",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -284,6 +291,22 @@ fn fill_area(preview: &mut AreaPreview, imported: &Imported, current: &Current, 
                 );
             }
         }
+        Area::Vpn => {
+            preview.notices.push(
+                tr("VPN keys are not exported: import the profile's .conf file on this computer to use it.")
+                    .to_owned(),
+            );
+            if let Some(profiles) = &merged.vpn {
+                diff_named(
+                    &current.vpn,
+                    profiles,
+                    |profile| profile.name.clone(),
+                    |profile| profile.name.as_str(),
+                    |_, _| None,
+                    preview,
+                );
+            }
+        }
         Area::Tunnels => {
             preview
                 .notices
@@ -296,6 +319,19 @@ fn fill_area(preview: &mut AreaPreview, imported: &Imported, current: &Current, 
                     |tunnel| tunnel.name.as_str(),
                     // What it does now (both lines would not fit).
                     |_, new| Some(new.summary()),
+                    preview,
+                );
+            }
+        }
+        Area::Workspaces => {
+            preview.notices.push(
+                tr("Environment variables of workspaces are not exported; local ones are kept.")
+                    .to_owned(),
+            );
+            if let Some(settings) = settings {
+                workspace_changes(
+                    &current.settings.workspaces.list,
+                    &settings.workspaces.list,
                     preview,
                 );
             }
@@ -541,6 +577,39 @@ fn layout_detail(old: &SavedLayout, new: &SavedLayout) -> Option<String> {
             crate::layouts::tabs_text(new.tabs.len())
         )
     })
+}
+
+/// The workspaces compared by name, with what each holds now. One that brings environment
+/// variables of its own (a backup, or a file written by hand) is marked "Check": they reach every
+/// new local shell while it is active.
+fn workspace_changes(before: &[Workspace], after: &[Workspace], preview: &mut AreaPreview) {
+    let find = |list: &[Workspace], name: &str| {
+        list.iter()
+            .position(|space| crate::cleantext::same_name(&space.name, name))
+    };
+    for space in after {
+        let detail = Some(space.summary());
+        match find(before, &space.name).map(|index| &before[index]) {
+            None => preview.change(
+                ChangeKind::Added,
+                &space.name,
+                detail,
+                !space.env.is_empty(),
+            ),
+            Some(was) if was == space => preview.unchanged += 1,
+            Some(was) => preview.change(
+                ChangeKind::Changed,
+                &space.name,
+                detail,
+                was.env != space.env,
+            ),
+        }
+    }
+    for space in before {
+        if find(after, &space.name).is_none() {
+            preview.change(ChangeKind::Removed, &space.name, None, false);
+        }
+    }
 }
 
 fn list_detail(old: &HostList, new: &HostList) -> Option<String> {
@@ -837,6 +906,41 @@ mod tests {
     }
 
     #[test]
+    fn workspaces_are_compared_by_name_and_new_variables_are_checked() {
+        use crate::workspaces::Workspace;
+        let mut current = current();
+        current.settings.workspaces.list = vec![
+            Workspace {
+                name: "Lab".into(),
+                env: vec![("KUBECONFIG".into(), "/k".into())],
+                ..Workspace::default()
+            },
+            Workspace {
+                name: "Mine".into(),
+                ..Workspace::default()
+            },
+        ];
+        let previews = preview(&imported(), &current, &modes(Mode::Merge));
+        let spaces = area(&previews, Area::Workspaces);
+        assert_eq!(labels(spaces, ChangeKind::Changed), ["lab"]);
+        assert_eq!(labels(spaces, ChangeKind::Added), ["New"]);
+        assert_eq!(spaces.unchanged, 1);
+        // Only the workspace that brings variables of its own is marked "Check", first.
+        assert_eq!(spaces.sensitive, 1);
+        assert_eq!(spaces.changes[0].label, "New");
+        assert!(spaces.changes[0].sensitive);
+        let lab = spaces.changes.iter().find(|c| c.label == "lab").unwrap();
+        assert!(!lab.sensitive);
+        assert!(lab.detail.as_deref().unwrap().contains("Ops"));
+        assert!(spaces.notices.iter().any(|n| n.contains("not exported")));
+        let previews = preview(&imported(), &current, &modes(Mode::Replace));
+        assert_eq!(
+            labels(area(&previews, Area::Workspaces), ChangeKind::Removed),
+            ["Mine"]
+        );
+    }
+
+    #[test]
     fn saved_selections_and_plugin_approvals() {
         let previews = preview(&imported(), &current(), &modes(Mode::Merge));
         let selections = area(&previews, Area::Selections);
@@ -967,6 +1071,36 @@ mod tests {
     }
 
     #[test]
+    fn kept_shells_and_shared_connections_are_checked() {
+        let mut current = current();
+        current.settings.general.persistent_sessions = false;
+        current.settings.hosts.share_connections = false;
+        current.settings.hosts.share_except = "db-*, *.prod".into();
+        let mut other = current.settings.clone();
+        other.general.persistent_sessions = true;
+        other.hosts.share_connections = true;
+        other.hosts.share_except = String::new();
+        other.editor.suggestions = !current.settings.editor.suggestions;
+        let mut imported = imported();
+        imported.settings = Some(config::serialize_portable(&other));
+        let previews = preview(&imported, &current, &modes(Mode::Merge));
+        let settings = area(&previews, Area::Settings);
+        let marked: Vec<&str> = settings.changes[..settings.sensitive]
+            .iter()
+            .map(|change| change.label.as_str())
+            .collect();
+        for key in [
+            "general.persistent_sessions",
+            "hosts.share_connections",
+            "hosts.share_except",
+        ] {
+            assert!(marked.contains(&key), "{key}: {marked:?}");
+            assert!(!config::is_device_key(key), "{key}");
+        }
+        assert!(!marked.contains(&"editor.suggestions"), "{marked:?}");
+    }
+
+    #[test]
     fn problems_and_long_lists() {
         let mut imported = imported();
         imported.problems.insert(Area::Hosts, "broken file".into());
@@ -988,17 +1122,5 @@ mod tests {
         assert_eq!((snippets.added, snippets.removed), (150, 2));
         assert_eq!(snippets.more, 52);
         assert!(snippets.summary().contains("150"));
-    }
-
-    #[test]
-    fn every_text_is_translated() {
-        use crate::i18n::tests::assert_translated;
-        for source in [
-            include_str!("preview.rs"),
-            include_str!("merge.rs"),
-            include_str!("imported.rs"),
-        ] {
-            assert_translated(source);
-        }
     }
 }

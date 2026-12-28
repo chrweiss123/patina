@@ -69,6 +69,13 @@ fn validate_ipv6(text: &str) -> bool {
     zone_ok && address.parse::<Ipv6Addr>().is_ok()
 }
 
+/// Whether `name` may name a serial profile: a host name without IPv6 (1 to 253 characters
+/// from `A-Z a-z 0-9 . - _`, no label starting with `-`), so a serial console can stand where
+/// a host does (a pane's connection, a session, a layout) and passes the same checks.
+pub fn validate_profile_name(name: &str) -> bool {
+    !name.contains(':') && !name.starts_with('[') && validate_host(name)
+}
+
 /// Whether `user` may be passed as a login name: 1 to 64 characters from
 /// `A-Z a-z 0-9 . _ -`, not starting with `-`.
 pub fn validate_user(user: &str) -> bool {
@@ -110,6 +117,20 @@ fn lookup_own_user() -> Option<String> {
 
 /// `pw_name` of the effective user (`getpwuid_r`), as UTF-8.
 fn passwd_name() -> Option<String> {
+    passwd_field(|entry| entry.pw_name)?.into_string().ok()
+}
+
+/// `pw_dir` of the effective user (`getpwuid_r`), when it is absolute: the home directory ssh
+/// itself uses for `~/.ssh/config` and `~` in its configuration (it may differ from `$HOME`).
+pub fn passwd_home() -> Option<std::path::PathBuf> {
+    passwd_field(|entry| entry.pw_dir)
+        .map(std::path::PathBuf::from)
+        .filter(|home| home.is_absolute())
+}
+
+/// One string field of the effective user's entry in the user database (`getpwuid_r`).
+fn passwd_field(field: fn(&libc::passwd) -> *mut libc::c_char) -> Option<std::ffi::OsString> {
+    use std::os::unix::ffi::OsStrExt;
     let mut size = 1024;
     while size <= 64 * 1024 {
         let mut buffer = vec![0 as libc::c_char; size];
@@ -132,12 +153,13 @@ fn passwd_name() -> Option<String> {
             size *= 2;
             continue;
         }
-        if result != 0 || found.is_null() || entry.pw_name.is_null() {
+        let text = field(&entry);
+        if result != 0 || found.is_null() || text.is_null() {
             return None;
         }
-        // SAFETY: `pw_name` is non-null and points to a NUL-terminated string in `buffer`.
-        let name = unsafe { std::ffi::CStr::from_ptr(entry.pw_name) };
-        return name.to_str().ok().map(str::to_owned);
+        // SAFETY: the field is non-null and points to a NUL-terminated string in `buffer`.
+        let text = unsafe { std::ffi::CStr::from_ptr(text) };
+        return Some(std::ffi::OsStr::from_bytes(text.to_bytes()).to_owned());
     }
     None
 }
@@ -146,6 +168,14 @@ fn passwd_name() -> Option<String> {
 /// - `Connect::Ssh`: `ssh [-l user] -- host`
 /// - `Connect::Tsh`: `tsh ssh [-l user] -- host` (`-l` is `tsh ssh`'s short form
 ///   of `--login`; `--` ends the options there as well)
+/// - `Connect::Mosh`: `mosh -- [user@]host` (mosh has no `-l`; it hands `user@host` to ssh,
+///   and `--` ends its options; both names are validated, so neither can start with `-`)
+/// - `Connect::Telnet(port)`: `telnet [-l user] -- host port`
+/// - `Connect::Serial`: no program (an empty one, which never starts): Patina opens the
+///   device itself, and the callers route serial consoles to `serial_app.rs` first. The name
+///   is still checked.
+///
+/// Whether mosh or telnet is installed is not checked here (see `conntype::require`).
 ///
 /// The user is `user_override` if that is given and not blank, otherwise the
 /// host's own user. Exception: for hosts from `~/.ssh/config` the user of the
@@ -184,6 +214,15 @@ pub fn command(host: &Host, user_override: Option<&str>) -> Result<(String, Vec<
     let (program, mut args) = match host.connect {
         Connect::Ssh => ("ssh", Vec::new()),
         Connect::Tsh => ("tsh", vec!["ssh".to_owned()]),
+        Connect::Telnet(_) => ("telnet", Vec::new()),
+        Connect::Mosh => {
+            let target = match user {
+                Some(user) => format!("{user}@{name}"),
+                None => name.to_owned(),
+            };
+            return Ok(("mosh".to_owned(), vec!["--".to_owned(), target]));
+        }
+        Connect::Serial => return Ok((String::new(), Vec::new())),
     };
     if let Some(user) = user {
         args.push("-l".to_owned());
@@ -191,6 +230,9 @@ pub fn command(host: &Host, user_override: Option<&str>) -> Result<(String, Vec<
     }
     args.push("--".to_owned());
     args.push(name.to_owned());
+    if let Connect::Telnet(port) = host.connect {
+        args.push(port.to_string());
+    }
     Ok((program.to_owned(), args))
 }
 
@@ -356,6 +398,95 @@ mod tests {
     }
 
     #[test]
+    fn mosh_and_telnet_command_lines() {
+        let h = host(
+            "web01",
+            Some("root"),
+            SourceId::List("x".into()),
+            Connect::Mosh,
+        );
+        assert_eq!(
+            command(&h, None).unwrap(),
+            (
+                "mosh".to_owned(),
+                vec!["--".to_owned(), "root@web01".to_owned()]
+            )
+        );
+        let h = host("[fe80::1]", None, SourceId::History, Connect::Mosh);
+        assert_eq!(command(&h, None).unwrap().1, ["--", "fe80::1"]);
+        let h = host("sw01", None, SourceId::History, Connect::Telnet(23));
+        assert_eq!(
+            command(&h, None).unwrap(),
+            (
+                "telnet".to_owned(),
+                vec!["--".to_owned(), "sw01".to_owned(), "23".to_owned()]
+            )
+        );
+        assert_eq!(
+            command(&h, Some("admin")).unwrap().1,
+            ["-l", "admin", "--", "sw01", "23"]
+        );
+        let h = host("::1", None, SourceId::History, Connect::Telnet(2001));
+        assert_eq!(command(&h, None).unwrap().1, ["--", "::1", "2001"]);
+        // Option injection is refused for every connection type.
+        for connect in [Connect::Mosh, Connect::Telnet(23), Connect::Serial] {
+            let h = host("-oProxyCommand=x", None, SourceId::History, connect);
+            assert!(command(&h, None).is_err(), "{connect:?}");
+            let h = host("web01", None, SourceId::History, connect);
+            assert!(command(&h, Some("-x")).is_err(), "{connect:?}");
+        }
+        // A serial console has no program: an empty one never starts.
+        let h = host("usb0", None, SourceId::History, Connect::Serial);
+        assert_eq!(command(&h, None).unwrap(), (String::new(), Vec::new()));
+    }
+
+    /// The argument vector reaches the program as it is, without a shell: a fake `mosh` and
+    /// `telnet` write what they were given.
+    #[test]
+    fn fake_mosh_and_telnet_get_the_argument_vector() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = crate::test_dir::TempDir::new();
+        for (program, connect, expected) in [
+            ("mosh", Connect::Mosh, "--\nroot@web01\n"),
+            (
+                "telnet",
+                Connect::Telnet(2001),
+                "-l\nroot\n--\nweb01\n2001\n",
+            ),
+        ] {
+            let fake = temp.0.join(program);
+            let out = temp.0.join(format!("{program}.args"));
+            std::fs::write(
+                &fake,
+                format!(
+                    "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{}'\n",
+                    out.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(crate::conntype::available_in(
+                connect,
+                Some(temp.0.as_os_str())
+            ));
+            let h = host("web01", Some("root"), SourceId::History, connect);
+            let (name, args) = command(&h, None).unwrap();
+            assert_eq!(name, program);
+            // `subprocess::run` tries again while another test's fork holds the file open.
+            let mut run = std::process::Command::new(&fake);
+            run.args(&args);
+            let output =
+                crate::subprocess::run(&mut run, std::time::Duration::from_secs(10), 4096).unwrap();
+            assert!(output.status.success());
+            assert_eq!(
+                std::fs::read_to_string(&out).unwrap(),
+                expected,
+                "{program}"
+            );
+        }
+    }
+
+    #[test]
     fn invalid_input_is_refused() {
         let h = host(
             "-oProxyCommand=touch /tmp/x",
@@ -386,6 +517,10 @@ mod tests {
         // What the lookup finds (if anything) can be passed to ssh.
         if let Some(name) = lookup_own_user() {
             assert!(validate_user(&name), "{name:?}");
+        }
+        // The home directory from the user database is only ever an absolute path.
+        if let Some(home) = passwd_home() {
+            assert!(home.is_absolute(), "{home:?}");
         }
     }
 }

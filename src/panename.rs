@@ -2,7 +2,8 @@
 //! Pane names: sanitising, the inline rename state and the header row (pills
 //! and name) above the terminal canvas of a pane.
 
-use iced::widget::{container, mouse_area, row, text, text_input};
+use crate::present_view::{text, text_input};
+use iced::widget::{container, mouse_area, row};
 use iced::{Element, Length};
 
 use crate::i18n::tr;
@@ -76,13 +77,23 @@ pub struct Strip<'a, M> {
     pub copy_host: Option<M>,
     /// The user's note about the pane's host (Settings → Hosts & Broadcast), shown last.
     pub note: Option<&'a str>,
+    /// Started with a shared ssh connection and running: the "shared connection" pill (see
+    /// `sshmux.rs`). It never adds a header row of its own: host panes have one anyway.
+    pub shared: bool,
+    /// Connected (or about to connect) over telnet: the "Telnet – unencrypted" pill. Like
+    /// `shared`, it never adds a header row of its own: host panes have one anyway.
+    pub unencrypted: bool,
+    /// The Git info of the pane's folder (see `git_app.rs`), shown after the `user@host`.
+    pub git: Option<Element<'a, M>>,
+    /// The pane's VPN pill ("VPN: office", see `vpn_app.rs`), shown first.
+    pub vpn: Option<Element<'a, M>>,
 }
 
 /// Longest note shown in the header row; a longer one ends in "…" and shows whole as its tooltip.
 pub const NOTE_CHARS: usize = 40;
 
 /// The header row above the terminal: pills first (broadcast, live, recording, maximised), then the
-/// name, then the prompt's `user@host`, then the host's note. Without pills the name itself is a
+/// name, then the prompt's `user@host`, then the folder's Git info, then the host's note. Without pills the name itself is a
 /// pill (verdigris when focused); next to pills it is plain text, as in the drafts. While
 /// renaming, the input field takes the name's place. The row keeps its height either way.
 pub fn strip<'a, M: Clone + 'a>(
@@ -101,12 +112,19 @@ pub fn strip<'a, M: Clone + 'a>(
         user_host,
         copy_host,
         note,
+        shared,
+        unencrypted,
+        git,
+        vpn,
     } = strip;
-    let with_pills = live
+    let with_pills = vpn.is_some()
+        || live
         || broadcast.is_some()
         || recording.is_some()
         || maximised.is_some()
-        || user_host.is_some();
+        || user_host.is_some()
+        || shared
+        || unencrypted;
     let size = theme::dim::font_small();
     let name_element: Option<Element<'a, M>> = match rename {
         Some(state) => Some(
@@ -152,12 +170,27 @@ pub fn strip<'a, M: Clone + 'a>(
         (element, _, _) => element,
     };
     let mut items: Vec<Element<'a, M>> = Vec::new();
+    items.extend(vpn);
     items.extend(broadcast);
     if live {
         items.push(crate::guard::live_tag());
     }
     if let Some(stop) = recording {
         items.push(clickable_pill("REC", theme::PillKind::Live, stop));
+    }
+    if shared {
+        items.push(crate::tip::tip(
+            crate::overlay::pill(tr("shared connection"), theme::PillKind::Neutral),
+            tr("Further panes to this host use this ssh connection without logging in again. “Disconnect shared connection” ends it for all of them."),
+            crate::tip::Position::Bottom,
+        ));
+    }
+    if unencrypted {
+        items.push(crate::tip::tip(
+            crate::overlay::pill(tr("Telnet – unencrypted"), theme::PillKind::Live),
+            tr("Telnet sends everything in the clear, passwords included: anyone on the network path can read and change it. Use it only where nothing better is available."),
+            crate::tip::Position::Bottom,
+        ));
     }
     if let Some(restore) = maximised {
         items.push(clickable_pill(
@@ -186,6 +219,7 @@ pub fn strip<'a, M: Clone + 'a>(
             None => pill.into(),
         });
     }
+    items.extend(git);
     if let Some(note) = note {
         let (shown, cut) = crate::hosts::lists::shown_note(note, NOTE_CHARS);
         let label = text(shown)
@@ -268,6 +302,11 @@ mod tests {
                         user_host: Some(("admin@web-01".to_owned(), theme::PillKind::Verdigris)),
                         copy_host,
                         note: Some("rack 4"),
+                        shared: live,
+                        unencrypted: renaming,
+                        git: live
+                            .then(|| crate::git_app::header(&crate::git_info::GitInfo::default())),
+                        vpn: None,
                     },
                     |_| 0,
                 );

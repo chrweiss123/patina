@@ -60,18 +60,17 @@ pub fn core_version(text: &str) -> Option<(u64, u64, u64)> {
 }
 
 /// A version's place in the order of releases, see [`version_order`].
-type Order = ((u64, u64, u64), u64);
+type Order = ((u64, u64, u64), crate::updater::Stage);
 
-/// Where a version sorts: its [`core_version`], then a release candidate `X.Y.Z-rc.N` by
-/// its number, below its release `X.Y.Z` (the changelog has a section per candidate). Any
-/// other suffix (`0.6.0-rc1`, `0.6.0-dev`, `0.6.0+git`) counts as its release.
+/// Where a version sorts: its [`core_version`], then a pre-release `X.Y.Z-alpha.N`,
+/// `X.Y.Z-beta.N` or `X.Y.Z-rc.N` below its release `X.Y.Z`, alpha < beta < rc, each by its
+/// number (the changelog has a section per pre-release). Any other suffix (`0.6.0-rc1`,
+/// `0.6.0-dev`, `0.6.0+git`) counts as its release.
 fn version_order(text: &str) -> Option<Order> {
     let text = text.trim();
     let text = text.strip_prefix('v').unwrap_or(text);
-    if let Some((core, Some(candidate))) = crate::updater::parse_installed(text) {
-        return Some((core, candidate));
-    }
-    core_version(text).map(|core| (core, u64::MAX))
+    crate::updater::parse_installed(text)
+        .or_else(|| core_version(text).map(|core| (core, crate::updater::Stage::Release)))
 }
 
 /// Text made harmless: control characters and those that reorder or hide text removed,
@@ -710,6 +709,40 @@ This version also contains 0.5.0.
     }
 
     #[test]
+    fn alpha_and_beta_sort_below_the_candidates_and_the_release() {
+        let releases = parse("## [2.0.0] - d\n### Fixed\n- two\n## [2.0.0-rc.1] - d\n### Fixed\n- rc one\n## [2.0.0-beta.1] - d\n### Fixed\n- beta one\n## [2.0.0-alpha.2] - d\n### Fixed\n- alpha two\n## [2.0.0-alpha.1] - d\n### Added\n- alpha one\n## [1.0.0] - d\n### Added\n- one\n");
+        let numbers: Vec<_> = releases
+            .iter()
+            .map(|release| version_order(&release.version).expect("a version"))
+            .collect();
+        assert!(
+            numbers.windows(2).all(|pair| pair[0] > pair[1]),
+            "{numbers:?}"
+        );
+        // An alpha shows its own notes and those before it, never those of later stages.
+        assert_eq!(
+            versions(&latest_in(&releases, "2.0.0-alpha.1", 5)),
+            ["2.0.0-alpha.1", "1.0.0"]
+        );
+        assert_eq!(
+            versions(&entries_since_in(&releases, Some("1.0.0"), "2.0.0-alpha.1")),
+            ["2.0.0-alpha.1"]
+        );
+        assert_eq!(
+            versions(&entries_since_in(
+                &releases,
+                Some("2.0.0-alpha.1"),
+                "2.0.0-beta.1"
+            )),
+            ["2.0.0-beta.1", "2.0.0-alpha.2"]
+        );
+        assert_eq!(
+            versions(&entries_since_in(&releases, Some("2.0.0-beta.1"), "2.0.0")),
+            ["2.0.0", "2.0.0-rc.1"]
+        );
+    }
+
+    #[test]
     fn the_latest_releases_for_a_manual_look() {
         let releases = sample_releases();
         assert_eq!(
@@ -775,6 +808,7 @@ This version also contains 0.5.0.
                             | "Removed"
                             | "Fixed"
                             | "Security"
+                            | "Known limitations"
                     ),
                     "{}: unknown section {:?}",
                     release.version,

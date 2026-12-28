@@ -72,15 +72,18 @@ select.
 No. ssh (and `tsh`) are started directly, never through a shell, with the host
 and user names checked first and the host after `--`. The shell integration
 only reaches local shells: no variables, files or scripts are sent to ssh
-sessions, and nothing is installed or changed on remote hosts. See
-[Hosts](hosts.md) and [Security](security.md).
+sessions, and nothing is installed on remote hosts. Files there change only
+when you upload, rename or delete one ([Drag and drop](drag-and-drop.md),
+[File browser](file-browser.md)). See [Hosts](hosts.md) and
+[Security](security.md).
 
 ## Which network connections does Patina make?
 
-Only the update check (it can be switched off), requests of plugins to servers
-you approved, plugin repositories when you fetch from them, and the SSH
-connections and tunnels you start. There is no telemetry. See
-[Updates](updates.md) and [Security](security.md).
+Only those you start or set up: the update check (it can be switched off),
+plugins and plugin repositories, AI providers, team libraries, relays and the
+direct path of remote access, and your SSH, mosh and telnet connections,
+tunnels and VPNs. There is no telemetry. The full list is under
+[Security](security.md#network).
 
 ## F1 or a shortcut does not reach my program
 
@@ -93,8 +96,7 @@ removed in Settings → Keyboard shortcuts. See
 ## A program gets odd keys (Neovim, Helix, fish)
 
 Programs that ask for the kitty keyboard protocol get every key with its
-modifiers in that encoding; programs that do not ask get the classic keys as
-before. If a program misreads keys, switch the protocol off in Settings →
+modifiers in that encoding; programs that do not ask get the classic keys. If a program misreads keys, switch the protocol off in Settings →
 Terminal → Advanced → **Kitty keyboard protocol** (`kitty_keyboard = false` in
 `[terminal]`). Patina's shortcuts work the same either way. See
 [Settings](settings.md).
@@ -130,7 +132,7 @@ rendering** always draws in software (after a restart); for a single start use
 
 On the next start a bar offers to restore the tabs, panes, folders and hosts of
 the session that did not end cleanly; **Restore** opens them, **Dismiss** drops
-the offer. Output and commands are not kept. With "Restore session" on, the
+the offer. Output and commands are not kept. With "Restore session at startup" on, the
 session simply comes back as always. See [After a crash](session.md#after-a-crash).
 
 ## Where are plugin tokens kept?

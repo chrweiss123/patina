@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Patina - a lean terminal with split panes.
 
+mod ai;
 mod allsearch;
 mod anim;
 mod block_header;
@@ -17,21 +18,31 @@ mod broadcast_pick;
 mod broadcast_save;
 mod broadcast_saved;
 mod capture;
+mod case;
+mod case_app;
+mod case_card;
 mod changelog;
 mod cleantext;
 mod clock;
+mod cockpit;
+mod cockpit_app;
 mod colors;
 mod comfort_app;
 mod compare;
 mod compare_app;
 mod compare_card;
 mod config;
+mod config_check;
 #[cfg(test)]
 mod conformance;
 mod connection;
+mod conntype;
 mod copyfmt;
+mod cpu_time;
 mod crashlog;
 mod divider;
+mod dnd;
+mod dnd_app;
 mod done_notice;
 mod dropdown;
 mod editor;
@@ -43,10 +54,14 @@ mod evidence_list;
 mod extras;
 mod extras_app;
 mod failures;
+mod files;
+mod files_app;
 mod focus;
 mod fonts;
 mod formats;
 mod frame_pace;
+mod git_app;
+mod git_info;
 mod graphics;
 mod group;
 mod group_app;
@@ -61,6 +76,7 @@ mod hyperlinks;
 mod i18n;
 mod icons;
 mod instance;
+mod jobs;
 mod kbd_guard;
 mod keyhelp;
 mod keymap;
@@ -69,10 +85,14 @@ mod keys;
 mod kitty_app;
 mod kitty_keys;
 mod layouts;
+mod library;
+mod library_app;
 mod linkcard;
 mod links;
 mod listwindow;
 mod logging;
+mod loghl;
+mod loghl_app;
 mod menu;
 mod menu_app;
 mod meter;
@@ -91,14 +111,34 @@ mod panedrag;
 mod panegap;
 mod panelayout;
 mod panename;
+mod password;
+mod password_app;
+mod password_keyring;
+mod persist_app;
+mod persist_client;
+mod persist_daemon;
+mod persist_proto;
+mod persist_ring;
+mod persist_sock;
 mod picker;
 mod plugin;
 mod plugin_app;
+mod plugin_display;
+mod plugin_display_app;
+mod plugin_form_view;
 mod plugin_net;
+mod plugin_panel_app;
 mod plugin_rt;
 mod plugin_tool;
 mod policy;
 mod portal;
+mod present;
+mod present_app;
+#[cfg(test)]
+mod present_cover;
+mod present_menu;
+mod present_settings;
+mod present_view;
 mod profile_menu;
 mod profiles;
 mod progress;
@@ -106,6 +146,8 @@ mod quit_signal;
 mod recorder;
 mod recovery;
 mod recovery_app;
+// Remote access: paired devices (and the connection layer, live sharing)
+mod remote;
 mod render_mode;
 mod reopen;
 mod repo_client;
@@ -115,39 +157,62 @@ mod rules;
 mod rules_app;
 mod rules_editor_app;
 mod rules_suggest;
+mod runbook;
+mod runbook_card;
+mod runbooks_app;
 mod schemes;
 mod scrollback_io;
 mod search;
+mod search_index;
 mod selection_text;
+mod semsearch;
+mod semsearch_app;
+mod serial;
+mod serial_app;
+mod serial_port;
 mod session;
 mod session_state;
+mod settings_ai;
+mod settings_ai_levels;
+mod settings_conn;
 mod settings_editor;
 mod settings_extras;
 mod settings_hosts;
 mod settings_index;
 mod settings_keys;
 mod settings_layouts;
+mod settings_library;
 mod settings_meter;
 mod settings_pages;
 mod settings_plugins;
 mod settings_policy;
 mod settings_profiles;
 mod settings_rules;
+mod settings_search;
 mod settings_selections;
 mod settings_snippets;
 mod settings_transfer;
 mod settings_tunnels;
 mod settings_ui;
+mod settings_vpn;
+mod settings_workspaces;
+mod sftp;
 mod shell_modes;
 mod shellint;
+mod sidebar;
 mod snippet_card;
 mod snippet_scope;
 mod snippets;
+mod sshmux;
+mod sshmux_app;
 mod startup;
 #[cfg(test)]
 mod stress;
 mod subprocess;
 mod tabdrag;
+mod table;
+mod table_app;
+mod table_card;
 mod tabmenu;
 mod tap;
 mod terminal_settings;
@@ -162,6 +227,10 @@ mod themefile;
 mod ticker;
 mod tip;
 mod titlebar;
+mod tmux_app;
+mod tmux_cm;
+mod tmux_layout;
+mod tmux_link;
 mod toast;
 mod transfer;
 mod transfer_app;
@@ -174,16 +243,24 @@ mod urlhost;
 mod userhost;
 mod ustar;
 mod view;
+mod vpn;
+mod vpn_app;
+mod watch;
+mod watch_app;
+mod watch_card;
 mod whatsnew;
 mod windows;
+mod workspaces;
+mod workspaces_app;
 
+use crate::present_view::text;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::session::Shell;
 use alacritty_terminal::event::{Event, WindowSize};
-use alacritty_terminal::tty::Shell;
 use alacritty_terminal::vte::ansi::Rgb;
 use iced::futures::channel::mpsc::{self, UnboundedSender};
 use iced::futures::StreamExt;
@@ -191,7 +268,7 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::canvas::{Cache, Canvas};
 use iced::widget::pane_grid::{self, Axis, Direction, PaneGrid};
-use iced::widget::{column, container, keyed, stack, text};
+use iced::widget::{column, container, keyed, stack};
 use iced::{Border, Color, Element, Length, Padding, Size, Subscription, Task, Theme};
 use theme::PaneKind;
 
@@ -222,6 +299,7 @@ fn same_config(a: &config::Settings, b: &config::Settings) -> bool {
     a.snippets = b.snippets.clone();
     a.rules = b.rules.clone();
     a.tunnels = b.tunnels.clone();
+    a.workspaces = b.workspaces.clone();
     a.layouts.list = b.layouts.list.clone();
     a == *b
 }
@@ -327,6 +405,14 @@ mod debug_panic {
 }
 
 fn main() -> iced::Result {
+    // The session service (persistent sessions): nothing else of the program runs.
+    if let Some(code) = persist_daemon::run_from_args(std::env::args_os().skip(1)) {
+        std::process::exit(code);
+    }
+    // The start helper of a VPN pane: sets up its namespaces, then becomes the shell.
+    if let Some(code) = vpn::ns::run_from_args(std::env::args_os().skip(1)) {
+        std::process::exit(code);
+    }
     // The root step of a self-update (run by pkexec): nothing else of the program runs.
     if let Some(code) = updater::root_install_from_args(std::env::args_os().skip(1)) {
         std::process::exit(code);
@@ -350,6 +436,8 @@ fn main() -> iced::Result {
         }
         // For administrators; reads the policy (or the draft), changes nothing.
         instance::Cli::CheckPolicy(file) => std::process::exit(policy::check_cli(file.as_deref())),
+        // For upgrades and bug reports; reads the user's files, writes nothing.
+        instance::Cli::CheckConfig => std::process::exit(config_check::run()),
         // For plugin authors and the release job; never touches the installed plugins.
         instance::Cli::PluginTool(args) => std::process::exit(plugin_tool::run(args)),
         instance::Cli::Run {
@@ -524,6 +612,8 @@ struct Pane {
     /// The host connection the pane was started for (`None`: a shell or another
     /// program). Such a pane can stay open when it ends and be reconnected.
     launch: Option<connection::Launch>,
+    /// Started with Patina's shared ssh connection options (see `sshmux.rs`).
+    shared: bool,
     /// Whether the pane's process runs; only panes with a `launch` are ever
     /// anything but `Running`.
     status: connection::Status,
@@ -591,6 +681,12 @@ struct Pane {
     net_warning: Option<netwatch::Cause>,
     /// The input editor below the terminal while it is switched on (see `editor_app.rs`).
     editor: Option<editor_app::PaneEditor>,
+    /// The tmux pane it shows (see `tmux_app.rs`): no process of its own, tmux sizes it.
+    tmux: Option<tmux_app::PaneRef>,
+    /// The pane's shell runs in the VPN namespace of this profile (see `vpn_app.rs`).
+    vpn: Option<vpn_app::PaneVpn>,
+    /// Git info of its folder in the header row (see `git_app.rs`).
+    git: git_app::PaneGit,
 }
 
 /// What the app remembers of a recording: where it goes and the hint shown at its start.
@@ -626,6 +722,13 @@ struct Tab {
     layouts: Vec<layouts::LayoutId>,
     /// The bell rang in one of its panes while it was in the background (cleared when shown).
     bell: bool,
+    /// The tmux window it shows (see `tmux_app.rs`): tmux arranges its panes, and it is kept
+    /// nowhere (session, layouts, closed tabs).
+    tmux: Option<tmux_app::TabRef>,
+    /// A tab of another device: the read-only tab of a pane it shares (see
+    /// `remote/share/app.rs`) or one of its kept shells (`remote/shells_app.rs`). Kept nowhere
+    /// either.
+    shared_view: bool,
 }
 
 impl Tab {
@@ -666,7 +769,15 @@ impl Tab {
             protected: false,
             layouts: Vec::new(),
             bell: false,
+            tmux: None,
+            shared_view: false,
         }
+    }
+
+    /// Whether the session, the layouts and the copies of tabs keep the tab: not a tmux tab
+    /// (tmux keeps it) nor the read-only tab of a pane another device shares.
+    fn kept(&self) -> bool {
+        self.tmux.is_none() && !self.shared_view
     }
 
     /// What the user set for the tab, as the session keeps it.
@@ -742,6 +853,25 @@ struct Win {
     tab_scroll: f32,
     /// The open card asking for the values of a snippet's placeholders, otherwise `None`.
     snippet_card: Option<snippet_card::State>,
+    /// The sidebar at the right edge (see `sidebar.rs`) and its runbooks panel.
+    sidebar: sidebar::Slot,
+    runbooks: runbooks_app::State,
+    cockpit: cockpit_app::State,
+    files: files_app::State,
+    /// The plugin sidebar shown in this window (see `plugin_panel_app.rs`).
+    plugin_panel: plugin_panel_app::State,
+    /// The AI chat of the window (see `ai/chat_app.rs`).
+    ai: ai::chat_app::State,
+    /// The open card "Documentation from command blocks" (see `ai/docs_app.rs`).
+    docs: Option<Box<ai::docs_card::State>>,
+    /// The AI agent of the window (see `ai/agent/`).
+    agent: ai::agent::State,
+    /// The semantic search panel of the window (see `semsearch_app.rs`).
+    search: semsearch_app::Panel,
+    /// Files dropped on the window and the card of an upload (see `dnd_app.rs`).
+    dnd: dnd_app::State,
+    /// The save or open dialog of a plugin (see `plugin_app/file.rs`).
+    plugin_file: Option<plugin_app::file::Dialog>,
     /// A multi-line paste into several panes waiting for confirmation.
     pending_paste: Option<broadcast::PendingPaste>,
     /// Input with a dangerous command for live hosts, held back until confirmed.
@@ -770,6 +900,8 @@ struct Win {
     palette: Option<palette::State>,
     /// The open "Search in all panes" card, otherwise `None`.
     all_search: Option<allsearch::State>,
+    /// The open job overview, otherwise `None`.
+    jobs: Option<jobs::State>,
     /// The open "What's new" card, otherwise `None`.
     whats_new: Option<whatsnew::State>,
     /// The open overview of failed connections, otherwise `None`.
@@ -778,6 +910,12 @@ struct Win {
     tunnel_list: Option<tunnel_list::State>,
     /// The open card "Evidence logs", otherwise `None`.
     evidence_logs: Option<evidence_list::State>,
+    /// The open table view of a command block's output, otherwise `None`.
+    table: Option<table_card::State>,
+    /// The open card of watch mode (its form or its runs), otherwise `None`.
+    watch_card: Option<watch_card::State>,
+    /// The open card "Case file", otherwise `None`.
+    case_card: Option<case_card::State>,
     /// Transitions in flight (overlay appearance, tab hover and selection).
     anims: anim::Anims<anim::Key>,
     /// What the animations were last synchronised with (to spot what changed).
@@ -788,6 +926,8 @@ struct Win {
     meter_items: Vec<meter::Item>,
     /// The newest plugin hint, shown in every window's header (see `plugin_app.rs`).
     plugin_hint: Option<plugin_app::Hint>,
+    /// The header elements of plugins of API 3 (kept in step by `App::sync_plugin_items`).
+    plugin_items: Vec<plugin_display::HeaderItem>,
     /// The pills of the header the tab strip makes room for: the one of automatic rules and
     /// the one of the SSH tunnels (kept in step by `App::sync_header_pills`).
     header_pills: (Option<bool>, Option<titlebar::TunnelPill>),
@@ -902,6 +1042,11 @@ struct App {
     /// `tunnels.toml` (next to the config file) to save to and watch; no path disables both
     /// (tests).
     tunnels_file: WatchedFile,
+    /// `workspaces.toml` (next to the config file) to save to and watch; no path disables both
+    /// (tests).
+    workspaces_file: WatchedFile,
+    /// The name of the active workspace (see `workspaces_app.rs`); not kept across a restart.
+    workspace: Option<String>,
     /// `layouts.toml` (next to the config file) to save to and watch; no path disables both (tests).
     layouts_file: WatchedFile,
     /// The folder of custom color scheme files (next to the config file) to watch; no path in
@@ -912,6 +1057,8 @@ struct App {
     snippet_values: HashMap<String, HashMap<String, String>>,
     /// Hints for the user (config problems, save errors) shown in the notice bar.
     notices: Vec<String>,
+    /// Log highlighting: the IOC lists and the cache of row spans (see `loghl_app.rs`).
+    loghl: loghl_app::State,
     /// The notices that came from the config file (the ones of its last read are in `notices` too):
     /// a reload replaces only these, so notices of other sources (themes, snippets, backups, save errors) stay.
     config_notices: Vec<String>,
@@ -957,10 +1104,19 @@ struct App {
     editor_history: editor::history::History,
     /// The comparison of the outputs of broadcast input-line commands (see `compare_app.rs`).
     compare: compare_app::Compare,
+    /// The watches of watch mode, by pane (see `watch_app.rs`).
+    watches: watch_app::Watches,
+    /// The Git info's timer is wanted: something happened since its last look found nothing
+    /// to do (see `git_app.rs`).
+    git_look: bool,
+    /// The password filler's offer and keyring (see `password_app.rs`).
+    passwords: password_app::Passwords,
     /// Opens a web address; the real one starts the browser, tests put a fake in its place.
     link_opener: fn(&str) -> Result<(), String>,
     /// The palette entries run most recently (kept while Patina runs).
     palette_mru: palette::Mru,
+    /// Presentation mode: on or off, its masking, its menu (see `present_app.rs`).
+    present: present_app::State,
     /// `PATINA_NO_ANIMATIONS=1` was set at startup.
     anim_env_off: bool,
     /// What the system says about animations (`None`: not asked yet or no answer: allowed).
@@ -979,12 +1135,36 @@ struct App {
     launch_program: Option<Shell>,
     /// The host connections that failed (memory only, see `failures.rs`).
     failures: failures::Failures,
+    /// The case entries are added to (one for all windows, see `case_app.rs`).
+    case: Option<case_card::Open>,
     /// The user's host notes from `hosts.toml`, shown beside the hosts (see `notes_app.rs`).
     host_notes: Arc<hosts::lists::Notes>,
     /// Export and import of the settings (see `transfer_app.rs`).
     transfer: transfer_app::State,
     /// The SSH tunnels that run, and their hidden consoles (see `tunnel_app.rs`).
     tunnels: tunnel_app::Tunnels,
+    /// The VPN profiles and the start of a pane's VPN (see `vpn_app.rs`).
+    vpn: vpn_app::State,
+    /// Live sharing and remote access (see `remote/share/app.rs`).
+    share: remote::share::app::State,
+    /// Remote access: paired devices, pairing, confirmations (see `remote/devices/app.rs`).
+    remote_devices: remote::devices::app::State,
+    /// The relays, the direct path and this window's remote end (`relays.toml`).
+    remote_paths: remote::paths::app::State,
+    /// The kept shells of paired devices (see `remote/shells_app.rs`).
+    remote_shells: remote::shells_app::State,
+    /// The team libraries (see `library_app.rs`).
+    library: library_app::State,
+    /// Shells kept in the session service (persistent sessions, see `persist_app.rs`).
+    persist: persist_app::State,
+    /// Shared ssh connections of host panes (see `sshmux_app.rs`).
+    mux: sshmux_app::State,
+    /// The tmux connections (see `tmux_app.rs`).
+    tmux: tmux_app::Tmux,
+    /// The AI assistant (see `ai/`).
+    ai: ai::Ai,
+    /// The semantic search's index (see `semsearch_app.rs`).
+    semsearch: semsearch_app::Shared,
 }
 
 /// The state the animations were last started from.
@@ -1051,12 +1231,18 @@ enum Message {
     ProfileMenu(profile_menu::Message),
     /// A choice in (or a click outside) the broadcast menu at the broadcast button.
     BroadcastMenu(broadcast_menu::Message),
+    /// A choice in (or a click outside) the menu of the presentation mode button.
+    PresentMenu(present_menu::Message),
     /// A message of the card that chooses the panes of a broadcast.
     BroadcastPick(broadcast_pick::Msg),
     /// A message of a broadcast card ("Save selection…", the comparison's result).
     BroadcastCard(broadcast_app::CardMsg),
     /// The comparison of a broadcast command's outputs (ticks, the background result).
     Compare(compare_app::Msg),
+    /// Watch mode (ticks, its card, its bar's buttons; see `watch_app.rs`).
+    Watch(watch_app::Msg),
+    /// The password filler (keyring answers, its bar's buttons; see `password_app.rs`).
+    Password(password_app::Msg),
     /// The left mouse button was released while a tab was being dragged.
     TabDragEnd,
     /// The pointer moved while a tab is pressed (window coordinates).
@@ -1098,6 +1284,12 @@ enum Message {
     RecordingStop(PaneId),
     /// The card "Evidence logs" and its work in the background (see `evidence_app.rs`).
     Evidence(evidence_app::Event),
+    /// The table view of a command block's output (see `table_app.rs`).
+    Table(table_card::Msg),
+    /// The card "Documentation from command blocks" (see `ai/docs_app.rs`).
+    Docs(ai::docs_card::Msg),
+    /// The card "Case file" and its work in the background (see `case_app.rs`).
+    Case(case_app::Event),
     /// The `user@host` pill of a pane was clicked: copy its host name.
     CopyPromptHost(PaneId),
     /// New window size.
@@ -1159,6 +1351,16 @@ enum Message {
     Palette(palette::Msg),
     /// Message from the "Search in all panes" card.
     AllSearch(allsearch::Msg),
+    /// Message from the job overview (and its timer).
+    Jobs(jobs::Msg),
+    Vpn(vpn_app::Msg),
+    /// Live sharing and remote access (see `remote/share/app.rs`).
+    Share(remote::share::app::Msg),
+    /// Remote access: paired devices (see `remote/devices/app.rs`).
+    RemoteDevices(remote::devices::app::Msg),
+    RemotePaths(remote::paths::app::Msg),
+    RemoteShells(remote::shells_app::Msg),
+    Library(library_app::Msg),
     /// `message` for the window `key` (the answer of work it started); dropped if it is gone.
     For(windows::WinKey, Box<Message>),
     /// The pause after typing in "Search in all panes" is over (the search's number).
@@ -1167,6 +1369,8 @@ enum Message {
     AllSearchDone(Option<std::sync::Arc<allsearch::Results>>),
     /// Message from the snippet card (the placeholder values).
     SnippetCard(snippet_card::Msg),
+    /// Message of the sidebar and its panels (see `sidebar.rs`).
+    Sidebar(sidebar::Msg),
     LinkCard(linkcard::Msg),
     /// Answer to the question before a snippet goes to panes it is not meant for.
     SnippetScope(snippet_scope::Msg),
@@ -1176,16 +1380,24 @@ enum Message {
     Failures(failures::Msg),
     /// Answer of the confirmation before a dangerous command on live hosts.
     Guard(guard::Msg),
+    /// Files dropped on a pane and the card of their upload (see `dnd_app.rs`).
+    Dnd(dnd_app::Msg),
     /// Loading, answers and the tick of the plugins (see `plugin_app.rs`).
     Plugin(plugin_app::Msg),
+    /// The notices and header elements of plugins (see `plugin_display_app.rs`).
+    PluginDisplay(plugin_display::Msg),
     /// A finished export or import of the settings (see `transfer_app.rs`).
     Transfer(transfer_app::Msg),
     /// A button of the bar of an ended or disconnected connection.
     Connection(connection::Msg),
     /// The list of SSH tunnels, a console's bar: start, stop, show (see `tunnel_app.rs`).
     Tunnel(tunnel_list::Msg),
+    /// Shared ssh connections: disconnecting one, the answers of `ssh -O` (see `sshmux_app.rs`).
+    Sharing(sshmux_app::Msg),
     /// A tunnel starts or stops: time to look at it again.
     TunnelTick,
+    /// What a tmux connection reports (see `tmux_app.rs`).
+    Tmux(tmux_app::Msg),
     /// A look at the network (routes, VPNs) while tunnels or host connections run.
     NetProbed(Option<netwatch::NetState>),
     /// Frame tick while a transition is in flight.
@@ -1224,7 +1436,7 @@ enum Message {
         block: blocks::BlockId,
         op: block_header::Op,
     },
-    /// "Save output to file" wrote the file (its path), or why not; whether the text was cut
+    /// "Save output to a file" wrote the file (its path), or why not; whether the text was cut
     /// to the first 10 MB.
     BlockSaved(Result<PathBuf, String>, bool),
     /// "Save scrollback" wrote the file (its path), or why not; whether the text was cut to
@@ -1232,6 +1444,8 @@ enum Message {
     ScrollbackSaved(Result<PathBuf, String>, bool),
     /// The rule engine (see `rules_app.rs`).
     Rules(rules_app::Msg),
+    /// Git info of local panes (see `git_app.rs`).
+    Git(git_app::Msg),
 }
 
 impl Message {
@@ -1351,7 +1565,11 @@ impl App {
         let plugins = app.start_plugins(no_plugins);
         #[cfg(debug_assertions)]
         let plugins = Task::batch([plugins, app.debug_plugin_file()]);
-        (app, Task::batch([task, open, system, toggle, plugins]))
+        let library = app.library_start();
+        (
+            app,
+            Task::batch([task, open, system, toggle, plugins, library]),
+        )
     }
 
     /// Debug builds only: `PATINA_DEBUG_PLUGIN_FILE=<file>` opens the install review of that
@@ -1568,6 +1786,21 @@ impl App {
         let tunnels_path =
             tunnel_app::load_at_start(config_path.as_deref(), &mut settings, &mut notices);
         notices.truncate(MAX_NOTICES);
+        // The workspaces too.
+        let workspaces_path =
+            workspaces_app::load_at_start(config_path.as_deref(), &mut settings, &mut notices);
+        notices.truncate(MAX_NOTICES);
+        // The VPN profiles too.
+        let vpn = vpn_app::State::at(config_path.as_deref(), &mut notices);
+        notices.truncate(MAX_NOTICES);
+        // The paired devices of the remote access too.
+        let remote_devices = remote::devices::app::State::at(&mut notices, None);
+        let remote_paths = remote::paths::app::State::at(config_path.as_deref(), &mut notices);
+        notices.truncate(MAX_NOTICES);
+        let share = remote::share::app::State::new(
+            remote_devices.registry(),
+            remote_paths.links(remote_devices.registry()),
+        );
         // The saved layouts too (the name of the start layout is in the config file).
         let layouts_path = config_path.as_deref().map(layouts::path_beside);
         if let Some(path) = &layouts_path {
@@ -1605,6 +1838,13 @@ impl App {
         theme::dim::set_ui_scale(settings.appearance.ui_scale);
         let metrics = measure_cell(settings.appearance.font_size);
         let (tx, rx) = mpsc::unbounded();
+        // The AI assistant's settings (`ai.toml`) and request log; tests have neither.
+        let ai = ai::Ai::open(
+            config_path.as_deref(),
+            logging::state_dir().as_deref(),
+            &mut notices,
+        );
+        notices.truncate(MAX_NOTICES);
         let mut app = Self {
             w: Win::new(WinKey(1)),
             parked: Vec::new(),
@@ -1654,11 +1894,14 @@ impl App {
             rules_file: WatchedFile::new(rules_path),
             rules: rules_app::RulesState::new(&settings.rules),
             tunnels_file: WatchedFile::new(tunnels_path),
+            workspaces_file: WatchedFile::new(workspaces_path),
+            workspace: None,
             themes_dir: WatchedFile::new(themes_dir),
             layouts_file: WatchedFile::new(layouts_path),
             snippet_values: HashMap::new(),
             settings,
             notices,
+            loghl: Default::default(),
             config_notices: Vec::new(),
             crash_hint: logging::state_dir().and_then(|dir| crashlog::pending(&dir)),
             recovery: recovery_app::State::default(),
@@ -1681,8 +1924,12 @@ impl App {
             broadcast_history,
             editor_history,
             compare: compare_app::Compare::default(),
+            watches: watch_app::Watches::new(),
+            git_look: true,
+            passwords: password_app::Passwords::default(),
             link_opener: links::open,
             palette_mru: palette::Mru::default(),
+            present: present_app::State::default(),
             anim_env_off: anim::env_disabled(std::env::var("PATINA_NO_ANIMATIONS").ok().as_deref()),
             system_animations: None,
             system_checked: None,
@@ -1696,19 +1943,36 @@ impl App {
             #[cfg(test)]
             launch_program: None,
             failures: failures::Failures::default(),
+            case: None,
             host_notes: Arc::new(notes_app::read()),
             transfer: transfer_app::State::new(),
             tunnels: tunnel_app::Tunnels::default(),
+            // Tests never reach the real runtime folder: they set a socket of their own.
+            persist: persist_app::State::at(persist_app::socket_at_start()),
+            mux: sshmux_app::State::new(),
+            tmux: tmux_app::Tmux::default(),
+            ai,
+            semsearch: semsearch_app::Shared::open(logging::state_dir().as_deref()),
+            vpn,
+            share,
+            remote_devices,
+            remote_paths,
+            remote_shells: remote::shells_app::State::default(),
+            library: library_app::State::at_start(),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
         let size = grid_size(scaled_size(INITIAL_SIZE), app.metrics);
+        // Shells kept in the session service come back first, in their windows and tabs: then
+        // neither the start layout nor the session file opens (they would open them twice).
+        let kept_windows = app.persist_reattach(size);
+        let reattached = kept_windows.is_some();
         // Only the window that owns the session uses the start layout (a second one starts fresh).
         let start = layouts::start(
             app.settings.general.on_start,
             &app.settings.layouts,
-            app.state_file.is_some(),
-            restore,
+            app.state_file.is_some() && !reattached,
+            restore && !reattached,
         );
         let (start_layout, restore, start_notice) =
             (start.layout.cloned(), start.session, start.notice);
@@ -1778,7 +2042,8 @@ impl App {
         // Programs are told about focus changes from now on, not about the start.
         app.focus_reported = app.focus_holder();
         app.booted = true;
-        (app, rx, Task::batch([start_windows, windows]))
+        let kept_windows = kept_windows.unwrap_or_else(Task::none);
+        (app, rx, Task::batch([kept_windows, start_windows, windows]))
     }
 
     /// Rebuilds the remembered tabs, split layouts and panes. A plain pane gets a
@@ -1817,6 +2082,7 @@ impl App {
             let config = saved.layout.to_configuration(&mut |leaf| {
                 let origin = leaf_index;
                 leaf_index += 1;
+                self.persist.next = self.persist.held_at(index, origin);
                 let pane = self.spawn_from_snap(size, leaf, home.clone())?;
                 self.count_unplaced(&pane);
                 origins.push(origin);
@@ -1857,6 +2123,10 @@ impl App {
         leaf: session_state::PaneSnap,
         home: Option<std::path::PathBuf>,
     ) -> Option<Pane> {
+        // A shell the session service kept (only while its layout comes back at the start).
+        if let Some(pane) = self.attach_next(size, &leaf) {
+            return Some(pane);
+        }
         let mut pane = match leaf.valid_launch() {
             Some(launch) => {
                 let launch = connection::Launch {
@@ -1903,13 +2173,23 @@ impl App {
             .collect();
         let windows: Vec<_> = wins.iter().map(|win| win.snap()).collect();
         let active = windows.first().map_or(0, |window| window.active);
-        session_state::Snapshot::new(active, tabs).with_windows(windows)
+        // tmux tabs are tmux's to keep (see `tmux_app.rs`).
+        let keep: Vec<bool> = wins
+            .iter()
+            .flat_map(|win| &win.tabs)
+            .map(Tab::kept)
+            .collect();
+        session_state::Snapshot::new(active, tabs)
+            .with_windows(windows)
+            .keep_tabs(&keep)
     }
 
     /// The tabs of the acting window only (a copy of a tab, "Save window as layout").
     fn window_snapshot(&self) -> session_state::Snapshot {
         let tabs = self.w.tabs.iter().map(Self::tab_snap).collect();
-        session_state::Snapshot::new(self.w.active, tabs)
+        // tmux tabs are tmux's to keep (see `tmux_app.rs`).
+        let keep: Vec<bool> = self.w.tabs.iter().map(Tab::kept).collect();
+        session_state::Snapshot::new(self.w.active, tabs).keep_tabs(&keep)
     }
 
     /// What the session keeps of `tab`.
@@ -1978,6 +2258,8 @@ impl App {
 
     /// Writes the remembered layout if it changed since the last write.
     fn save_session(&mut self) {
+        // The session service keeps the layout of its shells for the next start.
+        self.persist_push_layout();
         let Some(file) = self.state_file.clone() else {
             return;
         };
@@ -1996,8 +2278,10 @@ impl App {
         .then(|| self.settings.layouts.start_layout().map(|layout| layout.id))
         .flatten();
         if let Some(start) = start {
+            // The snapshot has no tmux tabs.
             let keep: Vec<bool> = self
                 .ordered_tabs()
+                .filter(|tab| tab.kept())
                 .map(|tab| !tab.layouts.contains(&start))
                 .collect();
             snapshot = snapshot.keep_tabs(&keep);
@@ -2029,10 +2313,15 @@ impl App {
         // The current state wins on a clean exit, also over a restore offer nobody answered.
         self.recovery.offer = None;
         self.save_session();
+        // Held shells keep running ("Keep running") or end with Patina.
+        self.persist_release_all();
         self.stop_all_recordings();
         self.stop_all_tunnels();
+        self.tmux_kill_all();
         // The panes are not dropped at the end: their temporary files are deleted now.
         self.view_env.pending.delete_all();
+        // What plugins stored and is not yet written.
+        plugin::store::flush_all();
         iced::exit()
     }
 
@@ -2203,8 +2492,10 @@ impl App {
                 None => (self.shell.clone(), Vec::new()),
             },
         };
-        // The profile's variables come last, on top of the usual ones (the denied ones are gone).
+        // The profile's variables come last, on top of the usual ones (the denied ones are gone),
+        // then those of the active workspace.
         env.extend(plan.env);
+        env.extend(self.workspace_env());
         let mut pane = self.start_pane(size, plan.cwd, program, env)?;
         pane.profile = Some(label);
         Some(pane)
@@ -2237,16 +2528,9 @@ impl App {
             return None;
         }
         let id = self.next_id;
-        match Session::start(
-            id,
-            program,
-            cwd,
-            size,
-            cell_pixels(self.metrics),
-            self.tx.clone(),
-            self.fx.options.clone(),
-            &env,
-        ) {
+        // A VPN shell always runs here: its tunnel lives in this process.
+        let (program, vpn) = vpn_app::wrap(&self.vpn, program);
+        match self.start_session(id, program, cwd, size, &env, !vpn) {
             Ok(session) => {
                 self.next_id += 1;
                 let mut pane = Pane::new(id, session);
@@ -2258,6 +2542,44 @@ impl App {
                 self.shell_start_failed(&err);
                 None
             }
+        }
+    }
+
+    /// Starts the session of pane `id`. With persistent sessions (and `held`) it runs in the
+    /// session service; a local one if not, or when the service fails.
+    fn start_session(
+        &mut self,
+        id: PaneId,
+        program: Option<Shell>,
+        cwd: Option<std::path::PathBuf>,
+        size: GridSize,
+        env: &[(String, String)],
+        held: bool,
+    ) -> std::io::Result<Session> {
+        let (cell, tx, options) = (
+            cell_pixels(self.metrics),
+            self.tx.clone(),
+            self.fx.options.clone(),
+        );
+        let link = if held { self.persist_link() } else { None };
+        let session = link.and_then(|link| {
+            Session::start_held(
+                id,
+                program.clone(),
+                cwd.clone(),
+                size,
+                cell,
+                tx.clone(),
+                options.clone(),
+                env,
+                &link,
+            )
+            .map_err(|err| self.persist_start_failed(&err))
+            .ok()
+        });
+        match session {
+            Some(session) => Ok(session),
+            None => Session::start(id, program, cwd, size, cell, tx, options, env),
         }
     }
 
@@ -2285,6 +2607,10 @@ impl App {
 
     /// Splits the focused pane; the new shell starts in the same directory.
     fn split_focused(&mut self, axis: Axis) {
+        // In a tmux tab tmux splits its pane.
+        if self.tmux_split(axis) {
+            return;
+        }
         let focused = self.focused();
         let size = half_grid(&focused.session, axis);
         let cwd = focused.session.working_directory();
@@ -2299,6 +2625,10 @@ impl App {
     /// Puts `pane` beside the focused pane and focuses it. It joins the broadcast of the tab or
     /// group the focused pane takes part in (never a ring of picked panes).
     fn split_in(&mut self, axis: Axis, pane: Pane) {
+        // tmux arranges a tmux tab: another pane gets a tab of its own.
+        let Some(pane) = self.tmux_keep_out(pane) else {
+            return;
+        };
         let (id, ring) = (pane.id, self.focused().ring.filter(|ring| ring.whole));
         let tab = self.tab_mut();
         let focus = tab.focus;
@@ -2321,6 +2651,10 @@ impl App {
     fn close_pane_at(&mut self, index: usize, handle: pane_grid::Pane) -> Task<Message> {
         // The console of a running tunnel hides instead (the tunnel runs on).
         if self.tunnel_before_close(index, handle) {
+            return Task::none();
+        }
+        // A pane of a running tmux connection detaches it instead (the session keeps running).
+        if self.tmux_intercept_close_pane(index, handle) {
             return Task::none();
         }
         let tab = &self.w.tabs[index];
@@ -2385,6 +2719,7 @@ impl App {
         }
         // Its tab may have lost its last broadcasting pane (and with it its input line).
         self.prune_input_lines();
+        self.tmux_prune_links();
         Task::none()
     }
 
@@ -2393,6 +2728,9 @@ impl App {
     /// not laid out while hidden, so their terminals keep their last size).
     fn toggle_maximise(&mut self) {
         self.w.pane_drag = None;
+        if self.tmux_guard() {
+            return;
+        }
         let metrics = self.metrics;
         let tab = self.tab_mut();
         let focus = tab.focus;
@@ -2425,6 +2763,10 @@ impl App {
         }
         self.set_focus(handle);
         self.w.input_line_focused = false;
+        // tmux arranges a tmux tab: its panes cannot be dragged.
+        if self.tab().tmux.is_some() {
+            return;
+        }
         self.w.pane_drag = Some(panedrag::Drag::press(self.tab().id, id));
     }
 
@@ -2629,6 +2971,7 @@ impl App {
         drop(self.detach_tab(index));
         // Broadcasts it alone took part in are forgotten.
         self.prune_input_lines();
+        self.tmux_prune_links();
         Task::none()
     }
 
@@ -2722,6 +3065,8 @@ impl App {
             Bar::NewTabMenu => self.open_profile_menu(),
             Bar::OpenSettings => self.open_settings(),
             Bar::ToggleBroadcast => return self.open_broadcast_menu(),
+            Bar::TogglePresentation => return self.present_toggle(),
+            Bar::PresentationMenu => return self.present_open_menu(),
             Bar::OpenSearch => return self.open_search(),
             Bar::BarPress => {
                 let now = Instant::now();
@@ -2747,6 +3092,9 @@ impl App {
             Bar::OpenMeter => self.w.meter_card = !self.w.meter_card && self.meter.is_some(),
             Bar::AutomaticPause => return self.toggle_automatic_pause(),
             Bar::OpenTunnels => return self.open_tunnel_list(None),
+            Bar::PluginItem(name) => {
+                return self.plugin_display_message(plugin_display::Msg::HeaderClick(name))
+            }
             Bar::ToggleMaximize => return self.window_task(iced::window::toggle_maximize),
             Bar::CloseWindow => return self.request_close_window(),
             Bar::Resize(direction) => {
@@ -2771,6 +3119,7 @@ impl App {
         };
         self.make_acting(target);
         focus::set_window(self.w.key.0);
+        self.git_note(&message);
         let acting = self.w.key;
         self.sync_header_pills();
         // What the work started now answers belongs to this window, whichever is current then.
@@ -2785,6 +3134,7 @@ impl App {
         // Programs learn about focus changes in any window.
         self.sync_focus_reports();
         self.sync_tunnel_page();
+        self.present_sync();
         self.render_check();
         task
     }
@@ -2809,6 +3159,7 @@ impl App {
             self.sync_window_limits(scale_before),
             self.ask_system_scheme_if_wanted(),
             self.rules_flush(),
+            self.sharing_flush(),
         ]);
         let after = self.tab_view_state();
         if before == after {
@@ -2849,6 +3200,7 @@ impl App {
         self.finish_tab_rename(true);
         self.w.palette = None;
         self.w.all_search = None;
+        self.w.jobs = None;
         self.w.picker = None;
     }
 
@@ -3100,12 +3452,13 @@ impl App {
         // A program that ended in the foreground may have left its modes on; an ssh
         // connection that ended leaves no remote `user@host` in the header.
         if pane.watch_foreground() {
-            pane.prompt.forget_label();
+            pane.prompt.forget_remote_label(&pane.session.term.lock());
             pane.cache.clear();
         }
         // A pane of a host shows images only with the setting for ssh panes
         // (ssh or tsh in the foreground is also checked when an image starts).
-        pane.session.set_remote(pane.launch.is_some());
+        pane.session
+            .set_remote(pane.launch.is_some() || pane.tmux.is_some());
         // The prompt's user@host: it only colours and fills the header row.
         // A hidden tab's panes catch up when it is shown (`tab_shown`).
         // (A pane that waits for a command's end follows it in a hidden tab
@@ -3153,6 +3506,8 @@ impl App {
         }
         // The input editor follows the prompt, the terminal's modes and the shell's line.
         let editor = self.editor_refresh(pane_id, false);
+        // A password prompt in the focused pane: the offer of a saved password.
+        let editor = Task::batch([editor, self.password_look(pane_id)]);
         if !finished.is_empty() {
             return Task::batch(finished.into_iter().chain([editor]));
         }
@@ -3240,6 +3595,7 @@ impl App {
             || self.w.profile_menu.take().is_some()
             || self.w.broadcast_menu.take().is_some()
             || self.w.tab_menu.take().is_some()
+            || self.present.menu.take().is_some()
         {
             return Task::none();
         }
@@ -3283,11 +3639,18 @@ impl App {
             // Unwrapped by `update`.
             Message::In(..) | Message::For(..) => {}
             Message::SettingsChanged(settings) => {
-                let settings = (*settings).clamped();
+                let mut settings = (*settings).clamped();
+                // A renamed layout keeps its workspaces.
+                workspaces::follow_layout_renames(
+                    &mut settings.workspaces.list,
+                    &self.settings.layouts.list,
+                    &settings.layouts.list,
+                );
                 if settings != self.settings {
                     let snippets_changed = settings.snippets != self.settings.snippets;
                     let rules_changed = settings.rules != self.settings.rules;
                     let tunnels_changed = settings.tunnels != self.settings.tunnels;
+                    let workspaces_changed = settings.workspaces != self.settings.workspaces;
                     let old = std::mem::replace(&mut self.settings, settings);
                     let _ = self.follow_profile_renames(&old.profiles.list);
                     if snippets_changed {
@@ -3299,6 +3662,10 @@ impl App {
                     }
                     if tunnels_changed {
                         self.save_tunnels();
+                    }
+                    if workspaces_changed {
+                        self.follow_active_workspace(&old.workspaces);
+                        self.save_workspaces();
                     }
                     self.save_config_and_layouts(&old);
                     self.apply_settings();
@@ -3442,6 +3809,7 @@ impl App {
             Message::PointerLeft => {
                 self.settle_hover(true);
                 self.w.hover_focus = None;
+                self.w.dnd.pointer = None;
                 self.end_evidence_reveal();
                 // A dragged tab left the window (also where the window system reports no
                 // positions outside it).
@@ -3478,17 +3846,29 @@ impl App {
             Message::AllSearch(message) => return self.all_search_message(message),
             Message::AllSearchRun(generation) => return self.all_search_run(generation),
             Message::AllSearchDone(results) => self.all_search_done(results),
+            Message::Jobs(message) => return self.jobs_message(message),
+            Message::Vpn(message) => return self.vpn_message(message),
+            Message::Share(message) => return self.share_message(message),
+            Message::RemoteDevices(message) => return self.remote_devices_message(message),
+            Message::RemotePaths(message) => return self.remote_paths_message(message),
+            Message::RemoteShells(message) => return self.remote_shells_message(message),
+            Message::Library(message) => return self.library_message(message),
             Message::SnippetCard(message) => return self.snippet_card_message(message),
+            Message::Sidebar(message) => return self.sidebar_message(message),
             Message::WhatsNew(message) => return self.whats_new_message(message),
             Message::Failures(message) => return self.failures_message(message),
             Message::Guard(message) => return self.guard_message(message),
+            Message::Dnd(message) => return self.dnd_message(message),
             Message::Plugin(message) => return self.plugin_message(message),
+            Message::PluginDisplay(message) => return self.plugin_display_message(message),
             Message::Transfer(message) => return self.transfer_message(message),
             Message::LinkCard(message) => return self.link_card_message(message),
             Message::SnippetScope(message) => return self.snippet_scope_message(message),
             Message::Connection(message) => return self.connection_message(message),
             Message::Tunnel(message) => return self.tunnel_message(message),
+            Message::Sharing(message) => return self.sharing_message(message),
             Message::TunnelTick => return self.tunnel_tick(),
+            Message::Tmux(message) => return self.tmux_message(message),
             Message::NetProbed(state) => {
                 if let Some(state) = state {
                     return self.net_probed(state);
@@ -3500,6 +3880,7 @@ impl App {
                 self.reload_snippets();
                 self.reload_rules();
                 self.reload_tunnels();
+                self.reload_workspaces();
                 self.reload_layouts();
                 self.reload_selections();
                 return self.sync_plugins_setting();
@@ -3510,7 +3891,8 @@ impl App {
             }
             Message::CrashHintCopy => {
                 return match &self.crash_hint {
-                    Some(path) => iced::clipboard::write(path.to_string_lossy().into_owned()),
+                    // Masked in presentation mode: the path names the user.
+                    Some(path) => self.copy_to_clipboard(path.to_string_lossy().into_owned()),
                     None => Task::none(),
                 };
             }
@@ -3550,6 +3932,8 @@ impl App {
             Message::SearchKey(_) => {}
             Message::CommandFinished { pane, info } => {
                 self.progress_ended(pane);
+                self.git_command_finished(pane);
+                self.agent_command_finished(pane, &info);
                 self.rules.queue(rules_app::Queued::CommandEnd {
                     pane,
                     info: info.clone(),
@@ -3579,9 +3963,12 @@ impl App {
             Message::BlockSaved(result, cut) => self.block_saved(result, cut),
             Message::ScrollbackSaved(result, cut) => self.scrollback_saved(result, cut),
             Message::Rules(message) => return self.rules_message(message),
+            Message::Git(msg) => return self.git_message(msg),
             Message::CloseRequested => return self.request_close_window(),
             Message::QuitSignal => {
                 log::info!("ending on a signal: the session is saved and recordings finish");
+                // Nobody can be asked: kept shells keep running (the service ends with the login).
+                self.persist_keep_on_signal();
                 return self.quit();
             }
             Message::Housekeeping => {
@@ -3616,7 +4003,12 @@ impl App {
                 return self.paste(source, text);
             }
             Message::Paste(None) => {}
-            Message::GridResized(event) => self.tab_mut().panes.resize(event.split, event.ratio),
+            // tmux arranges a tmux tab: its dividers stay.
+            Message::GridResized(event) => {
+                if self.tab().tmux.is_none() {
+                    self.tab_mut().panes.resize(event.split, event.ratio);
+                }
+            }
             Message::Title(event) => return self.update_title(event),
             Message::TabMenu(message) => return self.tab_menu_message(message),
             Message::CloseConfirm(answer) => return self.close_confirm_message(answer),
@@ -3661,8 +4053,12 @@ impl App {
             Message::PaneRestore => self.toggle_maximise(),
             Message::RecordingStop(id) => return self.stop_recording_by_user(id),
             Message::Evidence(event) => return self.evidence_event(event),
+            Message::Table(message) => return self.table_message(message),
+            Message::Docs(message) => return self.docs_message(message),
+            Message::Case(event) => return self.case_event(event),
             Message::CopyPromptHost(id) => return self.copy_prompt_host(id),
             Message::WindowResized(size) => {
+                self.tmux_force_size();
                 self.w.window_width = size.width;
                 self.w.window_height = size.height;
                 if !self.w.maximized {
@@ -3692,9 +4088,12 @@ impl App {
             Message::Menu(message) => return self.menu_message(message),
             Message::ProfileMenu(message) => return self.profile_menu_message(message),
             Message::BroadcastMenu(message) => return self.broadcast_menu_message(message),
+            Message::PresentMenu(message) => return self.present_menu_message(message),
             Message::BroadcastPick(message) => return self.broadcast_pick_message(message),
             Message::BroadcastCard(message) => return self.broadcast_card_message(message),
             Message::Compare(message) => return self.compare_message(message),
+            Message::Watch(message) => return self.watch_message(message),
+            Message::Password(message) => return self.password_message(message),
         }
         Task::none()
     }
@@ -3703,7 +4102,7 @@ impl App {
     /// cells only: nothing, the clipboard keeps what it has, as the greyed-out "Copy" says).
     fn copy_selection(&self) -> Task<Message> {
         match self.focused().session.copy_text(self.strip_prompts()) {
-            Some(text) if !text.trim().is_empty() => iced::clipboard::write(text),
+            Some(text) if !text.trim().is_empty() => self.copy_to_clipboard(text),
             _ => Task::none(),
         }
     }
@@ -3715,9 +4114,7 @@ impl App {
         pane.session.select_all();
         pane.cache.clear();
         match pane.session.copy_text(self.strip_prompts()) {
-            Some(text) if !text.is_empty() => {
-                terminal_settings::publish_selection(text, self.copy_on_select())
-            }
+            Some(text) if !text.is_empty() => self.copy_to_selection(text, self.copy_on_select()),
             _ => Task::none(),
         }
     }
@@ -3737,8 +4134,18 @@ impl App {
             menu::Message::Block(op, target) => self.block_action(op, target),
             menu::Message::CopyMarkdown(pane) => self.copy_markdown(pane),
             menu::Message::Tunnels(pane) => self.open_tunnels_for_pane(pane),
+            menu::Message::Vpn(pane) => self.vpn_message(vpn_app::Msg::Menu(pane)),
+            menu::Message::Share(pane) => {
+                self.share_message(remote::share::app::Msg::Open(Some(pane)))
+            }
+            menu::Message::DisconnectShared(pane) => {
+                self.sharing_message(sshmux_app::Msg::Disconnect(pane))
+            }
             menu::Message::PluginCommands => self.open_palette(Some(palette_entries::Kind::Plugin)),
             menu::Message::ResetTerminal(id) => self.reset_terminal(id),
+            menu::Message::Watch(pane) => self.watch_menu(pane),
+            menu::Message::AskAi(pane) => self.ai_message(ai::chat_app::Msg::AskSelection(pane)),
+            menu::Message::AiLevel(pane) => self.ai_message(ai::chat_app::Msg::ChooseLevel(pane)),
             menu::Message::SaveScrollback(_)
             | menu::Message::ViewScrollback(_)
             | menu::Message::ToggleBookmark(..) => self.scrollback_menu(message),
@@ -3755,7 +4162,7 @@ impl App {
         };
         match op {
             menu::BlockOp::CopyCommand => match pane.session.block_command(target.block) {
-                Some(text) if !text.is_empty() => iced::clipboard::write(text),
+                Some(text) if !text.is_empty() => self.copy_to_clipboard(text),
                 _ => Task::none(),
             },
             menu::BlockOp::CopyOutput => match pane
@@ -3766,7 +4173,7 @@ impl App {
                     if cut {
                         self.add_notice(tr("The output is larger than 10 MB; only the first 10 MB were copied.").to_owned());
                     }
-                    iced::clipboard::write(text)
+                    self.copy_to_clipboard(text)
                 }
                 None => Task::none(),
             },
@@ -3774,9 +4181,13 @@ impl App {
                 self.copy_block(op == menu::BlockOp::CopyMarkdown, target)
             }
             menu::BlockOp::CopyEvidence => self.copy_block_evidence(target),
+            menu::BlockOp::AddToCase => self.add_block_to_case(target),
             menu::BlockOp::SaveOutput => self.save_block_output(target),
             menu::BlockOp::RunAgain => self.rerun_block(target),
             menu::BlockOp::CreateRule => self.create_rule_from_block(target),
+            menu::BlockOp::OpenTable => self.open_table(target),
+            menu::BlockOp::AskAi => self.ai_message(ai::chat_app::Msg::AskBlock(target)),
+            menu::BlockOp::Docs => self.docs_message(ai::docs_card::Msg::Open(Some(target))),
             menu::BlockOp::SelectOutput => {
                 if !pane.session.select_block_output(target.block) {
                     return Task::none();
@@ -3784,7 +4195,7 @@ impl App {
                 pane.cache.clear();
                 // Like a mouse selection: into the primary selection, Ctrl+Shift+C copies it.
                 match pane.session.copy_text(strip) {
-                    Some(text) => terminal_settings::publish_selection(text, copy_on_select),
+                    Some(text) => self.copy_to_selection(text, copy_on_select),
                     None => Task::none(),
                 }
             }
@@ -3796,6 +4207,7 @@ impl App {
         match action {
             Action::Search => return self.open_search(),
             Action::SearchAllPanes => return self.toggle_all_search(),
+            Action::JobOverview => return self.toggle_jobs(),
             Action::RenamePane => return self.open_rename(),
             Action::RenameTab => return self.open_tab_rename(self.tab().id),
             Action::CloseTab => return self.close_tabs_checked(vec![self.tab().id]),
@@ -3841,7 +4253,16 @@ impl App {
             | Action::PrevBookmark
             | Action::NextBookmark => return self.run_comfort_action(action),
             Action::ToggleEvidenceLog => return self.toggle_evidence_log_key(),
+            Action::OpenCase => return self.open_case_card(None),
+            Action::SwitchWorkspace => return self.open_workspace_picker(),
             Action::PauseAutomatic => return self.toggle_automatic_pause(),
+            Action::ToggleRunbooks => return self.toggle_sidebar(sidebar::Panel::Runbooks),
+            Action::TogglePresentation => return self.present_toggle(),
+            Action::ToggleHostCockpit => return self.toggle_sidebar(sidebar::Panel::Hosts),
+            Action::ToggleFiles => return self.toggle_sidebar(sidebar::Panel::Files),
+            Action::ToggleAi => return self.toggle_sidebar(sidebar::Panel::Ai),
+            Action::InsertPassword => return self.password_shortcut(),
+            Action::TogglePluginPanel => return self.plugin_panel_shortcut(),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_block(false, false),
             Action::NextPrompt => self.jump_block(true, false),
@@ -3910,6 +4331,7 @@ impl App {
             rerun: block.is_some_and(|block| pane.rerun_command(block.block).is_ok()),
             block_output: block.is_some_and(|block| pane.session.block_has_output(block.block)),
             scrollback,
+            shared: (pane.shared && pane.launch.is_some()).then_some(id),
             reset: Some(id),
             ..menu::State::at(position)
         }
@@ -4069,6 +4491,7 @@ impl App {
             Action::ToggleEvidenceLog => self.evidence_shortcut_applies(),
             // Otherwise the key reaches the program.
             Action::PauseAutomatic => self.automatic_active(),
+            Action::InsertPassword => self.password_shortcut_applies(),
             _ => {
                 action.shell_bytes().is_none()
                     || !self
@@ -4093,6 +4516,9 @@ impl App {
     /// by its name). The focus stays with the pane. Nothing happens at the edge, with a single
     /// pane or while a pane is maximised.
     fn move_focused_pane(&mut self, direction: Direction) {
+        if self.tmux_guard() {
+            return;
+        }
         let tab = self.tab_mut();
         if tab.panes.maximized().is_some() {
             return;
@@ -4216,11 +4642,18 @@ impl App {
             self.settings_dialog = Some(dialog);
             self.update_check = self.update_check.reopened();
         }
+        self.ai_page_refresh();
         let context = self.snippet_context();
+        let sharing_note = self.sharing_note();
         if let Some(dialog) = &mut self.settings_dialog {
             dialog.snippets.context = Some(context);
+            dialog.hosts.sharing_note = sharing_note;
         }
         self.plugin_page_refresh();
+        self.vpn_page_refresh();
+        self.remote_devices_refresh();
+        self.remote_paths_refresh();
+        self.library_page_refresh();
     }
 
     /// "Check for updates now": one check, also with the automatic check switched off.
@@ -4293,6 +4726,9 @@ impl App {
         let Some(dialog) = &mut self.settings_dialog else {
             return Task::none();
         };
+        // The AI page asks the keyring where the keys stand when it shows up.
+        let ai_page = message == settings_ui::Message::Select(settings_ui::Category::Ai)
+            && dialog.category != settings_ui::Category::Ai;
         let outcome = dialog.update(message, &self.settings, &self.keymap);
         // A selection that moved out of its list box (added, copied, moved) is scrolled to.
         let reveal = dialog.take_reveal().map_or_else(Task::none, |(id, y)| {
@@ -4334,9 +4770,15 @@ impl App {
             }
             settings_ui::Outcome::Rules(request) => self.rules_request(request),
             settings_ui::Outcome::Plugins(request) => self.plugin_request(request),
+            settings_ui::Outcome::Ai(request) => self.ai_settings_request(request),
             settings_ui::Outcome::Broadcast(request) => self.broadcast_settings_request(request),
             settings_ui::Outcome::Editor(request) => self.editor_settings_request(request),
             settings_ui::Outcome::Transfer(request) => self.transfer_request(request),
+            settings_ui::Outcome::DeleteSearchIndex => self.search_delete_index(),
+            settings_ui::Outcome::Vpn(request) => self.vpn_request(request),
+            settings_ui::Outcome::RemoteDevices(request) => self.remote_devices_request(request),
+            settings_ui::Outcome::RemotePaths(request) => self.remote_paths_request(request),
+            settings_ui::Outcome::Library(request) => self.library_request(request),
             settings_ui::Outcome::CheckUpdates => self.start_update_check(updater::enabled()),
             settings_ui::Outcome::EvidenceLogs => {
                 let close = self.close_settings();
@@ -4347,7 +4789,13 @@ impl App {
         let tokens = self.plugin_token_check();
         // The Tunnels page offers the hosts of the host sources.
         let hosts = self.tunnel_hosts_task();
-        Task::batch([task, reveal, scroll, tokens, hosts])
+        let keys = if ai_page {
+            self.ai_settings_opened()
+        } else {
+            self.ai_page_refresh();
+            Task::none()
+        };
+        Task::batch([task, reveal, scroll, tokens, hosts, keys])
     }
 
     /// Closes the settings dialog; text edits that wait to be applied are applied first.
@@ -4499,6 +4947,10 @@ impl App {
                 return task;
             }
         }
+        // The sidebar has the keyboard: only shortcuts pass.
+        if let Some(task) = self.sidebar_key(key, modifiers, text) {
+            return task;
+        }
         // Escape closes the meter's detail card (other keys go on to the terminal).
         if self.w.meter_card && matches!(key, Key::Named(Named::Escape)) {
             self.w.meter_card = false;
@@ -4532,7 +4984,9 @@ impl App {
             return Task::none();
         }
         if !is_modifier
-            && (self.w.profile_menu.take().is_some() || self.w.tab_menu.take().is_some())
+            && (self.w.profile_menu.take().is_some()
+                || self.w.tab_menu.take().is_some()
+                || self.present.menu.take().is_some())
         {
             return Task::none();
         }
@@ -4633,6 +5087,9 @@ impl App {
                 pane.apply_metrics(before, pane.metrics(metrics));
             }
         }
+        // tmux panes keep tmux's sizes: tmux is told the room there is now.
+        self.tmux_force_size();
+        self.tmux_area_changed(self.w.active);
     }
 
     /// Makes the current settings take effect (language, font size, color scheme,
@@ -4641,7 +5098,9 @@ impl App {
     /// `settings.general.check_updates` in `subscription()`.
     fn apply_settings(&mut self) {
         apply_language(self.settings.general.language);
+        self.remote_devices_log_folder();
         self.sync_meter();
+        self.sync_git_info();
         self.sync_history_file(true);
         logging::set_setting(self.settings.general.log_level);
         theme::dim::set_ui_scale(self.settings.appearance.ui_scale);
@@ -4699,6 +5158,7 @@ impl App {
         self.snippets_changed();
         self.reevaluate_live();
         self.apply_user_host();
+        self.apply_log_highlight();
         self.sweep_recordings_if_due(Instant::now());
         // A profile may have got another scheme (its panes are drawn from a cache).
         self.note_system_scheme();
@@ -4817,6 +5277,7 @@ impl App {
             config::SavedFile::Layouts => &self.layouts_file,
             config::SavedFile::Rules => &self.rules_file,
             config::SavedFile::Tunnels => &self.tunnels_file,
+            config::SavedFile::Workspaces => &self.workspaces_file,
         };
         if !file.edited_on_disk() {
             return false;
@@ -4843,6 +5304,7 @@ impl App {
                 self.add_notice(tr("The rules file was changed on disk and has been reloaded. Please repeat your change.").to_owned());
             }
             config::SavedFile::Tunnels => self.tunnels_edited_on_disk(),
+            config::SavedFile::Workspaces => self.workspaces_edited_on_disk(),
         }
         true
     }
@@ -4930,11 +5392,13 @@ impl App {
                 let snippets = std::mem::take(&mut self.settings.snippets);
                 let rules = std::mem::take(&mut self.settings.rules);
                 let tunnels = std::mem::take(&mut self.settings.tunnels);
+                let workspaces = std::mem::take(&mut self.settings.workspaces);
                 let layouts = std::mem::take(&mut self.settings.layouts.list);
                 let old = std::mem::replace(&mut self.settings, report.settings);
                 self.settings.snippets = snippets;
                 self.settings.rules = rules;
                 self.settings.tunnels = tunnels;
+                self.settings.workspaces = workspaces;
                 self.settings.layouts.list = layouts;
                 // A value the file lost to a problem falls back to its default: the history
                 // file then only stops being written (`apply_settings` changes nothing more).
@@ -5329,6 +5793,7 @@ impl App {
         }
         match event {
             ViewEvent::PointerEntered => {
+                self.w.dnd.pointer = Some(id);
                 self.pointer_entered(id);
                 return Task::none();
             }
@@ -5339,6 +5804,10 @@ impl App {
             ViewEvent::BlockHover(block) => {
                 self.block_hovered(id, block);
                 return Task::none();
+            }
+            ViewEvent::CopyMatch(text) => {
+                let end = self.update_view(id, ViewEvent::Select(Selecting::End));
+                return Task::batch([end, self.copy_log_match(text)]);
             }
             ViewEvent::Select(Selecting::Start { .. }) => self.w.selecting = true,
             ViewEvent::Select(Selecting::End) => self.w.selecting = false,
@@ -5361,6 +5830,7 @@ impl App {
         {
             self.set_focus(handle);
             self.w.input_line_focused = false;
+            self.w.sidebar.focused = false;
         }
         let metrics = self.metrics;
         let copy_on_select = self.copy_on_select();
@@ -5376,6 +5846,10 @@ impl App {
                 pane.area = size;
                 pane.fit_grid(pane.metrics(metrics));
                 pane.cache.clear();
+                // tmux sizes a tmux pane: it is told the room there is.
+                if pane.tmux.is_some() {
+                    self.tmux_area_changed(index);
+                }
             }
             ViewEvent::Scroll(lines) => {
                 pane.session.scroll(lines);
@@ -5417,7 +5891,7 @@ impl App {
                     // Selected text lands in the primary selection as usual. Blank cells only
                     // replace nothing there (as "Copy" is greyed out for them).
                     Some(text) if !text.trim().is_empty() => {
-                        return terminal_settings::publish_selection(text, copy_on_select)
+                        return self.copy_to_selection(text, copy_on_select)
                     }
                     Some(_) => {}
                     // Plain click without dragging: clear the selection.
@@ -5474,7 +5948,10 @@ impl App {
                 self.w.menu_highlight = None;
             }
             // Handled above.
-            ViewEvent::PointerEntered | ViewEvent::Zoom(_) | ViewEvent::BlockHover(_) => {}
+            ViewEvent::PointerEntered
+            | ViewEvent::Zoom(_)
+            | ViewEvent::BlockHover(_)
+            | ViewEvent::CopyMatch(_) => {}
         }
         Task::none()
     }
@@ -5488,6 +5965,7 @@ impl App {
 
     /// What the window `win` shows.
     fn render<'a>(&'a self, win: &'a Win) -> Element<'a, Message> {
+        self.present_view_begin();
         let tab = win.tab();
         let connect_all = tab.group.is_some()
             || tab
@@ -5503,7 +5981,8 @@ impl App {
             .filter(|drag| drag.is_active() && drag.tab == tab.id);
         let dragged_name = dragged
             .and_then(|drag| win.pane_by_id(drag.pane))
-            .map(|pane| pane.name.clone().unwrap_or_else(|| pane.title.clone()));
+            .map(|pane| pane.name.clone().unwrap_or_else(|| pane.title.clone()))
+            .map(|label| self.present_text(label));
         let show_user_host = self.settings.terminal.highlight_user_host;
         let ctx = PaneCtx {
             several,
@@ -5604,6 +6083,10 @@ impl App {
             }
             None => grid,
         };
+        let grid: Element<'_, Message> = match self.sidebar_view(win) {
+            Some(sidebar) => iced::widget::row![grid, sidebar].into(),
+            None => grid,
+        };
         // The bars' buttons register for the keyboard focus from the top down.
         let (notices, crash, recovery, update) = focus::scoped(
             focus::Scope::Bars,
@@ -5667,9 +6150,11 @@ impl App {
                     .plugin_hint
                     .as_ref()
                     .map(|hint| (hint.text.as_str(), hint.tip.as_str())),
+                items: &win.plugin_items,
                 strip_offset: win.tab_scroll,
                 automatic: self.automatic_pill(),
                 tunnels: self.tunnel_pill(),
+                presenting: self.present.on,
             },
             &self.logo,
         )
@@ -5731,6 +6216,8 @@ impl App {
             pane_zoom: self.settings.extras.pane_zoom,
             selected_block: pane.blocks.selected,
             ligatures: self.settings.appearance.ligatures,
+            loghl: self.log_highlighter(pane),
+            present: self.present_masker(),
         };
         let id = pane.id;
         let canvas = Element::from(
@@ -5740,6 +6227,8 @@ impl App {
         )
         .map(move |event| Message::View(id, event));
         let canvas = blocks_app::with_header(canvas, pane, metrics, self.settings.meter.clock);
+        let canvas = self.ai_indicator(id, canvas);
+        let canvas = self.share_bar(id, canvas);
         // The header row (pills, name) only exists with a name, a live mark, a
         // broadcast or while renaming; the canvas shrinks by it.
         let canvas: Element<'_, Message> = if pane.has_strip(maximized) {
@@ -5773,9 +6262,17 @@ impl App {
                     user_host: pane
                         .prompt
                         .header(&self.settings.broadcast.live_pattern, pane.live)
-                        .filter(|_| ctx.show_user_host),
+                        .filter(|_| ctx.show_user_host)
+                        .map(|(label, kind)| (self.present_text(label), kind)),
                     copy_host: Some(Message::CopyPromptHost(id)),
                     note: pane.note.as_deref(),
+                    shared: pane.shared && pane.status.is_running(),
+                    unencrypted: pane
+                        .launch
+                        .as_ref()
+                        .is_some_and(|l| l.connect.unencrypted()),
+                    git: pane.git_info().map(git_app::header),
+                    vpn: pane.vpn.as_ref().map(vpn_app::header),
                 },
                 move |msg| Message::Rename(id, msg),
             );
@@ -5811,7 +6308,24 @@ impl App {
             .launch
             .as_ref()
             .and_then(|launch| {
-                connection::bar(id, pane.status, &launch.title(), ctx.connect_all, bar_width)
+                connection::bar(
+                    id,
+                    pane.status,
+                    &self.present_text(launch.bar_title()),
+                    ctx.connect_all,
+                    bar_width,
+                )
+            })
+            .or_else(|| {
+                // An ended tmux connection: Reconnect attaches again.
+                let tmux = pane.tmux?;
+                connection::bar(
+                    id,
+                    pane.status,
+                    &self.present_text(self.tmux_title(tmux.link)),
+                    false,
+                    bar_width,
+                )
             })
             .or_else(|| {
                 // A running connection the network went away under.
@@ -5851,6 +6365,10 @@ impl App {
             .into(),
             None => canvas,
         };
+        // A watch (watch mode): its bar below the terminal.
+        let canvas = self.with_watch_bar(canvas, id, bar_width, ctx.now);
+        // A saved password for the prompt of the focused pane: its offer below the terminal.
+        let canvas = self.with_password_bar(canvas, id, bar_width, focused);
         // The rounded pane: its padding keeps text away from the corners and the
         // canvas out of the dividers' grab zones (see divider.rs). The border
         // and glow show the state: focused (verdigris), broadcasting (copper),
@@ -5941,7 +6459,10 @@ impl App {
             .map(|(slot, &(index, left))| (slot, &win.tabs[index], left))
             .map(|(slot, tab, left)| TabLabel {
                 id: tab.id,
-                title: Self::tab_label(tab, self.settings.extras.tab_name_from_host),
+                title: self.present_text(Self::tab_label(
+                    tab,
+                    self.settings.extras.tab_name_from_host,
+                )),
                 live: tab.panes.iter().any(|(_, pane)| pane.live),
                 grouped: tab.group.is_some(),
                 broadcast: broadcast_app::receiving(tab),
@@ -5977,11 +6498,19 @@ impl App {
         let mut layers = Vec::new();
         // Below menus and dialogs: a short hint never covers what asks for an answer.
         if let Some(hint) = &win.toast {
-            layers.push(toast::view(
-                hint,
-                Message::ToastDismiss,
-                hint.action.map(Message::ToastJump),
-            ));
+            layers.push(match hint.plugin.as_deref() {
+                Some(notice) => plugin_display::toast_view(
+                    hint,
+                    notice,
+                    Message::ToastDismiss,
+                    Message::PluginDisplay(plugin_display::Msg::NoticeAction),
+                ),
+                None => toast::view(
+                    hint,
+                    Message::ToastDismiss,
+                    hint.action.map(Message::ToastJump),
+                ),
+            });
         }
         // The context menu covers the whole window view (mouse position = window coordinates).
         if let Some(state) = win.menu {
@@ -6005,9 +6534,8 @@ impl App {
                 broadcast_menu::overlay(state, appear(anim::Key::Menu)).map(Message::BroadcastMenu),
             );
         }
-        if let Some(card) = self.meter_card(win) {
-            layers.push(card);
-        }
+        layers.extend(self.present_menu(win, appear(anim::Key::Menu)));
+        layers.extend(self.meter_card(win));
         if let Some(state) = win.tab_menu {
             layers.push(
                 tabmenu::overlay(
@@ -6049,6 +6577,9 @@ impl App {
                 .map(Message::LinkCard),
             );
         }
+        layers.extend(
+            self.remote_confirm_card(appear(anim::Key::RemoteConfirm), win.confirm_focus.shown()),
+        );
         if let Some(pending) = &win.snippet_scope_confirm {
             layers.push(
                 Element::from(snippet_scope::dialog(
@@ -6072,6 +6603,10 @@ impl App {
                     .map(Message::SnippetCard),
             );
         }
+        layers.extend(self.watch_card_layer(win, appear(anim::Key::Watch), now));
+        layers.extend(self.runbook_card_layer(win, appear(anim::Key::RunbookCard)));
+        layers.extend(self.dnd_card_layer(win, appear(anim::Key::DropCard)));
+        layers.extend(self.plugin_file_layer(win, appear(anim::Key::PluginFile)));
         if let Some(picker) = &win.picker {
             layers.push(picker.view(appear(anim::Key::Picker)).map(Message::Picker));
         }
@@ -6098,6 +6633,9 @@ impl App {
                 card.view(appear(anim::Key::AllSearch))
                     .map(Message::AllSearch),
             );
+        }
+        if let Some(card) = &win.jobs {
+            layers.push(card.view(appear(anim::Key::Jobs)).map(Message::Jobs));
         }
         if let Some(card) = &win.whats_new {
             layers.push(
@@ -6131,6 +6669,16 @@ impl App {
             layers.push(
                 evidence_list::view(card, appear(anim::Key::EvidenceLogs), clock::now_millis())
                     .map(|msg| Message::Evidence(evidence_app::Event::Ui(msg))),
+            );
+        }
+        if let Some(card) = &win.table {
+            layers.push(table_card::view(card, appear(anim::Key::Table)).map(Message::Table));
+        }
+        layers.extend(self.docs_layer(win, appear(anim::Key::Docs)));
+        if let Some(card) = &win.case_card {
+            layers.push(
+                case_card::view(card, self.case.as_ref(), appear(anim::Key::Case))
+                    .map(|msg| Message::Case(case_app::Event::Ui(msg))),
             );
         }
         // The settings dialog covers everything, the menu included.
@@ -6329,6 +6877,10 @@ impl App {
                     {
                         Some(Message::Transfer(transfer_app::Msg::Dropped(path)))
                     }
+                    // Any other file goes to the pane under the pointer (see `dnd_app.rs`).
+                    iced::Event::Window(iced::window::Event::FileDropped(path)) => {
+                        Some(Message::Dnd(dnd_app::Msg::Dropped(path)))
+                    }
                     _ => None,
                 };
                 message.map(|message| in_window(window, message))
@@ -6412,8 +6964,17 @@ impl App {
         subscriptions.push(self.blink_subscription());
         subscriptions.push(self.meter_subscription());
         subscriptions.push(self.plugin_subscription());
+        subscriptions.push(self.git_subscription());
+        subscriptions.push(self.vpn_subscription());
+        subscriptions.push(self.share_subscription());
+        subscriptions.push(self.remote_devices_subscription());
+        subscriptions.push(self.remote_paths_subscription());
+        subscriptions.push(self.remote_shells_subscription());
         if self.windows().any(|win| win.toast.is_some()) {
             subscriptions.push(Subscription::run(toast_ticks));
+        }
+        if self.windows().any(|win| win.jobs.is_some()) {
+            subscriptions.push(Subscription::run(jobs::ticks));
         }
         // The visual bell and "Focus follows the mouse" tick only while they wait for time.
         if self.bell_flashing(Instant::now()) {
@@ -6425,6 +6986,10 @@ impl App {
         // The comparison of a broadcast command looks at its panes only while it collects.
         if self.compare.run.is_some() {
             subscriptions.push(Subscription::run(compare_app::ticks));
+        }
+        // Watch mode looks at its panes only while a watch runs (or one's pane is gone).
+        if self.watch_ticking() {
+            subscriptions.push(Subscription::run(watch_app::ticks));
         }
         // A starting or stopping tunnel is looked at until it is up or gone.
         if self.tunnels.ticking() {
@@ -6469,6 +7034,7 @@ impl App {
             .chain(self.snippets_file.path.iter())
             .chain(self.rules_file.path.iter())
             .chain(self.tunnels_file.path.iter())
+            .chain(self.workspaces_file.path.iter())
             .chain(self.layouts_file.path.iter())
             .chain(self.selections.path.iter())
             .chain(self.themes_dir.path.iter())
@@ -6936,11 +7502,27 @@ impl App {
     /// profiles, pane and tab names and options. Host panes come back disconnected (as after
     /// a restart): nothing connects by itself.
     fn duplicate_tab(&mut self, index: usize) {
-        let mut saved = self.window_snapshot();
-        if index >= saved.tabs.len() {
+        // A tmux tab is tmux's (the snapshot leaves tmux tabs out).
+        if self.w.tabs.get(index).is_some_and(|tab| tab.tmux.is_some()) {
+            self.show_toast(tr("Not available in tmux tabs.").to_owned());
             return;
         }
-        let mut tab = saved.tabs.swap_remove(index);
+        // Nor is the read-only tab of a watched pane.
+        if self.w.tabs.get(index).is_some_and(|tab| tab.shared_view) {
+            return;
+        }
+        let kept = self
+            .w
+            .tabs
+            .iter()
+            .take(index)
+            .filter(|tab| tab.kept())
+            .count();
+        let mut saved = self.window_snapshot();
+        if kept >= saved.tabs.len() {
+            return;
+        }
+        let mut tab = saved.tabs.swap_remove(kept);
         // A copy does not join the host group, and so it loses the group's "name (1/3)" too.
         if tab.group.take().is_some() {
             tab.title = None;
@@ -7049,6 +7631,11 @@ impl App {
     /// running programs") a program other than the shell runs in one, asks first: one
     /// question for both.
     fn close_tabs_checked(&mut self, ids: Vec<TabId>) -> Task<Message> {
+        // The tabs of a running tmux connection detach it instead.
+        let ids = self.tmux_intercept_close_tabs(ids);
+        if ids.is_empty() {
+            return Task::none();
+        }
         let indices: Vec<usize> = ids.iter().filter_map(|id| self.tab_index(*id)).collect();
         let protected: Vec<usize> = indices
             .iter()
@@ -7151,6 +7738,32 @@ impl App {
         let Some(pending) = self.w.pending_close.take() else {
             return Task::none();
         };
+        // "Keep your shells running?" (persistent sessions): "Keep running" quits at once, "End
+        // all" goes on with the usual questions; Cancel below forgets the answer.
+        if matches!(pending.why, tabmenu::CloseWhy::KeepShells) {
+            match answer {
+                tabmenu::CloseMsg::Keep => {
+                    // Another window came while the question was open: closing this one would
+                    // no longer end Patina but end its shells. Nothing closes, the shells stay.
+                    if !self.window_close_quits() {
+                        self.persist.answer = None;
+                        self.add_notice(tr("Another window is open now: this window stays open and its shells keep running.").to_owned());
+                        return Task::none();
+                    }
+                    self.persist.answer = Some(persist_app::Answer::Keep);
+                    return self.close_window();
+                }
+                tabmenu::CloseMsg::Confirm => {
+                    self.persist.answer = Some(persist_app::Answer::End);
+                    return self.request_close_window();
+                }
+                tabmenu::CloseMsg::Cancel => {}
+            }
+        }
+        if answer != tabmenu::CloseMsg::Confirm {
+            // A question on the way to the end was cancelled: the next close asks again.
+            self.persist.answer = None;
+        }
         // "Quit" with running SSH tunnels: they stop with Patina, nothing asks again.
         if answer == tabmenu::CloseMsg::Confirm
             && (pending.tunnels > 0 || matches!(pending.why, tabmenu::CloseWhy::Tunnels(_)))
@@ -7169,7 +7782,7 @@ impl App {
                 return self.close_window()
             }
             (tabmenu::CloseMsg::Confirm, _) => &pending.tabs,
-            (tabmenu::CloseMsg::Cancel, _) => &[],
+            (tabmenu::CloseMsg::Cancel | tabmenu::CloseMsg::Keep, _) => &[],
         };
         // Tabs whose shell ended and that stay get a new shell.
         let mut tasks: Vec<Task<Message>> = pending
@@ -7182,6 +7795,7 @@ impl App {
         // The answer was for this close only: if Patina did not end with it (another window
         // came meanwhile), a later quit asks again.
         self.tunnels.quit_confirmed = false;
+        self.persist.answer = None;
         // A pane of a tab with others (it may have ended meanwhile: then it is gone already).
         if let (tabmenu::CloseMsg::Confirm, Some(id)) = (answer, pending.pane) {
             if let Some((index, handle)) = self.locate(id) {
@@ -7242,9 +7856,23 @@ impl App {
         let handle = std::iter::once(tab.focus)
             .chain(tab.panes.iter().map(|(handle, _)| *handle))
             .find(|handle| tab.panes.get(*handle).is_some_and(Pane::is_local_shell));
-        let Some((handle, old)) = handle.and_then(|handle| Some((handle, tab.panes.get(handle)?)))
-        else {
+        let Some(handle) = handle else {
             return Task::none();
+        };
+        self.replace_local_shell(index, handle).1
+    }
+
+    /// Starts a new local shell in the place of the pane `handle` of the tab at `index` (same
+    /// directory, profile and name, and the broadcast it took part in); a recording of the old
+    /// one ends first. The new pane's id (`None` when no shell could start) and the task of
+    /// the ended recording.
+    fn replace_local_shell(
+        &mut self,
+        index: usize,
+        handle: pane_grid::Pane,
+    ) -> (Option<PaneId>, Task<Message>) {
+        let Some(old) = self.w.tabs.get(index).and_then(|tab| tab.panes.get(handle)) else {
+            return (None, Task::none());
         };
         let size = grid_size_of(&old.session);
         let cwd = old.session.working_directory();
@@ -7261,7 +7889,7 @@ impl App {
         let pane = self.spawn_profile(size, cwd, profile.as_deref(), false, true);
         self.recovery.replacing = None;
         let Some(mut pane) = pane else {
-            return stopped;
+            return (None, stopped);
         };
         pane.name = name;
         pane.broadcast_excluded = excluded;
@@ -7273,7 +7901,7 @@ impl App {
         if ring.is_some() {
             self.set_ring(&[new_id], ring);
         }
-        stopped
+        (Some(new_id), stopped)
     }
 }
 
@@ -7386,7 +8014,13 @@ impl App {
             .filter(|user| !user.is_empty());
         let mut members = Vec::new();
         let mut rejected = 0;
+        // mosh or telnet that is not installed: its hint, once.
+        let mut missing = None;
         for host in &chosen {
+            if let Err(hint) = conntype::require(host.connect) {
+                missing = Some(hint);
+                continue;
+            }
             // The login actually passed: the override, else the host's own user
             // (a user from `~/.ssh/config` is left to ssh, see `hosts::command`).
             let login = match user {
@@ -7421,6 +8055,9 @@ impl App {
         }
         if rejected > 0 {
             self.add_notice(skipped_hosts_text(rejected));
+        }
+        if let Some(hint) = missing {
+            self.add_notice(hint);
         }
         if members.len() == 1 {
             if let Some(member) = members.pop() {
@@ -7461,11 +8098,39 @@ impl App {
 
     /// Starts one group member in a fresh pane.
     fn spawn_member(&mut self, size: GridSize, member: group::Member) -> Option<Pane> {
-        let program = match member.launch {
-            Some(_) => self.launch_shell(member.program, member.args),
-            None => Shell::new(member.program, member.args),
+        // Its shared connection may have died with the network: the pane waits disconnected
+        // for that connection's stop, then connects (see `sshmux_app.rs`).
+        if let Some(launch) = member
+            .launch
+            .clone()
+            .filter(|launch| self.joins_suspect(launch))
+        {
+            let mut pane = self.spawn_disconnected(size, launch, Some(member.title))?;
+            pane.live = member.live;
+            pane.note = self.note_for(member.host.as_deref());
+            pane.host = member.host;
+            self.connect_after_stop(pane.id);
+            return Some(pane);
+        }
+        // Telnet waits for the user's Connect (it is unencrypted); a serial console connects
+        // through `connect_pane` too (see `serial_app.rs`).
+        if let Some(launch) = member.launch.clone().filter(|launch| {
+            launch.connect.unencrypted() || launch.connect == hosts::Connect::Serial
+        }) {
+            let serial = launch.connect == hosts::Connect::Serial;
+            let mut pane = self.spawn_disconnected(size, launch, Some(member.title))?;
+            pane.live = member.live;
+            if serial {
+                self.connect_after_stop(pane.id);
+            }
+            return Some(pane);
+        }
+        let (program, shared) = match &member.launch {
+            Some(launch) => self.host_shell(launch, member.program, member.args),
+            None => (Shell::new(member.program, member.args), false),
         };
         let mut pane = self.spawn_pane_with(size, None, Some(program))?;
+        pane.shared = shared;
         pane.name = panename::sanitize_name(&member.title);
         pane.launched = true;
         pane.live = member.live;
@@ -7492,6 +8157,7 @@ impl App {
     /// Keyboard input (encoded keys, word editing actions) for the focused pane;
     /// while its tab broadcasts it goes to every participating pane.
     fn write_input(&mut self, bytes: Vec<u8>) -> Task<Message> {
+        self.share_typed();
         let source = self.focused().id;
         self.broadcast_send(bytes, Origin::Typed(source))
     }
@@ -7533,7 +8199,8 @@ impl App {
     /// Writes input to the given panes (in any window), without any checks. Each pane's line
     /// buffer is fed with exactly the bytes written to it.
     fn deliver(&mut self, targets: &[PaneId], bytes: &[u8], origin: Origin) {
-        self.deliver_with(targets, bytes, origin, None);
+        let reached = self.deliver_with(targets, bytes, origin, None);
+        self.runbook_delivered(&reached, bytes, origin);
     }
 
     /// [`App::deliver`]; with `stroke` (a typed key, see `kitty_app.rs`) each pane whose program
@@ -8210,6 +8877,12 @@ impl App {
         let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
             return Task::none();
         };
+        // A tmux pane whose port went (tmux moved it, or its connection is gone) stays, ended.
+        if pane.tmux.is_some() {
+            pane.status = connection::Status::Ended { code: None };
+            pane.cache.clear();
+            return Task::none();
+        }
         if let Some(launch) = &pane.launch {
             // Late news from a session a reconnect has replaced: the current one still runs.
             let Some(recorded) = pane.session.exit() else {
@@ -8306,8 +8979,9 @@ impl App {
     fn connection_message(&mut self, message: connection::Msg) -> Task<Message> {
         match message {
             connection::Msg::Reconnect(id) | connection::Msg::Connect(id) => self.connect_pane(id),
-            // Only on a click: the old connection ends, a new one starts in the pane.
-            connection::Msg::ReconnectRunning(id) => self.connect_pane_as(id, true),
+            // Only on a click: the old connection ends, a new one starts in the pane (a shared
+            // one stops taking new panes first, see `sshmux_app.rs`).
+            connection::Msg::ReconnectRunning(id) => self.reconnect_running(id),
             connection::Msg::Dismiss(id) => {
                 if let Some(pane) = self.any_pane_mut(id) {
                     pane.net_warning = None;
@@ -8345,6 +9019,10 @@ impl App {
     /// [`Self::connect_pane`]; `forced`: also a pane that still runs (its connection may be
     /// broken after a network loss): the old session ends when the new one takes its place.
     fn connect_pane_as(&mut self, id: PaneId, forced: bool) -> Task<Message> {
+        // A tmux pane reconnects its whole tmux connection.
+        if let Some(task) = self.tmux_reconnect_pane(id) {
+            return task;
+        }
         let Some(pane) = self.pane_by_id(id) else {
             return Task::none();
         };
@@ -8354,24 +9032,33 @@ impl App {
         let Some(launch) = pane.launch.clone() else {
             return Task::none();
         };
+        // Its shared connection may have died with the network: it is stopped first.
+        if let Some(task) =
+            self.stop_suspect_first(sshmux_app::Waiter::Pane { id, forced }, &launch)
+        {
+            return task;
+        }
+        let Some(pane) = self.pane_by_id(id) else {
+            return Task::none();
+        };
         let size = grid_size_of(&pane.session);
         let old_live = pane.session.has_process();
         // A process (a PTY) for an idle pane needs a free slot; an ended one gives its own.
         if self.connect_limit_reached(old_live) {
             return Task::none();
         }
-        let started = launch.command().and_then(|(program, args)| {
-            let program = self.launch_shell(program, args);
-            Session::new(
-                id,
-                Some(program),
-                None,
-                size,
-                cell_pixels(self.metrics),
-                self.tx.clone(),
-                self.fx.options.clone(),
-            )
-            .map_err(|err| hosts::printable(&err.to_string()))
+        let mut shared = false;
+        // A serial console opens its device (`serial_app.rs`); mosh and telnet need their program.
+        let serial = self.serial_session(id, &launch, size);
+        let command = || conntype::require(launch.connect).and_then(|()| launch.command());
+        let started = serial.unwrap_or_else(|| {
+            command().and_then(|(program, args)| {
+                let (program, sharing) = self.host_shell(&launch, program, args);
+                shared = sharing;
+                // With persistent sessions the connection runs in the session service too.
+                self.start_session(id, Some(program), None, size, &[], true)
+                    .map_err(|err| hosts::printable(&err.to_string()))
+            })
         });
         let session = match started {
             Ok(session) => session,
@@ -8405,12 +9092,15 @@ impl App {
         // A recording of the ended connection can still run (no `Exit` followed, e.g. a dead
         // event loop): it is finished and reported now, not dropped with the old session.
         let _ = self.stop_recording(id);
+        // A Reconnect still waiting for `ssh -O stop` was for the session replaced now.
+        self.mux.settled(id);
         let Some(pane) = self.pane_mut(id) else {
             return Task::none();
         };
         pane.session = session;
         pane.auto_record = evidence_app::AutoRecord::Idle;
         pane.status = connection::Status::Running;
+        pane.shared = shared;
         pane.net_warning = None;
         pane.line = guard::LineBuffer::new();
         pane.search = None;
@@ -8585,6 +9275,12 @@ impl App {
     }
 
     fn picker_message(&mut self, message: picker::Msg) -> Task<Message> {
+        // The paired devices join the loaded hosts (their rows open their kept shells).
+        let devices = if matches!(message, picker::Msg::Loaded(..)) {
+            self.remote_shells_picker_rows()
+        } else {
+            Vec::new()
+        };
         let Some(picker) = self.w.picker.as_mut() else {
             return Task::none();
         };
@@ -8599,7 +9295,15 @@ impl App {
                 );
             }
             picker::Msg::User(user) => picker.user = user,
-            picker::Msg::Loaded(id, result) => picker.loaded(id, result),
+            picker::Msg::Loaded(id, result) => {
+                let result = result.map(|(mut hosts, errors, extras)| {
+                    hosts.extend(devices);
+                    (hosts, errors, extras)
+                });
+                picker.loaded(id, result);
+                // The plugins' host sources: their failures count as every call's do.
+                self.plugin_host_outcomes();
+            }
             picker::Msg::Click(index) => {
                 if picker.click(index, Instant::now()) {
                     let request = picker.open_row(index);
@@ -8623,7 +9327,20 @@ impl App {
             return Task::none();
         };
         self.w.picker = None;
-        self.open_hosts(open.name, open.hosts, open.user)
+        // A paired device's row opens its kept shells, never a connection to its name.
+        let (devices, hosts): (Vec<_>, Vec<_>) =
+            open.hosts.into_iter().partition(picker::is_device_row);
+        let shells = match devices
+            .first()
+            .and_then(|row| self.remote_shells_picked(row))
+        {
+            Some(device) => self.run_command(palette_entries::Command::RemoteShells(device)),
+            None => Task::none(),
+        };
+        if hosts.is_empty() {
+            return shells;
+        }
+        Task::batch([shells, self.open_hosts(open.name, hosts, open.user)])
     }
 
     /// Looks for ssh/tsh connections started in a pane (the pane's foreground
@@ -8671,7 +9388,10 @@ impl App {
             .enumerate()
             .map(|(index, tab)| palette_entries::TabInfo {
                 id: tab.id,
-                title: Self::tab_label(tab, self.settings.extras.tab_name_from_host),
+                title: self.present_text(Self::tab_label(
+                    tab,
+                    self.settings.extras.tab_name_from_host,
+                )),
                 detail: tab
                     .group
                     .as_ref()
@@ -8713,11 +9433,14 @@ impl App {
                 plugin,
             }
         };
+        // The active workspace offers only its own snippets (those of plugins stay).
+        let workspace = self.active_workspace();
         let snippets = self
             .settings
             .snippets
             .list
             .iter()
+            .filter(|snippet| workspace.is_none_or(|space| space.offers_snippet(&snippet.name)))
             .map(|snippet| info(snippet, None))
             .chain(plugin_snippets.iter().map(|(plugin, title, snippet)| {
                 info(snippet, Some(((*plugin).to_owned(), (*title).to_owned())))
@@ -8731,6 +9454,7 @@ impl App {
             })
             .collect();
         let ring = self.tab().ring();
+        let (vpn_profiles, vpn_off) = self.palette_vpn();
         palette_entries::Snapshot {
             keymap: &self.keymap,
             comfort: self.comfort_info(),
@@ -8750,6 +9474,10 @@ impl App {
             copy_markdown: self.settings.extras.copy_markdown,
             copy_whole_block: self.settings.extras.copy_without_prompt,
             can_jump_failed: self.focused().session.has_failed_blocks(),
+            block_table: self.focused().palette_block().is_some_and(|block| {
+                let pane = self.focused().id;
+                self.block_table(menu::BlockRef { pane, block }).is_some()
+            }),
             automatic: self.automatic_active(),
             block: self
                 .focused()
@@ -8767,6 +9495,16 @@ impl App {
                     hint: layout.summary(),
                 })
                 .collect(),
+            workspaces: palette_entries::WorkspacesInfo {
+                list: self
+                    .settings
+                    .workspaces
+                    .list
+                    .iter()
+                    .map(|space| (space.name.clone(), space.summary()))
+                    .collect(),
+                active: workspace.map(|space| space.name.clone()),
+            },
             scheme: self.settings.appearance.scheme,
             broadcast: palette_entries::BroadcastState {
                 on: ring.is_some(),
@@ -8789,7 +9527,13 @@ impl App {
                 .collect(),
             broadcast_history: self.palette_history(),
             tunnels: self.palette_tunnels(),
+            vpn_profiles,
+            vpn_off,
+            tmux: self.tmux_palette(),
             editor_history: self.palette_editor_history(),
+            shared_connection: self.palette_shared_connection(),
+            watch: self.palette_watch(),
+            remote_devices: self.remote_shells_devices(),
             tab: palette_entries::TabState {
                 pinned: self.tab().pinned,
                 protected: self.tab().protected,
@@ -8978,19 +9722,52 @@ impl App {
                 self.open_settings();
                 self.settings_message(settings_ui::Message::Select(category))
             }
+            Command::RemoteShells(device) => {
+                self.open_settings();
+                let task = self
+                    .settings_message(settings_ui::Message::Select(settings_ui::Category::Remote));
+                self.remote_shells_list(Some(device));
+                task
+            }
             Command::OpenHostList(name) => self.open_host_dialog_with_list(&name),
             Command::WhatsNew => self.open_whats_new(),
+            Command::AiLog => self.ai_show_log(),
+            Command::AiDocs => self.docs_message(ai::docs_card::Msg::Open(None)),
+            Command::AiAgent => self.agent_message(ai::agent::app::Msg::Open),
+            Command::Search(cmd) => self.search_command(cmd),
             Command::Failures => self.open_failures(None),
             Command::Tunnels => self.open_tunnel_list(None),
             Command::TunnelStart(name) => self.tunnel_message(tunnel_list::Msg::Start(name)),
             Command::TunnelStop(name) => self.tunnel_message(tunnel_list::Msg::Stop(name)),
+            Command::VpnStart(name) => self.vpn_message(vpn_app::Msg::Start(name)),
+            Command::VpnOff(pane) => self.vpn_message(vpn_app::Msg::Off(pane)),
+            Command::Remote(msg) => self.share_message(msg),
+            Command::TmuxConnect => self.tmux_connect(),
+            Command::TmuxReconnect => self.tmux_reconnect_focused(),
+            Command::TmuxNewWindow => {
+                self.tmux_new_window();
+                Task::none()
+            }
+            Command::TmuxDetach => {
+                self.tmux_detach_focused();
+                Task::none()
+            }
             Command::InsertSnippet(name) => self.insert_snippet(&name),
             Command::ClearEditorHistory => self.clear_editor_history(),
+            Command::DisconnectShared => {
+                self.sharing_message(sshmux_app::Msg::Disconnect(self.focused().id))
+            }
+            Command::Watch => self.watch_message(watch_app::Msg::Open(self.focused().id)),
+            Command::StopWatch => {
+                self.stop_watch(self.focused().id, watch::Stop::User);
+                Task::none()
+            }
             Command::InsertPluginSnippet { plugin, name } => {
                 let snippet = self.plugin_snippet(&plugin, &name);
                 self.insert_snippet_checked(snippet, Some(&plugin))
             }
             Command::Plugin { plugin, command } => self.run_plugin_command(&plugin, &command),
+            Command::PluginPanel { plugin, panel } => self.toggle_plugin_panel(&plugin, &panel),
             // Only meaningful in the open palette (`palette_run` handles it there).
             Command::ShowHiddenSnippets(on) => {
                 self.w.snippets_show_hidden = on;
@@ -9000,6 +9777,9 @@ impl App {
             Command::SaveTabAsLayout => self.save_as_layout(LayoutScope::Tab),
             Command::SaveWindowAsLayout => self.save_as_layout(LayoutScope::Window),
             Command::SaveAllWindowsAsLayout => self.save_as_layout(LayoutScope::AllWindows),
+            Command::SwitchWorkspace(name) => self.switch_workspace(&name),
+            Command::SaveAsWorkspace => self.save_as_workspace(),
+            Command::LeaveWorkspace => self.leave_workspace(),
             Command::NewTabWithProfile(name) => {
                 self.new_tab_with(Some(&name));
                 Task::none()
@@ -9017,6 +9797,7 @@ impl App {
                 self.toggle_recording(id)
             }
             Command::EvidenceLogs => self.open_evidence_logs(),
+            Command::Case(cmd) => self.case_command(cmd),
             Command::Broadcast(choice) => self.broadcast_choice(choice),
             Command::ToggleBroadcastPane => {
                 let id = self.focused().id;
@@ -9121,6 +9902,10 @@ impl App {
     /// layout of the visible tab, of all tabs of the window or of all windows under a free name
     /// and shows it in the settings, with the cursor in its name.
     fn save_as_layout(&mut self, scope: LayoutScope) -> Task<Message> {
+        // A tmux tab is tmux's to keep.
+        if matches!(scope, LayoutScope::Tab) && self.tmux_guard() {
+            return Task::none();
+        }
         let snapshot = self.window_snapshot();
         let layout = match scope {
             LayoutScope::Tab => {
@@ -9824,7 +10609,7 @@ impl Pane {
     }
 
     /// Follows the program in the foreground of a shell pane at each wake-up (one `tcgetpgrp`;
-    /// the command line is read once when a program comes to the front). When it has ended
+    /// the command line is read until it shows an ssh/tsh connection). When it has ended
     /// and the shell is back, a pane without the shell integration's prompt marks gets the
     /// mouse, focus, cursor and screen modes the program left behind reset, and its kitty
     /// keyboard flags (with the marks the shell's prompt does it, see `shell_modes.rs`; the
@@ -9835,7 +10620,10 @@ impl Pane {
             return false;
         }
         match (self.session.shell_in_front(), self.foreground) {
-            (Some(false), None) => {
+            // Looked at again until it is a connection: the first look may come before the
+            // program runs (the shell's child between fork and exec still reads as the shell)
+            // or while a wrapper (`env`, a script) has yet to start ssh.
+            (Some(false), None | Some(false)) => {
                 self.foreground = Some(self.foreground_connection().is_some());
                 false
             }
@@ -9895,6 +10683,7 @@ impl Pane {
             rename: None,
             launched: false,
             launch: None,
+            shared: false,
             status: connection::Status::Running,
             live: false,
             host: None,
@@ -9921,6 +10710,9 @@ impl Pane {
             tunnel: None,
             net_warning: None,
             editor: None,
+            tmux: None,
+            vpn: None,
+            git: git_app::PaneGit::default(),
         }
     }
 
@@ -9946,7 +10738,7 @@ impl Pane {
     /// pill), while it takes part in a broadcast (the broadcast pill), while it is the
     /// `maximised` pane of its tab (that pill), once a prompt showed a `user@host` (it
     /// stays, so the terminal does not change size with every prompt), and while its host
-    /// has a note.
+    /// has a note, while its folder has Git info, and while it has a VPN.
     fn has_strip(&self, maximised: bool) -> bool {
         self.name.is_some()
             || self.rename.is_some()
@@ -9956,6 +10748,8 @@ impl Pane {
             || maximised
             || self.prompt.header_row()
             || self.note.is_some()
+            || self.git.info.is_some()
+            || self.vpn.is_some()
     }
 
     /// Makes `change` to the pane (`maximised`: it is the maximised pane of its tab), which
@@ -10049,6 +10843,10 @@ impl Pane {
     /// Resizes the grid (and tells the shell) when the pane's area at `metrics` (the pane's own,
     /// see `Pane::metrics`) holds another grid than the session has.
     fn fit_grid(&mut self, metrics: CellMetrics) {
+        // tmux decides the size of a tmux pane (see `tmux_app.rs`).
+        if self.tmux.is_some() {
+            return;
+        }
         let grid = grid_size(self.area, metrics);
         let current = self.session.window_size();
         if (grid.columns, grid.lines)
@@ -10064,6 +10862,11 @@ impl Pane {
     /// Adapts the grid to a changed cell size (zoom) and reports it to the shell.
     /// Without a known area (never been visible) the previous grid size serves as the area.
     fn apply_metrics(&mut self, old: CellMetrics, new: CellMetrics) {
+        // tmux decides the size of a tmux pane (see `tmux_app.rs`).
+        if self.tmux.is_some() {
+            self.cache.clear();
+            return;
+        }
         let current = self.session.window_size();
         let area = if self.area.width >= 1.0 && self.area.height >= 1.0 {
             self.area
@@ -10385,6 +11188,9 @@ mod tests {
         // Copying keeps the hint; closing hides it and remembers the report as seen.
         let _ = app.update(Message::CrashHintCopy);
         assert!(app.crash_hint.is_some());
+        // The copy goes the masked way (the path names the user in presentation mode).
+        let copied = app.present.copies.borrow().last().cloned();
+        assert_eq!(copied.as_deref(), report.to_str());
         let _ = app.update(Message::CrashHintDismiss);
         assert!(app.crash_hint.is_none() && app.crash_banner().is_none());
         assert_eq!(crashlog::pending(&dir), None);
@@ -11745,6 +12551,8 @@ mod tests {
                     no_snippets: true,
                     no_rules: true,
                     plugin_commands: false,
+                    ai: false,
+                    ai_levels: false,
                 },
                 ..menu::State::at(position)
             })
@@ -11842,10 +12650,14 @@ mod tests {
                     line: None,
                 }),
                 reset: Some(first_id),
+                watch: Some((first_id, false)),
+                share: Some((first_id, false)),
                 setup: menu::Setup {
                     no_snippets: true,
                     no_rules: true,
                     plugin_commands: false,
+                    ai: false,
+                    ai_levels: false,
                 },
                 ..menu::State::at(position)
             })
@@ -12307,7 +13119,11 @@ mod tests {
         };
         let _ = app.update(Message::Picker(picker::Msg::Loaded(
             load_id,
-            Ok((vec![host], vec!["Teleport: offline".into()])),
+            Ok((
+                vec![host],
+                vec!["Teleport: offline".into()],
+                Default::default(),
+            )),
         )));
         let _ = app.update(Message::Picker(picker::Msg::Query(String::new())));
         let _ = app.update(Message::Picker(picker::Msg::User(
@@ -12341,7 +13157,7 @@ mod tests {
         // A late result for a closed picker is ignored.
         let _ = app.update(Message::Picker(picker::Msg::Loaded(
             load_id,
-            Ok((Vec::new(), Vec::new())),
+            Ok((Vec::new(), Vec::new(), Default::default())),
         )));
         assert!(app.w.picker.is_none());
         enter(&mut app);
@@ -12908,6 +13724,11 @@ mod tests {
         let id = app.focused().id;
         assert!(!app.frame_pace.wants_ticks(Instant::now()), "no output yet");
         let _ = app.update(Message::Term(id, TermEvent::Wakeup));
+        // The picture counts as just rebuilt for the next output, however long this update took
+        // on a loaded machine (two wake-ups more than a frame apart both draw at once).
+        let _ = app
+            .frame_pace
+            .output(id, Instant::now() + Duration::from_secs(60));
         let _ = app.update(Message::Term(id, TermEvent::Wakeup));
         assert!(
             app.frame_pace.wants_ticks(Instant::now()),
@@ -12977,16 +13798,14 @@ mod tests {
             SearchMsg::Input("zzz-no-such-text".into()),
         ));
         assert!(!app.search_pending(), "an open search alone needs no timer");
-        // Output right after a scan waits for the pause.
-        let due = app
-            .focused_mut()
-            .search
-            .as_mut()
-            .unwrap()
-            .output(Instant::now() - Duration::from_secs(1));
+        // Output right after a scan waits for the pause. The scan of the input took as long as
+        // the machine let it (its cost lengthens the pause): one that took no time ends now.
+        let search = app.focused_mut().search.as_mut().unwrap();
+        search.hold_scans_until(Instant::now());
+        let due = search.output(Instant::now());
         assert!(!due);
         assert!(app.search_pending());
-        std::thread::sleep(Duration::from_millis(150));
+        std::thread::sleep(crate::search::MIN_GAP + Duration::from_millis(50));
         let _ = app.update(Message::SearchTick);
         assert!(!app.search_pending());
     }
@@ -15639,9 +16458,14 @@ mod tests {
         second.save_session();
         let _ = second.update(Message::Housekeeping);
         assert_eq!(std::fs::read(&file).unwrap(), saved);
-        // Once the first one has ended, the next window owns the session again.
+        // Once the first one has ended, the next window owns the session again (a child another
+        // test forks in this moment holds a copy of the lock until it runs its program).
         drop(first_lock);
-        assert_eq!(claim_session(Some(file.clone())).0, Some(file));
+        let until = Instant::now() + Duration::from_secs(10);
+        while claim_session(Some(file.clone())).0.is_none() {
+            assert!(Instant::now() < until, "the session stays taken");
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -15692,8 +16516,7 @@ mod tests {
         let _ = app.update(Message::QuitSignal);
         assert!(app.w.pending_close.is_none(), "no question");
         assert_eq!(session_state::load(&file).unwrap().tabs.len(), 2);
-        assert!(recorder::wait_for_writers(Duration::from_secs(10)));
-        let text = std::fs::read_to_string(&path).unwrap();
+        let text = ended_recording(&path);
         assert!(
             text.lines().any(|line| line.ends_with(" | signal-42")),
             "{text}"
@@ -16835,9 +17658,11 @@ mod tests {
                     change,
                     Change::CheckUpdates(_)
                         | Change::RestoreSession(_)
+                        | Change::PersistentSessions(_)
                         | Change::Animations(_)
                         | Change::CopyOnSelect(_)
                         | Change::HighlightUserHost(_)
+                        | Change::GitInfo(_)
                         | Change::CursorBlink(_)
                         | Change::ShellIntegration(_)
                         | Change::NotifyEnabled(_)
@@ -16870,7 +17695,7 @@ mod tests {
         }
         assert_eq!(
             flipped,
-            3 + 6 + 6,
+            4 + 7 + 6,
             "every switch of the General, Terminal and Hosts pages"
         );
     }
@@ -18429,6 +19254,20 @@ mod tests {
             .clone()
     }
 
+    /// The recording at `path` once its writer has written the end line (at most 10 s).
+    /// Not `recorder::wait_for_writers`: that waits for every writer of the process, those of
+    /// the recordings other tests run at the same time too.
+    fn ended_recording(path: &Path) -> String {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            if text.contains("# Ended: ") || Instant::now() >= end {
+                return text;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn log_files(dir: &Path) -> Vec<PathBuf> {
         let mut files: Vec<PathBuf> = std::fs::read_dir(dir.join("docs").join("patina-protokolle"))
             .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
@@ -18558,7 +19397,7 @@ mod tests {
             app.notices
         );
 
-        let text = std::fs::read_to_string(&path).unwrap();
+        let text = ended_recording(&path);
         assert!(
             text.starts_with("# Patina evidence log 1\n# Started: 20"),
             "{text}"
@@ -18711,9 +19550,7 @@ mod tests {
             "{:?}",
             app.notices
         );
-        assert!(std::fs::read_to_string(&path)
-            .unwrap()
-            .contains("# Ended: "));
+        assert!(ended_recording(&path).contains("# Ended: "));
         assert_eq!(lines_of(&app, id), lines);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -18729,7 +19566,7 @@ mod tests {
         let path = recording_path(&app, second);
         let _ = app.update(Message::Menu(menu::Message::Choose(Action::ClosePane)));
         assert!(app.pane_by_id(second).is_none());
-        let text = std::fs::read_to_string(&path).unwrap();
+        let text = ended_recording(&path);
         assert!(
             text.trim_end()
                 .lines()
@@ -18753,9 +19590,7 @@ mod tests {
         let path = recording_path(&app, third);
         let _ = app.update(Message::Term(third, TermEvent::Exit(Some(0))));
         assert!(app.pane_by_id(third).is_none());
-        assert!(std::fs::read_to_string(&path)
-            .unwrap()
-            .contains("# Ended: "));
+        assert!(ended_recording(&path).contains("# Ended: "));
 
         // A whole tab.
         app.new_tab();
@@ -18763,17 +19598,13 @@ mod tests {
         let _ = app.start_recording(in_tab);
         let path = recording_path(&app, in_tab);
         let _ = app.close_tab(1);
-        assert!(std::fs::read_to_string(&path)
-            .unwrap()
-            .contains("# Ended: "));
+        assert!(ended_recording(&path).contains("# Ended: "));
         assert!(app.pane_by_id(first).is_some());
         // Quitting finishes what still runs.
         let _ = app.start_recording(first);
         let path = recording_path(&app, first);
         let _ = app.update(Message::CloseRequested);
-        assert!(std::fs::read_to_string(&path)
-            .unwrap()
-            .contains("# Ended: "));
+        assert!(ended_recording(&path).contains("# Ended: "));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -18815,7 +19646,7 @@ mod tests {
             !app.pane_by_id(id).unwrap().session.is_recording(),
             "the recording ended with the process"
         );
-        let text = std::fs::read_to_string(&path).unwrap();
+        let text = ended_recording(&path);
         assert!(
             text.starts_with("# Patina evidence log 1\n# Started: ")
                 && text.contains("\n# Pane: admin@web01\n"),
@@ -18969,12 +19800,11 @@ mod tests {
         enter(&mut app);
         assert!(wait_for(&app, "window-last-42"), "{}", screen(&app));
         let _ = app.update(Message::CloseRequested);
-        assert!(recorder::wait_for_writers(Duration::from_secs(10)));
         for (path, needle) in [
             (closing_path, "pane-last-42"),
             (kept_path, "window-last-42"),
         ] {
-            let text = std::fs::read_to_string(&path).unwrap();
+            let text = ended_recording(&path);
             assert!(
                 text.lines()
                     .any(|line| line.ends_with(&format!(" | {needle}"))),
@@ -19008,7 +19838,7 @@ mod tests {
         assert!(!app.focused().session.is_recording());
         assert!(
             app.notices.iter().any(|notice| notice
-                == "Could not start the evidence log: the recording folder is a symbolic link."),
+                == "Could not start the evidence log: the recording folder is a symbolic link"),
             "{:?}",
             app.notices
         );

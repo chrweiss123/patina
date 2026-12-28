@@ -3,10 +3,9 @@
 //! the last minutes of every shown value and the busiest processes by CPU and memory.
 //! A click outside (or Escape, or the meter again) closes it.
 
+use crate::present_view::text;
 use iced::widget::canvas::{self, Canvas, Geometry, LineCap, LineJoin, Path, Program, Stroke};
-use iced::widget::{
-    column, container, mouse_area, opaque, responsive, row, scrollable, text, Space,
-};
+use iced::widget::{column, container, mouse_area, opaque, responsive, row, scrollable, Space};
 use iced::{Alignment, Element, Length, Padding, Point, Rectangle, Renderer, Size, Theme};
 
 use super::history::{Ring, SPAN_MS};

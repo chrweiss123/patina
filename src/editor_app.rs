@@ -20,6 +20,7 @@
 //! after the cursor and the list Ctrl+R opens (`editor::suggest`, with the snippets that fit
 //! the pane). Suggestions only fill the field; nothing runs before Enter.
 
+use crate::present_view::{span, text};
 use std::sync::Arc;
 
 use iced::keyboard::key::{Named, NativeCode, Physical};
@@ -27,9 +28,7 @@ use iced::keyboard::{Key, Modifiers};
 use iced::widget::text::Span;
 use iced::widget::text::{LineHeight, Wrapping};
 use iced::widget::text_editor::{Binding, Content, KeyPress, Status};
-use iced::widget::{
-    button, column, container, rich_text, row, scrollable, span, text, text_editor,
-};
+use iced::widget::{button, column, container, rich_text, row, scrollable, text_editor};
 use iced::{Background, Border, Color, Element, Length, Task};
 
 use crate::broadcast::{self, Origin};
@@ -174,6 +173,9 @@ pub(crate) enum Msg {
     ListClick(usize),
     /// The paste key in the field: the clipboard comes as a paste (cleaned like every paste).
     PasteKey,
+    /// The copy or cut key in the field: the app writes the clipboard (masked while
+    /// presentation mode is on), not the field.
+    CopyKey { cut: bool },
 }
 
 /// The text field's padding: small above and below, and left and right the room the
@@ -206,6 +208,8 @@ pub(crate) fn keys_free(win: &Win, settings: bool) -> bool {
         && win.failures.is_none()
         && win.tunnel_list.is_none()
         && win.evidence_logs.is_none()
+        && win.table.is_none()
+        && win.case_card.is_none()
         && win.host_dialog.is_none()
         && win.snippet_card.is_none()
         && win.broadcast_card.is_none()
@@ -260,6 +264,7 @@ pub(crate) fn bar<'a>(
                 unclosed: unclosed.map(|found| place(&typed, found.at)),
                 scheme: crate::colors::scheme(),
                 font: metrics.font,
+                masking: crate::present_view::generation(),
             },
             highlight::format,
         )
@@ -385,9 +390,11 @@ fn place(text: &str, offset: usize) -> (usize, usize) {
 /// field's font, size, line height, wrapping and padding, so the rest starts right after the
 /// cursor whatever the characters' widths.
 fn ghost<'a>(typed: String, rest: &str, metrics: CellMetrics) -> Element<'a, Message> {
+    // Masked as one text: a find may start in what was typed.
+    let mut parts = crate::present_view::shown_parts([typed.as_str(), rest]).into_iter();
     let spans: Vec<Span<'a, (), iced::Font>> = vec![
-        span(typed).color(Color::TRANSPARENT),
-        span(rest.to_owned()).color(theme::tokens().text_tertiary),
+        span(parts.next().unwrap_or_default()).color(Color::TRANSPARENT),
+        span(parts.next().unwrap_or_default()).color(theme::tokens().text_tertiary),
     ];
     container(
         rich_text::<(), Message, iced::Theme, iced::Renderer>(spans)
@@ -434,7 +441,7 @@ fn one_line(text: &str) -> String {
 fn match_spans<'a>(label: &str, positions: &[usize]) -> Vec<Span<'a, (), iced::Font>> {
     let t = theme::tokens();
     let mut runs: Vec<(String, bool)> = Vec::new();
-    for (index, c) in label.chars().enumerate() {
+    for (index, c) in crate::present_view::shown(label).chars().enumerate() {
         let hit = positions.binary_search(&index).is_ok();
         match runs.last_mut() {
             Some((run, flag)) if *flag == hit => run.push(c),
@@ -582,9 +589,21 @@ fn key_binding(
         // The clipboard is read by the app, so that only a real paste is cleaned (the field's
         // own paste also carries what an input method composed).
         Outcome::Edit(EditKey::Paste) => Some(Binding::Custom(Message::Editor(id, Msg::PasteKey))),
-        Outcome::Edit(edit) => Some(binding_of(edit)),
+        Outcome::Edit(edit) => Some(own_clipboard(binding_of(edit), id)),
         Outcome::Msg(command) => Some(Binding::Custom(Message::Editor(id, Msg::Key(command)))),
-        Outcome::Default => Binding::from_key_press(press),
+        Outcome::Default => {
+            Binding::from_key_press(press).map(|binding| own_clipboard(binding, id))
+        }
+    }
+}
+
+/// Copy and cut of the field go through the app (`Msg::CopyKey`), so that presentation mode
+/// masks what reaches the clipboard; other bindings stay as they are.
+fn own_clipboard(binding: Binding<Message>, id: PaneId) -> Binding<Message> {
+    match binding {
+        Binding::Copy => Binding::Custom(Message::Editor(id, Msg::CopyKey { cut: false })),
+        Binding::Cut => Binding::Custom(Message::Editor(id, Msg::CopyKey { cut: true })),
+        other => other,
     }
 }
 
@@ -859,7 +878,7 @@ impl App {
 
     /// The pane whose editor takes what the keyboard, a paste or a snippet brings now: the
     /// focused pane, while its gate is active and no other field is open.
-    fn active_editor(&self) -> Option<PaneId> {
+    pub(crate) fn active_editor(&self) -> Option<PaneId> {
         (self.open_field().is_none() && self.editor_field().is_some()).then(|| self.focused().id)
     }
 
@@ -895,6 +914,9 @@ impl App {
                 Task::none()
             }
             Msg::PasteKey => iced::clipboard::read().map(Message::Paste),
+            Msg::CopyKey { cut } => {
+                self.editor_perform(pane, if cut { Binding::Cut } else { Binding::Copy })
+            }
             Msg::Action(action) => {
                 if let Some(ed) = self.editor_of(pane) {
                     // Typing leaves the ↑/↓ entry: it is the text now.
@@ -1396,7 +1418,8 @@ impl App {
                 if matches!(binding, Binding::Cut) {
                     perform(self, text_editor::Action::Edit(text_editor::Edit::Delete));
                 }
-                return iced::clipboard::write(selection);
+                // Masked while presentation mode is on, like every copy.
+                return self.copy_to_clipboard(selection);
             }
             Binding::Paste => return iced::clipboard::read().map(Message::Paste),
             Binding::Move(motion) => perform(self, text_editor::Action::Move(motion)),

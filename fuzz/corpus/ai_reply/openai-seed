@@ -1,0 +1,5 @@
+data: {"choices":[{"delta":{"content":"Try:\n```bash\nls -la /tmp\n```\n"}}]}
+
+data: {"choices":[{"delta":{"content":"```console\n$ df -h\n# id\nout\n```"}}]}
+
+data: [DONE]

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# AppArmor profile of Patina (installed by the .deb and the .rpm as /etc/apparmor.d/patina;
+# docs/vpn.md has the commands for the tarball and the AppImage).
+#
+# Ubuntu 23.10 and later refuse unprivileged user namespaces to programs without a profile
+# (kernel.apparmor_restrict_unprivileged_userns = 1). The VPN of a pane runs its shell in a
+# user and network namespace of its own (docs/vpn.md), so Patina needs this rule. The profile
+# is unconfined: it restricts nothing and only allows the user namespace.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile patina /usr/bin/patina flags=(unconfined) {
+  userns,
+
+  # Site-specific additions and overrides.
+  include if exists <local/patina>
+}

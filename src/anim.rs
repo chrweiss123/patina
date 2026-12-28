@@ -111,9 +111,13 @@ pub enum Key {
     Palette,
     /// The "Search in all panes" card.
     AllSearch,
+    /// The job overview.
+    Jobs,
     PasteConfirm,
     RunConfirm,
     LinkConfirm,
+    /// The question whether a paired device may connect.
+    RemoteConfirm,
     /// The question before a snippet goes to panes it is not meant for.
     SnippetScopeConfirm,
     /// The question before protected tabs are closed.
@@ -126,8 +130,22 @@ pub enum Key {
     Tunnels,
     /// The card "Evidence logs".
     EvidenceLogs,
+    /// The table view of a command block's output.
+    Table,
+    /// The card "Documentation from command blocks".
+    Docs,
+    /// The card "Case file".
+    Case,
     WhatsNew,
     SnippetCard,
+    /// The card of watch mode.
+    Watch,
+    /// The confirmation before a runbook step runs.
+    RunbookCard,
+    /// The card of an upload of dropped files.
+    DropCard,
+    /// The save or open dialog of a plugin.
+    PluginFile,
     /// The card that chooses the panes of a broadcast.
     BroadcastPick,
     /// A card of the broadcast ("Save selection…").

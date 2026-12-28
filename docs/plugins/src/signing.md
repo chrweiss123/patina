@@ -59,7 +59,7 @@ A signed `.patina-plugin` file holds five members:
 
 The module's signature names the manifest's signature, so a manifest and a module of different
 versions never verify together, even with the same key. The file is a plain `ustar` archive
-with exactly these members, at most 8 MiB.
+with exactly these members, at most 32 MiB.
 
 ## What users see
 
@@ -72,6 +72,9 @@ with exactly these members, at most 8 MiB.
   the saved token is removed. From a repository it is refused.
 - The key stays remembered after the plugin is removed, so a later unsigned file of the same
   name gets the warning too.
+- **A trusted key:** the user can trust your key on a plugin's page ("Trust this key…"). Plugins
+  signed with it then install and update without the rights review, from a file or a
+  repository. A changed key or an unsigned file still gets the warning above.
 
 ## Keep your key
 

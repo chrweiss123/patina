@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-Defaults; all of them can be changed (see [Settings](settings.md)).
+Defaults; all of them can be changed (see [Changing shortcuts](#changing-shortcuts)).
 
 | Shortcut                | Action                                         | Id              |
 |-------------------------|------------------------------------------------|-----------------|
@@ -28,6 +28,15 @@ Defaults; all of them can be changed (see [Settings](settings.md)).
 | Ctrl+Shift+K            | Set or remove a [bookmark](recording.md#bookmarks-and-the-scrollback) | `toggle_bookmark` |
 | Alt+PageUp / PageDown   | Jump to the previous / next bookmark           | `prev_bookmark`, `next_bookmark` |
 | Ctrl+Shift+Alt+L        | Start or stop the [evidence log](evidence-log.md) of the pane | `toggle_evidence_log` |
+| Ctrl+Shift+Alt+C        | Open the [case file](case-file.md) card        | `open_case` |
+| Ctrl+Shift+Alt+B        | Show or hide the [runbooks](runbooks.md) in the sidebar | `toggle_runbooks` |
+| Ctrl+Shift+Alt+J        | [Job overview](job-overview.md): the long commands of all panes | `job_overview` |
+| Ctrl+Shift+Alt+P        | Switch [presentation mode](presentation-mode.md) on or off | `toggle_presentation` |
+| Ctrl+Shift+Alt+H        | Show or hide the [host cockpit](host-cockpit.md) in the sidebar | `toggle_host_cockpit` |
+| Ctrl+Shift+Alt+F        | Show or hide the [file browser](file-browser.md) in the sidebar | `toggle_files` |
+| Ctrl+Shift+Alt+A        | Show or hide the [AI assistant](ai-assistant.md) in the sidebar | `toggle_ai` |
+| Ctrl+Shift+Alt+G        | Show or hide a [plugin sidebar](plugin-sidebars.md) (the one shown last) | `toggle_plugin_panel` |
+| Ctrl+Shift+Alt+K        | Insert the saved password offered at a [password prompt](password-filler.md) (only there; elsewhere the key reaches the program) | `insert_password` |
 | Ctrl+Backspace          | Delete the word to the left                    | `delete_word_left` |
 | Ctrl+Delete             | Delete the word to the right                   | `delete_word_right` |
 | Ctrl+Left / Right       | Move one word left / right                     | `word_left`, `word_right` |
@@ -46,6 +55,7 @@ Defaults; all of them can be changed (see [Settings](settings.md)).
 | Ctrl+Shift+S            | Snippets (also: context menu "Snippets…")       | `open_snippets` |
 | Shift+F10 (also: Menu key) | Context menu at the text cursor             | `context_menu`  |
 | Ctrl+Shift+Alt+T        | Reopen the last closed tab or pane             | `reopen_closed` |
+| Ctrl+Shift+Alt+W        | Switch the [workspace](workspaces.md)          | `switch_workspace` |
 | F1 (also: Ctrl+Shift+?) | Shortcut overview                              | `show_shortcuts` |
 | Ctrl+Shift+Z            | Pause or resume automatic [rules](rules.md) (only while they are on) | `pause_automatic` |
 
@@ -87,3 +97,15 @@ goes there (window, tab, pane) and opens that pane's search bar on the match.
 Alt+C toggles case sensitivity. At most 500 matches per pane and 2000 in all
 are listed. On Wayland, a match in another window makes that window ask for
 attention instead of taking the focus.
+
+## Changing shortcuts
+
+Settings → Keyboard shortcuts: press the new keys on a row (Backspace: no shortcut);
+conflicts are reported, one or all can be reset. In `config.toml` the `[keys]` table maps the
+ids above to chords (see [Configuration file](configuration.md)).
+
+A shortcut must include Ctrl or Alt (F1 to F12 are exempt). Not assignable:
+Escape, Enter, Alt+C (search bar) and, without Shift/Alt, Ctrl plus a letter,
+Space, 2 to 8 or one of `@ [ \ ] ^ / ?` (terminal control codes such as
+Ctrl+C). Ctrl+Shift with a symbol that produces a control code (Ctrl+Shift+-
+is Ctrl+_, undo in readline) always goes to the terminal.

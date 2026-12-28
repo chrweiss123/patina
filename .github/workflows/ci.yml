@@ -89,23 +89,26 @@ jobs:
           RUSTFLAGS: -D warnings
           PATINA_TEST_KEYRING: required
         run: cargo test --locked -- --test-threads=1
-      # The example plugins alarm-feed and alarm-hint, built from examples/plugins (a workspace
-      # of its own, small), for the end-to-end test below; Patina's test binary is reused.
-      - name: Build the example plugins alarm-feed and alarm-hint
+      # The example plugins alarm-feed, alarm-hint and alarm-list, built from examples/plugins (a
+      # workspace of its own, small), for the end-to-end tests below; Patina's test binary is
+      # reused.
+      - name: Build the example plugins alarm-feed, alarm-hint and alarm-list
         working-directory: examples/plugins
         run: |
           rustup target add wasm32-unknown-unknown
-          cargo build --release --locked --target wasm32-unknown-unknown -p alarm-feed -p alarm-hint
-      - name: Run the end-to-end test with the real example plugins
+          cargo build --release --locked --target wasm32-unknown-unknown -p alarm-feed -p alarm-hint -p alarm-list
+      - name: Run the end-to-end tests with the real example plugins
         env:
           RUSTFLAGS: -D warnings
           PATINA_EXAMPLES_WASM: ${{ github.workspace }}/examples/plugins/target/wasm32-unknown-unknown/release
         shell: bash
         run: |
-          # Exactly this one test; a renamed test must not pass as "0 tests".
-          cargo test --locked plugin_app::tests::plugin_examples_end_to_end -- \
-            --ignored --exact --test-threads=1 | tee "$RUNNER_TEMP/e2e.log"
-          grep -q "test result: ok. 1 passed" "$RUNNER_TEMP/e2e.log"
+          # Exactly these tests, one by one; a renamed test must not pass as "0 tests".
+          for test in plugin_examples_end_to_end plugin_example_alarm_list_end_to_end; do
+            cargo test --locked "plugin_app::tests::$test" -- \
+              --ignored --exact --test-threads=1 | tee "$RUNNER_TEMP/e2e.log"
+            grep -q "test result: ok. 1 passed" "$RUNNER_TEMP/e2e.log"
+          done
 
   test-arch-de:
     name: Tests (German, bash as /bin/sh)
@@ -489,11 +492,12 @@ jobs:
     name: Plugin examples
     # examples/plugins (a workspace of its own): format, clippy and tests of the SDK and the
     # examples, then the plugins built for WebAssembly, packed with `patina --plugin-tool` of the
-    # build job (hosts-list and alarm-feed signed with a throwaway key, the others unsigned; one
-    # with pack.sh, which stays for authors) and checked end to end (--check-plugin never sends a
-    # request). A plugin repository of all four is built, signed and verified with the tool, and
-    # a changed file must fail its check. The raw examples (manifest and module) go to the
-    # release job, which builds the official repository from them with the release key.
+    # build job (hosts-list, alarm-feed, github and alarm-list signed with a throwaway key, the
+    # others unsigned; one with pack.sh, which stays for authors) and checked end to end
+    # (--check-plugin never sends a request). A plugin repository of all six is built, signed and
+    # verified with the tool, and a changed file must fail its check. The raw examples (manifest
+    # and module) go to the release job, which builds the official repository from them with the
+    # release key.
     if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'plugins') || contains(inputs.extra, 'packages'))
     needs: build
     runs-on: ubuntu-latest
@@ -552,6 +556,10 @@ jobs:
             out/alarm-feed.patina-plugin "${sign[@]}"
           "$patina" --plugin-tool pack alarm-hint "$release/alarm_hint.wasm" \
             out/alarm-hint.patina-plugin
+          "$patina" --plugin-tool pack github "$release/github.wasm" \
+            out/github.patina-plugin "${sign[@]}"
+          "$patina" --plugin-tool pack alarm-list "$release/alarm_list.wasm" \
+            out/alarm-list.patina-plugin "${sign[@]}"
           ls -la out
           for file in out/*.patina-plugin; do
             "$patina" --check-plugin "$file"
@@ -565,7 +573,7 @@ jobs:
           sign=(--key "$keys/repo.key" --pub "$keys/repo.pub")
           release=target/wasm32-unknown-unknown/release
           mkdir -p raw repo/files
-          for name in hosts-list send-selection alarm-feed alarm-hint; do
+          for name in hosts-list send-selection alarm-feed alarm-hint github alarm-list; do
             module="$release/${name//-/_}.wasm"
             version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' "$name/manifest.toml" | head -n 1)
             [ -n "$version" ] || { echo "::error::$name has no plain version"; exit 1; }
@@ -722,8 +730,8 @@ jobs:
       # 0.7.1 is the long-term reference, the others the newest releases (ascending). A tag
       # whose release is not published yet is skipped; without the gate the newest downloaded
       # baseline becomes the gate.
-      PERF_BASELINES: 'v0.7.1 v0.11.0 v0.12.0 v0.13.0'
-      PERF_GATE: 'v0.13.0'
+      PERF_BASELINES: 'v0.7.1 v0.13.0 v1.0.0 v1.0.1'
+      PERF_GATE: 'v1.0.1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -834,9 +842,9 @@ jobs:
     outputs:
       # Checked against the tag; the jobs after this one take it from here.
       version: ${{ steps.version.outputs.version }}
-      # 'true' for a release X.Y.Z, 'false' for a release candidate X.Y.Z-rc.N: candidates get
-      # packages (tested from this run's artifacts) but no AUR PKGBUILD and no package
-      # repositories (RELEASING.md, section 3).
+      # 'true' for a release X.Y.Z, 'false' for a pre-release X.Y.Z-alpha.N, -beta.N or -rc.N:
+      # pre-releases get packages (tested from this run's artifacts) but no AUR PKGBUILD and no
+      # package repositories (RELEASING.md, section 3).
       plain: ${{ steps.version.outputs.plain }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -852,7 +860,8 @@ jobs:
             echo "Tag ${GITHUB_REF_NAME} does not match version ${version} in Cargo.toml" >&2
             exit 1
           fi
-          # A version the packages can carry (X.Y.Z or X.Y.Z-rc.N), else stop here.
+          # A version the packages can carry (X.Y.Z or X.Y.Z-alpha.N, -beta.N, -rc.N), else stop
+          # here.
           sh packaging/pkg-version.sh deb "$version"
           plain=false
           if printf '%s\n' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; then plain=true; fi
@@ -889,10 +898,10 @@ jobs:
           ls -la out
       - name: AppImage smoke test
         run: ./out/Patina-*.AppImage --appimage-extract-and-run --version
-      - name: Package versions of a release candidate (packaging/pkg-version.sh)
-        # The packages of this commit built once more as 1.0.0-rc.1: what a release candidate
-        # carries, and that dpkg and rpm sort it after 0.13.0 and before 1.0.0 (else an rc
-        # would never be updated to the release). Not uploaded.
+      - name: Package versions of a pre-release (packaging/pkg-version.sh)
+        # The packages of this commit built once more as 1.0.0-rc.1 and 2.0.0-alpha.1: what a
+        # pre-release carries, and that dpkg and rpm sort alpha < beta < rc < the release (else
+        # a pre-release would never be updated to the release). Not uploaded.
         run: |
           rc=$(sh packaging/pkg-version.sh deb 1.0.0-rc.1)
           test "$rc" = 1.0.0~rc.1
@@ -903,12 +912,28 @@ jobs:
           test "$(rpm --eval '%{lua:print(rpm.vercmp("1.0.0~rc.1", "1.0.0"))}')" = -1
           test "$(rpm --eval '%{lua:print(rpm.vercmp("1.0.0~rc.1", "1.0.0~rc.2"))}')" = -1
           test "$(rpm --eval '%{lua:print(rpm.vercmp("1.0.0~rc.1", "0.13.0"))}')" = 1
+          alpha=$(sh packaging/pkg-version.sh deb 2.0.0-alpha.1)
+          test "$alpha" = 2.0.0~alpha.1
+          test "$(sh packaging/pkg-version.sh rpm 2.0.0-alpha.1)" = "$alpha"
+          test "$(sh packaging/pkg-version.sh deb 2.0.0-beta.1)" = 2.0.0~beta.1
+          set -- 1.0.0 1.0.1 "$alpha" 2.0.0~alpha.2 2.0.0~beta.1 2.0.0~beta.2 2.0.0~rc.1 2.0.0 2.0.1
+          low=$1
+          shift
+          for high in "$@"; do
+            dpkg --compare-versions "$low" lt "$high"
+            test "$(rpm --eval "%{lua:print(rpm.vercmp(\"$low\", \"$high\"))}")" = -1
+            low=$high
+          done
           rcout="$RUNNER_TEMP/rc"
           packaging/build-deb.sh 1.0.0-rc.1 bin/patina "$rcout"
           packaging/build-rpm.sh 1.0.0-rc.1 bin/patina "$rcout"
           ls -la "$rcout"
           test "$(dpkg-deb -f "$rcout/patina_1.0.0~rc.1_amd64.deb" Version)" = 1.0.0~rc.1
           test "$(rpm -qp --qf '%{VERSION}-%{RELEASE}' "$rcout/patina-1.0.0~rc.1-1.x86_64.rpm")" = 1.0.0~rc.1-1
+          packaging/build-deb.sh 2.0.0-alpha.1 bin/patina "$rcout"
+          packaging/build-rpm.sh 2.0.0-alpha.1 bin/patina "$rcout"
+          test "$(dpkg-deb -f "$rcout/patina_2.0.0~alpha.1_amd64.deb" Version)" = 2.0.0~alpha.1
+          test "$(rpm -qp --qf '%{VERSION}-%{RELEASE}' "$rcout/patina-2.0.0~alpha.1-1.x86_64.rpm")" = 2.0.0~alpha.1-1
           # Anything else is refused before a package is built.
           if packaging/build-deb.sh 1.0.0-beta bin/patina "$rcout/bad"; then
             echo "::error::build-deb.sh took the version 1.0.0-beta"
@@ -954,7 +979,7 @@ jobs:
           chown builder out aur
           runuser -u builder -- packaging/build-arch.sh "$VERSION" bin/patina out
           # The AUR package from the release tarball (found next to the PKGBUILD, not
-          # downloaded). It follows releases only: a release candidate has no PKGBUILD.
+          # downloaded). It follows releases only: a pre-release has no PKGBUILD.
           if [ "$PLAIN" = true ]; then
             cp packages/PKGBUILD "packages/patina-$VERSION-x86_64-linux.tar.gz" aur/
             runuser -u builder -- sh -c 'cd aur && PKGDEST="$PWD" makepkg --nodeps --noconfirm --clean'
@@ -979,9 +1004,10 @@ jobs:
           runuser -u builder -- repo-add -q out-repo/patina.db.tar.zst \
             "out/patina-$(sh packaging/pkg-version.sh arch "$VERSION")-1-x86_64.pkg.tar.zst"
           ls -la out-repo
-      - name: Package version of a release candidate (packaging/pkg-version.sh)
-        # The package of this commit built once more as 1.0.0-rc.1: pacman's vercmp sorts it
-        # after 0.13.0 and before 1.0.0, and makepkg takes the version. Not uploaded.
+      - name: Package version of a pre-release (packaging/pkg-version.sh)
+        # The package of this commit built once more as 1.0.0-rc.1 and 2.0.0-alpha.1: pacman's
+        # vercmp sorts alpha < beta < rc < the release, and makepkg takes the version. Not
+        # uploaded.
         run: |
           rc=$(sh packaging/pkg-version.sh arch 1.0.0-rc.1)
           test "$rc" = 1.0.0rc.1
@@ -989,11 +1015,24 @@ jobs:
           test "$(vercmp "$rc" 1.0.0rc.2)" = -1
           test "$(vercmp 1.0.0rc.2 1.0.0)" = -1
           test "$(vercmp "$rc-1" 1.0.0-1)" = -1
+          alpha=$(sh packaging/pkg-version.sh arch 2.0.0-alpha.1)
+          test "$alpha" = 2.0.0alpha.1
+          test "$(sh packaging/pkg-version.sh arch 2.0.0-beta.1)" = 2.0.0beta.1
+          set -- 1.0.0 1.0.1 "$alpha" 2.0.0alpha.2 2.0.0beta.1 2.0.0beta.2 2.0.0rc.1 2.0.0 2.0.1
+          low=$1
+          shift
+          for high in "$@"; do
+            test "$(vercmp "$low" "$high")" = -1
+            test "$(vercmp "$low-1" "$high-1")" = -1
+            low=$high
+          done
           mkdir -p out-rc
           chown builder out-rc
           runuser -u builder -- packaging/build-arch.sh 1.0.0-rc.1 bin/patina out-rc
           ls -la out-rc
           test "$(pacman -Qp out-rc/patina-1.0.0rc.1-1-x86_64.pkg.tar.zst)" = "patina 1.0.0rc.1-1"
+          runuser -u builder -- packaging/build-arch.sh 2.0.0-alpha.1 bin/patina out-rc
+          test "$(pacman -Qp out-rc/patina-2.0.0alpha.1-1-x86_64.pkg.tar.zst)" = "patina 2.0.0alpha.1-1"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arch-package
@@ -1044,6 +1083,9 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ./out/patina_*_amd64.deb
           patina --version
           test -f /usr/share/applications/io.github.chrweiss123.Patina.desktop
+          # The AppArmor profile of the pane VPN (packaging/apparmor), kept as a conffile.
+          test -f /etc/apparmor.d/patina
+          dpkg-query -W -f='${Conffiles}' patina | grep -q /etc/apparmor.d/patina
           # The optional terminfo entry (packaging/terminfo), readable by ncurses where it has infocmp.
           test -f /usr/share/terminfo/p/patina
           if command -v infocmp >/dev/null; then infocmp -x patina >/dev/null; fi
@@ -1053,6 +1095,12 @@ jobs:
           dnf install -y -q ./out/patina-*.x86_64.rpm
           patina --version
           test -f /usr/share/applications/io.github.chrweiss123.Patina.desktop
+          # The AppArmor profile of the pane VPN (packaging/apparmor), kept as a config file.
+          test -f /etc/apparmor.d/patina
+          rpm -qc patina | grep -qx /etc/apparmor.d/patina
+          # The documented copy is %doc: images with tsflags=nodocs (fedora) leave it out.
+          doc=/usr/share/doc/patina/apparmor/patina
+          if [ -f "$doc" ]; then test "$(sha256sum < /etc/apparmor.d/patina)" = "$(sha256sum < "$doc")"; fi
           # The optional terminfo entry (packaging/terminfo), readable by ncurses where it has infocmp.
           test -f /usr/share/terminfo/p/patina
           if command -v infocmp >/dev/null; then infocmp -x patina >/dev/null; fi
@@ -1066,6 +1114,8 @@ jobs:
           test -f /usr/share/doc/patina/README.md
           test -f /usr/share/doc/patina/docs/install.md
           test -f /usr/share/doc/patina/patina.terminfo
+          # The AppArmor profile for the commands of docs/vpn.md.
+          test -f /usr/share/doc/patina/apparmor/patina
           # The optional terminfo entry (packaging/terminfo), readable by ncurses where it has infocmp.
           test -f /usr/share/terminfo/p/patina
           if command -v infocmp >/dev/null; then infocmp -x patina >/dev/null; fi
@@ -1084,6 +1134,93 @@ jobs:
           # What the updater reads to recognise this installation (src/updater.rs, pacman_owner).
           grep -qx 'patina' /var/lib/pacman/local/patina-*/desc
           grep -qx 'usr/bin/patina' /var/lib/pacman/local/patina-*/files
+
+  # The upgrade from 1.x as users do it: the last 1.x release installed from the project's own
+  # package repositories (the README's commands, the key of the checkout), the files of
+  # testdata/upgrade/1.0.1/ (what Patina 1.0.1 wrote) in a home folder, then the package of
+  # this run installed over it (ci/upgrade-check.sh: it must read those files without a problem
+  # and change none).
+  upgrade:
+    name: Upgrade from 1.x ${{ matrix.image }}
+    if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'packages'))
+    needs: [package, arch-package]
+    runs-on: ubuntu-latest
+    # The same dnf step as the smoke test: a hanging cell must not hold the run for hours.
+    timeout-minutes: 30
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: 'ubuntu:24.04', kind: apt}
+          - {image: 'debian:12', kind: apt}
+          - {image: 'fedora:latest', kind: dnf}
+          - {image: 'almalinux:9', kind: dnf}
+          - {image: 'archlinux:latest', kind: pacman}
+    env:
+      # The last 1.x release in the repositories (publish.sh keeps the last three plain
+      # releases; raise it with each 1.x release, and once it has left the repositories).
+      OLD: '1.0.0'
+      VERSION: ${{ needs.package.outputs.version }}
+      REPO: https://chrweiss123.github.io/patina
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: matrix.kind == 'pacman'
+        with:
+          name: arch-package
+          path: out
+      - name: apt
+        if: matrix.kind == 'apt'
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ca-certificates
+          install -d -m 0755 /etc/apt/keyrings
+          cp packaging/repo/patina-repo.asc /etc/apt/keyrings/patina.asc
+          printf 'Types: deb\nURIs: %s/apt\nSuites: stable\nComponents: main\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/patina.asc\n' \
+            "$REPO" > /etc/apt/sources.list.d/patina.sources
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "patina=$OLD"
+          test "$(dpkg-query -W -f='${Version}' patina)" = "$OLD"
+          sh ci/upgrade-check.sh before "$OLD"
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ./out/patina_*_amd64.deb
+          test "$(dpkg-query -W -f='${Version}' patina)" = "$(sh packaging/pkg-version.sh deb "$VERSION")"
+          sh ci/upgrade-check.sh after "$VERSION"
+      - name: dnf
+        if: matrix.kind == 'dnf'
+        run: |
+          printf '[patina]\nname=Patina\nbaseurl=%s/rpm\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file://%s/packaging/repo/patina-repo.asc\n' \
+            "$REPO" "$PWD" > /etc/yum.repos.d/patina.repo
+          dnf install -y -q "patina-$OLD"
+          test "$(rpm -q --qf '%{VERSION}' patina)" = "$OLD"
+          sh ci/upgrade-check.sh before "$OLD"
+          dnf upgrade -y -q ./out/patina-*.x86_64.rpm
+          test "$(rpm -q --qf '%{VERSION}' patina)" = "$(sh packaging/pkg-version.sh rpm "$VERSION")"
+          sh ci/upgrade-check.sh after "$VERSION"
+      - name: pacman
+        if: matrix.kind == 'pacman'
+        run: |
+          pacman-key --init
+          pacman-key --add packaging/repo/patina-repo.asc
+          fpr=$(gpg --batch --with-colons --show-keys packaging/repo/patina-repo.asc | awk -F: '/^fpr:/ {print $10; exit}')
+          pacman-key --lsign-key "$fpr"
+          # The repository's database lists only its newest package: the old one by its file,
+          # checked against its signature first.
+          pkg="patina-$OLD-1-x86_64.pkg.tar.zst"
+          curl -fsSLO "$REPO/arch/x86_64/$pkg"
+          curl -fsSLO "$REPO/arch/x86_64/$pkg.sig"
+          pacman-key --verify "$pkg.sig" "$pkg"
+          pacman -Sy --noconfirm --needed wayland libxkbcommon
+          pacman -U --noconfirm "./$pkg"
+          test "$(pacman -Q patina)" = "patina $OLD-1"
+          sh ci/upgrade-check.sh before "$OLD"
+          pacman -U --noconfirm ./out/patina-*-x86_64.pkg.tar.zst
+          test "$(pacman -Q patina)" = "patina $(sh packaging/pkg-version.sh arch "$VERSION")-1"
+          sh ci/upgrade-check.sh after "$VERSION"
 
   # The package repositories (apt, dnf, pacman; packaging/repo): what the release job publishes,
   # built on every run as a dry run with a throwaway key, then installed from on the target
@@ -1150,7 +1287,7 @@ jobs:
           # In the pacman command and in groups of four.
           test "$(tr -d ' ' < README.md | grep -c "$fpr")" -ge 2
           gpgconf --kill all
-      - name: A release candidate gets no package repositories
+      - name: A pre-release gets no package repositories
         if: needs.package.outputs.plain != 'true'
         env:
           VERSION: ${{ needs.package.outputs.version }}
@@ -1198,7 +1335,7 @@ jobs:
     name: Repository smoke test ${{ matrix.image }}
     # The README's commands with file:// URLs and the throwaway key: first against a tampered
     # copy (must fail because of its signature), then install from the repository and run.
-    # Releases only: a release candidate has no repositories (job repo-build).
+    # Releases only: a pre-release has no repositories (job repo-build).
     if: github.event_name != 'schedule' && (!inputs.quick || contains(inputs.extra, 'packages')) && needs.package.outputs.plain == 'true'
     needs: [package, repo-build]
     runs-on: ubuntu-latest
@@ -1327,6 +1464,62 @@ jobs:
   # Found crash -> regression test: put the input into fuzz/regressions/<target>/
   # (every run executes those first) and add a unit test with it in the parser's
   # module (example: FUZZ_INPUTS in src/osc133.rs).
+  relay:
+    name: Relay (patina-relay)
+    # The relay program: its loopback tests, clippy (also for the client part alone, which
+    # Patina uses), a release binary, and the container started the way docs/relay.md runs it
+    # (read-only, no capabilities, the seccomp profile) with a client going through it.
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: relay-${{ hashFiles('Cargo.lock') }}
+          restore-keys: relay-
+      - name: Set up Rust
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy && rustup default "$RUST_TOOLCHAIN"
+      - name: Tests
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo test --locked -p patina-relay
+      - name: Formatting and clippy (with and without the server part)
+        run: |
+          cargo fmt -p patina-relay --check
+          cargo clippy --locked -p patina-relay --all-targets -- -D warnings
+          cargo clippy --locked -p patina-relay --no-default-features -- -D warnings
+      - name: Release binary
+        run: cargo build --release --locked -p patina-relay
+      - name: Container, started read-only without capabilities under the seccomp profile, with a client through it
+        if: ${{ !inputs.quick }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -f relay/Containerfile -t patina-relay .
+          dir="$RUNNER_TEMP/relay"
+          mkdir -p "$dir"
+          printf 'state_dir = "/var/lib/patina-relay"\n[listen]\naddress = "0.0.0.0:7443"\n' > "$dir/relay.toml"
+          chmod 0644 "$dir/relay.toml"
+          docker volume create patina-relay-state
+          opts=(--read-only --cap-drop=all --security-opt=no-new-privileges
+                --security-opt seccomp=relay/seccomp.json
+                -v "$dir/relay.toml:/etc/patina-relay/relay.toml:ro"
+                -v patina-relay-state:/var/lib/patina-relay)
+          docker run --rm "${opts[@]}" patina-relay init
+          fingerprint=$(docker run --rm "${opts[@]}" patina-relay fingerprint)
+          code=$(docker run --rm "${opts[@]}" patina-relay invite --name ci | sed -n 's/^invitation code: //p')
+          docker run -d --name patina-relay "${opts[@]}" -p 127.0.0.1:7443:7443 patina-relay
+          sleep 2
+          PATINA_RELAY_SMOKE="7443 $fingerprint $code" cargo test --locked -p patina-relay \
+            --test relay -- --ignored --exact external_relay_smoke | tee "$RUNNER_TEMP/smoke.log"
+          grep -q "test result: ok. 1 passed" "$RUNNER_TEMP/smoke.log"
+          docker logs patina-relay 2>&1 | tee "$RUNNER_TEMP/relay.log"
+          grep -q "session key=ci " "$RUNNER_TEMP/relay.log"
+          test "$(docker inspect -f '{{.State.Running}}' patina-relay)" = true
+
   fuzz-build:
     name: Fuzz targets (build)
     runs-on: ubuntu-latest
@@ -1431,10 +1624,11 @@ jobs:
 
   release:
     name: Sign and publish
-    # Only plain versions (vX.Y.Z) are released; a release candidate tag (vX.Y.Z-rc.N) is
-    # tested from the artifacts of its run (RELEASING.md, section 3).
+    # Only plain versions (vX.Y.Z) are released; a pre-release tag (vX.Y.Z-alpha.N, -beta.N,
+    # -rc.N: any tag with a '-') is tested from the artifacts of its run (RELEASING.md,
+    # section 3).
     if: github.ref_type == 'tag' && github.event_name != 'schedule' && !contains(github.ref_name, '-')
-    needs: [test, test-arch-de, stress, conformance, lint, deny, audit, fuzz, build, package, arch-package, smoke, plugin-examples, plugin-docs, repo-build, repo-smoke]
+    needs: [test, test-arch-de, stress, conformance, lint, deny, audit, fuzz, build, package, arch-package, smoke, upgrade, plugin-examples, plugin-docs, repo-build, repo-smoke]
     runs-on: ubuntu-latest
     # Only this job sees the signing secrets and may write: the release, the branch gh-pages
     # with the package repositories, and one commit on main with the AUR PKGBUILD. contents:
@@ -1578,7 +1772,7 @@ jobs:
         # A commit of its own on main with the bot identity that changes only pkgver, pkgrel and
         # sha256sums (update.sh refuses anything else), from the tarball signed and published
         # above. Pushed with the job's token: no new rights, and such a push starts no workflow
-        # run. Only plain versions (no -rc) whose tag commit is on main.
+        # run. Only plain versions (no -alpha/-beta/-rc) whose tag commit is on main.
         run: |
           version=${GITHUB_REF_NAME#v}
           case "$version" in

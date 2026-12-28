@@ -12,14 +12,16 @@ The version may be written 0.11.0 or v0.11.0. Prints Markdown, in this order:
 3. Security: the entries of "### Security", cut to their first sentence (at most 8).
 4. Notes and changes: the entries of "### Removed", "### Deprecated" and "### Changed" that
    are not a highlight already, cut to their first sentence (at most 8).
-5. Install / verify: the package commands for this version, the minisign check with the key
-   in assets/minisign.pub and the setup of the package repositories. A release candidate
-   (X.Y.Z-rc.N) gets the file names of its packages (X.Y.Z~rc.N for deb and rpm, X.Y.Zrc.N for
-   Arch, as packaging/pkg-version.sh makes them) and a pointer to its CI artifacts instead of
-   the signature check and the package repositories: a candidate is never signed with the
-   release key and never in the repositories.
-6. A link to the whole section in CHANGELOG.md at the tag (on main for releases before 0.6.0,
-   whose tags hold no CHANGELOG.md, and for release candidates, whose tag may not exist), with
+5. Known limitations: the entries of "### Known limitations" (a major release), cut to their
+   first sentence (at most 16).
+6. Install / verify: the package commands for this version, the minisign check with the key
+   in assets/minisign.pub and the setup of the package repositories. A pre-release
+   (X.Y.Z-alpha.N, X.Y.Z-beta.N or X.Y.Z-rc.N) gets the file names of its packages (X.Y.Z~rc.N
+   for deb and rpm, X.Y.Zrc.N for Arch, as packaging/pkg-version.sh makes them) and a pointer
+   to its CI artifacts instead of the signature check and the package repositories: a
+   pre-release is never signed with the release key and never in the repositories.
+7. A link to the whole section in CHANGELOG.md at the tag (on main for releases before 0.6.0,
+   whose tags hold no CHANGELOG.md, and for pre-releases, whose tag may not exist), with
    the number of entries.
 
 A long first sentence is cut at a colon or semicolon, else at a comma or word with "…".
@@ -47,14 +49,18 @@ MAX_HIGHLIGHTS = 8
 AUTO_HIGHLIGHTS = 5
 MIN_HIGHLIGHTS = 3
 MAX_LISTED = 8
+MAX_LIMITS = 16
 # A first sentence longer than this is cut further.
 MAX_CHARS = 180
 
-# A release candidate as RELEASING.md section 3 allows it (packaging/pkg-version.sh).
-CANDIDATE = re.compile(r"^(\d+\.\d+\.\d+)-(rc\.\d+)$")
+# A pre-release as RELEASING.md section 3 allows it (packaging/pkg-version.sh): alpha, beta or
+# release candidate.
+CANDIDATE = re.compile(r"^(\d+\.\d+\.\d+)-((alpha|beta|rc)\.\d+)$")
+# What the notes call a pre-release, by its stage.
+STAGE_NAMES = {"alpha": "an alpha version", "beta": "a beta version", "rc": "a release candidate"}
 VERSION = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.+-]*)?$")
 HEADING = re.compile(r"^##\s+\[?v?(\d+\.\d+\.\d+)\]?(.*)$")
-CANDIDATE_HEADING = re.compile(r"^-(rc\.\d+)(?:\]|\s|$)")
+CANDIDATE_HEADING = re.compile(r"^-((?:alpha|beta|rc)\.\d+)(?:\]|\s|$)")
 ABBREVIATIONS = ("e.g.", "i.e.", "etc.", "vs.", "cf.")
 
 
@@ -84,7 +90,8 @@ class Section:
 
 def parse(text):
     """The sections of a Keep a Changelog file, by version ("0.11.0"; the newest section of
-    that release). A release candidate's section is also listed by its version ("1.0.0-rc.2")."""
+    that release). A pre-release's section is also listed by its version ("1.0.0-rc.2",
+    "2.0.0-alpha.1")."""
     sections = {}
     current = None
     kind = None
@@ -108,7 +115,7 @@ def parse(text):
             if match:
                 current = Section(match.group(1), stripped[3:].strip())
                 sections.setdefault(current.version, current)
-                # A release candidate's section is also found by its whole version.
+                # A pre-release's section is also found by its whole version.
                 candidate = CANDIDATE_HEADING.match(match.group(2))
                 if candidate:
                     sections.setdefault(f"{current.version}-{candidate.group(1)}", current)
@@ -215,10 +222,10 @@ def highlights(section):
     return [shorten(entry) for entry in chosen], chosen
 
 
-def listed(entries, one, many):
-    """Markdown bullets, at most MAX_LISTED, then a line naming how many more there are."""
-    lines = [f"- {shorten(entry)}" for entry in entries[:MAX_LISTED]]
-    rest = len(entries) - MAX_LISTED
+def listed(entries, one, many, most=MAX_LISTED):
+    """Markdown bullets, at most `most`, then a line naming how many more there are."""
+    lines = [f"- {shorten(entry)}" for entry in entries[:most]]
+    rest = len(entries) - most
     if rest > 0:
         lines.append(f"- … and {rest} more {one if rest == 1 else many} in the full changelog.")
     return lines
@@ -235,7 +242,7 @@ def package_versions(version):
     candidate = CANDIDATE.match(version)
     if candidate is None:
         return version, version
-    core, pre = candidate.groups()
+    core, pre, _ = candidate.groups()
     return f"{core}~{pre}", f"{core}{pre}"
 
 
@@ -257,9 +264,9 @@ def install(numbers, version, pubkey):
         return [
             "### Install / verify",
             "",
-            "This is a release candidate: it is not signed with the release key and not in the "
-            "package repositories or the AUR. Take the file for your system from the artifacts "
-            "of its CI run (`gh run download <run id> -n packages`); the release "
+            f"This is {STAGE_NAMES[candidate.group(3)]}: it is not signed with the release key "
+            "and not in the package repositories or the AUR. Take the file for your system from "
+            "the artifacts of its CI run (`gh run download <run id> -n packages`); the release "
             f"{candidate.group(1)} updates it.",
             "",
         ] + table + [
@@ -350,6 +357,10 @@ def notes(section, numbers, version, tag, pubkey):
                for entry in section.entries(kind) if entry not in used]
     if changes:
         lines += ["### Notes and changes", ""] + listed(changes, "change", "changes") + [""]
+    limits = section.entries("Known limitations")
+    if limits:
+        lines += ["### Known limitations", ""] + listed(
+            limits, "known limitation", "known limitations", MAX_LIMITS) + [""]
     lines += install(numbers, version, pubkey) + [""]
     counts = ", ".join(f"{len(items)} {kind.lower()}" for kind, items in section.parts.items()
                        if kind != "Highlights")
@@ -382,7 +393,7 @@ def main(argv, stdout, stderr):
         print(f"release_notes.py: {err}", file=stderr)
         return 2
     release = ".".join(str(number) for number in numbers)
-    # A release candidate takes its own section; any other version that of its release.
+    # A pre-release takes its own section; any other version that of its release.
     section = sections.get(version) if CANDIDATE.match(version) else None
     section = section or sections.get(release)
     if section is None:

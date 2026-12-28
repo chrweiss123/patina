@@ -10,63 +10,115 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
+mod de_agent;
+mod de_agent_stop;
+mod de_ai;
 mod de_allsearch;
+mod de_alpha2_fixes;
 mod de_blocks;
 mod de_broadcast;
 mod de_broadcast_menu;
+mod de_case;
+mod de_cockpit;
 mod de_comfort;
 mod de_compat;
 mod de_config;
+mod de_confluence;
+mod de_conn;
 mod de_connection;
 mod de_core;
 mod de_crash;
 mod de_display;
+mod de_dnd;
+mod de_docs;
 mod de_dropdown;
 mod de_editor;
 mod de_evidence;
 mod de_extras;
+mod de_files;
 mod de_fixes;
 mod de_formats;
+mod de_forms;
+mod de_git;
 mod de_groups;
 mod de_guard;
 mod de_hostdialog;
+mod de_hostinfo;
 mod de_hostlists;
 mod de_hosts;
 mod de_images;
+mod de_jobs;
 mod de_keymap;
 mod de_keysui;
 mod de_layouts;
+mod de_levels;
+mod de_library;
+mod de_link_devices;
+mod de_link_paths;
+mod de_link_share;
 mod de_links;
+mod de_loghl;
 mod de_menu_settings;
 mod de_meter;
+mod de_misc;
 mod de_notice;
 mod de_palette;
+mod de_panels;
 mod de_panes;
+mod de_password;
 mod de_picker;
+mod de_plugin_display;
+mod de_plugin_files;
 mod de_plugin_net;
 mod de_plugin_repos;
 mod de_plugin_ui;
 mod de_plugins;
 mod de_policy;
 mod de_polish;
+mod de_present;
 mod de_profiles;
 mod de_recording;
+mod de_remote_shells;
 mod de_rule_editor;
 mod de_rules;
+mod de_runbooks;
+mod de_runtime;
 mod de_schemes;
+mod de_search;
+mod de_security_key;
+mod de_sessions;
 mod de_settings;
+mod de_sharing;
 mod de_snippets;
+mod de_store;
+mod de_table;
 mod de_tabs;
 mod de_terminal;
 mod de_tips;
+mod de_tmux;
 mod de_transfer;
+mod de_trust;
 mod de_tunnels;
 mod de_updates;
+mod de_vpn;
+mod de_watch;
 mod de_whatsnew;
 mod de_windows;
+mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 54] = [
+const TABLES: [&[(&str, &str)]; 95] = [
+    de_forms::ENTRIES,
+    de_store::ENTRIES,
+    de_agent::ENTRIES,
+    de_agent_stop::ENTRIES,
+    de_ai::ENTRIES,
+    de_docs::ENTRIES,
+    de_confluence::ENTRIES,
+    de_levels::ENTRIES,
+    de_search::ENTRIES,
     de_allsearch::ENTRIES,
+    de_alpha2_fixes::ENTRIES,
+    de_loghl::ENTRIES,
     de_core::ENTRIES,
     de_fixes::ENTRIES,
     de_config::ENTRIES,
@@ -88,8 +140,12 @@ const TABLES: [&[(&str, &str)]; 54] = [
     de_blocks::ENTRIES,
     de_crash::ENTRIES,
     de_whatsnew::ENTRIES,
+    de_runbooks::ENTRIES,
+    de_cockpit::ENTRIES,
+    de_files::ENTRIES,
     de_recording::ENTRIES,
     de_evidence::ENTRIES,
+    de_case::ENTRIES,
     de_profiles::ENTRIES,
     de_links::ENTRIES,
     de_snippets::ENTRIES,
@@ -108,6 +164,7 @@ const TABLES: [&[(&str, &str)]; 54] = [
     de_plugins::ENTRIES,
     de_groups::ENTRIES,
     de_transfer::ENTRIES,
+    de_plugin_files::ENTRIES,
     de_plugin_net::ENTRIES,
     de_plugin_repos::ENTRIES,
     de_display::ENTRIES,
@@ -120,6 +177,31 @@ const TABLES: [&[(&str, &str)]; 54] = [
     de_tunnels::ENTRIES,
     de_editor::ENTRIES,
     de_compat::ENTRIES,
+    de_sessions::ENTRIES,
+    de_sharing::ENTRIES,
+    de_tmux::ENTRIES,
+    de_table::ENTRIES,
+    de_watch::ENTRIES,
+    de_jobs::ENTRIES,
+    de_present::ENTRIES,
+    de_workspaces::ENTRIES,
+    de_git::ENTRIES,
+    de_dnd::ENTRIES,
+    de_password::ENTRIES,
+    de_conn::ENTRIES,
+    de_vpn::ENTRIES,
+    de_link_devices::ENTRIES,
+    de_security_key::ENTRIES,
+    de_link_paths::ENTRIES,
+    de_link_share::ENTRIES,
+    de_remote_shells::ENTRIES,
+    de_library::ENTRIES,
+    de_plugin_display::ENTRIES,
+    de_hostinfo::ENTRIES,
+    de_runtime::ENTRIES,
+    de_trust::ENTRIES,
+    de_panels::ENTRIES,
+    de_misc::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -421,18 +503,191 @@ pub(crate) mod tests {
     /// third argument), which hands it to `tr_in` for both languages, and both forms passed as
     /// literals to `count_text`.
     pub(crate) fn assert_translated(source: &str) {
+        let literals = tr_literals(source);
         let source = join_call_lines(source);
-        let literals = source
-            .split("tr(\"")
-            .skip(1)
-            .map(|part| &part[..part.find('"').expect("closing quote")]);
         let counts = [1, 2].map(|index| literal_arguments(&source, "count_text(", index));
         for key in literals
+            .iter()
+            .map(String::as_str)
             .chain(literal_arguments(&source, "bilingual_entry(", 2))
             .chain(counts.into_iter().flatten())
         {
             assert!(has_german(key), "missing German text: {key}");
         }
+    }
+
+    /// The decoded string literals passed straight to `tr(` (not `str(` or similar).
+    fn tr_literals(source: &str) -> Vec<String> {
+        string_literals(source)
+            .into_iter()
+            .filter(|(at, _)| {
+                source[..*at]
+                    .trim_end()
+                    .strip_suffix("tr(")
+                    .is_some_and(|before| {
+                        !before.ends_with(|c: char| c.is_alphanumeric() || c == '_')
+                    })
+            })
+            .map(|(_, text)| text)
+            .collect()
+    }
+
+    /// The string literals of Rust `source` (plain and raw), decoded, each with its byte
+    /// offset; comments, char literals and lifetimes are skipped.
+    pub(crate) fn string_literals(source: &str) -> Vec<(usize, String)> {
+        let bytes = source.as_bytes();
+        let mut found = Vec::new();
+        let mut at = 0;
+        while at < bytes.len() {
+            let rest = &bytes[at..];
+            let after_ident =
+                at > 0 && (bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_');
+            let hashes = rest.iter().skip(1).take_while(|&&b| b == b'#').count();
+            if rest.starts_with(b"//") {
+                at += rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len());
+            } else if rest.starts_with(b"/*") {
+                let mut depth = 0;
+                while at < bytes.len() {
+                    if bytes[at..].starts_with(b"/*") {
+                        depth += 1;
+                        at += 2;
+                    } else if bytes[at..].starts_with(b"*/") {
+                        depth -= 1;
+                        at += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else {
+                        at += 1;
+                    }
+                }
+            } else if rest[0] == b'r' && !after_ident && rest.get(1 + hashes) == Some(&b'"') {
+                let body = at + 2 + hashes;
+                let end = format!("\"{}", "#".repeat(hashes));
+                let len = source[body..].find(&end).expect("raw string end");
+                found.push((at, source[body..body + len].to_owned()));
+                at = body + len + end.len();
+            } else if rest[0] == b'"' {
+                let mut text = String::new();
+                let mut i = at + 1;
+                loop {
+                    let c = source[i..].chars().next().expect("closing quote");
+                    i += c.len_utf8();
+                    match c {
+                        '"' => break,
+                        '\\' => {
+                            let escape = source[i..].chars().next().expect("escape");
+                            i += escape.len_utf8();
+                            match escape {
+                                'n' => text.push('\n'),
+                                't' => text.push('\t'),
+                                'r' => text.push('\r'),
+                                '0' => text.push('\0'),
+                                // A line continuation: the next line's indent is no text.
+                                '\n' => i = source.len() - source[i..].trim_start().len(),
+                                'u' => {
+                                    let end = i + source[i..].find('}').expect("escape end");
+                                    let code = u32::from_str_radix(&source[i + 1..end], 16);
+                                    text.extend(code.ok().and_then(char::from_u32));
+                                    i = end + 1;
+                                }
+                                'x' => {
+                                    let code = u8::from_str_radix(&source[i..i + 2], 16);
+                                    text.extend(code.ok().map(char::from));
+                                    i += 2;
+                                }
+                                other => text.push(other),
+                            }
+                        }
+                        c => text.push(c),
+                    }
+                }
+                found.push((at, text));
+                at = i;
+            } else if rest[0] == b'\'' {
+                // A char literal ('x', '\'', '\u{1F600}', 'ä') or a lifetime ('a).
+                let c = source[at + 1..].chars().next().unwrap_or(' ');
+                at += if c == '\\' {
+                    3 + source[at + 3..].find('\'').expect("char literal end") + 1
+                } else if source[at + 1 + c.len_utf8()..].starts_with('\'') {
+                    c.len_utf8() + 2
+                } else {
+                    1
+                };
+            } else {
+                at += source[at..].chars().next().map_or(1, char::len_utf8);
+            }
+        }
+        found
+    }
+
+    /// Every Rust file under `src/` except the catalogs and this file (whose tests use texts
+    /// that have no entry on purpose), read at test time so a new file needs no list entry.
+    pub(crate) fn tree() -> Vec<(std::path::PathBuf, String)> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut dirs = vec![root.clone()];
+        let mut files = Vec::new();
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).expect("source folder") {
+                let path = entry.expect("source entry").path();
+                if path.is_dir() {
+                    if path != root.join("i18n") {
+                        dirs.push(path);
+                    }
+                } else if path.extension().is_some_and(|ext| ext == "rs")
+                    && path != root.join("i18n.rs")
+                {
+                    let source = std::fs::read_to_string(&path).expect("source file");
+                    files.push((path, source));
+                }
+            }
+        }
+        assert!(files.len() > 100, "the source tree was not found");
+        files
+    }
+
+    #[test]
+    fn the_literal_scan_decodes_and_skips_what_is_no_text() {
+        let source =
+            "// \"comment\"\n/* \"block /* nested */ \" */ let a = '\"'; let b: &'a str = \
+                      tr(\"x \\\"q\\\" \\\n      y\"); f(r#\"raw \"x\"\"#, '\\'', \"ä\\u{e4}\");";
+        let texts: Vec<String> = string_literals(source)
+            .into_iter()
+            .map(|(_, t)| t)
+            .collect();
+        assert_eq!(texts, ["x \"q\" y", "raw \"x\"", "ää"]);
+        assert_eq!(tr_literals(source), ["x \"q\" y"]);
+        assert!(tr_literals("as_str(\"x\")").is_empty());
+    }
+
+    #[test]
+    fn every_german_entry_is_used() {
+        let mut used = std::collections::HashSet::new();
+        for (path, source) in tree() {
+            if path.ends_with("tests.rs")
+                || path.components().any(|part| part.as_os_str() == "tests")
+            {
+                continue;
+            }
+            let production = source
+                .find("\n#[cfg(test)]\nmod tests {")
+                .map_or(&source[..], |end| &source[..end]);
+            used.extend(
+                string_literals(production)
+                    .into_iter()
+                    .map(|(_, text)| text),
+            );
+        }
+        let unused: Vec<&str> = TABLES
+            .iter()
+            .flat_map(|table| table.iter())
+            .map(|(english, _)| *english)
+            .filter(|english| !used.contains(*english))
+            .collect();
+        assert!(
+            unused.is_empty(),
+            "German entries that no code uses: {unused:#?}"
+        );
     }
 
     /// The string literals passed as argument `index` (counted from 0) of the calls of `call`
@@ -513,60 +768,9 @@ pub(crate) mod tests {
 
     #[test]
     fn core_ui_texts_have_german_translations() {
-        // Texts passed to `tr()` as literals in these files.
-        for source in [
-            include_str!("updater.rs"),
-            include_str!("keyhelp.rs"),
-            include_str!("reopen.rs"),
-            include_str!("comfort_app.rs"),
-            include_str!("scrollback_io.rs"),
-            include_str!("bookmarks.rs"),
-            include_str!("update_check.rs"),
-            include_str!("search.rs"),
-            include_str!("settings_ui.rs"),
-            include_str!("settings_pages.rs"),
-            include_str!("settings_hosts.rs"),
-            include_str!("broadcast.rs"),
-            include_str!("hostdialog.rs"),
-            include_str!("picker.rs"),
-            include_str!("guard.rs"),
-            include_str!("palette.rs"),
-            include_str!("palette_entries.rs"),
-            include_str!("tabmenu.rs"),
-            include_str!("settings_layouts.rs"),
-            include_str!("settings_snippets.rs"),
-            include_str!("snippet_scope.rs"),
-            include_str!("settings_extras.rs"),
-            include_str!("settings_plugins.rs"),
-            include_str!("plugin_app.rs"),
-            include_str!("settings_plugins/form.rs"),
-            include_str!("settings_plugins/tiles.rs"),
-            include_str!("settings_plugins/repos.rs"),
-            include_str!("plugin_app/repos.rs"),
-            include_str!("plugin/settings.rs"),
-            include_str!("plugin/mod.rs"),
-            include_str!("hostcopy.rs"),
-            include_str!("broadcast_menu.rs"),
-            include_str!("compare_card.rs"),
-            include_str!("compare_app.rs"),
-            include_str!("panename.rs"),
-            include_str!("done_notice.rs"),
-            include_str!("toast.rs"),
-            include_str!("policy.rs"),
-            include_str!("settings_policy.rs"),
-            include_str!("settings_rules.rs"),
-            include_str!("rule_form.rs"),
-            include_str!("rulelog.rs"),
-            include_str!("rules_editor_app.rs"),
-            include_str!("editor_app.rs"),
-            include_str!("settings_editor.rs"),
-            include_str!("editor/history.rs"),
-            include_str!("evidence_app.rs"),
-            include_str!("evidence_list.rs"),
-            include_str!("recovery_app.rs"),
-            include_str!("render_mode.rs"),
-        ] {
-            assert_translated(source);
+        // Texts passed to `tr()` as literals anywhere in the tree.
+        for (_, source) in tree() {
+            assert_translated(&source);
         }
         // The buttons of the restore offer reach `tr()` through `bar_button`.
         let recovery = join_call_lines(include_str!("recovery_app.rs"));

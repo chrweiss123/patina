@@ -6,17 +6,22 @@
 //! an API 2 plugin carries the data channels it may read, as every other request of it does.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use super::actlog::{self, Outcome};
 use super::api::{self, Call, Output};
 use super::channels::{self, Channels, SharedBoard};
 use super::{Caller, Right};
+use crate::hosts::extra::Extras;
 use crate::hosts::{Host, HostSource};
 
 /// How long a host source waits for its plugin.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How the host sources' calls ended, for the app to count them like its own calls: the
+/// plugin, and `None` for a good answer or the message and whether it is the plugin's fault.
+pub type Outcomes = Arc<Mutex<Vec<(String, Option<(String, bool)>)>>>;
 
 pub struct PluginSource {
     plugin: String,
@@ -31,6 +36,8 @@ pub struct PluginSource {
     readable: BTreeSet<String>,
     /// The values of its settings fields (its requests carry them).
     settings: Option<Arc<api::SettingsJson>>,
+    /// Where it tells how its calls ended (the app logs a failure then).
+    outcomes: Option<Outcomes>,
 }
 
 impl PluginSource {
@@ -51,7 +58,26 @@ impl PluginSource {
             board: None,
             readable: BTreeSet::new(),
             settings: None,
+            outcomes: None,
         }
+    }
+
+    /// Tells `outcomes` how each call ended (the app counts failures towards suspending it).
+    pub fn with_outcomes(mut self, outcomes: Outcomes) -> Self {
+        self.outcomes = Some(outcomes);
+        self
+    }
+
+    /// A failed call: told to the app (which logs it), or logged here.
+    fn failed(&self, message: String, failure: bool) -> String {
+        match &self.outcomes {
+            Some(outcomes) => outcomes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((self.plugin.clone(), Some((message.clone(), failure)))),
+            None => self.record(Outcome::Failed, None),
+        }
+        message
     }
 
     /// Its requests carry these values of its settings fields.
@@ -97,32 +123,48 @@ impl HostSource for PluginSource {
     }
 
     fn load(&self) -> Result<Vec<Host>, String> {
-        let request = api::request_fitted_with(
+        self.load_with_extras().map(|(hosts, _)| hosts)
+    }
+
+    fn load_with_extras(&self) -> Result<(Vec<Host>, Extras), String> {
+        let request = api::request_fitted_git(
             &Call::Hosts,
             self.api,
             crate::i18n::language(),
             self.channels(),
             self.settings.as_deref(),
+            None,
         );
         let answer = self
             .caller
             .call(&self.plugin, request, TIMEOUT)
-            .map_err(|err| {
-                self.record(Outcome::Failed, None);
-                err.message()
-            })?;
-        match api::parse_output(&Call::Hosts, &answer, &self.plugin, &self.label) {
-            Ok(Output::Hosts { hosts, dropped }) => {
+            .map_err(|err| self.failed(err.message(), err.is_plugin_failure()))?;
+        match api::parse_output(&Call::Hosts, &answer, &self.plugin, &self.label, self.api) {
+            Ok(Output::Hosts {
+                hosts,
+                dropped,
+                mut extras,
+            }) => {
                 self.record(Outcome::Ok, Some(hosts.len()));
+                if let Some(outcomes) = &self.outcomes {
+                    outcomes
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push((self.plugin.clone(), None));
+                }
                 if dropped > 0 {
                     self.record(Outcome::Refused, Some(dropped));
                 }
-                Ok(hosts)
+                // Subtitles and badges are API 3: an older plugin's hosts stay as they were.
+                if self.api < 3 {
+                    extras.clear();
+                }
+                Ok((hosts, extras))
             }
-            Ok(_) => Ok(Vec::new()),
+            Ok(_) => Ok((Vec::new(), Extras::new())),
             Err(err) => {
-                self.record(Outcome::Failed, None);
-                Err(err.message())
+                let failure = matches!(err, api::OutputError::Invalid(_));
+                Err(self.failed(err.message(), failure))
             }
         }
     }
@@ -237,6 +279,27 @@ mod tests {
             .map(|e| (e.outcome, e.count))
             .collect();
         assert_eq!(reads, vec![(Outcome::Ok, Some(1))]);
+    }
+
+    #[test]
+    fn extras_reach_quick_connect_from_an_api_3_plugin_only() {
+        let answer = br#"{"hosts":[{"name":"db1","subtitle":"3 open alarms","severity":"warning"},{"name":"db2"}]}"#;
+        for (api, with) in [(1, false), (2, false), (3, true)] {
+            let fake = Arc::new(Fake {
+                answer: Ok(answer.to_vec()),
+                requests: Mutex::new(Vec::new()),
+            });
+            let source = PluginSource::new("alarms", api, "Alarms", fake, None);
+            let (hosts, extras) = source.load_with_extras().unwrap();
+            assert_eq!(hosts.len(), 2, "api {api}");
+            assert_eq!(hosts, source.load().unwrap());
+            let extra = extras.get(&hosts[0]);
+            assert_eq!(extra.is_some(), with, "api {api}");
+            assert_eq!(extras.len(), usize::from(with));
+            if let Some(extra) = extra {
+                assert_eq!(extra.subtitle.as_deref(), Some("3 open alarms"));
+            }
+        }
     }
 
     #[test]

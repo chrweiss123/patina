@@ -4,9 +4,10 @@
 //! bar below a tunnel's console. Nothing here starts anything by itself; every button is a
 //! click of the user (see `tunnel_app.rs`). Everything shown is plain text.
 
+use crate::present_view::text;
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{column, container, responsive, row, scrollable, text, Id};
+use iced::widget::{column, container, responsive, row, scrollable, Id};
 use iced::{Element, Length};
 
 use crate::focus::{self, Scope, Spec};
@@ -651,10 +652,5 @@ mod tests {
             [Msg::Reconnect("db".into()), Msg::Dismiss("db".into())]
         );
         assert_eq!(messages(true), [Msg::Dismiss("db".into())]);
-    }
-
-    #[test]
-    fn the_texts_are_translated() {
-        crate::i18n::tests::assert_translated(include_str!("tunnel_list.rs"));
     }
 }

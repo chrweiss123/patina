@@ -12,9 +12,10 @@
 //! "Show in" edits the scope of the snippet (see `snippet_scope.rs`) and shows whether it fits
 //! the pane that was focused when the dialog opened.
 
+use crate::present_view::text;
 use std::time::Instant;
 
-use iced::widget::{column, container, row, space, text, text_editor};
+use iced::widget::{column, container, row, space, text_editor};
 use iced::{Element, Length, Subscription};
 
 use crate::config::Settings;
@@ -586,11 +587,12 @@ fn list_section<'a>(state: &'a State, snippets: &'a Snippets) -> Element<'a, Mes
         dim::space_xs(),
         |index| {
             let snippet = &snippets.list[index];
+            let badge = crate::library::badge(crate::library::Kind::Snippet, &snippet.name);
             list_row(
                 group,
                 msg(Msg::Select(index)),
                 snippet.name.clone(),
-                None,
+                badge.as_deref(),
                 row_hint(snippet),
                 state.selected == Some(index),
             )

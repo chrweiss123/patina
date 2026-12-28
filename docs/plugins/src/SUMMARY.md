@@ -21,6 +21,18 @@
 - [Limits](limits.md)
 - [The module (other languages)](module.md)
 
+# API 3
+
+- [Migration from API 2 to API 3](migration-v3.md)
+- [Timers and the clock](timers.md)
+- [Storage](storage.md)
+- [Network in API 3](network-v3.md)
+- [Notices, header element and desktop notifications](display.md)
+- [Host extras: subtitle and badge](host-extras.md)
+- [Sidebars](panels.md)
+- [Forms](forms.md)
+- [Files](files.md)
+
 # Shipping
 
 - [Testing locally](testing.md)
@@ -34,8 +46,10 @@
 - [The example plugins](examples/index.md)
   - [hosts-list: a host source](examples/hosts-list.md)
   - [send-selection: a palette command](examples/send-selection.md)
-  - [alarm-feed: network and a channel](examples/alarm-feed.md)
+  - [alarm-feed: a timer, network, a channel and the store](examples/alarm-feed.md)
   - [alarm-hint: reading a channel](examples/alarm-hint.md)
+  - [github: the pane's Git repository](examples/github.md)
+  - [alarm-list: a template for a real plugin](examples/alarm-list.md)
 
 # Appendix
 

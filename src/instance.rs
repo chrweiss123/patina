@@ -211,6 +211,9 @@ pub enum Cli {
     /// `--check-policy [file]`: check the system policy (or a draft of one) and print what
     /// applies (no window).
     CheckPolicy(Option<std::path::PathBuf>),
+    /// `--check-config`: read the user's files as a start does and print the notices (no
+    /// window, nothing written).
+    CheckConfig,
     /// `--plugin-tool <command> ...`: pack, sign, index or verify plugins and repositories
     /// (every argument after it belongs to the tool; no window).
     PluginTool(Vec<OsString>),
@@ -220,6 +223,7 @@ pub enum Cli {
 pub const USAGE: &str = "Usage: patina [--toggle] [--new-instance] [--no-plugins]\n\
        patina --check-plugin <file>\n\
        patina --check-policy [file]\n\
+       patina --check-config\n\
        patina --plugin-tool <pack|sign|index|verify> ... (see patina --plugin-tool --help)\n\
 \n\
   (no option)            open a window (in the running Patina, if there is one)\n\
@@ -228,6 +232,7 @@ pub const USAGE: &str = "Usage: patina [--toggle] [--new-instance] [--no-plugins
   --no-plugins           start a Patina of its own without plugins (safe mode)\n\
   --check-plugin <file>  check a .patina-plugin file and print a report\n\
   --check-policy [file]  check the system policy (or a draft file) and print what applies\n\
+  --check-config         read your settings, lists and plugins and print any problem\n\
   --plugin-tool          pack and sign plugins, build and check plugin repositories\n\
   --version, -V          print the version\n\
   --help, -h             print this help\n";
@@ -249,6 +254,7 @@ pub fn parse_args(args: impl IntoIterator<Item = OsString>) -> Cli {
                 }
             }
             Some("--check-policy") => return Cli::CheckPolicy(args.next().map(Into::into)),
+            Some("--check-config") => return Cli::CheckConfig,
             Some("--plugin-tool") => return Cli::PluginTool(args.collect()),
             Some("--toggle") => toggle = true,
             Some("--new-instance") => new_instance = true,
@@ -416,22 +422,8 @@ pub fn claim(dir: &Path, name: &str, request: &Request) -> Role {
         }
     }
     // Nobody listens: a socket left behind (a crash) is ours to remove; anything else is not.
-    match fs::symlink_metadata(&socket) {
-        Ok(meta)
-            if meta.file_type().is_socket() && meta.uid() == crate::shellint::effective_uid() =>
-        {
-            if let Err(err) = fs::remove_file(&socket) {
-                return Role::Standalone(format!(
-                    "the old socket cannot be removed ({:?})",
-                    err.kind()
-                ));
-            }
-        }
-        Ok(_) => return Role::Standalone("something else is at the socket path".to_owned()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-        Err(err) => {
-            return Role::Standalone(format!("the socket path cannot be read ({:?})", err.kind()))
-        }
+    if let Err(reason) = clear_stale_socket(&socket) {
+        return Role::Standalone(reason);
     }
     match listen(&socket) {
         Ok(server) => Role::Primary(server),
@@ -439,9 +431,31 @@ pub fn claim(dir: &Path, name: &str, request: &Request) -> Role {
     }
 }
 
+/// Removes a socket left behind at `socket` (by a crash) if it is a socket of this user; nothing
+/// there is fine too. Anything else at the path is refused and left alone. Call it only while
+/// holding the lock and after a connection attempt found nobody listening.
+pub(crate) fn clear_stale_socket(socket: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(socket) {
+        Ok(meta)
+            if meta.file_type().is_socket() && meta.uid() == crate::shellint::effective_uid() =>
+        {
+            if let Err(err) = fs::remove_file(socket) {
+                return Err(format!(
+                    "the old socket cannot be removed ({:?})",
+                    err.kind()
+                ));
+            }
+        }
+        Ok(_) => return Err("something else is at the socket path".to_owned()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(format!("the socket path cannot be read ({:?})", err.kind())),
+    }
+    Ok(())
+}
+
 /// An exclusive lock on `path` (a file of ours, never through a link), waiting a little for
 /// another start that holds it.
-fn lock(path: &Path) -> Result<fs::File, String> {
+pub(crate) fn lock(path: &Path) -> Result<fs::File, String> {
     use std::os::fd::AsRawFd;
     let file = fs::OpenOptions::new()
         .read(true)
@@ -469,13 +483,9 @@ fn lock(path: &Path) -> Result<fs::File, String> {
 fn listen(socket: &Path) -> io::Result<Server> {
     let listener = UnixListener::bind(socket)?;
     fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
-    let meta = fs::symlink_metadata(socket)?;
     Ok(Server {
         listener,
-        guard: SocketGuard {
-            path: socket.to_owned(),
-            id: (meta.dev(), meta.ino()),
-        },
+        guard: SocketGuard::new(socket)?,
     })
 }
 
@@ -540,11 +550,25 @@ pub struct SocketGuard {
     id: (u64, u64),
 }
 
+impl SocketGuard {
+    /// A guard for the socket that is at `path` now.
+    pub(crate) fn new(path: &Path) -> io::Result<Self> {
+        let meta = fs::symlink_metadata(path)?;
+        Ok(Self {
+            path: path.to_owned(),
+            id: (meta.dev(), meta.ino()),
+        })
+    }
+
+    /// The socket at the path is still the one this guard was made for.
+    pub(crate) fn still_ours(&self) -> bool {
+        fs::symlink_metadata(&self.path).is_ok_and(|meta| (meta.dev(), meta.ino()) == self.id)
+    }
+}
+
 impl Drop for SocketGuard {
     fn drop(&mut self) {
-        let ours =
-            fs::symlink_metadata(&self.path).is_ok_and(|meta| (meta.dev(), meta.ino()) == self.id);
-        if ours {
+        if self.still_ours() {
             let _ = fs::remove_file(&self.path);
         }
     }
@@ -770,6 +794,7 @@ mod tests {
         );
         assert_eq!(args(&["--check-plugin"]), Cli::MissingFile);
         assert_eq!(args(&["--check-policy"]), Cli::CheckPolicy(None));
+        assert_eq!(args(&["--toggle", "--check-config", "x"]), Cli::CheckConfig);
         assert_eq!(
             args(&["--toggle", "--check-policy", "draft.toml", "--version"]),
             Cli::CheckPolicy(Some("draft.toml".into()))

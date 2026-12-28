@@ -13,14 +13,14 @@ use crate::icons::{glyph_canvas, Glyph};
 use crate::keymap::{Action, Keymap};
 use crate::meter;
 use crate::notify::TabMark;
+use crate::present_view::{text, text_input};
 use crate::theme::{self, dim, ButtonKind};
 use crate::tip;
 use iced::mouse::Interaction;
 use iced::mouse::ScrollDelta;
 use iced::widget::canvas::{Cache, Canvas, Geometry, LineCap, LineJoin, Path, Program, Stroke};
 use iced::widget::scrollable::{self, AbsoluteOffset, Scrollbar};
-use iced::widget::text_input;
-use iced::widget::{button, container, float, mouse_area, responsive, row, stack, text, Space};
+use iced::widget::{button, container, float, mouse_area, responsive, row, stack, Space};
 use iced::window::Direction;
 use iced::{
     Background, Border, Color, Element, Length, Padding, Point, Rectangle, Renderer, Size, Theme,
@@ -29,7 +29,8 @@ use iced::{
 /// Identifier of a tab; stays the same when tabs are reordered.
 pub type TabId = u64;
 
-/// Buttons on the right: search, broadcast, settings and the three window buttons.
+/// Buttons on the right: search, broadcast, settings and the three window buttons (the
+/// presentation mode button comes where there is room, see `presentation_space`).
 const HEADER_BUTTONS: f32 = 3.0;
 const WINDOW_BUTTONS: f32 = 3.0;
 
@@ -41,6 +42,18 @@ fn controls_width() -> f32 {
         + (dim::border_width() + 2.0 * dim::bar_divider_margin())
         + WINDOW_BUTTONS * dim::window_button()
         + 6.0 * dim::bar_gap()
+}
+
+/// The width the presentation mode button takes (with its gap) in a window `window_width`
+/// wide: 0 where it would take the room of the one tab the smallest window keeps (there the
+/// search button's place shows it while the mode is on, see `view`).
+pub fn presentation_space(window_width: f32) -> f32 {
+    let width = dim::header_button() + dim::bar_gap();
+    if window_width - chrome_width() - dim::tab_min_width() >= width {
+        width
+    } else {
+        0.0
+    }
 }
 
 /// What the wide broadcast button needs beyond the narrow one. The tab strip
@@ -70,7 +83,12 @@ fn chrome_width() -> f32 {
 /// Room the meter may take in a window `window_width` wide: what the header leaves besides
 /// its fixed parts, two tabs at their smallest and the gap before the meter.
 pub fn meter_room(window_width: f32) -> f32 {
-    window_width - chrome_width() - 2.0 * dim::tab_min_width() - dim::tab_gap() - dim::bar_gap()
+    window_width
+        - chrome_width()
+        - presentation_space(window_width)
+        - 2.0 * dim::tab_min_width()
+        - dim::tab_gap()
+        - dim::bar_gap()
 }
 
 /// The meter items that fit into a window `window_width` wide (from the start of the order).
@@ -103,6 +121,35 @@ pub fn hint_space(hint: Option<&str>, window_width: f32, meter_space: f32) -> f3
         return 0.0;
     };
     pill_space(&hint_label(text), window_width, meter_space)
+}
+
+/// How many of the plugins' header elements fit beside the `taken` room (in their order), and
+/// the width they take with their gaps; each takes the room of a pill with its icon.
+pub fn items_space(
+    items: &[crate::plugin_display::HeaderItem],
+    window_width: f32,
+    taken: f32,
+) -> (usize, f32) {
+    let padding = theme::pill_padding();
+    let mut width = 0.0;
+    for (count, item) in items.iter().enumerate() {
+        let label = crate::plugin_display::item_label(item);
+        let mut own = padding.left + padding.right + dim::bar_gap();
+        if !label.is_empty() {
+            own += text_width(&label, dim::font_caption());
+        }
+        if item.icon.is_some() {
+            own += crate::plugin_display::item_icon_size();
+            if !label.is_empty() {
+                own += dim::space_xs();
+            }
+        }
+        if meter_room(window_width) - taken - width < own {
+            return (count, width);
+        }
+        width += own;
+    }
+    (items.len(), width)
 }
 
 /// The width a header pill showing `label` takes (with the gap before it) beside the `taken`
@@ -149,6 +196,16 @@ pub fn broadcast_anchor(window_width: f32, wide: bool) -> iced::Point {
     iced::Point::new(
         (right - width).max(0.0),
         dim::header_height() - dim::space_xs(),
+    )
+}
+
+/// Where the presentation mode menu opens (window coordinates): below the left edge of its
+/// button, which stands left of the broadcast button (`wide`: that shows the broadcast's pill).
+pub fn presentation_anchor(window_width: f32, wide: bool) -> iced::Point {
+    let broadcast = broadcast_anchor(window_width, wide);
+    iced::Point::new(
+        (broadcast.x - dim::bar_gap() - dim::header_button()).max(0.0),
+        broadcast.y,
     )
 }
 
@@ -207,6 +264,10 @@ pub enum Event {
     OpenSettings,
     /// The broadcast button: switch broadcast for the active tab (or its group).
     ToggleBroadcast,
+    /// The presentation mode button: switch the mode on or off.
+    TogglePresentation,
+    /// Right click on the presentation mode button: the menu of what is masked.
+    PresentationMenu,
     /// Press on free space of the bar: drag the window, maximize on double click.
     BarPress,
     Minimize,
@@ -224,6 +285,8 @@ pub enum Event {
     AutomaticPause,
     /// The tunnels pill: open the list of SSH tunnels.
     OpenTunnels,
+    /// The header element of a plugin (its name).
+    PluginItem(String),
 }
 
 /// A tab as the bar shows it.
@@ -325,12 +388,16 @@ pub struct Bar<'a> {
     pub meter: Option<BarMeter<'a>>,
     /// The newest plugin hint (`text`, and the tooltip `tip` naming the plugin).
     pub hint: Option<(&'a str, &'a str)>,
+    /// The header elements of plugins of API 3 (as many as there is room for).
+    pub items: &'a [crate::plugin_display::HeaderItem],
     /// Horizontal scroll offset of the tab strip (for the fades at its edges).
     pub strip_offset: f32,
     /// Automatic rules: `Some(paused)` while automatic is active (the pill), `None` otherwise.
     pub automatic: Option<bool>,
     /// The SSH tunnels, while there are any (the pill).
     pub tunnels: Option<TunnelPill>,
+    /// Presentation mode is on (its button is filled).
+    pub presenting: bool,
 }
 
 /// The SSH tunnels as the header pill shows them.
@@ -540,7 +607,8 @@ pub fn strip_layout(window_width: f32, tab_count: usize, pinned: usize, meter: f
     let pinned = pinned.min(tab_count);
     let count = tab_count as f32;
     let gaps = (count - 1.0) * dim::tab_gap();
-    let available = (window_width - chrome_width() - meter).max(0.0);
+    let available =
+        (window_width - chrome_width() - presentation_space(window_width) - meter).max(0.0);
     let pinned_width = dim::tab_pinned_width();
     let pinned_room = pinned as f32 * pinned_width;
     let others = (tab_count - pinned) as f32;
@@ -728,6 +796,38 @@ fn icon_button(
         .on_press(event)
         .style(theme::button_style_with_radius(kind, radius));
     tip::tip(button, help, tip::Position::Bottom)
+}
+
+/// The presentation mode button: a plain icon button while the mode is off, filled in
+/// verdigris while it is on (the indicator that the screen is masked). A click switches the
+/// mode, a right click opens the menu of what is masked.
+fn presentation_button(on: bool, keymap: &Keymap) -> Element<'static, Event> {
+    let t = theme::tokens();
+    let (kind, color, help) = if on {
+        (
+            ButtonKind::Primary,
+            t.on_verdigris,
+            "Presentation mode is on: addresses, names and secrets are masked on the screen and in copies. Right click: what is masked",
+        )
+    } else {
+        (
+            ButtonKind::Ghost,
+            t.text_tertiary,
+            "Presentation mode (right click: what is masked)",
+        )
+    };
+    let button = icon_button(
+        Glyph::Eye,
+        dim::header_button(),
+        kind,
+        dim::radius_button_large(),
+        color,
+        Event::TogglePresentation,
+        tip::for_action(help, keymap, Action::TogglePresentation),
+    );
+    mouse_area(button)
+        .on_right_press(Event::PresentationMenu)
+        .into()
 }
 
 /// The pill's text: "Broadcast · 5" when every member receives, else "Broadcast · 3 of 4"
@@ -1202,18 +1302,22 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         bar.window_width,
         meter_width,
     );
+    let (item_count, items_width) =
+        items_space(bar.items, bar.window_width, meter_width + hint_width);
+    // The legacy hint and the plugins' elements.
+    let hints_width = hint_width + items_width;
     let automatic_width =
-        automatic_space(bar.automatic, bar.window_width, meter_width + hint_width);
+        automatic_space(bar.automatic, bar.window_width, meter_width + hints_width);
     let tunnel_width = tunnel_space(
         bar.tunnels.as_ref(),
         bar.window_width,
-        meter_width + hint_width + automatic_width,
+        meter_width + hints_width + automatic_width,
     );
     let layout = strip_layout(
         bar.window_width,
         bar.tabs.len(),
         pinned,
-        meter_width + hint_width + automatic_width + tunnel_width,
+        meter_width + hints_width + automatic_width + tunnel_width,
     );
     let logo = Canvas::new(logo).width(dim::logo()).height(dim::logo());
     let mut tabs = row![]
@@ -1349,7 +1453,7 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
     let hint: Option<Element<'_, Event>> =
         bar.hint.filter(|_| hint_width > 0.0).map(|(text, tip)| {
             let pill = container(
-                iced::widget::text(hint_label(text))
+                crate::present_view::text(hint_label(text))
                     .size(dim::font_caption())
                     .wrapping(iced::widget::text::Wrapping::None),
             )
@@ -1357,6 +1461,12 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
             .style(theme::pill_style(theme::PillKind::Info));
             tip::tip(pill, tip.to_owned(), tip::Position::Bottom)
         });
+    // The plugins' own elements (API 3), each with its plugin in the tooltip.
+    let items = row(bar.items[..item_count].iter().map(|item| {
+        crate::plugin_display::item_view(item, Event::PluginItem(item.plugin.clone()))
+    }))
+    .spacing(dim::bar_gap())
+    .align_y(iced::Alignment::Center);
     let automatic = bar
         .automatic
         .filter(|_| automatic_width > 0.0)
@@ -1366,12 +1476,23 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
         .as_ref()
         .filter(|_| tunnel_width > 0.0)
         .map(tunnel_pill);
+    // The presentation mode button where there is room for it; else, while the mode is on,
+    // in the search button's place (the indicator must show).
+    let presentation = (presentation_space(bar.window_width) > 0.0)
+        .then(|| presentation_button(bar.presenting, bar.keymap));
+    let search = if presentation.is_none() && bar.presenting {
+        presentation_button(true, bar.keymap)
+    } else {
+        search
+    };
     let controls = row![
         tunnels,
         automatic,
         hint,
+        (item_count > 0).then_some(items),
         search,
         meter,
+        presentation,
         broadcast_button(bar.broadcast, bar.keymap),
         settings,
         divider,
@@ -1898,6 +2019,7 @@ mod tests {
                 + dim::new_tab_button()
                 + dim::new_tab_menu_button())
             + dim::bar_gap()
+            + presentation_space(width)
             + wide_controls
             + dim::bar_pad_right();
         assert!(

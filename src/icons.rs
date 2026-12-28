@@ -69,6 +69,10 @@ pub enum Glyph {
     Rule,
     /// A pipe with an arrow through it: SSH tunnels.
     Tunnel,
+    /// An eye: presentation mode.
+    Eye,
+    /// A screen and a phone: remote access, paired devices.
+    Devices,
 }
 
 impl Glyph {
@@ -76,7 +80,9 @@ impl Glyph {
     pub fn spec(self) -> (f32, f32) {
         match self {
             Glyph::Plus => (15.0, 2.0),
-            Glyph::Search | Glyph::Gear | Glyph::Broadcast => (17.0, 2.0),
+            Glyph::Search | Glyph::Gear | Glyph::Broadcast | Glyph::Eye | Glyph::Devices => {
+                (17.0, 2.0)
+            }
             Glyph::Minimize | Glyph::Maximize | Glyph::Restore | Glyph::Close => (11.0, 2.4),
             Glyph::TabClose => (12.0, 2.2),
             Glyph::Copy
@@ -202,6 +208,37 @@ impl<M> Program<M> for GlyphProgram {
                     arc(&mut frame, radius, -45.0, 45.0);
                     arc(&mut frame, radius, 135.0, 225.0);
                 }
+            }
+            Glyph::Eye => {
+                let lid = Path::new(|b| {
+                    b.move_to(p(2.5, 12.0));
+                    b.quadratic_curve_to(p(12.0, 2.5), p(21.5, 12.0));
+                    b.quadratic_curve_to(p(12.0, 21.5), p(2.5, 12.0));
+                    b.close();
+                });
+                frame.stroke(&lid, stroke);
+                frame.stroke(&Path::circle(p(12.0, 12.0), 3.0 * k), stroke);
+            }
+            Glyph::Devices => {
+                // A screen on its foot, and a phone in front of its right corner.
+                frame.stroke(
+                    &Path::rounded_rectangle(
+                        p(2.5, 4.0),
+                        Size::new(14.0 * k, 10.0 * k),
+                        (1.5 * k).into(),
+                    ),
+                    stroke,
+                );
+                line(&mut frame, (9.5, 14.0), (9.5, 18.0));
+                line(&mut frame, (6.0, 18.5), (12.0, 18.5));
+                frame.stroke(
+                    &Path::rounded_rectangle(
+                        p(15.0, 9.0),
+                        Size::new(6.5 * k, 11.5 * k),
+                        (1.5 * k).into(),
+                    ),
+                    stroke,
+                );
             }
             Glyph::Minimize => line(&mut frame, (6.0, 12.0), (18.0, 12.0)),
             Glyph::Maximize => {

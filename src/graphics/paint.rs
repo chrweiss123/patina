@@ -13,8 +13,10 @@ use std::collections::HashMap;
 
 use alacritty_terminal::term::cell::{Cell, Hyperlink};
 use iced::advanced::image::{FilterMethod, Image};
-use iced::widget::canvas::Frame;
-use iced::{Point, Rectangle, Size};
+use iced::alignment::Vertical;
+use iced::widget::canvas::{Frame, Stroke, Text};
+use iced::widget::text::{Alignment, LineHeight, Shaping};
+use iced::{Pixels, Point, Rectangle, Size};
 
 use super::{parse_uri, Placement, Store};
 
@@ -211,13 +213,27 @@ pub fn geometry(rect: &Rect, size: (f32, f32), cell: Size) -> (Rectangle, Rectan
 }
 
 /// Draws the images of `runs` over the cells (half transparent for a pane left out of a
-/// broadcast, like its text).
-pub fn draw(frame: &mut Frame, runs: &Runs, store: &mut Store, cell: Size, dimmed: bool) {
+/// broadcast, like its text). While presentation mode is on (`hidden`) each shows as a neutral
+/// box with a short label instead ([`placeholder`]): a picture can show as much as any text.
+/// It is decided at each frame, so images that came before the mode was turned on are hidden
+/// too, and come back when it is turned off.
+pub fn draw(
+    frame: &mut Frame,
+    runs: &Runs,
+    store: &mut Store,
+    cell: Size,
+    dimmed: bool,
+    hidden: bool,
+) {
     for rect in runs.rects_for(store) {
         let Some((placement, image)) = store.lookup(rect.placement) else {
             continue;
         };
         let (bounds, shown) = geometry(&rect, placement.size, cell);
+        if hidden {
+            placeholder(frame, shown, cell);
+            continue;
+        }
         let picture = Image::new(image.handle.clone())
             .filter_method(FilterMethod::Linear)
             .snap(true)
@@ -231,6 +247,38 @@ pub fn draw(frame: &mut Frame, runs: &Runs, store: &mut Store, cell: Size, dimme
             frame.with_clip(shown, |frame| frame.draw_image(bounds, picture));
         }
     }
+}
+
+/// The label of a hidden image.
+pub const HIDDEN_LABEL: &str = "Image hidden (presentation mode)";
+
+/// What stands in the place of an image while presentation mode is on: the visible part of it
+/// (`shown`) filled with the card colour and outlined, with [`HIDDEN_LABEL`] cut at its edge.
+fn placeholder(frame: &mut Frame, shown: Rectangle, cell: Size) {
+    let t = crate::theme::tokens();
+    frame.fill_rectangle(shown.position(), shown.size(), t.card);
+    frame.stroke_rectangle(
+        shown.position(),
+        shown.size(),
+        Stroke::default().with_color(t.line).with_width(1.0),
+    );
+    frame.with_clip(shown, |frame| {
+        frame.fill_text(Text {
+            content: crate::i18n::tr(HIDDEN_LABEL).to_owned(),
+            position: Point::new(
+                shown.x + cell.width / 2.0,
+                shown.y + shown.height.min(cell.height * 2.0) / 2.0,
+            ),
+            max_width: (shown.width - cell.width).max(0.0),
+            color: t.text_secondary,
+            size: Pixels(cell.height * 0.7),
+            line_height: LineHeight::default(),
+            font: crate::fonts::UI_FONT,
+            align_x: Alignment::Left,
+            align_y: Vertical::Center,
+            shaping: Shaping::Advanced,
+        });
+    });
 }
 
 #[cfg(test)]

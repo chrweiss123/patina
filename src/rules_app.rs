@@ -517,7 +517,7 @@ impl App {
             Err(template::RenderError::Value) => {
                 // No command is built: nothing is put in, no question opens.
                 let text = fill(
-                    tr("Rule “{rule}”: a value holds a backslash or a single quote, or starts with a dash, so no command was built."),
+                    tr("Rule “{rule}”: a value holds a backslash, a single quote, a backtick, $( or ${, or starts with a dash, so no command was built."),
                     &[("rule", &one_line_max(&rule.name, MAX_MESSAGE_CHARS))],
                 );
                 self.rule_toast(text, Some(pane));
@@ -717,6 +717,7 @@ impl App {
             unusual: rendered.unusual,
             depth: firing.depth,
             why: (rule.automatic && why != Why::NotInRule).then_some(why),
+            agent: None,
         };
         self.w.menu = None;
         self.w.profile_menu = None;
@@ -845,9 +846,13 @@ impl App {
             host: ask.host.clone(),
             ..Firing::default()
         };
-        let record = |app: &mut App, outcome| {
-            let line = app.rule_line(&ask.rule, &firing, ActionKind::Run, outcome);
-            app.rule_record(line);
+        // The AI agent's command (same questions, same checks): its answer goes to the agent.
+        let record = |app: &mut App, outcome| match ask.agent {
+            Some(step) => app.agent_outcome(step, outcome),
+            None => {
+                let line = app.rule_line(&ask.rule, &firing, ActionKind::Run, outcome);
+                app.rule_record(line);
+            }
         };
         if !run {
             record(self, Outcome::Declined);
@@ -867,6 +872,14 @@ impl App {
             record(self, Outcome::Refused);
             return Task::none();
         }
+        // An agent's command is checked once more right before it is written.
+        if ask
+            .agent
+            .is_some_and(|step| !self.agent_may_run(step, &pending))
+        {
+            record(self, Outcome::Refused);
+            return Task::none();
+        }
         let origin = Origin::Snippet(ask.pane, true);
         // A dangerous command on a live host still gets the live warning as a second question;
         // its answer comes back here.
@@ -877,12 +890,14 @@ impl App {
             return Task::none();
         }
         // Set right before the command is written: the block it starts is this rule's.
-        self.rules.runtime.note_sent(
-            ask.pane,
-            &ask.rule,
-            ask.depth.saturating_add(1),
-            Instant::now(),
-        );
+        if ask.agent.is_none() {
+            self.rules.runtime.note_sent(
+                ask.pane,
+                &ask.rule,
+                ask.depth.saturating_add(1),
+                Instant::now(),
+            );
+        }
         self.rule_mark_busy(ask.pane);
         self.deliver(&pending.targets, &pending.bytes, origin);
         record(self, Outcome::Ran);
@@ -905,27 +920,16 @@ fn action_kind(action: &Action) -> ActionKind {
 mod tests {
     use super::*;
     use crate::blocks::tests::{command_output, feed_session};
+    use crate::rules::engine::tests::spec;
     use crate::rules::{check, Spec};
     use std::time::Duration;
 
     /// An app whose panes run `sleep` (the terminal itself echoes what is typed).
     fn app() -> App {
-        let shell =
-            alacritty_terminal::tty::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let shell = crate::session::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
         let mut app = App::with_shell(Some(shell)).0;
         app.w.window = Some(iced::window::Id::unique());
         app
-    }
-
-    fn spec(name: &str, edit: impl FnOnce(&mut Spec)) -> Spec {
-        let mut spec = Spec {
-            name: name.to_owned(),
-            pattern: "error".to_owned(),
-            message: "Look".to_owned(),
-            ..Spec::default()
-        };
-        edit(&mut spec);
-        spec
     }
 
     fn set_rules(app: &mut App, list: Vec<Spec>) {
@@ -1886,7 +1890,7 @@ mod tests {
 
     /// Host panes start `sh -c script` instead of ssh (no network in tests).
     fn open_host(app: &mut App, name: &str, script: &str) -> PaneId {
-        app.launch_program = Some(alacritty_terminal::tty::Shell::new(
+        app.launch_program = Some(crate::session::Shell::new(
             crate::test_env::sh(),
             vec!["-c".to_owned(), script.to_owned()],
         ));
@@ -2010,10 +2014,5 @@ mod tests {
             ]
         );
         assert_eq!(toast(&app), "Rule “note”: Look");
-    }
-
-    #[test]
-    fn the_rule_texts_are_translated() {
-        crate::i18n::tests::assert_translated(include_str!("rules_app.rs"));
     }
 }

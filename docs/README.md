@@ -19,8 +19,11 @@ for writing plugins.
 - [Panes and tabs](panes-and-tabs.md): split, focus, resize, maximise, move, name, close
 - [Windows](windows.md), the dropdown window
 - [Saved layouts](layouts.md)
+- [Workspaces](workspaces.md): a layout, hosts, snippets and environment variables, switched with Ctrl+Shift+Alt+W
 - [Session](session.md)
+- [Persistent sessions](persistent-sessions.md): shells that keep running when Patina closes
 - [Mouse](mouse.md): selection, panes, tabs, links
+- [Presentation mode](presentation-mode.md): mask addresses, names and secrets while sharing the screen
 
 ## SSH and hosts
 
@@ -28,6 +31,19 @@ for writing plugins.
 - [user@host in the prompt](user-host.md)
 - [Live hosts](live-hosts.md): marks and the confirmation of dangerous commands
 - [SSH tunnels](tunnels.md): local, SOCKS and remote forwards, jump hosts, Reconnect
+- [VPN for a pane](vpn.md): one pane's shell reaches the network only through a WireGuard tunnel
+- [Remote access: pairing and devices](remote-devices.md): this device's keys, pairing with a code (on a relay or directly), trust levels, a security key per device, blocking devices, kept shells of a paired device
+- [Remote access: relays and the direct path](remote-paths.md): add your relays with an invitation, failover, reachability while Patina is closed, the direct path in the LAN or WireGuard
+- [Live sharing, security status, emergency stop](sharing.md): share a pane with devices or a guest, allow typing, the status of every connection, end everything at once
+- [Relay (patina-relay)](relay.md): run your own relay for remote access and live sharing; what its operator can see
+- [Shared ssh connections](ssh-sharing.md): one login per host for all its panes
+- [Password filler](password-filler.md): saved passwords from the system keyring at a password prompt, inserted on request
+- [tmux](tmux.md): tmux windows on an SSH host as tabs, tmux panes as panes
+- [Host cockpit](host-cockpit.md): all hosts with tags, search, a reachability check on click
+- [Connection types](connection-types.md): mosh and telnet (with its warning), per host or typed in the picker
+- [Serial consoles](serial-console.md): USB serial adapters and serial ports in a pane, without extra programs
+- [File browser](file-browser.md): local folders and ssh hosts over SFTP, preview, download, upload
+- [Drag and drop](drag-and-drop.md): a dropped file types its path into a local pane or uploads to an ssh host
 
 ## Broadcast
 
@@ -36,17 +52,32 @@ for writing plugins.
 ## Commands and the shell
 
 - [Command blocks](command-blocks.md), shell integration
+- [Git info](git-info.md): branch, changes and last commit of a local pane's folder (read only)
 - [Input editor](input-editor.md): a text field for the command line, suggestions, history
 - [Notifications](notifications.md) for long commands
+- [Job overview](job-overview.md): the long commands of all panes and windows
 - [Rules](rules.md)
 - [Command palette](command-palette.md)
 - [Snippets](snippets.md)
+- [Team library](team-library.md): snippets, runbooks, host lists, rules and plugin data shared through a git repository, fetched and published on click
 - [Profiles](profiles.md)
+- [AI assistant](ai-assistant.md): questions about output, blocks and selections to Ollama or an OpenAI-compatible API, off until you set it up
+- [Documentation from command blocks](ai-docs.md): a runbook or wiki article written by the AI assistant from the blocks you tick, saved (also for Confluence), copied or uploaded to BookStack or Confluence
+- [AI agent](ai-agent.md): a task worked on in steps, reading one chosen folder and proposing read-only commands that run only after approval
+- [Semantic search](semantic-search.md): questions in plain words over the input history, evidence logs and case files, with embeddings from Ollama on this computer, off by default
 
 ## Logs
 
 - [Evidence log](evidence-log.md): commands and output with UTC times, search, export with redaction
 - [Bookmarks and the scrollback](recording.md#bookmarks-and-the-scrollback) (and what became of "Record output")
+
+## Analysis
+
+- [Runbooks](runbooks.md): Markdown steps in a sidebar, each run only after a confirmation
+- [Watch mode](watch-mode.md): run a command again and see what changed
+- [Log highlighting](log-highlighting.md): IP addresses, hashes, URLs and your own IOC lists
+- [Table view](table-view.md): CSV and JSON output as a table
+- [Case files](case-file.md): a timeline with a hash chain for an incident
 
 ## Look and feel
 
@@ -59,6 +90,7 @@ for writing plugins.
 ## Plugins
 
 - [Plugins](plugins.md): rights, network, tokens, channels, settings, installing, plugin repositories
+- [Plugin sidebars](plugin-sidebars.md): lists, tables and editors of plugins in the sidebar (plugin API 3)
 
 ## For administrators
 
@@ -77,6 +109,7 @@ for writing plugins.
 - [Compatibility](compatibility.md): TERM and terminfo, tested programs, deliberate deviations
 - [Keyboard operation](keyboard-operation.md), accessibility
 - [Security](security.md): what Patina does to keep you safe; see also [SECURITY.md](https://github.com/chrweiss123/patina/blob/main/SECURITY.md)
+- [Protocol of remote access](protocol.md): the end-to-end protocol of remote access and live sharing, for review
 - [Building](building.md): from source, tests
 
 ## Help

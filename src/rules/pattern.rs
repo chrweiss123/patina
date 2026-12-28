@@ -6,9 +6,13 @@
 //!
 //! Linear can still be slow when the lazy DFA gives up and the PikeVM steps through many states
 //! for every byte, so a search goes through the text in windows and stops when it took longer
-//! than [`SEARCH_LIMIT`]: the rules run on the window's thread, which must not stall.
+//! than [`SEARCH_LIMIT`]: the rules run on the window's thread, which must not stall. The time
+//! is the thread's CPU time (`cpu_time`): a busy machine that gives the thread no CPU for a
+//! while does not make a fast pattern fail.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use crate::cpu_time::CpuInstant;
 
 use regex_automata::meta::{self, Regex};
 use regex_automata::util::syntax;
@@ -36,7 +40,7 @@ pub const WINDOW: usize = 2 << 10;
 /// Bytes a step also looks at beyond its window: a match that starts in the window and is no
 /// longer than this is found whole.
 pub const OVERLAP: usize = 2 << 10;
-/// Longest time one search may take before it is stopped (checked between windows).
+/// Longest CPU time one search may take before it is stopped (checked between windows).
 pub const SEARCH_LIMIT: Duration = Duration::from_millis(25);
 
 /// A search took longer than [`SEARCH_LIMIT`] and was stopped.
@@ -161,7 +165,7 @@ impl Matcher {
         text: &str,
         mut step: impl FnMut(Input<'_>) -> bool,
     ) -> Result<bool, TooSlow> {
-        let started = Instant::now();
+        let started = CpuInstant::now();
         let mut start: usize = 0;
         loop {
             let end = floor_boundary(text, start.saturating_add(WINDOW + OVERLAP));
@@ -186,7 +190,13 @@ impl Matcher {
         let mut caps = self.regex.create_captures();
         if !self.windows(text, |input| {
             self.regex.search_captures(&input, &mut caps);
-            caps.is_match()
+            // A match that starts where the next window starts and runs into this one's end is
+            // cut there: the next window has it whole.
+            caps.get_match().is_some_and(|whole| {
+                whole.end() < input.end()
+                    || input.end() >= text.len()
+                    || whole.start() < input.start() + WINDOW
+            })
         })? {
             return Ok(None);
         }
@@ -235,7 +245,7 @@ impl Matcher {
         group: usize,
         max: usize,
     ) -> Result<Vec<std::ops::Range<usize>>, TooSlow> {
-        let started = Instant::now();
+        let started = CpuInstant::now();
         let mut caps = self.regex.create_captures();
         let mut spans = Vec::new();
         let mut start = 0;
@@ -397,7 +407,7 @@ mod tests {
     #[test]
     fn slow_patterns_for_backtrackers_stay_fast() {
         let text = format!("{}!", "a".repeat(100_000));
-        let started = std::time::Instant::now();
+        let started = CpuInstant::now();
         for source in [r"(a+)+$", r"(.*a){12}", r"^(\w+\s?)*$"] {
             let matcher = compile(source, true, false).unwrap();
             let _ = matcher.regex.is_match(&text);
@@ -443,6 +453,22 @@ mod tests {
         let text = format!("{}unit x failed", "y".repeat(WINDOW));
         let anchored = compile(r"^unit", true, false).unwrap();
         assert_eq!(anchored.is_match(&text), Ok(false));
+        // A match that starts just before the end of the first window and runs past it is
+        // taken whole, not cut where that window ends.
+        let unanchored = compile(r"host=(\S+)", true, false).unwrap();
+        for at in [
+            WINDOW + OVERLAP - 8,
+            WINDOW + OVERLAP - 5,
+            WINDOW + OVERLAP - 1,
+        ] {
+            let text = format!("{} host=web1234567 down", "x".repeat(at));
+            let values = unanchored.find(&text).unwrap().expect("found");
+            assert_eq!(
+                values[1],
+                ("g1".to_owned(), "web1234567".to_owned()),
+                "{at}"
+            );
+        }
         // Multi-byte characters where windows end.
         let text = "ä".repeat(3 * WINDOW);
         assert_eq!(compile("b", false, false).unwrap().find(&text), Ok(None));
@@ -454,14 +480,15 @@ mod tests {
         let matcher = compile(r"([a-z]*a[a-z]{2000}[^a-z])", true, false).unwrap();
         let text = "a".repeat(super::super::engine::MAX_SCAN_BYTES);
         for search in 0..2 {
-            let started = Instant::now();
+            let started = CpuInstant::now();
             let result = if search == 0 {
                 matcher.find(&text).map(|found| found.is_some())
             } else {
                 matcher.is_match(&text)
             };
             let took = started.elapsed();
-            // Debug builds are slow: the limit plus a window or two, never the whole text.
+            // Debug builds are slow: the limit plus a window or two, never the whole text (CPU
+            // time: the work, not the wait for a CPU on a busy machine).
             assert!(took < Duration::from_secs(3), "{took:?}");
             assert_eq!(result, Err(TooSlow));
         }

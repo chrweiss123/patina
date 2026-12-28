@@ -10,12 +10,13 @@
 //! The entries come from `CHANGELOG.md` (see `changelog.rs`) and are English only; the
 //! card around them is translated.
 
+use crate::present_view::{span, text};
 use std::io::Write;
 use std::path::Path;
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{column, container, responsive, rich_text, row, scrollable, span, text, Id};
+use iced::widget::{column, container, responsive, rich_text, row, scrollable, Id};
 use iced::{Element, Length};
 
 use crate::changelog::{self, Release, Style};
@@ -222,6 +223,7 @@ fn kind_label(kind: &str) -> String {
         "Removed" => tr("Removed").to_owned(),
         "Fixed" => tr("Fixed").to_owned(),
         "Security" => tr("Security").to_owned(),
+        "Known limitations" => tr("Known limitations").to_owned(),
         other => other.to_owned(),
     }
 }
@@ -584,6 +586,7 @@ mod tests {
         assert_eq!(kind_label("Added"), "Hinzugefügt");
         assert_eq!(kind_label("Fixed"), "Behoben");
         assert_eq!(kind_label("Highlights"), "Das Wichtigste");
+        assert_eq!(kind_label("Known limitations"), "Bekannte Einschränkungen");
         assert_eq!(kind_label("Custom"), "Custom");
         i18n::set_language(i18n::Lang::En);
         assert_eq!(kind_label("Added"), "Added");

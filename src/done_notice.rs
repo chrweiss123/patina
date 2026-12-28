@@ -171,6 +171,11 @@ impl Watch {
         })
     }
 
+    /// When Enter started the command (the job overview).
+    pub(crate) fn started(&self) -> Instant {
+        self.started
+    }
+
     /// How long the command ran, once a new prompt came (`fresh`: the label is not stale;
     /// `count`: the prompts so far); `None` while it runs.
     pub(crate) fn ended(&self, fresh: bool, count: u64, now: Instant) -> Option<Duration> {
@@ -372,6 +377,11 @@ impl App {
                 &ctx,
                 &mut self.notify_rate,
             ) {
+                // Presentation mode: the desktop shows it on the shared screen too.
+                let notification = notify::Notification {
+                    summary: self.present_text(notification.summary),
+                    body: self.present_text(notification.body),
+                };
                 self.notifier.send(notify::notify_argv(&notification));
             }
         }
@@ -504,7 +514,7 @@ mod tests {
     use crate::broadcast::Origin;
     use crate::i18n::{set_language, Lang};
     use crate::notify::tests::Recorder;
-    use alacritty_terminal::tty::Shell;
+    use crate::session::Shell;
     use std::sync::Arc;
 
     fn settings() -> Notifications {

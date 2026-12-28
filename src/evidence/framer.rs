@@ -429,6 +429,15 @@ impl Framer {
         }
     }
 
+    /// A note from the GUI (a runbook step was sent): one clean line, at most
+    /// [`format::MAX_RECORD_TEXT`] bytes.
+    pub fn note(&mut self, text: &str, at: Millis, out: &mut Vec<Record>) {
+        let at = self.time(at);
+        let text = crate::cleantext::one_line(text);
+        let text = crate::cleantext::cut_bytes(&text, format::MAX_RECORD_TEXT).to_owned();
+        self.push(Record::Note { at, text }, out);
+    }
+
     /// The unfinished line is written out as output (in the output phases), with the input
     /// after a password prompt left out.
     fn flush_pending(&mut self, at: Millis, out: &mut Vec<Record>) {

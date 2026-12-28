@@ -6,6 +6,7 @@ is created when a setting is first changed; you can also write it by hand. It
 uses a small subset of TOML: `[tables]`, `[[arrays of tables]]` (for
 [profiles](profiles.md)), strings, booleans, numbers, arrays
 of strings (also over several lines, trailing comma allowed) and `#` comments.
+The values below are the defaults; comments marked "e.g." show an example.
 
 ```toml
 version = 1
@@ -18,6 +19,7 @@ single_instance = true     # a second start opens a window in the running Patina
 on_start = "session"       # "session", "layout", "both"; see Saved layouts
 start_layout = ""          # name of the start layout
 animations = true          # subtle fades; see Troubleshooting
+persistent_sessions = false # keep shells running in the background; see Persistent sessions
 default_profile = ""       # name of the profile for new tabs; empty = built-in Default
 log_level = "info"         # "error", "warn", "info", "debug", "trace"; PATINA_LOG overrides
 
@@ -40,6 +42,10 @@ highlight_user_host = true # prompt's user@host in bold colour, label in the pan
 images = true              # kitty graphics and Sixel images (see Images)
 images_ssh = false         # ... also in panes of hosts and with ssh/tsh in the foreground
 kitty_keyboard = true      # programs may ask for the kitty keyboard protocol; false: classic keys only
+log_highlight = false      # colour IPs, hashes, URLs, timestamps, error words (see Log highlighting)
+ioc_files = []             # IOC lists (.txt / .csv, absolute or ~/), at most 16; never exported
+git_info = true            # branch, changes, ahead/behind, last commit in local panes' header (read-only git)
+csv_formula_guard = true   # table view's CSV copy: ' before cells starting with = + - @ tab CR (spreadsheet formulas)
 
 [editor]                   # the input editor, see Input editor
 enabled = false            # true: new panes start with it; Ctrl+Shift+J toggles it per pane
@@ -47,13 +53,18 @@ history = "file"           # "file", "memory" (this session only), "off"
 history_max = 1000         # commands kept per host, 10 to 10000
 suggestions = true         # grey suggestion from history and snippets
 
+[search]                   # the semantic search, see semantic-search.md
+enabled = false            # true: index history, evidence logs and case files, search them in plain words
+provider = ""              # id of the AI provider for the embeddings (a local Ollama); empty = the first that may
+model = "nomic-embed-text" # the embedding model
+
 [shell]
 integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
 
 [notifications]
 enabled = true             # notice in Patina + tab mark when a long command ends out of sight
 desktop = false            # also a desktop notification (notify-send)
-finished_after_secs = 10   # 1 to 3600
+finished_after_secs = 10   # 1 to 3600; also from when on the job overview lists a command
 
 [recording]                # the evidence log, see evidence-log.md
 folder = ""                # empty = $XDG_DOCUMENTS_DIR/patina-protokolle; or an absolute path / ~/...
@@ -61,6 +72,9 @@ keep_days = 0              # delete logs older than this many days; 0 = never (0
 auto_hosts = ""            # host patterns that start the log by themselves, comma-separated; empty = never
 redact = ["secret"]        # ticked in exports: "ip", "host", "user", "secret", "email", "custom"
 redact_patterns = []       # own redaction patterns (regular expressions), at most 16
+
+[presentation]             # presentation mode, see presentation-mode.md (on/off is not saved)
+mask = ["ip", "host", "user", "secret", "email", "custom"]  # what it masks; "custom" = redact_patterns
 
 [dropdown]                 # the window of `patina --toggle`
 height = 40                # percent of the screen, 10 to 100
@@ -72,6 +86,12 @@ hide_on_unfocus = false    # hide when another app gets the focus
 [plugins]
 enabled = true             # false: no plugin is loaded
 
+[sharing]                  # live sharing of panes (see Live sharing)
+hint_hosts = ""            # host patterns: sharing a pane there shows a hint first; e.g. "prod-*, *.prod.example.net"
+hint_vpn = true            # the same for panes with a VPN
+guest_minutes = 60         # a guest's one-time code and access, 5 to 480
+idle_minutes = 15          # guests end after this long without typing in Patina, 1 to 240
+
 [meter]                    # performance meter in the title bar
 enabled = false
 interval_ms = 2000         # 500 to 60000
@@ -81,19 +101,18 @@ items = ["cpu", "load1", "ram", "net", "vpn", "clock"]   # order = shown order
 clock = "utc"              # "utc" or "local"; clock_other shows the other one
 vpn_interfaces = ["cscotun*", "tun*", "vpn*", "wg*"]
 vpn_by_type = true         # also tun/tap and WireGuard interfaces, whatever their name
-vpn_names = ["wg0=Firma"]  # display names "<interface or pattern>=<name>" (this computer only)
+vpn_names = []             # display names "<interface or pattern>=<name>" (this computer only); e.g. ["wg0=Firma"]
 net_interfaces = []        # for "net"; empty = the physical interfaces
 disk_device = ""           # for "disk", e.g. "nvme0n1"; empty = all physical disks
 mount = "/"                # for disk_fill
 temp_sensor = ""           # for "temp", "<hwmon name>/<label>"; empty = the CPU package
 gpu_card = ""              # for "gpu", e.g. "card0"; empty = found automatically
-thresholds = ["cpu=70,90"] # "<item>=<warn>,<critical>"; only the ones you change
+thresholds = []            # "<item>=<warn>,<critical>", only the ones you change; e.g. ["cpu=70,90"]
 
 # [[profile]] entries and general.default_profile: see the Profiles page
 
 [keys]                     # only overrides; chord = ctrl/shift/alt + key
-new_tab = "ctrl+shift+t"
-open_settings = "ctrl+comma"
+new_tab = "ctrl+shift+t"   # e.g.
 
 [hosts]
 ssh_config = true
@@ -103,6 +122,10 @@ teleport = true
 per_tab = 12               # 1 to 64
 layout = "distributed"     # "distributed", "single_tab"
 keep_ended_connections = true
+share_connections = true   # panes to the same host share one ssh connection
+share_keep_seconds = 300   # 10 to 3600: an unused shared connection stays open this long
+share_except = ""          # host patterns that never share, comma-separated; empty = none
+auto_check = false         # the host cockpit checks the first hosts by itself
 
 [broadcast]
 groups_default = true
@@ -146,6 +169,10 @@ hidden = []                # ids of context menu entries to leave out; see below
 | `hosts.per_tab`              | `12`            | Hosts per tab when a group is opened (1 to 64)       |
 | `hosts.layout`               | `"distributed"` | `"distributed"`: even grid, spread over several tabs beyond `per_tab`; `"single_tab"`: all in one tab |
 | `hosts.keep_ended_connections` | `true`        | A host pane stays open when ssh/tsh ends, with Reconnect (R) and Close (Enter); `false`: it closes like a shell |
+| `hosts.share_connections`    | `true`          | Another pane to the same host uses the ssh connection that is already open, see [Shared ssh connections](ssh-sharing.md); Patina adds nothing when your ssh configuration mentions `ControlMaster`, `ControlPath` or `ControlPersist` |
+| `hosts.share_keep_seconds`   | `300`           | How long an unused shared connection stays open after its last pane (10 to 3600 seconds, also after quitting) |
+| `hosts.share_except`         | `""`            | Host patterns that never share, as for [live hosts](live-hosts.md); `""` = every host shares |
+| `hosts.auto_check`           | `false`         | `true`: the [host cockpit](host-cockpit.md) checks the first 20 hosts it shows whenever it reads the hosts; `false`: a host is only checked when you ask |
 | `editor.enabled`             | `false`         | `true`: new panes start with the [input editor](input-editor.md) (open panes switch when it changes); Ctrl+Shift+J toggles it per pane either way |
 | `editor.history`             | `"file"`        | `"file"`: the input history survives a restart; `"memory"`: this session only; `"off"`: none |
 | `editor.history_max`         | `1000`          | Commands kept per host (10 to 10000)                 |
@@ -159,8 +186,7 @@ hidden = []                # ids of context menu entries to leave out; see below
 - `version` is the format version (currently `1`); see [Files and formats](formats.md).
 - `[keys]` maps an action id (last column of the shortcut table) to a chord
   such as `"ctrl+shift+t"`, `"ctrl+pageup"`, `"alt+left"`, `"ctrl+comma"`;
-  an empty value (`""`) means no shortcut (versions before 0.8 read it as an
-  invalid chord and use the default). Case-insensitive. Modifiers: `ctrl`, `shift`, `alt`. Keys: letters, digits,
+  an empty value (`""`) means no shortcut. Case-insensitive. Modifiers: `ctrl`, `shift`, `alt`. Keys: letters, digits,
   `comma`, `period`, `plus`, `minus`, `slash`, `backslash`, `semicolon`,
   `quote`, `bracketleft`, `bracketright`, `backtick`, `left`, `right`, `up`,
   `down`, `pageup`, `pagedown`, `home`, `end`, `insert`, `delete`,
@@ -170,6 +196,8 @@ hidden = []                # ids of context menu entries to leave out; see below
   for other versions, also when the shortcut page changes or resets shortcuts.
 - Changes made to the file while Patina runs take effect within about two
   seconds, no restart needed.
+- `patina --check-config` reads this file and the other files beside it as a start
+  does and prints every problem, without changing any file.
 - Patina never crashes on a bad file. A missing or invalid value falls back
   to its default (when the file is reloaded while running, an invalid value
   keeps its current value), numbers out of range are limited, and a hint
@@ -190,6 +218,15 @@ hidden = []                # ids of context menu entries to leave out; see below
   `stop`/`restart`/`disable`/`reboot`/`poweroff`/`halt`, `dnf`/`yum`
   `remove`/`erase`, `apt`/`apt-get` `remove`/`purge`, `zypper remove`, `mkfs`,
   `wipefs`, `dd`, `kill -9 1`, `kill -9 -1`.
+
+## Relays and the direct path
+
+The relays, which relays each paired device is reached through, reachability and the direct
+path are not in `config.toml` but in `relays.toml` next to it (Settings, Remote access), see
+[Remote access: relays and the direct path](remote-paths.md#relaystoml). Keys are in the
+keyring, never in a file. A relay (or a reverse proxy in front of it) without a hybrid
+post-quantum TLS key exchange is refused; an `outer_pq_only` key in `[sharing]` of older
+versions is ignored.
 
 ## Context menu entries
 
@@ -222,13 +259,72 @@ and change nothing. `open_settings` cannot be hidden.
 | `reset_terminal`      | Reset terminal                           | pane          |
 | `bookmark`            | Toggle bookmark                          | pane          |
 | `tunnels`             | SSH tunnels…                             | pane          |
+| `disconnect_shared`   | Disconnect shared connection             | pane          |
 | `plugin_commands`     | Plugin commands…                         | pane          |
+| `watch`               | Watch command or stop the watch          | pane          |
+| `ask_ai`              | Ask AI about the selection               | pane          |
+| `ai_level`            | AI level for this pane…                  | pane          |
+| `vpn`                 | VPN for this pane or turn it off         | pane          |
+| `share`               | Share pane                               | pane          |
 | `block.copy_command`  | Copy command                             | command block |
 | `block.copy_output`   | Copy output                              | command block |
 | `block.copy_block`    | Copy command and output                  | command block |
 | `block.copy_markdown` | Copy as Markdown                         | command block |
 | `block.copy_evidence` | Copy block as evidence                   | command block |
+| `block.add_to_case`   | Add to case                              | command block |
 | `block.select_output` | Select output                            | command block |
-| `block.save_output`   | Save output to file                      | command block |
+| `block.save_output`   | Save output to a file                    | command block |
+| `block.open_table`    | Open as table                            | command block |
 | `block.run_again`     | Run again                                | command block |
 | `block.create_rule`   | Create rule from this block              | command block |
+| `block.ask_ai`        | Ask AI about this block                  | command block |
+| `block.docs`          | Create documentation from blocks…        | command block |
+
+## AI assistant
+
+The [AI assistant](ai-assistant.md) keeps its own file, `ai.toml` beside `config.toml` (mode
+600), written by Settings → AI assistant. API keys are never in it, only in the system keyring.
+
+```toml
+enabled = false            # the master switch; default off
+
+[[provider]]
+id = "p1"                  # Patina's own id, also the key's slot in the keyring
+name = "Ollama here"
+kind = "ollama"            # "ollama" or "openai" (any OpenAI-compatible API)
+url = "http://localhost:11434"
+model = "llama3.1:8b"
+approved = "http://localhost:11434" # the URL you approved; requests go nowhere else
+```
+
+A provider whose `approved` is missing or differs from its `url` gets no request until you
+save and approve it in the settings. An entry Patina cannot use is left out with a notice.
+
+The [classification levels and redaction](ai-assistant.md#classification-levels) are kept in
+`ai-levels.toml` beside it (mode 600), written by the same page:
+
+```toml
+levels = false             # classification levels; default off
+names = ["public", "internal", "confidential", "secret"]   # lowest first, 2 to 8
+redact = true              # redaction before sending; default on
+redact_categories = ["secret"]   # default: tokens and passwords; also "ip", "host", "user", "email", "custom"
+
+[[provider]]
+id = "p1"                  # the provider's id in ai.toml
+level = "secret"
+
+[[host]]
+host = "db1.example.com"   # lower case, without user@
+level = "confidential"
+
+[[group]]
+name = "DNS live"          # a saved broadcast selection
+level = "internal"
+
+[[workspace]]
+name = "Ops"
+level = "internal"
+```
+
+A level that is none of the names counts as unclassified (data: the highest level; a
+provider: the lowest).

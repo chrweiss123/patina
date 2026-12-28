@@ -1,0 +1,8 @@
+patina-relay://fd00::1?mode=tls&fp=ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12&code=abcd-efgh-ijkm-npqr-stuv-wxyz-2345-6789
+patina-relay://[a:b]:+7443?mode=tls&fp=ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12&code=abcd-efgh-ijkm-npqr-stuv-wxyz-2345-6789
+patina-relay://[1.2.3.4]?mode=tls&fp=ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12&code=abcd-efgh-ijkm-npqr-stuv-wxyz-2345-6789
+patina-relay://h:0?mode=tls&fp=ab12&code=short&x=1
+patina-relay://fd00::1?mode=tls&fp=ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12&code=abcd-efgh-ijkm-npqr-stuv-wxyz-2345-6789
+patina-relay://[a:b]:+7443?mode=tls&fp=&code=
+patina-relay://[1.2.3.4]?mode=tls&fp=&code=
+patina-relay://h:0?mode=tls&fp=ab12&code=short&x=1

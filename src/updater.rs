@@ -360,26 +360,46 @@ fn package_name_matches(kind: &InstallKind, name: &str, version: &str) -> bool {
 
 /// Is `offered` (`X.Y.Z`) a newer version than `than`? Unreadable versions are never newer.
 ///
-/// `than`, the installed version, may also be a release candidate `X.Y.Z-rc.N`: the release
-/// `X.Y.Z` is newer than every candidate of it. Only releases are ever offered, so `offered`
-/// stays strict.
+/// `than`, the installed version, may also be a pre-release `X.Y.Z-alpha.N`, `-beta.N` or
+/// `-rc.N`: the release `X.Y.Z` is newer than every pre-release of it. Only releases are ever
+/// offered, so `offered` stays strict.
 pub fn is_newer(offered: &str, than: &str) -> bool {
-    let (Some(offered), Some((than, candidate))) = (parse_version(offered), parse_installed(than))
+    let (Some(offered), Some((than, stage))) = (parse_version(offered), parse_installed(than))
     else {
         return false;
     };
-    offered > than || (offered == than && candidate.is_some())
+    offered > than || (offered == than && stage != Stage::Release)
 }
 
-/// Splits an installed version: `X.Y.Z` (no candidate number) or `X.Y.Z-rc.N` (with `N`).
-pub(crate) fn parse_installed(text: &str) -> Option<((u64, u64, u64), Option<u64>)> {
-    let Some((core, candidate)) = text.split_once("-rc.") else {
-        return Some((parse_version(text)?, None));
+/// Where a version stands among the versions of one `X.Y.Z`, in this order: its pre-releases
+/// `X.Y.Z-alpha.N` < `X.Y.Z-beta.N` < `X.Y.Z-rc.N` (each by `N`) < the release `X.Y.Z`. The
+/// same order as the package versions (packaging/pkg-version.sh).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Stage {
+    Alpha(u64),
+    Beta(u64),
+    Rc(u64),
+    Release,
+}
+
+/// Splits an installed version: `X.Y.Z` ([`Stage::Release`]) or a pre-release `X.Y.Z-alpha.N`,
+/// `X.Y.Z-beta.N` or `X.Y.Z-rc.N` (`N` digits only). Anything else is rejected.
+pub(crate) fn parse_installed(text: &str) -> Option<((u64, u64, u64), Stage)> {
+    let Some((core, pre)) = text.split_once('-') else {
+        return Some((parse_version(text)?, Stage::Release));
     };
-    if candidate.is_empty() || !candidate.bytes().all(|b| b.is_ascii_digit()) {
+    let (word, number) = pre.split_once('.')?;
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    Some((parse_version(core)?, Some(candidate.parse().ok()?)))
+    let number = number.parse().ok()?;
+    let stage = match word {
+        "alpha" => Stage::Alpha(number),
+        "beta" => Stage::Beta(number),
+        "rc" => Stage::Rc(number),
+        _ => return None,
+    };
+    Some((parse_version(core)?, stage))
 }
 
 /// Splits `X.Y.Z`; anything else (e.g. with suffixes) is rejected.
@@ -426,6 +446,18 @@ fn appimage_path(appimage: Option<&OsStr>, appdir: Option<&OsStr>, exe: &Path) -
     let appdir = fs::canonicalize(appdir).unwrap_or_else(|_| appdir.to_path_buf());
     let inside = appimage.is_absolute() && appdir.parent().is_some() && exe.starts_with(&appdir);
     inside.then(|| appimage.to_path_buf())
+}
+
+/// The AppImage file when this very program runs from one (the session service is started
+/// from it: the AppImage's mount goes away with the window).
+#[cfg_attr(
+    any(test, fuzzing),
+    allow(dead_code, reason = "tests never start the session service")
+)]
+pub(crate) fn running_appimage() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let env = launch_env();
+    appimage_path(env.appimage.as_deref(), env.appdir.as_deref(), &exe)
 }
 
 /// Detects how Patina is updated: by the package manager from the Patina repository, or as
@@ -706,18 +738,29 @@ impl Timeouts {
     }
 }
 
-/// The TLS settings of every HTTPS client in Patina (the updater and `plugin_net`): rustls with
-/// ring, certificates checked against `roots`.
+/// The key exchange groups of every HTTPS client, the hybrid post-quantum ones first. The classical
+/// ones are only for servers without a hybrid group: TLS 1.3 signs the whole handshake, so a man
+/// in the middle cannot strip the hybrid groups from a server that has them.
+pub fn kx_groups() -> Vec<&'static dyn rustls::crypto::SupportedKxGroup> {
+    use rustls::crypto::aws_lc_rs::kx_group;
+    vec![
+        kx_group::X25519MLKEM768,
+        kx_group::SECP384R1MLKEM1024,
+        kx_group::X25519,
+        kx_group::SECP256R1,
+        kx_group::SECP384R1,
+    ]
+}
+
+/// The TLS settings of every HTTPS client in Patina (the updater, `plugin_net`, the plugin
+/// repositories and the AI providers): rustls with aws-lc-rs, given here and never taken from a
+/// process default, the groups of [`kx_groups`], certificates checked against `roots`.
 pub fn tls_config(roots: RootCerts) -> TlsConfig {
-    // ring offers no post-quantum algorithms; classic TLS 1.3/1.2 is enough here.
-    #[allow(
-        deprecated,
-        reason = "rustls deprecates ring for lacking post-quantum key exchange; see above"
-    )]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+    provider.kx_groups = kx_groups();
     TlsConfig::builder()
         .provider(TlsProvider::Rustls)
-        .unversioned_rustls_crypto_provider(provider)
+        .unversioned_rustls_crypto_provider(Arc::new(provider))
         .root_certs(roots)
         .build()
 }
@@ -1274,6 +1317,21 @@ mod tests {
     use super::*;
     use std::io::Read;
     use std::net::TcpListener;
+
+    #[test]
+    fn https_clients_offer_the_hybrid_groups_first() {
+        let names: Vec<_> = kx_groups().iter().map(|group| group.name()).collect();
+        assert_eq!(names[0], rustls::NamedGroup::X25519MLKEM768);
+        let hybrid = |name: &rustls::NamedGroup| {
+            matches!(
+                name,
+                rustls::NamedGroup::X25519MLKEM768 | rustls::NamedGroup::secp384r1MLKEM1024
+            )
+        };
+        let first_classical = names.iter().position(|name| !hybrid(name)).unwrap();
+        assert!(names[first_classical..].iter().all(|name| !hybrid(name)));
+        assert_eq!(first_classical, 2);
+    }
 
     // Throwaway key for tests only; signature over `DATA` with the comment "Patina v0.2.1".
     const TEST_KEY: &str = "untrusted comment: minisign public key: 3E2CE19AF54525E3\nRWTjJUX1muEsPlWrMx0FYz3O2gwRx6XtYSvHNKdvGx6Ln6gLjXHl/8qN\n";
@@ -1924,15 +1982,23 @@ mod tests {
             "1.0.0-rc.x",
             "1.0.0-rc.1.2",
             "1.0.0-rc.+1",
-            "1.0.0-beta.1",
+            "1.0.0-beta",
+            "1.0.0-alpha1",
+            "1.0.0-Alpha.1",
+            "1.0.0-gamma.1",
+            "1.0.0-dev.1",
+            "1.0.0-alpha.1-rc.1",
             "1.0.0+build",
+            "1.0.0-rc.1+build",
             "1.0-rc.1",
             "-rc.1",
+            "-alpha.1",
             "1.0.0-rc.99999999999999999999999",
         ] {
             assert!(!is_newer("2.0.0", installed), "{installed}");
+            assert_eq!(parse_installed(installed), None, "{installed}");
         }
-        // The running version is always readable, also when it is a candidate.
+        // The running version is always readable, also when it is a pre-release.
         assert!(parse_installed(env!("CARGO_PKG_VERSION")).is_some());
 
         // The release check of an installed candidate offers the release with its package.
@@ -1945,6 +2011,125 @@ mod tests {
             parse_release(&release_json("v0.13.0", ""), "1.0.0-rc.1", InstallKind::Deb),
             Ok(None)
         );
+    }
+
+    #[test]
+    fn an_alpha_or_beta_is_updated_to_its_release() {
+        // Installed 2.0.0-alpha.1: the release 2.0.0 and later ones are newer, 1.x is not.
+        assert!(is_newer("2.0.0", "2.0.0-alpha.1"));
+        assert!(is_newer("2.0.0", "2.0.0-beta.3"));
+        assert!(is_newer("2.0.1", "2.0.0-alpha.1"));
+        assert!(is_newer("2.1.0", "2.0.0-beta.1"));
+        assert!(!is_newer("1.0.0", "2.0.0-alpha.1"));
+        assert!(!is_newer("1.9.9", "2.0.0-beta.1"));
+        // Pre-releases are never offered, also not a later stage of the same version.
+        assert!(!is_newer("2.0.0-beta.1", "2.0.0-alpha.1"));
+        assert!(!is_newer("2.0.0-rc.1", "2.0.0-alpha.1"));
+        assert!(!is_newer("2.0.0-alpha.1", "1.0.0"));
+        // The installed version is read with its stage and number.
+        assert_eq!(
+            parse_installed("2.0.0-alpha.1"),
+            Some(((2, 0, 0), Stage::Alpha(1)))
+        );
+        assert_eq!(
+            parse_installed("2.0.0-beta.12"),
+            Some(((2, 0, 0), Stage::Beta(12)))
+        );
+        assert_eq!(
+            parse_installed("1.0.0-rc.2"),
+            Some(((1, 0, 0), Stage::Rc(2)))
+        );
+        assert_eq!(parse_installed("2.0.0"), Some(((2, 0, 0), Stage::Release)));
+        // A pre-release version like the coming one reads, whatever Cargo.toml says now.
+        assert!(parse_installed("2.0.0-alpha.1").is_some());
+
+        // The release check of an installed alpha offers the release with its package.
+        let found = parse_release(
+            &release_json("v2.0.0", ""),
+            "2.0.0-alpha.1",
+            InstallKind::Deb,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(found.version, "2.0.0");
+        assert_eq!(found.asset.unwrap().name, "patina_2.0.0_amd64.deb");
+        assert_eq!(
+            parse_release(
+                &release_json("v1.0.0", ""),
+                "2.0.0-alpha.1",
+                InstallKind::Deb
+            ),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn a_1_0_install_is_offered_2_0_0_and_never_a_pre_release_of_it() {
+        let release = release_json("v2.0.0", "");
+        for installed in ["1.0.0", "1.0.1"] {
+            for (kind, package) in [
+                (InstallKind::Deb, "patina_2.0.0_amd64.deb"),
+                (InstallKind::Rpm, "patina-2.0.0-1.x86_64.rpm"),
+                (InstallKind::Pacman, "patina-2.0.0-1-x86_64.pkg.tar.zst"),
+                (
+                    InstallKind::AppImage("/x/P.AppImage".into()),
+                    "Patina-2.0.0-x86_64.AppImage",
+                ),
+            ] {
+                let found = parse_release(&release, installed, kind).unwrap().unwrap();
+                assert_eq!(found.version, "2.0.0", "{installed}");
+                assert_eq!(found.asset.unwrap().name, package, "{installed}");
+            }
+            let hint = parse_release(&release, installed, InstallKind::Arch)
+                .unwrap()
+                .unwrap();
+            assert_eq!(hint.version, "2.0.0");
+            assert!(!hint.installable());
+            // A pre-release of 2.0.0 is never offered to a 1.0 install, flagged or not.
+            for tag in ["v2.0.0-beta.2", "v2.0.0-alpha.1", "v2.0.0-rc.1"] {
+                for extra in ["", r#","prerelease":true"#] {
+                    assert_eq!(
+                        parse_release(&release_json(tag, extra), installed, InstallKind::Deb),
+                        Ok(None),
+                        "{installed} {tag} {extra}"
+                    );
+                }
+            }
+        }
+        // An installed beta gets 2.0.0 as well; 2.0.0 itself is offered nothing older.
+        assert!(parse_release(&release, "2.0.0-beta.2", InstallKind::Rpm)
+            .unwrap()
+            .is_some());
+        assert_eq!(
+            parse_release(&release_json("v1.0.1", ""), "2.0.0", InstallKind::Deb),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn pre_releases_sort_alpha_beta_rc_then_the_release() {
+        let order = [
+            "1.0.0",
+            "2.0.0-alpha.1",
+            "2.0.0-alpha.2",
+            "2.0.0-alpha.10",
+            "2.0.0-beta.1",
+            "2.0.0-rc.1",
+            "2.0.0-rc.2",
+            "2.0.0",
+            "2.0.1-alpha.1",
+            "2.0.1",
+        ];
+        let parsed: Vec<_> = order
+            .iter()
+            .map(|text| parse_installed(text).expect(text))
+            .collect();
+        for (pair, texts) in parsed.windows(2).zip(order.windows(2)) {
+            assert!(pair[0] < pair[1], "{} < {}", texts[0], texts[1]);
+        }
+        assert!(Stage::Alpha(9) < Stage::Beta(1));
+        assert!(Stage::Beta(9) < Stage::Rc(1));
+        assert!(Stage::Rc(u64::MAX) < Stage::Release);
     }
 
     #[test]

@@ -1,13 +1,13 @@
-# Your first plugin: a palette command that shows a greeting in the header.
-api = 2
+# Your first plugin: a palette command that shows a greeting as a notice.
+api = 3
 name = "hello-plugin"
-version = "0.1.0"
+version = "0.2.0"
 title = "Hello"
 title_de = "Hallo"
 author = "Your Name"
-description = "A palette command that shows a greeting in the header."
-description_de = "Ein Befehl in der Palette, der einen Gruß in der Kopfzeile zeigt."
-rights = ["palette", "status"]
+description = "A palette command that shows a greeting as a notice."
+description_de = "Ein Befehl in der Palette, der einen Gruß als Hinweis zeigt."
+rights = ["palette"]
 
 [[command]]
 id = "say-hello"

@@ -21,7 +21,6 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
 use iced::futures::channel::mpsc;
@@ -50,6 +49,11 @@ pub const MAX_OPACITY: u32 = 100;
 pub const MIN_HOSTS_PER_TAB: u32 = 1;
 pub const MAX_HOSTS_PER_TAB: u32 = 64;
 pub const DEFAULT_HOSTS_PER_TAB: u32 = 12;
+/// How long an unused shared ssh connection stays open (`hosts.share_keep_seconds`,
+/// OpenSSH's `ControlPersist`): never forever.
+pub const MIN_SHARE_KEEP_SECONDS: u32 = 10;
+pub const MAX_SHARE_KEEP_SECONDS: u32 = 3600;
+pub const DEFAULT_SHARE_KEEP_SECONDS: u32 = 300;
 pub const MIN_FINISHED_AFTER_SECS: u32 = 1;
 pub const MAX_FINISHED_AFTER_SECS: u32 = 3600;
 /// Most days old recordings can be kept before the clean-up deletes them (0: never deleted).
@@ -83,8 +87,12 @@ pub struct Settings {
     pub shell: ShellSettings,
     pub notifications: Notifications,
     pub recording: RecordingSettings,
+    /// Presentation mode: what it masks (see `present.rs`).
+    pub presentation: Presentation,
     /// The input editor under the terminal (see `editor/`).
     pub editor: EditorSettings,
+    /// The semantic search (see `semsearch_app.rs`).
+    pub search: SearchSettings,
     /// The dropdown window (`patina --toggle`, see `dropdown.rs`).
     pub dropdown: Dropdown,
     /// The performance meter in the header bar (see `meter/`).
@@ -112,6 +120,11 @@ pub struct Settings {
     /// The SSH tunnels (see `tunnels/`). Like the rules they live in their own file
     /// (`tunnels.toml`) and are neither read from nor written to the config file.
     pub tunnels: crate::tunnels::TunnelSet,
+    /// The workspaces (see `workspaces.rs`). Like the tunnels they live in their own file
+    /// (`workspaces.toml`) and are neither read from nor written to the config file.
+    pub workspaces: crate::workspaces::Workspaces,
+    /// Live sharing: hints, guests' times, the outer layer (see `remote/share/settings.rs`).
+    pub sharing: crate::remote::share::settings::ShareSettings,
 }
 
 /// Plugins: the master switch. Which plugins are installed, enabled and allowed what lives
@@ -195,6 +208,23 @@ impl Default for RecordingSettings {
     }
 }
 
+/// Presentation mode (`[presentation]`, see `present.rs`). Whether it is on is not saved:
+/// every start begins with it off.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Presentation {
+    /// What is masked (in the order of `Category::ALL`, no repeats; default: everything).
+    /// The own patterns are `recording.redact_patterns`.
+    pub mask: Vec<Category>,
+}
+
+impl Default for Presentation {
+    fn default() -> Self {
+        Self {
+            mask: Category::ALL.to_vec(),
+        }
+    }
+}
+
 /// Where the input editor's history is kept. Ordered: a stricter mode is greater (the system
 /// policy can demand at least one, see `policy::Policy::editor_history`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -250,6 +280,31 @@ impl Default for EditorSettings {
             history: HistoryMode::File,
             history_max: 1000,
             suggestions: true,
+        }
+    }
+}
+
+/// The embedding model the semantic search asks for by default.
+pub const DEFAULT_SEARCH_MODEL: &str = "nomic-embed-text";
+
+/// The semantic search (see `semsearch_app.rs`): off by default.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchSettings {
+    /// On: the history, evidence logs and case files are indexed (embeddings from a local
+    /// Ollama of the AI assistant's providers) and can be searched.
+    pub enabled: bool,
+    /// The AI provider (its id) that makes the embeddings; empty: the first that may.
+    pub provider: String,
+    /// The embedding model.
+    pub model: String,
+}
+
+impl Default for SearchSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            provider: String::new(),
+            model: DEFAULT_SEARCH_MODEL.to_owned(),
         }
     }
 }
@@ -521,6 +576,9 @@ pub struct General {
     pub language: LanguageSetting,
     pub check_updates: bool,
     pub restore_session: bool,
+    /// Kept shells: a background service keeps the shells running when Patina closes (see
+    /// `persist_app.rs`); off by default.
+    pub persistent_sessions: bool,
     /// A second start opens a window in the running Patina (see `instance.rs`); off: every
     /// start is a Patina of its own.
     pub single_instance: bool,
@@ -574,6 +632,17 @@ pub struct Terminal {
     /// Programs may ask for the kitty keyboard protocol (see `kitty_keys.rs`); off: every
     /// program gets the classic keys.
     pub kitty_keyboard: bool,
+    /// Log highlighting (see `loghl/`) in panes whose profile has no value of its own.
+    pub log_highlight: bool,
+    /// The IOC list files of log highlighting (absolute or `~/`), at most
+    /// `loghl::ioc::MAX_FILES`.
+    pub ioc_files: Vec<String>,
+    /// Branch, changes and last commit of a local pane's folder in its header row (read-only git
+    /// commands, see `git_info.rs`).
+    pub git_info: bool,
+    /// The CSV copy of the table view puts a `'` before cells a spreadsheet would run as a
+    /// formula (`table::formula_guard`).
+    pub csv_formula_guard: bool,
 }
 
 /// Host sources for the quick picker and how opened groups are laid out.
@@ -593,6 +662,19 @@ pub struct Hosts {
     /// A pane started for a host stays open when its ssh/tsh ends, showing the
     /// exit code with Reconnect and Close; off: it closes like a shell.
     pub keep_ended_connections: bool,
+    // Shared ssh connections
+    /// Panes to the same host share one ssh connection (OpenSSH `ControlMaster`, see
+    /// `sshmux.rs`), unless the ssh configuration sets that up itself.
+    pub share_connections: bool,
+    /// How long an unused shared connection stays open (`ControlPersist`); clamped to
+    /// `MIN_SHARE_KEEP_SECONDS..=MAX_SHARE_KEEP_SECONDS`.
+    pub share_keep_seconds: u32,
+    /// Comma-separated host patterns that never share (as for live hosts, see
+    /// `guard::is_live`). Empty: every host shares.
+    pub share_except: String,
+    /// The host cockpit checks the first hosts it shows by itself when it reads them (see
+    /// `cockpit_app.rs`); off: only when the user asks.
+    pub auto_check: bool,
 }
 
 /// Typing into several panes at once, and the guard for live hosts.
@@ -753,6 +835,7 @@ impl Default for General {
             language: LanguageSetting::Auto,
             check_updates: true,
             restore_session: true,
+            persistent_sessions: false,
             single_instance: true,
             on_start: OnStart::Session,
             animations: true,
@@ -784,9 +867,13 @@ impl Default for Terminal {
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             copy_on_select: false,
             highlight_user_host: true,
+            log_highlight: false,
+            ioc_files: Vec::new(),
             images: true,
             images_ssh: false,
             kitty_keyboard: true,
+            git_info: true,
+            csv_formula_guard: true,
         }
     }
 }
@@ -801,6 +888,11 @@ impl Default for Hosts {
             per_tab: DEFAULT_HOSTS_PER_TAB,
             layout: GroupLayout::Distributed,
             keep_ended_connections: true,
+            // Shared ssh connections
+            share_connections: true,
+            share_keep_seconds: DEFAULT_SHARE_KEEP_SECONDS,
+            share_except: String::new(),
+            auto_check: false,
         }
     }
 }
@@ -882,6 +974,7 @@ impl Settings {
             .history_max
             .clamp(EDITOR_HISTORY_RANGE.0, EDITOR_HISTORY_RANGE.1);
         self.meter = self.meter.clamped();
+        self.sharing = self.sharing.clone().clamped();
         self.broadcast
             .confirm_commands
             .truncate(MAX_CONFIRM_COMMANDS);
@@ -890,6 +983,9 @@ impl Settings {
         self.layouts.limited();
         self.rules.limited();
         self.tunnels.list.truncate(crate::tunnels::MAX_TUNNELS);
+        self.workspaces
+            .list
+            .truncate(crate::workspaces::MAX_WORKSPACES);
         self.menu.hidden.truncate(MAX_MENU_HIDDEN);
         self
     }
@@ -1379,12 +1475,15 @@ fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
                         | "shell"
                         | "notifications"
                         | "recording"
+                        | "presentation"
                         | "editor"
+                        | "search"
                         | "dropdown"
                         | "meter"
                         | "extras"
                         | "plugins"
                         | "menu"
+                        | "sharing"
                 );
                 if skipping {
                     reader.dropped += 1;
@@ -1462,6 +1561,7 @@ struct RawProfile {
     cwd: Option<Value>,
     scheme: Option<Value>,
     env: Option<Value>,
+    log_highlight: Option<Value>,
     /// Keys read so far (a second one is ignored).
     seen: HashSet<String>,
 }
@@ -1597,6 +1697,11 @@ impl Reader<'_> {
             }
             ("general", "animations") => {
                 self.out.general.animations = self.boolean(&name, &value, base.general.animations);
+                true
+            }
+            ("general", "persistent_sessions") => {
+                self.out.general.persistent_sessions =
+                    self.boolean(&name, &value, base.general.persistent_sessions);
                 true
             }
             ("general", "default_profile") => {
@@ -1750,9 +1855,42 @@ impl Reader<'_> {
                     self.boolean(&name, &value, base.terminal.kitty_keyboard);
                 true
             }
+            ("terminal", "git_info") => {
+                self.out.terminal.git_info = self.boolean(&name, &value, base.terminal.git_info);
+                true
+            }
+            ("terminal", "csv_formula_guard") => {
+                self.out.terminal.csv_formula_guard =
+                    self.boolean(&name, &value, base.terminal.csv_formula_guard);
+                true
+            }
             ("terminal", "highlight_user_host") => {
                 self.out.terminal.highlight_user_host =
                     self.boolean(&name, &value, base.terminal.highlight_user_host);
+                true
+            }
+            ("terminal", "log_highlight") => {
+                self.out.terminal.log_highlight =
+                    self.boolean(&name, &value, base.terminal.log_highlight);
+                true
+            }
+            ("terminal", "ioc_files") => {
+                self.out.terminal.ioc_files = match value {
+                    Value::Array(items) if items.iter().all(|item| usable_text(item)) => {
+                        let mut files: Vec<String> = items
+                            .iter()
+                            .map(|item| item.trim())
+                            .filter(|item| !item.is_empty())
+                            .map(String::from)
+                            .collect();
+                        self.cut_list(&name, &mut files, crate::loghl::ioc::MAX_FILES);
+                        files
+                    }
+                    _ => {
+                        self.invalid(&name);
+                        base.terminal.ioc_files.clone()
+                    }
+                };
                 true
             }
             ("shell", "integration") => {
@@ -1794,6 +1932,24 @@ impl Reader<'_> {
             }
             ("editor", "suggestions") => {
                 self.out.editor.suggestions = self.boolean(&name, &value, base.editor.suggestions);
+                true
+            }
+            ("search", "enabled") => {
+                self.out.search.enabled = self.boolean(&name, &value, base.search.enabled);
+                true
+            }
+            ("search", "provider") => {
+                self.out.search.provider = self.text(&name, &value, &base.search.provider);
+                true
+            }
+            ("search", "model") => {
+                let model = self.text(&name, &value, &base.search.model);
+                self.out.search.model = if crate::ai::provider::valid_model(&model) {
+                    model
+                } else {
+                    self.invalid(&name);
+                    base.search.model.clone()
+                };
                 true
             }
             ("dropdown", "height") => {
@@ -1840,6 +1996,7 @@ impl Reader<'_> {
             }
             ("meter", _) => self.meter_pair(key, &name, value),
             ("extras", _) => self.extras_pair(key, &name, value),
+            ("sharing", _) => self.sharing_pair(key, &name, value),
             ("recording", "folder") => {
                 self.out.recording.folder = self.text(&name, &value, &base.recording.folder);
                 true
@@ -1861,6 +2018,11 @@ impl Reader<'_> {
             ("recording", "redact") => {
                 self.out.recording.redact =
                     self.redact_categories(&name, value, &base.recording.redact);
+                true
+            }
+            ("presentation", "mask") => {
+                self.out.presentation.mask =
+                    self.redact_categories(&name, value, &base.presentation.mask);
                 true
             }
             ("recording", "redact_patterns") => {
@@ -1901,6 +2063,29 @@ impl Reader<'_> {
             ("hosts", "keep_ended_connections") => {
                 self.out.hosts.keep_ended_connections =
                     self.boolean(&name, &value, base.hosts.keep_ended_connections);
+                true
+            }
+            // Shared ssh connections
+            ("hosts", "share_connections") => {
+                self.out.hosts.share_connections =
+                    self.boolean(&name, &value, base.hosts.share_connections);
+                true
+            }
+            ("hosts", "share_keep_seconds") => {
+                self.out.hosts.share_keep_seconds = self.int_in(
+                    &name,
+                    &value,
+                    (MIN_SHARE_KEEP_SECONDS, MAX_SHARE_KEEP_SECONDS),
+                    base.hosts.share_keep_seconds,
+                );
+                true
+            }
+            ("hosts", "share_except") => {
+                self.out.hosts.share_except = self.text(&name, &value, &base.hosts.share_except);
+                true
+            }
+            ("hosts", "auto_check") => {
+                self.out.hosts.auto_check = self.boolean(&name, &value, base.hosts.auto_check);
                 true
             }
             ("broadcast", "groups_default") => {
@@ -1950,6 +2135,45 @@ impl Reader<'_> {
             self.dropped += 1;
             self.notice(tr("Unknown setting '{name}' ignored.").replace("{name}", &name));
         }
+    }
+
+    /// A key of `[sharing]`; false if it is not known.
+    fn sharing_pair(&mut self, key: &str, name: &str, value: Value) -> bool {
+        use crate::remote::share::settings::{GUEST_MINUTES, IDLE_MINUTES};
+        let all = self.base;
+        let base = &all.sharing;
+        match key {
+            "hint_hosts" => {
+                self.out.sharing.hint_hosts = self.text(name, &value, &base.hint_hosts);
+            }
+            "hint_vpn" => self.out.sharing.hint_vpn = self.boolean(name, &value, base.hint_vpn),
+            "guest_minutes" => {
+                self.out.sharing.guest_minutes = self.int_in(
+                    name,
+                    &value,
+                    (GUEST_MINUTES.0, GUEST_MINUTES.2),
+                    base.guest_minutes,
+                );
+            }
+            "idle_minutes" => {
+                self.out.sharing.idle_minutes = self.int_in(
+                    name,
+                    &value,
+                    (IDLE_MINUTES.0, IDLE_MINUTES.2),
+                    base.idle_minutes,
+                );
+            }
+            // Older files: the outer layer of relay connections is always post-quantum now.
+            "outer_pq_only" => {
+                if value == Value::Bool(false) {
+                    log::warn!(
+                        "{name} = false is ignored: relay connections are always post-quantum"
+                    );
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// A key of `[extras]`; false if it is not known.
@@ -2363,6 +2587,7 @@ impl Reader<'_> {
             "cwd" => &mut raw.cwd,
             "scheme" => &mut raw.scheme,
             "env" => &mut raw.env,
+            "log_highlight" => &mut raw.log_highlight,
             _ => {
                 self.dropped += 1;
                 let name = format!("profile.{key}");
@@ -2455,6 +2680,12 @@ impl Reader<'_> {
                 Value::Array(items) => profile.env = self.profile_env(&name, items),
                 _ => bad(self, "env"),
             }
+        }
+        match &raw.log_highlight {
+            None => {}
+            Some(Value::Str(text)) if matches!(text.trim(), "" | "global") => {}
+            Some(Value::Bool(on)) => profile.log_highlight = Some(*on),
+            Some(_) => bad(self, "log_highlight"),
         }
         self.out.profiles.list.push(profile);
     }
@@ -2639,6 +2870,10 @@ pub fn serialize(settings: &Settings) -> String {
     }
     out.push_str(&format!("animations = {}\n", settings.general.animations));
     out.push_str(&format!(
+        "persistent_sessions = {}\n",
+        settings.general.persistent_sessions
+    ));
+    out.push_str(&format!(
         "log_level = {}\n",
         quote(settings.general.log_level.id())
     ));
@@ -2701,8 +2936,21 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!("images = {}\n", settings.terminal.images));
     out.push_str(&format!("images_ssh = {}\n", settings.terminal.images_ssh));
     out.push_str(&format!(
-        "kitty_keyboard = {}\n\n",
+        "kitty_keyboard = {}\n",
         settings.terminal.kitty_keyboard
+    ));
+    out.push_str(&format!(
+        "log_highlight = {}\n",
+        settings.terminal.log_highlight
+    ));
+    out.push_str(&format!(
+        "ioc_files = {}\n",
+        array(&settings.terminal.ioc_files)
+    ));
+    out.push_str(&format!("git_info = {}\n", settings.terminal.git_info));
+    out.push_str(&format!(
+        "csv_formula_guard = {}\n\n",
+        settings.terminal.csv_formula_guard
     ));
 
     out.push_str("[shell]\n");
@@ -2745,6 +2993,14 @@ pub fn serialize(settings: &Settings) -> String {
         .collect();
     out.push_str(&format!("redact_patterns = {}\n\n", array(&patterns)));
 
+    out.push_str("[presentation]\n");
+    let mask: Vec<String> = Category::ALL
+        .into_iter()
+        .filter(|category| settings.presentation.mask.contains(category))
+        .map(|category| category.id().to_owned())
+        .collect();
+    out.push_str(&format!("mask = {}\n\n", array(&mask)));
+
     let editor = &settings.editor;
     out.push_str("[editor]\n");
     out.push_str(&format!("enabled = {}\n", editor.enabled));
@@ -2756,6 +3012,12 @@ pub fn serialize(settings: &Settings) -> String {
             .clamp(EDITOR_HISTORY_RANGE.0, EDITOR_HISTORY_RANGE.1)
     ));
     out.push_str(&format!("suggestions = {}\n\n", editor.suggestions));
+
+    let search = &settings.search;
+    out.push_str("[search]\n");
+    out.push_str(&format!("enabled = {}\n", search.enabled));
+    out.push_str(&format!("provider = {}\n", quote(&search.provider)));
+    out.push_str(&format!("model = {}\n\n", quote(&search.model)));
 
     let dropdown = settings.dropdown.clone().clamped();
     out.push_str("[dropdown]\n");
@@ -2770,6 +3032,13 @@ pub fn serialize(settings: &Settings) -> String {
 
     out.push_str("[plugins]\n");
     out.push_str(&format!("enabled = {}\n\n", settings.plugins.enabled));
+
+    let sharing = settings.sharing.clone().clamped();
+    out.push_str("[sharing]\n");
+    out.push_str(&format!("hint_hosts = {}\n", quote(&sharing.hint_hosts)));
+    out.push_str(&format!("hint_vpn = {}\n", sharing.hint_vpn));
+    out.push_str(&format!("guest_minutes = {}\n", sharing.guest_minutes));
+    out.push_str(&format!("idle_minutes = {}\n\n", sharing.idle_minutes));
 
     let hidden: Vec<String> = settings
         .menu
@@ -2826,9 +3095,19 @@ pub fn serialize(settings: &Settings) -> String {
     ));
     out.push_str(&format!("layout = {}\n", quote(hosts.layout.id())));
     out.push_str(&format!(
-        "keep_ended_connections = {}\n\n",
+        "keep_ended_connections = {}\n",
         hosts.keep_ended_connections
     ));
+    // Shared ssh connections
+    out += &format!("share_connections = {}\n", hosts.share_connections);
+    out += &format!(
+        "share_keep_seconds = {}\n",
+        hosts
+            .share_keep_seconds
+            .clamp(MIN_SHARE_KEEP_SECONDS, MAX_SHARE_KEEP_SECONDS)
+    );
+    out += &format!("share_except = {}\n", quote(&hosts.share_except));
+    out += &format!("auto_check = {}\n\n", hosts.auto_check);
 
     let broadcast = &settings.broadcast;
     out.push_str("[broadcast]\n");
@@ -2917,6 +3196,9 @@ pub fn serialize(settings: &Settings) -> String {
             .map(|(key, value)| format!("{key}={value}"))
             .collect();
         out.push_str(&format!("env = {}\n", array(&env)));
+        if let Some(on) = profile.log_highlight {
+            out.push_str(&format!("log_highlight = {on}\n"));
+        }
     }
     out
 }
@@ -2957,6 +3239,30 @@ pub(crate) fn float(value: f32) -> String {
     }
 }
 
+/// A key as written: bare when it can be, else quoted.
+pub(crate) fn key_text(key: &str) -> String {
+    let bare = !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if bare {
+        key.to_owned()
+    } else {
+        quote(key)
+    }
+}
+
+/// A value as written (read back as the same value).
+pub(crate) fn value_text(value: &Value) -> String {
+    match value {
+        Value::Str(text) => quote(text),
+        Value::Bool(flag) => flag.to_string(),
+        Value::Int(number) => number.to_string(),
+        Value::Float(number) => float(*number),
+        Value::Array(items) => array(items),
+    }
+}
+
 /// A basic TOML string (for config.toml, snippets.toml and hosts.toml).
 pub(crate) fn quote(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
@@ -2985,6 +3291,10 @@ pub(crate) fn quote(text: &str) -> String {
 /// tokens). A new key is portable unless it is listed here. Each comes with how its value is
 /// copied from one `Settings` (the second) to another (see [`with_device_values`]).
 pub const DEVICE_KEYS: &[(&str, CopyValue)] = &[
+    // Paths of this machine's files.
+    ("terminal.ioc_files", |to, from| {
+        to.terminal.ioc_files.clone_from(&from.terminal.ioc_files);
+    }),
     ("general.log_level", |to, from| {
         to.general.log_level = from.general.log_level;
     }),
@@ -3228,6 +3538,7 @@ pub enum SavedFile {
     Layouts,
     Rules,
     Tunnels,
+    Workspaces,
 }
 
 impl SavedFile {
@@ -3239,6 +3550,7 @@ impl SavedFile {
             Self::Layouts => crate::formats::Kind::Layouts,
             Self::Rules => crate::formats::Kind::Rules,
             Self::Tunnels => crate::formats::Kind::Tunnels,
+            Self::Workspaces => crate::formats::Kind::Workspaces,
         }
     }
 }
@@ -3256,6 +3568,7 @@ impl Saved {
                     SavedFile::Layouts => tr("The layouts file had content Patina could not keep; the previous version was saved as {path}."),
                     SavedFile::Rules => tr("The rules file had content Patina could not keep; the previous version was saved as {path}."),
                     SavedFile::Tunnels => tr("The tunnels file had content Patina could not keep; the previous version was saved as {path}."),
+                    SavedFile::Workspaces => tr("The workspaces file had content Patina could not keep; the previous version was saved as {path}."),
                 },
                 &[("path", &backup.display().to_string())],
             )),
@@ -3272,6 +3585,7 @@ impl SaveError {
             (Self::Io(err), SavedFile::Layouts) => fill(tr("Layouts could not be saved: {error}"), &[("error", &err.to_string())]),
             (Self::Io(err), SavedFile::Rules) => fill(tr("Rules could not be saved: {error}"), &[("error", &err.to_string())]),
             (Self::Io(err), SavedFile::Tunnels) => fill(tr("Tunnels could not be saved: {error}"), &[("error", &err.to_string())]),
+            (Self::Io(err), SavedFile::Workspaces) => fill(tr("Workspaces could not be saved: {error}"), &[("error", &err.to_string())]),
             (Self::BackupInUse(backup), SavedFile::Config) => fill(
                 tr("Settings were not saved: the config file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
                 &[("path", &backup.display().to_string())],
@@ -3290,6 +3604,10 @@ impl SaveError {
             ),
             (Self::BackupInUse(backup), SavedFile::Tunnels) => fill(
                 tr("Tunnels were not saved: the tunnels file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
+                &[("path", &backup.display().to_string())],
+            ),
+            (Self::BackupInUse(backup), SavedFile::Workspaces) => fill(
+                tr("Workspaces were not saved: the workspaces file has content Patina could not keep, and {path} already holds an earlier backup. Fix the file or move the backup away."),
                 &[("path", &backup.display().to_string())],
             ),
             (Self::MigrationBackupsFull, file) => Self::Io(io::Error::other(
@@ -3605,26 +3923,33 @@ pub fn save_to(path: &Path, settings: &Settings) -> io::Result<()> {
     write_atomic(path, |file| file.write_all(serialize(settings).as_bytes()))
 }
 
-/// Makes the temp file names of `write_atomic` unique within the process.
-static TEMP_COUNTER: AtomicU32 = AtomicU32::new(0);
+thread_local! {
+    /// Makes the temp file names of `write_atomic` unique within the thread (with the thread
+    /// id in the name: within the process). Per thread, so the name of the next write of this
+    /// thread is known (tests put stale files there) whatever other threads write meanwhile.
+    static TEMP_COUNTER: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
 
-/// The temp file for the `n`th atomic write to `path` (see `write_atomic`).
+/// The temp file for the `n`th atomic write of this thread to `path` (see `write_atomic`).
 fn temp_path(dir: &Path, path: &Path, n: u32) -> PathBuf {
     let name = path.file_name().map_or_else(
         || "config".into(),
         |name| name.to_string_lossy().into_owned(),
     );
-    dir.join(format!(".{name}.{}.{n}.tmp", std::process::id()))
+    // SAFETY: `gettid` takes no arguments and cannot fail.
+    let tid = unsafe { libc::gettid() };
+    dir.join(format!(".{name}.{}.{tid}.{n}.tmp", std::process::id()))
 }
 
-/// The temp file the next atomic write to `path` uses (tests put stale files there).
+/// The temp file the next atomic write of this thread to `path` uses (tests put stale files
+/// there).
 #[cfg(test)]
 pub(crate) fn next_temp_path(path: &Path) -> PathBuf {
     let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
     temp_path(
         dir.unwrap_or(Path::new(".")),
         path,
-        TEMP_COUNTER.load(Ordering::Relaxed),
+        TEMP_COUNTER.with(std::cell::Cell::get),
     )
 }
 
@@ -3664,7 +3989,8 @@ pub(crate) fn write_atomic_as(
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
     let dir = dir.unwrap_or(Path::new("."));
-    let temp = temp_path(dir, path, TEMP_COUNTER.fetch_add(1, Ordering::Relaxed));
+    let n = TEMP_COUNTER.with(|counter| counter.replace(counter.get().wrapping_add(1)));
+    let temp = temp_path(dir, path, n);
     let result: io::Result<()> = (|| {
         // `create_new` never follows a symbolic link. A leftover with the same name
         // (crash plus PID reuse) is removed once; removing a link does not follow it either.
@@ -3749,11 +4075,15 @@ mod tests {
         settings.terminal.cursor_shape = CursorShapeSetting::Underline;
         settings.terminal.cursor_blink = true;
         settings.terminal.scrollback_lines = 123;
+        settings.terminal.git_info = false;
+        settings.terminal.csv_formula_guard = false;
         settings.terminal.copy_on_select = true;
         settings.terminal.highlight_user_host = false;
         settings.terminal.images = false;
         settings.terminal.images_ssh = true;
         settings.terminal.kitty_keyboard = false;
+        settings.terminal.log_highlight = true;
+        settings.terminal.ioc_files = vec!["~/iocs.txt".into(), "/srv/feed.csv".into()];
         settings.appearance.ligatures = true;
         settings.notifications = Notifications {
             enabled: false,
@@ -3775,6 +4105,10 @@ mod tests {
             per_tab: 7,
             layout: GroupLayout::SingleTab,
             keep_ended_connections: false,
+            share_connections: false,
+            share_keep_seconds: 1800,
+            share_except: "db-*, *.prod".to_owned(),
+            auto_check: true,
         };
         settings.extras = crate::extras::Extras {
             clean_paste: true,
@@ -3805,6 +4139,7 @@ mod tests {
                 language: LanguageSetting::Auto,
                 check_updates: true,
                 restore_session: true,
+                persistent_sessions: false,
                 single_instance: true,
                 on_start: OnStart::Session,
                 animations: true,
@@ -4644,6 +4979,25 @@ mod tests {
     }
 
     #[test]
+    fn persistent_sessions_are_off_by_default_and_round_trip() {
+        assert!(!Settings::default().general.persistent_sessions);
+        let report = parse("[general]\npersistent_sessions = true\n");
+        assert!(report.settings.general.persistent_sessions);
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        let mut settings = Settings::default();
+        settings.general.persistent_sessions = true;
+        assert!(
+            parse(&serialize(&settings))
+                .settings
+                .general
+                .persistent_sessions
+        );
+        let report = parse("[general]\npersistent_sessions = \"yes\"\n");
+        assert!(!report.settings.general.persistent_sessions);
+        assert_eq!(report.notices.len(), 1);
+    }
+
+    #[test]
     fn plugins_are_on_by_default_and_the_switch_round_trips() {
         assert!(Settings::default().plugins.enabled);
         let report = parse("[plugins]\nenabled = false\n");
@@ -4683,6 +5037,59 @@ mod tests {
             "x".repeat(MAX_TEXT_LEN + 1)
         );
         assert_eq!(parse(&long).settings.recording.auto_hosts, "");
+    }
+
+    #[test]
+    fn shared_ssh_connections_default_round_trip_and_stay_in_bounds() {
+        let defaults = parse("").settings.hosts;
+        assert!(defaults.share_connections);
+        assert_eq!(defaults.share_keep_seconds, DEFAULT_SHARE_KEEP_SECONDS);
+        assert_eq!(defaults.share_except, "");
+        let report = parse(
+            "[hosts]\nshare_connections = false\nshare_keep_seconds = 900\nshare_except = \" db-*, *.prod \"\n",
+        );
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        let hosts = &report.settings.hosts;
+        assert!(!hosts.share_connections);
+        assert_eq!(hosts.share_keep_seconds, 900);
+        assert_eq!(hosts.share_except, "db-*, *.prod");
+        let text = serialize(&report.settings);
+        assert!(text.contains("share_connections = false\nshare_keep_seconds = 900\nshare_except = \"db-*, *.prod\"\n"));
+        assert_eq!(parse(&text).settings.hosts, report.settings.hosts);
+        // Out of range: limited, with a notice; never "forever".
+        for (value, limited) in [
+            (0, MIN_SHARE_KEEP_SECONDS),
+            (86_400, MAX_SHARE_KEEP_SECONDS),
+        ] {
+            let report = parse(&format!("[hosts]\nshare_keep_seconds = {value}\n"));
+            assert_eq!(report.settings.hosts.share_keep_seconds, limited);
+            assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+        }
+        // Wrong types and too long patterns: the defaults, with a notice each.
+        let report = parse(&format!(
+            "[hosts]\nshare_connections = \"yes\"\nshare_keep_seconds = \"5m\"\nshare_except = \"{}\"\n",
+            "x".repeat(MAX_TEXT_LEN + 1)
+        ));
+        assert_eq!(report.settings.hosts, defaults);
+        assert_eq!(report.notices.len(), 3, "{:?}", report.notices);
+        // A value written by hand beyond the limits is written back within them.
+        let mut settings = Settings::default();
+        settings.hosts.share_keep_seconds = 99_999;
+        assert!(serialize(&settings).contains("share_keep_seconds = 3600\n"));
+    }
+
+    #[test]
+    fn the_automatic_host_check_is_off_by_default_and_round_trips() {
+        assert!(!parse("").settings.hosts.auto_check);
+        let report = parse("[hosts]\nauto_check = true\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert!(report.settings.hosts.auto_check);
+        let text = serialize(&report.settings);
+        assert!(text.contains("auto_check = true\n"));
+        assert_eq!(parse(&text).settings.hosts, report.settings.hosts);
+        let report = parse("[hosts]\nauto_check = \"yes\"\n");
+        assert!(!report.settings.hosts.auto_check);
+        assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
     }
 
     #[test]
@@ -5202,6 +5609,14 @@ mod tests {
     }
 
     #[test]
+    fn an_old_outer_pq_only_key_loads_without_a_notice_and_is_not_written_again() {
+        let report = parse("[sharing]\nguest_minutes = 30\nouter_pq_only = false\n");
+        assert_eq!(report.notices, Vec::<String>::new());
+        assert_eq!(report.settings.sharing.guest_minutes, 30);
+        assert!(!serialize(&report.settings).contains("outer_pq_only"));
+    }
+
+    #[test]
     fn syntax_errors_skip_only_the_bad_line() {
         let report = parse("[general]\ncheck_updates = false\nlanguage = \"de\" garbage\n= 5\nrestore_session = \"unterminated\n[appearance\n");
         assert!(!report.settings.general.check_updates);
@@ -5421,11 +5836,9 @@ mod tests {
         fs::write(&victim, "precious").unwrap();
         // Leftovers with the names the next saves will use (as after a crash plus PID reuse),
         // one of them a symbolic link that must not be followed.
-        let next = TEMP_COUNTER.load(Ordering::Relaxed);
+        let next = TEMP_COUNTER.with(std::cell::Cell::get);
         for n in next..next + 32 {
-            let stale = temp
-                .0
-                .join(format!(".config.toml.{}.{n}.tmp", std::process::id()));
+            let stale = temp_path(&temp.0, &path, n);
             if n == next {
                 std::os::unix::fs::symlink(&victim, &stale).unwrap();
             } else {
@@ -6452,6 +6865,7 @@ env = [
                 ("B".into(), "tab\tin".into()),
                 ("C".into(), String::new()),
             ],
+            log_highlight: Some(false),
         });
         settings.profiles.default = "Üñí \"q\" \\ ✓".into();
         let text = serialize(&settings);
@@ -6499,6 +6913,7 @@ env = [
             cwd: "~/work".into(),
             scheme: Some(SchemeSetting::PatinaLight),
             env: vec![("EDITOR".into(), "vim".into())],
+            log_highlight: Some(true),
         });
         settings.profiles.default = "Work".into();
         settings.layouts.start = "Morning".into();

@@ -9,6 +9,9 @@
 //! and "Unlock" may, as they follow a click. A new connection for every operation, on the
 //! background thread that needs it.
 //!
+//! The password filler reads items of any application through the same connection
+//! (`password_keyring.rs`).
+//!
 //! Tests never reach the user's session bus: the session keyring is not compiled into them, they
 //! use a private bus with a keyring daemon of their own (`Keyring::at`).
 
@@ -48,12 +51,12 @@ impl Keyring {
     /// A connection for one operation (the service is borrowed by what it returns, so the
     /// caller picks the lifetime).
     #[cfg(not(test))]
-    fn connect<'a>(&self) -> Result<SecretService<'a>, SecretError> {
+    pub(crate) fn connect<'a>(&self) -> Result<SecretService<'a>, SecretError> {
         SecretService::connect(EncryptionType::Dh).map_err(store_error)
     }
 
     #[cfg(test)]
-    fn connect<'a>(&self) -> Result<SecretService<'a>, SecretError> {
+    pub(crate) fn connect<'a>(&self) -> Result<SecretService<'a>, SecretError> {
         let connection =
             zbus::block_on(zbus::connection::Builder::address(self.address.as_str()).build())
                 .map_err(|error| store_error(error.into()))?;
@@ -112,7 +115,7 @@ fn remove_all<'a>(
 }
 
 /// What a failure of the Secret Service means for Patina.
-fn store_error(error: secret_service::Error) -> SecretError {
+pub(crate) fn store_error(error: secret_service::Error) -> SecretError {
     match error {
         secret_service::Error::Unavailable => SecretError::Unavailable,
         secret_service::Error::Locked => SecretError::Locked,
@@ -220,7 +223,7 @@ impl SecretStore for Keyring {
 /// both in a temporary folder with nothing of the user's environment. Skipped where the programs
 /// are missing, unless `PATINA_TEST_KEYRING=required` (CI).
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
@@ -230,8 +233,8 @@ mod tests {
     use crate::test_dir::TempDir;
 
     /// The daemons; killed and waited for when dropped (also when a test fails).
-    struct Bus {
-        address: String,
+    pub(crate) struct Bus {
+        pub(crate) address: String,
         children: Vec<Child>,
         dir: TempDir,
     }
@@ -269,7 +272,7 @@ mod tests {
 
     /// A private bus, with the keyring daemon on it when `keyring`; `None` when the programs are
     /// missing (and not required).
-    fn start(keyring: bool) -> Option<Bus> {
+    pub(crate) fn start(keyring: bool) -> Option<Bus> {
         let (Some(dbus), Some(gnome)) = (program("dbus-daemon"), program("gnome-keyring-daemon"))
         else {
             assert!(
@@ -364,6 +367,20 @@ mod tests {
         }
     }
 
+    /// The attributes of 1.0: a changed name would lose every token saved before an upgrade.
+    #[test]
+    fn the_item_attributes_stay_those_of_1_0() {
+        assert_eq!(
+            attributes("alarm-feed/api-key", Some("unsigned")),
+            HashMap::from([
+                ("xdg:schema", "io.github.chrweiss123.Patina.PluginToken"),
+                ("application", "patina"),
+                ("patina-plugin", "alarm-feed/api-key"),
+                ("patina-plugin-key", "unsigned"),
+            ])
+        );
+    }
+
     #[test]
     fn a_token_is_kept_per_plugin_and_key_and_removed_with_it() {
         let Some(bus) = start(true) else {
@@ -445,6 +462,54 @@ mod tests {
             let _ = done.send(operation(&keyring));
         });
         result.recv_timeout(Duration::from_secs(5)).ok()
+    }
+
+    #[test]
+    fn the_password_filler_finds_labels_and_reads_a_secret_only_when_asked() {
+        use crate::password::{self, PasswordStore, Target};
+        let Some(bus) = start(true) else {
+            return;
+        };
+        let keyring = Keyring::at(&bus.address);
+        let service = keyring.connect().unwrap();
+        let collection = service.get_default_collection().unwrap();
+        collection
+            .create_item(
+                "root@db01",
+                HashMap::from([("patina-host", "db01"), ("patina-user", "root")]),
+                b"s3cret-db01",
+                true,
+                CONTENT_TYPE,
+            )
+            .unwrap();
+        collection
+            .create_item(
+                "KeePassXC entry",
+                HashMap::from([("UserName", "root"), ("URL", "ssh://db01:22")]),
+                b"s3cret-kp",
+                true,
+                CONTENT_TYPE,
+            )
+            .unwrap();
+        let target = Target::Login {
+            host: "db01".into(),
+            user: Some("root".into()),
+        };
+        let found = password::find(&keyring, &target).unwrap();
+        let labels: Vec<_> = found.choices.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, ["root@db01", "KeePassXC entry"]);
+        let secret = keyring.secret(&found.choices[0].id).unwrap();
+        assert_eq!(secret.expose(), b"s3cret-db01");
+        // Locked: listed as locked, no labels, and reading the secret says so without asking.
+        collection.lock().unwrap();
+        let found = password::find(&keyring, &target).unwrap();
+        assert!(found.choices.is_empty());
+        assert_eq!(found.locked.len(), 1);
+        assert_eq!(
+            keyring.secret(&found.locked[0]).err(),
+            Some(SecretError::Locked)
+        );
+        assert!(!unlocked(&keyring), "still locked after the search");
     }
 
     #[test]

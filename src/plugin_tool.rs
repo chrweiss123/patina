@@ -404,7 +404,8 @@ impl Minisign {
             } else {
                 Stdio::inherit()
             });
-        let mut child = command.spawn().map_err(|error| error.to_string())?;
+        let mut child =
+            crate::subprocess::retry_busy(|| command.spawn()).map_err(|error| error.to_string())?;
         if let (Some(password), Some(mut stdin)) = (&self.password, child.stdin.take()) {
             // minisign reads the password once per signature; a key without one ignores it.
             let _ = stdin.write_all(format!("{password}\n").as_bytes());

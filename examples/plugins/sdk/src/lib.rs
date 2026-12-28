@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! A small SDK for Patina plugins (plugin API version 2; plugins of API 1 work as before).
+//! A small SDK for Patina plugins (plugin API version 3; plugins of API 1 and 2 work as before).
 //!
-//! A plugin is a WebAssembly module without any imports. Patina calls it with one JSON request
-//! and reads one JSON answer; this crate has the types for both and, with
-//! [`patina_plugin!`], the two exported functions Patina calls. A plugin is just a function:
+//! A plugin is a WebAssembly module. Patina calls it with one JSON request and reads one JSON
+//! answer; this crate has the types for both and, with [`patina_plugin!`], the two exported
+//! functions Patina calls. A plugin is just a function:
 //!
 //! ```
+//! use patina_plugin_sdk::display::{Level, Notice};
 //! use patina_plugin_sdk::{Call, Request, Response};
 //!
 //! fn handle(request: &Request) -> Response {
 //!     match request.call() {
+//!         // Once after loading: start a timer.
+//!         Call::Start => Response::empty().timer("poll", 60),
+//!         Call::Timer(_) => Response::notice(Notice::new("Still here", Level::Info)),
 //!         Call::Status => Response::status("All good", 10),
 //!         _ => Response::empty(),
 //!     }
@@ -25,7 +29,28 @@
 //! get their events (right `rule.events`) and suggest rules ([`RuleSuggestion`], right
 //! `rule.suggest`). A plugin can have settings fields the user fills in (`[[setting]]` in the
 //! manifest): every request carries their values ([`Request::setting_text`] and its siblings),
-//! and a request can carry the token of a secret field ([`Fetch::secret_named`]).
+//! and a request can carry the token of a secret field ([`Fetch::secret_named`]). With the right
+//! `pane.git` (Patina 2.0) requests carry the Git repository of the focused pane
+//! ([`Request::git`]).
+//!
+//! API 3 (Patina 2.0) adds:
+//! - timers the plugin starts itself ([`Response::timer`], [`Call::Start`], [`Call::Timer`]) and
+//!   the clock in every request ([`Request::now_ms`], [`Request::tz`]);
+//! - a key-value store of the plugin's own that stays across calls and restarts ([`store`]);
+//! - notices, its own header element and desktop notifications ([`display`],
+//!   [`Response::notice`], [`Response::header`], [`Action::Notify`]);
+//! - a subtitle and a severity badge for hosts ([`Host::subtitle`], [`Host::severity`]);
+//! - sidebars and forms the plugin describes and Patina draws ([`panel`], [`form`],
+//!   [`Call::Panel`]);
+//! - files through Patina's save and open dialog ([`Response::save_text`],
+//!   [`Response::open_file`], [`Call::File`]);
+//! - larger answers and responses, own timeouts per request ([`Fetch::timeout`]) and gzip.
+//!
+//! The manifest's `api` decides what Patina sends and accepts, not this crate: a plugin built
+//! with this version may keep `api = 2` (or 1) in its manifest and simply not use what API 3
+//! added. Patina then sends requests of that version, and refuses an answer with anything of
+//! API 3 in it. The [`store`] functions are the only imports of a module, and only an `api = 3`
+//! plugin may use them.
 //!
 //! What Patina does with the answer depends on the rights the user granted: everything is checked
 //! again on Patina's side, so the limits ([`limits`]) are there to help, not to trust.
@@ -35,22 +60,29 @@ use std::collections::BTreeMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+pub mod display;
+mod file;
+pub mod form;
 mod hidden;
 pub mod limits;
+pub mod panel;
 mod rules;
+pub use file::{decode_base64, encode_base64, FileRequest, FileResult, OpenFile, SaveFile};
+pub mod store;
 use hidden::hidden;
 pub use limits::*;
 pub use rules::RuleSuggestion;
 
 /// The highest plugin API version this crate speaks (`api` in the manifest and in every request).
-/// Requests of API 1 are handled too.
-pub const API: u32 = 2;
+/// Requests of API 1 and 2 are handled too.
+pub const API: u32 = 3;
 
 /// What Patina asks for.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Request {
     pub api: u32,
-    /// `command`, `hosts`, `snippets` or `status` (see [`Request::call`]).
+    /// What kind of call this is: `command`, `hosts`, `status`, `timer`, `panel`, … (see
+    /// [`Request::call`]).
     pub call: String,
     /// The user's language: `en` or `de`.
     #[serde(default)]
@@ -67,7 +99,8 @@ pub struct Request {
     /// The selection in the active pane (at most 64 KiB), only with `screen.read`.
     #[serde(default)]
     pub selection: Option<String>,
-    /// The call a `fetched` call follows: `command`, `status` or `refresh` (API 2).
+    /// The call a `fetched` call follows: `command`, `status` or `refresh` (API 2); `timer`,
+    /// `start` or `panel` (API 3).
     #[serde(default, rename = "for")]
     pub for_call: Option<String>,
     /// What the answer that asked for the requests kept (`fetched`, API 2).
@@ -89,6 +122,76 @@ pub struct Request {
     /// secret fields). See [`Request::setting_text`] and its siblings.
     #[serde(default)]
     pub settings: BTreeMap<String, serde_json::Value>,
+    /// The Git repository of the focused pane's folder, only in `command`, `status` and
+    /// `refresh` calls of a plugin with the right `pane.git` (API 2, Patina 2.0). Missing
+    /// without the right, for a remote (ssh) pane, outside a repository, or when the user
+    /// switched Patina's Git info off.
+    #[serde(default)]
+    pub git: Option<PaneGit>,
+    /// The sidebar's id (from the manifest's `[[panel]]`) in a `panel` call and in the
+    /// `fetched` calls that follow it (API 3, right `panel`).
+    #[serde(default)]
+    pub panel: Option<String>,
+    /// What the user did in the sidebar, in a `panel` call (API 3): see
+    /// [`Request::panel_event`]; a form's event reads with [`form::FormEvent`].
+    #[serde(default)]
+    pub event: Option<serde_json::Value>,
+    /// The outcome of a save or open dialog, in a `file` call (API 3): see [`Call::File`].
+    #[serde(default)]
+    pub file: Option<FileResult>,
+    /// The name of the timer of a `timer` call (API 3, see [`Response::timer`]).
+    #[serde(default)]
+    pub timer: Option<String>,
+    /// The current time, UTC, in milliseconds since 1970 (API 3, every request).
+    #[serde(default)]
+    pub now_ms: Option<u64>,
+    /// The local time zone of the user's computer (API 3, every request).
+    #[serde(default)]
+    pub tz: Option<TimeZone>,
+}
+
+/// The local time zone (API 3).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct TimeZone {
+    /// The IANA name (`Europe/Berlin`), when Patina knows it.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Seconds east of UTC at the time of the request (3600 for CET, 7200 for CEST).
+    pub offset_secs: i32,
+}
+
+/// The Git repository of the focused pane (right `pane.git`), as Patina read it with read-only
+/// git commands.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct PaneGit {
+    /// The local branch; missing when HEAD is detached.
+    #[serde(default)]
+    pub branch: Option<String>,
+    /// The name of the upstream branch on its remote, without the remote's name (`feature/x`,
+    /// not `origin/feature/x`); missing without an upstream.
+    #[serde(default)]
+    pub upstream: Option<String>,
+    /// The remote of the upstream (else `origin`); missing when there is none or its URL is not
+    /// one Patina understands. Never carries credentials.
+    #[serde(default)]
+    pub remote: Option<GitRemote>,
+}
+
+/// Where a remote is: `github.com` and `owner/repo` for `git@github.com:owner/repo.git`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct GitRemote {
+    /// The server: a lowercase DNS name, without port and user.
+    pub host: String,
+    /// The repository path, without leading or trailing `/` and without `.git`.
+    pub path: String,
+}
+
+impl PaneGit {
+    /// The branch on the remote: the upstream, else the local branch (`None`: detached HEAD
+    /// without an upstream).
+    pub fn remote_branch(&self) -> Option<&str> {
+        self.upstream.as_deref().or(self.branch.as_deref())
+    }
 }
 
 /// What one of the user's rules hands the plugin (a `rule_event` call). The answer may only show
@@ -192,7 +295,7 @@ pub enum Call<'a> {
     /// anything.
     Refresh,
     /// The responses to the requests of the answer to this call (`command`, `status` or
-    /// `refresh`; API 2): see [`Request::response`].
+    /// `refresh`, API 2; `timer`, `start` or `panel`, API 3): see [`Request::response`].
     Fetched(&'a str),
     /// One of the user's rules hands the plugin an event (API 2, right `rule.events`); the
     /// answer may only show a status hint.
@@ -200,6 +303,19 @@ pub enum Call<'a> {
     /// Rules to suggest, asked for once after loading (API 2, right `rule.suggest`): answer
     /// with [`Response::rules`].
     Rules,
+    /// The user saved or opened the file an answer asked for, or cancelled (API 3): see
+    /// [`Response::save_text`] and [`Response::open_file`]. The answer may do what a command's
+    /// may.
+    File(&'a FileResult),
+    /// Once after loading (API 3): the place to start timers ([`Response::timer`]). Like
+    /// `refresh`, it may fetch and publish but never types anything.
+    Start,
+    /// A tick of the plugin's timer with this name (API 3). Like `refresh`, it may fetch and
+    /// publish but never types anything.
+    Timer(&'a str),
+    /// Sidebar `id` was opened or the user did something in it (API 3, right `panel`): see
+    /// [`Request::panel_event`]; answer with [`Response::panel`] and actions.
+    Panel(&'a str),
     /// A call this crate does not know (a newer Patina): answer with [`Response::empty`].
     Other,
 }
@@ -218,8 +334,29 @@ impl Request {
                 None => Call::Other,
             },
             "rules" => Call::Rules,
+            "file" => match &self.file {
+                Some(file) => Call::File(file),
+                None => Call::Other,
+            },
+            "start" => Call::Start,
+            "timer" => Call::Timer(self.timer.as_deref().unwrap_or_default()),
+            "panel" => Call::Panel(self.panel.as_deref().unwrap_or_default()),
             _ => Call::Other,
         }
+    }
+
+    /// What the user did in the sidebar (a `panel` call); `None` in other calls.
+    pub fn panel_event(&self) -> Option<panel::PanelEvent> {
+        serde_json::from_value(self.event.clone()?).ok()
+    }
+
+    /// A form's event in a `panel` call (`form_change`, `form_submit`, `form_cancel`).
+    pub fn form_event(&self) -> Option<form::FormEvent> {
+        let event = self.event.as_ref()?;
+        if !event.get("event")?.as_str()?.starts_with("form_") {
+            return None;
+        }
+        serde_json::from_value(event.clone()).ok()
     }
 
     /// The data of the channel `name` (`<plugin>.<channel>`), if the plugin may read it and it
@@ -280,6 +417,27 @@ pub struct Host {
     /// `ssh` (the default) or `tsh`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connect: Option<String>,
+    /// API 3: one line under or beside the host in quick connect and the host cockpit
+    /// (at most 160 characters are shown).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    /// API 3: the colour of the host's badge (none: no badge).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub severity: Option<Severity>,
+    /// API 3: the badge's text, such as `2 crit` (at most 24 characters are shown; without it
+    /// the badge names the severity). Only shown with a severity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
+}
+
+/// How urgent a host's state is (API 3): the colour of its badge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    None,
+    Info,
+    Warning,
+    Critical,
 }
 
 impl Host {
@@ -288,11 +446,27 @@ impl Host {
             name: name.to_owned(),
             user: None,
             connect: None,
+            subtitle: None,
+            severity: None,
+            badge: None,
         }
     }
 
     pub fn user(mut self, user: &str) -> Self {
         self.user = Some(user.to_owned());
+        self
+    }
+
+    /// A one-line subtitle (API 3; Patina ignores it for an older manifest).
+    pub fn subtitle(mut self, subtitle: &str) -> Self {
+        self.subtitle = Some(subtitle.to_owned());
+        self
+    }
+
+    /// A severity badge with an optional short text (API 3).
+    pub fn severity(mut self, severity: Severity, badge: Option<&str>) -> Self {
+        self.severity = Some(severity);
+        self.badge = badge.map(str::to_owned);
         self
     }
 }
@@ -325,8 +499,8 @@ pub enum Target {
     Next,
 }
 
-/// Something Patina should do (only in answers to `command`, `status` and `refresh` calls and
-/// the `fetched` calls that follow them).
+/// Something Patina should do. Which call may answer with which action is noted at each one; the
+/// `fetched` calls that follow a call may do what it may.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Action {
@@ -348,6 +522,31 @@ pub enum Action {
         channel: String,
         data: serde_json::Value,
     },
+    /// A notice at the bottom of the window (API 3, from any call).
+    Notice(display::Notice),
+    /// The plugin's element in the header, or `None` to take it away (API 3, right `status`).
+    Header(Option<display::Header>),
+    /// A desktop notification (API 3, right `notify`).
+    Notify(display::Desktop),
+    /// Open a pane to a host the way of Patina's host picker (only in answers to `panel` calls,
+    /// API 3): ssh, or `tsh` as `connect`.
+    #[serde(rename = "open_host")]
+    OpenHost {
+        name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        user: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        connect: Option<String>,
+    },
+    /// Put one line into the input editor of the focused pane, never Enter (only in answers to
+    /// `panel` calls, API 3): no control characters, at most [`MAX_SEND`] bytes.
+    Input { text: String },
+    /// Run one of the plugin's own palette commands, with that command's rights (only in
+    /// answers to `panel` calls the user started: opening, a button, a row action, a submit).
+    Command { id: String },
+    /// Show another of the plugin's sidebars (only in answers to `panel` calls).
+    #[serde(rename = "open_panel")]
+    OpenPanel { id: String },
 }
 
 /// A request for Patina to make (API 2, right `network`): HTTPS to a server of the manifest's
@@ -369,6 +568,14 @@ pub struct Fetch {
     /// Which token Patina adds, only for the servers it is meant for; the plugin never sees it.
     #[serde(skip_serializing_if = "FetchSecret::is_none")]
     pub secret: FetchSecret,
+    /// API 3: how long the whole request may take, in seconds ([`MIN_TIMEOUT_SECS`] to
+    /// [`MAX_TIMEOUT_SECS`]; default: the manifest's `[network] timeout`, else 60).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<u32>,
+    /// API 3: how long setting up the connection may take, in seconds (default: the manifest's
+    /// `[network] connect_timeout`, else 10).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connect_timeout: Option<u32>,
 }
 
 /// The token a request carries.
@@ -408,6 +615,8 @@ impl Fetch {
             headers: BTreeMap::new(),
             body: None,
             secret: FetchSecret::None,
+            timeout: None,
+            connect_timeout: None,
         }
     }
 
@@ -436,6 +645,18 @@ impl Fetch {
         self.headers.insert(name.to_owned(), value.to_owned());
         self
     }
+
+    /// API 3: the whole request may take `secs` seconds (1 to 300; out of range: refused).
+    pub fn timeout(mut self, secs: u32) -> Self {
+        self.timeout = Some(secs);
+        self
+    }
+
+    /// API 3: setting up the connection may take `secs` seconds (1 to 300).
+    pub fn connect_timeout(mut self, secs: u32) -> Self {
+        self.connect_timeout = Some(secs);
+        self
+    }
 }
 
 /// The answer to a call.
@@ -450,7 +671,8 @@ pub struct Response {
     pub rules: Option<Vec<RuleSuggestion>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<Action>,
-    /// Shown to the user as the plugin's error (one line).
+    /// Shown to the user as the plugin's error (one line). For anything that is not an error use
+    /// a notice ([`Response::notice`]) instead (API 3).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     /// Requests for Patina to make (API 2, at most [`MAX_FETCHES`]); an answer with requests
@@ -460,6 +682,26 @@ pub struct Response {
     /// What the `fetched` call gets back (at most [`MAX_STATE`] bytes).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// What the sidebar shows, in an answer to a `panel` call (API 3; `None`: it keeps what it
+    /// shows).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub panel: Option<Vec<panel::Element>>,
+    /// A file to save or to open through Patina's dialog (API 3; see [`Response::save_text`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<FileRequest>,
+    /// Timers to start, change or stop (API 3; at most [`MAX_TIMERS`]): see [`Response::timer`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub timers: Vec<Timer>,
+}
+
+/// A timer of the plugin (API 3): every `every_secs` seconds Patina calls the plugin with a
+/// `timer` call and this name; 0 stops the timer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Timer {
+    /// `[a-z0-9-]`, at most 40 characters.
+    pub name: String,
+    /// At least [`MIN_TIMER_SECS`] and the manifest's `timer_min_interval`; 0 stops it.
+    pub every_secs: u32,
 }
 
 impl Response {
@@ -521,6 +763,41 @@ impl Response {
         }
     }
 
+    /// One notice (API 3).
+    pub fn notice(notice: display::Notice) -> Self {
+        Self::actions(vec![Action::Notice(notice)])
+    }
+
+    /// Sets the header element, or takes it away with `None` (API 3).
+    pub fn header(header: Option<display::Header>) -> Self {
+        Self::actions(vec![Action::Header(header)])
+    }
+
+    /// Also starts or changes the timer `name` (API 3): a `timer` call every `every_secs`
+    /// seconds; 0 stops it. The same interval again keeps the timer's schedule.
+    pub fn timer(mut self, name: &str, every_secs: u32) -> Self {
+        self.timers.push(Timer {
+            name: name.to_owned(),
+            every_secs,
+        });
+        self
+    }
+
+    /// What a sidebar shows (answer to a `panel` call, API 3); add actions with
+    /// [`Response::with_actions`].
+    pub fn panel(elements: Vec<panel::Element>) -> Self {
+        Self {
+            panel: Some(elements),
+            ..Self::default()
+        }
+    }
+
+    /// The same answer with `actions` as well (after the ones it has).
+    pub fn with_actions(mut self, actions: Vec<Action>) -> Self {
+        self.actions.extend(actions);
+        self
+    }
+
     /// Publishes `data` in the plugin's channel `channel` (API 2).
     pub fn publish(channel: &str, data: serde_json::Value) -> Self {
         Self::actions(vec![Action::Publish {
@@ -553,13 +830,19 @@ pub fn sendable(text: &str) -> Option<String> {
 /// Runs `handler` on the request JSON `input` and returns the answer JSON. A request that cannot
 /// be read gets an error answer; an answer that would be too large becomes one, too.
 pub fn handle(input: &[u8], handler: fn(&Request) -> Response) -> Vec<u8> {
+    let mut limit = MAX_OUTPUT;
     let response = match serde_json::from_slice::<Request>(input) {
-        Ok(request) if (1..=API).contains(&request.api) => handler(&request),
+        Ok(request) if (1..=API).contains(&request.api) => {
+            if request.api >= 3 {
+                limit = MAX_OUTPUT_V3;
+            }
+            handler(&request)
+        }
         Ok(_) => Response::error("this plugin needs another version of Patina"),
         Err(_) => Response::error("the request could not be read"),
     };
     let out = serde_json::to_vec(&response).unwrap_or_default();
-    if out.len() > MAX_OUTPUT {
+    if out.len() > limit {
         return serde_json::to_vec(&Response::error("the answer is too large")).unwrap_or_default();
     }
     out
@@ -650,12 +933,80 @@ mod tests {
                 "failed", "Failed", "!=0",
             )
             .mark("block")]),
-            Call::Status | Call::Other => Response::empty(),
+            Call::Start => Response::empty().timer("poll", 30),
+            Call::Timer(name) => Response::status(name, 5).timer(name, 0),
+            Call::Panel(id) => match request.panel_event() {
+                Some(panel::PanelEvent::Click { id: button }) => {
+                    Response::empty().with_actions(vec![Action::Input {
+                        text: format!("echo {id} {button}"),
+                    }])
+                }
+                _ => Response::panel(vec![panel::Element::title(id)]),
+            },
+            Call::Status | Call::File(_) | Call::Other => Response::empty(),
         }
+    }
+
+    #[test]
+    fn timer_calls_and_the_clock_of_api_three() {
+        let request: Request = serde_json::from_str(
+            r#"{"api":3,"call":"timer","timer":"poll","lang":"en","now_ms":1700000000123,
+                "tz":{"name":"Europe/Berlin","offset_secs":3600}}"#,
+        )
+        .unwrap();
+        assert_eq!(request.call(), Call::Timer("poll"));
+        assert_eq!(request.now_ms, Some(1_700_000_000_123));
+        let tz = request.tz.clone().unwrap();
+        assert_eq!(
+            (tz.name.as_deref(), tz.offset_secs),
+            (Some("Europe/Berlin"), 3600)
+        );
+        assert_eq!(
+            serde_json::to_value(echo_command(&request)).unwrap(),
+            serde_json::json!({"actions":[{"status":{"text":"poll","secs":5}}],
+                "timers":[{"name":"poll","every_secs":0}]})
+        );
+        let start: Request =
+            serde_json::from_str(r#"{"api":3,"call":"start","lang":"en"}"#).unwrap();
+        assert_eq!(start.call(), Call::Start);
+        assert_eq!(start.tz, None);
+        assert_eq!(
+            serde_json::to_value(echo_command(&start)).unwrap(),
+            serde_json::json!({"timers":[{"name":"poll","every_secs":30}]})
+        );
     }
 
     fn run(request: &str) -> serde_json::Value {
         serde_json::from_slice(&handle(request.as_bytes(), echo_command)).unwrap()
+    }
+
+    #[test]
+    fn panel_calls_read_their_sidebar_and_event() {
+        assert_eq!(
+            run(r#"{"api":2,"call":"panel","panel":"list","event":{"event":"open"},"lang":"en"}"#),
+            serde_json::json!({"panel":[{"type":"text","text":"list","style":"title"}]})
+        );
+        assert_eq!(
+            run(
+                r#"{"api":2,"call":"panel","panel":"list","event":{"event":"click","id":"b"},"lang":"en"}"#
+            ),
+            serde_json::json!({"actions":[{"input":{"text":"echo list b"}}]})
+        );
+        let request: Request = serde_json::from_str(
+            r#"{"api":2,"call":"panel","panel":"f","event":{"event":"form_submit","form":"f","values":{"a":1}}}"#,
+        )
+        .unwrap();
+        assert_eq!(request.panel_event(), Some(panel::PanelEvent::Other));
+        assert!(request.form_event().unwrap().submitted());
+        let host = Action::OpenHost {
+            name: "db-1".into(),
+            user: Some("ops".into()),
+            connect: None,
+        };
+        assert_eq!(
+            serde_json::to_value(vec![host, Action::OpenPanel { id: "x".into() }]).unwrap(),
+            serde_json::json!([{"open_host":{"name":"db-1","user":"ops"}},{"open_panel":{"id":"x"}}])
+        );
     }
 
     #[test]
@@ -689,6 +1040,46 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&send).unwrap(),
             serde_json::json!({"actions":[{"send":{"to":"next","text":"ls"}}]})
+        );
+    }
+
+    #[test]
+    fn api_three_answers_show_notices_header_elements_and_notifications() {
+        use display::{Click, Desktop, Header, Level, Notice, Tone};
+        let answer = Response::actions(vec![
+            Action::Notice(
+                Notice::new("3 new alarms", Level::Warning)
+                    .secs(10)
+                    .command("Show", "show"),
+            ),
+            Action::Header(Some(
+                Header::new("3 alarms", Tone::Error)
+                    .icon("bell")
+                    .tip("Open alarms")
+                    .click(Click::Panel("alarms".into())),
+            )),
+            Action::Notify(Desktop {
+                title: "Alarm".into(),
+                body: String::new(),
+            }),
+        ]);
+        assert_eq!(
+            serde_json::to_value(&answer).unwrap(),
+            serde_json::json!({"actions":[
+                {"notice":{"text":"3 new alarms","level":"warning","secs":10,
+                    "action":{"label":"Show","command":"show"}}},
+                {"header":{"text":"3 alarms","icon":"bell","level":"error","tip":"Open alarms",
+                    "click":{"panel":"alarms"}}},
+                {"notify":{"title":"Alarm"}}
+            ]})
+        );
+        assert_eq!(
+            serde_json::to_value(Response::header(None)).unwrap(),
+            serde_json::json!({"actions":[{"header":null}]})
+        );
+        assert_eq!(
+            serde_json::to_value(Response::notice(Notice::new("x", Level::Info))).unwrap(),
+            serde_json::json!({"actions":[{"notice":{"text":"x","level":"info"}}]})
         );
     }
 
@@ -764,6 +1155,17 @@ mod tests {
             serde_json::to_value(Fetch::get("t", "https://a.test/").secret()).unwrap()["secret"],
             true
         );
+        // API 3: the request's own timeouts.
+        assert_eq!(
+            serde_json::to_value(
+                Fetch::get("t", "https://a.test/")
+                    .timeout(120)
+                    .connect_timeout(5)
+            )
+            .unwrap(),
+            serde_json::json!({"id":"t","method":"GET","url":"https://a.test/","timeout":120,
+                "connect_timeout":5})
+        );
     }
 
     #[test]
@@ -794,9 +1196,57 @@ mod tests {
     }
 
     #[test]
+    fn hosts_carry_a_subtitle_and_a_badge_only_when_set() {
+        let plain = serde_json::to_value(Host::new("web1")).unwrap();
+        assert_eq!(plain, serde_json::json!({"name": "web1"}));
+        let alarm = Host::new("cam-7")
+            .subtitle("3 open alarms · last 10:42")
+            .severity(Severity::Critical, Some("2 crit"));
+        assert_eq!(
+            serde_json::to_value(alarm).unwrap(),
+            serde_json::json!({"name": "cam-7", "subtitle": "3 open alarms · last 10:42",
+                "severity": "critical", "badge": "2 crit"})
+        );
+        let bare = Host::new("db").severity(Severity::Info, None);
+        assert_eq!(
+            serde_json::to_value(bare).unwrap(),
+            serde_json::json!({"name": "db", "severity": "info"})
+        );
+    }
+
+    #[test]
+    fn the_git_repository_of_the_pane_is_read() {
+        let request: Request = serde_json::from_str(
+            r#"{"api":2,"call":"status","lang":"en","git":{"branch":"feature/x",
+                "upstream":"feature/y","remote":{"host":"github.com","path":"owner/repo"}}}"#,
+        )
+        .unwrap();
+        let git = request.git.as_ref().unwrap();
+        assert_eq!(git.branch.as_deref(), Some("feature/x"));
+        assert_eq!(git.remote_branch(), Some("feature/y"));
+        assert_eq!(
+            git.remote,
+            Some(GitRemote {
+                host: "github.com".into(),
+                path: "owner/repo".into()
+            })
+        );
+        // A detached HEAD without upstream and remote.
+        let detached: PaneGit = serde_json::from_str("{}").unwrap();
+        assert_eq!(detached, PaneGit::default());
+        assert_eq!(detached.remote_branch(), None);
+        let branch_only: PaneGit = serde_json::from_str(r#"{"branch":"main"}"#).unwrap();
+        assert_eq!(branch_only.remote_branch(), Some("main"));
+        // Without the right (or an older Patina): nothing.
+        let old: Request = serde_json::from_str(r#"{"api":2,"call":"status"}"#).unwrap();
+        assert_eq!(old.git, None);
+    }
+
+    #[test]
     fn unreadable_requests_get_an_error_answer() {
         assert!(run("not json")["error"].is_string());
-        assert!(run(r#"{"api":3,"call":"hosts"}"#)["error"].is_string());
+        assert!(run(r#"{"api":4,"call":"hosts"}"#)["error"].is_string());
+        assert!(run(r#"{"api":3,"call":"hosts"}"#)["hosts"].is_array());
         assert!(run(r#"{"api":0,"call":"hosts"}"#)["error"].is_string());
         assert!(run(r#"{"api":2,"call":"hosts"}"#)["hosts"].is_array());
     }

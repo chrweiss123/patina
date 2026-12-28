@@ -415,6 +415,11 @@ impl History {
             .collect()
     }
 
+    /// The history is kept on disk ("file"); otherwise nothing derived from it may be either.
+    pub fn on_disk(&self) -> bool {
+        self.mode == HistoryMode::File
+    }
+
     /// A history file from before is still on disk while the history is not kept there (a
     /// system policy holds "memory" or "off"): only "delete all" removes it then.
     pub fn file_left(&self) -> bool {

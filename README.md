@@ -48,10 +48,12 @@ English and German.
   minisign signature, the apt, dnf and pacman repositories are signed, and the
   updater installs nothing without a valid signature.
 - **Plugins in a sandbox.** Plugins run as WebAssembly without any access of
-  their own and only get the rights you grant, one by one.
+  their own and only get the rights you confirm once at install; they reach
+  only the servers their manifest names.
 - **A policy for companies.** Administrators can switch plugins off, limit
-  their rights, servers and repositories, restrict SSH tunnels and control
-  updates with `/etc/patina/policy.toml`.
+  their rights, servers and repositories, restrict SSH tunnels, the AI
+  assistant, VPNs and remote access, and control updates with
+  `/etc/patina/policy.toml`.
 - **No account, no telemetry.** Nothing to sign up for, nothing is sent home.
 
 ## Installation
@@ -171,6 +173,44 @@ A short tour: [First steps](docs/getting-started.md). More in
   [Live hosts](docs/live-hosts.md)
 - **SSH tunnels:** local, SOCKS and remote forwards with jump hosts, started
   with one click and never by themselves – [SSH tunnels](docs/tunnels.md)
+- **Persistent sessions** (2.0): shells keep running when Patina closes
+  – [Persistent sessions](docs/persistent-sessions.md)
+- **Shared ssh connections** (2.0): one login per host for all its panes
+  – [Shared ssh connections](docs/ssh-sharing.md)
+- **tmux integration** (2.0): tmux windows on an SSH host as tabs, its
+  panes as panes – [tmux](docs/tmux.md)
+- **Analysis** (2.0): [runbooks](docs/runbooks.md) with confirmed
+  steps, [watch mode](docs/watch-mode.md), [log highlighting](docs/log-highlighting.md)
+  with IOC lists, [tables](docs/table-view.md) for CSV and JSON output and
+  [case files](docs/case-file.md) with a hash chain
+- **Comfort** (2.0): [workspaces](docs/workspaces.md),
+  [presentation mode](docs/presentation-mode.md), a [job overview](docs/job-overview.md),
+  [Git info](docs/git-info.md) with a GitHub plugin, a
+  [file browser](docs/file-browser.md) over SFTP and a [host cockpit](docs/host-cockpit.md)
+- **Team library** (2.0): snippets, runbooks, host lists and rules shared
+  with your team through a git repository, fetched and published only on your
+  click, every change reviewed before it applies – [Team library](docs/team-library.md)
+- **AI assistant** (2.0, off by default): [chat](docs/ai-assistant.md)
+  with Ollama or an OpenAI-compatible API, [agent mode](docs/ai-agent.md) with
+  approval, [classification levels](docs/ai-assistant.md#classification-levels),
+  [semantic search](docs/semantic-search.md) and [runbooks or wiki pages from
+  sessions](docs/ai-docs.md) for BookStack and Confluence
+- **Remote access** (2.0): reach this Patina from your other devices,
+  end to end encrypted with post-quantum keys; pairing by QR code or typed
+  code with digit comparison, on a relay or directly; trust levels with
+  rights, an optional security key per device, an immediate block; open the
+  kept shells of a paired device in a tab –
+  [Pairing and devices](docs/remote-devices.md),
+  [Relays and the direct path](docs/remote-paths.md)
+- **Own relay** (2.0): `patina-relay` connects your devices across NAT on
+  its own port with post-quantum TLS, behind a reverse proxy or only inside
+  WireGuard; it forwards only ciphertext – [Relay](docs/relay.md)
+- **Live sharing** (2.0): show a pane to your devices or a guest, view
+  only unless you allow typing; the emergency stop ends all remote access at
+  once – [Live sharing](docs/sharing.md)
+- **Networking** (2.0): [VPN for a pane](docs/vpn.md),
+  [password filler](docs/password-filler.md), [drag and drop](docs/drag-and-drop.md),
+  [serial consoles](docs/serial-console.md), [mosh and telnet](docs/connection-types.md)
 - **Commands:** command blocks, notifications for long commands, the prompt's
   `user@host` highlighted – [Command blocks](docs/command-blocks.md),
   [Notifications](docs/notifications.md), [user@host](docs/user-host.md)
@@ -221,10 +261,15 @@ All pages: the handbook in [docs/](docs/README.md), online at
 
 Patina has no account and no telemetry. It goes on the network only for the
 update check (signed packages from GitHub, can be switched off), for plugin
-requests to servers you approved one by one, for plugin repositories (the
+requests to the servers you approved at install, for plugin repositories (the
 official one and those you or your administrator added: only when you press
-Fetch or Check, install or update from one, or turn on the daily check), and
-for the connections and tunnels you start; screen contents are never sent anywhere by Patina itself. Clipboard
+Fetch or Check, install or update from one, or turn on the daily check), for
+team libraries over git and wiki uploads (only on your click, only to the
+addresses you entered), for the AI providers you set up (off by default), for remote access and live sharing (only through the
+relays you registered or your administrator preset, and the direct path on
+the addresses you approved; end to end encrypted), and for the connections and
+tunnels you start. Patina itself never sends screen contents anywhere, except
+a pane you share, to the devices you share it with. Clipboard
 access by programs (OSC 52) is off, `ssh` is started directly (never through
 a shell), and settings, session and logs are private files (mode 600).
 More in [Security](docs/security.md), the [system policy](docs/policy.md) and
@@ -232,7 +277,8 @@ More in [Security](docs/security.md), the [system policy](docs/policy.md) and
 
 ## Plugins
 
-Plugins add palette commands, hosts, snippets, hints and rules; they run as
+Plugins add palette commands, hosts, snippets, hints, rules, sidebars with
+tables and forms, notices and header elements; they run as
 WebAssembly in a sandbox and only get the rights you grant. Install them from a
 file or from signed plugin repositories, such as the official one with the
 examples ([Plugins](docs/plugins.md)); to write your own, see the

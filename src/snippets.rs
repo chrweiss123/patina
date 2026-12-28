@@ -316,7 +316,8 @@ pub fn segments(text: &str) -> Vec<Segment> {
             .find("}}")
             .map(|close| (&text[after..after + close], after + close + 2));
         match name {
-            Some((inner, end)) if valid_placeholder_name(inner.trim()) => {
+            // A placeholder never spans lines (a runbook step fills in each line on its own).
+            Some((inner, end)) if !inner.contains('\n') && valid_placeholder_name(inner.trim()) => {
                 literal.push_str(&text[at..open]);
                 if !literal.is_empty() {
                     out.push(Segment::Text(std::mem::take(&mut literal)));
@@ -922,6 +923,9 @@ mod tests {
             segments("}}{{a}}{{"),
             [text_seg("}}"), ph("a"), text_seg("{{")]
         );
+        // Not across a line break.
+        assert_eq!(segments("{{ a \n}}"), [text_seg("{{ a \n}}")]);
+        assert_eq!(segments("{{\na}}"), [text_seg("{{\na}}")]);
         // A shell variable is not a placeholder.
         assert_eq!(
             segments("echo ${HOME} ${{x}}"),

@@ -1,0 +1,5 @@
+[sessions]
+persistent = false
+
+[recording]
+enabled = true

@@ -13,9 +13,15 @@ pub struct Mem {
     pub rss_kib: u64,
     /// The highest resident memory so far.
     pub hwm_kib: u64,
-    /// Resident memory that belongs to no file: the heap and the stacks (a leak shows here;
-    /// fonts and the program itself are mapped files).
+    /// Resident memory that belongs to no file: the heap and the stacks (fonts and the program
+    /// itself are mapped files). It also holds freed heap memory the allocator keeps resident,
+    /// which swings by tens of MiB from round to round (see [`Mem::live_kib`]).
     pub anon_kib: u64,
+    /// What the growth rule counts (see [`verdict`]): the heap memory in use (glibc's
+    /// `mallinfo2`: allocated chunks and large mapped blocks), plus resident memory outside the
+    /// allocator's arenas. Measured with the stress profile (`fast_resize`): 34 MiB in use in every round
+    /// while `anon_kib` went 75, 77, 75, 86 MiB, from the free memory the allocator kept.
+    pub live_kib: u64,
     pub threads: u64,
     /// Open file descriptors.
     pub fds: u64,
@@ -36,6 +42,7 @@ impl Mem {
             rss_kib,
             hwm_kib,
             anon_kib,
+            live_kib: live_kib(anon_kib),
             threads,
             fds,
             children,
@@ -51,9 +58,29 @@ impl Mem {
         self.anon_kib / MIB
     }
 
+    pub fn live_mib(&self) -> u64 {
+        self.live_kib / MIB
+    }
+
     pub fn hwm_mib(&self) -> u64 {
         self.hwm_kib / MIB
     }
+}
+
+/// The heap memory in use plus the resident anonymous memory outside the allocator (see
+/// [`Mem::live_kib`]), from `anon_kib`. Without glibc: `anon_kib`.
+fn live_kib(anon_kib: u64) -> u64 {
+    #[cfg(target_env = "gnu")]
+    {
+        // SAFETY: `mallinfo2` only reads the allocator's statistics; it takes no pointers.
+        let info = unsafe { libc::mallinfo2() };
+        let kib = |bytes: usize| u64::try_from(bytes / 1024).unwrap_or(u64::MAX);
+        let in_use = kib(info.uordblks).saturating_add(kib(info.hblkhd));
+        let arenas = kib(info.arena).saturating_add(kib(info.hblkhd));
+        in_use.saturating_add(anon_kib.saturating_sub(arenas))
+    }
+    #[cfg(not(target_env = "gnu"))]
+    anon_kib
 }
 
 /// `VmRSS`, `VmHWM`, `RssAnon` (kibibytes) and `Threads` of a `/proc/<pid>/status` text.
@@ -116,26 +143,26 @@ pub fn trim() {
     }
 }
 
-/// The process as the growth rule sees it after the last round: its heap and stacks are the
-/// lower of the last two rounds (`before_last`, if that round came after the baseline). A leak
-/// grows in every round, so the lower value still shows it; a level the allocator keeps for one
-/// round only (freed arenas it has not given back yet) does not fail the scenario.
+/// The process as the growth rule sees it after the last round: its counted memory
+/// ([`Mem::live_kib`]) is the lower of the last two rounds (`before_last`, if that round came
+/// after the baseline). A leak grows in every round, so the lower value still shows it; a level
+/// kept for one round only does not fail the scenario.
 pub fn sustained(before_last: Option<&Mem>, last: &Mem) -> Mem {
     let mut seen = *last;
     if let Some(before) = before_last {
-        seen.anon_kib = seen.anon_kib.min(before.anon_kib);
+        seen.live_kib = seen.live_kib.min(before.live_kib);
     }
     seen
 }
 
 /// The baseline after the warm rounds: the process as the last warm round left it, but with the
-/// highest heap and stacks any warm round reached (`warm_peak_kib`). glibc keeps freed arenas and
-/// gives them out again later, so the level can drop for a round and come back without a leak
-/// (seen in CI: 432, 247, 354, 487 MiB with 55 panes). A leak still shows: it climbs above the
-/// warm peak in each of the last two rounds (see `sustained`).
+/// highest counted memory any warm round reached (`warm_peak_kib`, of [`Mem::live_kib`]): a
+/// level can drop for a round and come back without a leak (seen in CI with the resident heap:
+/// 432, 247, 354, 487 MiB with 55 panes). A leak still shows: it climbs above the warm peak in
+/// each of the last two rounds (see `sustained`).
 pub fn warm_base(last_warm: &Mem, warm_peak_kib: u64) -> Mem {
     let mut base = *last_warm;
-    base.anon_kib = base.anon_kib.max(warm_peak_kib);
+    base.live_kib = base.live_kib.max(warm_peak_kib);
     base
 }
 
@@ -145,13 +172,13 @@ pub fn warm_base(last_warm: &Mem, warm_peak_kib: u64) -> Mem {
 /// the rule allows between rounds without a leak (0: the plain rule).
 pub fn verdict(base: &Mem, last: &Mem, cap_mib: u64, noise_mib: u64) -> Result<(), String> {
     let mut problems = Vec::new();
-    // Heap and stacks only: fonts the text engine maps when a character needs one, and the
-    // pages of the program itself, are files, not leaks.
-    let allowed = (24 * MIB).max(base.anon_kib / 10).max(noise_mib * MIB);
-    let growth = last.anon_kib.saturating_sub(base.anon_kib);
+    // Memory in use only: fonts the text engine maps when a character needs one, and the pages
+    // of the program itself, are files, and freed heap memory the allocator keeps is no leak.
+    let allowed = (24 * MIB).max(base.live_kib / 10).max(noise_mib * MIB);
+    let growth = last.live_kib.saturating_sub(base.live_kib);
     if growth > allowed {
         problems.push(format!(
-            "heap and stacks grew by {} MiB (allowed {} MiB)",
+            "memory in use grew by {} MiB (allowed {} MiB)",
             growth / MIB,
             allowed / MIB
         ));
@@ -279,6 +306,7 @@ mod tests {
             rss_kib: 2 * anon_mib * MIB,
             hwm_kib: 2 * anon_mib * MIB,
             anon_kib: anon_mib * MIB,
+            live_kib: anon_mib * MIB,
             threads: 10,
             fds: 20,
             children: 1,
@@ -302,11 +330,14 @@ mod tests {
         let now = Mem::sample();
         assert!(now.rss_kib > 0 && now.hwm_kib >= now.rss_kib);
         assert!(now.threads >= 1 && now.fds >= 3);
+        assert!(now.live_kib > 0);
         let mut child = std::process::Command::new("sleep")
             .arg("5")
             .spawn()
             .unwrap();
-        assert!(Mem::sample().children > now.children);
+        // Other tests of this process start and reap children at the same time, so the count
+        // need not grow between two samples; while ours runs it is at least one.
+        assert!(Mem::sample().children >= 1);
         child.kill().unwrap();
         child.wait().unwrap();
         trim();
@@ -331,12 +362,27 @@ mod tests {
     }
 
     #[test]
+    fn freed_memory_the_allocator_keeps_is_no_growth() {
+        // The stress profile, fast_resize: 77 MiB resident heap after the warm rounds, 86 MiB
+        // after the last; 34 MiB in use all the time.
+        let mut base = mem(77);
+        base.live_kib = 34 * MIB;
+        let mut last = mem(86);
+        last.live_kib = 34 * MIB;
+        assert!(verdict(&base, &last, 2048, 0).is_ok());
+        last.live_kib = 59 * MIB;
+        assert!(verdict(&base, &last, 2048, 0)
+            .unwrap_err()
+            .contains("memory in use grew by 25 MiB"));
+    }
+
+    #[test]
     fn growth_must_last_for_two_rounds() {
         // CI, long_lines: 19 MiB after the warm rounds, then 13 and 49 MiB: one round's level,
         // not a leak.
         let base = mem(19);
         let seen = sustained(Some(&mem(13)), &mem(49));
-        assert_eq!(seen.anon_kib, 13 * MIB);
+        assert_eq!(seen.live_kib, 13 * MIB);
         assert!(verdict(&base, &seen, 2048, 0).is_ok());
         // A leak grows in both rounds and still fails.
         let seen = sustained(Some(&mem(45)), &mem(70));
@@ -357,7 +403,7 @@ mod tests {
     fn the_baseline_is_the_highest_warm_round() {
         // CI, many_panes_tabs: 432 and 247 MiB in the warm rounds, then 354 and 487 MiB.
         let base = warm_base(&mem(247), 432 * MIB);
-        assert_eq!(base.anon_kib, 432 * MIB);
+        assert_eq!(base.live_kib, 432 * MIB);
         assert_eq!(base.threads, mem(247).threads);
         assert!(verdict(&base, &sustained(Some(&mem(354)), &mem(487)), 2048, 0).is_ok());
         // A leak climbs above the warm peak in both last rounds and still fails.
@@ -366,7 +412,7 @@ mod tests {
             .unwrap_err()
             .contains("grew by 48 MiB (allowed 43 MiB)"));
         // A warm round lower than the last warm one does not lower the baseline.
-        assert_eq!(warm_base(&mem(300), 200 * MIB).anon_kib, 300 * MIB);
+        assert_eq!(warm_base(&mem(300), 200 * MIB).live_kib, 300 * MIB);
     }
 
     #[test]

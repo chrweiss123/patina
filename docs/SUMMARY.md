@@ -13,15 +13,28 @@
 - [Panes and tabs](panes-and-tabs.md)
 - [Windows](windows.md)
 - [Saved layouts](layouts.md)
+- [Workspaces](workspaces.md)
 - [Session](session.md)
+- [Persistent sessions](persistent-sessions.md)
 - [Mouse](mouse.md)
 
 # SSH and hosts
 
 - [Hosts](hosts.md)
+- [Host cockpit](host-cockpit.md)
 - [user@host in the prompt](user-host.md)
 - [Live hosts](live-hosts.md)
 - [SSH tunnels](tunnels.md)
+- [VPN for a pane](vpn.md)
+- [Remote access: pairing and devices](remote-devices.md)
+- [Remote access: relays and the direct path](remote-paths.md)
+- [Live sharing, security status, emergency stop](sharing.md)
+- [Relay (patina-relay)](relay.md)
+- [Shared ssh connections](ssh-sharing.md)
+- [Password filler](password-filler.md)
+- [tmux](tmux.md)
+- [Connection types: mosh, telnet](connection-types.md)
+- [Serial consoles](serial-console.md)
 
 # Broadcast
 
@@ -30,17 +43,32 @@
 # Commands and the shell
 
 - [Command blocks](command-blocks.md)
+- [Table view](table-view.md)
+- [Watch mode](watch-mode.md)
+- [Git info](git-info.md)
 - [Input editor](input-editor.md)
 - [Notifications](notifications.md)
+- [Job overview](job-overview.md)
 - [Rules](rules.md)
 - [Command palette](command-palette.md)
 - [Snippets](snippets.md)
+- [Runbooks](runbooks.md)
+- [Team library](team-library.md)
+- [File browser](file-browser.md)
+- [AI assistant](ai-assistant.md)
+- [Documentation from command blocks](ai-docs.md)
+- [AI agent](ai-agent.md)
+- [Semantic search](semantic-search.md)
+- [Drag and drop](drag-and-drop.md)
 - [Profiles](profiles.md)
 
 # Logs
 
 - [Evidence log](evidence-log.md)
+- [Case files](case-file.md)
 - [Bookmarks and the scrollback](recording.md)
+- [Log highlighting](log-highlighting.md)
+- [Presentation mode](presentation-mode.md)
 
 # Look and feel
 
@@ -53,6 +81,7 @@
 # Plugins
 
 - [Plugins](plugins.md)
+- [Plugin sidebars](plugin-sidebars.md)
 
 # For administrators
 
@@ -71,6 +100,7 @@
 - [Keyboard operation](keyboard-operation.md)
 - [Compatibility](compatibility.md)
 - [Security](security.md)
+- [Protocol of remote access](protocol.md)
 - [Building from source](building.md)
 
 # Help

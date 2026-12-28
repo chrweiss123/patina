@@ -5,7 +5,8 @@
 //! block under the pointer and for the selected block (see `blocks_app.rs`). It is an
 //! iced layer stacked over the terminal's canvas, so its buttons are real buttons.
 
-use iced::widget::{button, container, mouse_area, row, space, text};
+use crate::present_view::text;
+use iced::widget::{button, container, mouse_area, row, space};
 use iced::{mouse, Alignment, Element, Length, Padding};
 
 use crate::blocks::{format_duration, HeaderInfo, State};

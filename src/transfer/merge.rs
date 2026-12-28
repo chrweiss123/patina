@@ -65,6 +65,8 @@ pub struct Current {
     /// over these.
     pub blocked_themes: BTreeSet<String>,
     pub plugins: Vec<LocalPlugin>,
+    /// The VPN profiles of `vpn.toml`.
+    pub vpn: Vec<crate::vpn::Profile>,
 }
 
 /// What happens to the color scheme files.
@@ -87,6 +89,8 @@ pub struct Merged {
     pub themes: Option<ThemeChanges>,
     /// Plugins that are new or differ from the installed ones (each goes through the review).
     pub plugins: Vec<PluginImport>,
+    /// The VPN profiles when they are imported.
+    pub vpn: Option<Vec<crate::vpn::Profile>>,
     /// Hints of the merge (translated), by area.
     pub notices: BTreeMap<Area, Vec<String>>,
 }
@@ -101,8 +105,8 @@ impl Merged {
     }
 }
 
-/// `current` with the entries of `file`: an entry with the same name is replaced in place, a new
-/// one is added at the end while there is room for it (at most `max`). Also returns how many
+/// `current` with the entries of `file`: an entry with the same name (exactly, else without
+/// case) is replaced in place, a new one is added at the end while there is room for it (at most `max`). Also returns how many
 /// did not fit.
 fn by_name<T: Clone>(
     current: &[T],
@@ -113,10 +117,12 @@ fn by_name<T: Clone>(
     let mut list = current.to_vec();
     let mut left_out = 0;
     for entry in file {
-        match list
-            .iter()
-            .position(|known| same_name(name(known), name(entry)))
-        {
+        // Exactly the name first: entries may differ only in case (VPN profiles).
+        let exact = list.iter().position(|known| name(known) == name(entry));
+        match exact.or_else(|| {
+            list.iter()
+                .position(|known| same_name(name(known), name(entry)))
+        }) {
             Some(index) => list[index] = entry.clone(),
             None if list.len() < max => list.push(entry.clone()),
             None => left_out += 1,
@@ -206,6 +212,12 @@ pub fn exported_hosts(file: &HostsFile) -> HostsFile {
             .filter(|note| !private.contains(&lists::note_key(&note.host)))
             .cloned()
             .collect(),
+        connections: file
+            .connections
+            .iter()
+            .filter(|entry| !private.contains(&lists::note_key(&entry.host)))
+            .cloned()
+            .collect(),
     }
 }
 
@@ -253,6 +265,7 @@ pub fn backed_up_hosts(file: &HostsFile) -> HostsFile {
             .cloned()
             .collect(),
         notes: file.notes.clone(),
+        connections: file.connections.clone(),
     }
 }
 
@@ -323,6 +336,37 @@ pub fn exported_layouts(list: &[SavedLayout], hosts: &HostsFile) -> (Vec<SavedLa
             left_out += 1;
         } else {
             kept.push(layout.clone());
+        }
+    }
+    (kept, left_out)
+}
+
+/// The workspaces an export holds: none that names a host list marked "Only on this device" or
+/// a host only such lists hold. None carries its environment variables: like those of profiles
+/// they stay on this computer. Also how many are left out.
+pub fn exported_workspaces(
+    list: &[crate::workspaces::Workspace],
+    hosts: &HostsFile,
+) -> (Vec<crate::workspaces::Workspace>, usize) {
+    let private = private_hosts(hosts);
+    let names = device_only_names(hosts);
+    let mut kept = Vec::new();
+    let mut left_out = 0;
+    for space in list {
+        let private_host = space.hosts.iter().any(|entry| {
+            private.contains(&lists::note_key(&lists::ListHost::from_entry(entry).host))
+        });
+        let private_list = space
+            .host_lists
+            .iter()
+            .any(|name| names.contains(&name.to_lowercase()));
+        if private_host || private_list {
+            left_out += 1;
+        } else {
+            kept.push(crate::workspaces::Workspace {
+                env: Vec::new(),
+                ..space.clone()
+            });
         }
     }
     (kept, left_out)
@@ -550,6 +594,31 @@ pub fn merge(imported: &Imported, current: &Current, choices: &BTreeMap<Area, Mo
             left_out,
         );
     }
+    if let (Some(mode), Some(file)) = (chosen(Area::Workspaces), &imported.workspaces) {
+        let target = settings.get_or_insert_with(|| current.settings.clone());
+        let old = &current.settings.workspaces.list;
+        let (mut list, left_out) = merge_list(
+            mode,
+            old,
+            &file.list,
+            |space| space.name.as_str(),
+            crate::workspaces::MAX_WORKSPACES,
+        );
+        // An export carries no environment variables: a workspace without any keeps those of the
+        // local one of the same name (a backup holds them and brings them back).
+        for space in list.iter_mut().filter(|space| space.env.is_empty()) {
+            if let Some(local) = old.iter().find(|local| same_name(&local.name, &space.name)) {
+                space.env.clone_from(&local.env);
+            }
+        }
+        target.workspaces.list = list;
+        merged.left_out(
+            Area::Workspaces,
+            "1 workspace does not fit and is left out.",
+            "{count} workspaces do not fit and are left out.",
+            left_out,
+        );
+    }
     merged.settings = settings;
     if let (Some(mode), Some(file)) = (chosen(Area::Hosts), &imported.hosts) {
         let mut notices = Vec::new();
@@ -571,6 +640,38 @@ pub fn merge(imported: &Imported, current: &Current, choices: &BTreeMap<Area, Mo
             "{count} saved broadcast selections do not fit and are left out.",
             left_out,
         );
+    }
+    if let (Some(mode), Some(file)) = (chosen(Area::Vpn), &imported.vpn) {
+        // What the system policy refuses is not taken (it would not start anyway).
+        let rules = &crate::policy::current().vpn;
+        let allowed: Vec<crate::vpn::Profile> = file
+            .iter()
+            .filter(|profile| rules.check(profile).is_ok())
+            .cloned()
+            .collect();
+        let refused = file.len() - allowed.len();
+        let (list, left_out) = merge_list(
+            mode,
+            &current.vpn,
+            &allowed,
+            |profile| profile.name.as_str(),
+            crate::vpn::file::MAX_PROFILES,
+        );
+        merged.vpn = Some(list);
+        let mut notices = Vec::new();
+        notices.extend(count_notice(
+            "1 VPN profile does not fit and is left out.",
+            "{count} VPN profiles do not fit and are left out.",
+            left_out,
+        ));
+        notices.extend(count_notice(
+            "1 VPN profile is not allowed by the system policy and is left out.",
+            "{count} VPN profiles are not allowed by the system policy and are left out.",
+            refused,
+        ));
+        if !notices.is_empty() {
+            merged.notices.insert(Area::Vpn, notices);
+        }
     }
     if let (Some(mode), Some(file)) = (chosen(Area::Themes), &imported.themes) {
         let (changes, notices) = merge_themes(file, current, mode);
@@ -649,6 +750,7 @@ fn merge_settings(text: &str, current: &Settings, mode: Mode) -> (Settings, Vec<
             read.rules = current.rules.clone();
             read.layouts.list = current.layouts.list.clone();
             read.tunnels = current.tunnels.clone();
+            read.workspaces = current.workspaces.clone();
             read
         }
     };
@@ -688,6 +790,11 @@ fn merge_hosts(
         .notes
         .iter()
         .filter(|note| !private.contains(&lists::note_key(&note.host)));
+    // Connections (how a host is reached) go along with the notes, by the same rules.
+    let file_connections = file
+        .connections
+        .iter()
+        .filter(|entry| !private.contains(&lists::note_key(&entry.host)));
     match mode {
         Mode::Merge => HostsFile {
             lists: upsert_by(current.lists.clone(), incoming, |list| {
@@ -697,6 +804,11 @@ fn merge_hosts(
                 current.notes.clone(),
                 file_notes.cloned(),
                 |note| lists::note_key(&note.host),
+            )),
+            connections: lists::clean_connections(upsert_by(
+                current.connections.clone(),
+                file_connections.cloned(),
+                |entry| lists::note_key(&entry.host),
             )),
         },
         Mode::Replace => {
@@ -715,9 +827,17 @@ fn merge_hosts(
                 .cloned()
                 .collect();
             notes.extend(file_notes.cloned());
+            let mut connections: Vec<lists::HostConnection> = current
+                .connections
+                .iter()
+                .filter(|entry| private.contains(&lists::note_key(&entry.host)))
+                .cloned()
+                .collect();
+            connections.extend(file_connections.cloned());
             HostsFile {
                 lists: all,
                 notes: lists::clean_notes(notes),
+                connections: lists::clean_connections(connections),
             }
         }
     }
@@ -846,6 +966,7 @@ pub(crate) mod tests {
         Current {
             settings,
             hosts: HostsFile {
+                connections: Vec::new(),
                 lists: vec![
                     list("web", &["web1", "web2"], false),
                     list("lab", &["lab1", "web1"], true),
@@ -876,6 +997,7 @@ pub(crate) mod tests {
                 version: "1.0.0".into(),
                 hash: 7,
             }],
+            vpn: Vec::new(),
         }
     }
 
@@ -926,6 +1048,12 @@ pub(crate) mod tests {
                      target_port = 5432\n\n[[tunnel]]\nname = \"Proxy\"\nkind = \"socks\"\nhost = \"web3\"\nlisten = 1080\n"
                         .to_owned(),
                 ),
+                (
+                    Area::Workspaces,
+                    "[[workspace]]\nname = \"lab\"\nlayout = \"Ops\"\nhosts = [\"web3\"]\n\n\
+                     [[workspace]]\nname = \"New\"\nenv = [\"STAGE=test\"]\n"
+                        .to_owned(),
+                ),
             ]
             .into_iter()
             .collect(),
@@ -948,6 +1076,18 @@ pub(crate) mod tests {
 
     fn only(area: Area, mode: Mode) -> BTreeMap<Area, Mode> {
         [(area, mode)].into_iter().collect()
+    }
+
+    /// Two entries whose names differ only in case (VPN profiles from `Office.conf` and
+    /// `office.conf`): an entry of the file replaces the one with exactly its name, not the
+    /// first one that matches without case.
+    #[test]
+    fn an_exact_name_is_replaced_before_one_that_differs_in_case() {
+        let current = [("Office", 1), ("office", 2), ("lab", 3)];
+        let file = [("office", 9), ("LAB", 8)];
+        let (list, left_out) = by_name(&current, &file, |entry| entry.0, 10);
+        assert_eq!(list, [("Office", 1), ("office", 9), ("LAB", 8)]);
+        assert_eq!(left_out, 0);
     }
 
     #[test]
@@ -1012,6 +1152,80 @@ pub(crate) mod tests {
     fn tunnel_names(settings: &Settings) -> Vec<&str> {
         let list = &settings.tunnels.list;
         list.iter().map(|tunnel| tunnel.name.as_str()).collect()
+    }
+
+    #[test]
+    fn workspaces_merge_by_name_and_keep_their_local_environment() {
+        use crate::workspaces::Workspace;
+        let imported = imported();
+        let mut current = current();
+        let lab = Workspace {
+            name: "Lab".into(),
+            env: vec![("KUBECONFIG".into(), "/home/me/.kube/lab".into())],
+            ..Workspace::default()
+        };
+        let mine = Workspace {
+            name: "Mine".into(),
+            ..Workspace::default()
+        };
+        current.settings.workspaces.list = vec![lab.clone(), mine.clone()];
+        let merged = merge(&imported, &current, &only(Area::Workspaces, Mode::Merge));
+        let list = merged.settings.unwrap().workspaces.list;
+        let names: Vec<&str> = list.iter().map(|space| space.name.as_str()).collect();
+        assert_eq!(names, ["lab", "Mine", "New"]);
+        // The file's workspace without variables keeps the local ones; one with its own keeps them.
+        assert_eq!(list[0].env, lab.env);
+        assert_eq!(list[0].hosts, ["web3"]);
+        assert_eq!(list[2].env, [("STAGE".to_owned(), "test".to_owned())]);
+        let merged = merge(&imported, &current, &only(Area::Workspaces, Mode::Replace));
+        let list = merged.settings.unwrap().workspaces.list;
+        let names: Vec<&str> = list.iter().map(|space| space.name.as_str()).collect();
+        assert_eq!(names, ["lab", "New"]);
+        assert_eq!(list[0].env, lab.env);
+        // A full list: what does not fit is counted.
+        current.settings.workspaces.list = (0..crate::workspaces::MAX_WORKSPACES)
+            .map(|index| Workspace {
+                name: format!("W{index}"),
+                ..Workspace::default()
+            })
+            .collect();
+        let merged = merge(&imported, &current, &only(Area::Workspaces, Mode::Merge));
+        assert_eq!(
+            merged.settings.unwrap().workspaces.list.len(),
+            crate::workspaces::MAX_WORKSPACES
+        );
+        assert!(merged.notices[&Area::Workspaces][0].starts_with('2'));
+        // Settings imported with "Replace" leave the workspaces as they are.
+        let merged = merge(&imported, &current, &only(Area::Settings, Mode::Replace));
+        assert_eq!(
+            merged.settings.unwrap().workspaces,
+            current.settings.workspaces
+        );
+    }
+
+    #[test]
+    fn workspaces_with_private_hosts_are_not_exported() {
+        use crate::workspaces::Workspace;
+        let hosts = current().hosts;
+        let space = |name: &str, hosts: &[&str], lists: &[&str]| Workspace {
+            name: name.into(),
+            hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
+            host_lists: lists.iter().map(|list| (*list).to_owned()).collect(),
+            env: vec![("A".into(), "1".into())],
+            ..Workspace::default()
+        };
+        let list = vec![
+            space("Web", &["root@web1"], &["web"]),
+            space("Lab host", &["admin@LAB1"], &[]),
+            space("Lab list", &[], &["LAB"]),
+        ];
+        let (kept, left_out) = exported_workspaces(&list, &hosts);
+        assert_eq!(left_out, 2);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].name, "Web");
+        assert!(kept[0].env.is_empty(), "variables stay on this computer");
+        let (kept, left_out) = exported_workspaces(&list, &HostsFile::default());
+        assert_eq!((kept.len(), left_out), (3, 0));
     }
 
     #[test]
@@ -1354,6 +1568,7 @@ pub(crate) mod tests {
         assert_eq!(exported.notes, [note("web1", "front")]);
         // A host with its own user in a device-only list makes the host private.
         let file = HostsFile {
+            connections: Vec::new(),
             lists: vec![
                 list("web", &["web1"], false),
                 list("home", &["admin@NAS", "root@web1"], true),

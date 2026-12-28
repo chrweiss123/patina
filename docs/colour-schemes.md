@@ -13,14 +13,24 @@ ANSI colours, the terminal colours and every colour of the interface:
 | High Contrast   | dark  | `high-contrast` | pure black, white text, yellow accent, strong borders; main text pairs at 7:1 or more |
 
 Only the Patina schemes use the verdigris brand accent. Every text pair of the
-new schemes reaches a contrast of at least 4.5:1 (WCAG); the ANSI colour that
+other five reaches a contrast of at least 4.5:1 (WCAG); the ANSI colour that
 stands for the background (black on dark, white on light schemes) needs 3:1.
-Patina Dark and Light keep exactly the colours of the original designs.
 
 Choose a scheme under **Settings, Appearance** (cards with a preview; the arrow
 keys move through them), in the **command palette** ("Color scheme: ...") or in
 the config file (`scheme = "graphite"`). A profile can use any scheme for its
 terminal area (see [Profiles](profiles.md)).
+
+## Follow system
+
+"Follow system" reads the desktop's `color-scheme` from the XDG desktop portal
+(`org.freedesktop.appearance`: dark, light or no preference) through `gdbus` (a local
+process with a fixed argument list, no shell) and listens to its change signal, so a switch
+on the desktop shows at once. Without a portal Patina asks `gsettings` for `color-scheme`
+(`prefer-dark`, `prefer-light`), then looks at `$GTK_THEME`, and asks again every 30 seconds.
+"No preference" and `default` (what GNOME reports for its light style) are decided by the
+`gtk-theme` setting: a name containing "dark" means dark, any other light. Without any hint
+Patina uses dark. With a fixed scheme nothing is checked.
 
 ## Your own schemes
 

@@ -25,10 +25,14 @@ use std::path::Path;
 
 use crate::config::{parse_line, scan_array, HistoryMode, Line, Value};
 use crate::i18n::{fill, tr};
+use crate::library::allowed::LibraryRules;
 use crate::plugin::net::{parse_host_entry, HostEntry};
 use crate::plugin::repo::{self, RepoOrigin};
 use crate::plugin::{valid_name, Right};
+use crate::remote::devices::policy::DeviceRules;
+use crate::remote::paths::policy::RemoteRules;
 use crate::tunnels::allowed::TunnelRules;
+use crate::vpn::allowed::VpnRules;
 
 /// Where the system policy is. Fixed: nothing changes it.
 pub const SYSTEM_PATH: &str = "/etc/patina/policy.toml";
@@ -121,7 +125,7 @@ impl Server {
         }
     }
 
-    fn allows(&self, host: &str, port: u16) -> bool {
+    pub(crate) fn allows(&self, host: &str, port: u16) -> bool {
         match self {
             Server::Exact(entry) => entry.name == host && entry.port == port,
             Server::Below {
@@ -185,6 +189,39 @@ impl RepoPolicy {
     }
 }
 
+// ---- Trusted plugin sources (Patina 2.0) ----
+
+/// `[plugins] trusted_sources`, `trusted_repos` and `trusted_keys`: whether and which plugin
+/// repositories and signing keys the user may mark trusted (plugins from them install and update
+/// without the rights review).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrustPolicy {
+    /// Trusted sources at all (`trusted_sources`).
+    pub sources: bool,
+    /// `None`: any repository; `Some(list)`: only those at these addresses (normalized).
+    pub repos: Option<Vec<String>>,
+    /// `None`: any signing key; `Some(list)`: only these key lines.
+    pub keys: Option<Vec<String>>,
+}
+
+impl TrustPolicy {
+    pub fn unrestricted() -> Self {
+        Self {
+            sources: true,
+            repos: None,
+            keys: None,
+        }
+    }
+
+    pub fn strictest() -> Self {
+        Self {
+            sources: false,
+            repos: Some(Vec::new()),
+            keys: Some(Vec::new()),
+        }
+    }
+}
+
 /// What the policy allows. `Policy::unrestricted()` when there is none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Policy {
@@ -197,9 +234,13 @@ pub struct Policy {
     pub automatic: bool,
     /// Plugins may suggest rules, and rules that came from a plugin run.
     pub plugin_rules: bool,
+    /// `[plugins] store_mib`: the most a plugin's key-value store holds, in bytes (0: no store).
+    pub plugin_store: usize,
     pub updates: Updates,
     /// Plugin repositories.
     pub repos: RepoPolicy,
+    /// Trusted plugin sources.
+    pub trust: TrustPolicy,
     // SSH tunnels
     /// `[tunnels]`: whether and which tunnels may start.
     pub tunnels: TunnelRules,
@@ -209,6 +250,145 @@ pub struct Policy {
     // Evidence logs
     /// `[recording] enabled`: evidence logs may be started (by hand or automatically).
     pub recording: bool,
+    // Persistent sessions
+    /// `[sessions] persistent`: a background service may keep shells running while no window
+    /// is open (see `persist_daemon.rs`).
+    pub persistent_sessions: bool,
+    // Shared ssh connections
+    /// `[ssh] connection_sharing`: Patina may add its ControlMaster options to host panes.
+    pub connection_sharing: bool,
+    // tmux integration
+    /// `[tmux] enabled`: "Connect with tmux" may attach to tmux on a host.
+    pub tmux: bool,
+    // AI assistant
+    /// `[ai]`: what the AI assistant may do (see `ai/`).
+    pub ai: AiPolicy,
+    // Pane VPN
+    /// `[vpn]`: whether panes may have a VPN, with which profiles and endpoints.
+    pub vpn: VpnRules,
+    // Remote access
+    /// `[remote]`: remote access, its relays and the direct path (`remote::paths`).
+    pub remote: RemoteRules,
+    /// `[remote]`, the sharing keys: whether panes may be shared, with guests, of flagged hosts
+    /// (see `remote/share/policy.rs`).
+    pub sharing: crate::remote::share::policy::SharePolicy,
+    /// `[remote]`: the highest trust level of paired devices, the longest guest access.
+    pub remote_devices: DeviceRules,
+    // Team library
+    /// `[library]`: whether team libraries may be used, and which (see `library/allowed.rs`).
+    pub library: LibraryRules,
+}
+
+/// `[ai]` of the policy. Later keys of the table (allowed providers, classification levels)
+/// belong here too, each with its unrestricted and strictest value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AiPolicy {
+    /// `[ai] enabled`: the assistant may send requests at all.
+    pub enabled: bool,
+    /// `[ai] agent`: agent mode (`ai/agent/`) may be used.
+    pub agent: bool,
+    /// `[ai] providers`: `None` any approved provider; `Some(list)` only providers whose URL
+    /// has one of these hosts (`name`, `name:port`, `*.suffix`, as `allowed_servers`).
+    pub providers: Option<Vec<Server>>,
+    /// `[ai] levels`: classification levels held on (`Some(true)`) or off (`Some(false)`).
+    pub levels: Option<bool>,
+    /// `[ai] level_names`: the names of the levels, lowest first (see `ai::levels`).
+    pub level_names: Option<Vec<String>>,
+    /// `[ai] redact`: redaction before sending held on or off.
+    pub redact: Option<bool>,
+    /// `[ai] redact_categories`: what redaction replaces (only while it is on).
+    pub redact_categories: Option<Vec<crate::evidence::redact::Category>>,
+}
+
+impl AiPolicy {
+    pub fn unrestricted() -> Self {
+        Self {
+            enabled: true,
+            agent: true,
+            providers: None,
+            levels: None,
+            level_names: None,
+            redact: None,
+            redact_categories: None,
+        }
+    }
+
+    /// No assistant; were it allowed, only with levels and everything redacted.
+    pub fn strictest() -> Self {
+        Self {
+            enabled: false,
+            agent: false,
+            providers: Some(Vec::new()),
+            levels: Some(true),
+            level_names: None,
+            redact: Some(true),
+            redact_categories: Some(crate::evidence::redact::Category::ALL.to_vec()),
+        }
+    }
+
+    /// Whether a request may go to a provider at `host` (lower case) and `port`.
+    pub fn provider_allowed(&self, host: &str, port: u16) -> bool {
+        self.providers
+            .as_ref()
+            .is_none_or(|list| list.iter().any(|server| server.allows(host, port)))
+    }
+
+    /// Applies `key` of `[ai]` but `enabled`; false if the key or its value is not understood.
+    fn apply(&mut self, key: &str, value: Value) -> bool {
+        use crate::evidence::redact::Category;
+        match (key, value) {
+            ("providers", Value::Array(items)) => {
+                let mut list = Vec::new();
+                for item in items.iter().take(MAX_SERVERS) {
+                    match parse_server(item).or_else(|| parse_address(item)) {
+                        Some(server) if list.contains(&server) => {}
+                        Some(server) => list.push(server),
+                        None => return false,
+                    }
+                }
+                self.providers = Some(list);
+            }
+            ("levels", Value::Bool(on)) => self.levels = Some(on),
+            ("level_names", Value::Array(names)) => match crate::ai::levels::clean_names(&names) {
+                Some(names) => self.level_names = Some(names),
+                None => return false,
+            },
+            ("redact", Value::Bool(on)) => self.redact = Some(on),
+            ("redact_categories", Value::Array(ids)) => {
+                let mut categories = Vec::new();
+                for id in &ids {
+                    match Category::from_id(id) {
+                        Some(category) if !categories.contains(&category) => {
+                            categories.push(category);
+                        }
+                        Some(_) => {}
+                        None => return false,
+                    }
+                }
+                self.redact_categories = Some(categories);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Makes `key` of `[ai]` as strict as possible; false for a key Patina does not know.
+    fn make_strictest(&mut self, key: &str) -> bool {
+        let strictest = AiPolicy::strictest();
+        match key {
+            "enabled" => self.enabled = false,
+            "providers" => self.providers = strictest.providers,
+            // Names that cannot be used: the levels stay on with their usual names.
+            "levels" | "level_names" => self.levels = Some(true),
+            "redact" => self.redact = Some(true),
+            "redact_categories" => {
+                self.redact = Some(true);
+                self.redact_categories = strictest.redact_categories;
+            }
+            _ => return false,
+        }
+        true
+    }
 }
 
 /// Controls of the settings the policy can hold (see [`Policy::locked`]).
@@ -228,6 +408,8 @@ pub enum Locked {
     OfficialRepo,
     /// Plugins: adding repositories of one's own.
     UserRepos,
+    /// Plugins: marking repositories and signing keys trusted.
+    TrustedSources,
     // SSH tunnels
     /// Tunnels: the whole settings page (no tunnel may start).
     Tunnels,
@@ -237,6 +419,9 @@ pub enum Locked {
     // Evidence logs
     /// Terminal: starting evidence logs automatically (no log may start).
     Recording,
+    // Persistent sessions
+    /// General: "Keep shells running in the background".
+    PersistentSessions,
 }
 
 impl Policy {
@@ -248,17 +433,30 @@ impl Policy {
             servers: None,
             automatic: true,
             plugin_rules: true,
+            plugin_store: crate::plugin::store::MAX_TOTAL,
             updates: Updates::Auto,
             repos: RepoPolicy::unrestricted(),
+            trust: TrustPolicy::unrestricted(),
             tunnels: TunnelRules::unrestricted(),
             editor_history: HistoryMode::File,
             recording: true,
+            persistent_sessions: true,
+            connection_sharing: true,
+            tmux: true,
+            ai: AiPolicy::unrestricted(),
+            vpn: VpnRules::unrestricted(),
+            remote: RemoteRules::unrestricted(),
+            sharing: crate::remote::share::policy::SharePolicy::unrestricted(),
+            remote_devices: DeviceRules::unrestricted(),
+            library: LibraryRules::unrestricted(),
         }
     }
 
     /// The strictest settings (a trusted file that cannot be used): no plugins, every right
     /// denied, no servers, no automatic runs, no rules from plugins, no update checks, no SSH
-    /// tunnels, no input history, no evidence logs.
+    /// tunnels, no input history, no evidence logs, no kept shells, no shared ssh connections, no
+    /// tmux integration, no AI assistant, no pane VPN, no remote access or sharing (a security
+    /// key required, no guests), no team libraries.
     pub fn strictest() -> Self {
         Self {
             plugins: PluginAccess::Off,
@@ -266,11 +464,22 @@ impl Policy {
             servers: Some(Vec::new()),
             automatic: false,
             plugin_rules: false,
+            plugin_store: 0,
             updates: Updates::Off,
             repos: RepoPolicy::strictest(),
+            trust: TrustPolicy::strictest(),
             tunnels: TunnelRules::strictest(),
             editor_history: HistoryMode::Off,
             recording: false,
+            persistent_sessions: false,
+            connection_sharing: false,
+            tmux: false,
+            ai: AiPolicy::strictest(),
+            vpn: VpnRules::strictest(),
+            remote: RemoteRules::strictest(),
+            sharing: crate::remote::share::policy::SharePolicy::strictest(),
+            remote_devices: DeviceRules::strictest(),
+            library: LibraryRules::strictest(),
         }
     }
 
@@ -324,9 +533,41 @@ impl Policy {
         self.recording
     }
 
+    /// A background service may keep shells running while no window is open
+    /// (`[sessions] persistent`).
+    pub fn persistent_sessions_allowed(&self) -> bool {
+        self.persistent_sessions
+    }
+
+    /// Patina may add its shared ssh connection options to host panes (`[ssh]
+    /// connection_sharing`). What ssh does with an ssh configuration file is not Patina's.
+    pub fn connection_sharing_allowed(&self) -> bool {
+        self.connection_sharing
+    }
+
+    /// "Connect with tmux" may attach to tmux on a host (`[tmux] enabled`).
+    pub fn tmux_allowed(&self) -> bool {
+        self.tmux
+    }
+
+    /// The AI assistant may send requests (`[ai] enabled`).
+    pub fn ai_allowed(&self) -> bool {
+        self.ai.enabled
+    }
+
+    /// The AI agent mode may be used (`[ai] agent`, and the assistant is allowed at all).
+    pub fn ai_agent_allowed(&self) -> bool {
+        self.ai.enabled && self.ai.agent
+    }
+
     /// Rules may run a command without asking (if the user allows it too).
     pub fn automatic_allowed(&self) -> bool {
         self.automatic
+    }
+
+    /// The most a plugin's key-value store may hold, in bytes (0: plugins have no store).
+    pub fn plugin_store_limit(&self) -> usize {
+        self.plugin_store
     }
 
     /// Plugins may suggest rules, and rules that came from a plugin run.
@@ -376,6 +617,34 @@ impl Policy {
             .is_none_or(|keys| keys.iter().any(|allowed| allowed == key))
     }
 
+    // ---- Trusted plugin sources ----
+
+    /// Repositories or signing keys may be trusted at all (plugins allowed and
+    /// `[plugins] trusted_sources`).
+    pub fn trust_allowed(&self) -> bool {
+        self.plugins_allowed() && self.trust.sources
+    }
+
+    /// Whether the repository at `url` (normalized) may be trusted (`trusted_repos`).
+    pub fn repo_trust_allowed(&self, url: &str) -> bool {
+        self.trust_allowed()
+            && self
+                .trust
+                .repos
+                .as_ref()
+                .is_none_or(|urls| urls.iter().any(|allowed| allowed == url))
+    }
+
+    /// Whether the signing key line `key` may be trusted (`trusted_keys`).
+    pub fn key_trust_allowed(&self, key: &str) -> bool {
+        self.trust_allowed()
+            && self
+                .trust
+                .keys
+                .as_ref()
+                .is_none_or(|keys| keys.iter().any(|allowed| allowed == key))
+    }
+
     /// Whether the repository at `url` (normalized) with the pinned key line `key` may be used,
     /// with the reason for the user. Checked again before every request.
     pub fn check_repo(&self, origin: RepoOrigin, url: &str, key: &str) -> Result<(), String> {
@@ -418,12 +687,15 @@ impl Policy {
             Locked::Repos => !self.repos_allowed(),
             Locked::OfficialRepo => !self.official_repo_allowed(),
             Locked::UserRepos => !self.user_repos_allowed(),
+            Locked::TrustedSources => !self.trust_allowed(),
             // SSH tunnels
             Locked::Tunnels => !self.tunnels.any(),
             // Input editor
             Locked::EditorHistory => self.editor_history != HistoryMode::File,
             // Evidence logs
             Locked::Recording => !self.recording,
+            // Persistent sessions
+            Locked::PersistentSessions => !self.persistent_sessions,
         }
     }
 
@@ -492,8 +764,73 @@ impl Policy {
             HistoryMode::Off => tr("Off"),
         };
         rows.push((tr("Input history").to_owned(), history.to_owned()));
+        // Persistent sessions
+        rows.push((
+            tr("Persistent sessions").to_owned(),
+            allowed(self.persistent_sessions),
+        ));
+        // Shared ssh connections
+        rows.push((
+            tr("Shared ssh connections").to_owned(),
+            allowed(self.connection_sharing),
+        ));
+        // tmux integration
+        rows.push((tr("tmux integration").to_owned(), allowed(self.tmux)));
+        // AI assistant
+        rows.push((tr("AI assistant").to_owned(), allowed(self.ai.enabled)));
+        rows.push((
+            tr("AI agent mode").to_owned(),
+            allowed(self.ai_agent_allowed()),
+        ));
+        // Classification levels
+        rows.extend(self.ai_level_summary());
+        // Pane VPN
+        rows.extend(self.vpn.summary());
+        rows.extend(self.sharing.summary());
+        // Remote access
+        rows.extend(self.remote.summary());
+        rows.extend(self.remote_devices.summary());
+        // Team library
+        rows.extend(self.library.summary());
         // Evidence logs
         rows.push((tr("Evidence logs").to_owned(), allowed(self.recording)));
+        rows
+    }
+
+    /// The summary lines of the classification keys of `[ai]`: only those the policy sets.
+    fn ai_level_summary(&self) -> Vec<(String, String)> {
+        let held = |on: bool| {
+            if on {
+                tr("Always on").to_owned()
+            } else {
+                tr("Off").to_owned()
+            }
+        };
+        let mut rows = Vec::new();
+        if let Some(list) = &self.ai.providers {
+            let shown = if list.is_empty() {
+                tr("None").to_owned()
+            } else {
+                list.iter()
+                    .map(Server::shown)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            rows.push((tr("AI providers").to_owned(), shown));
+        }
+        if let Some(on) = self.ai.levels {
+            rows.push((tr("AI classification levels").to_owned(), held(on)));
+        }
+        if let Some(names) = &self.ai.level_names {
+            rows.push((tr("AI level names").to_owned(), names.join(", ")));
+        }
+        if let Some(on) = self.ai.redact {
+            rows.push((tr("AI redaction").to_owned(), held(on)));
+        }
+        if let Some(categories) = &self.ai.redact_categories {
+            let shown: Vec<&str> = categories.iter().map(|c| tr(c.label())).collect();
+            rows.push((tr("AI redaction covers").to_owned(), shown.join(", ")));
+        }
         rows
     }
 
@@ -542,7 +879,37 @@ impl Policy {
             (tr("Official repository").to_owned(), official.to_owned()),
             (tr("Your own repositories").to_owned(), own),
             (tr("Repositories set by the administrator").to_owned(), set),
+            (
+                tr("Trusted plugin sources").to_owned(),
+                self.trust_summary(),
+            ),
         ]
+    }
+
+    /// The summary value of `trusted_sources`, `trusted_repos` and `trusted_keys`.
+    fn trust_summary(&self) -> String {
+        if !self.trust_allowed() {
+            return tr("Not allowed").to_owned();
+        }
+        let mut limits = Vec::new();
+        match &self.trust.repos {
+            None => {}
+            Some(urls) if urls.is_empty() => limits.push(tr("no repositories").to_owned()),
+            Some(urls) => limits.push(urls.join(", ")),
+        }
+        match &self.trust.keys {
+            None => {}
+            Some(keys) if keys.is_empty() => limits.push(tr("no signing keys").to_owned()),
+            Some(keys) => {
+                let keys: Vec<String> = keys.iter().map(|key| repo::short_key(key)).collect();
+                limits.push(keys.join(", "));
+            }
+        }
+        if limits.is_empty() {
+            tr("Allowed").to_owned()
+        } else {
+            fill(tr("Only these: {list}"), &[("list", &limits.join("; "))])
+        }
     }
 }
 
@@ -740,6 +1107,20 @@ enum Table {
     InputEditor,
     // Evidence logs
     Recording,
+    // Persistent sessions
+    Sessions,
+    // Shared ssh connections
+    Ssh,
+    // tmux integration
+    Tmux,
+    // AI assistant
+    Ai,
+    // Pane VPN
+    Vpn,
+    // Remote access
+    Remote,
+    // Team library
+    Library,
     AllowedPlugin,
     PluginRepos,
     PluginRepo,
@@ -785,6 +1166,38 @@ fn shown(text: &str) -> String {
     crate::cleantext::one_line_max(text, 40)
 }
 
+/// Sets `into` to the distinct entries of `items` as `check` reads them; false (and `into`
+/// unchanged) when an entry is not one.
+fn distinct_list(
+    items: &[String],
+    check: fn(&str) -> Option<String>,
+    into: &mut Option<Vec<String>>,
+) -> bool {
+    let mut list: Vec<String> = Vec::new();
+    for item in items {
+        let Some(item) = check(item.trim()) else {
+            return false;
+        };
+        if !list.contains(&item) {
+            list.push(item);
+        }
+    }
+    *into = Some(list);
+    true
+}
+
+/// A plugin repository address in its normal form.
+fn repo_url(text: &str) -> Option<String> {
+    repo::RepoUrl::parse(text)
+        .ok()
+        .map(|url| url.as_str().to_owned())
+}
+
+/// A signing key line.
+fn key_line(text: &str) -> Option<String> {
+    repo::key_ok(text).then(|| text.to_owned())
+}
+
 /// Reads `name`, `name:port`, `*.suffix` or `*.suffix:port` (case does not count).
 fn parse_server(text: &str) -> Option<Server> {
     let text = text.trim().to_ascii_lowercase();
@@ -795,6 +1208,30 @@ fn parse_server(text: &str) -> Option<Server> {
         }),
         None => parse_host_entry(&text).map(Server::Exact),
     }
+}
+
+/// `address` or `address:port` with an IP address (IPv6 in brackets, as provider URLs write
+/// it; port 443 if none is given): an AI provider on an address, such as `127.0.0.1:11434`.
+fn parse_address(text: &str) -> Option<Server> {
+    let text = text.trim().to_ascii_lowercase();
+    let (host, port) = match text.strip_prefix('[') {
+        Some(rest) => {
+            let (inner, after) = rest.split_once(']')?;
+            inner.parse::<std::net::Ipv6Addr>().ok()?;
+            (format!("[{inner}]"), after)
+        }
+        None => {
+            let (host, after) = text.split_at(text.find(':').unwrap_or(text.len()));
+            host.parse::<std::net::Ipv4Addr>().ok()?;
+            (host.to_owned(), after)
+        }
+    };
+    let port = match port.strip_prefix(':') {
+        Some(digits) => digits.parse::<u16>().ok().filter(|port| *port > 0)?,
+        None if port.is_empty() => 443,
+        None => return None,
+    };
+    Some(Server::Exact(HostEntry { name: host, port }))
 }
 
 impl Reader {
@@ -832,6 +1269,10 @@ impl Reader {
                 self.policy.denied_rights = Right::ALL.into_iter().collect();
             }
             (Table::Plugins, "allowed_servers") => self.policy.servers = Some(Vec::new()),
+            (Table::Plugins, "trusted_sources") => self.policy.trust.sources = false,
+            (Table::Plugins, "trusted_repos") => self.policy.trust.repos = Some(Vec::new()),
+            (Table::Plugins, "trusted_keys") => self.policy.trust.keys = Some(Vec::new()),
+            (Table::Plugins, "store_mib") => self.policy.plugin_store = 0,
             (Table::Rules, "allow_automatic") => self.policy.automatic = false,
             (Table::Rules, "allow_plugin_rules") => self.policy.plugin_rules = false,
             (Table::Updates, "mode") => self.policy.updates = Updates::Off,
@@ -847,6 +1288,26 @@ impl Reader {
             (Table::InputEditor, "history") => self.policy.editor_history = HistoryMode::Off,
             // Evidence logs
             (Table::Recording, "enabled") => self.policy.recording = false,
+            // Persistent sessions
+            (Table::Sessions, "persistent") => self.policy.persistent_sessions = false,
+            // Shared ssh connections
+            (Table::Ssh, "connection_sharing") => self.policy.connection_sharing = false,
+            // tmux integration
+            (Table::Tmux, "enabled") => self.policy.tmux = false,
+            // AI assistant
+            (Table::Ai, "enabled") => self.policy.ai.enabled = false,
+            (Table::Ai, "agent") => self.policy.ai.agent = false,
+            (Table::Ai, key) => return self.policy.ai.make_strictest(key),
+            // Pane VPN
+            (Table::Vpn, key) => return self.policy.vpn.make_strictest(key),
+            // Remote access
+            (Table::Remote, key) => {
+                return self.policy.sharing.make_strictest(key)
+                    || self.policy.remote_devices.make_strictest(key)
+                    || self.policy.remote.make_strictest(key)
+            }
+            // Team library
+            (Table::Library, key) => return self.policy.library.make_strictest(key),
             _ => return false,
         }
         true
@@ -897,6 +1358,27 @@ impl Reader {
                 self.servers(line, &items);
                 true
             }
+            (Table::Plugins, "trusted_sources", Value::Bool(on)) => {
+                self.policy.trust.sources = on;
+                true
+            }
+            // A bad entry leaves the whole list unset: then none may be trusted.
+            (Table::Plugins, "trusted_repos", Value::Array(urls)) => {
+                distinct_list(&urls, repo_url, &mut self.policy.trust.repos)
+            }
+            (Table::Plugins, "trusted_keys", Value::Array(keys)) => {
+                distinct_list(&keys, key_line, &mut self.policy.trust.keys)
+            }
+            // Only ever lowers the limit: more than the default is the default.
+            (Table::Plugins, "store_mib", Value::Int(mib)) if mib >= 0 => {
+                self.policy.plugin_store = usize::try_from(mib)
+                    .ok()
+                    .and_then(|mib| mib.checked_mul(1 << 20))
+                    .map_or(crate::plugin::store::MAX_TOTAL, |bytes| {
+                        bytes.min(crate::plugin::store::MAX_TOTAL)
+                    });
+                true
+            }
             (Table::Rules, "allow_automatic", Value::Bool(on)) => {
                 self.policy.automatic = on;
                 true
@@ -929,7 +1411,10 @@ impl Reader {
                 self.policy.repos.user_repos = on;
                 true
             }
-            (Table::PluginRepos, "allowed_keys", Value::Array(keys)) => self.allowed_keys(&keys),
+            // A bad entry leaves the list unset: then no key is allowed.
+            (Table::PluginRepos, "allowed_keys", Value::Array(keys)) => {
+                distinct_list(&keys, key_line, &mut self.policy.repos.allowed_keys)
+            }
             // SSH tunnels
             (Table::Tunnels, key, value) => self.policy.tunnels.apply(key, value),
             // Input editor
@@ -945,6 +1430,43 @@ impl Reader {
                 self.policy.recording = on;
                 true
             }
+            // Persistent sessions
+            (Table::Sessions, "persistent", Value::Bool(on)) => {
+                self.policy.persistent_sessions = on;
+                true
+            }
+            // Shared ssh connections
+            (Table::Ssh, "connection_sharing", Value::Bool(on)) => {
+                self.policy.connection_sharing = on;
+                true
+            }
+            // tmux integration
+            (Table::Tmux, "enabled", Value::Bool(on)) => {
+                self.policy.tmux = on;
+                true
+            }
+            // AI assistant
+            (Table::Ai, "enabled", Value::Bool(on)) => {
+                self.policy.ai.enabled = on;
+                true
+            }
+            (Table::Ai, "agent", Value::Bool(on)) => {
+                self.policy.ai.agent = on;
+                true
+            }
+            // Classification levels
+            (Table::Ai, key, value) if key != "enabled" => self.policy.ai.apply(key, value),
+            // Pane VPN
+            (Table::Vpn, key, value) => self.policy.vpn.apply(key, value),
+            // Remote access
+            (Table::Remote, key, value) => {
+                // One table, three owners: the sharing's keys, the devices', the paths'.
+                self.policy.sharing.apply(key, value.clone())
+                    || self.policy.remote_devices.apply(key, value.clone())
+                    || self.policy.remote.apply(key, value)
+            }
+            // Team library
+            (Table::Library, key, value) => self.policy.library.apply(key, value),
             _ => false,
         };
         if !understood {
@@ -1021,22 +1543,6 @@ impl Reader {
             }
             _ => draft.bad = true,
         }
-    }
-
-    /// `allowed_keys`; false if an entry is not a key line (then no key is allowed).
-    fn allowed_keys(&mut self, keys: &[String]) -> bool {
-        let mut list: Vec<String> = Vec::new();
-        for key in keys {
-            let key = key.trim();
-            if !repo::key_ok(key) {
-                return false;
-            }
-            if !list.iter().any(|known| known == key) {
-                list.push(key.to_owned());
-            }
-        }
-        self.policy.repos.allowed_keys = Some(list);
-        true
     }
 
     fn repo_entry(&mut self, key: &str, value: Value) {
@@ -1165,6 +1671,20 @@ pub fn parse(text: &str) -> Parsed {
                     "input_editor" => Table::InputEditor,
                     // Evidence logs
                     "recording" => Table::Recording,
+                    // Persistent sessions
+                    "sessions" => Table::Sessions,
+                    // Shared ssh connections
+                    "ssh" => Table::Ssh,
+                    // tmux integration
+                    "tmux" => Table::Tmux,
+                    // AI assistant
+                    "ai" => Table::Ai,
+                    // Pane VPN
+                    "vpn" => Table::Vpn,
+                    // Remote access
+                    "remote" => Table::Remote,
+                    // Team library
+                    "library" => Table::Library,
                     _ => Table::Unknown,
                 };
                 if table == Table::Unknown {
@@ -1444,6 +1964,55 @@ pub fn init() {
     let _ = loaded();
 }
 
+/// What the policy file says about kept shells now (see [`fresh_sessions_verdict`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionsVerdict {
+    /// No policy, or one in effect that allows them.
+    Allowed,
+    /// The file is there but cannot be used now (a broken line, unreadable, too large, not
+    /// UTF-8): no new shells, but nothing says the running ones must end.
+    Unusable,
+    /// A policy in effect that forbids them (`[sessions] persistent = false`, or an invalid
+    /// value of that key).
+    Forbidden,
+}
+
+/// The verdict of a loaded policy on kept shells.
+pub(crate) fn sessions_verdict(loaded: &Loaded) -> SessionsVerdict {
+    match loaded.status {
+        Status::Strictest(_) => SessionsVerdict::Unusable,
+        _ if loaded.policy.persistent_sessions => SessionsVerdict::Allowed,
+        _ => SessionsVerdict::Forbidden,
+    }
+}
+
+/// What the policy says about kept shells as the file says now: the session service reads it
+/// at every connection and every few seconds, while [`current`] is the policy of the process
+/// start. Tests and fuzzing never read the system file ([`current`]).
+pub fn fresh_sessions_verdict() -> SessionsVerdict {
+    #[cfg(not(any(test, fuzzing)))]
+    {
+        sessions_verdict(&load(&Source::system()))
+    }
+    #[cfg(any(test, fuzzing))]
+    {
+        sessions_verdict(loaded())
+    }
+}
+
+/// The whole policy as the file says now (the session service's remote end looks at it every
+/// second, see [`fresh_sessions_verdict`]); a file that cannot be used gives the strictest.
+pub fn fresh() -> Policy {
+    #[cfg(not(any(test, fuzzing)))]
+    {
+        load(&Source::system()).policy
+    }
+    #[cfg(any(test, fuzzing))]
+    {
+        loaded().policy.clone()
+    }
+}
+
 /// The policy in effect (cheap: one pointer load after the start).
 pub fn current() -> &'static Policy {
     &loaded().policy
@@ -1640,6 +2209,52 @@ mod tests {
         assert_eq!(parsed.policy, Policy::unrestricted());
     }
 
+    /// The (table, key) pairs of the `toml` blocks of a text; `# key = …` lines count too.
+    fn documented_keys(text: &str) -> BTreeSet<(String, String)> {
+        let mut keys = BTreeSet::new();
+        let (mut in_block, mut table) = (false, String::new());
+        for line in text.lines() {
+            if line.starts_with("```") {
+                in_block = !in_block && line == "```toml";
+                continue;
+            }
+            let line = line.trim_start_matches('#').trim();
+            if line.starts_with('[') {
+                table = line.trim_matches(|c| c == '[' || c == ']').to_owned();
+            } else if let Some((key, _)) = line.split_once(" = ") {
+                let named =
+                    !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+                if named && (in_block || !text.contains("```")) {
+                    keys.insert((table.clone(), key.to_owned()));
+                }
+            }
+        }
+        keys
+    }
+
+    #[test]
+    fn the_example_file_shows_every_documented_key() {
+        let example = documented_keys(include_str!("../packaging/policy.example.toml"));
+        let missing: Vec<_> = documented_keys(include_str!("../docs/policy.md"))
+            .into_iter()
+            .filter(|key| !example.contains(key))
+            .collect();
+        assert_eq!(missing, Vec::<(String, String)>::new());
+    }
+
+    #[test]
+    fn the_plugin_store_limit_is_only_ever_lowered() {
+        let limit = |text: &str| parse(text).policy.plugin_store_limit();
+        assert_eq!(limit(""), crate::plugin::store::MAX_TOTAL);
+        assert_eq!(limit("[plugins]\nstore_mib = 4\n"), 4 << 20);
+        assert_eq!(limit("[plugins]\nstore_mib = 0\n"), 0);
+        assert_eq!(
+            limit("[plugins]\nstore_mib = 999999999999\n"),
+            crate::plugin::store::MAX_TOTAL
+        );
+        assert_eq!(limit("[plugins]\nstore_mib = \"big\"\n"), 0);
+    }
+
     #[test]
     fn an_empty_file_restricts_nothing() {
         for text in ["", "\n\n# only a comment\n", "\u{feff}version = 1\n"] {
@@ -1682,11 +2297,22 @@ mod tests {
                 ]),
                 automatic: false,
                 plugin_rules: false,
+                plugin_store: crate::plugin::store::MAX_TOTAL,
                 updates: Updates::Notice,
                 repos: RepoPolicy::unrestricted(),
+                trust: TrustPolicy::unrestricted(),
                 tunnels: TunnelRules::unrestricted(),
                 editor_history: HistoryMode::File,
                 recording: true,
+                persistent_sessions: true,
+                connection_sharing: true,
+                tmux: true,
+                ai: AiPolicy::unrestricted(),
+                vpn: VpnRules::unrestricted(),
+                remote: RemoteRules::unrestricted(),
+                sharing: crate::remote::share::policy::SharePolicy::unrestricted(),
+                remote_devices: DeviceRules::unrestricted(),
+                library: LibraryRules::unrestricted(),
             }
         );
         assert!(!parsed.policy.right_allowed(Right::Network));
@@ -1753,7 +2379,7 @@ mod tests {
     fn invalid_values_make_that_setting_strictest() {
         let open = Policy::unrestricted;
         let all_denied: BTreeSet<Right> = Right::ALL.into_iter().collect();
-        let cases: [(&str, &str, Policy); 8] = [
+        let cases: [(&str, &str, Policy); 9] = [
             (
                 "[plugins]\nenabled = \"no\"\n",
                 "enabled",
@@ -1791,6 +2417,14 @@ mod tests {
                 "allow_automatic",
                 Policy {
                     automatic: false,
+                    ..open()
+                },
+            ),
+            (
+                "[plugins]\nstore_mib = -1\n",
+                "store_mib",
+                Policy {
+                    plugin_store: 0,
                     ..open()
                 },
             ),
@@ -2274,6 +2908,40 @@ mod tests {
     }
 
     #[test]
+    fn only_a_policy_in_effect_forbids_kept_shells() {
+        let verdict = |text: &[u8]| {
+            let tmp = tree(text);
+            sessions_verdict(&load(&Source::at(&tmp.0, euid())))
+        };
+        assert_eq!(verdict(b""), SessionsVerdict::Allowed);
+        assert_eq!(
+            verdict(b"[updates]\nmode = \"off\"\n"),
+            SessionsVerdict::Allowed
+        );
+        assert_eq!(
+            verdict(b"[sessions]\npersistent = false\n"),
+            SessionsVerdict::Forbidden
+        );
+        assert_eq!(
+            verdict(b"[sessions]\npersistent = 1\n"),
+            SessionsVerdict::Forbidden
+        );
+        // A typo elsewhere, or a file that cannot be read now: no new shells, but the running
+        // ones are not ended for it.
+        assert_eq!(
+            verdict(b"[updates]\nmode = \"off\"\nwhat?\n"),
+            SessionsVerdict::Unusable
+        );
+        assert_eq!(verdict(b"version = 1\n\xff\n"), SessionsVerdict::Unusable);
+        // No file, or one that is not trusted: nothing is restricted.
+        let tmp = TempDir::new();
+        assert_eq!(
+            sessions_verdict(&load(&Source::at(&tmp.0, euid()))),
+            SessionsVerdict::Allowed
+        );
+    }
+
+    #[test]
     fn a_trusted_file_that_cannot_be_used_gives_the_strictest_settings() {
         let check = |text: &[u8], expected: Unusable| {
             let tmp = tree(text);
@@ -2365,6 +3033,65 @@ mod tests {
         assert_eq!(values[0], "Not allowed");
         assert_eq!(values[2], "None");
         assert_eq!(values[5], "Not checked");
+    }
+
+    // ---- Trusted plugin sources ----
+
+    #[test]
+    fn trusted_sources_are_open_by_default_and_can_be_limited_or_forbidden() {
+        let open = Policy::unrestricted();
+        assert!(open.trust_allowed() && !open.locked(Locked::TrustedSources));
+        assert!(open.repo_trust_allowed("https://x.example/") && open.key_trust_allowed(KEY_A));
+        let limited = policy_of(&format!(
+            "[plugins]\ntrusted_repos = [\"https://Plugins.Example.com/patina\"]\ntrusted_keys = [\" {KEY_A} \"]\n"
+        ));
+        assert!(limited.repo_trust_allowed("https://plugins.example.com/patina/"));
+        assert!(!limited.repo_trust_allowed("https://x.example/"));
+        assert!(limited.key_trust_allowed(KEY_A) && !limited.key_trust_allowed(KEY_B));
+        let row = |policy: &Policy| {
+            policy
+                .summary()
+                .into_iter()
+                .find(|(label, _)| label == "Trusted plugin sources")
+                .map(|(_, value)| value)
+                .unwrap()
+        };
+        assert_eq!(row(&open), "Allowed");
+        assert_eq!(
+            row(&limited),
+            "Only these: https://plugins.example.com/patina/; …u70pmE91"
+        );
+        let off = policy_of("[plugins]\ntrusted_sources = false\n");
+        assert!(!off.trust_allowed() && off.locked(Locked::TrustedSources));
+        assert!(!off.repo_trust_allowed("https://x.example/") && !off.key_trust_allowed(KEY_A));
+        assert_eq!(row(&off), "Not allowed");
+        // Plugins off: nothing is trusted either.
+        let no_plugins = policy_of("[plugins]\nenabled = false\n");
+        assert!(!no_plugins.trust_allowed());
+        // A value that is not understood makes the setting strictest.
+        for (text, check) in [
+            ("[plugins]\ntrusted_sources = \"yes\"\n", "trusted_sources"),
+            (
+                "[plugins]\ntrusted_repos = [\"http://a.example/\"]\n",
+                "trusted_repos",
+            ),
+            ("[plugins]\ntrusted_keys = [\"RWQ\"]\n", "trusted_keys"),
+        ] {
+            let parsed = parse(text);
+            assert_eq!(
+                parsed.problems,
+                [Problem::Invalid {
+                    line: 2,
+                    key: check.into()
+                }]
+            );
+            let trust = &parsed.policy.trust;
+            assert!(
+                !trust.sources || trust.repos == Some(Vec::new()) || trust.keys == Some(Vec::new()),
+                "{text}"
+            );
+        }
+        assert!(!Policy::strictest().trust_allowed());
     }
 
     // ---- Plugin repositories ----
@@ -2920,6 +3647,225 @@ mod tests {
         // An unknown key in the table is reported and changes nothing.
         let parsed = parse("[recording]\nforce = true\n");
         assert!(parsed.policy.recording_allowed());
+        assert_eq!(parsed.problems.len(), 1);
+    }
+
+    #[test]
+    fn persistent_sessions_can_be_forbidden_and_never_forced() {
+        assert!(Policy::unrestricted().persistent_sessions_allowed());
+        assert!(!Policy::strictest().persistent_sessions_allowed());
+        let policy = policy_of("[sessions]\npersistent = false\n");
+        assert!(!policy.persistent_sessions_allowed());
+        assert!(policy.locked(Locked::PersistentSessions));
+        assert!(policy
+            .summary()
+            .contains(&("Persistent sessions".to_owned(), "Not allowed".to_owned())));
+        let policy = policy_of("[sessions]\npersistent = true\n");
+        assert_eq!(policy, Policy::unrestricted());
+        assert!(!policy.locked(Locked::PersistentSessions));
+        // An invalid value takes them away.
+        let parsed = parse("[sessions]\npersistent = 1\n");
+        assert_eq!(parsed.broken, None);
+        assert!(!parsed.policy.persistent_sessions_allowed());
+        assert_eq!(
+            parsed.problems,
+            [Problem::Invalid {
+                line: 2,
+                key: "persistent".to_owned(),
+            }]
+        );
+        // The service asks the policy of this thread in tests.
+        set_policy_for_test(policy_of("[sessions]\npersistent = false\n"));
+        assert_eq!(fresh_sessions_verdict(), SessionsVerdict::Forbidden);
+        set_policy_for_test(Policy::unrestricted());
+        assert_eq!(fresh_sessions_verdict(), SessionsVerdict::Allowed);
+    }
+
+    #[test]
+    fn shared_ssh_connections_can_be_switched_off_and_never_on() {
+        assert!(Policy::unrestricted().connection_sharing);
+        assert!(!Policy::strictest().connection_sharing);
+        let policy = policy_of("[ssh]\nconnection_sharing = false\n");
+        assert!(!policy.connection_sharing);
+        assert_eq!(
+            policy,
+            Policy {
+                connection_sharing: false,
+                ..Policy::unrestricted()
+            }
+        );
+        assert!(policy.summary().contains(&(
+            "Shared ssh connections".to_owned(),
+            "Not allowed".to_owned()
+        )));
+        let policy = policy_of("[ssh]\nconnection_sharing = true\n");
+        assert_eq!(policy, Policy::unrestricted());
+        assert!(Policy::unrestricted()
+            .summary()
+            .contains(&("Shared ssh connections".to_owned(), "Allowed".to_owned())));
+        // An invalid value takes it away.
+        let parsed = parse("[ssh]\nconnection_sharing = \"yes\"\n");
+        assert_eq!(parsed.broken, None);
+        assert!(!parsed.policy.connection_sharing);
+        assert_eq!(
+            parsed.problems,
+            [Problem::Invalid {
+                line: 2,
+                key: "connection_sharing".to_owned(),
+            }]
+        );
+        // An unknown key in the table is reported and changes nothing.
+        let parsed = parse("[ssh]\ncontrol_persist = 60\n");
+        assert!(parsed.policy.connection_sharing);
+        assert_eq!(parsed.problems.len(), 1);
+    }
+
+    #[test]
+    fn the_ai_assistant_can_be_switched_off_and_never_on() {
+        assert!(Policy::unrestricted().ai_allowed());
+        assert!(!Policy::strictest().ai_allowed());
+        let policy = policy_of("[ai]\nenabled = false\n");
+        assert!(!policy.ai_allowed());
+        assert!(policy
+            .summary()
+            .contains(&("AI assistant".to_owned(), "Not allowed".to_owned())));
+        assert!(policy_of("[ai]\nenabled = true\n").ai_allowed());
+        // Not understood: as strict as possible.
+        assert!(!parse("[ai]\nenabled = \"yes\"\n").policy.ai_allowed());
+    }
+
+    #[test]
+    fn the_ai_agent_mode_can_be_switched_off_alone() {
+        assert!(Policy::unrestricted().ai_agent_allowed());
+        assert!(!Policy::strictest().ai_agent_allowed());
+        let policy = policy_of("[ai]\nagent = false\n");
+        assert!(policy.ai_allowed());
+        assert!(!policy.ai_agent_allowed());
+        assert!(policy
+            .summary()
+            .contains(&("AI agent mode".to_owned(), "Not allowed".to_owned())));
+        // Without the assistant there is no agent either.
+        assert!(!policy_of("[ai]\nenabled = false\n").ai_agent_allowed());
+        // Not understood: as strict as possible.
+        assert!(!parse("[ai]\nagent = 1\n").policy.ai_agent_allowed());
+    }
+
+    #[test]
+    fn the_ai_policy_holds_providers_levels_and_redaction() {
+        use crate::evidence::redact::Category;
+        let policy = policy_of(
+            "[ai]\nproviders = [\"ai.example.org\", \"localhost:11434\", \"*.corp.example\"]\n\
+             levels = true\nlevel_names = [\"open\", \"restricted\", \"closed\"]\n\
+             redact = true\nredact_categories = [\"secret\", \"ip\"]\n",
+        );
+        let ai = &policy.ai;
+        assert!(ai.enabled);
+        assert!(ai.provider_allowed("ai.example.org", 443));
+        assert!(ai.provider_allowed("localhost", 11434));
+        assert!(ai.provider_allowed("llm.corp.example", 443));
+        assert!(!ai.provider_allowed("api.openai.com", 443));
+        assert!(!ai.provider_allowed("localhost", 443));
+        assert_eq!(ai.levels, Some(true));
+        assert_eq!(
+            ai.level_names.as_deref(),
+            Some(
+                &[
+                    "open".to_owned(),
+                    "restricted".to_owned(),
+                    "closed".to_owned()
+                ][..]
+            )
+        );
+        assert_eq!(ai.redact, Some(true));
+        assert_eq!(
+            ai.redact_categories,
+            Some(vec![Category::Secret, Category::Ip])
+        );
+        let summary = policy.summary();
+        for row in [
+            (
+                "AI providers",
+                "ai.example.org, localhost:11434, *.corp.example",
+            ),
+            ("AI classification levels", "Always on"),
+            ("AI level names", "open, restricted, closed"),
+            ("AI redaction", "Always on"),
+            ("AI redaction covers", "Tokens and passwords, IP addresses"),
+        ] {
+            assert!(
+                summary.contains(&(row.0.to_owned(), row.1.to_owned())),
+                "{row:?}: {summary:?}"
+            );
+        }
+        // Held off is held off; nothing set: nothing held, no rows.
+        let off = policy_of("[ai]\nlevels = false\nredact = false\nproviders = []\n").ai;
+        assert_eq!((off.levels, off.redact), (Some(false), Some(false)));
+        assert!(
+            !off.provider_allowed("localhost", 11434),
+            "an empty list allows none"
+        );
+        assert_eq!(policy_of("[ai]\nenabled = true\n"), Policy::unrestricted());
+        assert!(!Policy::unrestricted()
+            .summary()
+            .iter()
+            .any(|(label, _)| label.starts_with("AI ")
+                && label != "AI assistant"
+                && label != "AI agent mode"));
+        // Not understood: as strict as possible (levels on, everything redacted, no provider).
+        for (text, check) in [
+            ("[ai]\nproviders = [\"bad host!\"]\n", 0),
+            ("[ai]\nlevel_names = [\"one\"]\n", 1),
+            ("[ai]\nredact_categories = [\"faces\"]\n", 2),
+            ("[ai]\nlevels = \"yes\"\n", 1),
+        ] {
+            let parsed = parse(text);
+            assert_eq!(parsed.broken, None, "{text}");
+            assert_eq!(parsed.problems.len(), 1, "{text}");
+            let ai = parsed.policy.ai;
+            match check {
+                0 => assert_eq!(ai.providers, Some(Vec::new())),
+                1 => assert_eq!(ai.levels, Some(true)),
+                _ => assert_eq!(
+                    (ai.redact, ai.redact_categories),
+                    (Some(true), Some(Category::ALL.to_vec()))
+                ),
+            }
+        }
+        let strictest = AiPolicy::strictest();
+        assert_eq!(
+            (strictest.levels, strictest.redact),
+            (Some(true), Some(true))
+        );
+    }
+
+    #[test]
+    fn the_tmux_integration_can_be_switched_off_and_never_on() {
+        assert!(Policy::unrestricted().tmux_allowed());
+        assert!(!Policy::strictest().tmux_allowed());
+        let policy = policy_of("[tmux]\nenabled = false\n");
+        assert!(!policy.tmux_allowed());
+        assert!(policy
+            .summary()
+            .contains(&("tmux integration".to_owned(), "Not allowed".to_owned())));
+        let policy = policy_of("[tmux]\nenabled = true\n");
+        assert_eq!(policy, Policy::unrestricted());
+        assert!(Policy::unrestricted()
+            .summary()
+            .contains(&("tmux integration".to_owned(), "Allowed".to_owned())));
+        // An invalid value takes it away.
+        let parsed = parse("[tmux]\nenabled = \"yes\"\n");
+        assert_eq!(parsed.broken, None);
+        assert!(!parsed.policy.tmux_allowed());
+        assert_eq!(
+            parsed.problems,
+            [Problem::Invalid {
+                line: 2,
+                key: "enabled".to_owned(),
+            }]
+        );
+        // An unknown key in the table is reported and changes nothing.
+        let parsed = parse("[tmux]\nsession = \"x\"\n");
+        assert!(parsed.policy.tmux_allowed());
         assert_eq!(parsed.problems.len(), 1);
     }
 }

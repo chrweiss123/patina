@@ -270,11 +270,15 @@ pub enum Scope {
     PasteConfirm,
     RunConfirm,
     LinkConfirm,
+    /// The question whether a paired device may connect.
+    RemoteConfirm,
     /// The question before a snippet goes to panes it is not meant for.
     SnippetScopeConfirm,
     WhatsNew,
     Bars,
     SnippetCard,
+    /// The confirmation before a runbook step runs.
+    RunbookCard,
     /// The question before protected tabs are closed.
     CloseConfirm,
     /// The question before a group action ends running connections.
@@ -285,6 +289,14 @@ pub enum Scope {
     Tunnels,
     /// The card "Evidence logs".
     EvidenceLogs,
+    /// The table view of a command block's output.
+    Table,
+    /// The card "Documentation from command blocks".
+    Docs,
+    /// The card of watch mode.
+    Watch,
+    /// The card "Case file".
+    Case,
 }
 
 /// What a control sends when it is activated or adjusted.
@@ -1316,7 +1328,7 @@ mod tests {
     #[test]
     fn the_ring_frame_builds_in_both_states_and_keeps_its_size_rule() {
         for focused in [false, true] {
-            let element: Element<'_, ()> = ring(iced::widget::text("x"), focused, 8.0);
+            let element: Element<'_, ()> = ring(crate::present_view::text("x"), focused, 8.0);
             assert_eq!(element.as_widget().size().width, Length::Shrink);
             let element: Element<'_, ()> = ring(iced::widget::space::horizontal(), focused, 8.0);
             assert_eq!(element.as_widget().size().width, Length::Fill);

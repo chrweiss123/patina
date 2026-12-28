@@ -25,6 +25,14 @@
 
 #[path = "../../src"]
 mod patina {
+    pub mod ai {
+        pub mod client;
+        pub mod confluence;
+        pub mod extract;
+        pub mod gate;
+        pub mod levels;
+        pub mod provider;
+    }
     pub mod anim;
     pub mod blocks;
     pub mod bookmarks;
@@ -35,6 +43,8 @@ mod patina {
     pub mod broadcast_menu;
     pub mod broadcast_saved;
     pub mod capture;
+    pub mod case;
+    pub mod case_card;
     pub mod changelog;
     pub mod cleantext;
     pub mod clock;
@@ -42,7 +52,9 @@ mod patina {
     pub mod compare;
     pub mod config;
     pub mod connection;
+    pub mod conntype;
     pub mod copyfmt;
+    pub mod cpu_time;
     pub mod crashlog;
     pub mod divider;
     pub mod editor;
@@ -52,6 +64,7 @@ mod patina {
     pub mod focus;
     pub mod fonts;
     pub mod formats;
+    pub mod git_info;
     pub mod graphics;
     pub mod group;
     pub mod guard;
@@ -69,10 +82,12 @@ mod patina {
     pub mod keys;
     pub mod kitty_keys;
     pub mod layouts;
+    pub mod library;
     pub mod linkcard;
     pub mod links;
     pub mod listwindow;
     pub mod logging;
+    pub mod loghl;
     pub mod menu;
     pub mod meter;
     pub mod mouse_report;
@@ -85,41 +100,96 @@ mod patina {
     pub mod panedrag;
     pub mod panelayout;
     pub mod panename;
+    pub mod persist_client;
+    pub mod persist_daemon;
+    pub mod persist_proto;
+    pub mod persist_ring;
+    pub mod persist_sock;
     pub mod picker;
     pub mod plugin;
+    pub mod plugin_display;
+    pub mod plugin_net;
     pub mod policy;
     pub mod portal;
+    pub mod present;
+    pub mod present_settings;
+    pub mod present_view;
     pub mod profile_menu;
     pub mod profiles;
     pub mod progress;
     pub mod recorder;
+    pub mod remote {
+        pub mod devices {
+            pub mod access;
+            pub mod book;
+            pub mod brake;
+            pub mod evidence;
+            pub mod fido;
+            pub mod keys;
+            pub mod page;
+            pub mod pairing;
+            pub mod policy;
+            pub mod qr;
+        }
+        // The relay list, the policy keys and the settings sections of the paths (the
+        // connections need the relay client and the keyring, which the fuzz crate does not
+        // build).
+        pub mod paths {
+            pub mod page;
+            pub mod policy;
+            pub mod relays;
+            pub mod shell_proto;
+        }
+        // Live sharing without the application side (`app.rs`, `lock.rs`, `status.rs`).
+        pub mod share {
+            pub mod command;
+            pub mod hub;
+            pub mod policy;
+            pub mod proto;
+            pub mod screen;
+            pub mod settings;
+        }
+    }
     pub mod recovery;
     pub mod render_mode;
     pub mod rule_form;
     pub mod rules;
     pub mod rules_suggest;
+    pub mod runbook;
     pub mod schemes;
     pub mod search;
+    pub mod search_index;
     pub mod selection_text;
+    pub mod semsearch;
+    pub mod serial;
+    pub mod serial_port;
     pub mod session;
     pub mod session_state;
+    pub mod settings_ai;
+    pub mod settings_ai_levels;
+    pub mod settings_conn;
     pub mod settings_editor;
     pub mod settings_extras;
     pub mod settings_hosts;
     pub mod settings_index;
     pub mod settings_keys;
     pub mod settings_layouts;
+    pub mod settings_library;
     pub mod settings_meter;
     pub mod settings_pages;
     pub mod settings_plugins;
     pub mod settings_policy;
     pub mod settings_profiles;
     pub mod settings_rules;
+    pub mod settings_search;
     pub mod settings_selections;
     pub mod settings_snippets;
     pub mod settings_transfer;
     pub mod settings_tunnels;
     pub mod settings_ui;
+    pub mod settings_vpn;
+    pub mod settings_workspaces;
+    pub mod sftp;
     pub mod shell_modes;
     pub mod shellint;
     pub mod snippet_card;
@@ -128,6 +198,7 @@ mod patina {
     pub mod startup;
     pub mod subprocess;
     pub mod tabdrag;
+    pub mod table;
     pub mod tabmenu;
     pub mod tap;
     pub mod theme;
@@ -135,6 +206,8 @@ mod patina {
     pub mod ticker;
     pub mod tip;
     pub mod titlebar;
+    pub mod tmux_cm;
+    pub mod tmux_layout;
     pub mod toast;
     pub mod transfer;
     pub mod tunnel_list;
@@ -145,28 +218,53 @@ mod patina {
     pub mod userhost;
     pub mod ustar;
     pub mod view;
+    pub mod vpn;
     pub mod whatsnew;
+    pub mod workspaces;
 }
 
 pub(crate) use patina::*;
 
+mod ai_replies;
 mod blocks_marks;
 mod broadcasting;
+mod case_files;
+mod confluence_pages;
 mod editor_input;
 mod evidence_files;
 mod export;
 mod files;
 mod images;
 mod input;
+mod ioc_lists;
 mod keyboard;
+mod library_files;
+mod link;
 mod plugin_files;
+mod plugin_forms;
+mod plugin_stores;
 mod readings;
+mod relay_paths;
 mod rule_files;
+mod runbooks;
+mod search_indexes;
+mod serial_files;
+mod sessions;
+mod sftp_replies;
+mod share;
+mod shell_messages;
 mod stream;
+mod table_view;
+mod tmux;
 mod tunnel_files;
+mod wireguard;
+mod workspace_file;
 
+pub use ai_replies::ai_reply;
 pub use blocks_marks::blocks;
 pub use broadcasting::{broadcast_filter, compare_output};
+pub use case_files::case_file;
+pub use confluence_pages::confluence_storage;
 pub use editor_input::editor_input;
 pub use evidence_files::{evidence_log, redact};
 pub use export::export_file;
@@ -176,11 +274,29 @@ pub use files::{
 };
 pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
+pub use ioc_lists::ioc_list;
 pub use keyboard::kitty_keys;
+pub use library_files::{library_conflict, library_manifest};
+pub use link::{link_handshake, link_pairing, link_protocol};
 pub use plugin_files::{
     plugin_archive, plugin_fetch, plugin_index, plugin_manifest, plugin_output, plugin_settings,
+    plugin_ui_tree,
 };
+pub use plugin_forms::plugin_form;
+pub use plugin_stores::plugin_store;
 pub use readings::meter;
+pub use relay_paths::{relay_invite, relays_toml};
 pub use rule_files::{rule_placeholders, rules_toml};
+pub use runbooks::runbook_parser;
+pub use search_indexes::search_index;
+pub use serial_files::serial_profile;
+pub use sessions::session_protocol;
+pub use sftp_replies::sftp_replies;
+pub use share::share_messages;
+pub use shell_messages::shell_messages;
 pub use stream::terminal;
+pub use table_view::table_parser;
+pub use tmux::tmux_control;
 pub use tunnel_files::tunnels_toml;
+pub use wireguard::wireguard_conf;
+pub use workspace_file::workspace_file;

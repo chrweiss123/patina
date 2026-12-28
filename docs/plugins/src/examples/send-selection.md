@@ -4,9 +4,10 @@
 selected text into the next pane of the tab, or back into the active pane, as its settings field
 says. It never presses Enter.
 
-**Shows:** a `[[command]]`, `screen.read` and `pane.send`, `sendable()`, a choice field.
-**Rights:** `palette`, `screen.read`, `pane.send`, `status`. Reading the screen and typing make
-it a **powerful** plugin: Patina marks it everywhere, and both rights start off.
+**Shows:** a `[[command]]`, `screen.read` and `pane.send`, `sendable()`, a notice, a choice
+field.
+**Rights:** `palette`, `screen.read`, `pane.send`. Reading the screen and typing make it a
+**powerful** plugin: Patina marks it everywhere.
 
 ## The manifest
 
@@ -14,6 +15,7 @@ it a **powerful** plugin: Patina marks it everywhere, and both rights start off.
 {{#include ../../../../examples/plugins/send-selection/manifest.toml}}
 ```
 
+- `api = 3` for the notice; without it the plugin would need the right `status` for a hint.
 - One command with the id `send-selection`.
 - One settings field `target`, a choice of `next` and `active` with labels in English and German.
   The settings page shows it as a segmented control.
@@ -22,12 +24,12 @@ it a **powerful** plugin: Patina marks it everywhere, and both rights start off.
 
 **Only the user starts it.** The plugin reads the selection only in a `command` call, and Patina
 only puts it into that request when the plugin has `screen.read`. Without the right, or without
-a selection, `request.selection()` is `None`, and the plugin says so in the header instead of
-guessing:
+a selection, `request.selection()` is `None`, and the plugin says so in a notice instead of
+guessing (a notice needs no right; an error answer would be wrong, since nothing went wrong):
 
 ```rust
 let Some(text) = request.selection().and_then(sendable) else {
-    return Response::status("Nothing selected", 5);
+    return Response::notice(Notice::new("Nothing selected", Level::Info).secs(5));
 };
 ```
 

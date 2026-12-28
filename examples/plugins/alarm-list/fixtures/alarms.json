@@ -1,0 +1,8 @@
+{"alarms": [
+  {"id": "a-1001", "host": "db-1.example.com", "severity": "critical", "source": "postgresql", "text": "Replication lag over 5 minutes", "since": 1767225600},
+  {"id": "a-1002", "host": "db-2.example.com", "severity": "critical", "source": "disk", "text": "Disk /var 98 % full", "since": 1767222000},
+  {"id": "a-1003", "host": "web-1.example.com", "severity": "major", "source": "nginx", "text": "5xx rate over 2 %", "since": 1767228000},
+  {"id": "a-1004", "host": "backup-1.example.com", "severity": "minor", "source": "backup", "text": "Last backup older than 26 hours", "since": 1767200000},
+  {"id": "a-1005", "host": "test-1.example.com", "severity": "info", "source": "cron", "text": "Test job finished with warnings", "since": 1767229000},
+  {"id": "a-1006", "host": "cam-7.example.com", "severity": "major", "source": "camera", "text": "No picture since 10 minutes", "since": 1767228600}
+]}

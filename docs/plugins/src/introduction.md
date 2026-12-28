@@ -10,7 +10,7 @@ the [README](https://github.com/chrweiss123/patina#plugins) are enough.
 
 ## What a plugin can do
 
-Each of these needs a [right](rights.md) that the user grants one by one:
+Each of these needs a [right](rights.md); the user confirms the list once, at install:
 
 - add commands to the command palette,
 - show a short hint in the header,
@@ -19,26 +19,36 @@ Each of these needs a [right](rights.md) that the user grants one by one:
 - fetch data over HTTPS from servers the user approved, with an API token from the keyring,
 - share data with other plugins in channels,
 - take part in the user's rules: get their events, suggest new rules,
-- have settings fields that Patina turns into a settings page.
+- have settings fields that Patina turns into a settings page,
+- with API 3: show an element of its own in the header, send desktop notifications and have
+  sidebars of its own with tables, details, buttons and forms.
+
+With API 3 a plugin also gets, without a right of its own: timers at the intervals it chooses,
+the clock and the time zone, a key-value store that stays across restarts, notices (short
+messages with a button), a subtitle and a severity badge for its hosts, and a save and an open
+dialog for exports and imports. [Migration from API 2 to API 3](migration-v3.md) has the
+overview.
 
 ## What a plugin cannot do
 
-A plugin is a WebAssembly module in a sandbox. It has no files, no network, no programs, no
-clock and no randomness of its own. It never sees a token. It cannot type into a live pane, or
-into several panes at once, without the user's confirmation. [How plugins
-work](concept.md) explains the model.
+A plugin is a WebAssembly module in a sandbox. It has no files, no network, no programs and no
+randomness of its own (API 3 gets the time in every request and a store of its own, nothing
+more). It never sees a token. It reaches only the servers its manifest names that the user
+approved. It cannot type into a live pane, or into several panes at once, without the user's
+confirmation. [How plugins work](concept.md) explains the model.
 
 ## What you need
 
 - [Rust](https://rustup.rs/) with the target `wasm32-unknown-unknown` (any language that
   compiles to WebAssembly without imports works; Rust has an SDK),
-- Patina 0.12 or newer,
+- Patina 0.12 or newer (2.0 or newer for API 3),
 - [minisign](https://jedisct1.github.io/minisign/) to sign plugins (optional, recommended).
 
 ## Versions
 
-This book describes **Patina 0.12**, plugin **API 2** and the Rust SDK
-**`patina-plugin-sdk` 0.4**. Plugins written for API 1 still work. [API versions and
+This book describes **Patina 2.0**, plugin **API 3** and the
+Rust SDK **`patina-plugin-sdk` 0.6**. Plugins written for API 1 and API 2 still work,
+unchanged; the chapters say what needs API 3. [API versions and
 changes](changes.md) lists what came when.
 
 ## How this book is organised
@@ -46,9 +56,10 @@ changes](changes.md) lists what came when.
 | Part | What is in it |
 |---|---|
 | Getting started | the model and a [tutorial](tutorial.md): a working plugin in 15 minutes |
-| Reference | one topic per page: the [manifest](manifest.md), [rights](rights.md), the [calls](calls.md), [network](network.md), [settings fields](settings.md), … |
+| Reference | one topic per page: the [manifest](manifest.md), [rights](rights.md), the [calls](calls.md), [network](network.md), [settings fields](settings.md), [limits](limits.md), … |
+| API 3 | what API 3 adds: [migration](migration-v3.md), [timers](timers.md), [storage](storage.md), [larger answers](network-v3.md), [notices and the header element](display.md), [host extras](host-extras.md), [sidebars](panels.md), [forms](forms.md), [files](files.md) |
 | Shipping | [testing](testing.md), [signing](signing.md), [your own repository](repository.md), the [security checklist](checklist.md) |
-| Examples | the four [example plugins](examples/index.md), annotated |
+| Examples | the [example plugins](examples/index.md), annotated |
 
 The [API reference](api-reference.md) of the Rust SDK is generated from its source and
 published with this book.

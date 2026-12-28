@@ -5,7 +5,7 @@ keys stay in it and never reach the shell; closing it puts the focus back on the
 terminal.
 
 - **Tab / Shift+Tab** move through all controls of the dialog (and wrap around);
-  a verdigris ring shows where the focus is. It appears with the first key press
+  a coloured ring shows where the focus is. It appears with the first key press
   and scales with the interface size.
 - **Enter or Space** presses a button or flips a switch.
 - **Arrow keys** change the choice in a segmented control or the colour scheme

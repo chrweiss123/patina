@@ -3,10 +3,10 @@
 //! the notice about the renderer (see `render_mode.rs`), and the limit of panes (see
 //! `session::pane_limit`).
 
+use crate::present_view::text;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use iced::widget::text;
 use iced::{Element, Length, Task};
 
 use crate::i18n::{fill, tr};
@@ -126,6 +126,10 @@ impl App {
             self.last_saved.is_some(),
             session_state::load,
         );
+        // The kept shells came back from the session service: nothing to offer.
+        if self.persist.reattached {
+            self.recovery.offer = None;
+        }
         if previous.is_some() {
             log::info!(
                 "start: the last run did not end cleanly{}",
@@ -385,7 +389,7 @@ impl App {
     pub(crate) fn shell_start_failed(&mut self, err: &std::io::Error) {
         log::warn!("a new shell could not be started ({:?})", err.kind());
         self.add_notice(fill(
-            tr("A new shell could not be started ({reason})."),
+            tr("A new shell could not be started: {reason}"),
             &[("reason", &err.to_string())],
         ));
     }
@@ -550,7 +554,7 @@ mod tests {
 
     /// Host launches start `sh -c "read line"` instead of ssh.
     fn no_ssh(app: &mut App) {
-        app.launch_program = Some(alacritty_terminal::tty::Shell::new(
+        app.launch_program = Some(crate::session::Shell::new(
             crate::test_env::sh(),
             vec!["-c".to_owned(), "read line".to_owned()],
         ));
@@ -742,6 +746,6 @@ mod tests {
         assert!(app
             .notices
             .iter()
-            .any(|notice| notice.starts_with("A new shell could not be started (")));
+            .any(|notice| notice.starts_with("A new shell could not be started: ")));
     }
 }

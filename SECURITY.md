@@ -12,13 +12,17 @@ or built.
 
 ## Supported versions
 
-| Version | Supported |
-|---------|-----------|
-| 1.0.x   | yes       |
-| < 1.0   | no        |
+| Version                          | Supported |
+|----------------------------------|-----------|
+| 2.0.x                            | yes       |
+| 2.0.0-alpha.N, 2.0.0-beta.N      | no        |
+| 1.0.x                            | no (the update check offers 2.0; it reads the files of 1.x unchanged) |
+| < 1.0                            | no        |
 
-Only the latest release gets fixes. Please update before reporting. The
-release candidates of 1.0 (`1.0.0-rc.N`) count as `< 1.0`: update to 1.0.x.
+Only the latest release gets fixes. Please update before reporting. Alpha,
+beta and release candidate versions (`X.Y.Z-alpha.N`, `-beta.N`, `-rc.N`) are
+not releases: they are for testing. An installed pre-release of 2.0 is
+offered 2.0.0 by the update check: update to 2.0.x.
 
 ## Reporting a vulnerability
 
@@ -40,26 +44,38 @@ Plugins (see [Plugins](docs/plugins.md)) are the largest attack surface
 Patina has: code from someone else that runs inside it. They are kept small:
 
 - **Sandbox.** A plugin is a WebAssembly module run by Wasmtime 36 (LTS). It
-  gets no imports at all: no WASI, so no files, network, programs, clock or
-  randomness of its own (requests to approved servers are made by Patina on
-  its behalf, see "Network right" below). Every call runs in a fresh
-  instance, so nothing (such as screen text) carries over to a later call. A
-  call gets 32 MiB of memory, a fuel
-  budget of 5·10⁸ and a wall-clock limit of 2 seconds (epoch interruption, so
+  gets no WASI, so no files, network, programs, clock or randomness of its
+  own (requests to approved servers are made by Patina on its behalf, see
+  "Network right" below). Modules of API 1 and 2 get no imports at all; a
+  module of API 3 may import exactly the five functions of its own key-value
+  store (see "Plugin API v3 (2.0)" below). Every call runs in a fresh
+  instance; for API 1 and 2 nothing (such as screen text) carries over to a
+  later call, an API 3 plugin keeps only what it writes to its store. A
+  call gets 128 MiB of memory, a fuel
+  budget of 2·10⁹ and a wall-clock limit of 2 seconds (epoch interruption, so
   a loop of cheap but slow operations is stopped too). Input and output are
   bounded, the answer is strict JSON, traps and panics are errors. All plugins
   share one worker thread with a queue of 64 calls, started only when a plugin
   is enabled. A plugin that fails three times in a row (its own traps, invalid
   answers or time-outs) is suspended; a call that only waited behind another
   plugin and never ran counts against nobody.
-- **Rights.** A plugin asks for rights in its manifest; you grant them one by
-  one at install and can revoke each at any time. `screen.read` (the active
-  pane's screen, only when you run one of its commands) and `pane.send` start
-  off. A plugin with `screen.read` and `pane.send`, or with `screen.read` and
-  the network, is marked as **powerful** everywhere, and its palette commands
-  say which of the two it can do; the review warns when screen and network
-  together let a plugin send what a pane shows to its servers. `rule.events`
-  (sensitive, starts off) gives a plugin the events of the user's rules that
+- **Rights.** A plugin asks for rights in its manifest. At install, the
+  review lists every right, server and channel the plugin requests, all
+  pre-selected within the system policy; the user confirms the list once (and
+  may deselect items first) and can revoke any right later. An update signed
+  with the same key pre-selects only what it newly requests and keeps revoked
+  items off; an update with a different key, or an unsigned file replacing a
+  signed plugin, requires an explicit acknowledgement and starts with
+  low-risk rights only and no servers. Administrators who want stricter
+  defaults use `deny_rights` and `allowed_servers` in the system policy.
+  `screen.read` gives the active pane's screen, only when you run one of the
+  plugin's commands. A plugin with `screen.read` and `pane.send`, with `screen.read` and
+  the network, or (API 3) with `screen.read` and `channel.publish`, is marked as
+  **powerful** everywhere, and its palette commands say which it can do; the
+  review warns when screen and network together let a plugin send what a pane
+  shows to its servers, or screen and publishing let it put that into its
+  channels through its store. `rule.events`
+  (sensitive) gives a plugin the events of the user's rules that
   name it; `rule.suggest` lets it suggest rules (see "Rules" below). Both need
   manifest API 2. `files` and `programs` are known but always refused. Rights
   are checked at every action.
@@ -78,7 +94,7 @@ Patina has: code from someone else that runs inside it. They are kept small:
   inserted at once.
 - **Archive.** A `.patina-plugin` file is a strict tar subset: fixed member
   names, no paths, links or extensions, checked sizes and checksums (at most
-  8 MiB, the module 4 MiB, the manifest 64 KiB). It is installed into
+  32 MiB, the module 16 MiB, the manifest 64 KiB). It is installed into
   `$XDG_DATA_HOME/patina/plugins/<name>/` (folders 700, files 600, written
   atomically, never through links).
 - **Signatures.** Plugins can be signed with minisign. The key is remembered
@@ -91,10 +107,12 @@ Patina has: code from someone else that runs inside it. They are kept small:
   the step-down warning.
 - **Network right.** A plugin of manifest API 2 may name up to eight servers
   in `[network]` (DNS names with an optional port; no IP addresses, wildcards
-  or paths). Each server needs your approval, one by one, in the install
-  review or the plugin's details; all start off. An update signed with the
-  same key keeps the approvals; an unsigned file or another key starts with
-  every server off, and an import only suggests them. Every request is checked
+  or paths). The servers are part of the install review (pre-selected, see
+  "Rights") and can be switched off one by one there or in the plugin's
+  details. An update signed with the same key keeps the approvals; an
+  unsigned file or another key starts with every server off, and an import
+  ticks only those the other computer approved. The limits below are those of
+  API 2; API 3 raises some of them (see "Plugin API v3 (2.0)"). Every request is checked
   before it is made: HTTPS only, an approved server and port, no user
   information or fragment, GET or POST with a body of at most 16 KiB, at most
   eight headers from a short allow-list; Patina rebuilds the URL from the
@@ -129,7 +147,8 @@ Patina has: code from someone else that runs inside it. They are kept small:
   four channels of its own, always under its own name (`<plugin>.<channel>`),
   and read channels of other plugins only when you approve each channel for
   that reader. Only background calls publish, never a command or its
-  follow-ups, so screen text cannot flow into a channel. At most 16 KiB of
+  follow-ups, so with API 1 and 2 screen text cannot flow into a channel (an
+  API 3 plugin can, through its store: see "powerful" above). At most 16 KiB of
   JSON per value and one value per channel in 10 seconds; channels live in
   memory only and go when their plugin stops. A reader with the network right
   could send what it reads to its servers; that is why each channel is
@@ -170,7 +189,7 @@ example plugins); the system policy and the user can add more.
   new address), the proxy of the environment, no cookies, no compression.
   Timeouts (10 seconds to connect, 15 per read, 30 per list, key or signature,
   120 per plugin file) and size limits: the list 1 MiB, its signature and the
-  key 4 KiB, a plugin file 8 MiB, at most 500 entries per list.
+  key 4 KiB, a plugin file 32 MiB, at most 500 entries per list.
 - **Pinned key.** Adding a repository fetches its minisign key and shows it;
   if you typed the owner's key, it must match. From then on the key is pinned:
   Patina never takes a new key from the server. A list signed with another key
@@ -196,14 +215,121 @@ example plugins); the system policy and the user can add more.
 - **Plugin updates.** An update goes through the install review, which shows
   the changes: new rights, servers, channels to read and token fields, and
   what is no longer asked for. Rights of the installed version stay on when
-  the update is signed with the same key; new sensitive rights and new
-  servers start off.
+  the update is signed with the same key, and new rights and servers are
+  pre-selected; what you switched off stays off. Plugins from a trusted source
+  skip the review (see "Plugin API v3 (2.0)").
 - **Logged.** Every request is a line in the plugin action log (time,
   repository, what: key, list, signature or plugin; server, status, size,
   outcome), also one the system policy refused before it was made; never a
   path, query or body.
 - **Policy.** `[plugin_repos]` and `[[plugin_repo]]` (see "System policy"
   below) are checked again before every request.
+
+## Plugin API v3 (2.0)
+
+Plugin API 3 is made for real plugins, such as a company
+plugin that lists and filters the alarms of a monitoring system. Its stance:
+the rights are explained in the manifest and confirmed once as a list at
+install; after that there are no further questions, no confirmation per
+function or call. Limits are generous and exist only against crashes, hangs
+and filling memory or disk. What stays fixed: the WebAssembly sandbox,
+network only to the servers named in the manifest, and no plugin can crash
+Patina. Stricter settings belong in the system policy. Plugins of API 1 and 2
+keep their old limits and behave as before.
+
+- **Trusted sources.** A user can mark a plugin repository (address plus
+  pinned key) or a plugin signing key as trusted; this is an explicit action
+  with one confirmation that explains the effect. Plugins from a trusted
+  source install and update without the rights review and receive the rights,
+  servers and channels their manifest requests, minus anything the user
+  revoked for the installed version, and always within the system policy
+  (`deny_rights`, `allowed_servers`, `[[allowed_plugin]]`). Trust does not
+  weaken verification: repository indexes are still checked against the
+  pinned key, files against their entries (size, SHA-256, signing key), and
+  signatures must verify. A changed signing key, an unsigned file replacing a
+  signed plugin, and plugins from export files always get the review. Each
+  trusted install is logged per right in the action log, and the rights stay
+  visible on the plugin's tile. Administrators can disable or restrict trusted
+  sources with `[plugins] trusted_sources`, `trusted_repos` and
+  `trusted_keys`.
+- **Timers and the clock.** Timers and the clock need no right: a timer only
+  calls the plugin itself, never more often than every second or than the
+  manifest's `timer_min_interval`, and its call can do nothing beyond the
+  rights the user granted (timer calls never type into a pane). Every request
+  carries the current time and the local time zone.
+- **Larger calls.** Answers of up to 16 MiB, up to 64 actions per answer, up
+  to 120 network requests a minute (still only to the approved servers) and
+  128 MiB of memory per call are limits against crashes and loops, not new
+  powers; the 2-second time limit per call stays, and grows only with the
+  size of a large request.
+- **Network.** Plugin API 3 raises the size of network answers a plugin may
+  receive (16 MiB, up to 64 MiB if its manifest asks, shown as part of the
+  network right at install) and lets plugins choose timeouts of up to 300
+  seconds. The servers stay the approved ones of the manifest, HTTPS only, no
+  redirects, tokens only to their servers. Compressed answers are unpacked by
+  Patina within the same limit, so a gzip bomb stops at the limit. Large
+  answers raise the plugin's memory limit for that one call in proportion,
+  capped at 1 GiB; the WebAssembly sandbox and its time and fuel limits stay.
+- **Key-value store.** Plugins of API 3 may import exactly five host
+  functions, those of their own key-value store
+  (`plugin-data/<name>/store.json`, mode 600 in a 700 folder). They reach no
+  other plugin's data, no files and no network; memory passed to them is
+  bounds-checked and a bad pointer ends the call. The store needs no right: it
+  holds only what the plugin itself wrote. Limits (16 MiB per plugin, 1 KiB
+  keys) only guard against filling the disk or the memory; administrators can
+  lower them or turn stores off with `[plugins] store_mib` in the system
+  policy. Stores are written atomically without following links, kept on
+  updates (not on one from another publisher), removed with the plugin and
+  never exported.
+- **Notices, header element, desktop notifications.** Notices need no right
+  and are limited to 10 a minute per plugin; the header element belongs to the
+  right `status`; desktop notifications need the right `notify` (confirmed
+  once at install, deniable via `deny_rights` in policy.toml), are limited to
+  10 a minute, start `notify-send` without a shell with fixed options and
+  `--`, and carry no markup. Every text a plugin shows is cleaned to one line
+  without hidden characters, cut to fixed limits, always shown beside the
+  plugin's name, and masked in presentation mode (desktop notifications
+  included). Icons come only from Patina's own set. A click on a notice or
+  header element runs a plugin command only as the palette would (right
+  `palette`, only commands of the manifest).
+- **Host subtitles and badges.** They are display text only. They are made
+  one line, control, bidi and invisible characters are removed, they are cut
+  to 160/24 characters, and presentation mode masks them. They never change
+  how a host is connected, and they need no right beyond `hosts`.
+- **Sidebars.** Plugin sidebars (right `panel`) are drawn by Patina; plugins
+  never render anything themselves. A plugin answer is a JSON tree, checked
+  strictly before anything is shown: a broken tree is refused whole with the
+  place of the error, and limits on size, depth, rows and text guard against
+  crashes and hangs, not against normal use. Every text goes through
+  presentation-mode masking. Actions from a sidebar take the normal paths:
+  opening a host is validated like the host picker, and live-host protection
+  applies; text goes into the input editor and is never run without the user
+  pressing Enter; a host or another sidebar opens, a line goes into the editor
+  and a plugin command runs only in answer to something the user did in the
+  sidebar (never to a selection or typing), and only with the rights confirmed
+  at install. At most
+  8 such actions per sidebar answer. Notices, the header element, desktop
+  notifications and timers in a sidebar answer take the same paths, rights
+  and rate limits as in any other answer. The `panel` right is confirmed once
+  with the other rights at install and can be denied with `deny_rights`.
+- **Forms.** Forms are declarative: a plugin sends a JSON description that
+  Patina validates (generous limits against exhaustion: 500 fields, 5,000
+  entries per list, nesting 4 deep) and draws itself; plugins never run code
+  in the UI and only receive the values the user entered, as events.
+- **Files.** A plugin has no file-system access. The answer to a
+  user-started command or sidebar action may ask Patina to save a content or
+  to let the user open a file. Patina shows its own dialog, and nothing
+  happens without the user's confirmation there. Saving creates a new file
+  with mode 0600 and never replaces an existing file or writes through a
+  symbolic link. Opening reads only a regular file (no link is followed, no
+  pipes or devices), checked against the plugin's extensions and size limit
+  (at most 64 MiB; a file to save is bounded by the 16 MiB answer limit). The
+  plugin receives only the chosen file's name, never its path or folder.
+  Background calls cannot open the dialog, nor can the answer to a dialog the
+  user cancelled, and in presentation mode the dialog's paths and names are
+  masked. No separate right is needed because
+  every use is confirmed by the user; the `files` right for direct access
+  remains unavailable.
 
 ## SSH tunnels
 
@@ -244,14 +370,168 @@ Patina can start SSH port forwards (local `-L`, SOCKS `-D`, remote `-R`, see
   the SSH host. To rule out such listeners, leave `"remote"` out of
   `allowed_kinds`.
 
+## Persistent sessions
+
+With "Keep shells running in the background" on (off by default, see
+[Persistent sessions](docs/persistent-sessions.md)), Patina starts a session
+service (`patina --session-daemon`) that keeps the shells while no window is
+open.
+
+- **Runs as you, offline.** The service runs as your user and opens no
+  network connection, except with remote access set to "Also while Patina is
+  closed" (off by default): then it reaches your relays and the direct path
+  for your own devices only (see "Remote access, relays and live sharing
+  (2.0)"). It ends with your login, when its socket or the runtime
+  folder goes away, on SIGTERM, SIGHUP or SIGINT, when no shell and no window
+  is left, and when the system policy forbids it (read again at every
+  connection and every 5 seconds, also while no window is open; a Patina
+  started under a forbidding policy tells a running service at once). A
+  policy file that cannot be used at that moment (a line not understood,
+  unreadable, too large, not UTF-8) only refuses new connections: the running
+  shells stay until the file is fixed or forbids them.
+- **Ends with the login.** With `XDG_SESSION_ID` the service watches that
+  logind session (file gone or `STATE=closing`) if it is open when the service
+  starts. Without it (for example when started from the desktop's launcher),
+  or when it names a session that is gone or closing (left over from an
+  earlier login), it watches the user file
+  `/run/systemd/users/<uid>` and ends when the user is `lingering`, `closing`
+  or `offline`, or no session of the user's own (`CLASS=user*`, not closing)
+  is left; the user manager's and background sessions do not count. logind's
+  files are only read (no link followed, at most 4 KiB, ids checked to be
+  letters and digits), and the end must be seen twice in a row.
+- **Only your user.** Its socket is `$XDG_RUNTIME_DIR/patina/sessions.sock`
+  (folder 700, socket 600; no `/tmp` fallback, no abstract socket). The
+  service checks the peer's uid (`SO_PEERCRED`) on every connection before it
+  reads a byte and sends nothing to another user; the window checks the
+  service's uid too.
+- **Strict protocol.** Frames are bounded (64 KiB frames, 1 MiB layout, 256
+  arguments, 512 variables, 16 KiB strings, 256 shells); a malformed frame
+  closes only that connection. The protocol is fuzzed (`session_protocol`).
+  A pane connection that hangs up while the shell's input backlog is full is
+  drained (its `Kill` still counts) and let go; a pane whose own connection is
+  full ends its shell over a control connection (`KillShell`, which any
+  process of yours could already do by attaching).
+- **Same user, same reach.** Like tmux or screen, any process running as you
+  can attach to kept shells, read their output and type into them. Keep the
+  feature off if that matters; administrators can forbid it with
+  `[sessions] persistent = false`, which user settings cannot override.
+  Closing a tab, also the last one, ends its kept shells; only "Keep running",
+  SIGTERM/SIGHUP and a crash leave them for the next start.
+- **Nothing new on disk.** The kept output (at most 4 MiB per shell) and the
+  layout stay in the service's memory; its log has ids and counts only, never
+  commands or output. `session.json` never holds the ids of kept shells.
+- **Replay is inert.** Replayed output never answers terminal queries
+  (DA, DSR, colours, size), never rings the bell and never triggers rules or
+  "command finished" notices. OSC 52 stays off.
+- **Programs as before.** Programs are started directly (argument vector,
+  never through a shell), exactly as the window would have started them; host
+  and user names keep their usual checks. Inherited descriptors are closed at
+  the service's start, all sockets are close-on-exec, received descriptors use
+  `MSG_CMSG_CLOEXEC`, and shells start with an empty signal mask, so Ctrl+C
+  works in them. The service sets no umask of its own, so kept shells get
+  yours like local shells (the socket, its folder and the log keep their
+  explicit modes), and at its start it removes the AppImage and
+  startup-notification variables (`APPIMAGE`, `APPDIR`, `ARGV0`, `OWD`,
+  `DESKTOP_STARTUP_ID`, `XDG_ACTIVATION_TOKEN`), as the window does. It is
+  started without the `ICED_BACKEND` a Patina set for itself (software
+  rendering), so kept shells never inherit it.
+- **Evidence logs** do not cover the time no window was attached.
+
+## Shared ssh connections
+
+A second host pane to the same host and user reuses the open ssh connection
+(OpenSSH ControlMaster, see [Shared ssh connections](docs/ssh-sharing.md)).
+
+- **Your configuration wins.** Patina adds `-o ControlMaster=auto -o
+  ControlPath=$XDG_RUNTIME_DIR/patina/ssh/%C -o ControlPersist=<keep>` only
+  when no ssh configuration file (`~/.ssh/config` of the passwd home and of
+  `$HOME`, `/etc/ssh/ssh_config` and every file they include, also inside
+  `Match`) mentions `ControlMaster`, `ControlPath` or `ControlPersist`, and
+  only when all of them could be read for sure (bounded reads, limited depth
+  and number of files; keywords read as ssh reads them; the cases that count
+  as unreadable are listed in [Shared ssh connections](docs/ssh-sharing.md)).
+  It only reads these files and never writes them; it does not run `ssh -G`.
+- **No shell, constant options.** ssh is started directly; host and user are
+  validated as for every pane and the host comes after `--`. Patina's options
+  are constants plus the socket folder, whose path is limited to
+  `[A-Za-z0-9/._-]` and 45 bytes.
+- **Private sockets.** The socket folder `patina/ssh` in the private runtime
+  folder is created 700 and checked for owner, mode and no link; there is no
+  fallback outside `$XDG_RUNTIME_DIR`. ssh creates the sockets 600 and the
+  master accepts only clients of the same uid. Patina never touches the
+  sockets, nor your own ControlMaster sockets.
+- **Same user, same reach.** While a shared connection is open, any process
+  running as you can open sessions over it without logging in (as with
+  ssh-agent). It ends after the keep time (default 5 minutes, at most 1 hour,
+  never "forever"), at "Disconnect shared connection", and becomes unreachable
+  at logout (the runtime folder goes away). You can turn sharing off or
+  exclude host patterns; administrators can forbid it with
+  `[ssh] connection_sharing = false` (checked where the command line is
+  built). Tunnels and Teleport panes never share.
+- **Control commands only on request.** Patina runs `ssh -O exit` or
+  `ssh -O stop` (local control socket, 5 s time limit, bounded output) only on
+  "Disconnect shared connection" and on the first connection to a host after
+  a network loss whose shared connection Patina had opened in that run
+  (Reconnect, Connect, "Reconnect all", a new pane, tmux); no polling. Logs name only the reason sharing was not used, never host, user or
+  path.
+
+## tmux integration
+
+"Connect with tmux" attaches to tmux on an ssh host in control mode (see
+[tmux](docs/tmux.md)).
+
+- **One ssh process, no shell.** Each tmux connection is one ssh process,
+  started directly; host and user are validated as for every host pane and
+  come after `--`. Patina's options are the constants `-T -o BatchMode=yes -o
+  ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3` (no
+  PTY, no password prompt; a dead connection ends within about 45 s, as for
+  tunnels), preceded by the shared connection options exactly when a host
+  pane to that host would get them. A detach tmux does not answer within 5 s
+  ends the link with SIGTERM to its own ssh process group only; your own
+  ControlMaster or ControlPersist processes are never signalled.
+- **Nothing installed on the host.** The remote command is a fixed string
+  with no host or user data that only runs a tmux already installed
+  (`sh -c 'command -v tmux >/dev/null 2>&1 || exit 120; exec tmux -u -C
+  new-session -A -s patina'`, tmux 3.2 or newer) and exits with 120
+  otherwise, which Patina shows as a notice. No tmux option is set; only the
+  session `patina` is created or attached, and it keeps running after a
+  detach.
+- **Fixed commands.** Commands sent to tmux are built from fixed words, tmux
+  ids (`%N`, `@N`) and numbers only; typed and pasted text goes hex-encoded
+  (`send-keys -H`), never as tmux command text, and never with a piece left
+  out: once 1 MiB waits for ssh, the input waits (back-pressure), so tmux gets
+  exactly what the paste confirmation and the live host guard checked. Window
+  names from tmux are only shown (control and invisible characters removed,
+  bounded length).
+- **Same checks as any pane.** tmux panes go through the live host guard,
+  paste confirmation, broadcast and evidence logs (with the same redaction);
+  OSC 52 stays off. Answers to terminal queries come from tmux, not from
+  Patina. A tmux pane has no local process or PTY; closing it detaches
+  instead of killing anything. tmux tabs are never written to the session,
+  crash recovery or layouts.
+- **Bounded input.** Control-mode input is bounded (line 1 MiB, reply block
+  20,000 lines or 8 MiB, layout 64 KiB with depth 16 and 64 panes, 50
+  windows, names 256 characters, ssh error output 4 KiB) and the parsers
+  (control lines, `%output` unescaping, layouts with checksum, reply blocks)
+  are fuzzed (`tmux_control`). Input over a limit ends the connection with a
+  notice; what Patina cannot use is skipped, never acted on.
+- **Strict replies.** A reply block ends only with the `%end` or `%error` that
+  repeats its `%begin`'s time, number and flags, so text shown in a pane (which
+  `capture-pane` passes on raw) cannot end a reply early and be read as tmux
+  notifications. A reply with no command waiting ends the connection as a
+  protocol error.
+- **Policy.** `[tmux] enabled = false` forbids the integration (checked when
+  the palette is built and again before any connection or reconnection).
+
 ## Rules and automatic runs
 
 Rules (see [Rules](docs/rules.md)) let output, a command's end, a connection
 or a plugin channel cause an action. Since any program in a pane can print
 text, the output is treated as hostile:
 
-- **Who makes rules.** Only the user, in Settings → Rules or `rules.toml`, or
-  by accepting a plugin's suggestion one by one. A rule Patina cannot use is
+- **Who makes rules.** Only the user, in Settings → Rules or `rules.toml`, by
+  accepting a plugin's suggestion one by one, or by fetching a team library
+  (its rules always arrive switched off and never automatic). A rule Patina cannot use is
   kept but switched off with the reason, never a crash. An import lists the
   rules it adds or changes and marks new allow-list entries "Check".
 - **Nothing is sent by output alone.** "Suggest" puts a command into the
@@ -278,18 +558,33 @@ text, the output is treated as hostile:
   a plain word (inside quotes, after a backslash or `$`), where bash evaluates
   arithmetic or variable names (`$(( ))`, `(( ))`, `$[ ]`, `[[ ]]`, `${ }`,
   array subscripts, `let`, `declare`, `read`, `unset` and the like, `test -v`,
-  `printf -v`, `case`, a substitution as the command word), and after `$( )`,
+  `printf -v`, `wait -p`, `case`, a substitution as the command word), in the
+  arguments of commands that run one as code, now or later (`trap`, `eval`,
+  `source`, `.`, `alias`, `bind`, `compgen`, `complete`, `emulate`, `fc`,
+  `sched`, `zstyle`, `watch`), after the `-c` of a command that names a shell
+  (`sh -c`, `sudo bash -lc`, `find … -exec sh -c`, also `su -c`, `flock -c`,
+  `script -c`), in the value of a variable the shell runs as code later
+  (`PS0`, `PS1`, `PS2`, `PS4`, `PROMPT_COMMAND`, `BASH_ENV`, `ENV`, zsh's
+  `precmd_functions` and the other hook arrays, also after `export` or
+  `env`), and after `$( )`,
   backticks or `${ }` inside double quotes. Since the pane's shell is not
   known for sure and fish reads `\` and `\'` inside single quotes, a value
   holding a backslash or a single quote builds no command at all. Neither does
-  a value that starts with a dash: quoted or not, a command reads it as an
-  option (`ssh {{g1}}` with `-oProxyCommand=…` would run a command locally).
+  a value with a backtick, `$(` or `${`: zsh evaluates the numeric arguments of
+  `printf %d`, `shift`, `exit` and the like as arithmetic, quotes or not, and
+  runs a substitution in the subscript of an array it always has
+  (`printf '%d' 'path[$(cmd)]'`), as bash does for a variable declared as an
+  integer. Neither does a value that starts with a dash: quoted or not, a
+  command reads it as an option (`ssh {{g1}}` with `-oProxyCommand=…` would
+  run a command locally).
   This holds for a placeholder in the middle of a word (`--x={{g1}}`) too, and
-  a negative number is refused the same way. Not covered: a plain assignment
-  to a variable the shell already declared as an integer, aliases, commands
-  such as `eval` or `sh -c` that visibly run their argument, and commands that
-  take a later plain argument as an option or as code (for example
-  `find … -exec`); those are up to the template's author.
+  a negative number is refused the same way. Not covered: the user's own
+  aliases and functions that wrap such commands, a remote command of ssh
+  (`ssh host cmd {{g1}}`: the remote shell parses the joined string again, so
+  the quotes do not hold there), other programs that hand a string to a shell
+  (`tmux new-window`, `xargs`), and commands that take a later plain argument
+  as an option (for example `find … -exec`); those are up to the template's
+  author.
 - **Patterns.** Regular expressions run on an engine without backtracking
   (linear time), with limits on pattern size (256 KiB compiled), cache and
   scanned output (the first 256 KiB of a block); each search stops after
@@ -471,16 +766,12 @@ network access and record no keystrokes.
 ## System policy
 
 An administrator can limit Patina for every user of a machine with
-`/etc/patina/policy.toml` (see [System policy](docs/policy.md)):
-plugins off or only those signed with listed keys (or with listed names), plugin
-rights that are never granted, the servers plugins may reach, plugin
-repositories (`[plugin_repos]`: none, without the official one, without the
-user's own, only with listed keys; `[[plugin_repo]]`: repositories every user
-gets), SSH tunnels (`[tunnels]`: none, only some kinds, loopback listen
-addresses only), no rule commands run without asking, no rules from plugins,
-updates only announced or not checked, no evidence logs (`[recording] enabled
-= false`; logs written before stay readable), an input history kept in memory
-only or not at all (`[input_editor] history = "memory"` or `"off"`).
+`/etc/patina/policy.toml`: plugins, their rights, servers, stores, trusted
+sources and repositories, SSH tunnels, automatic rule runs and rules from
+plugins, updates, evidence logs, the input history, persistent sessions,
+shared ssh connections, tmux, the AI assistant, the pane VPN, remote access
+and live sharing, and team libraries. [System policy](docs/policy.md) lists
+every key.
 
 - **Trusted file only.** The file is used only if it is a regular file owned
   by root that only root can change, and `/`, `/etc` and `/etc/patina` are
@@ -492,16 +783,17 @@ only or not at all (`[input_editor] history = "memory"` or `"off"`).
   a lax policy as well.
 - **Fail closed.** A trusted file that cannot be read completely (no
   permission, larger than 64 KiB, not UTF-8) or has a line Patina does not
-  understand gives the strictest settings (no plugins, every right denied, no
-  servers, no plugin repositories, no SSH tunnels, no automatic runs, no rules
-  from plugins, no update checks, no input history, no evidence logs) until
-  it is fixed. A value Patina does not understand makes that one setting as
+  understand gives the strictest value of every setting until it is fixed:
+  every feature the policy covers is off (no plugins, no update checks, no
+  evidence logs, no AI assistant, no pane VPN, no remote access, no team
+  libraries, and so on) and every right is denied. A value Patina does not understand makes that one setting as
   strict as possible; a setting it does not know (from a newer version) is
   ignored and reported. `patina --check-policy` shows what applies and every
   problem.
 - **Fixed path.** No environment variable or option changes the path; tests
   use a constructor that exists only in test builds and never read `/etc`.
-  The policy is read once at start (changes apply from the next start).
+  The policy is read once at start (changes apply from the next start); only
+  the session service reads `[sessions]` again while it runs.
 - **Enforced where it happens.** The plugin review and the install refuse a
   plugin that is not allowed; loading skips it (a plugin allowed by its key
   still has its signature checked with that key); every plugin action goes
@@ -513,12 +805,672 @@ only or not at all (`[input_editor] history = "memory"` or `"off"`).
   `[recording]` forbids it, and the input history is neither read nor written
   when `[input_editor]` keeps it off the disk; the
   update install refuses, and so does the root step that pkexec starts (it
-  reads the policy with the same check). The settings only show it (greyed
+  reads the policy with the same check). `[ai]`, `[vpn]`, `[remote]` and
+  `[library]` are checked by their feature before it connects or starts (see
+  the sections below). The settings only show it (greyed
   out, "Set by the system policy"). The user's own choices stay in their
   files and count again when the policy allows them.
 - **Limit.** The policy binds Patina, not the user: a user can run another
   build of Patina without it. It is a guardrail against accidents, plugins
   and remote parties, not a sandbox against the local user.
+
+## Analysis features (2.0)
+
+- **Runbooks.** Runbooks ([docs](docs/runbooks.md)) may come from third
+  parties and are parsed as untrusted input (256 KiB, 200 steps of at most
+  4096 bytes; steps with control or invisible characters or in an unclosed
+  code block are left out, never cut; fuzz target `runbook_parser`). Patina
+  never runs a runbook step on its own: each step needs an explicit
+  confirmation showing the exact command and target pane, then takes the paste
+  path with the broadcast questions and the live host guard. Variable values
+  are cleaned and single-quoted as one shell word, and refused where quoting
+  would not protect them. Evidence log notes record the step as written, never
+  the variable values.
+- **Watch mode.** Watch mode ([docs](docs/watch-mode.md)) sends a command the
+  user entered into that pane's own shell at the chosen interval, only after
+  the user pressed Start, never to other panes and never during a question
+  about the pane. On a live host it starts only after the user confirmed it in
+  the form, and only for that host; a pane that becomes live later, or moves
+  to another live host, stops the watch. Output stays in
+  memory (at most 100 runs / 4 MiB) and is not written to disk.
+- **Log highlighting** (off by default) colours text in the terminal and
+  nothing else. Program output can never trigger an action through it. The
+  clipboard is written only when the user clicks a highlighted text, never
+  through OSC 52, and text with control or hidden characters is never copied.
+  IOC list files are read locally and never written; only regular files are
+  read, with size, entry and line-length limits checked before and while
+  reading (fuzz target `ioc_list`). IOC file paths are machine-specific and
+  are not exported.
+- **Table view.** The table view reads command output that a program printed.
+  Its CSV and JSON readers only run on outputs up to 4 MB, keep at most 10,000
+  rows and 100 columns, and refuse JSON nested deeper than 32 levels before the
+  parser runs (fuzz target `table_parser`). Control and invisible characters
+  are removed from every cell. The data stays in memory while the view is
+  open; nothing is written or sent. The CSV copy puts a `'` before cells a
+  spreadsheet would run as a formula (`csv_formula_guard`, on by default).
+- **Case files.** Case files (`<recording folder>/cases/*.jsonl`, see
+  [docs](docs/case-file.md)) contain commands and their output as shown on
+  screen and may contain secrets; they are stored unredacted in a folder with
+  mode 0700 as files with mode 0600, opened without following symbolic links.
+  Every entry carries a SHA-256 hash over a length-prefixed canonical form of
+  its values and the previous entry's hash. The chain makes later changes
+  visible (changed, removed, reordered or spliced entries, a cut last line); it
+  does not prevent them, and whole entries cut off at the end or a rewrite
+  with new hashes can only be detected by comparing the entry count and head
+  hash with a copy kept elsewhere. Patina never appends to a case file whose
+  chain does not check. Case files are treated as untrusted input: line
+  length, file size, entry count and every value are bounded and validated
+  before use (fuzz target `case_file`). Redaction applies to exports only; an
+  export in which something was redacted carries no hashes (a redacted value
+  with few candidates could be found again by hashing each candidate), an
+  unredacted one carries every hash of the file. Appending holds an
+  exclusive `flock` on the case file and checking a shared one, so two Patina
+  processes cannot chain onto the same entry; the card shows the entry count
+  and head hash to note elsewhere and compares a noted head with the file.
+
+## Comfort features (2.0)
+
+- **Presentation mode.** Presentation mode ([docs](docs/presentation-mode.md))
+  reduces accidental disclosure on a shared screen: Patina masks IP addresses,
+  host and user names, tokens, passwords, private keys, e-mail addresses and the
+  user's own patterns in the terminal text, in every text of its own interface
+  (cards, panels, lists, menus, notices, pane headers, titles, the window title,
+  desktop notifications) and in everything copied from the terminal. Images
+  are hidden: kitty graphics and Sixel images in panes (also those shown
+  before the mode was switched on) and the file browser's image preview show a
+  neutral box instead. All interface texts are built with one set of text
+  widgets that mask while the mode is on (tests keep the toolkit's own text
+  widgets out of the code). An input field that
+  holds a find shows its value as dots; multi-line editors draw finds invisible.
+  Detection uses the evidence log's redaction patterns on the linear regex
+  engine with a time limit per line; a line that cannot be searched in time is
+  masked whole (fail closed). The masking is display-only: programs in the
+  panes, the shell, logs, recordings, case files and saved files keep the real
+  data, and plugins reading the screen get the real text. Not masked: short
+  host or user names Patina does not know, a value cut at the edge of a shortened text,
+  desktop dialogs and other applications. Detection is pattern-based and can
+  miss secrets in unusual shapes. It is no access control. Masked values are
+  never logged.
+- **Workspaces.** Workspaces (`workspaces.toml`, mode 0600) hold only names,
+  host entries and plain-text environment variables, never secrets. Variables
+  are checked like those of profiles and are handed to new local shells
+  without a shell in between. Switching a workspace opens its hosts in the
+  "Open hosts" dialog, and nothing connects before the user presses Open.
+  Exports leave out workspace variables and workspaces that name hosts of lists
+  marked "Only on this device". The file parser is bounded and fuzzed
+  (`workspace_file`).
+- **Job overview.** The job overview shows command texts read from the screen
+  only while it is open, cleaned to one line and cut; they are never logged or
+  saved, and nothing in a row is a link.
+- **Git info and the GitHub plugin.** For local panes Patina reads the Git
+  state of the pane's folder with exactly three read-only commands
+  (`git config -z --show-scope --list`, `git status --porcelain=v2`,
+  `git log -1`), started without a shell, with fixed arguments,
+  `--no-optional-locks` / `GIT_OPTIONAL_LOCKS=0` (no index rewrite),
+  `GIT_NO_LAZY_FETCH=1` and an empty `GIT_ALLOW_PROTOCOL` (no fetch of missing
+  objects in partial clones, also with older Git), `GIT_TERMINAL_PROMPT=0` and
+  `--no-show-signature`, each with a time limit and an output cap, on a
+  background thread. Nothing the repository's own configuration names runs:
+  `core.fsmonitor=false`, an empty `clean` and `process` command for every
+  filter driver the repository defines (a driver name with `=` makes Patina
+  skip the folder), and `safe.bareRepository=explicit` against a bare
+  repository checked in as plain files. It never fetches, pulls, pushes or
+  writes, never looks at panes of hosts, tmux panes or panes with ssh in the
+  foreground, skips folders the user cannot read and relies on Git's
+  `safe.directory` for repositories of other users. Plugins only get the branch and the remote's host and path
+  (never credentials from the URL) with the right `pane.git`, which is off at
+  install and logged at every hand-over. The official GitHub plugin contacts
+  only `api.github.com` (an approved server, off until the user approves it),
+  sends it the repository path and branch, and uses a token only from the
+  system keyring that Patina adds to its requests; the plugin never sees the
+  token, and it is never logged.
+- **Host cockpit.** The reachability check opens a TCP connection to the ssh
+  port of a host only when the user asks for it (or, with `hosts.auto_check`,
+  off by default, to the first 20 hosts shown), sends nothing and closes it at
+  once. Hosts behind ProxyJump/ProxyCommand and Teleport hosts are not checked
+  directly. Address and port come from Patina's own reading of
+  `~/.ssh/config` and `/etc/ssh/ssh_config`; where that cannot be sure (a
+  `Match` block, `CanonicalizeHostname`, unknown `%` tokens, an unresolvable
+  `Include`), the host is not checked and `ssh -G` (which evaluates
+  `Match exec` and so runs commands) runs only when the user clicks "Resolve
+  with ssh -G" for that one host. `~/.ssh/config` is never written; tags are
+  stored in `host-tags.txt` (0600) beside the config file. Connect uses the
+  host picker's validated argument vector, never a shell.
+
+- **File browser (SFTP).** The file browser ([docs](docs/file-browser.md))
+  reaches a host only when the user opens it, with `ssh -s … sftp` started
+  without a shell. Host and user are checked as for every host pane. It uses
+  the host's shared connection when Patina shares one; otherwise the user's key
+  or agent, with `BatchMode=yes`, so ssh never asks for a password or host key.
+  Every reply of the server is checked against fixed limits (256 KiB per
+  packet, 4096 bytes per name, 5000 entries per folder, 64 KiB text and 1 MiB /
+  2048 px image previews) before it is used. A reply to another request is
+  refused, and names that are not a single plain path component are never
+  shown or acted on. Nothing on a host changes unless the user uploads,
+  renames or deletes; rename, delete and replacing an existing file always ask
+  first, and delete never recurses. Downloads go into a new private file
+  (0600, `O_EXCL`, `O_NOFOLLOW`) and get their name only when complete; an
+  existing name is replaced only after a yes, and a link at that name is
+  replaced itself, never followed. "cd here" only types the command; it never
+  presses Enter. The parser is covered by the fuzz target `sftp_replies`.
+
+## AI assistant (2.0)
+
+- **AI assistant.** The assistant is off until you switch it on and approve a
+  provider. Each provider (Ollama or an OpenAI-compatible API) is a network
+  target you approve for its exact URL. Only HTTPS is allowed, or plain HTTP to
+  this computer (localhost, 127.0.0.1, ::1), with no redirects. A changed URL
+  needs approval again and drops the provider's classification level. Every
+  request passes one gate in the code that checks the policy (`[ai] enabled =
+  false` forbids the assistant entirely), the master switch and the approval
+  before any connection is made. Only what you attach by hand (output lines, a
+  command block, a selection) is sent, together with your question. The chat
+  shows it before sending, and pane and host names are not added. Answers are
+  treated as untrusted text: commands from them are only put into the input
+  line, never with Enter. Multi-line commands are offered only without control
+  or hidden characters and only where the shell cannot run them line by line.
+  API keys are kept in the system keyring and sent only in the Authorization
+  header to their provider, and only to the URL they were saved for (a
+  fingerprint of it is kept with the key; a changed URL drops the key, and a key
+  saved for another URL is refused). They never go into files or logs, and a
+  provider error that repeats the key is shown with it masked. The request log
+  (`ai-requests.log`, mode 600, folder 700) records time, provider, model,
+  purpose, sizes and result, never content. Data sent to a cloud provider leaves
+  your computer under that provider's terms; use a local model for sensitive
+  output.
+- **AI agent mode.** The agent never runs anything by itself: every proposed
+  command needs the user's approval in the rule-run confirmation (Cancel is the
+  default, only a click or Ctrl+Enter runs, live hosts get their warning, the
+  command goes to one pane only). Only commands that pass Patina's read-only
+  allow-list are offered, on local and ssh panes alike, and the check is
+  repeated right before the command is written. The agent reads files only
+  inside the folder the user chose ([docs](docs/ai-agent.md)): every path is
+  resolved below the opened folder one component at a time (`openat` with
+  `O_NOFOLLOW`), hidden names and `..` are refused, symbolic links are never
+  followed (also not ones swapped in while it reads), and only regular files
+  are read (never devices, FIFOs or sockets), bounded in count and bytes and
+  off the window's thread. Stop
+  ends only the agent's own command, and only while the shell integration still
+  marks it as running: the pane's foreground process group, and only when it
+  runs a program of the agent's command line. It gets SIGTERM, then SIGKILL
+  after two seconds if it is still in front; on an ssh host Stop types Ctrl+C
+  instead of ending the connection. In a pane whose shell marks no commands,
+  Stop never signals or types into the pane; it says the command may still be
+  running. The output of a command is sent to the provider only when the user
+  sends it for that step. All agent requests pass the same provider approval and
+  request log as the chat; `[ai] agent = false` in the system policy switches
+  agent mode off.
+- **Classification levels and redaction.** With classification levels on, Patina
+  sends a request only when the provider's level is at least the level of the
+  data, which is the highest level of the panes, hosts, broadcast groups and
+  workspace it came from. Unclassified data counts as the highest level, a
+  provider without a level as the lowest, and a renamed level as unclassified.
+  The check runs in one place, before any connection; refusals are logged with
+  the level and never with content. Redaction replaces what the evidence
+  redaction finds in every text of a request before it leaves; it is on by
+  default for tokens and passwords (the user can switch it off or choose more
+  categories). A system policy can limit providers to listed hosts and hold
+  levels and redaction on. Levels and redaction protect only what Patina sends:
+  they do not classify what programs in the panes do.
+- **Semantic search.** Off by default. Pieces of the input history, evidence
+  logs and case files are sent for embedding only to an approved Ollama provider
+  whose URL is on this computer (`localhost`, `127.0.0.1`, `::1`). The AI
+  request gate refuses embedding requests to any other provider, approved or
+  not, and the system policy `[ai] enabled = false` disables it. The index in
+  `$XDG_STATE_HOME/patina/search/` (folder 0700, files 0600, written atomically,
+  read without following links and with size limits, checksummed) holds vectors,
+  pointers (file name and record or entry number, history host and time) and
+  64-bit fingerprints, never the text. Vectors and fingerprints can still reveal
+  something about the text (for example, confirm a guessed command), so the
+  index is protected like the evidence logs. Results re-read their sources;
+  nothing of a result is written to the log.
+- **Documentation upload (BookStack, Confluence).** Off until you set it up
+  in the documentation card ([docs](docs/ai-docs.md)). It goes only to the
+  wiki or Confluence site you approved by its exact address (`https://`, or
+  `http://` only to this computer; a changed address must be approved again),
+  with no redirects followed, and only after a confirmation that names the
+  target and the page title (and the Confluence space). Pages are created
+  with `POST /api/pages` (BookStack) or `POST /rest/api/content`
+  (Confluence); a page address shown is built from the approved address,
+  never from one the server names. The token or credential (BookStack: API
+  token; Confluence Cloud: e-mail and API token; Data Center: personal access
+  token) is kept only in the system keyring (slots `docs:bookstack`,
+  `docs:confluence`), bound to the address it was saved for (another address
+  drops it, and one saved for another address is refused), sent only in the
+  `Authorization` header and removed from any error text (also in base64 and
+  after an echoed `Basic` or `Bearer`). `wiki.toml` and `confluence.toml`
+  (mode 0600) hold addresses, the book or space and parent page, never a
+  token or e-mail. Markdown for Confluence is converted locally: HTML in it is
+  escaped, links go only to `http`, `https` and `mailto`, and the output is
+  always well-formed XML (fuzz target `confluence_storage`). Documentation
+  files (also `.xhtml`) are created new with mode 0600, never written through
+  a symbolic link, and an existing file is written over only after a
+  confirmation.
+
+## Network comfort and VPN (2.0)
+
+- **Drag and drop.** A file dropped on a local pane only types its path, quoted
+  as one POSIX shell word, into the pane's input; Patina never presses Enter,
+  and a path with a control or invisible character (line break, escape,
+  direction mark) is refused. A file dropped on a pane that Patina connected to
+  an ssh host is uploaded only after the user confirms the target folder in a
+  card; the upload uses the file browser's SFTP client (`ssh -s … sftp` without
+  a shell, `BatchMode=yes`, on the host's shared connection), creates new files
+  with O_EXCL and mode 0600, replaces an existing file only after a second
+  answer, and on a host marked live needs Ctrl+Enter or the red button.
+  Cancelling removes the partial file only if the upload created it. The drop
+  reaches exactly the pane under the pointer, never a broadcast. tsh and tmux
+  panes and local panes running their own ssh/tsh take no drop. Presentation
+  mode masks host, file names and folder on the card.
+- **Password filler.** Patina reads passwords from the system keyring (Secret
+  Service) only after a click or Ctrl+Shift+Alt+K at a password prompt of the
+  focused pane, never by itself. It searches by attributes and shows only
+  labels; searching never unlocks the keyring. On this computer an offer
+  requires a program that really reads without echo; on the far side of ssh the
+  prompt's text could be forged, so only passwords of the host the pane is
+  connected to are offered, and never for a prompt that names another host or a
+  key file. Right before typing, Patina checks that the same pane is still
+  focused at the same prompt. The password is written directly to the pane's
+  PTY, bypassing broadcast, the line buffer, histories, comparison, runbooks,
+  recordings, the evidence log, case files, the clipboard and the session file.
+  An entry that is empty, longer than 1024 bytes or contains a control character
+  (such as a line break) is refused. Patina overwrites its copy after writing;
+  the D-Bus library's own decryption buffers are not overwritten. In
+  presentation mode the offer shows neither host, user nor labels.
+- **Serial consoles, telnet and mosh.** Patina opens a serial device itself,
+  only paths in `/dev/tty*`, `/dev/rfcomm*` or `/dev/serial/` named in a
+  profile, with `O_NOCTTY` and close-on-exec, and claims it exclusively
+  (`TIOCEXCL`) while the pane is open. It never answers terminal queries towards
+  the device, never changes group memberships (the permission hint is text only)
+  and never installs anything. Serial profiles (`serial.toml`, mode 600) hold no
+  secrets. mosh and telnet are external programs started with a validated
+  argument vector (`--` before the host), never through a shell; mosh is offered
+  only when installed, and `mosh-server` on the host is mosh's own check. Telnet
+  is unencrypted: a telnet pane only connects after an explicit Connect and
+  shows "Telnet – unencrypted" in its header for as long as it exists. A serial
+  line is not encrypted either.
+- **VPN for a pane.** A pane VPN runs that pane's shell in an unprivileged user,
+  network and mount namespace (no root, no setuid helper). Inside it there are
+  only the loopback device and the tunnel device with the routes of the
+  profile's AllowedIPs, so nothing leaves the pane while the tunnel is down.
+  The tunnel device comes to Patina over a socket from the pane's start
+  helper; Patina takes it only from the pane's own process (the kernel names
+  the sender), never from another program that inherited the socket. It
+  separates the network, not local services: socket files of programs outside
+  (an ssh ControlMaster opened outside the pane, D-Bus, `systemd-run --user`)
+  stay reachable and send over the normal network. The
+  WireGuard packets are encrypted by Patina (boringtun) and sent only to the
+  endpoints of the profile the user started. DNS inside the pane uses the
+  profile's servers through a `resolv.conf` mounted only inside the namespace;
+  the sockets of local resolvers are hidden (when that fails, the shell does
+  not start) and `/etc` is never changed. The namespace isolates the network,
+  not the files; so that no shell or connection outside is reached through a
+  socket file, the pane also hides tmux's and screen's socket folders,
+  Patina's runtime folder (except the shell integration) and the session bus
+  (`DBUS_SESSION_BUS_ADDRESS` is removed), and does not start when that
+  fails. Still reached outside the tunnel: an ssh connection shared with
+  `ControlMaster` from your ssh configuration that is already open outside
+  the pane (Patina shows a notice when such a configuration is found), and any
+  other service listening on a socket file that connects on your behalf.
+  Private
+  and preshared keys are kept only in the Secret Service keyring, never in
+  `vpn.toml` (mode 600), logs or exports. Imported `.conf` files are parsed with
+  size limits, and commands in them are never run. The system policy can forbid
+  the pane VPN or limit its profiles and endpoints. When a settings import
+  removes VPN profiles, their keys are deleted from the keyring; keys of
+  profiles that remain are never touched. The `.deb` and the `.rpm` install an
+  unconfined AppArmor profile (needed on Ubuntu 23.10 and later) that only
+  allows `/usr/bin/patina` to create user namespaces and restricts nothing
+  else. The tarball and the
+  AppImage carry a copy with install notes; for the AppImage it should only be
+  used on a root-owned unpacked copy, never on a wildcard path.
+
+## Team library (2.0)
+
+- **Only on request, only to the address you entered.** Patina reaches a team
+  library only through the system `git`, only on the user's click (or when
+  Patina starts, if the user switched that on for the library), and only at the
+  URL the user entered. The system policy `[library]` can forbid libraries or
+  allow only listed URLs.
+- **git without a shell.** git is started directly with an argument list, with
+  `--` before positional arguments. URLs (https, ssh, scp form, file and
+  absolute paths only; never `ext::` or another `::` transport, never plain
+  `http://` or `git://`, never a leading dash, never a password in the URL, no user name in https URLs) and
+  branches are checked first. `GIT_TERMINAL_PROMPT=0` and ssh in batch mode mean
+  no hidden passphrase or host-key prompts. A fixed set of Patina's own `-c`
+  options applies (`core.hooksPath=/dev/null`, no fsmonitor, no symlinks,
+  `protocol.ext.allow=never`, `transfer.fsckObjects=true`); nothing from the
+  repository's content becomes configuration. `GIT_*` variables from Patina's
+  environment are removed, except the identity, askpass and the user's own
+  `GIT_SSH`/`GIT_SSH_COMMAND`; a `core.sshCommand` from the user's global or
+  system git config is used with `-o BatchMode=yes`. Every call has a timeout
+  and an output cap, and runs off the window's thread. A fetch may grow the
+  private clone to 256 MiB at most; beyond that git is stopped, the clone
+  removed and nothing applied.
+- **Nothing is checked out.** The clone is bare. Items are read from git's
+  objects: only regular files of the documented layout, at most 256 KB each,
+  1000 items and 16 MB per library; links, submodules and other files are
+  skipped. Fetched items are read with the same readers and limits as Patina's
+  own files. A publish is one commit pushed without force.
+- **No silent changes.** Nothing is applied before the user has seen the list
+  of changes, and a conflict with a local edit always needs an explicit choice.
+  Rules from a library always arrive switched off and never automatic, and a
+  library update never changes that local switch.
+- **No stored secrets.** Patina stores no password or token for libraries; git
+  uses the user's ssh agent or credential helper. Library state is kept in a
+  folder with mode 0700: Patina's own files in it have mode 0600, and the bare
+  clone inside is written by git under that folder. Only counts and kinds are
+  logged.
+
+## Remote access, relays and live sharing (2.0)
+
+Remote access lets your other Patina devices reach this one, to watch, type or
+open sessions ([pairing and devices](docs/remote-devices.md),
+[relays and the direct path](docs/remote-paths.md)). Live sharing shows one
+pane to paired devices or a guest ([live sharing](docs/sharing.md)). Both run
+over relays you run yourself ([patina-relay](docs/relay.md)) or a direct path
+in your LAN or WireGuard network. The end-to-end protocol `patina-link` is
+specified for review in [Protocol of remote access](docs/protocol.md). The
+design rule is the highest level that is technically possible: every
+connection is post-quantum (hybrid with a classical algorithm, so it is never
+weaker than the classical one alone), end to end, mutually authenticated and
+forward secret.
+
+### Threat model
+
+- **A malicious or compromised relay** sees random per-relay addresses, the
+  daily contact addresses of pairings, frame sizes and timing, the access key
+  a connection uses and the client's IP address while it is connected. It can
+  drop, delay, reorder, replay or inject frames, and deny service (devices
+  notice and switch to another relay). It cannot read or change what is typed
+  or shown, learn a device's identity, keys, name or rights, link a device's
+  addresses at two relays, connect to a device, or get a recorded handshake
+  answered again. It learns how many paired devices may reach a device (the
+  number of contact addresses), not which, and it can link the contact
+  addresses a device uses at that relay, also across days.
+- **A network attacker** between a device and a relay, or on the direct path,
+  can do what a relay can. Towards a relay it can also attack the outer
+  layer, TLS 1.3 with a hybrid post-quantum group; the direct path has no
+  outer layer. The end-to-end layer relies on neither. Before a device
+  proves anything, the relay signs the connection with its pinned identity
+  key, bound to the TLS connection, so a man in the middle is detected
+  before an access key is used.
+- **A future quantum computer ("harvest now, decrypt later")** that breaks
+  X25519, Ed25519 and ristretto255 does not open recorded sessions: they stay
+  confidential while ML-KEM-1024 or FrodoKEM-1344 holds, and every handshake
+  also mixes in a 256-bit secret from pairing. Signatures are hybrid
+  (Ed25519 + ML-DSA-87, both must verify), root keys are hash-based
+  (SLH-DSA), symmetric keys have 256 bits. CPace in pairing is not
+  post-quantum; it only confirms the code, and the pairing keys come from the
+  hybrid key exchange as well.
+- **An unpaired device or a scanner** gets no answer at all, on a relay and on
+  the direct path: no error, no dialog, nothing that shows the device is
+  there. Repeated attempts are braked (from 1 second up to 15 minutes per
+  source, with bounded memory); the brake guards handshakes only, so frames
+  of an established session are never refused by it. A pairing code serves one attempt, and CPace
+  allows one guess per attempt; a wrong guess uses the code up.
+- **A paired device that turns malicious** gets only what its grant allows,
+  and the target alone decides: rights are clamped to the trust level, every
+  message is parsed with limits, and every key or paste frame is checked
+  against the connection's current rights. Blocking it ends its connections
+  in both directions at once. A device paired as "Own device" with every right
+  can do what you can do in your shells: give that level only to your own
+  devices.
+- **The device whose kept shells you open** sends a list and terminal output.
+  The list is parsed with limits (at most 256 shells; a name or host at most
+  48 bytes, refused with a control or invisible character); the output goes
+  into a terminal that answers no queries back to it, as for tmux panes. Such
+  a tab cannot be shared onwards: who may see that shell is the other device's
+  decision.
+- **A guest** pairs with a one-time code and digit comparison, needs a
+  confirmation on every connection and only watches. Its right to type is a
+  ceiling: it counts only after the sharer allowed it in that share, and it
+  ends with the share, the guest's time, the screen lock, the idle time and
+  the emergency stop. A guest always has an end.
+- **A stolen laptop or keyring.** Private keys and pair secrets are only in
+  the system keyring. Whoever holds the unlocked keyring can connect as that
+  device until it is blocked on the others ("Block" acts at once) and its
+  relay access keys are revoked (`patina-relay revoke`). Forward secrecy keeps
+  sessions recorded before the theft closed; the limit of identity hiding is
+  under "Deviations" below.
+
+Out of scope: a compromised operating system of an endpoint, traffic analysis
+by size and timing (frames are not padded), and denial of service by a relay or
+the network.
+
+### How it is protected
+
+- **Handshake.** pqIKpsk1 with key confirmation: the IK pattern of PQNoise
+  (Angel, Dowling, Hülsing, Schwabe, Weber, CCS 2022) with the hybrid KEM, the
+  Noise `psk1` modifier with the pair secret and a third message. The
+  initiator's identity is only ever sent encrypted. The pair secret
+  authenticates the first message, and the responder stores its timestamp
+  before it answers, so a recorded first message never gets a second answer;
+  a timestamp more than an hour ahead of the responder's clock is refused,
+  never stored. The protocol version and the offered suites are in the
+  transcript hash, and only the one suite with all three key exchange methods
+  is accepted (no downgrade).
+- **Key exchange.** Triple hybrid in every handshake, key update and pairing:
+  ML-KEM-1024 (FIPS 203), FrodoKEM-1344-SHAKE (ISO/IEC 18033-2 Amd 2, the
+  salted variant) and X25519. The secrets, ciphertexts and public keys of all
+  three go into one SHA3-256 hash with a domain label: the n-component KEM
+  combiner of Giacon, Heuer and Poettering (PKC 2018), in the shape of the
+  universal combiner of the CFRG hybrid KEM draft. A connection stays
+  confidential while any one of the three holds. A key or message without all
+  three components is refused.
+- **Why FrodoKEM.** ML-KEM rests on lattices with module structure; FrodoKEM
+  rests on plain LWE, without ring or module structure: a second post-quantum
+  assumption on unstructured lattices, which an attack on the structure of
+  ML-KEM's lattices would not reach. The BSI recommends it (TR-02102-1), and
+  European guidance on the post-quantum transition names it as a conservative
+  choice. Classic McEliece is deliberately not used: its keys of up to 1.3 MB
+  do not fit an interactive handshake, and the BSI advises against it for new
+  developments since October 2026. HQC is a candidate for a further component
+  once its standard is final. The price is size (handshake messages of about
+  107 KB) and time (a few FrodoKEM operations of about 5 ms per handshake).
+- **Keys and signatures.** Each device has an SLH-DSA-SHA2-256s root key
+  (its hash is the fingerprint peers pin at pairing), a hybrid device key
+  (Ed25519 + ML-DSA-87, bound as in the composite signatures draft) signed by
+  the root key, and a hybrid KEM key signed by the device key. Keys can be
+  renewed (the KEM key weekly by itself); an older chain is refused. Expanded signing keys are wiped after
+  each use. Patina's own copies of one-time codes (pairing codes, relay
+  invitations, guest codes) are wiped when dropped; the copies the toolkit
+  keeps while it draws or edits them (input fields, shown text) and the
+  clipboard are not.
+- **Sessions.** ChaCha20-Poly1305 with 256-bit keys, a replay window of 4096
+  frames, and key updates with fresh post-quantum key material after 10
+  minutes, 1 GiB or 2³¹ frames; data stops at 15 minutes, 2 GiB or 2³² frames
+  without an update. Every error caused by a received message before
+  authentication is silent.
+- **Pairing.** A typed code (12 characters, a 40-bit secret) or a QR code (a
+  256-bit secret and the fingerprint of the device that shows it), confirmed
+  with CPace (draft-irtf-cfrg-cpace) and an 8-digit short authentication
+  string on both screens. The digits use commit-then-reveal (Vaudenay's
+  SAS-MCA, as in ZRTP): a man in the middle who knows the code gets both
+  screens to match only with a chance of 10⁻⁸ per attempt. Pairing meets on a
+  relay both devices registered, or, when the user starts it, directly: the
+  showing device listens on its approved direct addresses (the same checks as
+  the direct path) for one connection, at most 10 minutes, and the other
+  device connects to the address the user typed. A silent connection ends the
+  attempt after 30 seconds; 3 failures within 10 minutes stop new listeners.
+- **Relays.** A relay is untrusted for content (see above). Patina contacts
+  only the relays the user registered or the system policy presets, never one
+  on its own. The relay's hybrid identity is pinned from the invitation link,
+  or shown for comparison before anything is stored. Access keys are per relay
+  and separate from the device identity; they are signing keys that never
+  leave the device, and the relay stores only a hash of their public half, so
+  a leaked relay configuration or state folder grants nobody access.
+  Addresses are derived from a key of their owner: nobody can register or take
+  over another device's address without a valid proof of that key (and a
+  held address also needs its holder's takeover guard, see below). Contact
+  addresses can only be computed by the two devices of a pairing; they change
+  daily, differ per relay, and are given back within 30 seconds when a device
+  is blocked or removed. Patina offers only hybrid post-quantum groups to
+  relays and reverse proxies, so the access key is never sent to one without
+  a hybrid post-quantum TLS group; there is no switch to allow classical TLS.
+- **The relay program.** TLS 1.3 with only the hybrid groups
+  SECP384R1MLKEM1024 and X25519MLKEM768 (a configuration that asks for
+  classical groups does not start), 256-bit ciphers, a fresh
+  ML-DSA-87 certificate at every start and no session resumption. It stores
+  only hashed invitations and access-key verifiers, logs only time, key and
+  volume (never the client address), bounds every connection's buffers,
+  limits connections and bandwidth per key and per address (IPv6 per /64),
+  and brakes failed attempts. Behind a reverse proxy it reads the client address only from the
+  one configured header. A held address is taken over only with a proof of the
+  holder's takeover guard, a key derived from the device's own address key
+  at that relay (the same device back from sleep or with a new access key;
+  its old connection is closed then). An address key alone or a shared
+  access key is not enough, so neither a paired device nor anyone who knows
+  a typed pairing code can take over a contact address or a rendezvous.
+  Addresses of clients before 2.0.0-beta.2 (no guard) are never taken over. Revoking a key ends its connections within seconds,
+  even when the device stops reading. It refuses a state folder that others
+  can read and makes its changes durable. The container runs distroless as
+  user 65532, read-only, without capabilities and with a seccomp profile; its
+  base images are pinned by digest. The systemd unit is hardened too (its
+  own user, a read-only system, no capabilities, a system call filter).
+- **Devices and trust levels.** Only the target decides, never the relay.
+  Levels: Own device (no confirmation; rights as ticked), Trusted (a
+  confirmation on every connection; view and type only in sessions shared with
+  it) and Guest (as above). The confirmation card's default is Deny, and
+  without an answer the connection is refused after a minute; at most 4
+  questions wait. Rights of running connections can only be narrowed, and
+  blocking takes effect at once. `devices.toml` holds public data only. Every
+  pairing, connection, decision, rights change and block goes into the
+  evidence log of remote access on both sides, naming devices by name and
+  fingerprint, never a key or a code.
+- **Live sharing.** The sharer alone decides. Viewers get the screen as rows
+  after presentation masking, never PTY bytes or a program's escape
+  sequences. A viewer's input is taken only after an explicit release in that
+  share and a check of the connection's current rights for every frame, and
+  it passes the live host guard and paste cleaning like your own. A paired
+  device can keep at most 8 offers waiting. A new peer key turns the
+  connection red and holds sharing, and every key or paste across it, until
+  the user answers; a connection whose outer layer is not post-quantum ends
+  at once. A hint comes before sharing a pane on a flagged
+  host or with a VPN. The emergency stop ends every connection, share, offer
+  and guest code at once, whatever the policy says.
+- **Direct path and session service.** The direct path is off by default and
+  binds only the addresses the user approves, checked in canonical form
+  (`0.0.0.0`, `::` and `::ffff:0.0.0.0` are refused); it sends nothing on its
+  own and does not answer unknown devices. Connections that have not passed
+  the handshake take at most 16 of its 32 slots, 4 per IPv4 address or IPv6
+  /64 and 8 per IPv6 /48, for 20 seconds each. Only one process holds the device key: the window
+  that holds the window lock, or the session service while no window is open. The
+  session service admits only your own devices (nobody is there to confirm
+  others) and writes the evidence log too.
+- **Policy keys.** The system policy's `[remote]` table can switch remote
+  access off (`enabled`), preset, allow or forbid relays (`preset_relays`,
+  `relays`, `forbidden_relays`), forbid the direct path (`direct_path`), lower
+  the highest trust level (`max_trust_level`), bound guests
+  (`max_guest_minutes`), require a security key for every device
+  (`require_security_key`), forbid sharing, guests or flagged panes (`sharing`,
+  `guest_sharing`, `share_flagged`). The post-quantum outer layer needs no key
+  (an old `outer_pq_only` is ignored). A value that is not understood makes
+  its setting as strict as possible.
+- **Security key.** Per paired device, a security key (YubiKey or another
+  FIDO key on USB) can be required before every connection with it, either
+  way. Before an outgoing handshake, and before an incoming one is let in
+  (own devices included, before any rights are given), the key must sign a
+  fresh random 32-byte challenge with its user-presence flag set (the
+  touch); Patina checks the ECDSA P-256 signature against the public key
+  stored at setup in `devices.toml`, and the evidence log names every refusal.
+  No key, no touch within 30 seconds, another key, a missing presence flag
+  or a wrong signature refuses the connection; a key entry that does not read
+  leaves the device out. The card offers only "Deny" while it waits, and an
+  answer cannot skip the touch. The session service (nobody there) refuses
+  such devices without asking the key. Patina speaks FIDO U2F (CTAP1) over
+  `/dev/hidraw` itself (no extra crate): only devices whose
+  HID report descriptor has FIDO's usage page are opened, answers are
+  bounded, and nothing but U2F register and authenticate messages is sent.
+
+### Cryptographic dependencies
+
+- `libcrux-ml-kem`: ML-KEM-1024 (FIPS 203) in the hybrid key exchange;
+  formally verified (libcrux, hax/F*).
+- `frodo-kem`: FrodoKEM-1344-SHAKE (salted; ISO/IEC 18033-2 Amd 2), the
+  second post-quantum KEM; RustCrypto, checked against the official KATs, not
+  independently audited.
+- `libcrux-curve25519`: X25519 in the hybrid key exchange; formally verified
+  (HACL\*).
+- `libcrux-ml-dsa`: ML-DSA-87 (FIPS 204), the post-quantum half of the device
+  signatures; arithmetic, NTT and encoding formally verified.
+- `libcrux-ed25519`: Ed25519 (RFC 8032), the classical half of the device
+  signatures; formally verified (HACL\*).
+- `slh-dsa`: SLH-DSA-SHA2-256s (FIPS 205) for root keys and certificates;
+  RustCrypto, no unsafe code, not independently audited.
+- `libcrux-chacha20poly1305`: ChaCha20-Poly1305 (RFC 8439) for all session
+  traffic; formally verified (HACL\*).
+- `libcrux-sha2`, `libcrux-hkdf`: SHA-512 and HKDF-SHA-512 for the key
+  schedule and signatures; formally verified (HACL\*).
+- `libcrux-sha3`: SHA3-256 and SHAKE256 for the KEM combiner, key seeds and
+  fingerprints (libcrux, not yet verified).
+- `curve25519-dalek` 5.1: ristretto255 for CPace in pairing. The CPace code is
+  our own (draft-irtf-cfrg-cpace, checked against its test vectors); the
+  AVX-512 backend is refused at build time.
+- `rustls` with `aws-lc-rs` (AWS): Patina's only TLS stack, its provider
+  always set explicitly. TLS 1.3 to relays and in the relay with only the
+  hybrid post-quantum groups;
+  every other HTTPS client (update check, plugin network access and
+  repositories, AI providers, documentation uploads) offers X25519MLKEM768
+  first, then SECP384R1MLKEM1024, and classical groups only for servers
+  without a hybrid one. AWS-LC is always built from the locked source. Team
+  libraries use the system `git` with its own TLS. `rcgen` makes the
+  relay's throwaway ML-DSA-87 certificate.
+- `ring` is in the build only because `boringtun` needs it for one
+  constant-time comparison; it is no TLS or crypto provider anywhere, and
+  `cargo deny` refuses it everywhere else.
+- `minisign-verify`: the Ed25519 signature check of updates and plugin
+  repositories.
+- `getrandom`, `zeroize`, `subtle`: randomness of the operating system, wiping
+  secrets, constant-time comparisons.
+- `x25519-dalek` 2 (through `boringtun`): WireGuard of the pane VPN, unrelated
+  to remote access.
+
+### Deviations from the strictest choice
+
+- **Unverified implementations.** SLH-DSA (`slh-dsa`) and FrodoKEM
+  (`frodo-kem`) come from RustCrypto: no formally verified implementation
+  exists, and neither crate has an independent audit. Both are checked
+  against official known-answer tests, and each is one of several layers
+  (FrodoKEM next to ML-KEM-1024; SLH-DSA only signs certificates).
+- **Own CPace implementation.** The CPace code is Patina's own. It follows
+  draft-irtf-cfrg-cpace-21 over curve25519-dalek's ristretto255 and is
+  checked against the draft's test vectors. CPace only confirms the code;
+  confidentiality rests on the hybrid KEM as well.
+- **Curve25519 rather than Curve448.** The classical halves use X25519 and
+  Ed25519 because only those have formally verified code (HACL\*). The
+  composite signature draft registers ML-DSA-87 only with Ed448, P-384 or
+  P-521, so the pairing with Ed25519 uses its own label
+  (`PATINA-MLDSA87-Ed25519-SHA512`).
+- **Relay certificate ML-DSA-87 only.** rustls has no hybrid certificate
+  signatures. The certificate is throwaway; the relay's pinned identity is
+  hybrid and signs the TLS exporter of the connection.
+- **Behind a reverse proxy** the outer TLS is the proxy's (it must offer a
+  hybrid post-quantum group, see "Relays"), so the relay's identity proof
+  cannot be bound to it. It is still signed and checked.
+- **No ACME.** The relay is identified by its pinned key, not by a public
+  certificate; behind a reverse proxy the proxy does ACME.
+- **Container and seccomp** are tested only in CI, on x86_64; the profile
+  refuses 32-bit ABIs on purpose and is untested on aarch64.
+- **Identity hiding of IK.** The initiator's identity is encrypted to the
+  responder's static KEM key. Whoever later gets that key can learn which
+  devices started recorded handshakes, not what the sessions carried
+  (forward secrecy). The window that runs remote access renews the KEM key
+  weekly and deletes the one before, so a stolen key exposes at most the
+  handshakes since the last renewal; but only once every paired device
+  (blocked ones too) holds the current key, so a device that has not
+  connected since then holds the renewal back.
+- **Clocks.** Handshake timestamps must grow per peer, and a timestamp more
+  than an hour ahead is refused; contact addresses overlap by an hour around
+  midnight UTC. Clocks of paired devices must therefore stay within an hour
+  of each other.
+- **Security key.** The touch proves presence at this device only: it is
+  not a second factor of the connecting device. U2F means ECDSA P-256 only
+  and no user verification (PIN); the attestation and the signature counter
+  are not checked, so a cloned key is not detected. Whoever can write
+  `devices.toml` can take the requirement off (as they can change any
+  device) or put another key in; with the policy's `require_security_key`
+  some key is still needed.
 
 ## Other protections
 
@@ -556,8 +1508,8 @@ See also the [Security](docs/security.md) page of the documentation.
   disk or logged; the result card has no control that writes to a pane. The
   list of failed connections is kept in memory only, its lines cleaned of
   control and invisible characters.
-- **Clipboard.** Patina writes the clipboard only when you ask for it (copying
-  a selection, PuTTY mode's copy on select, "Copy host names", the comparison
+- **Clipboard.** Patina writes the clipboard only when you ask for it (such
+  as copying a selection, PuTTY mode's copy on select, "Copy host names", the comparison
   report, a click on a pane's `user@host` label), never for a program in a
   pane: OSC 52 stays disabled. Copied host names are
   checked host names only, one per line; the label click copies only the host
@@ -574,13 +1526,16 @@ See also the [Security](docs/security.md) page of the documentation.
   by the reader of the file it stands for; fuzzed). An import keeps the
   settings of this computer, marks settings worth a second look ("Check": the
   live host pattern, the commands that ask before broadcast, keeping the
-  broadcast history on disk, desktop notifications, the plugins switch, the
-  update check, a profile's shell or arguments, and "Delete evidence logs
-  after", which makes the clean-up delete logs) and never installs or grants a
+  broadcast history or the input history on disk, desktop notifications, the
+  plugins switch, the update check, a new profile or a profile's shell or
+  arguments, evidence logs that start by themselves, the redaction defaults,
+  "Delete evidence logs after", which makes the clean-up delete logs, keeping
+  shells running in the background, and shared ssh connections with the hosts
+  kept out of them) and never installs or grants a
   plugin by itself: every plugin goes through the install review again, with
-  its signature checked and powerful rights off; servers start off too, except
-  that an update signed with the installed version's key keeps the servers
-  approved both here and on the other computer. Before an
+  its signature checked; only the rights and servers the other computer
+  granted are ticked, and an update from another publisher starts with the
+  low-risk rights and every server off. Before an
   import changes anything, the areas it touches (and the whole `config.toml`
   when settings are imported) are backed up to
   `~/.local/state/patina/backups/` (folder 700, files 600, the newest five
@@ -619,7 +1574,8 @@ See also the [Security](docs/security.md) page of the documentation.
   text pretends another host, or whose text is too long or cut to be checked,
   asks first. Clickable host names only fill in the quick connect.
 - **Signals.** SIGTERM and SIGHUP end Patina cleanly (session saved,
-  evidence logs finished). A repeat within 2 seconds is part of the same burst
+  evidence logs finished; with persistent sessions on, the shells keep running
+  in the session service). A repeat within 2 seconds is part of the same burst
   (systemd sends SIGHUP right after SIGTERM); a later one ends a hanging
   Patina at once.
 - **Shell integration.** Only plain local bash, zsh and fish are set up;
@@ -657,16 +1613,23 @@ See also the [Security](docs/security.md) page of the documentation.
   Installed from the package repository, Patina only shows a notice; finding
   that out reads only file names and configuration files of apt, dnf and
   pacman and starts nothing. "Check for updates now" makes the same single
-  request as the automatic check and downloads nothing. An installed release
-  candidate (`X.Y.Z-rc.N`) is offered the release `X.Y.Z` and later ones; the
+  request as the automatic check and downloads nothing. An installed
+  pre-release (`X.Y.Z-alpha.N`, `-beta.N` or `-rc.N`) is offered the release
+  `X.Y.Z` and later ones, never another pre-release; the
   offered version is still a plain release, checked exactly as above, and
   nothing older than the installed version is ever offered.
 - **Network.** Patina connects only for the update check, for plugin
-  repositories (on Fetch/Check, install/update, or the opt-in daily check; see
-  "Plugin repositories" above), for requests of plugins to servers you
-  approved (see "Network right" above) and for the SSH connections and
-  tunnels you start; there is no telemetry. OSC 52 (clipboard access by
-  programs) is disabled.
+  repositories (see "Plugin repositories"), for requests of plugins to
+  servers you approved (see "Network right"), for AI providers and
+  documentation targets you approved (see "AI assistant (2.0)"), for team
+  libraries at the address you entered, for the relays you registered or the
+  system policy presets and the direct path on the addresses you approved
+  (see "Remote access, relays and live sharing (2.0)"), for the endpoints of
+  a pane VPN you start, for the reachability check of the host cockpit, for
+  `tsh ls` (the Teleport host list, only while you are logged in and the
+  Teleport source is on) when the host picker or the host cockpit loads hosts,
+  and for the SSH, SFTP, mosh and telnet connections and tunnels you start.
+  There is no telemetry.
 
 ## Known limits
 
@@ -701,6 +1664,16 @@ See also the [Security](docs/security.md) page of the documentation.
   typical patterns only: check the preview.
 - The input editor's password detection is best effort on the far side of ssh
   (a text match on the prompt).
+- Remote access needs the clocks of paired devices within an hour of each
+  other (see "Clocks" under "Deviations from the strictest choice").
+- HTTPS servers without a hybrid post-quantum group (still many plugin
+  targets, AI providers and wikis) get classical TLS: such a connection could
+  be recorded now and broken by a future quantum computer. The update check
+  and the plugin repositories carry signed data, so this exposes contents,
+  not integrity.
+- A relay and the network see the sizes and timing of remote access and
+  live sharing (frames are not padded); a relay can drop frames. Register
+  several relays to route around one.
 - GitHub turns off the weekly scheduled CI run after 60 days without activity
   in the repository; new advisories then only show up with the next change.
 
@@ -720,24 +1693,17 @@ CI runs on every push to `main`, every pull request and every release tag:
 - `cargo clippy` and `cargo fmt --check` (also of the fuzz crate); findings
   fail the run.
 - `cargo deny` (licences, sources, duplicate crates, known vulnerabilities,
-  unsound and unmaintained crates; configuration and exceptions with reasons in
+  unsound and unmaintained crates, OpenSSL and a second TLS stack; configuration and exceptions with reasons in
   `deny.toml`) and `cargo audit`. Both also run once a week, so new advisories
   show up without a code change. The plugin SDK and examples are checked with
   their own `examples/plugins/deny.toml`, which allows only permissive
   licences.
-- Fuzzing of the parsers (terminal input including images, configuration and
-  state files, colour schemes, shortcuts, the link check, the prompt
-  detection, the instance socket's requests, the plugin archive, manifest,
-  answers and request check, plugin settings fields and their values file,
-  the plugin repository list and the repository file, the performance meter's
-  `/proc` and `/sys` readers, the text tools, host lists, the broadcast
-  filter, the output comparison and its report, the export file, the command
-  blocks, the rules file and the placeholder quoting, the tunnels file and
-  the ssh command of each tunnel, the system policy, evidence log files and
-  their export, the redaction, the input editor's text, history file, colours
-  and suggestions, the kitty keyboard encoder, the keyboard-mode stack guard
-  and the run marker):
-  briefly on every run, longer in the weekly run.
+- Fuzzing of every parser that reads untrusted input (terminal output,
+  configuration, state and import files, plugin archives and answers, the
+  system policy, the session service's and tmux's protocols, the end-to-end
+  protocol of remote access, and more; the targets are listed in
+  [`fuzz/README.md`](fuzz/README.md)): briefly on every run, longer in the
+  weekly run.
 - The example plugins and their SDK are linted, tested, built for WebAssembly,
   packed (signed and unsigned) and checked with `patina --check-plugin`; the
   official plugin repository is built from them in a dry run with a throwaway
@@ -749,6 +1715,10 @@ CI runs on every push to `main`, every pull request and every release tag:
   checklist of tmux, screen, vim, neovim, htop, btop, less, mc, nano and fzf,
   the terminfo entry and the kitty keyboard protocol, offline in temporary
   HOME/XDG folders with private tmux and screen sockets.
+- `patina-link` and `patina-relay` have their own tests, with the official
+  known-answer tests of every algorithm. The relay's container is built and
+  run read-only, without capabilities and under its seccomp profile, with a
+  client connecting through it.
 - A performance comparison with earlier releases (their downloads are checked
   against their signatures first) with fixed targets for start time, key
   latency, output throughput and memory per pane, a check of the software
@@ -765,10 +1735,12 @@ CI runs on every push to `main`, every pull request and every release tag:
   `ci/test_release_caches.py`.
 - The package repositories are built in a dry run with a throwaway key and
   installed from on six systems, which must refuse a tampered copy because of
-  its signature.
+  its signature. On five systems the last 1.x release from the package
+  repositories is upgraded to the new packages; the new Patina must read a
+  1.0.1 configuration (`patina --check-config`) without changing it.
 - A release is only published when the tests, stress tests, conformance
-  tests, lint, dependency checks, fuzzing, packages, smoke tests, plugin
-  examples, the documentation and the repository build and smoke tests pass,
+  tests, lint, dependency checks, fuzzing, packages, smoke and upgrade tests,
+  plugin examples, the documentation and the repository build and smoke tests pass,
   and only after a manual approval.
 
 ## Signed releases
@@ -787,16 +1759,18 @@ and the job has no rights beyond `contents: write`. Verify a download with:
 minisign -Vm <file> -P RWRkA0pqWKUD4hkGAuf8KcUeRlD/dLcItPYUhpc8XAjCQ5dXlivoXBOx
 ```
 
-The built-in updater installs only packages that carry a valid signature from
-this key. The same job signs the example plugins and the list of the official
+The built-in updater installs only packages signed with this key (see
+"Updates" under "Other protections"). The same job signs the example plugins and the list of the official
 plugin repository (<https://chrweiss123.github.io/patina/plugins/>) with this
 key and checks them against `assets/minisign.pub` before they are published.
 
-Only plain versions `vX.Y.Z` are published. A release candidate
-(`X.Y.Z-rc.N`) is built and checked by CI but never signed with the release
-key, released, put into the package repositories or the AUR; the job "Sign and
-publish" skips `v*-*` tags. Its packages sort before the release
-(`X.Y.Z~rc.N`, Arch `X.Y.Zrc.N`), so the release replaces them.
+Only plain versions `vX.Y.Z` are published. A pre-release (alpha
+`X.Y.Z-alpha.N`, beta `X.Y.Z-beta.N` or release candidate `X.Y.Z-rc.N`) is
+built and checked by CI but never signed with the release key, released, put
+into the package repositories or the AUR; the job "Sign and publish" skips
+every tag with a `-`. Its packages sort before the release, alpha before beta
+before rc (`X.Y.Z~alpha.N`, `~beta.N`, `~rc.N`; Arch `X.Y.Zalpha.N`,
+`beta.N`, `rc.N`), so the release replaces them.
 
 ## Package repositories
 
@@ -821,7 +1795,5 @@ Only the release job (manual approval, the secret key and its passphrase are
 secrets of that environment only) publishes the repositories, and only from
 CI-built packages that pass the minisign check, byte-identical to the GitHub
 release. Every repository signature is checked with the public key file before
-the push. The built-in updater still trusts only the minisign release key; it
-never installs from the repositories (installed from one, Patina only shows a
-notice). If the key were ever compromised, it would be revoked, replaced by a
+the push. The built-in updater never uses this key or the repositories. If the key were ever compromised, it would be revoked, replaced by a
 new one and the change announced in the README.

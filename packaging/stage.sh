@@ -31,6 +31,9 @@ install -Dm644 "$root/CHANGELOG.md" "$dest/usr/share/doc/patina/CHANGELOG.md"
 install -Dm644 "$root/SECURITY.md" "$dest/usr/share/doc/patina/SECURITY.md"
 # The commented example of /etc/patina/policy.toml (no package installs a policy).
 install -Dm644 "$root/packaging/policy.example.toml" "$dest/usr/share/doc/patina/policy.example.toml"
+# The AppArmor profile of the pane VPN (docs/vpn.md): the .deb and the .rpm install it as
+# /etc/apparmor.d/patina; the copy here is for the tarball and the AppImage.
+install -Dm644 "$root/packaging/apparmor/patina" "$dest/usr/share/doc/patina/apparmor/patina"
 # The optional terminfo entry "patina" (TERM stays xterm-256color unless the user sets it),
 # compiled, and its source for other systems (tic is part of ncurses on every build system).
 mkdir -p "$dest/usr/share/terminfo"

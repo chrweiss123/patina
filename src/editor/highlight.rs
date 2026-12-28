@@ -27,6 +27,9 @@ pub struct Settings {
     pub scheme: crate::schemes::Scheme,
     /// The field's font (commands are shown in its bold face).
     pub font: Font,
+    /// Presentation mode's masking (`present_view::generation`): what it masks is drawn
+    /// invisible.
+    pub masking: Option<u64>,
 }
 
 /// A piece of a line: what it is, in which font.
@@ -34,6 +37,35 @@ pub struct Settings {
 pub struct Mark {
     pub token: Token,
     pub font: Font,
+    /// Presentation mode masks it: drawn invisible.
+    pub hidden: bool,
+}
+
+/// `tokens` cut where the `hidden` ranges (sorted) begin and end, each piece with whether
+/// it is hidden.
+fn hide(
+    tokens: Vec<(Range<usize>, Token)>,
+    hidden: &[Range<usize>],
+) -> Vec<(Range<usize>, Token, bool)> {
+    let mut out = Vec::with_capacity(tokens.len());
+    for (range, token) in tokens {
+        let mut at = range.start;
+        for cut in hidden
+            .iter()
+            .filter(|cut| cut.start < range.end && range.start < cut.end)
+        {
+            if at < cut.start {
+                out.push((at..cut.start, token, false));
+            }
+            let end = cut.end.min(range.end);
+            out.push((at.max(cut.start)..end, token, true));
+            at = end;
+        }
+        if at < range.end {
+            out.push((at..range.end, token, false));
+        }
+    }
+    out
 }
 
 /// The highlighter of the field.
@@ -116,9 +148,23 @@ impl Highlighter for Shell {
         self.starts.push(state);
         self.current = index + 1;
         let font = self.settings.font;
-        tokens
+        let hidden = if self.settings.masking.is_some() {
+            crate::present_view::hidden(line)
+        } else {
+            Vec::new()
+        };
+        hide(tokens, &hidden)
             .into_iter()
-            .map(|(range, token)| (range, Mark { token, font }))
+            .map(|(range, token, hidden)| {
+                (
+                    range,
+                    Mark {
+                        token,
+                        font,
+                        hidden,
+                    },
+                )
+            })
             .collect::<Vec<_>>()
             .into_iter()
     }
@@ -146,6 +192,12 @@ pub fn format(mark: &Mark, _: &iced::Theme) -> Format<Font> {
         Token::Pair => (Some(t.verdigris_text), None),
         Token::Unclosed => (Some(t.live_text), None),
     };
+    if mark.hidden {
+        return Format {
+            color: Some(iced::Color::TRANSPARENT),
+            font,
+        };
+    }
     Format { color, font }
 }
 
@@ -159,7 +211,29 @@ mod tests {
             unclosed: None,
             scheme: crate::schemes::Scheme::PatinaDark,
             font: Font::MONOSPACE,
+            masking: None,
         }
+    }
+
+    #[test]
+    fn masked_pieces_are_cut_out_and_hidden() {
+        let tokens = vec![(0..4, Token::Command), (4..20, Token::Plain)];
+        assert_eq!(
+            hide(tokens, &[5..13, 30..31]),
+            [
+                (0..4, Token::Command, false),
+                (4..5, Token::Plain, false),
+                (5..13, Token::Plain, true),
+                (13..20, Token::Plain, false),
+            ]
+        );
+        let hidden = Mark {
+            token: Token::Command,
+            font: Font::MONOSPACE,
+            hidden: true,
+        };
+        let format = format(&hidden, &iced::Theme::Dark);
+        assert_eq!(format.color, Some(iced::Color::TRANSPARENT));
     }
 
     fn run(highlighter: &mut Shell, line: &str) -> Vec<(String, Token)> {
@@ -229,6 +303,7 @@ mod tests {
                 &Mark {
                     token,
                     font: Font::MONOSPACE,
+                    hidden: false,
                 },
                 &iced::Theme::Dark,
             );
@@ -238,6 +313,7 @@ mod tests {
             &Mark {
                 token: Token::Plain,
                 font: Font::MONOSPACE,
+                hidden: false,
             },
             &iced::Theme::Dark,
         );
@@ -246,6 +322,7 @@ mod tests {
             &Mark {
                 token: Token::Command,
                 font: Font::MONOSPACE,
+                hidden: false,
             },
             &iced::Theme::Dark,
         );
@@ -261,6 +338,7 @@ mod tests {
                 &Mark {
                     token,
                     font: Font::MONOSPACE,
+                    hidden: false,
                 },
                 &iced::Theme::Dark,
             );

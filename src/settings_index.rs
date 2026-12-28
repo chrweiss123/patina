@@ -122,8 +122,8 @@ impl Entry {
 }
 
 use Category::{
-    Appearance, Extras, General, Hosts, Keys, Layouts, Meter, Plugins, Policy, Profiles, Rules,
-    Snippets, Terminal, Transfer, Tunnels,
+    Ai, Appearance, Extras, General, Hosts, Keys, Layouts, Library, Meter, Plugins, Policy,
+    Profiles, Remote, Rules, Snippets, Terminal, Transfer, Tunnels, Vpn,
 };
 
 const IMAGES: &str = "Show images in the terminal (kitty graphics, Sixel)";
@@ -140,6 +140,15 @@ pub const ENTRIES: &[Entry] = &[
         .at(Anchor::Row("Check for updates automatically"))
         .keywords(&["update", "version"]),
     row(General, None, "Restore session at startup").keywords(&["session", "sitzung"]),
+    row(General, None, "Keep shells running in the background").keywords(&[
+        "persistent",
+        "session",
+        "background",
+        "detach",
+        "tmux",
+        "hintergrund",
+        "sitzung",
+    ]),
     row(General, None, "Animations").keywords(&["motion", "bewegung"]),
     part(General, "Dropdown window").keywords(&["quake", "toggle"]),
     row(General, Some("Dropdown window"), "Height"),
@@ -188,6 +197,9 @@ pub const ENTRIES: &[Entry] = &[
     part(Terminal, "Images"),
     row(Terminal, Some("Images"), IMAGES).keywords(&["sixel", "kitty", "bilder"]),
     row(Terminal, Some("Images"), "Also in ssh panes").at(Anchor::Row(IMAGES)),
+    part(Terminal, "Log highlighting"),
+    row(Terminal, Some("Log highlighting"), "Highlight log output")
+        .keywords(&["ioc", "ip", "hash", "log", "analyse"]),
     part(Terminal, "Notifications"),
     row(Terminal, Some("Notifications"), NOTIFY).keywords(&["notify", "benachrichtigung"]),
     row(
@@ -251,11 +263,28 @@ pub const ENTRIES: &[Entry] = &[
         "regex",
         "muster",
     ]),
+    part(Terminal, "Presentation mode").keywords(&[
+        "presentation",
+        "präsentation",
+        "screen sharing",
+        "bildschirm teilen",
+        "mask",
+        "maskieren",
+        "demo",
+    ]),
+    row(Terminal, Some("Presentation mode"), "Mask")
+        .keywords(&["ip", "host", "user", "token", "password", "email"]),
     part(Terminal, "Shell").advanced(),
     row(Terminal, Some("Shell"), "Shell integration")
         .advanced()
         .keywords(&["osc 133", "prompt", "blocks"]),
     row(Terminal, Some("Shell"), "Highlight user@host in the prompt").advanced(),
+    row(Terminal, Some("Shell"), "Git info in the pane header")
+        .advanced()
+        .keywords(&["git", "branch", "zweig", "commit"]),
+    row(Terminal, Some("Shell"), "Guard CSV copies against formulas")
+        .advanced()
+        .keywords(&["csv", "table", "tabelle", "excel", "injection", "formel"]),
     row(
         Terminal,
         Some("Notifications"),
@@ -332,11 +361,31 @@ pub const ENTRIES: &[Entry] = &[
     part(Layouts, "When Patina starts"),
     row(Layouts, Some("When Patina starts"), "On start").keywords(&["start layout"]),
     part(Layouts, "Saved layouts"),
+    part(Layouts, "Workspaces").keywords(&["workspace", "environment", "variables", "env"]),
+    row(Layouts, None, "Name").within("In each workspace"),
+    row(Layouts, None, "Layout").within("In each workspace"),
     // Hosts & Broadcast
     whole(Hosts),
     part(Hosts, "Groups"),
     row(Hosts, Some("Groups"), "Hosts per tab"),
     row(Hosts, Some("Groups"), "Layout").keywords(&["grid"]),
+    part(Hosts, "Shared ssh connections").keywords(&[
+        "multiplexing",
+        "controlmaster",
+        "controlpersist",
+        "mux",
+    ]),
+    row(
+        Hosts,
+        Some("Shared ssh connections"),
+        "Share one connection per host",
+    ),
+    row(
+        Hosts,
+        Some("Shared ssh connections"),
+        "Keep an unused connection open for",
+    ),
+    row(Hosts, Some("Shared ssh connections"), "Not for these hosts"),
     part(Hosts, "Live hosts").keywords(&["production", "prod"]),
     row(Hosts, Some("Live hosts"), "Live host pattern"),
     row(Hosts, Some("Live hosts"), "Try a host name"),
@@ -404,6 +453,49 @@ pub const ENTRIES: &[Entry] = &[
         .within("In each tunnel")
         .advanced()
         .keywords(&["bind", "127.0.0.1"]),
+    // VPN
+    whole(Vpn).keywords(&["wireguard", "tunnel"]),
+    part(Vpn, "Import"),
+    part(Vpn, "Profiles"),
+    row(Vpn, Some("Import"), "Import a WireGuard file"),
+    // Remote access: paired devices
+    whole(Remote).keywords(&["fernzugriff", "remote", "pairing", "koppeln", "relay"]),
+    part(Remote, "This device"),
+    part(Remote, "Pair a device"),
+    part(Remote, "Devices"),
+    row(Remote, Some("Pair a device"), "Show a pairing code").keywords(&["qr"]),
+    row(Remote, Some("Pair a device"), "Enter a pairing code"),
+    // Remote access: relays and the direct path
+    part(Remote, "Relays"),
+    part(Remote, "Reachability"),
+    part(Remote, "Paths to paired devices"),
+    row(Remote, Some("Relays"), "Add a relay").keywords(&["invite", "einladung", "patina-relay"]),
+    row(
+        Remote,
+        Some("Reachability"),
+        "Paired devices may connect to this device",
+    )
+    .keywords(&["erreichbar", "reachable"]),
+    row(Remote, Some("Reachability"), "Also while Patina is closed")
+        .keywords(&["daemon", "dienst"]),
+    row(Remote, Some("Reachability"), "Direct path (LAN, WireGuard)").keywords(&[
+        "lan",
+        "wireguard",
+        "direktweg",
+    ]),
+    // Remote access: live sharing
+    part(Remote, "Sharing").keywords(&["teilen", "share", "live"]),
+    row(Remote, Some("Sharing"), "Hint for these hosts"),
+    row(Remote, Some("Sharing"), "Hint for panes with a VPN"),
+    row(Remote, Some("Sharing"), "Guests may watch for"),
+    row(Remote, Some("Sharing"), "Guests stop watching after").keywords(&["idle", "leerlauf"]),
+    // Team library
+    whole(Library).keywords(&["git", "team", "share", "bibliothek", "teilen"]),
+    part(Library, "Libraries"),
+    part(Library, "Add a library"),
+    row(Library, Some("Add a library"), "Name"),
+    row(Library, Some("Add a library"), "Git URL").keywords(&["repository", "ssh", "https"]),
+    row(Library, Some("Add a library"), "Branch"),
     // Extras
     whole(Extras),
     part(Extras, "Copy and paste"),
@@ -475,6 +567,28 @@ pub const ENTRIES: &[Entry] = &[
         "Check for plugin updates once a day",
     ),
     part(Plugins, "Install from file").advanced(),
+    // AI assistant
+    whole(Ai).keywords(&["ki", "llm", "ollama", "openai", "chat"]),
+    part(Ai, "Assistant"),
+    row(Ai, Some("Assistant"), "Use the AI assistant"),
+    part(Ai, "Providers"),
+    row(Ai, None, "Name").within("In each provider"),
+    row(Ai, None, "Kind of API").within("In each provider"),
+    row(Ai, None, "URL").within("In each provider"),
+    row(Ai, None, "Model").within("In each provider"),
+    row(Ai, None, "API key (optional)").within("In each provider"),
+    part(Ai, "Classification levels").keywords(&["einstufung", "vertraulich", "geheim"]),
+    row(
+        Ai,
+        Some("Classification levels"),
+        "Use classification levels",
+    ),
+    part(Ai, "Redaction"),
+    row(Ai, Some("Redaction"), "Redact before sending"),
+    part(Ai, "Semantic search").keywords(&["embedding", "index", "suche", "semantisch"]),
+    row(Ai, Some("Semantic search"), "Use the semantic search"),
+    row(Ai, Some("Semantic search"), "Embedding model"),
+    row(Ai, Some("Semantic search"), "Search index"),
     // Export & Import
     whole(Transfer).keywords(&["backup", "sicherung"]),
     part(Transfer, "Export"),

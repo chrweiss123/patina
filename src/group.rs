@@ -190,6 +190,12 @@ pub struct PendingGroup {
     /// The keyboard focus on its buttons (Cancel first). Its own: the question before
     /// protected tabs close can come on top and moves the ring of the other questions.
     pub focus: focus::Ring,
+    /// The shared ssh connection that ends with the panes ("Disconnect shared connection",
+    /// see `sshmux_app.rs`).
+    pub end_master: Option<crate::connection::Launch>,
+    /// The target of a tmux connection over that shared connection: it detaches as well (it is
+    /// counted in `running`).
+    pub tmux: Option<String>,
 }
 
 /// The question in the header of the card.
@@ -237,6 +243,18 @@ pub fn confirm_dialog(
         hints.push(overlay::hint_colored(live, t.copper_text));
     }
     hints.push(overlay::hint(tr("Programs running there are ended.")));
+    if let Some(launch) = &pending.end_master {
+        hints.push(overlay::hint(fill(
+            tr("The shared ssh connection to {host} ends as well."),
+            &[("host", &crate::hosts::printable(&launch.title()))],
+        )));
+    }
+    if let Some(target) = &pending.tmux {
+        hints.push(overlay::hint(fill(
+            tr("The tmux connection to {host} detaches as well; the tmux session keeps running there."),
+            &[("host", target)],
+        )));
+    }
     crate::tabmenu::confirm_card(
         Glyph::Server,
         question(pending),
@@ -416,6 +434,8 @@ mod tests {
             running,
             live,
             focus: focus::Ring::starting_at(0),
+            end_master: None,
+            tmux: None,
         }
     }
 

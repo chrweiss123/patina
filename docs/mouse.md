@@ -2,29 +2,18 @@
 
 - Drag selects (double click: word, triple click: line). The selection goes
   into the primary selection; middle click pastes it.
-- A click focuses a pane. Dividers between panes can be dragged.
-  Drag a pane by its name pill to move it: drop it on the left, right, top or
-  bottom quarter of another pane to place it beside that pane, or on the middle
-  to swap the two. Esc cancels. Only named panes show the pill (Ctrl+Shift+R),
-  and it only moves panes within their tab. Ctrl+Shift+X (or the command
-  palette) shows one pane alone in its tab: the others keep running (and stay in
-  a broadcast) but are hidden, with a "maximised" pill (click it to restore).
-  Moving the focus, closing the pane or splitting brings the layout back; it is
-  not saved. The mouse
-  wheel scrolls the history.
-- Right click (or Shift+F10, the Menu key) opens the context menu (copy,
-  paste, select all, search, split, rename pane, close pane, open host list,
-  snippets, settings, save or open the scrollback, a bookmark on the clicked
-  line, "Start evidence log" (see [Evidence log](evidence-log.md)) and the
-  input editor (see [Input editor](input-editor.md)); while broadcasting also
-  exclude / include the pane; with
-  [SSH tunnels](tunnels.md) set up also "SSH tunnels…", which for a host pane
-  lists the tunnels via that host; "Plugin commands…" while a plugin offers
-  some). Entries for things that are not set up are left out, and any entry but
-  "Settings" can be hidden in Settings, Extras, Context menu (see
-  [Context menu](extras.md#context-menu)); a hidden action stays in the command
-  palette and on its shortcut.
-- The "Tunnels" pill in the header (only with SSH tunnels set up) opens the
+- The mouse wheel scrolls the history.
+- Panes and tabs (focus, dividers, moving a pane by its name pill, the
+  "maximised" pill, dragging, closing and renaming tabs, the tab menu, the dot
+  in front of a tab title): see [Panes and tabs](panes-and-tabs.md).
+- Right click (or Shift+F10, the Menu key) opens the context menu of the pane:
+  copy and paste, search, split, rename and close the pane, host list,
+  snippets, settings, the scrollback, a bookmark on the clicked line, the
+  evidence log, the input editor, and entries for what is set up (broadcast,
+  [SSH tunnels](tunnels.md), plugin commands, VPN, sharing, AI, …). Any entry
+  but "Settings" can be hidden (see [Context menu](extras.md#context-menu)); a
+  hidden action stays in the command palette and on its shortcut.
+- The "Tunnels" pill in the title bar (only with SSH tunnels set up) opens the
   list of the tunnels.
 - Programs that ask for the mouse (vim with `mouse=a`, htop, mc, less, tmux, …)
   get clicks, drags, motion and the wheel, also sideways (xterm modes
@@ -66,22 +55,3 @@
   shows its red mark) selects it and opens its menu (see
   [Command blocks](command-blocks.md)); the context menu inside a block has the
   same entries.
-- Tabs: drag to reorder, middle click or the x button to close, mouse wheel
-  over the tab bar to scroll when there are many tabs. A dot in front of each
-  tab title shows its state: green for an ordinary tab, copper for a host
-  group or broadcasting tab, red for a tab with live hosts (red wins). A tab
-  with panes in a broadcast also shows how many of them receive, in a small
-  copper chip after its title (not when pinned).
-- Drag a tab to move it (Esc cancels). Double click (or Ctrl+F2) renames it;
-  an empty name brings the automatic title back. Right click opens the tab menu:
-  rename, colour, pin, protect, duplicate, move to a new or another
-  [window](windows.md), close others / to the right, close.
-  Pinned tabs stay narrow at the left and only move among each other. A
-  protected tab (lock icon) asks before it closes, also when its shell exits
-  or the window closes. Duplicating copies the layout, directories and
-  profiles; host panes start disconnected. Name, colour, pinned and protected
-  are saved with the session.
-- Panes can be named: context menu "Rename pane" or Ctrl+Shift+R. The name is
-  shown as a small pill at the top of the pane and replaces the tab title
-  that the shell would set.
-- `exit` in the shell closes the pane.

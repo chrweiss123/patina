@@ -19,6 +19,7 @@
 // The UI is added in a later step; until then most of this is used by tests only.
 
 pub mod detect;
+pub mod extra;
 pub mod files;
 pub mod fuzzy;
 pub mod history;
@@ -26,6 +27,7 @@ pub mod launch;
 pub mod lists;
 pub mod paste;
 pub mod ssh_config;
+pub mod ssh_resolve;
 pub mod teleport;
 
 // Shortcuts for the UI.
@@ -48,33 +50,95 @@ pub const SOURCE_HISTORY: &str = "history";
 pub const SOURCE_TELEPORT: &str = "teleport";
 
 /// How a connection to a host is started.
+///
+/// In files (history, session, layouts) a connection is its [`id`](Self::id): `ssh`, `tsh`,
+/// `mosh`, `telnet` (port 23) or `telnet:<port>`, `serial`. An older Patina does not know the
+/// newer ids: it drops such an entry (see `docs/connection-types.md`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(into = "String", try_from = "String")]
 pub enum Connect {
     /// `ssh [-l user] -- host`
     #[default]
     Ssh,
     /// `tsh ssh [-l user] -- host`
     Tsh,
+    /// `mosh -- [user@]host` (only when `mosh` is installed here; see `launch::available`).
+    Mosh,
+    /// `telnet [-l user] -- host port`: unencrypted, so a pane asks before it connects.
+    Telnet(u16),
+    /// A serial console: the "host" is the name of a serial profile or of a host whose
+    /// connection names one (see `serial_app.rs`); no program runs, Patina opens the device.
+    Serial,
 }
 
+/// The port of a telnet connection without one.
+pub const TELNET_PORT: u16 = 23;
+
 impl Connect {
-    /// The id in the files (layouts, plugin hosts): the serde name. Not a program name: the
+    /// The id in the files (layouts, history, session, plugin hosts). Not a program name: the
     /// argv builder (`launch.rs`) names its programs itself.
-    pub fn id(self) -> &'static str {
+    pub fn id(self) -> String {
         match self {
-            Connect::Ssh => "ssh",
-            Connect::Tsh => "tsh",
+            Connect::Ssh => "ssh".to_owned(),
+            Connect::Tsh => "tsh".to_owned(),
+            Connect::Mosh => "mosh".to_owned(),
+            Connect::Telnet(TELNET_PORT) => "telnet".to_owned(),
+            Connect::Telnet(port) => format!("telnet:{port}"),
+            Connect::Serial => "serial".to_owned(),
         }
     }
 
-    /// The connection of an [`id`](Self::id) (exact, lowercase).
+    /// The connection of an [`id`](Self::id) (exact, lowercase; a telnet port from 1 to 65535
+    /// in plain digits).
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
             "ssh" => Some(Connect::Ssh),
             "tsh" => Some(Connect::Tsh),
-            _ => None,
+            "mosh" => Some(Connect::Mosh),
+            "telnet" => Some(Connect::Telnet(TELNET_PORT)),
+            "serial" => Some(Connect::Serial),
+            _ => {
+                let port = id.strip_prefix("telnet:")?;
+                if port.is_empty() || port.len() > 5 || !port.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                port.parse()
+                    .ok()
+                    .filter(|port| *port > 0)
+                    .map(Connect::Telnet)
+            }
         }
+    }
+
+    /// The short name the interface shows beside a host (`ssh`, `tsh`, `mosh`, `telnet`,
+    /// `serial`): the same in every language.
+    pub fn kind(self) -> &'static str {
+        match self {
+            Connect::Ssh => "ssh",
+            Connect::Tsh => "tsh",
+            Connect::Mosh => "mosh",
+            Connect::Telnet(_) => "telnet",
+            Connect::Serial => "serial",
+        }
+    }
+
+    /// Whether everything goes over the network in the clear (telnet).
+    pub fn unencrypted(self) -> bool {
+        matches!(self, Connect::Telnet(_))
+    }
+}
+
+impl From<Connect> for String {
+    fn from(connect: Connect) -> Self {
+        connect.id()
+    }
+}
+
+impl TryFrom<String> for Connect {
+    type Error = String;
+
+    fn try_from(id: String) -> Result<Self, Self::Error> {
+        Connect::from_id(&id).ok_or_else(|| format!("unknown connection {id:?}"))
     }
 }
 
@@ -151,6 +215,11 @@ pub trait HostSource: Send + Sync {
     fn label(&self) -> String;
     /// All hosts of this source. Errors are short texts for the user.
     fn load(&self) -> Result<Vec<Host>, String>;
+    /// [`load`](Self::load) with the extras of the hosts that have some (plugin API 3); the
+    /// built-in sources have none.
+    fn load_with_extras(&self) -> Result<(Vec<Host>, extra::Extras), String> {
+        self.load().map(|hosts| (hosts, extra::Extras::new()))
+    }
 }
 
 /// A source that could not be loaded.
@@ -176,6 +245,8 @@ impl SourceError {
 pub struct Loaded {
     pub hosts: Vec<Host>,
     pub errors: Vec<SourceError>,
+    /// The extras of the hosts whose source gave some.
+    pub extras: extra::Extras,
 }
 
 /// The set of active host sources.
@@ -233,11 +304,12 @@ impl Registry {
     /// Blocks for as long as the slowest source (Teleport: a few seconds at
     /// most), so it must run on a background thread, never on the UI thread.
     pub fn load(&self) -> Loaded {
-        let results: Vec<Result<Vec<Host>, String>> = std::thread::scope(|scope| {
+        type SourceResult = Result<(Vec<Host>, extra::Extras), String>;
+        let results: Vec<SourceResult> = std::thread::scope(|scope| {
             let handles: Vec<_> = self
                 .sources
                 .iter()
-                .map(|source| scope.spawn(|| source.load()))
+                .map(|source| scope.spawn(|| source.load_with_extras()))
                 .collect();
             handles
                 .into_iter()
@@ -251,7 +323,10 @@ impl Registry {
         let mut loaded = Loaded::default();
         for (source, result) in self.sources.iter().zip(results) {
             match result {
-                Ok(hosts) => loaded.hosts.extend(hosts),
+                Ok((hosts, extras)) => {
+                    loaded.hosts.extend(hosts);
+                    loaded.extras.extend(extras);
+                }
                 Err(message) => loaded.errors.push(SourceError {
                     source: source.id().to_owned(),
                     label: source.label(),
@@ -423,6 +498,47 @@ mod tests {
             .label(),
             "CAMS"
         );
+    }
+
+    #[test]
+    fn connection_ids_round_trip() {
+        for connect in [
+            Connect::Ssh,
+            Connect::Tsh,
+            Connect::Mosh,
+            Connect::Telnet(23),
+            Connect::Telnet(2001),
+            Connect::Telnet(65535),
+            Connect::Serial,
+        ] {
+            assert_eq!(
+                Connect::from_id(&connect.id()),
+                Some(connect),
+                "{connect:?}"
+            );
+            let json = serde_json::to_string(&connect).unwrap();
+            assert_eq!(serde_json::from_str::<Connect>(&json).unwrap(), connect);
+        }
+        assert_eq!(Connect::Telnet(23).id(), "telnet");
+        assert_eq!(Connect::Telnet(2001).id(), "telnet:2001");
+        for bad in [
+            "",
+            "SSH",
+            "rsh",
+            "telnet:",
+            "telnet:0",
+            "telnet:65536",
+            "telnet:+23",
+            "telnet:-1",
+            "telnet: 23",
+            "telnet:023456",
+            "telnet:2x",
+            "serial:a",
+        ] {
+            assert_eq!(Connect::from_id(bad), None, "{bad:?}");
+        }
+        assert!(serde_json::from_str::<Connect>("\"rsh\"").is_err());
+        assert!(Connect::Telnet(23).unencrypted() && !Connect::Mosh.unencrypted());
     }
 
     #[test]

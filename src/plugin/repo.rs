@@ -66,8 +66,9 @@ pub fn running_version() -> (u64, u64, u64) {
     version_for_min_patina(env!("CARGO_PKG_VERSION"))
 }
 
-/// `version` (this Patina's) as `min_patina` compares it: a release candidate `X.Y.Z-rc.N`
-/// counts as its release `X.Y.Z` (plugins for 1.0.0 run on 1.0.0-rc.1), never below
+/// `version` (this Patina's) as `min_patina` compares it: a pre-release `X.Y.Z-alpha.N`,
+/// `-beta.N` or `-rc.N` counts as its release `X.Y.Z` (plugins for 1.0.0 run on 1.0.0-rc.1,
+/// those for 2.0.0 on 2.0.0-alpha.1), never below
 /// [`MIN_PATINA`].
 fn version_for_min_patina(version: &str) -> (u64, u64, u64) {
     crate::changelog::core_version(version)
@@ -238,6 +239,8 @@ pub struct RepoFile {
     pub official_enabled: bool,
     /// User repositories only.
     pub repos: Vec<RepoDef>,
+    /// The repositories and signing keys the user trusts (`trusted.rs`).
+    pub trusted: super::trusted::TrustList,
 }
 
 impl Default for RepoFile {
@@ -246,6 +249,7 @@ impl Default for RepoFile {
             check_daily: false,
             official_enabled: true,
             repos: Vec::new(),
+            trusted: Default::default(),
         }
     }
 }
@@ -293,20 +297,26 @@ impl RepoDraft {
 /// Reads `plugin-repos.toml`. Lenient like `grants.toml`: unknown keys and broken entries are
 /// skipped, the rest is used.
 pub fn parse_repo_file(text: &str) -> RepoFile {
+    use super::trusted::{Draft as TrustDraft, Table as TrustTable};
     enum In {
         Top,
         Official,
         Repo,
+        Trusted,
         Other,
     }
     let mut file = RepoFile::default();
     let mut draft: Option<RepoDraft> = None;
+    let mut trust_draft: Option<TrustDraft> = None;
     let mut place = In::Top;
     for line in text.lines() {
         let line = parse_line(line);
         if matches!(line, Some(Line::Table(_) | Line::TableArray(_))) {
             if let Some(done) = draft.take().and_then(|draft| draft.finish(&file)) {
                 file.repos.push(done);
+            }
+            if let Some(done) = trust_draft.take() {
+                done.finish(&mut file.trusted);
             }
         }
         match line {
@@ -318,16 +328,30 @@ pub fn parse_repo_file(text: &str) -> RepoFile {
                 };
             }
             Some(Line::TableArray(name)) => {
-                place = if name == "repo" {
-                    draft = Some(RepoDraft::default());
-                    In::Repo
-                } else {
-                    In::Other
+                place = match name.as_str() {
+                    "repo" => {
+                        draft = Some(RepoDraft::default());
+                        In::Repo
+                    }
+                    "trusted_repo" => {
+                        trust_draft = Some(TrustDraft::new(TrustTable::Repo));
+                        In::Trusted
+                    }
+                    "trusted_key" => {
+                        trust_draft = Some(TrustDraft::new(TrustTable::Key));
+                        In::Trusted
+                    }
+                    _ => In::Other,
                 };
             }
             Some(Line::Pair(key, value)) => match (&place, key.as_str(), value) {
                 (In::Top, "check_daily", Value::Bool(on)) => file.check_daily = on,
                 (In::Official, "enabled", Value::Bool(on)) => file.official_enabled = on,
+                (In::Trusted, key, value) => {
+                    if let Some(draft) = trust_draft.as_mut() {
+                        draft.pair(key, value);
+                    }
+                }
                 (In::Repo, key, value) => {
                     if let Some(draft) = draft.as_mut() {
                         match (key, value) {
@@ -350,6 +374,9 @@ pub fn parse_repo_file(text: &str) -> RepoFile {
     }
     if let Some(done) = draft.and_then(|draft| draft.finish(&file)) {
         file.repos.push(done);
+    }
+    if let Some(done) = trust_draft {
+        done.finish(&mut file.trusted);
     }
     file
 }
@@ -379,6 +406,7 @@ pub fn serialize_repo_file(file: &RepoFile) -> String {
             repo.added.min(i64::MAX as u64)
         );
     }
+    file.trusted.serialize(&mut out);
     out
 }
 
@@ -541,7 +569,7 @@ impl IndexEntry {
     }
 
     pub fn powerful(&self) -> bool {
-        super::powerful(&self.rights)
+        super::powerful(self.api, &self.rights)
     }
 }
 
@@ -606,8 +634,9 @@ fn parse_entry(entry: &Object) -> Result<IndexEntry, &'static str> {
     let description = required_text(entry, "description", manifest::MAX_DESCRIPTION)?;
     let description_de = text_member(entry, "description_de", manifest::MAX_DESCRIPTION)?;
     let author = required_text(entry, "author", manifest::MAX_AUTHOR)?;
+    // A newer API than this Patina's stays listed: `offer` says it needs a newer Patina.
     let api = match entry.get("api").and_then(serde_json::Value::as_u64) {
-        Some(api @ 1..=2) => api as u32,
+        Some(api) if api >= 1 => u32::try_from(api).map_err(|_| "api")?,
         _ => return Err("api"),
     };
     let mut rights = Vec::new();
@@ -833,7 +862,7 @@ pub fn verify_index(
 /// SHA-256 of `bytes` in lower-case hex.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let digest = ring::digest::digest(&ring::digest::SHA256, bytes);
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, bytes);
     let mut hex = String::with_capacity(64);
     for byte in digest.as_ref() {
         hex.push(char::from(DIGITS[usize::from(byte >> 4)]));
@@ -843,9 +872,15 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// The oldest Patina a plugin from a repository needs: [`MIN_PATINA`] (repositories exist since
-/// then); a later manifest feature raises it here.
-pub fn min_patina(_manifest: &Manifest) -> (u64, u64, u64) {
-    MIN_PATINA
+/// then); a later manifest feature raises it here: the right `pane.git` and plugin API 3 (and
+/// with it the right `notify`) came with 2.0.0. Pre-releases count as their release; an older
+/// 2.0.0 pre-release refuses an API 3 manifest itself.
+pub fn min_patina(manifest: &Manifest) -> (u64, u64, u64) {
+    if manifest.api >= 3 || manifest.requests(super::Right::PaneGit) {
+        (2, 0, 0)
+    } else {
+        MIN_PATINA
+    }
 }
 
 /// The verified archive, its key line and its manifest.
@@ -1370,6 +1405,24 @@ mod tests {
     }
 
     #[test]
+    fn the_right_pane_git_needs_patina_2() {
+        let plain = super::super::fixtures::manifest("plain", &["status"], &[])
+            .replace("api = 1", "api = 2");
+        let git = super::super::fixtures::manifest("git", &["status", "pane.git"], &[])
+            .replace("api = 1", "api = 2");
+        let plain = manifest::parse(&plain).unwrap();
+        let git = manifest::parse(&git).unwrap();
+        assert_eq!(min_patina(&plain), MIN_PATINA);
+        assert_eq!(min_patina(&git), (2, 0, 0));
+        let api3 = super::super::fixtures::manifest("three", &["status"], &[])
+            .replace("api = 1", "api = 3");
+        assert_eq!(min_patina(&manifest::parse(&api3).unwrap()), (2, 0, 0));
+        // An API 1 manifest cannot ask for it.
+        let old = super::super::fixtures::manifest("old", &["pane.git"], &[]);
+        assert!(manifest::parse(&old).is_err());
+    }
+
+    #[test]
     fn a_release_candidate_counts_as_its_release_for_min_patina() {
         assert_eq!(version_for_min_patina("1.0.0-rc.1"), (1, 0, 0));
         assert_eq!(version_for_min_patina("1.0.0"), (1, 0, 0));
@@ -1381,6 +1434,12 @@ mod tests {
         let running = version_for_min_patina("1.0.0-rc.1");
         assert!((1, 0, 0) <= running);
         assert!((1, 0, 1) > running);
+        // The same for an alpha or beta: a plugin for 2.0.0 runs on 2.0.0-alpha.1.
+        for version in ["2.0.0-alpha.1", "2.0.0-beta.2"] {
+            let running = version_for_min_patina(version);
+            assert_eq!(running, (2, 0, 0), "{version}");
+            assert!((2, 0, 1) > running, "{version}");
+        }
         assert_eq!(
             running_version(),
             version_for_min_patina(env!("CARGO_PKG_VERSION"))
@@ -1421,8 +1480,12 @@ mod tests {
                 user_repo("company", "https://plugins.example.com/patina/", &key),
                 user_repo("other", "https://x.test:8443/", &key),
             ],
+            trusted: Default::default(),
         };
         file.repos[1].enabled = false;
+        file.trusted
+            .set_repo("https://plugins.example.com/patina/", &key, true, 7);
+        file.trusted.set_key(&key, "Example GmbH", true, 8);
         let text = serialize_repo_file(&file);
         assert_eq!(parse_repo_file(&text), file);
         assert_eq!(parse_repo_file(""), RepoFile::default());
@@ -1475,6 +1538,7 @@ mod tests {
                 user_repo("shadowed", "https://company.test/patina/", &key),
                 user_repo("foreign", "https://foreign.test/", &other),
             ],
+            trusted: Default::default(),
         };
         let ids = |views: &[RepoView]| -> Vec<String> {
             views.iter().map(|view| view.def.id.clone()).collect()
@@ -1672,6 +1736,18 @@ mod tests {
     }
 
     #[test]
+    fn entries_of_every_known_api_are_listed() {
+        for api in 1..=manifest::API {
+            let bytes = index_with(|plugin| {
+                plugin.insert("api".to_owned(), serde_json::json!(api));
+            });
+            let index = parse_index(&bytes).unwrap();
+            assert_eq!((index.entries.len(), index.skipped), (1, 0), "api {api}");
+            assert_eq!(index.entries[0].api, api);
+        }
+    }
+
+    #[test]
     fn broken_entries_are_skipped_and_counted() {
         use serde_json::json;
         let cases: Vec<(&str, serde_json::Value)> = vec![
@@ -1685,7 +1761,7 @@ mod tests {
             ("title_de", json!(null)),
             ("description", json!("line\nbreak")),
             ("author", json!(" padded ")),
-            ("api", json!(3)),
+            ("api", json!(0)),
             ("api", json!("2")),
             ("rights", json!(["network", "network"])),
             ("rights", json!("network")),
@@ -1751,6 +1827,26 @@ mod tests {
         let entry = &index.entries[0];
         assert!(entry.unknown_rights);
         assert_eq!(offer(entry, None), Offer::NeedsNewer);
+    }
+
+    #[test]
+    fn an_api_3_plugin_is_listed_and_a_newer_api_needs_a_newer_patina() {
+        let key = TestKey::new(3);
+        let bytes = key.plugin(&MANIFEST.replace("api = 2", "api = 3"), &wasm());
+        let entry = entry_for(&bytes, "files/alarm-feed-0.2.0.patina-plugin").unwrap();
+        let index =
+            parse_index(index_json("R", 5, std::slice::from_ref(&entry)).as_bytes()).unwrap();
+        assert_eq!((index.entries.len(), index.skipped), (1, 0));
+        assert_eq!(index.entries[0].api, 3);
+        assert_eq!(offer(&index.entries[0], None), Offer::Install);
+        assert_eq!(check_download(&index.entries[0], &bytes), Ok(()));
+        // A plugin API this Patina does not know yet: listed, but never installable.
+        let index = parse_index(&index_with(|plugin| {
+            plugin.insert("api".into(), serde_json::json!(manifest::API + 1));
+        }))
+        .unwrap();
+        assert_eq!(index.entries.len(), 1);
+        assert_eq!(offer(&index.entries[0], None), Offer::NeedsNewer);
     }
 
     #[test]
@@ -1997,7 +2093,7 @@ mod tests {
         };
         assert_eq!(offer(&future, None), Offer::NeedsPatina("99.0.0".into()));
         let newer_api = IndexEntry {
-            api: 3,
+            api: 4,
             ..entry.clone()
         };
         assert_eq!(offer(&newer_api, Some("0.1.0")), Offer::NeedsNewer);

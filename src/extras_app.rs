@@ -100,7 +100,7 @@ impl App {
             .and_then(|pane| pane.session.copy_text(self.strip_prompts()));
         match text {
             Some(text) if !text.trim().is_empty() => {
-                iced::clipboard::write(copyfmt::markdown_block(&text, ""))
+                self.copy_to_clipboard(copyfmt::markdown_block(&text, ""))
             }
             _ => Task::none(),
         }
@@ -124,7 +124,7 @@ impl App {
                 tr("The output is larger than 10 MB; only the first 10 MB were copied.").to_owned(),
             );
         }
-        iced::clipboard::write(block_text(markdown, &command, &output))
+        self.copy_to_clipboard(block_text(markdown, &command, &output))
     }
 
     /// Ctrl+click on a host in a pane's output: the quick connect opens with it typed in. It
@@ -324,6 +324,10 @@ impl App {
         let Some(pane) = self.w.tabs[index].panes.get_mut(handle) else {
             return;
         };
+        // tmux decides the size of a tmux pane.
+        if pane.tmux.is_some() {
+            return;
+        }
         let (zoom, own) = pane_zoom_metrics(fx, global.font_size, i32::from(pane.zoom) + steps);
         if zoom == pane.zoom {
             return;
@@ -454,9 +458,9 @@ fn replaced_hint(count: usize) -> String {
 mod tests {
     use std::time::Duration;
 
+    use crate::session::Shell;
     use crate::toast::SHOW_FOR;
     use crate::{App, Message};
-    use alacritty_terminal::tty::Shell;
 
     #[test]
     fn a_hint_shows_and_goes_by_itself_or_by_a_click() {
@@ -581,8 +585,9 @@ mod tests {
                 "Copy command and output",
                 "Copy as Markdown",
                 "Copy block as evidence",
+                "Add to case",
                 "Select output",
-                "Save output to file",
+                "Save output to a file",
                 "Create rule from this block"
             ]
         );
@@ -666,7 +671,7 @@ mod tests {
         };
         let _ = app.update(Message::Picker(crate::picker::Msg::Loaded(
             id,
-            Ok((vec![known], Vec::new())),
+            Ok((vec![known], Vec::new(), Default::default())),
         )));
         assert!(app.w.picker.is_some(), "still open, waiting for Enter");
         assert_eq!(

@@ -12,8 +12,8 @@
 //! (`Message::SettingsChanged`: limits, protected saves, applying).
 //!
 //! Plugins are never installed by the import itself: each one that is new or differs goes
-//! through the install review on the Plugins page, one after another, and its rights are
-//! confirmed again there.
+//! through the install review on the Plugins page, one after another; there the rights the other
+//! device granted are ticked and confirmed once with Install.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use iced::Task;
 
-use crate::i18n::{fill, tr};
+use crate::i18n::{count_text, fill, tr};
 use crate::plugin_app::FromImport;
 use crate::settings_transfer::{Exported, Request, Snapshot};
 use crate::transfer::files::{self, Applied, Loaded};
@@ -153,6 +153,7 @@ impl App {
             selections: self.selections.path.clone(),
             themes: self.themes_dir.path.clone(),
             data: self.plugins.data_dir.clone(),
+            vpn: self.vpn_file(),
         }
     }
 
@@ -268,6 +269,12 @@ impl App {
         if applied.selections.is_some() {
             self.reload_selections();
         }
+        let mut gone_keys = 0;
+        if let Some(profiles) = &applied.vpn {
+            let (gone, forget) = self.vpn_take_profiles(profiles);
+            gone_keys = gone;
+            task = Task::batch([task, forget]);
+        }
         let areas = area_names(&applied.areas);
         // Only plugins: nothing was backed up, there is no state to go back to.
         let summary = match &applied.backup {
@@ -286,6 +293,13 @@ impl App {
             ));
         }
         lines.extend(applied.notices.iter().cloned());
+        if gone_keys > 0 {
+            lines.push(count_text(
+                gone_keys,
+                "The keys of 1 VPN profile that is no longer there are removed from the keyring.",
+                "The keys of {count} VPN profiles that are no longer there are removed from the keyring.",
+            ));
+        }
         for line in &lines {
             self.add_notice(line.clone());
         }
@@ -462,9 +476,11 @@ mod tests {
         assert!(page(&app).may_export());
         assert!(file.exists() && !dir.0.join("other.patina-export").exists());
         let read = crate::transfer::bundle::read(&fs::read(&file).unwrap()).unwrap();
-        // There are no tunnels here: their area is left out, in the format 0.11 reads.
-        assert_eq!(read.meta.areas.len(), Area::ALL.len() - 1);
+        // There are no tunnels, workspaces and VPN profiles here: their areas are left out, in
+        // the format 0.11 reads.
+        assert_eq!(read.meta.areas.len(), Area::ALL.len() - 3);
         assert!(!read.meta.areas.contains(&Area::Tunnels));
+        assert!(!read.meta.areas.contains(&Area::Workspaces));
         assert_eq!(read.meta.format, 2);
         // A failure shows on the page.
         let _ = app.update(Message::Transfer(Msg::Exported(Arc::new(Err(
@@ -481,6 +497,7 @@ mod tests {
             selections: None,
             themes: None,
             data: None,
+            vpn: None,
         };
         sources
             .settings
@@ -713,8 +730,42 @@ mod tests {
             backup: None,
             config_copy: None,
             notices: Vec::new(),
+            vpn: None,
         };
         let _ = app.update(Message::Transfer(Msg::Imported(Arc::new(Ok(applied)))));
+    }
+
+    /// An import that removes VPN profiles: the app takes the new list and says that the keys
+    /// of the profiles that are gone leave the keyring (`vpn_app.rs` tests the removal).
+    #[test]
+    fn an_import_that_removes_vpn_profiles_says_their_keys_go() {
+        let mut app = app();
+        let profile = |name: &str| crate::vpn::Profile {
+            name: name.to_owned(),
+            ..crate::vpn::file::tests::sample()
+        };
+        app.vpn.profiles = vec![profile("office"), profile("lab"), profile("home")];
+        app.transfer.page.importing = true;
+        let applied = Applied {
+            settings: None,
+            hosts: None,
+            selections: None,
+            themes: false,
+            plugins: Vec::new(),
+            areas: vec![Area::Vpn],
+            backup: None,
+            config_copy: None,
+            notices: Vec::new(),
+            vpn: Some(vec![profile("office")]),
+        };
+        let _ = app.update(Message::Transfer(Msg::Imported(Arc::new(Ok(applied)))));
+        assert_eq!(app.vpn.profiles, [profile("office")]);
+        let lines = app.transfer.page.imported.clone().unwrap_or_default();
+        assert!(
+            lines.iter().any(|line| line
+                == "The keys of 2 VPN profiles that are no longer there are removed from the keyring."),
+            "{lines:?}"
+        );
     }
 
     /// The background work of the review, as the task runs it (the module is not compiled).
@@ -780,9 +831,11 @@ mod tests {
         assert_eq!(app.transfer.plugin_queue.len(), 1);
         assert!(app.transfer.page.loaded.is_none());
         reviewed(&mut app, &alpha, &file);
-        // Its rights are confirmed again: of what the other device granted, only the right that
-        // is on by default anyway is on; reading the screen is not.
-        assert_eq!(app.plugin_review_defaults(), rights(&[Right::Palette]));
+        // The review is the one confirmation: what the other device granted is ticked.
+        assert_eq!(
+            app.plugin_review_defaults(),
+            rights(&[Right::Palette, Right::ScreenRead])
+        );
         let info = plugin_page(&app).data.review.clone().expect("the review");
         let from = info.imported.clone().expect("from the import");
         assert_eq!(from.waiting, 1);
@@ -791,7 +844,7 @@ mod tests {
         assert!(info.source.contains("other.patina-export"), "{info:?}");
         assert_eq!(
             *plugin_page(&app).review_rights(),
-            rights(&[Right::Palette])
+            rights(&[Right::Palette, Right::ScreenRead])
         );
         let _ = settings_plugins::view(plugin_page(&app), &app.settings);
         // Put aside: the next plugin is read.
@@ -839,7 +892,7 @@ mod tests {
     }
 
     #[test]
-    fn servers_and_channels_of_an_imported_plugin_are_only_suggested() {
+    fn servers_and_channels_of_an_imported_plugin_are_ticked_as_approved_there() {
         let dir = TempDir::new();
         let file = dir.0.join("other.patina-export");
         let mut app = app();
@@ -860,8 +913,11 @@ mod tests {
         };
         imported_plugins(&mut app, &file, vec![plugin.clone()]);
         reviewed(&mut app, &plugin, &file);
-        // No server is approved by an import; of the channels, only those read there are on.
-        assert!(app.plugin_review_default_hosts().is_empty());
+        // Of the servers and channels, those approved there are ticked.
+        assert_eq!(
+            app.plugin_review_default_hosts(),
+            ["alarms.example.com".to_owned()].into()
+        );
         assert_eq!(
             app.plugin_review_default_reads(),
             ["feed.alarms".to_owned()].into()

@@ -25,6 +25,8 @@ pub(crate) enum Modal {
     RunConfirm,
     /// The question before a program's link is opened.
     LinkConfirm,
+    /// The question whether a paired device may connect (remote access).
+    RemoteConfirm,
     /// The question before a snippet goes to panes it is not meant for.
     SnippetScope,
     /// The "What's new" card.
@@ -35,10 +37,22 @@ pub(crate) enum Modal {
     Tunnels,
     /// The card "Evidence logs".
     EvidenceLogs,
+    /// The table view of a command block's output.
+    Table,
+    /// The card "Case file".
+    Case,
+    /// The card "Documentation from command blocks".
+    Docs,
     /// The "Open hosts" dialog.
     HostDialog,
     /// The snippet card (placeholders).
     SnippetCard,
+    /// The card of watch mode (its form or its runs).
+    Watch,
+    /// The confirmation before a runbook step runs.
+    RunbookCard,
+    /// The card of an upload of dropped files.
+    DropCard,
     /// A broadcast card.
     BroadcastCard,
     /// Click mode of the broadcast selection.
@@ -51,55 +65,77 @@ pub(crate) enum Modal {
     Palette,
     /// The search in all panes.
     AllSearch,
+    /// The job overview.
+    Jobs,
     /// The paste confirmation.
     PasteConfirm,
+    /// The save or open dialog of a plugin.
+    PluginFile,
 }
 
 impl Modal {
     /// The order in which a pressed key looks for an open one (the first open one gets it).
-    pub(crate) const KEY_ORDER: [Modal; 19] = [
+    pub(crate) const KEY_ORDER: [Modal; 28] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
         Modal::RunConfirm,
         Modal::LinkConfirm,
+        Modal::RemoteConfirm,
         Modal::SnippetScope,
         Modal::WhatsNew,
         Modal::Failures,
         Modal::Tunnels,
         Modal::EvidenceLogs,
+        Modal::Table,
+        Modal::Case,
+        Modal::Docs,
         Modal::HostDialog,
         Modal::SnippetCard,
+        Modal::Watch,
+        Modal::RunbookCard,
+        Modal::DropCard,
+        Modal::PluginFile,
         Modal::BroadcastCard,
         Modal::ClickMode,
         Modal::Picker,
         Modal::BroadcastPick,
         Modal::Palette,
         Modal::AllSearch,
+        Modal::Jobs,
         Modal::PasteConfirm,
     ];
 
     /// The same for a key a text field captured: the fields of the picker and the pane choice
     /// come before click mode.
-    pub(crate) const FIELD_ORDER: [Modal; 19] = [
+    pub(crate) const FIELD_ORDER: [Modal; 28] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
         Modal::RunConfirm,
         Modal::LinkConfirm,
+        Modal::RemoteConfirm,
         Modal::SnippetScope,
         Modal::WhatsNew,
         Modal::Failures,
         Modal::Tunnels,
         Modal::EvidenceLogs,
+        Modal::Table,
+        Modal::Case,
+        Modal::Docs,
         Modal::HostDialog,
         Modal::SnippetCard,
+        Modal::Watch,
+        Modal::RunbookCard,
+        Modal::DropCard,
+        Modal::PluginFile,
         Modal::BroadcastCard,
         Modal::Picker,
         Modal::BroadcastPick,
         Modal::ClickMode,
         Modal::Palette,
         Modal::AllSearch,
+        Modal::Jobs,
         Modal::PasteConfirm,
     ];
 
@@ -112,6 +148,7 @@ impl Modal {
                 | Modal::BroadcastPick
                 | Modal::Palette
                 | Modal::AllSearch
+                | Modal::Jobs
         )
     }
 
@@ -131,19 +168,28 @@ impl Modal {
             Modal::Settings => anim::Key::Settings,
             Modal::RunConfirm => anim::Key::RunConfirm,
             Modal::LinkConfirm => anim::Key::LinkConfirm,
+            Modal::RemoteConfirm => anim::Key::RemoteConfirm,
             Modal::SnippetScope => anim::Key::SnippetScopeConfirm,
             Modal::WhatsNew => anim::Key::WhatsNew,
             Modal::Failures => anim::Key::Failures,
             Modal::Tunnels => anim::Key::Tunnels,
             Modal::EvidenceLogs => anim::Key::EvidenceLogs,
+            Modal::Table => anim::Key::Table,
+            Modal::Case => anim::Key::Case,
+            Modal::Docs => anim::Key::Docs,
             Modal::HostDialog => anim::Key::HostDialog,
             Modal::SnippetCard => anim::Key::SnippetCard,
+            Modal::Watch => anim::Key::Watch,
+            Modal::RunbookCard => anim::Key::RunbookCard,
+            Modal::DropCard => anim::Key::DropCard,
+            Modal::PluginFile => anim::Key::PluginFile,
             Modal::BroadcastCard => anim::Key::BroadcastCard,
             Modal::ClickMode => return None,
             Modal::Picker => anim::Key::Picker,
             Modal::BroadcastPick => anim::Key::BroadcastPick,
             Modal::Palette => anim::Key::Palette,
             Modal::AllSearch => anim::Key::AllSearch,
+            Modal::Jobs => anim::Key::Jobs,
             Modal::PasteConfirm => anim::Key::PasteConfirm,
         })
     }
@@ -159,19 +205,28 @@ impl App {
             Modal::Settings => self.settings_here(),
             Modal::RunConfirm => w.pending_run.is_some(),
             Modal::LinkConfirm => w.link_confirm.is_some(),
+            Modal::RemoteConfirm => self.remote_devices.asked.is_some(),
             Modal::SnippetScope => w.snippet_scope_confirm.is_some(),
             Modal::WhatsNew => w.whats_new.is_some(),
             Modal::Failures => w.failures.is_some(),
             Modal::Tunnels => w.tunnel_list.is_some(),
             Modal::EvidenceLogs => w.evidence_logs.is_some(),
+            Modal::Table => w.table.is_some(),
+            Modal::Case => w.case_card.is_some(),
+            Modal::Docs => w.docs.is_some(),
             Modal::HostDialog => w.host_dialog.is_some(),
             Modal::SnippetCard => w.snippet_card.is_some(),
+            Modal::Watch => w.watch_card.is_some(),
+            Modal::RunbookCard => w.runbooks.card.is_some(),
+            Modal::DropCard => w.dnd.card.is_some(),
+            Modal::PluginFile => w.plugin_file.is_some(),
             Modal::BroadcastCard => w.broadcast_card.is_some(),
             Modal::ClickMode => self.pick_click.is_some(),
             Modal::Picker => w.picker.is_some(),
             Modal::BroadcastPick => w.broadcast_pick.is_some(),
             Modal::Palette => w.palette.is_some(),
             Modal::AllSearch => w.all_search.is_some(),
+            Modal::Jobs => w.jobs.is_some(),
             Modal::PasteConfirm => w.pending_paste.is_some(),
         }
     }
@@ -228,6 +283,7 @@ impl App {
             // Ctrl+Enter runs, Enter and Escape cancel.
             Modal::RunConfirm => self.run_confirmation_key(key, modifiers),
             Modal::LinkConfirm => self.link_confirmation_key(key, modifiers),
+            Modal::RemoteConfirm => self.remote_confirm_key(key, modifiers),
             Modal::SnippetScope => self.snippet_scope_key(key, modifiers),
             // Esc and Enter close it, the arrow keys scroll it.
             Modal::WhatsNew => self.whats_new_key(key, modifiers),
@@ -243,6 +299,28 @@ impl App {
                 }
             }
             Modal::EvidenceLogs => self.evidence_logs_key(key, modifiers),
+            // Its filter field takes the keys; Escape (which the field captures) still closes.
+            Modal::Table if captured => {
+                if escape {
+                    self.table_key(key, modifiers)
+                } else {
+                    Task::none()
+                }
+            }
+            // Its fields take the keys; Escape (which a text field captures) still goes back
+            // or closes it.
+            Modal::Case if captured => {
+                if escape {
+                    self.case_key(key, modifiers)
+                } else {
+                    Task::none()
+                }
+            }
+            Modal::Table => self.table_key(key, modifiers),
+            // Its fields and editor take the keys; Escape (which they capture) still takes back
+            // a question or closes it.
+            Modal::Docs => self.docs_key(key, modifiers, captured),
+            Modal::Case => self.case_key(key, modifiers),
             // Its fields take the keys; Escape (which a text field captures) still cancels.
             Modal::HostDialog if captured => {
                 if escape {
@@ -259,6 +337,15 @@ impl App {
                 Task::none()
             }
             Modal::SnippetCard => self.snippet_card_key(key, modifiers),
+            // Its fields take the keys; Escape closes; Tab, Enter and Space operate the controls.
+            Modal::Watch => self.watch_card_key(key, modifiers, captured),
+            // Ctrl+Enter runs, Escape cancels (also from a field); Enter presses the button
+            // with the focus (Cancel at first).
+            Modal::RunbookCard => self.runbook_card_key(key, modifiers, captured),
+            // Escape cancels (also from its field), Ctrl+Enter uploads or replaces.
+            Modal::DropCard => self.dnd_key(key, modifiers, captured),
+            // Escape cancels (also from its field), Ctrl+Enter saves or opens.
+            Modal::PluginFile => self.plugin_file_key(key, modifiers),
             // Escape cancels, Tab moves between its fields.
             Modal::BroadcastCard => self.broadcast_card_key(key, modifiers),
             // Enter applies, Escape cancels, the tabs can be switched; no key reaches a shell.
@@ -267,6 +354,8 @@ impl App {
             Modal::BroadcastPick => self.broadcast_pick_key(key, modifiers, text, captured),
             Modal::Palette => self.palette_key(key, modifiers, text, captured),
             Modal::AllSearch => self.all_search_key(key, modifiers, text, captured),
+            // Enter goes to the selected job's pane, Escape closes; no key reaches a shell.
+            Modal::Jobs => self.jobs_key(key, modifiers, text),
             // Enter pastes, Escape cancels, nothing else counts.
             Modal::PasteConfirm => self.paste_confirmation_key(key, modifiers),
         }
@@ -303,7 +392,8 @@ mod tests {
                 Modal::Picker,
                 Modal::BroadcastPick,
                 Modal::Palette,
-                Modal::AllSearch
+                Modal::AllSearch,
+                Modal::Jobs
             ]
         );
         let paste_passes: Vec<_> = Modal::KEY_ORDER
@@ -324,8 +414,7 @@ mod tests {
     #[test]
     fn escape_in_the_settings_search_with_text_keeps_the_field() {
         use iced::keyboard::{key::Named, Key, Modifiers};
-        let shell =
-            alacritty_terminal::tty::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let shell = crate::session::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
         let mut app = crate::App::with_shell(Some(shell)).0;
         app.open_settings();
         let settings = app.settings.clone();

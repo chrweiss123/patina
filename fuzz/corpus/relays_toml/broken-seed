@@ -1,0 +1,47 @@
+﻿version = 9
+reachable = "yes"
+[[relay]]
+name = "a"
+host = "r.example"
+port = 1
+mode = "wss"
+path = "/ws%20x"
+fingerprint = "ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+[[relay]]
+name = "a"
+host = "r.example"
+port = 2
+fingerprint = "ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"
+[[relay]]
+name = " lead"
+host = "-bad host"
+port = 65536
+mode = "udp"
+fingerprint = "ab12"
+[[relay]]
+name = "nofp"
+host = "1.2.3.4"
+port = 7443
+[[device]]
+fingerprint = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+relays = ["a", "gone", "a"]
+[[device]]
+fingerprint = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+relays = [
+  "a",
+  "b",
+]
+direct = "0.0.0.0:7450"
+[[device]]
+relays = ["a"]
+[unknown]
+x = 1
+[direct]
+enabled = true
+listen = [
+ "0.0.0.0:7450",
+ "[::]:7450",
+ "[::ffff:0.0.0.0]:7450",
+ "[::ffff:224.0.0.1]:7450",
+ "127.0.0.1:0",
+]

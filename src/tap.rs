@@ -56,7 +56,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, BorrowedFd, RawFd};
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -70,12 +70,15 @@ use crate::blocks;
 use crate::graphics;
 use crate::kbd_guard::{self, KeyboardStackGuard};
 use crate::osc133::{Found, Mark, Scanner};
+use crate::persist_client::{HeldPty, HeldReader, HeldWriter};
 use crate::recorder;
 use crate::session::Listener;
 use crate::shell_modes;
 
 /// The poll key the event loop uses for reading the PTY (`PTY_READ_WRITE_TOKEN` in the core).
 const READ_KEY: usize = 0;
+/// The poll key the event loop uses for the child's end (`PTY_CHILD_EVENT_TOKEN` in the core).
+const CHILD_KEY: usize = 1;
 
 /// How long the core keeps a synchronized update open without its end sequence after the last
 /// begin (`SYNC_UPDATE_TIMEOUT` in vte); it ends it once the PTY has nothing more to read then.
@@ -119,6 +122,11 @@ pub trait Sink {
     fn finish_decode(&mut self, place: bool) -> bool;
     /// Forget the image being decoded (the child has ended).
     fn abandon_decode(&mut self);
+    /// The bytes read now are a held shell's kept output being replayed (see
+    /// `persist_client.rs`): old output, never recorded.
+    fn replaying(&self) -> bool {
+        false
+    }
     /// A program reported its progress (`OSC 9;4`, see `progress.rs`). It needs no place in
     /// the terminal, so it is no cut: it is handed on as soon as it is scanned.
     fn progress(&mut self, _update: crate::progress::Update) {}
@@ -164,6 +172,9 @@ pub struct TapReader<R, S> {
     exited: bool,
     /// Where the bytes handed out are copied to while the pane is recorded (see `recorder.rs`).
     recorder: Option<Arc<recorder::Slot>>,
+    /// How many of the next bytes read are restored old content (a tmux pane's screen captured
+    /// at attach, see `tmux_link.rs`): never copied to the recorder.
+    restored: Option<Arc<AtomicUsize>>,
     /// When the core ends the open synchronized update on its own (see `next_mark`).
     sync_deadline: Option<Instant>,
     /// The PTY had nothing more to read since the update was last begun.
@@ -195,6 +206,7 @@ impl<R: Read, S: Sink> TapReader<R, S> {
             decode_place: false,
             exited: false,
             recorder: None,
+            restored: None,
             sync_deadline: None,
             drained: false,
             dropped: Vec::new(),
@@ -214,6 +226,22 @@ impl<R: Read, S: Sink> TapReader<R, S> {
     pub fn with_recorder(mut self, slot: Arc<recorder::Slot>) -> Self {
         self.recorder = Some(slot);
         self
+    }
+
+    /// Counts restored bytes off `restored` (see the field) as they are read.
+    pub fn with_restored(mut self, restored: Option<Arc<AtomicUsize>>) -> Self {
+        self.restored = restored;
+        self
+    }
+
+    /// How many of the `len` bytes just read are restored content (taken off the count).
+    fn take_restored(&self, len: usize) -> usize {
+        self.restored.as_ref().map_or(0, |left| {
+            left.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                Some(n - n.min(len))
+            })
+            .map_or(0, |n| n.min(len))
+        })
     }
 
     /// The child process has ended. The event loop now reads what is left in a single
@@ -336,9 +364,14 @@ impl<R: Read, S: Sink> TapReader<R, S> {
 impl<R: Read, S: Sink> Read for TapReader<R, S> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let result = self.read_tapped(buf);
-        if let (Ok((len, false)), Some(slot)) = (&result, &self.recorder) {
-            // Exactly the bytes the program sent, in order (not the ones the reader added).
-            slot.feed(&buf[..*len]);
+        if let Ok((len, false)) = &result {
+            // Old content shown again (a tmux pane's captured screen, a kept shell's replay)
+            // is no new output: it is never recorded.
+            let restored = self.take_restored(*len);
+            if let Some(slot) = self.recorder.as_ref().filter(|_| !self.sink.replaying()) {
+                // Exactly the bytes the program sent, in order (not the ones the reader added).
+                slot.feed(&buf[restored..*len]);
+            }
         }
         result.map(|(len, _)| len)
     }
@@ -489,6 +522,14 @@ impl<R: Read, S: Sink> TapReader<R, S> {
                             // Nothing more to read right now (see `next_mark`).
                             self.drained = true;
                         }
+                        // The program ended while the loop still holds bytes it has not parsed
+                        // (the terminal was busy): the core drops them on any error but "would
+                        // block", which would cost the program's last output. Once parsed, the
+                        // hang-up is reported.
+                        if err.raw_os_error() == Some(libc::EIO) && buf.len() < self.full {
+                            self.sink.wait_for_terminal();
+                            return Err(io::ErrorKind::WouldBlock.into());
+                        }
                         return Err(err);
                     }
                 };
@@ -566,6 +607,43 @@ impl Registration {
     }
 }
 
+/// Where the output comes from.
+pub enum Source {
+    Local(File),
+    Held(HeldReader),
+}
+
+impl Read for Source {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Local(file) => file.read(buf),
+            Self::Held(reader) => reader.read(buf),
+        }
+    }
+}
+
+/// Where the input goes.
+pub enum Out {
+    Local(File),
+    Held(HeldWriter),
+}
+
+impl Write for Out {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Local(file) => file.write(buf),
+            Self::Held(writer) => writer.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Local(file) => file.flush(),
+            Self::Held(writer) => writer.flush(),
+        }
+    }
+}
+
 /// The real sink: records the mark in the pane's blocks (or carries out the image command)
 /// and wakes the event loop through a socket.
 pub struct PtySink {
@@ -591,7 +669,8 @@ impl PtySink {
     /// Hands a recorded mark on to a running recording (the terminal is locked by the caller:
     /// lock order terminal, then blocks).
     fn forward_mark(&self, mark: Mark) {
-        if !self.recorder.is_active() {
+        // Marks of replayed output are as old as the output.
+        if !self.recorder.is_active() || self.listener.replaying() {
             return;
         }
         let typed = if mark == Mark::OutputStart {
@@ -600,6 +679,15 @@ impl PtySink {
             None
         };
         self.recorder.mark(mark, typed);
+    }
+
+    /// Commands that finished in replayed output (a held shell's kept output, see
+    /// `persist_client.rs`) are history: their blocks stay, but they never count as just
+    /// finished (no rules, no notices).
+    fn forget_replayed(&self) {
+        if self.listener.replaying() {
+            let _ = blocks::lock(&self.blocks).take_finished();
+        }
     }
 
     /// A prompt mark of the shell itself, while it is in the foreground (not one a remote
@@ -643,6 +731,10 @@ impl PtySink {
 }
 
 impl Sink for PtySink {
+    fn replaying(&self) -> bool {
+        self.listener.replaying()
+    }
+
     fn resolve(&mut self, found: Found, at: Instant, _place: bool) {
         match found {
             Found::Mark(mark) => {
@@ -650,6 +742,7 @@ impl Sink for PtySink {
                 let mut term = self.term.lock_unfair();
                 self.shell_mark(&mut term, mark);
                 blocks::record_guarded(&self.blocks, &term, mark, at);
+                self.forget_replayed();
                 self.forward_mark(mark);
             }
             // Images go through `start_decode`.
@@ -705,6 +798,7 @@ impl Sink for PtySink {
                 };
                 self.shell_mark(&mut term, mark);
                 blocks::record_guarded(&self.blocks, &term, mark, at);
+                self.forget_replayed();
                 self.forward_mark(mark);
             }
             // After the child has ended there is no pass to place an image in.
@@ -759,10 +853,120 @@ impl Drop for LoopEnd {
     }
 }
 
+/// What the event loop reads and writes: a PTY with its child, a pane connection to the session
+/// service whose shell is held there (see `persist_client.rs`), or one end of a socket pair
+/// without any process (a tmux pane, see `Session::virtual_pane`).
+pub enum PtyBackend {
+    Local(Pty),
+    Held(HeldPty),
+    Virtual(VirtualEnd),
+}
+
+/// The session's side of a pane without a process: `file` is read and written like a PTY;
+/// `end` becomes readable (a byte, or EOF) when the far side is done, which ends the loop.
+pub struct VirtualEnd {
+    file: File,
+    end: UnixStream,
+    /// How many of the next bytes in `file` are restored old content (see `TapReader`).
+    restored: Arc<AtomicUsize>,
+}
+
+impl VirtualEnd {
+    /// `file` and `end` are made nonblocking here.
+    pub fn new(file: UnixStream, end: UnixStream, restored: Arc<AtomicUsize>) -> io::Result<Self> {
+        file.set_nonblocking(true)?;
+        end.set_nonblocking(true)?;
+        Ok(Self {
+            file: File::from(std::os::fd::OwnedFd::from(file)),
+            end,
+            restored,
+        })
+    }
+}
+
+impl PtyBackend {
+    /// # Safety
+    /// As `EventedReadWrite::register`: the sources outlive their registration.
+    unsafe fn register(
+        &mut self,
+        poll: &Arc<Poller>,
+        mut interest: PollEvent,
+        mode: PollMode,
+    ) -> io::Result<()> {
+        match self {
+            PtyBackend::Local(pty) => {
+                // SAFETY: what the caller promised for `self` holds for the PTY in it.
+                unsafe { pty.register(poll, interest, mode) }
+            }
+            PtyBackend::Held(held) => {
+                // SAFETY: what the caller promised for `self` holds for the connection in it.
+                unsafe { held.register(poll, interest, mode) }
+            }
+            PtyBackend::Virtual(end) => {
+                interest.key = READ_KEY;
+                // SAFETY: both sources live in `self` and are removed in `deregister`.
+                unsafe {
+                    poll.add_with_mode(&end.file, interest, mode)?;
+                    poll.add_with_mode(&end.end, PollEvent::readable(CHILD_KEY), PollMode::Level)
+                }
+            }
+        }
+    }
+
+    fn reregister(
+        &mut self,
+        poll: &Arc<Poller>,
+        mut interest: PollEvent,
+        mode: PollMode,
+    ) -> io::Result<()> {
+        match self {
+            PtyBackend::Local(pty) => pty.reregister(poll, interest, mode),
+            PtyBackend::Held(held) => held.reregister(poll, interest, mode),
+            PtyBackend::Virtual(end) => {
+                interest.key = READ_KEY;
+                poll.modify_with_mode(&end.file, interest, mode)
+            }
+        }
+    }
+
+    fn deregister(&mut self, poll: &Arc<Poller>) -> io::Result<()> {
+        match self {
+            PtyBackend::Local(pty) => pty.deregister(poll),
+            PtyBackend::Held(held) => held.deregister(poll),
+            PtyBackend::Virtual(end) => {
+                let _ = poll.delete(&end.end);
+                poll.delete(&end.file)
+            }
+        }
+    }
+
+    fn next_child_event(&mut self) -> Option<ChildEvent> {
+        match self {
+            PtyBackend::Local(pty) => pty.next_child_event(),
+            PtyBackend::Held(held) => held.next_child_event(),
+            // A byte or EOF on `end`: the far side is done (no exit status: no process).
+            PtyBackend::Virtual(end) => match (&end.end).read(&mut [0u8; 1]) {
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => None,
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => None,
+                _ => Some(ChildEvent::Exited(None)),
+            },
+        }
+    }
+
+    fn on_resize(&mut self, window_size: WindowSize) {
+        match self {
+            PtyBackend::Local(pty) => pty.on_resize(window_size),
+            PtyBackend::Held(held) => held.resize(window_size),
+            // No PTY to tell for a virtual pane (its size is decided on the far side).
+            PtyBackend::Virtual(_) => {}
+        }
+    }
+}
+
 /// The PTY of a session with the tap in its reader; used by the terminal core's event loop.
 pub struct TapPty {
-    pty: Pty,
-    reader: TapReader<File, PtySink>,
+    pty: PtyBackend,
+    reader: TapReader<Source, PtySink>,
     writer: TapWriter,
     /// The read end of the wake-up socket, for the poller (a copy of the sink's).
     wake: UnixStream,
@@ -772,7 +976,7 @@ pub struct TapPty {
 
 impl TapPty {
     pub fn new(
-        pty: Pty,
+        mut pty: PtyBackend,
         term: Arc<FairMutex<Term<Listener>>>,
         blocks: blocks::Shared,
         images: graphics::Shared,
@@ -784,9 +988,28 @@ impl TapPty {
         wake_tx.set_nonblocking(true)?;
         wake_rx.set_nonblocking(true)?;
         let wake = wake_rx.try_clone()?;
-        let file = pty.file().try_clone()?;
+        let (source, out, pty_fd) = match &mut pty {
+            PtyBackend::Local(local) => (
+                Source::Local(local.file().try_clone()?),
+                Out::Local(local.file().try_clone()?),
+                local.file().as_raw_fd(),
+            ),
+            PtyBackend::Held(held) => (
+                Source::Held(
+                    held.take_reader()
+                        .ok_or_else(|| io::Error::other("no reader"))?,
+                ),
+                Out::Held(held.writer()),
+                held.read_fd().as_raw_fd(),
+            ),
+            PtyBackend::Virtual(end) => (
+                Source::Local(end.file.try_clone()?),
+                Out::Local(end.file.try_clone()?),
+                end.file.as_raw_fd(),
+            ),
+        };
         let writer = TapWriter {
-            file: pty.file().try_clone()?,
+            file: out,
             listener: listener.clone(),
         };
         let scanner = Scanner::with_images(images.clone());
@@ -796,6 +1019,10 @@ impl TapPty {
             let _ = (&decoder_wake).write(&[1]);
         });
         let registration = Arc::new(Mutex::new(Registration::default()));
+        let restored = match &pty {
+            PtyBackend::Virtual(end) => Some(end.restored.clone()),
+            _ => None,
+        };
         let sink = PtySink {
             term,
             blocks,
@@ -805,15 +1032,21 @@ impl TapPty {
             wake_tx,
             wake_rx,
             registration: registration.clone(),
-            pty_fd: pty.file().as_raw_fd(),
+            pty_fd,
             recorder: recorder.clone(),
-            shell_pid: libc::pid_t::try_from(pty.child().id()).unwrap_or(-1),
+            // Only a local PTY has its shell here; a held shell's marks reset nothing (its
+            // foreground group cannot be read on this side).
+            shell_pid: match &pty {
+                PtyBackend::Local(pty) => libc::pid_t::try_from(pty.child().id()).unwrap_or(-1),
+                _ => -1,
+            },
         };
         Ok(Self {
             pty,
-            reader: TapReader::new(file, sink)
+            reader: TapReader::new(source, sink)
                 .with_scanner(scanner)
-                .with_recorder(recorder),
+                .with_recorder(recorder)
+                .with_restored(restored),
             writer,
             wake,
             registration,
@@ -834,7 +1067,7 @@ impl TapPty {
 /// pastes, the terminal's answers) went out, so answers stop queueing while a program does not
 /// read (see `session::MAX_BACKLOG`).
 pub struct TapWriter {
-    file: File,
+    file: Out,
     listener: Listener,
 }
 
@@ -851,7 +1084,7 @@ impl Write for TapWriter {
 }
 
 impl EventedReadWrite for TapPty {
-    type Reader = TapReader<File, PtySink>;
+    type Reader = TapReader<Source, PtySink>;
     type Writer = TapWriter;
 
     unsafe fn register(
@@ -905,6 +1138,43 @@ impl EventedReadWrite for TapPty {
     }
 }
 
+/// A local child that is still there when its pane closes gets SIGKILL this long after SIGHUP.
+const END_GRACE: Duration = Duration::from_secs(5);
+
+impl Drop for TapPty {
+    fn drop(&mut self) {
+        // The core's PTY sends SIGHUP to the child when dropped and then waits for it: one that
+        // ignores SIGHUP would keep running, and this thread waiting, forever.
+        if let PtyBackend::Local(pty) = &mut self.pty {
+            if !self.reader.exited {
+                end_child(pty);
+            }
+        }
+    }
+}
+
+/// SIGHUP to the group of a child that has not exited, SIGKILL after [`END_GRACE`] if it is
+/// still there. The child is not reaped before, so its group id cannot be another's.
+fn end_child(pty: &mut Pty) {
+    let Ok(pid) = libc::pid_t::try_from(pty.child().id()) else {
+        return;
+    };
+    if pid <= 1 {
+        return;
+    }
+    // SAFETY: kill only sends a signal; a negative id names the child's own group.
+    unsafe { libc::kill(-pid, libc::SIGHUP) };
+    let until = Instant::now() + END_GRACE;
+    while Instant::now() < until {
+        if matches!(pty.next_child_event(), Some(ChildEvent::Exited(_))) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // SAFETY: as above.
+    unsafe { libc::kill(-pid, libc::SIGKILL) };
+}
+
 impl EventedPty for TapPty {
     fn next_child_event(&mut self) -> Option<ChildEvent> {
         let event = self.pty.next_child_event();
@@ -956,11 +1226,16 @@ mod tests {
         decode_waits_left: usize,
         /// Times the reader waited for the terminal.
         waits: usize,
+        /// What the reads bring now is a kept shell's replayed output.
+        replaying: bool,
     }
 
     struct TestSink(Rc<RefCell<World>>);
 
     impl Sink for TestSink {
+        fn replaying(&self) -> bool {
+            self.0.borrow().replaying
+        }
         fn resolve(&mut self, found: Found, _at: Instant, place: bool) {
             let mut world = self.0.borrow_mut();
             assert!(
@@ -1262,6 +1537,39 @@ mod tests {
         assert_eq!(world.borrow().marks, [(Mark::PromptStart, 13 + 8)]);
     }
 
+    /// A PTY whose program has ended: the queued output, then EIO (how Linux reports it).
+    struct HungUp(Pipe);
+
+    impl Read for HungUp {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.0.read(buf).map_err(|err| {
+                if err.kind() == io::ErrorKind::WouldBlock {
+                    io::Error::from_raw_os_error(libc::EIO)
+                } else {
+                    err
+                }
+            })
+        }
+    }
+
+    #[test]
+    fn the_hang_up_does_not_cost_the_output_the_loop_has_not_parsed() {
+        let world = Rc::new(RefCell::new(World::default()));
+        let pipe = HungUp(Pipe(VecDeque::from([b"bye-42\r\n".to_vec()])));
+        let mut reader = TapReader::new(pipe, TestSink(world.clone()));
+        let mut buf = [0u8; FULL];
+        let got = reader.read(&mut buf).unwrap();
+        assert_eq!(&buf[..got], b"bye-42\r\n");
+        // The terminal is busy: the core reads on into the rest of its buffer before it parses,
+        // and drops what it read on any error but "would block".
+        let err = reader.read(&mut buf[got..]).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(world.borrow().waits, 1);
+        // Parsed: now the hang-up is reported.
+        let err = reader.read(&mut buf).unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(libc::EIO));
+    }
+
     #[test]
     fn a_pass_without_marks_does_not_ask_for_another_one() {
         let world = run(&[b"hello \x1b[1mworld\x1b[0m"], 0);
@@ -1399,6 +1707,68 @@ mod tests {
                 "chunk {chunk}"
             );
         }
+    }
+
+    /// A tmux pane's captured screen and a kept shell's replay are shown, but they are old
+    /// output: a running recording gets only what comes after them.
+    #[test]
+    fn restored_and_replayed_output_is_shown_but_never_recorded() {
+        let old: &[u8] = b"\x1bc\x1b[3Jold command\r\nold output\r\n";
+        let live: &[u8] = b"new output\r\n";
+        let stream = [old, live].concat();
+        let recorded = |restored: usize, replay: bool, chunk: usize| {
+            let world = Rc::new(RefCell::new(World::default()));
+            let slot = recorder::Slot::new(|| {});
+            let buffer = Buffer::default();
+            let recording = recorder::start(
+                &slot,
+                Box::new(buffer.clone()),
+                crate::evidence::format::Header::default(),
+                false,
+            )
+            .unwrap();
+            let count = Arc::new(AtomicUsize::new(restored));
+            let first = if replay { old } else { &stream[..] };
+            let pipe = Pipe(first.chunks(chunk).map(<[u8]>::to_vec).collect());
+            let mut reader = TapReader::new(pipe, TestSink(world.clone()))
+                .with_recorder(slot.clone())
+                .with_restored(Some(count.clone()));
+            let drain = |reader: &mut TapReader<Pipe, TestSink>| {
+                for _ in 0..10_000 {
+                    if reader.inner.0.is_empty() && !world.borrow().wake_requested {
+                        break;
+                    }
+                    pass(reader, &world, 1);
+                }
+            };
+            world.borrow_mut().replaying = replay;
+            drain(&mut reader);
+            if replay {
+                world.borrow_mut().replaying = false;
+                reader
+                    .inner
+                    .0
+                    .extend(live.chunks(chunk).map(<[u8]>::to_vec));
+                drain(&mut reader);
+            }
+            assert_eq!(world.borrow().parsed, stream, "shown unchanged");
+            assert_eq!(count.load(Ordering::Acquire), 0);
+            assert_eq!(recording.stop(), None);
+            buffer.records()
+        };
+        for chunk in [1, 7, stream.len()] {
+            assert_eq!(
+                recorded(old.len(), false, chunk),
+                ["| new output"],
+                "chunk {chunk}"
+            );
+            assert_eq!(recorded(0, true, chunk), ["| new output"], "chunk {chunk}");
+        }
+        // Without either, everything is recorded.
+        assert_eq!(
+            recorded(0, false, 5),
+            ["| old command", "| old output", "| new output"]
+        );
     }
 
     #[test]

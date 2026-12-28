@@ -129,7 +129,7 @@ impl App {
         }
     }
 
-    /// "Save output to file": the block's output goes into a new file (mode 0600, never
+    /// "Save output to a file": the block's output goes into a new file (mode 0600, never
     /// overwriting, links not followed) in the recording folder, written in the background.
     /// The end of the process waits for it from now on (`recorder::Running`).
     pub(crate) fn save_block_output(&mut self, target: menu::BlockRef) -> Task<Message> {
@@ -171,7 +171,7 @@ impl App {
         Some((folder, name, text, cut))
     }
 
-    /// The file of "Save output to file" was written (`cut`: only the first 10 MB of the
+    /// The file of "Save output to a file" was written (`cut`: only the first 10 MB of the
     /// output), or why not. The 10 MB remark only follows a file that was really written.
     pub(crate) fn block_saved(&mut self, result: Result<PathBuf, String>, cut: bool) {
         if cut && result.is_ok() {
@@ -452,7 +452,7 @@ pub(crate) fn write_output(
 mod tests {
     use super::*;
     use crate::blocks::State;
-    use alacritty_terminal::tty::Shell;
+    use crate::session::Shell;
     use std::time::Duration;
 
     /// An app whose panes run `sleep` (the terminal itself echoes what is typed).
@@ -1012,7 +1012,7 @@ mod tests {
         assert!(!state.block_output);
         let labels: Vec<_> = menu::extras(&state).iter().map(|e| e.label).collect();
         assert!(
-            !labels.contains(&"Save output to file") && !labels.contains(&"Copy output"),
+            !labels.contains(&"Save output to a file") && !labels.contains(&"Copy output"),
             "{labels:?}"
         );
         assert!(labels.contains(&"Copy command"));

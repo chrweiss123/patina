@@ -20,7 +20,7 @@ it. It is off by default.
 ## When it takes the keys
 
 Only while the shell waits at a prompt Patina recognises: one the
-[shell integration](command-blocks.md) marked, or a `user@host` prompt
+[shell integration](command-blocks.md#shell-integration) marked, or a `user@host` prompt
 ([user@host in the prompt](user-host.md) must be on), and the shell's own
 command line is empty. Then the field has the keys and a verdigris `❯` in
 front of it (copper on a [live host](live-hosts.md)).
@@ -78,9 +78,8 @@ typed into the shell behind it.
 - **↑/↓** go through the commands of this host that start with the text you
   typed before the first ↑; past the newest you get that text back.
 - **The host**: the host Patina connected the pane to, an ssh or tsh running in
-  it, or the host its prompt shows; else this computer. A best guess: after
-  `su` or a further `ssh` inside the pane the commands still count for the
-  host guessed at the prompt.
+  it, or the host its prompt shows; else this computer (a best guess, see
+  [Limits](#limits)).
 - **The history** keeps the commands sent with the editor, per host (at most
   1000 by default; "Commands kept per host", 10 to 10000). A command sent
   again moves to the front. Kept on disk in `input-history.json` in Patina's
@@ -91,8 +90,8 @@ typed into the shell behind it.
 - **Never kept**: input at password prompts, lines that start with a space
   (as with bash's `ignorespace`: start a command with a space when it carries
   a token; in a text of several lines any such line keeps the whole text out,
-  an indented loop too), commands with control characters, and anything held back by the
-  live host question and cancelled.
+  an indented loop too), commands with control characters, and anything held
+  back by the live host question and cancelled.
 - **Delete** the history of one host or all of it in the settings (asks first),
   or the focused pane's host with "Delete the input history of this host" in
   the palette. The history is not part of [Export and import](export-import.md).
@@ -103,8 +102,8 @@ typed into the shell behind it.
 
 The text is coloured like a shell line: commands, options, strings, variables,
 operators and comments. The bracket or quote that pairs with the one at the
-cursor is shown in the accent colour; a quote or bracket left open is marked, with a pill
-"Unclosed quote" or "Unclosed bracket". Patina never inserts closing brackets
+cursor is shown in the accent colour; a quote or bracket left open is marked
+with a pill "Unclosed quote" or "Unclosed bracket". Patina never inserts closing brackets
 or quotes.
 
 On a [live host](live-hosts.md), when the text matches one of your dangerous
@@ -126,7 +125,8 @@ What the editor sends takes the path of every typed key:
   Nothing runs before Enter.
 - [Snippets](snippets.md) and "Run again" of a [command block](command-blocks.md)
   fill the field; a snippet with "Send Enter" is sent from there, with the
-  same checks, and asks first when it would reach several panes. Rules and plugins keep writing to the shell directly.
+  same checks, and asks first when it would reach several panes. Rules and
+  plugins keep writing to the shell directly.
 - Text with several lines goes as one bracketed paste when the shell asked for
   it, else line by line, then one Enter.
 

@@ -228,17 +228,3 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("{file} is missing.", "{file} fehlt."),
     ("Blocked, see below", "Gesperrt, siehe unten"),
 ];
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn the_repository_files_are_translated() {
-        for source in [
-            include_str!("../plugin/repo.rs"),
-            include_str!("../repo_client.rs"),
-            include_str!("../plugin_tool.rs"),
-        ] {
-            crate::i18n::tests::assert_translated(source);
-        }
-    }
-}

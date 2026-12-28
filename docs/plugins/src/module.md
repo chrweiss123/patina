@@ -7,7 +7,8 @@ plugin. The Rust SDK does all of this for you; this page is for everyone else.
 
 The module
 
-- may **import nothing**: no WASI, no host functions,
+- may **import nothing**: no WASI, no host functions (API 3: only the functions of its own
+  [store](storage.md)),
 - exports exactly these three (more exports are fine):
 
 | Export | Type | What it does |
@@ -25,8 +26,9 @@ One call goes like this:
 4. It throws the instance away.
 
 Since every call gets a fresh instance, memory never has to be freed: a simple bump allocator is
-enough. The [limits](limits.md) per call: 32 MiB of memory, a fuel budget of 500 million, 2
-seconds, a request and an answer of at most 256 KiB each.
+enough. The [limits](limits.md) per call: 128 MiB of memory, a fuel budget of 2 billion, 2
+seconds, a request of at most 256 KiB and an answer of at most 256 KiB (API 3: an answer of up to
+16 MiB, and a `fetched` request with large responses brings more memory, fuel and time with it).
 
 ## A minimal module in WebAssembly text
 

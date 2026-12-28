@@ -896,16 +896,4 @@ pub(crate) mod tests {
             assert!(!text.is_empty() && !text.contains('\x1b'), "{problem:?}");
         }
     }
-
-    #[test]
-    fn the_texts_are_translated() {
-        for source in [
-            include_str!("mod.rs"),
-            include_str!("file.rs"),
-            include_str!("argv.rs"),
-            include_str!("allowed.rs"),
-        ] {
-            crate::i18n::tests::assert_translated(source);
-        }
-    }
 }

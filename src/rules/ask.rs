@@ -6,7 +6,7 @@ use crate::session::PaneId;
 use super::gate::Why;
 use super::template::Part;
 
-/// A rule wants to run a command in a pane.
+/// A rule (or the AI agent) wants to run a command in a pane.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {
     pub rule: String,
@@ -22,10 +22,20 @@ pub struct Ask {
     pub parts: Vec<Part>,
     /// A value was cleaned or cut.
     pub changed: bool,
-    /// A value holds `\` or `!`.
+    /// A value holds `!` (csh reads it inside single quotes).
     pub unusual: bool,
     /// How many rule commands led to the event (loop protection).
     pub depth: u8,
     /// Why a rule that may run without asking asks after all (`None` for other rules).
     pub why: Option<Why>,
+    /// Not a rule's command but one the AI agent proposed (`ai/agent/`): the step it answers.
+    /// `rule` is then empty; the answer goes to the agent, not to the rule log.
+    pub agent: Option<AgentStep>,
+}
+
+/// The step of the AI agent a question answers: the run's id and the step's index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AgentStep {
+    pub run: u64,
+    pub step: usize,
 }

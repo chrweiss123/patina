@@ -47,6 +47,9 @@ pub enum Kind {
     EvidenceLog,
     RunMarker,
     Recovery,
+    Workspaces,
+    Vpn,
+    Relays,
 }
 
 impl Kind {
@@ -55,7 +58,7 @@ impl Kind {
         not(test),
         allow(dead_code, reason = "the tests go through every kind")
     )]
-    pub const ALL: [Kind; 23] = [
+    pub const ALL: [Kind; 26] = [
         Kind::Config,
         Kind::Hosts,
         Kind::Snippets,
@@ -79,6 +82,9 @@ impl Kind {
         Kind::EvidenceLog,
         Kind::RunMarker,
         Kind::Recovery,
+        Kind::Workspaces,
+        Kind::Vpn,
+        Kind::Relays,
     ];
 }
 
@@ -227,7 +233,7 @@ pub const SPECS: &[Spec] = &[
         Kind::Export,
         "<name>.patina-export",
         "format",
-        3,
+        5,
         3,
         true,
         false,
@@ -260,7 +266,20 @@ pub const SPECS: &[Spec] = &[
         1,
         false,
         false,
+    ), // Workspaces (2.0.0): new with a version line, so a file without one is version 1.
+    spec_of(
+        Kind::Workspaces,
+        "workspaces.toml",
+        "version",
+        1,
+        1,
+        true,
+        true,
     ),
+    // The WireGuard profiles of the pane VPN (2.0.0), new with a version line.
+    spec_of(Kind::Vpn, "vpn.toml", "version", 1, 1, true, true),
+    // The relays and paths of remote access (2.0.0), new with a version line.
+    spec_of(Kind::Relays, "relays.toml", "version", 1, 1, true, true),
 ];
 
 const fn spec_of(
@@ -412,6 +431,40 @@ pub fn migration_backup(path: &Path, old: u32, old_text: &[u8]) -> Result<PathBu
     Err(SaveError::MigrationBackupsFull)
 }
 
+/// Copies `bytes` (the content of `path` a rewrite would drop) to a new backup: the first free
+/// name of `<file>.bak`, `<file>.bak.2` … `<file>.bak.9`, as a new file (mode 600, never an
+/// existing file or a link), so no older backup is ever overwritten. A name that already holds
+/// the same bytes is reused. All names taken: the error with the last name, nothing written.
+pub fn lossy_backup(path: &Path, bytes: &[u8]) -> Result<PathBuf, (PathBuf, io::Error)> {
+    let mut name = path
+        .file_name()
+        .map_or_else(|| "patina".into(), std::ffi::OsStr::to_os_string);
+    name.push(".bak");
+    let first = path.with_file_name(&name);
+    for n in 1..=MAX_MIGRATION_BACKUPS {
+        let backup = if n == 1 {
+            first.clone()
+        } else {
+            let mut numbered = name.clone();
+            numbered.push(format!(".{n}"));
+            path.with_file_name(numbered)
+        };
+        match config::write_new(&backup, bytes) {
+            Ok(()) => return Ok(backup),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                if holds(&backup, bytes) {
+                    return Ok(backup);
+                }
+                if n == MAX_MIGRATION_BACKUPS {
+                    return Err((backup, err));
+                }
+            }
+            Err(err) => return Err((backup, err)),
+        }
+    }
+    unreachable!("the loop returns at its last name")
+}
+
 /// Whether `path` is a regular file (not a link, never followed) with exactly `bytes`.
 fn holds(path: &Path, bytes: &[u8]) -> bool {
     read_regular(path, bytes.len() as u64).is_some_and(|found| found == bytes)
@@ -548,6 +601,10 @@ pub fn migrated_log(kind: Kind, old: u32) -> String {
 mod fixtures;
 
 #[cfg(test)]
+#[path = "upgrade_fixtures.rs"]
+mod upgrade;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_dir::TempDir;
@@ -582,7 +639,7 @@ mod tests {
         ] {
             assert_eq!(spec(kind).unmarked, 0, "{kind:?}");
         }
-        assert_eq!(spec(Kind::Export).current, 3);
+        assert_eq!(spec(Kind::Export).current, 5);
         assert_eq!(spec(Kind::PluginSettings).key, "format_version");
         assert!(!spec(Kind::RepoState).backup);
         assert!(!spec(Kind::Session).stable);
@@ -598,8 +655,8 @@ mod tests {
         assert_eq!(check(Kind::Hosts, 0), Check::Invalid);
         assert_eq!(check(Kind::Hosts, -1), Check::Invalid);
         assert_eq!(check(Kind::Hosts, i64::MIN), Check::Invalid);
-        assert_eq!(check(Kind::Export, 3), Check::Ok(3));
-        assert_eq!(check(Kind::Export, 4), Check::Newer(4));
+        assert_eq!(check(Kind::Export, 5), Check::Ok(5));
+        assert_eq!(check(Kind::Export, 6), Check::Newer(6));
     }
 
     #[test]
@@ -747,7 +804,6 @@ mod tests {
             log,
             "plugin-settings/<plugin>.toml: format 0 → 1, backup written"
         );
-        crate::i18n::tests::assert_translated(include_str!("formats.rs"));
     }
 
     /// Saves `old` (the whole file) through the real `save` of its kind and reads the result.

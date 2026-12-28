@@ -3,9 +3,10 @@
 //! connection that opened, closed or failed, or new data in a plugin channel. Plain logic: what a
 //! rule then does is up to `rules_app.rs`.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::cleantext::same_name;
+use crate::cpu_time::CpuInstant;
 use crate::snippet_scope::host_matches;
 
 use super::check;
@@ -15,7 +16,8 @@ use super::{ConnEvent, MarkTarget, Origin, PaneKind, RuleSet};
 
 /// Most output of one block that output patterns look at, in bytes (the start of the output).
 pub const MAX_SCAN_BYTES: usize = 256 << 10;
-/// Longest time the rules may take for one event; the rules after that are skipped.
+/// Longest CPU time the rules may take for one event (the thread's: a busy machine does not
+/// make rules skip); the rules after that are skipped.
 pub const EVENT_BUDGET: Duration = Duration::from_millis(50);
 
 /// A rule ready to run.
@@ -201,7 +203,7 @@ impl Engine {
         skip: Option<&str>,
         budget: Duration,
     ) -> Evaluation {
-        let started = Instant::now();
+        let started = CpuInstant::now();
         let none = Facts::default();
         let mut out = Evaluation::default();
         let mut looked = false;
@@ -353,11 +355,12 @@ pub fn dry_run(rule: &Rule, facts: &Facts, event: &Event<'_>) -> Result<Option<V
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::rules::Spec;
 
-    fn spec(name: &str, edit: impl FnOnce(&mut Spec)) -> Spec {
+    /// A rule `name` that shows "Look" on "error", changed by `edit`.
+    pub(crate) fn spec(name: &str, edit: impl FnOnce(&mut Spec)) -> Spec {
         let mut spec = Spec {
             name: name.to_owned(),
             pattern: "error".to_owned(),
@@ -535,7 +538,7 @@ mod tests {
         ]);
         let output = "a".repeat(MAX_SCAN_BYTES);
         let event = ended("make", Some(1), &output);
-        let started = Instant::now();
+        let started = CpuInstant::now();
         let evaluation = engine.evaluate(Some(&Facts::default()), &event, None, EVENT_BUDGET);
         let took = started.elapsed();
         assert!(took < Duration::from_secs(3), "{took:?}");

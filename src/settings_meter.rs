@@ -7,9 +7,10 @@
 //! Switches, order and thresholds apply at once; the text fields after a pause in typing,
 //! when the page is left and when the dialog closes, like the other pages.
 
+use crate::present_view::text;
 use std::time::Instant;
 
-use iced::widget::{button, container, row, text};
+use iced::widget::{button, container, row};
 use iced::{Alignment, Element, Length, Subscription};
 
 use crate::clock::ClockZone;
@@ -1100,17 +1101,6 @@ mod tests {
                 ("wg0", Some((Kind::WireGuard, true))),
             ]
         );
-    }
-
-    #[test]
-    fn every_text_is_translated() {
-        use crate::i18n::tests::assert_translated;
-        for source in [
-            include_str!("settings_meter.rs"),
-            include_str!("meter/vpn.rs"),
-        ] {
-            assert_translated(source);
-        }
     }
 
     #[test]

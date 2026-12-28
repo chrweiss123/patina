@@ -3,15 +3,14 @@
 //! settings to a column of rows "label + control"; the controls only emit
 //! `Message::Set(Change)` or the text of a number field.
 
+use crate::present_view::{secret_input, text, text_input};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use iced::widget::{
-    button, column, container, pick_list, row, space, text, text_editor, text_input, Row,
-};
+use iced::widget::{button, column, container, pick_list, row, space, text_editor, Row};
 use iced::{Alignment, Background, Border, Color, Element, Length, Subscription};
 
 use crate::colors::Scheme;
@@ -753,7 +752,28 @@ pub(crate) fn field<'a>(
     on_input: impl Fn(String) -> Message + 'a,
     width: Length,
 ) -> Element<'a, Message> {
-    let input = text_input(placeholder, value)
+    field_of(id, text_input(placeholder, value), on_input, width)
+}
+
+/// [`field`] for a secret the masking cannot recognise: dots while presentation mode is on.
+pub(crate) fn secret_field<'a>(
+    id: &'static str,
+    placeholder: &str,
+    value: &str,
+    on_input: impl Fn(String) -> Message + 'a,
+    width: Length,
+) -> Element<'a, Message> {
+    let input = secret_input(placeholder, value, crate::present_view::active());
+    field_of(id, input, on_input, width)
+}
+
+fn field_of<'a>(
+    id: &'static str,
+    input: iced::widget::TextInput<'a, Message>,
+    on_input: impl Fn(String) -> Message + 'a,
+    width: Length,
+) -> Element<'a, Message> {
+    let input = input
         .id(id)
         .on_input(on_input)
         .on_submit(Message::FieldSubmitted)
@@ -783,6 +803,10 @@ pub(crate) fn text_area<'a>(
     if let Some(placeholder) = placeholder {
         editor = editor.placeholder(placeholder);
     }
+    let editor = editor.highlight_with::<crate::present_view::Hide>(
+        crate::present_view::generation(),
+        crate::present_view::hide_format,
+    );
     focus::control(editor, Spec::text(id.into()), dim::radius_button_large())
 }
 
@@ -853,7 +877,37 @@ pub(crate) fn path_row<'a>(
     on_submit: Option<Message>,
     button: Element<'a, Message>,
 ) -> Element<'a, Message> {
-    let mut input = text_input(placeholder, value)
+    field_row(
+        id,
+        text_input(placeholder, value),
+        on_input,
+        on_submit,
+        button,
+    )
+}
+
+/// [`path_row`] for a secret the masking cannot recognise: dots while `hidden`.
+pub(crate) fn secret_row<'a>(
+    id: &'static str,
+    placeholder: &str,
+    value: &str,
+    hidden: bool,
+    on_input: impl Fn(String) -> Message + 'a,
+    on_submit: Option<Message>,
+    button: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let input = secret_input(placeholder, value, hidden);
+    field_row(id, input, on_input, on_submit, button)
+}
+
+fn field_row<'a>(
+    id: &'static str,
+    input: iced::widget::TextInput<'a, Message>,
+    on_input: impl Fn(String) -> Message + 'a,
+    on_submit: Option<Message>,
+    button: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let mut input = input
         .id(id)
         .on_input(on_input)
         .size(dim::font_ui())
@@ -992,7 +1046,8 @@ struct Choice<T> {
 
 impl<T> std::fmt::Display for Choice<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.label)
+        // The list draws its own text, not a widget of `present_view`.
+        f.write_str(&crate::present_view::shown(&self.label))
     }
 }
 
@@ -1153,6 +1208,7 @@ pub fn general<'a>(
                     Some(tr("Reopens tabs, splits, folders and pane names.").to_owned()),
                     switch(settings.general.restore_session, Change::RestoreSession),
                 ),
+                persistent_sessions_row(settings),
                 setting(
                     tr("Animations").to_owned(),
                     animations_hint(env.no_animations),
@@ -1182,6 +1238,26 @@ pub fn general<'a>(
         )]
         }),
     ])
+}
+
+/// "Keep shells running in the background" (persistent sessions); off and locked when the
+/// policy forbids it.
+fn persistent_sessions_row(settings: &Settings) -> Element<'_, Message> {
+    let label = tr("Keep shells running in the background").to_owned();
+    if crate::policy::current().locked(crate::policy::Locked::PersistentSessions) {
+        return setting(label, Some(policy_hint()), locked_switch(false));
+    }
+    setting(
+        label,
+        Some(
+            tr("When you close Patina, it asks whether your shells and ssh connections keep running. The next start brings them back with their tabs and output. Applies to shells opened from now on.")
+                .to_owned(),
+        ),
+        switch(
+            settings.general.persistent_sessions,
+            Change::PersistentSessions,
+        ),
+    )
 }
 
 /// How many options of the General page's "Advanced" block differ from the default.
@@ -1950,7 +2026,7 @@ fn ui_scale_stepper<'a>(percent: u32, typed: Option<&str>, invalid: bool) -> Ele
     )
 }
 
-fn pick_style(_: &iced::Theme, status: pick_list::Status) -> pick_list::Style {
+pub(crate) fn pick_style(_: &iced::Theme, status: pick_list::Status) -> pick_list::Style {
     let t = theme::tokens();
     let (hovered, opened) = match status {
         pick_list::Status::Active => (false, false),
@@ -1976,7 +2052,7 @@ fn pick_style(_: &iced::Theme, status: pick_list::Status) -> pick_list::Style {
     }
 }
 
-fn pick_menu_style(_: &iced::Theme) -> iced::overlay::menu::Style {
+pub(crate) fn pick_menu_style(_: &iced::Theme) -> iced::overlay::menu::Style {
     let t = theme::tokens();
     iced::overlay::menu::Style {
         background: Background::Color(t.card),
@@ -2081,11 +2157,26 @@ pub fn terminal<'a>(
         ),
         section(Some(tr("Scrollback and selection")), history),
         section(Some(tr("Images")), image_rows(settings)),
+        section(
+            Some(tr("Log highlighting")),
+            vec![setting(
+                tr("Highlight log output").to_owned(),
+                Some(
+                    tr("Colours IP addresses, hashes, URLs, timestamps and error words in the terminal, and entries of your IOC lists (terminal.ioc_files in config.toml) in a strong style. A click on a coloured text copies it. A profile can switch it on or off for its own panes (log_highlight).")
+                        .to_owned(),
+                ),
+                switch(settings.terminal.log_highlight, Change::LogHighlight),
+            )],
+        ),
         section(Some(tr("Notifications")), notification_rows(settings)),
         crate::settings_editor::section(editor, settings, keymap),
         section(
             Some(tr("Evidence log")),
             crate::settings_hosts::recording_rows(hosts, settings),
+        ),
+        section(
+            Some(tr("Presentation mode")),
+            crate::present_settings::settings_rows(settings, keymap),
         ),
         advanced(Category::Terminal, terminal_changed(settings), || {
             vec![
@@ -2111,6 +2202,22 @@ pub fn terminal<'a>(
                                 Change::HighlightUserHost,
                             ),
                         ),
+                        setting(
+                            tr("Git info in the pane header").to_owned(),
+                            Some(
+                                tr("Shows branch, changed files, ahead/behind and the last commit of the folder a local pane is in. Patina only runs read-only git commands on this computer (never fetch, pull or push) and never looks at panes of hosts.")
+                                    .to_owned(),
+                            ),
+                            switch(settings.terminal.git_info, Change::GitInfo),
+                        ),
+                        setting(
+                            tr("Guard CSV copies against formulas").to_owned(),
+                            Some(
+                                tr("The table view's Copy as CSV puts a ' before cells that start with =, +, -, @, a tab or a carriage return, so a spreadsheet shows them as text instead of running them as formulas. Plain numbers stay as they are.")
+                                    .to_owned(),
+                            ),
+                            switch(settings.terminal.csv_formula_guard, Change::CsvFormulaGuard),
+                        ),
                     ],
                 ),
                 section(Some(tr("Notifications")), vec![notify_delay_row(settings)]),
@@ -2135,6 +2242,8 @@ pub fn terminal<'a>(
 pub(crate) fn terminal_changed(settings: &Settings) -> usize {
     usize::from(!settings.shell.integration)
         + usize::from(!settings.terminal.highlight_user_host)
+        + usize::from(!settings.terminal.git_info)
+        + usize::from(!settings.terminal.csv_formula_guard)
         + usize::from(
             settings.notifications.finished_after_secs
                 != crate::config::DEFAULT_FINISHED_AFTER_SECS,
@@ -2205,6 +2314,25 @@ fn notification_rows<'a>(settings: &'a Settings) -> Vec<Element<'a, Message>> {
 mod tests {
     use super::*;
     use crate::config::GroupLayout;
+
+    #[test]
+    fn a_pick_list_shows_its_entries_masked_in_presentation_mode() {
+        let masker = crate::present::Masker::new(
+            &crate::evidence::redact::Category::ALL,
+            &[],
+            Vec::new(),
+            Vec::new(),
+        );
+        crate::present_view::set(Some(std::rc::Rc::new(masker)));
+        let choice = Choice {
+            value: 0,
+            label: "Snippet · ssh admin@10.1.2.3".to_owned(),
+        };
+        let shown = choice.to_string();
+        crate::present_view::set(None);
+        assert!(!shown.contains("10.1.2.3"), "{shown}");
+        assert_eq!(choice.to_string(), choice.label);
+    }
 
     #[test]
     fn the_path_field_is_as_high_as_the_button_next_to_it() {

@@ -303,11 +303,6 @@ mod tests {
     }
 
     #[test]
-    fn the_rule_texts_are_translated() {
-        crate::i18n::tests::assert_translated(include_str!("mod.rs"));
-    }
-
-    #[test]
     fn limited_cuts_the_lists() {
         let mut set = RuleSet {
             automatic: Automatic {

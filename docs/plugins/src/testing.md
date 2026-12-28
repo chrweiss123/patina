@@ -57,22 +57,24 @@ echo $?        # 0: all is well
 
 It checks the file like an install: the archive, the manifest, the signature and the module.
 Then it makes each call the plugin offers once (`hosts`, `snippets`, `status`, `rules`,
-`refresh`, each command) with the defaults of its settings fields, and reports the answers. It
-installs nothing, sends no request and reads no token.
+`refresh`, `start` for API 3, each command) with the defaults of its settings fields, and
+reports the answers. An API 3 plugin gets a store in memory for the check. It installs nothing,
+sends no request and reads no token.
 
 ```text
-plugin: alarm-feed 0.2.0 (Alarm feed)
-rights: network, channel.publish
-network: alarms.example.com
+plugin: alarm-feed 0.3.0 (Alarm feed)
+rights: network, channel.publish, notify
+network: alarms.example.com (answers up to 16 MiB, timeout 60 s, connect 10 s, gzip)
 token: “API token” in Authorization for alarms.example.com
 setting: path “Path of the alarm list” (text, default "/api/v1/alarms")
 setting: severity “Count from severity” (choice of minor|major|critical, default "minor")
 setting: hosts “Only these hosts” (list, default [])
+setting: interval “Ask every (seconds)” (number 10..3600, default 60)
 publishes: alarm-feed.alarms
 signature: valid, key RWQ…
 module: loaded
-refresh: fetch 1 request(s) to alarms.example.com (not sent by --check-plugin)
-refresh: 1 action(s)
+start: fetch 1 request(s) to alarms.example.com (not sent by --check-plugin)
+start: 1 action(s)
 result: ok
 ```
 

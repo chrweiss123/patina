@@ -409,8 +409,11 @@ impl Snapshot {
     /// The snapshot with only the tabs for which `keep` says so (missing entries: kept). In
     /// every window the shown tab follows (the first one if it is left out); windows left
     /// without tabs go. With "Both" the tabs of the start layout are not written to the
-    /// session: the start layout brings them back.
+    /// session: the start layout brings them back. With every tab kept the snapshot stays as it is.
     pub fn keep_tabs(self, keep: &[bool]) -> Snapshot {
+        if !keep.contains(&false) {
+            return self;
+        }
         let kept = |index: usize| keep.get(index).copied().unwrap_or(true);
         let parts = if self.windows.is_empty() {
             vec![WindowSnap {
@@ -1188,7 +1191,7 @@ mod tests {
         };
         assert!(!lock_is_free(&file));
         drop(lock);
-        assert!(lock_is_free(&file));
+        assert_freed(&file);
     }
 
     #[test]
@@ -1216,7 +1219,18 @@ mod tests {
         hold(lock);
         assert!(!lock_is_free(&file));
         release();
-        assert!(lock_is_free(&file));
+        assert_freed(&file);
+    }
+
+    /// Asserts that the lock of `file` becomes free after its owner let it go. A child another
+    /// test forks in this moment holds a copy of the descriptor (and so the lock) until it runs
+    /// its program, which on a busy machine can take a while.
+    fn assert_freed(file: &Path) {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !lock_is_free(file) {
+            assert!(std::time::Instant::now() < until, "the lock stays taken");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     fn pane(cwd: &str, name: Option<&str>) -> Layout {
@@ -2611,5 +2625,11 @@ mod tests {
         assert_eq!(kept.window_counts(), [3], "one window left");
         assert_eq!(titles(&kept), ["tab 2", "tab 3", "tab 4"]);
         assert_eq!(kept.active, 2);
+        let one = Snapshot::new(1, plain_tabs(2));
+        assert_eq!(
+            one.clone().keep_tabs(&[true, true]),
+            one,
+            "all kept: unchanged"
+        );
     }
 }

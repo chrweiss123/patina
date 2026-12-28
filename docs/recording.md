@@ -1,12 +1,8 @@
 # Recording output
 
-"Record output" is now the [evidence log](evidence-log.md) (Patina 0.13):
-right-click a pane and choose **Start evidence log**, or press
-**Ctrl+Shift+Alt+L**. It writes the commands, their output, exit codes and
-durations with UTC times, plus host, user and pane, to a private file. Files of
-"Record output" from older versions stay in the folder, can still be read and
-exported, and the retention (**Delete evidence logs after**) treats them like
-the new ones.
+Recording what a pane shows is the [evidence log](evidence-log.md): **Ctrl+Shift+Alt+L** or
+"Start evidence log" in the pane's context menu. Logs of the older "Record output" (Patina
+0.12 and older) stay readable and are kept or deleted like the new ones.
 
 ## Bookmarks and the scrollback
 
@@ -19,7 +15,8 @@ the new ones.
   the program.
 - "Save scrollback to a file" (palette, context menu) writes the pane's
   scrollback to the [evidence log](evidence-log.md#the-file) folder as
-  `<pane>-scrollback-<date-time>.txt` (mode 600). It may hold passwords or other secrets you typed or saw.
+  `<pane>-scrollback-<date-time>.txt` (mode 600). It may hold passwords or other secrets
+  you typed or saw.
 - "Open scrollback in a new pane" opens it in `$EDITOR` (or `less`), started
   directly, never through a shell. The temporary copy (mode 600, in
   `$XDG_RUNTIME_DIR/patina/scrollback`) is deleted when that pane closes, when

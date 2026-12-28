@@ -1,9 +1,11 @@
 # hosts-list: a host source
 
-`hosts-list` adds three hosts to quick connect and suggests one rule for them. It is the
-simplest useful plugin: no commands, no network, no settings.
+`hosts-list` adds three hosts to quick connect, each with a subtitle and one with a badge, and
+suggests one rule for them. It is the simplest useful plugin: no commands, no network, no
+settings.
 
-**Shows:** the `hosts` call, the `rules` call, `RuleSuggestion`.
+**Shows:** the `hosts` call with subtitles and a severity badge, the `rules` call,
+`RuleSuggestion`.
 **Rights:** `hosts`, `rule.suggest` (both on at install).
 
 ## The manifest
@@ -12,7 +14,7 @@ simplest useful plugin: no commands, no network, no settings.
 {{#include ../../../../examples/plugins/hosts-list/manifest.toml}}
 ```
 
-- `api = 2` because `rule.suggest` needs API 2.
+- `api = 3` because subtitles and badges need API 3 (`rule.suggest` needs API 2).
 - No `[[command]]`: the plugin only answers the calls Patina makes on its own.
 
 ## Walk-through
@@ -22,8 +24,11 @@ could bake an inventory into the module at build time (for example with `include
 it from a server with the `network` right.
 
 **The `hosts` call** comes when Patina loads its host sources. The answer is a list of
-`Host`s; `Host::new(name).user(user)` adds a user. Patina checks every host (a name ssh would
-take, a valid user) and drops the others.
+`Host`s; `Host::new(name).user(user)` adds a user, `.subtitle(text)` a line under the host in
+quick connect and the host cockpit, `.severity(Severity::Info, Some("maintenance"))` a badge
+([host extras](../host-extras.md)). The subtitles follow the user's language
+(`request.german()`). Patina checks every host (a name ssh would take, a valid user) and drops
+the others.
 
 **The `rules` call** comes once after loading. The plugin suggests a rule built with the SDK:
 

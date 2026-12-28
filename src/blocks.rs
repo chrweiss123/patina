@@ -418,7 +418,6 @@ impl Blocks {
     }
 
     /// The blocks, oldest first.
-    #[cfg(any(test, fuzzing))]
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Block> {
         self.list.iter()
     }
@@ -471,6 +470,42 @@ impl Blocks {
             .back()
             .filter(|block| !block.estimated && block.state() == State::Running)
             .and_then(|block| block.typed.clone())
+    }
+
+    /// The newest block while the shell integration marked it and its command has not ended
+    /// (it waits at its prompt or runs). `None` for a guessed block.
+    pub fn open_marked(&self) -> Option<BlockId> {
+        self.list
+            .back()
+            .filter(|block| !block.estimated && block.state() != State::Finished)
+            .map(|block| block.id)
+    }
+
+    /// The command that runs now, if one does (marked or guessed, also one kept apart after
+    /// the blocks were dropped): when it started and its text as far as known (read at `C`,
+    /// or the line submitted for a guessed one; empty when unknown), for the job overview.
+    pub fn running(&self) -> Option<(Instant, String)> {
+        let (block, submitted) = match self.list.back() {
+            Some(block) if block.state() == State::Running => (block, self.submitted.as_deref()),
+            _ => (self.detached.as_ref()?, None),
+        };
+        let text = match &block.typed {
+            Some(typed) => typed.text.clone(),
+            None => submitted.map(shorten).unwrap_or_default(),
+        };
+        Some((block.started_at?, text))
+    }
+
+    /// Moves the start of the running command `by` into the past (tests of the job overview).
+    #[cfg(test)]
+    pub fn backdate_running(&mut self, by: Duration) {
+        if let Some(block) = self
+            .list
+            .back_mut()
+            .filter(|block| block.state() == State::Running)
+        {
+            block.started_at = block.started_at.and_then(|at| at.checked_sub(by));
+        }
     }
 
     /// Takes the finished blocks nobody has looked at yet.
@@ -2880,6 +2915,30 @@ pub(crate) mod tests {
     fn typed_of_first(h: &mut Harness) -> Typed {
         let id = h.blocks.iter().next().unwrap().id;
         h.blocks.typed(&h.term, id).expect("a block")
+    }
+
+    #[test]
+    fn the_running_command_and_its_start_for_the_job_overview() {
+        let mut h = Harness::new(6, 40, 100);
+        assert_eq!(h.blocks.running(), None);
+        h.feed("\x1b]133;A\x07$ \x1b]133;B\x07make test\r\n");
+        assert_eq!(h.blocks.running(), None, "not started yet");
+        let started = h.clock;
+        h.feed("\x1b]133;C\x07");
+        h.tick(5000);
+        assert_eq!(h.blocks.running(), Some((started, "make test".to_owned())));
+        h.feed("ok\r\n\x1b]133;D;0\x07");
+        assert_eq!(h.blocks.running(), None, "ended");
+        // A guessed block: the line submitted for it while its command is not read yet.
+        h.feed("\r\n");
+        h.feed("me@box:~$ ");
+        h.estimate(Estimate::Prompt);
+        h.blocks.note_submitted(Some("sleep 600"));
+        h.feed("sleep 600");
+        let started = h.clock;
+        h.estimate(Estimate::Command);
+        h.tick(1000);
+        assert_eq!(h.blocks.running(), Some((started, "sleep 600".to_owned())));
     }
 
     #[test]

@@ -10,8 +10,14 @@
 //! parts, so no other parser reads it differently. Redirects are never followed: a 3xx goes back
 //! to the plugin, and a follow-up is a new request that passes this check again.
 //!
+//! API 3 makes the transfer generous ([`Transfer`]): answers of 16 MiB by default and up to
+//! 64 MiB when the manifest asks for it (`[network] max_response_mib`, part of the network right
+//! the user confirms at install), gzip, and timeouts the manifest and each request may set. The
+//! servers stay the manifest's approved ones; API 1 and 2 plugins keep the limits above.
+//!
 //! Plain Rust (compiled in the fuzz crate too).
 
+use std::ops::RangeInclusive;
 use std::time::Duration;
 
 /// The most servers one manifest may name.
@@ -23,6 +29,9 @@ pub const MAX_ROUNDS: usize = 3;
 pub const MAX_FETCHES: usize = 2;
 /// Requests per plugin: at most [`RATE_MAX`] in [`RATE_WINDOW`] (refused ones count too).
 pub const RATE_MAX: usize = 10;
+/// The same for an API 3 plugin, whose timers may poll often: only a guard against a plugin that
+/// asks again and again in a loop (a burst of all of them at once is fine).
+pub const RATE_MAX_V3: usize = 120;
 pub const RATE_WINDOW: Duration = Duration::from_secs(60);
 /// One whole exchange: the plugin's calls and every request.
 pub const EXCHANGE_BUDGET: Duration = Duration::from_secs(30);
@@ -43,8 +52,19 @@ pub const MAX_HEADERS: usize = 8;
 pub const MAX_HEADER_VALUE: usize = 256;
 /// The longest header name (a plugin's own headers and a token's).
 pub const MAX_HEADER_NAME: usize = 40;
-/// The most of a response body that is read.
+/// The most of a response body that is read (API 2; API 3: [`Transfer::max_body`]).
 pub const MAX_BODY: usize = 64 << 10;
+/// API 3: the answer limit in MiB a manifest may ask for (`[network] max_response_mib`), and
+/// the one it gets without asking.
+pub const RESPONSE_MIB: RangeInclusive<u32> = 1..=64;
+pub const DEFAULT_RESPONSE_MIB: u32 = 16;
+/// API 3: the timeouts in seconds a manifest (`[network] timeout`, `connect_timeout`) or a
+/// request (`timeout`, `connect_timeout`) may set, and the defaults.
+pub const TIMEOUT_SECS: RangeInclusive<u64> = 1..=300;
+pub const CONNECT_V3: Duration = Duration::from_secs(10);
+pub const REQUEST_TOTAL_V3: Duration = Duration::from_secs(60);
+/// API 3: one whole exchange (two rounds of two requests may each take a while).
+pub const EXCHANGE_BUDGET_V3: Duration = Duration::from_secs(600);
 /// The body of one response as a JSON string in the `fetched` request.
 pub const MAX_BODY_ESCAPED: usize = 96 << 10;
 /// The status line and headers of a response.
@@ -157,6 +177,69 @@ pub struct RawRequest {
     pub body: Option<String>,
     /// The token Patina is to add, if any.
     pub secret: SecretRef,
+    /// API 3: the request's own timeouts in seconds (read for every API, used from API 3 on;
+    /// a value that is no whole number reads as 0, out of range).
+    pub timeout: Option<u64>,
+    pub connect_timeout: Option<u64>,
+}
+
+/// How a request is made and how much of its response is read: [`Transfer::V2`] for API 1 and
+/// 2 (the default), [`Transfer::v3`] from API 3 on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Transfer {
+    /// The most of a response body the plugin gets (after gzip is undone; the compressed
+    /// transfer may not be larger either).
+    pub max_body: usize,
+    /// Ask for gzip (`accept-encoding: gzip`) and undo it.
+    pub gzip: bool,
+    /// Name lookup and connection setup including TLS.
+    pub connect: Duration,
+    /// The whole request with its response (bounded by the exchange's time left).
+    pub total: Duration,
+}
+
+impl Transfer {
+    pub const V2: Transfer = Transfer {
+        max_body: MAX_BODY,
+        gzip: false,
+        connect: CONNECT,
+        total: REQUEST_TOTAL,
+    };
+
+    /// API 3 with the manifest's `[network]` values (checked by the manifest).
+    pub fn v3(response_mib: u32, connect_secs: Option<u64>, total_secs: Option<u64>) -> Transfer {
+        Transfer {
+            max_body: (response_mib as usize) << 20,
+            gzip: true,
+            connect: connect_secs.map_or(CONNECT_V3, Duration::from_secs),
+            total: total_secs.map_or(REQUEST_TOTAL_V3, Duration::from_secs),
+        }
+    }
+
+    /// The transfer of one API 3 `request`: its own timeouts in place of these, or `None` when
+    /// one is out of [`TIMEOUT_SECS`] (the request is refused).
+    pub fn with_request(self, request: &RawRequest) -> Option<Transfer> {
+        let secs = |value: Option<u64>, default: Duration| match value {
+            None => Some(default),
+            Some(secs) => TIMEOUT_SECS
+                .contains(&secs)
+                .then(|| Duration::from_secs(secs)),
+        };
+        Some(Transfer {
+            connect: secs(request.connect_timeout, self.connect)?,
+            total: secs(request.timeout, self.total)?,
+            ..self
+        })
+    }
+}
+
+/// The time all requests of one exchange share.
+pub fn exchange_budget(api: u32) -> Duration {
+    if api >= 3 {
+        EXCHANGE_BUDGET_V3
+    } else {
+        EXCHANGE_BUDGET
+    }
 }
 
 /// Which of a plugin's tokens a request carries: none, the `[secret]` one, or the one of a
@@ -205,6 +288,8 @@ pub struct Plan {
     pub body: Option<String>,
     /// The token whose header Patina adds, if any.
     pub secret: SecretRef,
+    /// Limits and timeouts ([`Transfer::V2`] from [`plan`]; the exchange sets API 3's).
+    pub transfer: Transfer,
 }
 
 impl Plan {
@@ -339,6 +424,7 @@ pub fn plan(
         headers,
         body,
         secret: request.secret.clone(),
+        transfer: Transfer::V2,
     })
 }
 
@@ -394,7 +480,8 @@ pub struct Fetched {
     /// The raw values of `content-type` and `location` (empty when missing).
     pub content_type: Vec<u8>,
     pub location: Vec<u8>,
-    /// At most [`MAX_BODY`] bytes (more is [`FetchError::TooLarge`]).
+    /// At most the plan's [`Transfer::max_body`] bytes, gzip undone (more is
+    /// [`FetchError::TooLarge`]).
     pub body: Vec<u8>,
 }
 
@@ -713,6 +800,37 @@ mod tests {
         }
         assert_eq!(SecretRef::Setting("k".into()).setting(), Some("k"));
         assert!(!SecretRef::None.is_some() && SecretRef::Main.setting().is_none());
+    }
+
+    #[test]
+    fn an_api_3_request_may_set_its_timeouts_within_bounds() {
+        let base = Transfer::v3(DEFAULT_RESPONSE_MIB, None, None);
+        assert_eq!((base.connect, base.total), (CONNECT_V3, REQUEST_TOTAL_V3));
+        let mut request = get("https://a.example/");
+        assert_eq!(base.with_request(&request), Some(base));
+        request.timeout = Some(300);
+        request.connect_timeout = Some(1);
+        let own = base.with_request(&request).unwrap();
+        assert_eq!(
+            (own.connect, own.total, own.max_body, own.gzip),
+            (
+                Duration::from_secs(1),
+                Duration::from_secs(300),
+                16 << 20,
+                true
+            )
+        );
+        for (timeout, connect) in [(Some(0), None), (Some(301), None), (None, Some(0))] {
+            request.timeout = timeout;
+            request.connect_timeout = connect;
+            assert_eq!(base.with_request(&request), None, "{timeout:?} {connect:?}");
+        }
+        assert_eq!(
+            (Transfer::V2.max_body, Transfer::V2.gzip),
+            (MAX_BODY, false)
+        );
+        assert_eq!(exchange_budget(2), EXCHANGE_BUDGET);
+        assert_eq!(exchange_budget(3), EXCHANGE_BUDGET_V3);
     }
 
     #[test]

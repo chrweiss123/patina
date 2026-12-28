@@ -231,7 +231,7 @@ fn prompt_identity(text: &str) -> Option<crate::userhost::Identity> {
 /// block's own prompt (`prompt`, its text); without one, the host the pane was opened for
 /// while no prompt of it showed a `user@host`; else no host and no user. Never the newest
 /// prompt's: the block may have run before an ssh to another host, or after it ended.
-fn block_context(pane: &Pane, prompt: Option<&str>) -> evidence::Context {
+pub(crate) fn block_context(pane: &Pane, prompt: Option<&str>) -> evidence::Context {
     let mut context = pane_context(pane);
     let (host, user) = match (prompt.and_then(prompt_identity), &pane.launch) {
         (Some(identity), _) => (Some(identity.host), Some(identity.user)),
@@ -391,7 +391,7 @@ impl App {
         log::warn!("could not start a recording: {}", err.kind());
         let reason = reason_text(&recorder::reason_of(err));
         self.add_notice(i18n::fill(
-            tr("Could not start the evidence log: {reason}."),
+            tr("Could not start the evidence log: {reason}"),
             &[("reason", &reason)],
         ));
     }
@@ -682,7 +682,7 @@ impl App {
                     card.listing = match result {
                         Ok(logs) => Listing::Ready(logs),
                         Err(reason) => Listing::Failed(fill(
-                            tr("Could not read the folder: {reason}."),
+                            tr("Could not read the folder: {reason}"),
                             &[("reason", &reason)],
                         )),
                     };
@@ -752,7 +752,7 @@ impl App {
                     self.add_notice(fill(tr("Evidence saved: {path}"), &[("path", &shown)]));
                 }
                 Err(reason) => self.add_notice(fill(
-                    tr("Could not save the evidence: {reason}."),
+                    tr("Could not save the evidence: {reason}"),
                     &[("reason", &reason)],
                 )),
             },
@@ -768,13 +768,13 @@ impl App {
                     let close = self.close_evidence_logs();
                     let near = self.focused().id;
                     let title = fill(tr("Log: {name}"), &[("name", name)]);
-                    if self.open_text_in_pane(near, &title, text, Viewed::Log) {
+                    if self.open_text_in_pane(near, &title, text, Viewed::Log, None) {
                         log::info!("evidence log opened in a new pane");
                     }
                     return close;
                 }
                 Err(reason) => self.add_notice(fill(
-                    tr("Could not read the log: {reason}."),
+                    tr("Could not read the log: {reason}"),
                     &[("reason", &reason)],
                 )),
             },
@@ -1060,7 +1060,7 @@ impl App {
                 &[("count", &count.to_string())],
             )
         });
-        iced::clipboard::write(rendered.text.clone())
+        self.copy_to_clipboard(rendered.text.clone())
     }
 
     /// Saves the export into a new file in the folder of the logs (never over another file;
@@ -1087,7 +1087,7 @@ impl App {
             Err(err) => {
                 if let Some(err) = err {
                     self.add_notice(fill(
-                        tr("Could not save the evidence: {reason}."),
+                        tr("Could not save the evidence: {reason}"),
                         &[("reason", &io_reason(&err))],
                     ));
                 }
@@ -1217,6 +1217,7 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+        eprintln!("screen:\n{}", app.focused().session.visible_text());
         false
     }
 
@@ -1883,8 +1884,7 @@ mod tests {
 
     #[test]
     fn a_copied_block_names_the_host_and_user_of_its_own_prompt() {
-        let shell =
-            alacritty_terminal::tty::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let shell = crate::session::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
         let app = App::with_shell(Some(shell)).0;
         let pane = app.focused();
         let session = &pane.session;
@@ -2005,14 +2005,14 @@ mod tests {
         assert!(app
             .notices
             .iter()
-            .any(|notice| notice == "Could not save the evidence: the disk is full."));
+            .any(|notice| notice == "Could not save the evidence: the disk is full"));
         let _ = app.update(Message::Evidence(Event::Viewed(Err(
             "permission denied".into()
         ))));
         assert!(app
             .notices
             .iter()
-            .any(|notice| notice == "Could not read the log: permission denied."));
+            .any(|notice| notice == "Could not read the log: permission denied"));
         // A copied block says how much was redacted; a too large one is not copied.
         let mut counts = std::collections::BTreeMap::new();
         counts.insert(Category::Secret, 2);

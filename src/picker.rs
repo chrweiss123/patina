@@ -11,13 +11,14 @@
 //! It also holds the rule that turns the foreground process of a pane into a
 //! history entry (`seen_connection`, `connection_to_record`).
 
+use crate::present_view::{text, text_input};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{button, column, container, responsive, row, scrollable, text, text_input};
+use iced::widget::{button, column, container, responsive, row, scrollable};
 use iced::{Element, Length, Padding, Size};
 
 use crate::fonts;
@@ -39,6 +40,9 @@ const PAGE_ROWS: isize = 10;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 /// Source id of the row offered for a typed host name.
 pub const SOURCE_TYPED: &str = "typed";
+/// Source id prefix of a paired device's row (its fingerprint follows): it opens the device's
+/// kept shells (`remote/shells_app.rs`), never a connection to a host of that name.
+pub const SOURCE_DEVICE: &str = "paired-device:";
 /// Longest host note shown in a row (cut with "…").
 const NOTE_CHARS: usize = 50;
 
@@ -57,6 +61,10 @@ pub fn row_gap() -> f32 {
     dim::scaled(2.0)
 }
 
+/// What a background load found: the hosts, one line per source that failed, and the
+/// subtitles and badges of the hosts whose source gave some (see `hosts::extra`).
+pub type Found = (Vec<Host>, Vec<String>, Arc<hosts::extra::Extras>);
+
 /// Messages of the picker's widgets.
 #[derive(Clone, Debug)]
 pub enum Msg {
@@ -64,9 +72,9 @@ pub enum Msg {
     Query(String),
     /// Text of the user field changed.
     User(String),
-    /// Result of the background load: load id, then hosts and per-source
-    /// errors (or the error of the load itself).
-    Loaded(u64, Result<(Vec<Host>, Vec<String>), String>),
+    /// Result of the background load: load id, then hosts, per-source errors and the
+    /// extras of the hosts (or the error of the load itself).
+    Loaded(u64, Result<Found, String>),
     /// Click on a row (index into the shown rows).
     Click(usize),
     /// The list was scrolled: offset and visible height.
@@ -149,12 +157,24 @@ pub struct Picker {
     viewport: (f32, f32),
     /// The user's host notes, shown in the rows (not searched).
     notes: Arc<hosts::lists::Notes>,
+    /// The subtitles and badges of the loaded hosts (plugin API 3).
+    extras: Arc<hosts::extra::Extras>,
+    /// Whether a connection type's program is installed (see `conntype::available`); tests
+    /// set their own.
+    available: fn(Connect) -> bool,
+    /// Why the typed `mosh://` or `telnet://` host is not offered: its program is missing.
+    missing: Option<String>,
 }
 
 /// Ids for the background loads.
 static NEXT_LOAD: AtomicU64 = AtomicU64::new(1);
 
 impl Picker {
+    /// All hosts loaded so far (presentation mode masks their names).
+    pub fn all_hosts(&self) -> &[Host] {
+        self.hosts.as_deref().unwrap_or_default()
+    }
+
     pub fn new() -> Self {
         let mut picker = Self {
             search_id: iced::widget::Id::unique(),
@@ -172,6 +192,9 @@ impl Picker {
             last_click: None,
             viewport: (0.0, 10.0 * row_height()),
             notes: Arc::default(),
+            extras: Arc::default(),
+            available: crate::conntype::available,
+            missing: None,
         };
         picker.refilter();
         picker
@@ -199,6 +222,14 @@ impl Picker {
         self.notes.get(&host.name)
     }
 
+    /// The subtitle and badge shown in the row of `host` (none for the typed host).
+    fn extra_of(&self, index: usize, host: &Host) -> Option<&hosts::extra::Extra> {
+        if self.has_typed_row() && index == 0 {
+            return None;
+        }
+        self.extras.get(host)
+    }
+
     /// The shown rows.
     pub fn rows(&self) -> &[Host] {
         &self.rows
@@ -218,17 +249,19 @@ impl Picker {
     }
 
     /// Takes the result of the background load (only the one this picker waits for).
-    pub fn loaded(&mut self, load_id: u64, result: Result<(Vec<Host>, Vec<String>), String>) {
+    pub fn loaded(&mut self, load_id: u64, result: Result<Found, String>) {
         if load_id != self.load_id {
             return;
         }
         match result {
-            Ok((hosts, errors)) => {
+            Ok((hosts, errors, extras)) => {
                 self.hosts = Some(hosts);
                 self.errors = errors;
+                self.extras = extras;
             }
             Err(error) => {
                 self.hosts = Some(Vec::new());
+                self.extras = Arc::default();
                 self.errors = vec![error];
             }
         }
@@ -248,7 +281,16 @@ impl Picker {
 
     fn refilter(&mut self) {
         let all: &[Host] = self.hosts.as_deref().unwrap_or(&[]);
-        let typed = typed_host(&self.query, all);
+        let mut typed = typed_host(&self.query, all);
+        // mosh or telnet that is not installed is not offered: the hint says why.
+        self.missing = None;
+        if let Some(host) = typed
+            .as_ref()
+            .filter(|host| !(self.available)(host.connect))
+        {
+            self.missing = crate::conntype::require_with(host.connect, false).err();
+            typed = None;
+        }
         self.typed_row = typed.is_some();
         let matches = hosts::search(&self.query, all);
         self.rows = typed
@@ -379,8 +421,13 @@ pub fn group_name(hosts: &[Host]) -> String {
 
 /// The row offered for what was typed: `host` or `user@host` with a valid
 /// host (and user) name that no source knows (with that user). `None` otherwise.
+///
+/// Another connection type is typed in front: `mosh://[user@]host`, `telnet://[user@]host`
+/// with an optional `:port` (`telnet://[::1]:2323` for IPv6), `ssh://[user@]host`. Such a row
+/// is offered even for a known host (the type is what was asked for).
 pub fn typed_host(query: &str, known: &[Host]) -> Option<Host> {
     let query = query.trim();
+    let (query, connect) = typed_connection(query)?;
     let (user, name) = match query.rsplit_once('@') {
         Some((user, name)) => (Some(user), name),
         None => (None, query),
@@ -391,7 +438,7 @@ pub fn typed_host(query: &str, known: &[Host]) -> Option<Host> {
     let exists = known.iter().any(|host| {
         host.name.eq_ignore_ascii_case(name) && (user.is_none() || host.user.as_deref() == user)
     });
-    if exists {
+    if exists && connect.is_none() {
         return None;
     }
     Some(Host {
@@ -401,8 +448,35 @@ pub fn typed_host(query: &str, known: &[Host]) -> Option<Host> {
             id: SOURCE_TYPED.to_owned(),
             label: tr("typed").to_owned(),
         },
-        connect: Connect::Ssh,
+        connect: connect.unwrap_or_default(),
     })
+}
+
+/// The typed text without its `scheme://` and the connection the scheme stands for (`None`:
+/// no scheme). A telnet port is cut off the end (`host:port`, `[v6]:port`). `None` for an
+/// unknown scheme or an invalid port.
+fn typed_connection(query: &str) -> Option<(&str, Option<Connect>)> {
+    let Some((scheme, rest)) = query.split_once("://") else {
+        return Some((query, None));
+    };
+    match scheme.to_ascii_lowercase().as_str() {
+        "ssh" => Some((rest, Some(Connect::Ssh))),
+        "mosh" => Some((rest, Some(Connect::Mosh))),
+        "telnet" => {
+            // A port follows the last `:` after a `]`, or the only `:` of a name.
+            let split = match rest.rfind(']') {
+                Some(close) => rest[close..].find(':').map(|at| close + at),
+                None if rest.matches(':').count() == 1 => rest.find(':'),
+                None => None,
+            };
+            let Some(at) = split else {
+                return Some((rest, Some(Connect::Telnet(hosts::TELNET_PORT))));
+            };
+            let port = Connect::from_id(&format!("telnet:{}", &rest[at + 1..]))?;
+            Some((&rest[..at], Some(port)))
+        }
+        _ => None,
+    }
 }
 
 /// Loads the hosts of the enabled built-in sources. Blocks (files, `tsh` with
@@ -413,7 +487,7 @@ pub fn load(
     history: bool,
     teleport: bool,
     extra: Vec<Box<dyn hosts::HostSource>>,
-) -> (Vec<Host>, Vec<String>) {
+) -> Found {
     let mut registry = hosts::Registry::with_builtin(|id| match id {
         hosts::SOURCE_SSH => ssh_config,
         hosts::SOURCE_LISTS => lists,
@@ -421,7 +495,8 @@ pub fn load(
         hosts::SOURCE_TELEPORT => teleport,
         _ => false,
     });
-    // Sources of plugins come after the built-in ones.
+    // The serial consoles (`serial.toml`), then the sources of plugins.
+    registry.register(Box::new(crate::serial::Source::new()));
     for source in extra {
         registry.register(source);
     }
@@ -433,6 +508,7 @@ pub fn load(
             .iter()
             .map(hosts::SourceError::notice)
             .collect(),
+        Arc::new(loaded.extras),
     )
 }
 
@@ -458,6 +534,11 @@ pub fn seen_connection(argv: &[String]) -> Option<Seen> {
         user,
         connect,
     })
+}
+
+/// Whether `host` is the row of a paired device (see [`SOURCE_DEVICE`]).
+pub fn is_device_row(host: &Host) -> bool {
+    matches!(&host.source, SourceId::Other { id, .. } if id.starts_with(SOURCE_DEVICE))
 }
 
 /// Records each connection of a pane once: `last` is what was seen in the pane
@@ -536,6 +617,16 @@ pub fn match_spans(name: &str, query: &str) -> Vec<(String, bool)> {
     spans
 }
 
+/// Colour family of a severity badge (`None` has no badge).
+pub fn severity_kind(severity: hosts::extra::Severity) -> PillKind {
+    match severity {
+        hosts::extra::Severity::None => PillKind::Neutral,
+        hosts::extra::Severity::Info => PillKind::Info,
+        hosts::extra::Severity::Warning => PillKind::Copper,
+        hosts::extra::Severity::Critical => PillKind::Live,
+    }
+}
+
 /// Colour family of a source tag.
 fn source_kind(source: &SourceId) -> PillKind {
     match source {
@@ -551,20 +642,32 @@ impl Picker {
         let selected = self.is_selected(host);
         let typed = self.has_typed_row() && index == 0;
         let t = theme::tokens();
-        let name: Element<'_, Msg> = if typed {
+        let name: Element<'_, Msg> = if typed && host.connect != Connect::Ssh {
+            text(fill(
+                tr("Connect to {host} with {kind}"),
+                &[("host", &host.target()), ("kind", host.connect.kind())],
+            ))
+            .size(dim::font_ui())
+            .into()
+        } else if typed {
             text(fill(tr("Connect to {host}"), &[("host", &host.target())]))
                 .size(dim::font_ui())
                 .into()
+        } else if is_device_row(host) {
+            text(fill(tr("Kept shells on “{name}”"), &[("name", &host.name)]))
+                .size(dim::font_ui())
+                .into()
         } else {
-            let spans = match_spans(&host.name, &self.query)
-                .into_iter()
-                .map(|(run, hit)| {
-                    text(run)
-                        .size(dim::font_mono())
-                        .font(fonts::TERMINAL_FONT)
-                        .color(if hit { t.verdigris_text } else { t.text })
-                        .into()
-                });
+            let runs = match_spans(&host.name, &self.query);
+            // Masked as one name: a host split by the query's marks is still found.
+            let shown = crate::present_view::shown_parts(runs.iter().map(|(run, _)| run.as_str()));
+            let spans = runs.into_iter().zip(shown).map(|((_, hit), run)| {
+                text(run)
+                    .size(dim::font_mono())
+                    .font(fonts::TERMINAL_FONT)
+                    .color(if hit { t.verdigris_text } else { t.text })
+                    .into()
+            });
             row(spans).into()
         };
         let mut line = row![overlay::checkbox_mark(selected), name]
@@ -586,13 +689,35 @@ impl Picker {
                     .wrapping(text::Wrapping::None),
             );
         }
+        let extra = self.extra_of(index, host);
+        if let Some(subtitle) = extra.and_then(hosts::extra::Extra::subtitle_shown) {
+            line = line.push(
+                text(format!("· {subtitle}"))
+                    .size(dim::font_small())
+                    .color(t.text_weak)
+                    .wrapping(text::Wrapping::None),
+            );
+        }
         let source = match &host.source {
             SourceId::SshConfig => "ssh".to_owned(),
             other => other.label(),
         };
-        line = line
-            .push(iced::widget::space::horizontal())
-            .push(overlay::tag(source, source_kind(&host.source)));
+        line = line.push(iced::widget::space::horizontal());
+        if let Some((badge, severity)) =
+            extra.and_then(|extra| Some((extra.badge()?, extra.severity)))
+        {
+            line = line.push(overlay::tag(badge, severity_kind(severity)));
+        }
+        // How the host is reached, when it is not ssh (a serial profile's source says it).
+        if !matches!(host.connect, Connect::Ssh | Connect::Serial) {
+            let kind = if host.connect.unencrypted() {
+                PillKind::Live
+            } else {
+                PillKind::Neutral
+            };
+            line = line.push(overlay::tag(host.connect.kind().to_owned(), kind));
+        }
+        line = line.push(overlay::tag(source, source_kind(&host.source)));
         let row = button(container(line).center_y(Length::Fill))
             .width(Length::Fill)
             .height(Length::Fixed(dim::list_row_height()))
@@ -655,6 +780,9 @@ impl Picker {
         }
         for error in &self.errors {
             status.push(overlay::hint(error.clone()));
+        }
+        if let Some(missing) = &self.missing {
+            status.push(overlay::hint(missing.clone()));
         }
         if !self.user_ok() {
             status.push(overlay::hint_colored(tr("Invalid user name"), t.live_text));
@@ -779,7 +907,7 @@ mod tests {
     fn loaded_picker(hosts: Vec<Host>) -> Picker {
         let mut picker = Picker::new();
         let id = picker.load_id;
-        picker.loaded(id, Ok((hosts, Vec::new())));
+        picker.loaded(id, Ok((hosts, Vec::new(), Arc::default())));
         picker
     }
 
@@ -803,10 +931,20 @@ mod tests {
         assert!(picker.loading());
         assert!(picker.rows().is_empty());
         // A result for another (older) load is ignored.
-        picker.loaded(picker.load_id + 1000, Ok((sample(), Vec::new())));
+        picker.loaded(
+            picker.load_id + 1000,
+            Ok((sample(), Vec::new(), Arc::default())),
+        );
         assert!(picker.loading());
         let id = picker.load_id;
-        picker.loaded(id, Ok((sample(), vec!["Teleport: not logged in".into()])));
+        picker.loaded(
+            id,
+            Ok((
+                sample(),
+                vec!["Teleport: not logged in".into()],
+                Arc::default(),
+            )),
+        );
         assert!(!picker.loading());
         assert_eq!(picker.errors, ["Teleport: not logged in"]);
         assert_eq!(
@@ -829,6 +967,108 @@ mod tests {
         failed.loaded(id, Err("aborted".into()));
         assert!(!failed.loading() && failed.rows().is_empty());
         assert_eq!(failed.errors, ["aborted"]);
+    }
+
+    #[test]
+    fn rows_show_the_subtitle_and_badge_of_their_host() {
+        use hosts::extra::{Extra, Severity};
+        let _ = crate::view::measure_cell(14.0);
+        let alarm = host(
+            "alarm1",
+            None,
+            SourceId::Other {
+                id: "plugin:alarms".into(),
+                label: "Alarms".into(),
+            },
+        );
+        let mut extras = hosts::extra::Extras::new();
+        extras.insert(
+            alarm.clone(),
+            Extra::new(Some("3 open alarms"), Severity::Critical, Some("2 crit")).unwrap(),
+        );
+        let mut picker = Picker::new();
+        let id = picker.load_id;
+        picker.loaded(id, Ok((vec![alarm.clone()], Vec::new(), Arc::new(extras))));
+        crate::present_view::start_recording();
+        let _ = picker.row_view(0, &alarm);
+        let shown = crate::present_view::take_shown();
+        assert!(
+            shown.iter().any(|text| text == "· 3 open alarms"),
+            "{shown:?}"
+        );
+        assert!(shown.iter().any(|text| text == "2 crit"), "{shown:?}");
+        assert_eq!(severity_kind(Severity::Critical), PillKind::Live);
+        // A failed load forgets them.
+        let id = picker.load_id;
+        picker.loaded(id, Err("aborted".into()));
+        assert!(picker.extras.is_empty());
+    }
+
+    #[test]
+    fn presentation_mode_masks_a_name_split_by_the_query_marks() {
+        let _ = crate::view::measure_cell(14.0);
+        let bastion = host("bastion", None, SourceId::SshConfig);
+        let mut picker = Picker::new();
+        let id = picker.load_id;
+        picker.loaded(id, Ok((vec![bastion.clone()], Vec::new(), Arc::default())));
+        picker.set_query("o".into());
+        let masker = crate::present::Masker::new(
+            &crate::evidence::redact::Category::ALL,
+            &[],
+            vec!["bastion".into()],
+            vec![],
+        );
+        crate::present_view::set(Some(std::rc::Rc::new(masker)));
+        crate::present_view::start_recording();
+        let at = picker
+            .rows()
+            .iter()
+            .position(|row| *row == bastion)
+            .unwrap();
+        let _ = picker.row_view(at, &bastion);
+        let shown = crate::present_view::take_shown();
+        crate::present_view::set(None);
+        // Without the masking as one name the runs were "basti", "o", "n".
+        assert!(
+            shown.iter().all(|text| !text.contains("basti")),
+            "{shown:?}"
+        );
+    }
+
+    #[test]
+    fn presentation_mode_masks_a_subtitle_before_it_is_cut() {
+        use hosts::extra::{Extra, Severity, MAX_SUBTITLE_CHARS};
+        let _ = crate::view::measure_cell(14.0);
+        let alarm = host(
+            "alarm1",
+            None,
+            SourceId::Other {
+                id: "plugin:alarms".into(),
+                label: "Alarms".into(),
+            },
+        );
+        let mut extras = hosts::extra::Extras::new();
+        let subtitle = format!("{} bastion", "x".repeat(MAX_SUBTITLE_CHARS - 5));
+        extras.insert(
+            alarm.clone(),
+            Extra::new(Some(&subtitle), Severity::None, None).unwrap(),
+        );
+        let mut picker = Picker::new();
+        let id = picker.load_id;
+        picker.loaded(id, Ok((vec![alarm.clone()], Vec::new(), Arc::new(extras))));
+        let masker = crate::present::Masker::new(
+            &crate::evidence::redact::Category::ALL,
+            &[],
+            vec!["bastion".into()],
+            vec![],
+        );
+        crate::present_view::set(Some(std::rc::Rc::new(masker)));
+        crate::present_view::start_recording();
+        let _ = picker.row_view(0, &alarm);
+        let shown = crate::present_view::take_shown();
+        crate::present_view::set(None);
+        assert!(shown.iter().any(|text| text.contains("xxx")), "{shown:?}");
+        assert!(shown.iter().all(|text| !text.contains("bas")), "{shown:?}");
     }
 
     #[test]
@@ -978,6 +1218,52 @@ mod tests {
         ] {
             assert!(typed_host(bad, &[]).is_none(), "{bad:?}");
         }
+        // Other connection types are typed in front, also for known hosts.
+        picker.available = |_| true;
+        for (query, name, user, connect) in [
+            ("mosh://root@web01", "web01", Some("root"), Connect::Mosh),
+            ("telnet://sw01", "sw01", None, Connect::Telnet(23)),
+            (
+                "TELNET://admin@sw01:2001",
+                "sw01",
+                Some("admin"),
+                Connect::Telnet(2001),
+            ),
+            ("telnet://[::1]:2323", "[::1]", None, Connect::Telnet(2323)),
+            ("telnet://fe80::1", "fe80::1", None, Connect::Telnet(23)),
+            ("ssh://web01", "web01", None, Connect::Ssh),
+        ] {
+            picker.set_query(query.into());
+            assert!(picker.has_typed_row(), "{query}");
+            let row = &picker.rows()[0];
+            assert_eq!(
+                (row.name.as_str(), row.user.as_deref(), row.connect),
+                (name, user, connect),
+                "{query}"
+            );
+        }
+        for bad in [
+            "rsh://web01",
+            "telnet://sw01:0",
+            "telnet://sw01:99999",
+            "telnet://sw01:",
+            "telnet://-x",
+            "mosh://-oProxyCommand=x",
+            "mosh://a b",
+            "telnet://[::1]:x",
+        ] {
+            assert!(typed_host(bad, &[]).is_none(), "{bad:?}");
+        }
+        // mosh without its program: no row, and the hint says why.
+        picker.available = |connect| connect != Connect::Mosh;
+        picker.set_query("mosh://web01".into());
+        assert!(!picker.has_typed_row());
+        assert!(picker
+            .missing
+            .as_deref()
+            .is_some_and(|text| text.contains("mosh")));
+        picker.set_query("telnet://web01".into());
+        assert!(picker.has_typed_row() && picker.missing.is_none());
         // While loading, a typed host can be opened right away.
         let mut loading = Picker::new();
         loading.set_query("new-host".into());

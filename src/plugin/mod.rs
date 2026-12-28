@@ -15,7 +15,10 @@ pub mod actlog;
 pub mod api;
 pub mod archive;
 pub mod channels;
+pub mod display;
 pub mod exchange;
+pub mod file;
+pub mod form;
 pub mod install;
 pub mod limits;
 pub mod manifest;
@@ -24,7 +27,12 @@ pub mod repo;
 pub mod secret;
 pub mod settings;
 pub mod source;
+pub mod store;
+pub mod timer;
+pub mod timezone;
 pub mod trust;
+pub mod trusted;
+pub mod ui;
 
 #[cfg(test)]
 pub mod fixtures;
@@ -37,7 +45,7 @@ use std::time::Duration;
 use crate::i18n::{fill, tr};
 
 /// At most this many plugins are installed (and listed).
-pub const MAX_INSTALLED: usize = 32;
+pub const MAX_INSTALLED: usize = 128;
 /// Longest plugin and command name.
 pub const MAX_NAME: usize = 40;
 
@@ -46,7 +54,7 @@ pub const MAX_NAME: usize = 40;
 pub enum Right {
     /// Commands in the command palette.
     Palette,
-    /// A short hint in the header.
+    /// A short hint in the header (API 3: an element of its own there, see `display.rs`).
     Status,
     /// A host source for quick connect and the host lists.
     Hosts,
@@ -67,6 +75,14 @@ pub enum Right {
     /// Rules it suggests; each one needs the user's acceptance and never runs without asking
     /// (API 2).
     RuleSuggest,
+    /// The Git branch and remote of the focused pane's folder in its `command`, `status` and
+    /// `refresh` calls (API 2, Patina 2.0; see `git_info.rs`).
+    PaneGit,
+    /// Desktop notifications (API 3, see `display.rs`).
+    Notify,
+    /// Sidebars of its own, drawn by Patina from the elements it describes (API 3; see
+    /// `ui.rs`).
+    Panel,
     /// Known, never granted in this version.
     Files,
     /// Known, never granted in this version.
@@ -74,7 +90,7 @@ pub enum Right {
 }
 
 impl Right {
-    pub const ALL: [Right; 13] = [
+    pub const ALL: [Right; 16] = [
         Right::Palette,
         Right::Status,
         Right::Hosts,
@@ -86,6 +102,9 @@ impl Right {
         Right::ChannelRead,
         Right::RuleEvents,
         Right::RuleSuggest,
+        Right::PaneGit,
+        Right::Notify,
+        Right::Panel,
         Right::Files,
         Right::Programs,
     ];
@@ -104,6 +123,9 @@ impl Right {
             Right::ChannelRead => "channel.read",
             Right::RuleEvents => "rule.events",
             Right::RuleSuggest => "rule.suggest",
+            Right::PaneGit => "pane.git",
+            Right::Notify => "notify",
+            Right::Panel => "panel",
             Right::Files => "files",
             Right::Programs => "programs",
         }
@@ -124,7 +146,11 @@ impl Right {
     pub fn sensitive(self) -> bool {
         matches!(
             self,
-            Right::ScreenRead | Right::PaneSend | Right::Network | Right::RuleEvents
+            Right::ScreenRead
+                | Right::PaneSend
+                | Right::Network
+                | Right::RuleEvents
+                | Right::PaneGit
         )
     }
 
@@ -147,6 +173,9 @@ impl Right {
             Right::ChannelRead => tr("Read data of other plugins"),
             Right::RuleEvents => tr("Receive events of your rules"),
             Right::RuleSuggest => tr("Suggest rules"),
+            Right::PaneGit => tr("Git branch and remote of the active pane"),
+            Right::Notify => tr("Desktop notifications"),
+            Right::Panel => tr("Sidebars of its own"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Run programs"),
         }
@@ -166,22 +195,28 @@ impl Right {
             Right::ChannelRead => tr("Reads"),
             Right::RuleEvents => tr("Rule events"),
             Right::RuleSuggest => tr("Rule ideas"),
+            Right::PaneGit => tr("Git"),
+            Right::Notify => tr("Notify"),
+            Right::Panel => tr("Sidebars"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Programs"),
         }
     }
 }
 
-/// A plugin that may read a terminal and type into one, or send what it read to its servers:
-/// marked as "powerful" everywhere.
-pub fn powerful<'a>(rights: impl IntoIterator<Item = &'a Right>) -> bool {
-    let (mut read, mut send, mut network) = (false, false, false);
+/// A plugin of manifest API `api` that may read a terminal and type into one, or send what it
+/// read to its servers, or (API 3) publish it in a channel through its store: marked as
+/// "powerful" everywhere.
+pub fn powerful<'a>(api: u32, rights: impl IntoIterator<Item = &'a Right>) -> bool {
+    let (mut read, mut send, mut network, mut publish) = (false, false, false, false);
     for right in rights {
         read |= *right == Right::ScreenRead;
         send |= *right == Right::PaneSend;
         network |= *right == Right::Network;
+        publish |= *right == Right::ChannelPublish;
     }
-    read && (send || network)
+    // API 3: what a command read may stay in the store until a background call publishes it.
+    read && (send || network || (api >= 3 && publish))
 }
 
 /// A plugin or command name: `[a-z0-9][a-z0-9-]{0,39}`. Plugin names are folder names, so
@@ -323,15 +358,25 @@ mod tests {
         assert!(Right::ChannelPublish.granted_by_default());
         assert!(Right::ChannelRead.granted_by_default());
         assert_eq!(Right::from_id("channel.read"), Some(Right::ChannelRead));
+        // The pane's repository and branch can go to a server with `network`: off at first.
+        assert_eq!(Right::from_id("pane.git"), Some(Right::PaneGit));
+        assert!(Right::PaneGit.available() && !Right::PaneGit.granted_by_default());
     }
 
     #[test]
     fn powerful_means_read_and_send_or_read_and_network() {
-        assert!(powerful(&[Right::ScreenRead, Right::PaneSend]));
-        assert!(powerful(&[Right::Network, Right::ScreenRead]));
-        assert!(!powerful(&[Right::ScreenRead, Right::Palette]));
-        assert!(!powerful(&[Right::PaneSend, Right::Network]));
-        assert!(!powerful(&[Right::PaneSend]));
+        for api in [1, 2, 3] {
+            assert!(powerful(api, &[Right::ScreenRead, Right::PaneSend]));
+            assert!(powerful(api, &[Right::Network, Right::ScreenRead]));
+            assert!(!powerful(api, &[Right::ScreenRead, Right::Palette]));
+            assert!(!powerful(api, &[Right::PaneSend, Right::Network]));
+            assert!(!powerful(api, &[Right::PaneSend]));
+            assert!(!powerful(api, &[Right::PaneGit, Right::Network]));
+            assert!(!powerful(api, &[Right::ChannelPublish]));
+        }
+        // API 3: the store carries what a command read into a call that publishes.
+        assert!(powerful(3, &[Right::ScreenRead, Right::ChannelPublish]));
+        assert!(!powerful(2, &[Right::ScreenRead, Right::ChannelPublish]));
     }
 
     #[test]

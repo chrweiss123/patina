@@ -7,7 +7,7 @@
 use std::io::Write;
 use std::path::PathBuf;
 
-use alacritty_terminal::tty::Shell;
+use crate::session::Shell;
 use iced::keyboard::Modifiers;
 use iced::widget::pane_grid::{self, Axis};
 use iced::Task;
@@ -170,7 +170,11 @@ impl App {
 
     /// Whether a pane about to be closed is worth remembering (see `reopen::worth_keeping`).
     fn pane_worth_keeping(&self, pane: &Pane) -> bool {
+        // A tmux pane is tmux's to keep (Reconnect brings it back).
         !self.closed.muted
+            && pane.tmux.is_none()
+            && !self.share.is_view(pane.id)
+            && !self.remote_shells_shows(pane.id)
             && reopen::worth_keeping(
                 pane.launch.is_some(),
                 pane.launched,
@@ -345,9 +349,9 @@ impl App {
     fn scrollback_failed_because(&mut self, reason: &str, save: bool) {
         let reason = reason_text(reason);
         let template = if save {
-            tr("Could not save the scrollback: {reason}.")
+            tr("Could not save the scrollback: {reason}")
         } else {
-            tr("Could not open the scrollback: {reason}.")
+            tr("Could not open the scrollback: {reason}")
         };
         self.add_notice(fill(template, &[("reason", &reason)]));
     }
@@ -457,21 +461,23 @@ impl App {
             return Task::none();
         };
         let name = fill(tr("Scrollback: {name}"), &[("name", &label)]);
-        if self.open_text_in_pane(id, &name, &text, Viewed::Scrollback) {
+        if self.open_text_in_pane(id, &name, &text, Viewed::Scrollback, None) {
             log::info!("scrollback opened in a new pane");
         }
         Task::none()
     }
 
     /// Opens `text` in a new pane named `name` beside pane `near`: `$EDITOR` (else `less`) with
-    /// a temporary copy (mode 0600 in a private folder), deleted when that pane goes. Problems
-    /// become notices (`what` says what was opened); `false` then.
+    /// a temporary copy (mode 0600 in a private folder), deleted when that pane goes, at line
+    /// `line` where the viewer takes `+<line>`. Problems become notices (`what` says what was
+    /// opened); `false` then.
     pub(crate) fn open_text_in_pane(
         &mut self,
         near: PaneId,
         name: &str,
         text: &str,
         what: Viewed,
+        line: Option<usize>,
     ) -> bool {
         let Some(pane) = self.pane_by_id(near) else {
             return false;
@@ -503,7 +509,7 @@ impl App {
             return false;
         }
         drop(file);
-        let Some((program, args)) = scrollback_io::viewer_argv(
+        let Some((program, mut args)) = scrollback_io::viewer_argv(
             self.view_env.editor.as_deref(),
             self.view_env.path.as_deref(),
             temp.path(),
@@ -511,6 +517,9 @@ impl App {
             self.add_notice(tr("Neither $EDITOR nor less could be found.").to_owned());
             return false;
         };
+        if let Some(arg) = line.and_then(|line| scrollback_io::line_arg(&program, line)) {
+            args.insert(args.len() - 1, arg);
+        }
         // Started directly with the file as its last argument, never through a shell.
         let Some(mut viewer) = self.spawn_pane_with(size, cwd, Some(Shell::new(program, args)))
         else {
@@ -537,7 +546,7 @@ impl App {
             Viewed::Log => {
                 log::warn!("could not open an evidence log: {}", err.kind());
                 self.add_notice(fill(
-                    tr("Could not read the log: {reason}."),
+                    tr("Could not read the log: {reason}"),
                     &[("reason", &reason_text(&recorder::reason_of(err)))],
                 ));
             }
@@ -873,8 +882,7 @@ mod tests {
     /// An app whose pane prints nothing (the test decides what is on the screen), with its
     /// recordings and temporary files below `dir`.
     fn quiet_app(dir: &std::path::Path) -> App {
-        let shell =
-            alacritty_terminal::tty::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
+        let shell = crate::session::Shell::new("/bin/sleep".to_owned(), vec!["600".to_owned()]);
         let mut app = App::with_shell(Some(shell)).0;
         app.recording_env = crate::recorder::Env {
             home: Some(dir.join("home")),
@@ -948,7 +956,7 @@ mod tests {
         app.scrollback_saved(Err("the disk is full".to_owned()), false);
         assert_eq!(
             app.notices.last().map(String::as_str),
-            Some("Could not save the scrollback: the disk is full.")
+            Some("Could not save the scrollback: the disk is full")
         );
         // A full-screen program has the screen: a notice, no file.
         crate::blocks::tests::feed_session(&app.focused().session, "\x1b[?1049h");

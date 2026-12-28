@@ -157,8 +157,9 @@ fn built_in(source: &str) -> Matcher {
 fn detectors() -> &'static Detectors {
     static DETECTORS: OnceLock<Detectors> = OnceLock::new();
     DETECTORS.get_or_init(|| Detectors {
+        // Leading zeros too (`010.001.002.003`, which tools such as ping take).
         ipv4: built_in(
-            r"\b(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}\b",
+            r"\b0{0,2}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\.0{0,2}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}\b",
         ),
         ipv6: built_in(r"[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*"),
         fqdn: built_in(
@@ -177,6 +178,11 @@ fn detectors() -> &'static Detectors {
             // `"password": "x"`; not `bypass=1` or `compass: north`.
             (
                 r#"(?i)(?:^|[^A-Za-z0-9])(?:[A-Za-z0-9]+[_-])*(?:[A-Za-z0-9]*passw(?:or)?d|pass(?:phrase)?|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|auth(?:_token)?)(?:[_-][A-Za-z0-9]+)*["']?\s*[=:]\s*("[^"]*"|'[^']*'|[^\s"']+)"#,
+                1,
+            ),
+            // camelCase keys (`accessToken`, `clientSecret`): a lower-case start, then the word.
+            (
+                r#"(?:^|[^A-Za-z0-9])[a-z][A-Za-z0-9]*(?:Token|Secret|Passw(?:or)?d|Passphrase|Pwd|ApiKey|AccessKey|PrivateKey)(?:[A-Z][A-Za-z0-9]*)?["']?\s*[=:]\s*("[^"]*"|'[^']*'|[^\s"']+)"#,
                 1,
             ),
             (
@@ -212,7 +218,9 @@ fn detectors() -> &'static Detectors {
         .into_iter()
         .map(|(source, group)| (built_in(source), group))
         .collect(),
-        email: built_in(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}\b"),
+        // Letters beyond ASCII too (`jörg@müller-bau.de`); without counted repetitions, which
+        // would make the Unicode classes too large to compile.
+        email: built_in(r"\b[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}\b"),
         token: built_in(r"\[(?:IP|HOST|USER|EMAIL)-[0-9]+\]|\[SECRET\]|\[REDACTED\]"),
         key_begin: built_in(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"),
         key_end: built_in(r"-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----"),
@@ -248,8 +256,9 @@ pub struct Redactor {
     numbering: HashMap<(Category, String), usize>,
     /// The numbers given so far, per category.
     numbered: BTreeMap<Category, usize>,
-    /// Inside a private key block (its lines are replaced whole).
-    in_private_key: bool,
+    /// Inside a private key block (its lines are replaced whole). Presentation mode sets it
+    /// for the line it starts a search at (see `present.rs`).
+    pub(crate) in_private_key: bool,
     counts: BTreeMap<Category, usize>,
 }
 
@@ -303,17 +312,72 @@ impl Redactor {
 
     /// The line redacted (the finds are merged first, so no byte of any find is left).
     pub fn line(&mut self, text: &str) -> String {
+        let spans = match self.plan(text) {
+            Plan::Whole(category) => return self.whole(category),
+            Plan::Spans(spans) => spans,
+        };
+        let mut out = String::with_capacity(text.len());
+        let mut at = 0;
+        for (range, category) in spans {
+            out += &text[at..range.start];
+            out += &self.replacement(category, &text[range.clone()]);
+            *self.counts.entry(category).or_default() += 1;
+            at = range.end;
+        }
+        out += &text[at..];
+        out
+    }
+
+    /// A whole text (lines split at `\n`), each line as [`Redactor::line`] does it; besides,
+    /// the body of a private key whose start is not in the text (a text cut off above it, such
+    /// as the end of a file or the last lines of a pane) is replaced up to its end marker.
+    pub fn text(&mut self, text: &str) -> String {
+        let mut out: Vec<String> = Vec::new();
+        // Where the lines that could be a key's body (left as they were) begin in `out`.
+        let mut body_from: Option<usize> = None;
+        for line in text.split('\n') {
+            let in_key = self.in_private_key;
+            let redacted = self.line(line);
+            if self.wants(Category::Secret) && !in_key && key_end(line) {
+                let from = body_from.unwrap_or(out.len());
+                for earlier in &mut out[from..] {
+                    if !earlier.trim().is_empty() {
+                        *earlier = SECRET.to_owned();
+                        *self.counts.entry(Category::Secret).or_default() += 1;
+                    }
+                }
+            }
+            body_from = (!in_key && redacted == line && pem_line(line))
+                .then(|| body_from.unwrap_or(out.len()));
+            out.push(redacted);
+        }
+        out.join("\n")
+    }
+
+    /// Where `line` would replace text (sorted, disjoint byte ranges), without replacing it:
+    /// presentation mode masks these places in place (see `present.rs`). A line `line` would
+    /// replace whole comes back as one range over all of it. Keeps the private key state as
+    /// `line` does.
+    pub(crate) fn ranges(&mut self, text: &str) -> Vec<Range<usize>> {
+        match self.plan(text) {
+            Plan::Whole(_) => std::iter::once(0..text.len()).collect(),
+            Plan::Spans(spans) => spans.into_iter().map(|(range, _)| range).collect(),
+        }
+    }
+
+    /// What `line` does with `text`: replace it whole, or replace these finds.
+    fn plan(&mut self, text: &str) -> Plan {
         if self.wants(Category::Secret) && self.in_private_key {
             if text.contains("-----END ") || !(pem_body_line(text) || prefixed_pem_body(text)) {
                 // The key ended (or what follows is no part of one).
                 self.in_private_key = false;
             } else if !text.trim().is_empty() {
-                return self.whole(Category::Secret);
+                return Plan::Whole(Category::Secret);
             }
         }
         let mut spans = match self.spans(text) {
             Ok(spans) => spans,
-            Err(TooSlow) => return self.whole(Category::Custom),
+            Err(TooSlow) => return self.too_slow(text),
         };
         if self.wants(Category::Secret) {
             match private_key_on_line(text) {
@@ -325,19 +389,19 @@ impl Redactor {
                     }
                     self.in_private_key = true;
                 }
-                Err(TooSlow) => return self.whole(Category::Custom),
+                Err(TooSlow) => return self.too_slow(text),
             }
         }
-        let mut out = String::with_capacity(text.len());
-        let mut at = 0;
-        for (range, category) in spans {
-            out += &text[at..range.start];
-            out += &self.replacement(category, &text[range.clone()]);
-            *self.counts.entry(category).or_default() += 1;
-            at = range.end;
+        Plan::Spans(spans)
+    }
+
+    /// A line that could not be searched in time is replaced whole; if it may start a private
+    /// key, the lines after it count as the key's body (the safe side), or they would show.
+    fn too_slow(&mut self, text: &str) -> Plan {
+        if self.wants(Category::Secret) && text.contains("BEGIN") {
+            self.in_private_key = true;
         }
-        out += &text[at..];
-        out
+        Plan::Whole(Category::Custom)
     }
 
     /// The whole line replaced (a private key's line, or a line that took too long).
@@ -459,6 +523,27 @@ fn private_key_on_line(text: &str) -> Result<KeyOnLine, TooSlow> {
     Ok(KeyOnLine::Starts(after))
 }
 
+/// Whether `text` holds a private key's end marker (a line that cannot be searched in time
+/// counts as one: its key body above is replaced, the safe side).
+fn key_end(text: &str) -> bool {
+    detectors()
+        .key_end
+        .find_spans(text, 0, 1)
+        .map_or(true, |spans| !spans.is_empty())
+}
+
+/// What [`Redactor::line`] does with one line.
+enum Plan {
+    Whole(Category),
+    Spans(Vec<(Range<usize>, Category)>),
+}
+
+/// Whether a line can stand inside a PEM key's body (presentation mode looks back over such
+/// lines for the key's start above the rows it shows).
+pub(crate) fn pem_line(text: &str) -> bool {
+    pem_body_line(text) || prefixed_pem_body(text)
+}
+
 /// Whether a line can be part of a PEM key's body: base64 (also inside quotes, with a `\n`,
 /// a comma or a backslash around it), a header (`Proc-Type: …`, `DEK-Info: …`), or blank.
 fn pem_body_line(text: &str) -> bool {
@@ -539,16 +624,37 @@ fn ipv6_address(text: &str, range: Range<usize>) -> Option<Range<usize>> {
     {
         trimmed = rest;
     }
-    let range = start..start + trimmed.len();
     let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-    let before = text[..range.start].chars().next_back();
-    let after = text[range.end..].chars().next();
-    let usable = trimmed.len() <= 45
-        && trimmed.bytes().any(|b| b.is_ascii_hexdigit())
-        && !word(before)
-        && !word(after)
-        && trimmed.parse::<std::net::Ipv6Addr>().is_ok();
-    usable.then_some(range)
+    let usable = |range: &Range<usize>| {
+        let address = &text[range.clone()];
+        let before = text[..range.start].chars().next_back();
+        let after = text[range.end..].chars().next();
+        address.len() <= 45
+            && address.bytes().any(|b| b.is_ascii_hexdigit())
+            && !word(before)
+            && !word(after)
+            && address.parse::<std::net::Ipv6Addr>().is_ok()
+    };
+    let range = start..start + trimmed.len();
+    // tcpdump's port after a dot (`2001:db8::1.443`) is no part of the address.
+    let without_port = trimmed
+        .rsplit_once('.')
+        .filter(|(_, port)| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
+        .map(|(address, _)| start..start + address.len());
+    // A name ending in hex letters before a colon (`src:2001:db8::5`): the address follows
+    // the colon.
+    let after_name = trimmed
+        .split_once(':')
+        .filter(|(name, rest)| {
+            !name.is_empty()
+                && name.bytes().all(|b| b.is_ascii_alphabetic())
+                && !rest.starts_with(':')
+        })
+        .map(|(name, _)| start + name.len() + 1..range.end);
+    std::iter::once(range)
+        .chain(without_port)
+        .chain(after_name)
+        .find(usable)
 }
 
 fn host_char(c: char) -> bool {
@@ -672,6 +778,37 @@ mod tests {
                 "a :: b",
                 "at 10:30:",
             ],
+        );
+    }
+
+    #[test]
+    fn ipv4_addresses_with_leading_zeros() {
+        check(
+            Category::Ip,
+            &[
+                ("ping 010.001.002.003", "ping [IP-1]"),
+                ("from 192.168.001.010:22", "from [IP-1]:22"),
+            ],
+            &["10.0.0.256", "0001.2.3.4", "1.2.3"],
+        );
+    }
+
+    #[test]
+    fn ipv6_addresses_with_a_port_or_a_name_before_them() {
+        check(
+            Category::Ip,
+            &[
+                // tcpdump writes the port after a dot.
+                (
+                    "IP6 2001:db8::1.443 > 2001:db8::2.55012: Flags [S]",
+                    "IP6 [IP-1].443 > [IP-2].55012: Flags [S]",
+                ),
+                ("IP ::ffff:10.1.2.3.80 > x", "IP [IP-1].80 > x"),
+                // A name whose last letters are hex digits, with a colon.
+                ("src:2001:db8::5 dst:2001:db8::6", "src:[IP-1] dst:[IP-2]"),
+                ("peeraddr:fe80::1", "peeraddr:[IP-1]"),
+            ],
+            &["use self::abc::def;", "Vec::new()", "x.1:2:3"],
         );
     }
 
@@ -972,6 +1109,36 @@ mod tests {
     }
 
     #[test]
+    fn e_mail_addresses_with_letters_beyond_ascii() {
+        check(
+            Category::Email,
+            &[
+                ("mail jörg@example.com now", "mail [EMAIL-1] now"),
+                ("an info@müller-bau.de.", "an [EMAIL-1]."),
+                ("von müller.hans@firma.de", "von [EMAIL-1]"),
+            ],
+            &["größe: 3", "ä@ö"],
+        );
+    }
+
+    #[test]
+    fn camel_case_keys_of_tokens_and_secrets() {
+        check(
+            Category::Secret,
+            &[
+                (
+                    "{\"accessToken\": \"abc123\", \"x\": 1}",
+                    "{\"accessToken\": [SECRET], \"x\": 1}",
+                ),
+                ("clientSecret: abc", "clientSecret: [SECRET]"),
+                ("sessionToken=abc rest", "sessionToken=[SECRET] rest"),
+                ("awsSecretAccessKey = abc", "awsSecretAccessKey = [SECRET]"),
+            ],
+            &["tokenType: Bearer", "bypass=1", "secretary: Ann"],
+        );
+    }
+
+    #[test]
     fn overlapping_finds_are_merged_under_the_best_category() {
         let all = [Category::User, Category::Host, Category::Email];
         let mut redactor = redactor(&all);
@@ -1066,5 +1233,29 @@ mod tests {
         let text = "a".repeat(crate::rules::engine::MAX_SCAN_BYTES);
         assert_eq!(redactor.line(&text), "[REDACTED]");
         assert_eq!(redactor.counts().get(&Category::Custom), Some(&1));
+    }
+
+    #[test]
+    fn a_key_begin_line_that_takes_too_long_still_hides_the_key_after_it() {
+        let (custom, _) = compile_custom(&[r"([a-z]*a[a-z]{2000}[^a-z])".to_owned()]);
+        let mut redactor = Redactor::new(Options {
+            categories: [Category::Custom, Category::Secret].into(),
+            custom,
+            ..Options::default()
+        });
+        let whole = |text: &str| {
+            vec![Range {
+                start: 0,
+                end: text.len(),
+            }]
+        };
+        let begin = format!(
+            "-----BEGIN OPENSSH PRIVATE KEY----- {}",
+            "a".repeat(crate::rules::engine::MAX_SCAN_BYTES)
+        );
+        assert_eq!(redactor.ranges(&begin), whole(&begin));
+        // The search gave up on the begin line: the body after it is hidden all the same.
+        let body = "b3BlbnNzaC1rZXktdjEAAAAA";
+        assert_eq!(redactor.ranges(body), whole(body));
     }
 }

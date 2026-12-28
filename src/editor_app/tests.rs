@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use alacritty_terminal::tty::Shell;
+use crate::session::Shell;
 use iced::widget::pane_grid::Axis;
 
 use super::*;
@@ -612,6 +612,21 @@ fn the_fields_key_binding_follows_the_mapping() {
     assert!(matches!(
         key_binding(paste, ctx, &app.keymap, true, id),
         Some(Binding::Custom(Message::Editor(pane, Msg::PasteKey))) if pane == id
+    ));
+    // Copy and cut go through the app too (masked in presentation mode).
+    let selected = keys::Ctx {
+        has_selection: true,
+        ..ctx
+    };
+    let copy = press_of(
+        Key::Character("c".into()),
+        Modifiers::CTRL | Modifiers::SHIFT,
+        None,
+        true,
+    );
+    assert!(matches!(
+        key_binding(copy, selected, &app.keymap, true, id),
+        Some(Binding::Custom(Message::Editor(pane, Msg::CopyKey { cut: false }))) if pane == id
     ));
     let kill = press_of(Key::Character("u".into()), Modifiers::CTRL, None, true);
     assert!(matches!(
@@ -1245,4 +1260,30 @@ fn the_waiting_text_wraps_only_when_two_lines_fit_beside_the_field() {
         Wrapping::WordOrGlyph,
         "{metrics:?}"
     );
+}
+
+#[test]
+fn copy_and_cut_in_presentation_mode_put_the_masked_text_into_the_clipboard() {
+    let mut app = app();
+    let pane = ready(&mut app);
+    type_into(&mut app, pane, "ssh admin@10.20.30.40");
+    app.settings.presentation.mask = crate::evidence::redact::Category::ALL.to_vec();
+    let _ = app.present_toggle();
+    let select_all = |app: &mut App| {
+        let _ = app.update(Message::Editor(
+            pane,
+            Msg::Action(text_editor::Action::SelectAll),
+        ));
+    };
+    for cut in [false, true] {
+        select_all(&mut app);
+        app.present.copies.borrow_mut().clear();
+        let _ = app.update(Message::Editor(pane, Msg::CopyKey { cut }));
+        let copies = app.present.copies.borrow().clone();
+        assert_eq!(copies.len(), 1, "cut: {cut}");
+        assert!(!copies[0].contains("10.20.30.40"), "{copies:?}");
+        assert!(copies[0].contains(crate::present::MASK), "{copies:?}");
+    }
+    // Cut still takes the real text out of the field.
+    assert_eq!(field(&app, pane), "");
 }

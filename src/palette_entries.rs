@@ -15,6 +15,7 @@ use crate::config::SchemeSetting;
 use crate::group::GroupAction;
 use crate::i18n::{self, fill, tr, tr_in};
 use crate::keymap::{Action, Keymap};
+use crate::session::PaneId;
 use crate::session_state::TabColor;
 use crate::settings_ui::Category;
 use crate::tabmenu::{Choice, HostActions};
@@ -49,8 +50,14 @@ pub enum Kind {
     Plugin,
     /// Open a saved layout, or save the tab or the window as one.
     Layout,
+    /// Switch to a workspace, leave it, or save the current state as one.
+    Workspace,
     /// Start or stop an SSH tunnel, or open their list.
     Tunnel,
+    /// Start a VPN profile for a pane or turn its VPN off (see `vpn_app.rs`).
+    Vpn,
+    /// Connect with tmux, reconnect, detach, open a tmux window (see `tmux_app.rs`).
+    Tmux,
     Tab,
     /// Open a closed tab or pane again (the last ten, newest first).
     Reopen,
@@ -70,12 +77,14 @@ impl Kind {
     /// The small tag at the end of a row; actions need none.
     pub fn tag(self) -> Option<&'static str> {
         match self {
-            Kind::Action | Kind::Recording | Kind::Profile | Kind::Scheme => None,
+            Kind::Action | Kind::Recording | Kind::Profile | Kind::Scheme | Kind::Tmux => None,
             Kind::Broadcast => Some(tr("Broadcast")),
             Kind::Snippet => Some(tr("Snippet")),
             Kind::Plugin => Some(tr("Plugin")),
             Kind::Layout => Some(tr("Saved layout")),
+            Kind::Workspace => Some(tr("Workspace")),
             Kind::Tunnel => Some(tr("Tunnel")),
+            Kind::Vpn => Some(tr("VPN")),
             Kind::Tab => Some(tr("Tab")),
             Kind::Reopen => Some(tr("Closed")),
             Kind::Bookmark => Some(tr("Bookmark")),
@@ -88,12 +97,14 @@ impl Kind {
     /// The tag's English text (the other language is searched too).
     fn english_tag(self) -> Option<&'static str> {
         match self {
-            Kind::Action | Kind::Recording | Kind::Profile | Kind::Scheme => None,
+            Kind::Action | Kind::Recording | Kind::Profile | Kind::Scheme | Kind::Tmux => None,
             Kind::Broadcast => Some("Broadcast"),
             Kind::Snippet => Some("Snippet"),
             Kind::Plugin => Some("Plugin"),
             Kind::Layout => Some("Saved layout"),
+            Kind::Workspace => Some("Workspace"),
             Kind::Tunnel => Some("Tunnel"),
+            Kind::Vpn => Some("VPN"),
             Kind::Tab => Some("Tab"),
             Kind::Reopen => Some("Closed"),
             Kind::Bookmark => Some("Bookmark"),
@@ -127,6 +138,8 @@ pub enum Command {
     ShowBookmarks,
     /// The settings dialog on one page.
     SettingsPage(Category),
+    /// The kept shells of a paired device (on the "Remote access" page).
+    RemoteShells(patina_link::Fingerprint),
     /// The "Open hosts" dialog, filled with a saved host list (the user still presses "Open").
     OpenHostList(String),
     /// Show a tab.
@@ -141,10 +154,27 @@ pub enum Command {
     TunnelStart(String),
     /// Stop the SSH tunnel of this name.
     TunnelStop(String),
+    /// Start the VPN profile of this name for the pane of the menu (else the focused one).
+    VpnStart(String),
+    /// Turn off the VPN of this pane.
+    VpnOff(PaneId),
+    /// Live sharing and remote access: share the focused pane, the panel, the emergency stop
+    /// (see `remote/share/app.rs`).
+    Remote(crate::remote::share::command::Msg),
+    /// Attach to tmux on the focused pane's ssh host (see `tmux_app.rs`).
+    TmuxConnect,
+    /// Attach again to the tmux of the visible tmux tab or the focused pane's host.
+    TmuxReconnect,
+    /// Open a new tmux window (it comes as a tab).
+    TmuxNewWindow,
+    /// Detach from the tmux of the visible tab (the session keeps running on the host).
+    TmuxDetach,
     /// Starts or stops recording the output of the focused pane (the menu's entry does the same).
     ToggleRecording,
     /// The card "Evidence logs" (list, search, export).
     EvidenceLogs,
+    /// Something to do with case files (see `case_app.rs`).
+    Case(crate::case_card::Cmd),
     /// A new tab with the profile of this name (the same as a choice in the menu at "+").
     NewTabWithProfile(String),
     /// Insert the snippet of this name into the focused pane (asks for placeholder values first;
@@ -156,6 +186,8 @@ pub enum Command {
     InsertPluginSnippet { plugin: String, name: String },
     /// Run the command `command` of the plugin `plugin`.
     Plugin { plugin: String, command: String },
+    /// Show or hide the sidebar `panel` of the plugin `plugin`.
+    PluginPanel { plugin: String, panel: String },
     /// List the snippets meant for other panes too (dimmed), or hide them again.
     ShowHiddenSnippets(bool),
     /// Open the saved layout of this name: its tabs are added (host panes open disconnected).
@@ -166,6 +198,13 @@ pub enum Command {
     SaveWindowAsLayout,
     /// Save the tabs of all windows as a new layout of several windows.
     SaveAllWindowsAsLayout,
+    /// Make the workspace of this name the active one and open what it holds (see
+    /// `workspaces_app.rs`).
+    SwitchWorkspace(String),
+    /// Save the window as a layout and a new workspace that opens it (the settings then show it).
+    SaveAsWorkspace,
+    /// No workspace is active any more (its snippets and variables stop applying).
+    LeaveWorkspace,
     /// Switch to the colour scheme with this id (`system` follows the desktop); the same as choosing it in the settings.
     SetScheme(String),
     /// Something from the menu of the visible tab (pin, protect, colour, duplicate, close
@@ -186,6 +225,22 @@ pub enum Command {
     BroadcastSelection(String),
     /// Forget the input history of the focused pane's host (see `editor/history.rs`).
     ClearEditorHistory,
+    /// End the shared ssh connection of the focused pane (as its context menu, see `sshmux.rs`).
+    DisconnectShared,
+    /// The watch mode card of the focused pane: the form, or the runs while it has a watch
+    /// (see `watch_app.rs`).
+    Watch,
+    /// Stop the focused pane's watch.
+    StopWatch,
+    /// The AI assistant's request log (in its sidebar panel, see `ai/chat_app.rs`).
+    AiLog,
+    /// The card that writes documentation from the focused pane's blocks (`ai/docs_app.rs`).
+    AiDocs,
+    /// "AI agent": its panel.
+    AiAgent,
+    /// The semantic search's panel, or the question whether to delete its index (see
+    /// `semsearch_app.rs`).
+    Search(crate::semsearch::Cmd),
 }
 
 /// One line of the palette.
@@ -254,6 +309,8 @@ pub struct PluginCommandInfo {
     pub title: String,
     /// What makes the plugin powerful, if anything.
     pub powerful: Powerful,
+    /// One of its sidebars (API 3), not a command: the entry opens it.
+    pub panel: bool,
 }
 
 /// Why a plugin is powerful (its commands say so in the palette).
@@ -266,11 +323,13 @@ pub enum Powerful {
     Network,
     /// Both.
     SendsAndNetwork,
+    /// API 3: it may read the screen and publish in its channels (through its store).
+    Channels,
 }
 
 impl Powerful {
-    /// From the rights the plugin was granted.
-    pub fn of(rights: &std::collections::BTreeSet<crate::plugin::Right>) -> Powerful {
+    /// From the rights the plugin of manifest API `api` was granted.
+    pub fn of(api: u32, rights: &std::collections::BTreeSet<crate::plugin::Right>) -> Powerful {
         use crate::plugin::Right;
         if !rights.contains(&Right::ScreenRead) {
             return Powerful::No;
@@ -282,6 +341,9 @@ impl Powerful {
             (true, true) => Powerful::SendsAndNetwork,
             (true, false) => Powerful::Sends,
             (false, true) => Powerful::Network,
+            (false, false) if api >= 3 && rights.contains(&Right::ChannelPublish) => {
+                Powerful::Channels
+            }
             (false, false) => Powerful::No,
         }
     }
@@ -295,6 +357,15 @@ pub struct LayoutInfo {
     pub hint: String,
 }
 
+/// The workspaces as the palette sees them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorkspacesInfo {
+    /// Name and what it holds, in the user's order.
+    pub list: Vec<(String, String)>,
+    /// The active one.
+    pub active: Option<String>,
+}
+
 /// An SSH tunnel as the palette sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TunnelInfo {
@@ -304,6 +375,18 @@ pub struct TunnelInfo {
     pub shown: crate::tunnel_list::Shown,
     /// It may start (the policy allows it and its settings have no problem).
     pub allowed: bool,
+}
+
+/// What the tmux entries are built from (`None` in the snapshot: the policy forbids them).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TmuxInfo {
+    /// "Connect with tmux" is offered, with this host as the hint.
+    pub connect: Option<String>,
+    /// "Reconnect tmux" is offered.
+    pub reconnect: bool,
+    /// The visible tab is a tmux tab of an attached connection ("New tmux window",
+    /// "Detach from tmux").
+    pub attached_tab: bool,
 }
 
 /// A saved host list as the palette sees it.
@@ -348,6 +431,8 @@ pub struct Snapshot<'a> {
     pub copy_whole_block: bool,
     /// The focused pane has a failed command block to jump to.
     pub can_jump_failed: bool,
+    /// The output of the block of the block entries reads as a table or tree ("Open as table").
+    pub block_table: bool,
     /// Automatic rules are on (pausing them is offered).
     pub automatic: bool,
     /// The focused pane has a finished command block for the block entries, and whether
@@ -359,6 +444,8 @@ pub struct Snapshot<'a> {
     pub several_windows: bool,
     /// The saved layouts, in the user's order.
     pub layouts: Vec<LayoutInfo>,
+    /// The workspaces and the active one.
+    pub workspaces: WorkspacesInfo,
     /// The colour scheme setting in use (marked in the list of schemes).
     pub scheme: SchemeSetting,
     /// The visible tab's options, for its entries (pin or unpin, ...).
@@ -371,9 +458,22 @@ pub struct Snapshot<'a> {
     pub broadcast_history: Vec<HistoryInfo>,
     /// The SSH tunnels (none while the policy allows none).
     pub tunnels: Vec<TunnelInfo>,
+    /// The VPN profiles the pane of the menu (else the focused one) may start (none while it
+    /// has a VPN, is no local shell or the policy forbids it).
+    pub vpn_profiles: Vec<String>,
+    /// That pane, while it has a VPN to turn off.
+    pub vpn_off: Option<PaneId>,
+    /// The tmux entries (`None` while the policy forbids the tmux integration).
+    pub tmux: Option<TmuxInfo>,
     /// The focused pane's input editor has an input history for its host: how the host is
     /// named ("This computer" for local panes).
     pub editor_history: Option<String>,
+    /// The focused pane was started with a shared ssh connection: its target (`user@host`).
+    pub shared_connection: Option<String>,
+    /// The focused pane can have a watch: `Some(true)` while it has a running one.
+    pub watch: Option<bool>,
+    /// The paired devices whose kept shells can be asked for (not blocked), with their names.
+    pub remote_devices: Vec<(patina_link::Fingerprint, String)>,
 }
 
 /// What the comfort features offer (see `comfort_app.rs`).
@@ -529,22 +629,51 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     reset_pane_zoom(snapshot, &mut entries);
     tab_choices(snapshot, &mut entries);
     scrollback(snapshot, &mut entries);
-    entries.push(bilingual_entry(
-        "terminal:reset".to_owned(),
-        Kind::Action,
-        "Reset terminal",
-        None,
-        None,
-        Command::ResetTerminal,
-    ));
+    for (id, english, command) in [
+        ("terminal:reset", "Reset terminal", Command::ResetTerminal),
+        ("ai:log", "AI request log", Command::AiLog),
+        (
+            "ai:docs",
+            "Create documentation from blocks…",
+            Command::AiDocs,
+        ),
+        ("ai:agent", "AI agent", Command::AiAgent),
+        (
+            "search:open",
+            "Semantic search…",
+            Command::Search(crate::semsearch::Cmd::Open),
+        ),
+        (
+            "search:delete",
+            "Delete search index…",
+            Command::Search(crate::semsearch::Cmd::DeleteIndex),
+        ),
+    ] {
+        entries.push(bilingual_entry(
+            id.to_owned(),
+            Kind::Action,
+            english,
+            None,
+            None,
+            command,
+        ));
+    }
+    remote(&mut entries);
     broadcast(snapshot, &mut entries);
     recording(snapshot, &mut entries);
+    shared_connection(snapshot, &mut entries);
+    watch(snapshot, &mut entries);
     evidence_logs(&mut entries);
+    case_entries(&mut entries);
     profiles(snapshot, &mut entries);
     snippets(snapshot, &mut entries);
     plugin_commands(snapshot, &mut entries);
     layouts(snapshot, &mut entries);
+    workspaces(snapshot, &mut entries);
     tunnels(snapshot, &mut entries);
+    remote_shells(snapshot, &mut entries);
+    vpn(snapshot, &mut entries);
+    tmux(snapshot, &mut entries);
     tabs(snapshot, &mut entries);
     reopen(snapshot, &mut entries);
     bookmarks(snapshot, &mut entries);
@@ -628,8 +757,14 @@ fn block_entries(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             true,
         ),
         (
+            "add_to_case",
+            "Command block: add to case",
+            BlockOp::AddToCase,
+            true,
+        ),
+        (
             "save_output",
-            "Command block: save output to file",
+            "Command block: save output to a file",
             BlockOp::SaveOutput,
             true,
         ),
@@ -638,6 +773,12 @@ fn block_entries(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             "Command block: select output",
             BlockOp::SelectOutput,
             true,
+        ),
+        (
+            "open_table",
+            "Command block: open as table",
+            BlockOp::OpenTable,
+            snapshot.block_table,
         ),
         (
             "run_again",
@@ -651,6 +792,7 @@ fn block_entries(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             BlockOp::CreateRule,
             true,
         ),
+        ("ask_ai", "Command block: ask AI", BlockOp::AskAi, true),
     ] {
         if shown {
             out.push(bilingual_entry(
@@ -829,6 +971,30 @@ fn evidence_logs(out: &mut Vec<PaletteEntry>) {
         None,
         Command::EvidenceLogs,
     ));
+}
+
+/// The case file entries, always: without an open case they open the list of case files
+/// (and say so), so the palette needs to know nothing about the case.
+fn case_entries(out: &mut Vec<PaletteEntry>) {
+    use crate::case_card::Cmd;
+    for (id, english, cmd) in [
+        ("case:new", "New case…", Cmd::New),
+        ("case:open", "Open case…", Cmd::Open),
+        ("case:pane", "Add pane to case", Cmd::AddPane),
+        ("case:note", "Add note to case", Cmd::AddNote),
+        ("case:bookmarks", "Add bookmarks to case", Cmd::AddBookmarks),
+        ("case:check", "Check case file", Cmd::Check),
+        ("case:export", "Export case…", Cmd::Export),
+    ] {
+        out.push(bilingual_entry(
+            id.to_owned(),
+            Kind::Recording,
+            english,
+            None,
+            None,
+            Command::Case(cmd),
+        ));
+    }
 }
 
 /// The broadcast menu's choices: start a broadcast for the tab (or its group) while it has none,
@@ -1057,6 +1223,22 @@ fn plugin_commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             continue;
         }
         let plugin = plain(&command.plugin_title);
+        if command.panel {
+            out.push(PaletteEntry {
+                dimmed: false,
+                id: format!("plugin-panel:{}:{}", command.plugin, command.id),
+                kind: Kind::Plugin,
+                title,
+                alt_title: None,
+                hint: Some(fill(tr("Plugin sidebar: {plugin}"), &[("plugin", &plugin)])),
+                shortcut: None,
+                command: Command::PluginPanel {
+                    plugin: command.plugin.clone(),
+                    panel: command.id.clone(),
+                },
+            });
+            continue;
+        }
         let hint = fill(
             match command.powerful {
                 Powerful::No => tr("Plugin: {plugin}"),
@@ -1067,6 +1249,9 @@ fn plugin_commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
                 Powerful::SendsAndNetwork => tr(
                     "Plugin: {plugin} · reads the screen, sends text and can send it to its servers",
                 ),
+                Powerful::Channels => {
+                    tr("Plugin: {plugin} · reads the screen and can publish it in its channels")
+                }
             },
             &[("plugin", &plugin)],
         );
@@ -1133,6 +1318,110 @@ fn layouts(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     }
 }
 
+/// "Switch to workspace: <name>" per workspace (the active one marked), "Leave workspace “<name>”"
+/// while one is active and "Save current as workspace…".
+fn workspaces(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let info = &snapshot.workspaces;
+    let active = info.active.as_deref();
+    for (name, hint) in info.list.iter().take(crate::workspaces::MAX_WORKSPACES) {
+        let shown = plain(name);
+        if shown.is_empty() {
+            continue;
+        }
+        let mut hint = plain(hint);
+        if active.is_some_and(|active| crate::cleantext::same_name(active, name)) {
+            hint = format!("{hint} · {}", tr("active"));
+        }
+        out.push(bilingual_entry(
+            format!("workspace:switch:{name}"),
+            Kind::Workspace,
+            "Switch to workspace: {name}",
+            Some(("name", &shown)),
+            Some(hint),
+            Command::SwitchWorkspace(name.clone()),
+        ));
+    }
+    if let Some(active) = active {
+        out.push(bilingual_entry(
+            "workspace:leave".to_owned(),
+            Kind::Workspace,
+            "Leave workspace “{name}”",
+            Some(("name", &plain(active))),
+            None,
+            Command::LeaveWorkspace,
+        ));
+    }
+    out.push(bilingual_entry(
+        "workspace:save".to_owned(),
+        Kind::Workspace,
+        "Save current as workspace…",
+        None,
+        None,
+        Command::SaveAsWorkspace,
+    ));
+}
+
+/// "VPN for this pane: “x”" per profile the pane may start, or "Turn off VPN for this pane".
+fn vpn(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    if let Some(pane) = snapshot.vpn_off {
+        out.push(bilingual_entry(
+            "vpn:off".to_owned(),
+            Kind::Vpn,
+            "Turn off VPN for this pane",
+            None,
+            None,
+            Command::VpnOff(pane),
+        ));
+    }
+    for name in snapshot
+        .vpn_profiles
+        .iter()
+        .take(crate::vpn::file::MAX_PROFILES)
+    {
+        let shown = plain(name);
+        if shown.is_empty() {
+            continue;
+        }
+        out.push(bilingual_entry(
+            format!("vpn:start:{name}"),
+            Kind::Vpn,
+            "VPN for this pane: “{name}”",
+            Some(("name", &shown)),
+            None,
+            Command::VpnStart(name.clone()),
+        ));
+    }
+}
+
+/// "Share pane…", "Show remote access" and the emergency stop (see `remote/share/app.rs`).
+fn remote(out: &mut Vec<PaletteEntry>) {
+    for (id, english, msg) in crate::remote::share::command::palette_entries() {
+        out.push(bilingual_entry(
+            id.to_owned(),
+            Kind::Action,
+            english,
+            None,
+            None,
+            Command::Remote(msg),
+        ));
+    }
+}
+
+/// Per paired device: "Kept shells on “x”…" (its list on the "Remote access" page).
+fn remote_shells(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    for (fingerprint, name) in &snapshot.remote_devices {
+        let name = plain(name);
+        out.push(bilingual_entry(
+            format!("remote-shells:{fingerprint}"),
+            Kind::Action,
+            "Kept shells on “{name}”…",
+            Some(("name", &name)),
+            None,
+            Command::RemoteShells(*fingerprint),
+        ));
+    }
+}
+
 /// "SSH tunnels…", then per tunnel "Start tunnel “x”", "Reconnect tunnel “x”" (it failed) or
 /// "Stop tunnel “x”" (starting or active), with what it does as the hint. A tunnel that may not
 /// start is not offered (the list shows why).
@@ -1179,6 +1468,52 @@ fn tunnels(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             Some(("name", &name)),
             Some(plain(&tunnel.summary)).filter(|hint| !hint.is_empty()),
             command,
+        ));
+    }
+}
+
+/// "Connect with tmux" (with the host as the hint), "Reconnect tmux", and in the tab of an
+/// attached tmux connection "New tmux window" and "Detach from tmux".
+fn tmux(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let Some(info) = &snapshot.tmux else {
+        return;
+    };
+    if let Some(host) = &info.connect {
+        out.push(bilingual_entry(
+            "tmux:connect".to_owned(),
+            Kind::Tmux,
+            "Connect with tmux",
+            None,
+            Some(plain(host)).filter(|hint| !hint.is_empty()),
+            Command::TmuxConnect,
+        ));
+    }
+    if info.reconnect {
+        out.push(bilingual_entry(
+            "tmux:reconnect".to_owned(),
+            Kind::Tmux,
+            "Reconnect tmux",
+            None,
+            None,
+            Command::TmuxReconnect,
+        ));
+    }
+    if info.attached_tab {
+        out.push(bilingual_entry(
+            "tmux:new_window".to_owned(),
+            Kind::Tmux,
+            "New tmux window",
+            None,
+            None,
+            Command::TmuxNewWindow,
+        ));
+        out.push(bilingual_entry(
+            "tmux:detach".to_owned(),
+            Kind::Tmux,
+            "Detach from tmux",
+            None,
+            None,
+            Command::TmuxDetach,
         ));
     }
 }
@@ -1410,6 +1745,59 @@ fn editor_history(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     ));
 }
 
+/// "Disconnect shared connection" while the focused pane was started with one.
+fn shared_connection(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let Some(host) = &snapshot.shared_connection else {
+        return;
+    };
+    out.push(bilingual_entry(
+        "pane:disconnect-shared".to_owned(),
+        Kind::Action,
+        "Disconnect shared connection",
+        None,
+        Some(fill(
+            tr("Ends the ssh connection the panes to {host} share"),
+            &[("host", &plain(host))],
+        )),
+        Command::DisconnectShared,
+    ));
+}
+
+/// "Watch command…", or "Show watch" and "Stop watch" while the focused pane has a running
+/// watch.
+fn watch(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    let Some(active) = snapshot.watch else {
+        return;
+    };
+    if !active {
+        out.push(bilingual_entry(
+            "watch:start".to_owned(),
+            Kind::Action,
+            "Watch command…",
+            None,
+            Some(tr("Runs a command again and again and highlights what changed").to_owned()),
+            Command::Watch,
+        ));
+        return;
+    }
+    out.push(bilingual_entry(
+        "watch:show".to_owned(),
+        Kind::Action,
+        "Show watch",
+        None,
+        None,
+        Command::Watch,
+    ));
+    out.push(bilingual_entry(
+        "watch:stop".to_owned(),
+        Kind::Action,
+        "Stop watch",
+        None,
+        None,
+        Command::StopWatch,
+    ));
+}
+
 impl PaletteEntry {
     /// Texts besides the title that find this entry: the title in the other
     /// language, the hint and the kind's tag (in both languages); in the shortcut
@@ -1511,6 +1899,7 @@ mod tests {
             copy_markdown: false,
             copy_whole_block: false,
             can_jump_failed: true,
+            block_table: false,
             automatic: true,
             block: None,
             pane_zoomed: false,
@@ -1519,13 +1908,23 @@ mod tests {
                 name: "Ops".into(),
                 hint: "2 tabs, 3 panes".into(),
             }],
+            workspaces: WorkspacesInfo {
+                list: vec![("Lab".into(), "layout “Ops”".into())],
+                active: None,
+            },
             scheme: SchemeSetting::PatinaDark,
             tab: TabState::default(),
             broadcast: BroadcastState::default(),
             saved_selections: Vec::new(),
             broadcast_history: Vec::new(),
             tunnels: Vec::new(),
+            vpn_profiles: Vec::new(),
+            vpn_off: None,
+            tmux: None,
             editor_history: None,
+            shared_connection: None,
+            watch: None,
+            remote_devices: Vec::new(),
         }
     }
 
@@ -1641,9 +2040,11 @@ mod tests {
                 "block:copy_command",
                 "block:copy_markdown",
                 "block:copy_evidence",
+                "block:add_to_case",
                 "block:save_output",
                 "block:select_output",
-                "block:create_rule"
+                "block:create_rule",
+                "block:ask_ai"
             ]
         );
         state.block = Some(true);
@@ -1659,10 +2060,11 @@ mod tests {
             "Command block: copy output",
             "Command block: copy command",
             "Command block: copy as Markdown",
-            "Command block: save output to file",
+            "Command block: save output to a file",
             "Command block: select output",
             "Command block: run again",
             "Command block: create rule",
+            "Command block: ask AI",
         ] {
             assert_ne!(tr_in(i18n::Lang::De, english), english);
         }
@@ -1856,6 +2258,30 @@ mod tests {
         assert_eq!(entry.title, "Delete the input history of this host");
         assert_eq!(entry.hint.as_deref(), Some("web01"));
         assert_eq!(entry.id, "editor:clear-history");
+    }
+
+    #[test]
+    fn a_shared_connection_can_be_disconnected_from_its_pane() {
+        let keymap = Keymap::default();
+        let find = |entries: &[PaletteEntry]| {
+            entries
+                .iter()
+                .find(|entry| entry.command == Command::DisconnectShared)
+                .cloned()
+        };
+        assert_eq!(find(&build(&snapshot(&keymap))), None);
+        let entries = build(&Snapshot {
+            shared_connection: Some("root@web01".to_owned()),
+            ..snapshot(&keymap)
+        });
+        let entry = find(&entries).expect("offered");
+        assert_eq!(entry.title, "Disconnect shared connection");
+        assert_eq!(
+            entry.hint.as_deref(),
+            Some("Ends the ssh connection the panes to root@web01 share")
+        );
+        assert_eq!(entry.id, "pane:disconnect-shared");
+        assert_eq!(entry.kind, Kind::Action);
     }
 
     #[test]
@@ -2183,6 +2609,7 @@ mod tests {
             plugin_commands: Vec::new(),
             copy_markdown: false,
             can_jump_failed: false,
+            block_table: false,
             automatic: false,
             block: None,
             pane_zoomed: false,
@@ -2265,6 +2692,51 @@ mod tests {
         assert!(!entries
             .iter()
             .any(|entry| entry.command == Command::Action(Action::OpenSnippets)));
+    }
+
+    #[test]
+    fn workspaces_are_switched_left_and_saved_from_the_palette() {
+        let keymap = Keymap::default();
+        let rows = |snapshot: &Snapshot<'_>| -> Vec<PaletteEntry> {
+            build(snapshot)
+                .into_iter()
+                .filter(|entry| entry.kind == Kind::Workspace)
+                .collect()
+        };
+        let found = rows(&snapshot(&keymap));
+        let ids: Vec<&str> = found.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, ["workspace:switch:Lab", "workspace:save"]);
+        assert_eq!(found[0].title, "Switch to workspace: Lab");
+        assert_eq!(found[0].command, Command::SwitchWorkspace("Lab".into()));
+        assert_eq!(found[1].command, Command::SaveAsWorkspace);
+        assert!(found[0].secondary_texts().contains(&"Workspace"));
+        // The active one is marked and can be left.
+        let active = Snapshot {
+            workspaces: WorkspacesInfo {
+                list: vec![
+                    ("Lab".into(), "empty".into()),
+                    ("b\u{202e}x".into(), String::new()),
+                ],
+                active: Some("lab".into()),
+            },
+            ..snapshot(&keymap)
+        };
+        let found = rows(&active);
+        assert_eq!(found[0].hint.as_deref(), Some("empty · active"));
+        assert_eq!(found[1].title, "Switch to workspace: bx");
+        assert_eq!(
+            found[1].command,
+            Command::SwitchWorkspace("b\u{202e}x".into())
+        );
+        assert_eq!(found[2].title, "Leave workspace “lab”");
+        assert_eq!(found[2].command, Command::LeaveWorkspace);
+        // The shortcut opens the list of workspaces; it is an action with its chord.
+        let entries = build(&snapshot(&keymap));
+        let switch = entries
+            .iter()
+            .find(|entry| entry.command == Command::Action(Action::SwitchWorkspace))
+            .expect("offered");
+        assert_eq!(switch.shortcut.as_deref(), Some("Ctrl+Shift+Alt+W"));
     }
 
     #[test]
@@ -2593,6 +3065,7 @@ mod tests {
             copy_markdown: true,
             copy_whole_block: true,
             block: Some(true),
+            block_table: true,
             recording: Some(false),
             broadcast: BroadcastState {
                 on: true,
@@ -2605,13 +3078,17 @@ mod tests {
                 shown: crate::tunnel_list::Shown::Stopped,
                 allowed: true,
             }],
+            vpn_profiles: vec!["office".into()],
             plugin_commands: vec![PluginCommandInfo {
                 plugin: "demo".into(),
                 plugin_title: "Demo".into(),
                 id: "go".into(),
                 title: "Go".into(),
                 powerful: Powerful::No,
+                panel: false,
             }],
+            shared_connection: Some("root@web01".into()),
+            watch: Some(false),
             ..snapshot(keymap)
         }
     }
@@ -2684,6 +3161,56 @@ mod tests {
             "Command block: copy command and output",
             "Exclude this pane from broadcast",
             "Include this pane in broadcast",
+        ] {
+            assert_ne!(tr_in(i18n::Lang::De, text), text);
+        }
+    }
+
+    #[test]
+    fn tmux_entries_follow_the_focused_pane_and_tab() {
+        let keymap = Keymap::default();
+        let ids = |snapshot: &Snapshot<'_>| -> Vec<String> {
+            build(snapshot)
+                .into_iter()
+                .filter(|entry| entry.kind == Kind::Tmux)
+                .map(|entry| entry.id)
+                .collect()
+        };
+        // Forbidden by the policy (or nothing to offer): no entry.
+        assert!(ids(&snapshot(&keymap)).is_empty());
+        let mut state = snapshot(&keymap);
+        state.tmux = Some(TmuxInfo::default());
+        assert!(ids(&state).is_empty());
+        state.tmux = Some(TmuxInfo {
+            connect: Some("admin@web01".to_owned()),
+            ..TmuxInfo::default()
+        });
+        assert_eq!(ids(&state), ["tmux:connect"]);
+        let connect = build(&state)
+            .into_iter()
+            .find(|entry| entry.command == Command::TmuxConnect)
+            .expect("offered");
+        assert_eq!(connect.title, "Connect with tmux");
+        assert_eq!(connect.hint.as_deref(), Some("admin@web01"));
+        assert_eq!(connect.shortcut, None);
+        assert_eq!(connect.kind.tag(), None);
+        state.tmux = Some(TmuxInfo {
+            connect: None,
+            reconnect: true,
+            attached_tab: false,
+        });
+        assert_eq!(ids(&state), ["tmux:reconnect"]);
+        state.tmux = Some(TmuxInfo {
+            connect: None,
+            reconnect: false,
+            attached_tab: true,
+        });
+        assert_eq!(ids(&state), ["tmux:new_window", "tmux:detach"]);
+        for text in [
+            "Connect with tmux",
+            "Reconnect tmux",
+            "New tmux window",
+            "Detach from tmux",
         ] {
             assert_ne!(tr_in(i18n::Lang::De, text), text);
         }

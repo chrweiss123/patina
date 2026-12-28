@@ -10,6 +10,7 @@
 //! and the placeholders are marked. "Show original briefly" shows the texts without redaction
 //! only while it is held; it never changes what is copied or saved.
 
+use crate::present_view::{span, text, text_input};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,10 +20,11 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use iced::widget::{
     button as iced_button, column, container, mouse_area, responsive, rich_text, row, scrollable,
-    span, text, text_input, Id,
+    Id,
 };
 use iced::{Element, Length, Task};
 
+use crate::case_card::{button, switch};
 use crate::evidence::export::{self, Format, Marked, Rendered};
 use crate::evidence::format::{self, LogKind, Millis, Part};
 use crate::evidence::redact::Category;
@@ -442,23 +444,6 @@ impl State {
     }
 }
 
-fn button<'a>(label: &str, kind: ButtonKind, message: Option<Msg>) -> Element<'a, Msg> {
-    focus::control(
-        overlay::compact_action(label.to_owned(), kind, message.clone()),
-        Spec::press(message),
-        dim::radius_button(),
-    )
-}
-
-fn switch<'a>(on: bool, label: String, message: impl Fn(bool) -> Msg + 'a) -> Element<'a, Msg> {
-    let press = message(!on);
-    focus::control(
-        overlay::switch(on, label, message),
-        Spec::press(Some(press)),
-        dim::scaled(10.0),
-    )
-}
-
 fn field<'a>(
     placeholder: &str,
     value: &str,
@@ -796,7 +781,8 @@ fn part_label(part: &Part, kind: LogKind, command: Option<&Marked>) -> Marked {
 /// colour.
 fn marked_spans<'a>(marked: &Marked, color: iced::Color) -> Vec<iced::widget::text::Span<'a>> {
     let t = theme::tokens();
-    let mut spans = Vec::new();
+    // The runs (text, placeholder or not), masked as one text: a find may run over an edge.
+    let mut runs: Vec<(&str, bool)> = Vec::new();
     let mut at = 0;
     for mark in &marked.marks {
         let Some(placeholder) = marked.text.get(mark.clone()) else {
@@ -806,19 +792,25 @@ fn marked_spans<'a>(marked: &Marked, color: iced::Color) -> Vec<iced::widget::te
             continue;
         }
         if at < mark.start {
-            spans.push(span(marked.text[at..mark.start].to_owned()).color(color));
+            runs.push((&marked.text[at..mark.start], false));
         }
-        spans.push(
-            span(placeholder.to_owned())
-                .color(t.copper_text)
-                .background(t.copper_soft),
-        );
+        runs.push((placeholder, true));
         at = mark.end;
     }
     if at < marked.text.len() {
-        spans.push(span(marked.text[at..].to_owned()).color(color));
+        runs.push((&marked.text[at..], false));
     }
-    spans
+    let shown = crate::present_view::shown_parts(runs.iter().map(|(run, _)| *run));
+    runs.iter()
+        .zip(shown)
+        .map(|((_, placeholder), run)| {
+            if *placeholder {
+                span(run).color(t.copper_text).background(t.copper_soft)
+            } else {
+                span(run).color(color)
+            }
+        })
+        .collect()
 }
 
 /// One part to choose: its switch and its label (placeholders marked); a click on the

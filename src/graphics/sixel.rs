@@ -446,12 +446,13 @@ mod tests {
         };
         let image = decode(b"!9999~-!9999~-!9999~-!9999~", &small).unwrap();
         assert!(image.width <= 16 && image.height <= 16, "{image:?}");
-        // A flood of repeats stops at the budget (4 x pixels, 6 per column).
+        // A flood of repeats stops at the budget (4 x pixels, 6 per column); CPU time, so a
+        // busy machine does not count.
         let mut flood = Vec::new();
         for _ in 0..10_000 {
             flood.extend_from_slice(b"!9999~$");
         }
-        let started = std::time::Instant::now();
+        let started = crate::cpu_time::CpuInstant::now();
         let image = decode(&flood, &Limits::DEFAULT).unwrap();
         assert!(image.width <= 10_000);
         assert!(started.elapsed() < std::time::Duration::from_secs(20));

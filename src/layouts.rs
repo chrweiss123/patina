@@ -1311,7 +1311,7 @@ fn pane_text(leaf: &Tree, out: &mut String) {
         }
         out.push_str(&format!(
             "connect = {}\n",
-            config::quote(launch.connect().id())
+            config::quote(&launch.connect().id())
         ));
     }
 }

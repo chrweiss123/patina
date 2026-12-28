@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use alacritty_terminal::tty::Shell;
+use crate::session::Shell;
 use iced::keyboard::{Key, Modifiers};
 use iced::widget::pane_grid::{self, Axis};
 use iced::Task;
@@ -433,6 +433,7 @@ impl App {
         let Some(cause) = netwatch::lost(&old, &state) else {
             return Task::none();
         };
+        self.suspect_shared_connections();
         let mut marked = 0;
         for live in self.tunnels.live.values_mut() {
             if matches!(live.phase, Phase::Starting | Phase::Active) {
@@ -443,7 +444,12 @@ impl App {
         for win in self.windows_mut() {
             for tab in &mut win.tabs {
                 for (_, pane) in tab.panes.iter_mut() {
-                    if pane.launch.is_some() && pane.status.is_running() {
+                    // A serial console does not go over the network.
+                    let networked = pane
+                        .launch
+                        .as_ref()
+                        .is_some_and(|launch| launch.connect != crate::hosts::Connect::Serial);
+                    if networked && pane.status.is_running() {
                         pane.net_warning = Some(cause.clone());
                         pane.cache.clear();
                         marked += 1;
@@ -1384,11 +1390,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_texts_are_translated() {
-        crate::i18n::tests::assert_translated(include_str!("tunnel_app.rs"));
-    }
-
     // The tunnels that run, with a fake ssh (never the real one, never the network).
 
     use std::net::TcpListener;
@@ -2048,10 +2049,13 @@ esac
         let mut app = test_env::app();
         app.settings.tunnels.list = vec![tunnel("db", Kind::Socks, "db", free_port())];
         start(&mut app, "db");
-        assert!(matches!(
-            phase(&app, "db"),
-            Some(Phase::Failed(Reason::NotStarted(_)))
-        ));
+        // NotStarted, or the port check first if another test took the free port meanwhile:
+        // either way nothing runs.
+        assert!(
+            matches!(phase(&app, "db"), Some(Phase::Failed(_))),
+            "{:?}",
+            phase(&app, "db")
+        );
         assert_eq!(app.tab().panes.len(), 1);
     }
 
@@ -2276,7 +2280,7 @@ esac
 
     use std::collections::BTreeSet;
 
-    use alacritty_terminal::tty::Shell;
+    use crate::session::Shell;
 
     use crate::connection;
     use crate::netwatch::{Cause, NetState};

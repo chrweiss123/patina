@@ -133,11 +133,33 @@ pub enum Action {
     ToggleEvidenceLog,
     /// Pause or resume the rules that run commands without asking (only while automatic is on).
     PauseAutomatic,
+    /// Open the card "Case file" (incident mode, see `case_app.rs`).
+    OpenCase,
+    /// Show or hide the runbooks in the sidebar (see `runbooks_app.rs`).
+    ToggleRunbooks,
+    /// The long commands running in all panes of all windows (see `jobs.rs`).
+    JobOverview,
+    /// Switch presentation mode on or off (see `present_app.rs`).
+    TogglePresentation,
+    /// Choose a workspace to switch to (the command palette, showing only workspaces).
+    SwitchWorkspace,
+    /// Show or hide the host cockpit in the sidebar (see `cockpit_app.rs`).
+    ToggleHostCockpit,
+    /// Show or hide the file browser in the sidebar (see `files_app.rs`).
+    ToggleFiles,
+    /// Show or hide the AI assistant in the sidebar (see `ai/chat_app.rs`).
+    ToggleAi,
+    /// Insert the saved password offered for the focused pane's password prompt (see
+    /// `password_app.rs`).
+    InsertPassword,
+    /// Show or hide a plugin's sidebar: the one shown last, the only one, or a choice in the
+    /// command palette (see `plugin_panel_app.rs`).
+    TogglePluginPanel,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 54] = [
+    pub const ALL: [Action; 64] = [
         Action::NewTab,
         Action::NewWindow,
         Action::NextTab,
@@ -192,6 +214,16 @@ impl Action {
         Action::NextBookmark,
         Action::ToggleEvidenceLog,
         Action::PauseAutomatic,
+        Action::OpenCase,
+        Action::ToggleRunbooks,
+        Action::JobOverview,
+        Action::TogglePresentation,
+        Action::SwitchWorkspace,
+        Action::ToggleHostCockpit,
+        Action::ToggleFiles,
+        Action::ToggleAi,
+        Action::InsertPassword,
+        Action::TogglePluginPanel,
     ];
 
     /// Stable id used as key in the config map.
@@ -251,6 +283,16 @@ impl Action {
             Action::NextBookmark => "next_bookmark",
             Action::ToggleEvidenceLog => "toggle_evidence_log",
             Action::PauseAutomatic => "pause_automatic",
+            Action::OpenCase => "open_case",
+            Action::ToggleRunbooks => "toggle_runbooks",
+            Action::JobOverview => "job_overview",
+            Action::TogglePresentation => "toggle_presentation",
+            Action::SwitchWorkspace => "switch_workspace",
+            Action::ToggleHostCockpit => "toggle_host_cockpit",
+            Action::ToggleFiles => "toggle_files",
+            Action::ToggleAi => "toggle_ai",
+            Action::InsertPassword => "insert_password",
+            Action::TogglePluginPanel => "toggle_plugin_panel",
         }
     }
 
@@ -315,6 +357,16 @@ impl Action {
             Action::NextBookmark => "Next bookmark",
             Action::ToggleEvidenceLog => "Start or stop the evidence log",
             Action::PauseAutomatic => "Pause or resume automatic rules",
+            Action::OpenCase => "Case file…",
+            Action::ToggleRunbooks => "Show or hide runbooks",
+            Action::JobOverview => "Job overview",
+            Action::TogglePresentation => "Presentation mode on or off",
+            Action::SwitchWorkspace => "Switch workspace…",
+            Action::ToggleHostCockpit => "Show or hide the host cockpit",
+            Action::ToggleFiles => "Show or hide the file browser",
+            Action::ToggleAi => "Show or hide the AI assistant",
+            Action::InsertPassword => "Insert the saved password",
+            Action::TogglePluginPanel => "Show or hide a plugin sidebar",
         }
     }
 
@@ -405,6 +457,28 @@ impl Action {
             // Free in every default; taken only while automatic rules are on (see
             // `App::shortcut_applies`), otherwise the key reaches the program.
             Action::PauseAutomatic => ctrl_shift('z'),
+            // "C as in case", beside Ctrl+Shift+Alt+L of the evidence log.
+            Action::OpenCase => Chord::new(true, true, true, ChordKey::Char('c')),
+            // "B as in book", like Ctrl+Shift+Alt+L (GNOME keeps Shift+Ctrl+Alt+R for its
+            // screen recording; Ctrl+Shift+B is the broadcast).
+            Action::ToggleRunbooks => Chord::new(true, true, true, ChordKey::Char('b')),
+            // "J as in jobs", like Ctrl+Shift+Alt+T and +L (Ctrl+Shift+J is the input editor).
+            Action::JobOverview => Chord::new(true, true, true, ChordKey::Char('j')),
+            // "P as in presentation", like Ctrl+Shift+Alt+L (Ctrl+Shift+P is the palette).
+            Action::TogglePresentation => Chord::new(true, true, true, ChordKey::Char('p')),
+            // "W as in workspace", free in every default (Ctrl+Shift+W closes the pane).
+            Action::SwitchWorkspace => Chord::new(true, true, true, ChordKey::Char('w')),
+            // "H as in hosts".
+            Action::ToggleHostCockpit => Chord::new(true, true, true, ChordKey::Char('h')),
+            // "F as in files", beside Ctrl+Shift+F of the search.
+            Action::ToggleFiles => Chord::new(true, true, true, ChordKey::Char('f')),
+            // "A as in AI": free in Patina, GNOME and KDE (Ctrl+Shift+A selects all).
+            Action::ToggleAi => Chord::new(true, true, true, ChordKey::Char('a')),
+            // "K as in key", beside Ctrl+Shift+K of the bookmarks; taken only at a password
+            // prompt (see `App::shortcut_applies`), otherwise the key reaches the program.
+            Action::InsertPassword => Chord::new(true, true, true, ChordKey::Char('k')),
+            // "G as in gadget", free in Patina, GNOME and KDE (Ctrl+Shift+G searches all panes).
+            Action::TogglePluginPanel => Chord::new(true, true, true, ChordKey::Char('g')),
         }
     }
 
@@ -865,7 +939,7 @@ const MOVED_DEFAULTS: [(Action, &str); 1] = [
 
 /// Actions that came with a release, with a default chord a config of an earlier release
 /// may already give to another action (see `Keymap::release_added_defaults`).
-const ADDED_DEFAULTS: [Action; 13] = [
+const ADDED_DEFAULTS: [Action; 23] = [
     // 0.7.1: Shift+F10 opens the context menu.
     Action::ContextMenu,
     // 0.8.0: Ctrl+Shift+M opens a new window.
@@ -888,6 +962,26 @@ const ADDED_DEFAULTS: [Action; 13] = [
     Action::ToggleEditor,
     // 0.13.0: Ctrl+Shift+Alt+L starts or stops the evidence log.
     Action::ToggleEvidenceLog,
+    // 2.0.0: Ctrl+Shift+Alt+C opens the case file.
+    Action::OpenCase,
+    // 2.0.0: Ctrl+Shift+Alt+B shows or hides the runbooks.
+    Action::ToggleRunbooks,
+    // 2.0.0: Ctrl+Shift+Alt+J opens the job overview.
+    Action::JobOverview,
+    // 2.0.0: Ctrl+Shift+Alt+P switches presentation mode.
+    Action::TogglePresentation,
+    // 2.0.0: Ctrl+Shift+Alt+W switches the workspace.
+    Action::SwitchWorkspace,
+    // 2.0.0: Ctrl+Shift+Alt+H shows or hides the host cockpit.
+    Action::ToggleHostCockpit,
+    // 2.0.0: Ctrl+Shift+Alt+F shows or hides the file browser.
+    Action::ToggleFiles,
+    // 2.0.0: Ctrl+Shift+Alt+A shows or hides the AI assistant.
+    Action::ToggleAi,
+    // 2.0.0: Ctrl+Shift+Alt+K inserts a saved password.
+    Action::InsertPassword,
+    // 2.0.0-alpha.4: Ctrl+Shift+Alt+G shows or hides a plugin sidebar.
+    Action::TogglePluginPanel,
 ];
 
 /// The current assignment of chords to actions.
@@ -1475,10 +1569,20 @@ mod tests {
                 "{letter}"
             );
             // Ctrl+Shift+Alt+T reopens a closed tab or pane (0.10.0), Ctrl+Shift+Alt+L starts
-            // or stops the evidence log (0.13.0).
+            // or stops the evidence log (0.13.0); 2.0.0: Ctrl+Shift+Alt+C opens the case file,
+            // Ctrl+Shift+Alt+B shows the runbooks, Ctrl+Shift+Alt+J opens the job overview,
+            // Ctrl+Shift+Alt+W switches the workspace, Ctrl+Shift+Alt+H shows the host cockpit,
+            // Ctrl+Shift+Alt+F shows the file browser, Ctrl+Shift+Alt+A the AI assistant.
             let with_alt = match letter {
                 "t" => Some(Action::ReopenClosed),
                 "l" => Some(Action::ToggleEvidenceLog),
+                "c" => Some(Action::OpenCase),
+                "b" => Some(Action::ToggleRunbooks),
+                "j" => Some(Action::JobOverview),
+                "w" => Some(Action::SwitchWorkspace),
+                "h" => Some(Action::ToggleHostCockpit),
+                "f" => Some(Action::ToggleFiles),
+                "a" => Some(Action::ToggleAi),
                 _ => None,
             };
             assert_eq!(

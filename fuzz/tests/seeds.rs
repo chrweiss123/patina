@@ -147,8 +147,33 @@ fn rules_toml() {
 }
 
 #[test]
+fn ai_reply() {
+    run("ai_reply", patina_fuzz::ai_reply);
+}
+
+#[test]
+fn search_index() {
+    run("search_index", patina_fuzz::search_index);
+}
+
+#[test]
 fn tunnels_toml() {
     run("tunnels_toml", patina_fuzz::tunnels_toml);
+}
+
+#[test]
+fn serial_profile() {
+    run("serial_profile", patina_fuzz::serial_profile);
+}
+
+#[test]
+fn workspace_file() {
+    run("workspace_file", patina_fuzz::workspace_file);
+}
+
+#[test]
+fn wireguard_conf() {
+    run("wireguard_conf", patina_fuzz::wireguard_conf);
 }
 
 #[test]
@@ -192,8 +217,18 @@ fn prompt() {
 }
 
 #[test]
+fn ioc_list() {
+    run("ioc_list", patina_fuzz::ioc_list);
+}
+
+#[test]
 fn instance() {
     run("instance", patina_fuzz::instance_request);
+}
+
+#[test]
+fn session_protocol() {
+    run("session_protocol", patina_fuzz::session_protocol);
 }
 
 #[test]
@@ -237,6 +272,11 @@ fn plugin_output() {
 }
 
 #[test]
+fn plugin_ui_tree() {
+    run("plugin_ui_tree", patina_fuzz::plugin_ui_tree);
+}
+
+#[test]
 fn compare_output() {
     run("compare_output", patina_fuzz::compare_output);
 }
@@ -257,6 +297,21 @@ fn plugin_fetch() {
 }
 
 #[test]
+fn plugin_store() {
+    run("plugin_store", patina_fuzz::plugin_store);
+}
+
+#[test]
+fn library_manifest() {
+    run("library_manifest", patina_fuzz::library_manifest);
+}
+
+#[test]
+fn library_conflict() {
+    run("library_conflict", patina_fuzz::library_conflict);
+}
+
+#[test]
 fn policy() {
     run("policy", patina_fuzz::policy_toml);
 }
@@ -272,6 +327,11 @@ fn plugin_settings() {
 }
 
 #[test]
+fn plugin_form() {
+    run("plugin_form", patina_fuzz::plugin_form);
+}
+
+#[test]
 fn evidence_log() {
     run("evidence_log", patina_fuzz::evidence_log);
 }
@@ -279,4 +339,69 @@ fn evidence_log() {
 #[test]
 fn redact() {
     run("redact", patina_fuzz::redact);
+}
+
+#[test]
+fn tmux_control() {
+    run("tmux_control", patina_fuzz::tmux_control);
+}
+
+#[test]
+fn table_parser() {
+    run("table_parser", patina_fuzz::table_parser);
+}
+
+#[test]
+fn case_file() {
+    run("case_file", patina_fuzz::case_file);
+}
+
+#[test]
+fn runbook_parser() {
+    run("runbook_parser", patina_fuzz::runbook_parser);
+}
+
+#[test]
+fn sftp_replies() {
+    run("sftp_replies", patina_fuzz::sftp_replies);
+}
+
+#[test]
+fn link_protocol() {
+    run("link_protocol", patina_fuzz::link_protocol);
+}
+
+#[test]
+fn link_handshake() {
+    run("link_handshake", patina_fuzz::link_handshake);
+}
+
+#[test]
+fn link_pairing() {
+    run("link_pairing", patina_fuzz::link_pairing);
+}
+
+#[test]
+fn share_messages() {
+    run("share_messages", patina_fuzz::share_messages);
+}
+
+#[test]
+fn shell_messages() {
+    run("shell_messages", patina_fuzz::shell_messages);
+}
+
+#[test]
+fn confluence_storage() {
+    run("confluence_storage", patina_fuzz::confluence_storage);
+}
+
+#[test]
+fn relays_toml() {
+    run("relays_toml", patina_fuzz::relays_toml);
+}
+
+#[test]
+fn relay_invite() {
+    run("relay_invite", patina_fuzz::relay_invite);
 }

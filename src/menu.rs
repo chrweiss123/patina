@@ -7,9 +7,10 @@ use crate::i18n::tr;
 use crate::icons::{self, Glyph};
 use crate::keymap::{Action, Keymap};
 use crate::overlay::{self, CardKind};
+use crate::present_view::text;
 use crate::session::PaneId;
 use crate::theme::{self, dim};
-use iced::widget::{button, column, container, mouse_area, opaque, responsive, row, text};
+use iced::widget::{button, column, container, mouse_area, opaque, responsive, row};
 use iced::{Element, Length, Padding, Point, Size};
 
 /// Width of the menu.
@@ -53,10 +54,22 @@ pub enum Message {
     ToggleBookmark(PaneId, Option<i32>),
     /// "SSH tunnels…": the list of the tunnels (over the pane's host, if it has any).
     Tunnels(PaneId),
+    /// "VPN for this pane…" (the palette with the profiles) or "Turn off VPN for this pane".
+    Vpn(PaneId),
+    /// "Disconnect shared connection": the shared ssh connection of the pane ends.
+    DisconnectShared(PaneId),
     /// "Plugin commands…": the palette with only the commands of the running plugins.
     PluginCommands,
     /// "Reset terminal": the pane's modes back to the shell's state (see `shell_modes.rs`).
     ResetTerminal(PaneId),
+    /// "Watch command…" for the pane, or "Stop watch" while it has a running watch.
+    Watch(PaneId),
+    /// "Ask AI about the selection": the AI chat with the pane's selection attached.
+    AskAi(PaneId),
+    /// "AI level for this pane…": the AI panel with the pane's classification level.
+    AiLevel(PaneId),
+    /// "Share pane…" (or the pane's share, while it is shared) in the remote access panel.
+    Share(PaneId),
 }
 
 /// The entries for a pane's scrollback (saving, opening, bookmarks); only while no full-screen
@@ -83,12 +96,20 @@ pub enum BlockOp {
     CopyMarkdown,
     /// Command and output with time, host and exit code, redacted ("Copy block as evidence").
     CopyEvidence,
+    /// Command, output, time, host and exit code as an entry of the open case file.
+    AddToCase,
     /// The output into a new file in the recording folder.
     SaveOutput,
     /// The command into the shell's command line again (never followed by Enter).
     RunAgain,
     /// A new rule prefilled from the block (Settings → Rules).
     CreateRule,
+    /// The output as a table or tree (see `table_app.rs`).
+    OpenTable,
+    /// The AI chat with the block attached (see `ai/chat_app.rs`).
+    AskAi,
+    /// The card that writes documentation from the pane's blocks (see `ai/docs_app.rs`).
+    Docs,
 }
 
 impl BlockOp {
@@ -101,9 +122,13 @@ impl BlockOp {
             BlockOp::CopyBlock => "block.copy_block",
             BlockOp::CopyMarkdown => "block.copy_markdown",
             BlockOp::CopyEvidence => "block.copy_evidence",
+            BlockOp::AddToCase => "block.add_to_case",
             BlockOp::SaveOutput => "block.save_output",
             BlockOp::RunAgain => "block.run_again",
             BlockOp::CreateRule => "block.create_rule",
+            BlockOp::OpenTable => "block.open_table",
+            BlockOp::AskAi => "block.ask_ai",
+            BlockOp::Docs => "block.docs",
         }
     }
 }
@@ -162,12 +187,24 @@ pub struct State {
     pub rerun: bool,
     /// The block has output in the grid: its output entries are offered.
     pub block_output: bool,
+    /// The block's output reads as a table or tree ("Open as table").
+    pub block_table: bool,
     /// The scrollback entries of the clicked pane (see [`Scrollback`]); left out over a block.
     pub scrollback: Option<Scrollback>,
     /// The clicked pane, while SSH tunnels are set up and allowed ("SSH tunnels…").
     pub tunnels: Option<PaneId>,
+    /// The clicked pane, if it was started with a shared ssh connection ("Disconnect shared
+    /// connection").
+    pub shared: Option<PaneId>,
     /// The clicked pane, for "Reset terminal".
     pub reset: Option<PaneId>,
+    /// The clicked pane and whether it has a running watch ("Watch command…" / "Stop watch").
+    pub watch: Option<(PaneId, bool)>,
+    /// The clicked pane and whether it has a VPN ("Turn off VPN for this pane"); without one
+    /// only while VPN profiles exist and are allowed ("VPN for this pane…").
+    pub vpn: Option<(PaneId, bool)>,
+    /// The clicked pane and whether it is shared, while sharing is allowed ("Share pane…").
+    pub share: Option<(PaneId, bool)>,
     /// What is set up, for the entries left out without it.
     pub setup: Setup,
     /// The entries the user hid (Settings → Extras → Context menu).
@@ -189,9 +226,14 @@ impl State {
             copy_extras: None,
             rerun: false,
             block_output: false,
+            block_table: false,
             scrollback: None,
             tunnels: None,
+            shared: None,
             reset: None,
+            watch: None,
+            vpn: None,
+            share: None,
             setup: Setup::default(),
             hidden: Hidden::NONE,
         }
@@ -207,6 +249,10 @@ pub struct Setup {
     pub no_rules: bool,
     /// A running plugin offers palette commands: "Plugin commands…" is offered.
     pub plugin_commands: bool,
+    /// The AI assistant is ready (on, allowed, a provider approved): "Ask AI …" is offered.
+    pub ai: bool,
+    /// Classification levels are on: "AI level for this pane…" is offered.
+    pub ai_levels: bool,
 }
 
 /// Which menu an entry belongs to (the settings list groups by it).
@@ -417,11 +463,53 @@ pub const ENTRIES: &[EntryDef] = &[
         Some("Only with SSH tunnels set up"),
     ),
     def(
+        "disconnect_shared",
+        "Disconnect shared connection",
+        Place::Pane,
+        Elsewhere::Palette("pane:disconnect-shared"),
+        Some("Only for panes with a shared ssh connection"),
+    ),
+    def(
         "plugin_commands",
         "Plugin commands…",
         Place::Pane,
         Elsewhere::Palette("plugin:"),
         Some("Only while a plugin offers commands"),
+    ),
+    def(
+        "watch",
+        "Watch command or stop the watch",
+        Place::Pane,
+        Elsewhere::Palette("watch:"),
+        Some("Only while a program runs"),
+    ),
+    def(
+        "ask_ai",
+        "Ask AI about the selection",
+        Place::Pane,
+        Elsewhere::Shortcut(Action::ToggleAi),
+        Some("Only with a selection and the AI assistant set up"),
+    ),
+    def(
+        "ai_level",
+        "AI level for this pane…",
+        Place::Pane,
+        Elsewhere::Shortcut(Action::ToggleAi),
+        Some("Only with AI classification levels on"),
+    ),
+    def(
+        "vpn",
+        "VPN for this pane or turn it off",
+        Place::Pane,
+        Elsewhere::Palette("vpn:"),
+        Some("Only with VPN profiles, in a local shell"),
+    ),
+    def(
+        "share",
+        "Share pane",
+        Place::Pane,
+        Elsewhere::Palette("share:pane"),
+        Some("Only while the system policy allows sharing"),
     ),
     def(
         "block.copy_command",
@@ -459,6 +547,13 @@ pub const ENTRIES: &[EntryDef] = &[
         None,
     ),
     def(
+        "block.add_to_case",
+        "Add to case",
+        Place::Block,
+        Elsewhere::Palette("block:add_to_case"),
+        None,
+    ),
+    def(
         "block.select_output",
         "Select output",
         Place::Block,
@@ -467,10 +562,17 @@ pub const ENTRIES: &[EntryDef] = &[
     ),
     def(
         "block.save_output",
-        "Save output to file",
+        "Save output to a file",
         Place::Block,
         Elsewhere::Palette("block:save_output"),
         None,
+    ),
+    def(
+        "block.open_table",
+        "Open as table",
+        Place::Block,
+        Elsewhere::Palette("block:open_table"),
+        Some("Only when the output is CSV or JSON"),
     ),
     def(
         "block.run_again",
@@ -485,6 +587,20 @@ pub const ENTRIES: &[EntryDef] = &[
         Place::Block,
         Elsewhere::Palette("block:create_rule"),
         Some("Only with rules"),
+    ),
+    def(
+        "block.ask_ai",
+        "Ask AI about this block",
+        Place::Block,
+        Elsewhere::Palette("block:ask_ai"),
+        Some("Only with the AI assistant set up"),
+    ),
+    def(
+        "block.docs",
+        "Create documentation from blocks…",
+        Place::Block,
+        Elsewhere::Palette("ai:docs"),
+        Some("Only with the AI assistant set up"),
     ),
 ];
 
@@ -543,8 +659,14 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::ViewScrollback(_) => Some("scrollback_view"),
         Message::ToggleBookmark(..) => Some("bookmark"),
         Message::Tunnels(_) => Some("tunnels"),
+        Message::DisconnectShared(_) => Some("disconnect_shared"),
         Message::PluginCommands => Some("plugin_commands"),
         Message::ResetTerminal(_) => Some("reset_terminal"),
+        Message::Watch(_) => Some("watch"),
+        Message::AskAi(_) => Some("ask_ai"),
+        Message::AiLevel(_) => Some("ai_level"),
+        Message::Vpn(_) => Some("vpn"),
+        Message::Share(_) => Some("share"),
     }
 }
 
@@ -598,6 +720,7 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 BlockOp::CopyEvidence,
                 true,
             ),
+            ("Add to case", Glyph::List, BlockOp::AddToCase, true),
             (
                 "Select output",
                 Glyph::SelectAll,
@@ -605,10 +728,16 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 state.block_output,
             ),
             (
-                "Save output to file",
+                "Save output to a file",
                 Glyph::Disk,
                 BlockOp::SaveOutput,
                 state.block_output,
+            ),
+            (
+                "Open as table",
+                Glyph::List,
+                BlockOp::OpenTable,
+                state.block_table,
             ),
             ("Run again", Glyph::Prompt, BlockOp::RunAgain, state.rerun),
             (
@@ -616,6 +745,18 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 Glyph::Rule,
                 BlockOp::CreateRule,
                 !state.setup.no_rules,
+            ),
+            (
+                "Ask AI about this block",
+                Glyph::Sparkle,
+                BlockOp::AskAi,
+                state.setup.ai,
+            ),
+            (
+                "Create documentation from blocks…",
+                Glyph::Sparkle,
+                BlockOp::Docs,
+                state.setup.ai,
             ),
         ] {
             if shown {
@@ -637,6 +778,24 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 message: Message::CopyMarkdown(pane),
             });
         }
+    }
+    // The selection to the AI chat (over a block the block's own entry is offered).
+    if let Some(pane) = state.reset {
+        if state.setup.ai && state.can_copy && !state.block_only && state.block.is_none() {
+            extras.push(Extra {
+                label: "Ask AI about the selection",
+                glyph: Glyph::Sparkle,
+                message: Message::AskAi(pane),
+            });
+        }
+    }
+    // The pane's classification level for the AI assistant.
+    if let (Some(pane), true, false) = (state.reset, state.setup.ai_levels, state.block_only) {
+        extras.push(Extra {
+            label: "AI level for this pane…",
+            glyph: Glyph::Shield,
+            message: Message::AiLevel(pane),
+        });
     }
     if let (Some((pane, excluded)), false) = (state.broadcast, state.block_only) {
         extras.push(Extra {
@@ -699,11 +858,51 @@ pub fn extras(state: &State) -> Vec<Extra> {
             message: Message::Tunnels(pane),
         });
     }
+    if let (Some(pane), false) = (state.shared, state.block_only) {
+        extras.push(Extra {
+            label: "Disconnect shared connection",
+            glyph: Glyph::Server,
+            message: Message::DisconnectShared(pane),
+        });
+    }
     if let (Some(pane), false) = (state.reset, state.block_only) {
         extras.push(Extra {
             label: "Reset terminal",
             glyph: Glyph::Prompt,
             message: Message::ResetTerminal(pane),
+        });
+    }
+    if let (Some((pane, active)), false) = (state.watch, state.block_only) {
+        extras.push(Extra {
+            label: if active {
+                "Stop watch"
+            } else {
+                "Watch command…"
+            },
+            glyph: Glyph::Clock,
+            message: Message::Watch(pane),
+        });
+    }
+    if let (Some((pane, active)), false) = (state.vpn, state.block_only) {
+        extras.push(Extra {
+            label: if active {
+                "Turn off VPN for this pane"
+            } else {
+                "VPN for this pane…"
+            },
+            glyph: Glyph::Lock,
+            message: Message::Vpn(pane),
+        });
+    }
+    if let (Some((pane, shared)), false) = (state.share, state.block_only) {
+        extras.push(Extra {
+            label: if shared {
+                "Shared pane…"
+            } else {
+                "Share pane…"
+            },
+            glyph: Glyph::Broadcast,
+            message: Message::Share(pane),
         });
     }
     if state.setup.plugin_commands && !state.block_only {
@@ -1344,8 +1543,9 @@ mod tests {
                 "Copy output",
                 "Copy as Markdown",
                 "Copy block as evidence",
+                "Add to case",
                 "Select output",
-                "Save output to file",
+                "Save output to a file",
                 "Create rule from this block",
                 "Exclude from broadcast"
             ]
@@ -1360,10 +1560,14 @@ mod tests {
         );
         assert_eq!(
             extras(&state)[4].message,
-            Message::Block(BlockOp::SelectOutput, target)
+            Message::Block(BlockOp::AddToCase, target)
         );
         assert_eq!(
             extras(&state)[5].message,
+            Message::Block(BlockOp::SelectOutput, target)
+        );
+        assert_eq!(
+            extras(&state)[6].message,
             Message::Block(BlockOp::SaveOutput, target)
         );
         assert_eq!(
@@ -1392,13 +1596,14 @@ mod tests {
                 "Copy output",
                 "Copy as Markdown",
                 "Copy block as evidence",
+                "Add to case",
                 "Select output",
-                "Save output to file",
+                "Save output to a file",
                 "Create rule from this block"
             ]
         );
         // No separator without entries before it.
-        assert_eq!(extras_height(&extras(&state), false), 7.0 * item_height());
+        assert_eq!(extras_height(&extras(&state), false), 8.0 * item_height());
         // "Run again" while the block's pane can take the command.
         let rerun = extras(&State {
             rerun: true,
@@ -1447,6 +1652,7 @@ mod tests {
                 "Copy command",
                 "Copy as Markdown",
                 "Copy block as evidence",
+                "Add to case",
                 "Create rule from this block"
             ]
         );
@@ -1605,6 +1811,11 @@ mod tests {
                 assert_eq!(entry.place, Place::Block, "{}", entry.id);
             }
         }
+        // The list of hideable ids in the documentation names every one.
+        let docs = include_str!("../docs/configuration.md");
+        for entry in ENTRIES.iter().filter(|entry| entry.hideable) {
+            assert!(docs.contains(&format!("| `{}` ", entry.id)), "{}", entry.id);
+        }
         // Every regular entry has its line, under its action's id.
         for item in items(true, &Keymap::default()) {
             if let Item::Entry(entry) = item {
@@ -1625,9 +1836,11 @@ mod tests {
             BlockOp::CopyBlock,
             BlockOp::CopyMarkdown,
             BlockOp::CopyEvidence,
+            BlockOp::AddToCase,
             BlockOp::SaveOutput,
             BlockOp::RunAgain,
             BlockOp::CreateRule,
+            BlockOp::OpenTable,
         ];
         let mut messages: Vec<Message> = ops.iter().map(|op| Message::Block(*op, block)).collect();
         messages.extend([
@@ -1638,7 +1851,9 @@ mod tests {
             Message::ViewScrollback(1),
             Message::ToggleBookmark(1, None),
             Message::Tunnels(1),
+            Message::DisconnectShared(1),
             Message::PluginCommands,
+            Message::Vpn(1),
         ]);
         for message in messages {
             let id = extra_id(&message).expect("an id");
@@ -1840,5 +2055,34 @@ mod tests {
         ] {
             assert_eq!(tidy(input.clone()), expected, "{input:?}");
         }
+    }
+
+    #[test]
+    fn disconnect_shared_connection_only_for_a_shared_pane() {
+        assert!(extras(&state(false))
+            .iter()
+            .all(|extra| !matches!(extra.message, Message::DisconnectShared(_))));
+        let shared = State {
+            tunnels: Some(4),
+            shared: Some(4),
+            ..state(false)
+        };
+        let labels: Vec<_> = extras(&shared).iter().map(|extra| extra.label).collect();
+        assert_eq!(labels, ["SSH tunnels…", "Disconnect shared connection"]);
+        assert_eq!(extras(&shared)[1].message, Message::DisconnectShared(4));
+        // Not at a block's exit marker, and it can be hidden.
+        let marker = State {
+            block_only: true,
+            ..shared
+        };
+        assert!(extras(&marker)
+            .iter()
+            .all(|extra| !matches!(extra.message, Message::DisconnectShared(_))));
+        let hidden = State {
+            hidden: Hidden::from_ids(["disconnect_shared"]),
+            ..shared
+        };
+        assert_eq!(extras(&hidden).len(), 1);
+        assert!(is_hideable("disconnect_shared"));
     }
 }

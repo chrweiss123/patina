@@ -1,0 +1,4 @@
+[[device]]
+fingerprint = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+relays = []
+direct = "[::ffff:0.0.0.0]:7450"

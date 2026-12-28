@@ -8,7 +8,8 @@
 //! shortened in the middle, with control and direction characters made visible and an
 //! internationalised host name in its punycode form.
 
-use iced::widget::{column, row, text};
+use crate::present_view::text;
+use iced::widget::{column, row};
 use iced::{Element, Length};
 
 use crate::focus::{self, Scope, Spec};

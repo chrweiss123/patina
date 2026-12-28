@@ -5,9 +5,10 @@
 //!
 //! Keys: Enter in a field saves, Tab and Shift+Tab move between the fields, Escape cancels.
 
+use crate::present_view::text_input;
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use iced::widget::{column, container, responsive, row, space, text_input};
+use iced::widget::{column, container, responsive, row, space};
 use iced::{Element, Length, Size, Task};
 
 use crate::broadcast_saved::{self, Selection};

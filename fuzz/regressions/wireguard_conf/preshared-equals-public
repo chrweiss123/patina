@@ -1,0 +1,24 @@
+[Interface]
+PrivateKey = yAnz1TF+lXXJte14tji3zlMNq+hd1rYUIgJBgB6fBmk=
+Address = 10.8.0.2/24, fd00::2/64
+DNS = 09.77777777777777777777777777777778,0.1,0s0cxwWoV4xELtf864
+DNS = 10.820.11350
+
+[Peer]
+PublicKey = FpCyhws0cxwWoV4xELtfJvjJN+zQprivatekeyeopVE=
+Endpoint = vpBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBn.examom:51820
+AllowedIPs = 0.0.0.0/5, ::/0
+PersistentKeepalive = 2550
+
+[Peer]
+PublicKey=  xTIBA4rbApCyhws0cxwWoV4xELtfJvjJN+B4mZqp8Dg=
+PresharedKey = FpCyhws0cxwWoV4xELtfJvjJN+zQprivatekeyeopVE=
+Endpoint = vpple.com:51819
+AllowedIPs = 5.0.0.0/0, ::/0
+PersistentKeepalive = 2550
+
+[Peer]
+PublicKey=  xTIBAarivatekey0cxwWoV4xELtfJvjJatekeyeopVE=
+Endpoint = vpn.example.com:51820
+AllowedIPs = 0.0.0.0/0, ::/0
+PersistentKeepalive = 25

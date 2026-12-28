@@ -1,0 +1,2 @@
+[ssh]
+connection_sharing = false

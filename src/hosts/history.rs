@@ -113,7 +113,14 @@ fn save(path: &Path, entries: Vec<Entry>) -> Result<(), String> {
 
 /// Remembers a connection at the front. Host and user must be valid. An
 /// unreadable or corrupt history is replaced (it is only a convenience).
+///
+/// Only ssh and tsh connections are remembered: an older Patina reads an unknown connection
+/// (mosh, telnet, serial) as a corrupt file and would replace the whole history. Those hosts
+/// come from the host lists and serial profiles instead.
 pub fn record(path: &Path, host: &str, user: Option<&str>, connect: Connect) -> Result<(), String> {
+    if !matches!(connect, Connect::Ssh | Connect::Tsh) {
+        return Ok(());
+    }
     if !validate_host(host) {
         return Err(fill(
             tr("Invalid host name: {host}"),
@@ -236,6 +243,10 @@ mod tests {
         record(&path, "b", Some("root"), Connect::Ssh).unwrap();
         record(&path, "b", None, Connect::Ssh).unwrap();
         record(&path, "A", None, Connect::Tsh).unwrap();
+        // Other connections are never written (an older Patina could not read them).
+        record(&path, "sw01", None, Connect::Telnet(23)).unwrap();
+        record(&path, "m1", None, Connect::Mosh).unwrap();
+        record(&path, "usb0", None, Connect::Serial).unwrap();
         assert_eq!(names(&path), ["A", "b", "root@b"]);
         assert_eq!(load(&path).unwrap()[0].connect, Connect::Tsh);
         assert_eq!(mode(&path), 0o600);
