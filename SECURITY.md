@@ -1700,11 +1700,13 @@ See also the [Security](docs/security.md) page of the documentation.
 
 ## Checks that run
 
-The full CI runs on every push to `main`, every pull request to `main` and every release
-tag, and every night; a push to a work branch runs the fast checks (formatting, clippy,
-the tests in English and German, the fuzz targets over their seeds):
+The full CI runs on every push to `main`, every pull request to `main` or `release/*` and
+every release tag, and every night; a push to a work branch runs the fast checks
+(formatting, clippy, the tests in English and German, the fuzz targets over their seeds;
+for a change to the documentation alone only the documentation checks):
 
-- The test suite (`cargo test`), with zsh and fish installed for the shell
+- The test suite (cargo-nextest, every test in a process of its own, a time limit per
+  test), with zsh and fish installed for the shell
   integration tests, and again on Arch Linux with German as the system
   language, bash as `/bin/sh` and an unprivileged user. The keyring tests run
   against a temporary GNOME Keyring on a private D-Bus, the network tests
