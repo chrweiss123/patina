@@ -527,7 +527,12 @@ fn read_installed(dir: &Path, name: &str) -> Result<Installed, String> {
         Err(error) => return Err(error.to_string()),
     }
     let text = read_text(&dir.join(archive::MANIFEST), archive::MAX_MANIFEST)?;
-    let manifest = manifest::parse(&text).map_err(|error| error.message())?;
+    let manifest = manifest::parse(&text).map_err(|error| {
+        fill(
+            tr("This Patina version cannot use the plugin, so it stays off ({error}). Install an update of the plugin or remove it."),
+            &[("error", &error.message())],
+        )
+    })?;
     if manifest.name != name {
         return Err(tr("The folder name does not match the plugin's name.").to_owned());
     }
