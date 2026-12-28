@@ -9232,6 +9232,10 @@ impl App {
             picker.set_query(query);
         }
         picker.set_notes(Arc::clone(&self.host_notes));
+        picker.set_docs(
+            Arc::clone(&self.host_info),
+            host_info_app::lists_for(&self.host_info),
+        );
         let (id, search) = (picker.load_id, picker.search_id.clone());
         self.w.picker = Some(picker);
         let config::Hosts {
@@ -9358,6 +9362,12 @@ impl App {
                 return iced::widget::operation::focus(picker.search_id.clone());
             }
             picker::Msg::Scrolled { offset, height } => picker.scrolled(offset, height),
+            picker::Msg::Docs(index) => {
+                if let Some(link) = picker.docs_click(index) {
+                    return self.picker_open_doc(link.shown().to_owned(), link.url);
+                }
+            }
+            picker::Msg::OpenDoc(label, url) => return self.picker_open_doc(label, url),
             picker::Msg::Connect => {
                 let request = picker.open_request();
                 return self.open_picked(request);
@@ -9365,6 +9375,16 @@ impl App {
             picker::Msg::Close => self.w.picker = None,
         }
         Task::none()
+    }
+
+    /// Opens a documentation link of the picker like a link of the host info card (checked
+    /// again; a link that asks first closes the picker, so the question is seen).
+    fn picker_open_doc(&mut self, label: String, url: String) -> Task<Message> {
+        let task = self.host_info_message(host_info_app::Msg::Open(label, url));
+        if self.w.link_confirm.is_some() {
+            self.w.picker = None;
+        }
+        task
     }
 
     /// Closes the picker and opens what was chosen (nothing: the picker stays).
