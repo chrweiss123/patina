@@ -513,6 +513,24 @@ fn text_goes_into_the_input_editor_and_never_presses_enter() {
 }
 
 #[test]
+fn an_answer_that_comes_after_the_right_was_taken_back_does_nothing() {
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    app.plugins.list[0]
+        .installed
+        .grants
+        .rights
+        .remove(&Right::Panel);
+    answer(
+        &mut app,
+        &json!({"panel": [{"type": "button", "id": "b", "label": "B"}], "actions": [{"input": {"text": "uptime"}}]}),
+    );
+    assert!(app.focused().editor.is_none(), "no line went in");
+    assert!(open(&app).tree.is_none(), "nothing was drawn");
+    assert_eq!(open(&app).calling, None);
+}
+
+#[test]
 fn sidebars_that_open_each_other_never_loop() {
     let refused = |app: &App| {
         app.plugin_log()

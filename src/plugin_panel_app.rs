@@ -502,7 +502,11 @@ impl App {
         open.calling = None;
         let user = open.calling_user;
         let redirect = open.calling_redirect;
-        let running = self.plugins.find_running(plugin);
+        // A right taken back (or denied by the policy) while the call ran: nothing of it is used.
+        let running = self
+            .plugins
+            .find_running(plugin)
+            .filter(|found| found.may(Right::Panel));
         let Some((api, min)) = running
             .filter(|_| load == self.plugins.generation)
             .map(|found| {
