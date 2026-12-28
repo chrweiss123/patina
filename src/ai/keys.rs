@@ -112,6 +112,14 @@ pub fn delete(store: &dyn SecretStore, id: &str) -> Result<(), SecretError> {
     store.delete(&slot(id))
 }
 
+/// The result of removing a secret: without a keyring there is nothing to remove.
+pub fn forgotten(result: Result<(), SecretError>) -> Result<(), SecretError> {
+    match result {
+        Err(SecretError::Unavailable) => Ok(()),
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

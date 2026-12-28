@@ -185,14 +185,6 @@ fn panel_message(message: Msg) -> Message {
     Message::Sidebar(sidebar::Msg::Ai(message))
 }
 
-/// Removes the key of provider `id`; without a keyring there is nothing to remove.
-fn forget_key(store: &dyn SecretStore, id: &str) -> Result<(), SecretError> {
-    match keys::delete(store, id) {
-        Err(SecretError::Unavailable) => Ok(()),
-        other => other,
-    }
-}
-
 /// Feeds `text` to `on_text` no more often than [`TEXT_EVERY`] (the rest at the end).
 struct Batcher {
     pending: String,
@@ -1194,7 +1186,7 @@ impl App {
                 self.ai.deleted.insert(id.clone());
                 self.ai_save();
                 self.ai_forget_provider_level(&id);
-                self.ai_key_job(id, forget_key)
+                self.ai_key_job(id, |store, id| keys::forgotten(keys::delete(store, id)))
             }
             PageRequest::RemoveKey(id) => {
                 self.ai
@@ -1242,7 +1234,7 @@ impl App {
             self.ai
                 .key_states
                 .insert(id.clone(), Ok(TokenState::NotSet));
-            return self.ai_key_job(id, forget_key);
+            return self.ai_key_job(id, |store, id| keys::forgotten(keys::delete(store, id)));
         };
         self.ai.key_states.insert(id.clone(), Ok(TokenState::Set));
         self.ai_key_job(id, move |store, id| keys::set(store, id, &name, &url, &key))
