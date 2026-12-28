@@ -14048,8 +14048,9 @@ mod tests {
         let mut app = app_with_config(&dir);
         ctrl(&mut app, "+", false);
         assert_eq!(app.metrics.font_size, 15.0, "the zoom still works");
-        // One from loading (the path is unusable), one from saving.
-        assert_eq!(app.notices.len(), 2);
+        // One from loading (the path is unusable), one for host-info.toml beside it, one from
+        // saving.
+        assert_eq!(app.notices.len(), 3);
         let _ = app.update(Message::NoticesDismiss);
         assert!(app.notices.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
