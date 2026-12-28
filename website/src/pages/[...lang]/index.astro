@@ -1,0 +1,9 @@
+---
+import Base from '../../layouts/Base.astro';
+import { paths, useLang } from '../../lib/i18n.js';
+
+export const getStaticPaths = paths;
+const { lang } = useLang(Astro.params.lang);
+---
+<Base lang={lang} title="Patina" description="Patina">
+</Base>

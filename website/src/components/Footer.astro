@@ -1,0 +1,18 @@
+---
+import { useLang } from '../lib/i18n.js';
+import { REPO, HANDBOOK } from '../lib/repo.js';
+
+const { lang } = Astro.props;
+const { t } = useLang(lang);
+---
+<footer>
+  <div class="wrap">
+    <span>Patina · GPL-3.0-or-later · {t('made in Germany', 'entwickelt in Deutschland')}</span>
+    <ul>
+      <li><a href={REPO}>GitHub</a></li>
+      <li><a href={HANDBOOK}>{t('Handbook', 'Handbuch')}</a></li>
+      <li><a href="/impressum/" lang="de">Impressum</a></li>
+      <li><a href="/datenschutz/" lang="de">Datenschutz</a></li>
+    </ul>
+  </div>
+</footer>

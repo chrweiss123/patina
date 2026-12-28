@@ -1,0 +1,44 @@
+---
+import { useLang } from '../lib/i18n.js';
+import { REPO } from '../lib/repo.js';
+
+const { lang, alternates } = Astro.props;
+const { t, url } = useLang(lang);
+const path = Astro.url.pathname;
+const bare = path.replace(/^\/de\//, '/');
+const links = [
+  ['features', 'Features', 'Funktionen'],
+  ['security', 'Security', 'Sicherheit'],
+  ['ai', 'AI', 'KI'],
+  ['plugins', 'Plugins', 'Plugins'],
+  ['install', 'Install', 'Installation'],
+  ['roadmap', 'Roadmap', 'Roadmap'],
+  ['changelog', 'Changelog', 'Changelog'],
+];
+const langs = [
+  ['en', alternates ? bare : '/'],
+  ['de', alternates ? `/de${bare}` : path],
+];
+---
+<header class="top">
+  <nav class="wrap" aria-label={t('Main', 'Hauptmenü')}>
+    <a class="brand" href={url()}>
+      <span class="mark mono" aria-hidden="true"><span class="copper">&gt;</span><span class="teal">_</span></span>
+      Patina
+    </a>
+    <ul>
+      {links.map(([slug, en, de]) => (
+        <li><a href={url(`${slug}/`)} aria-current={path === url(`${slug}/`) ? 'page' : undefined}>{t(en, de)}</a></li>
+      ))}
+    </ul>
+    <div class="langs" role="group" aria-label={t('Language', 'Sprache')}>
+      {langs.map(([l, href]) => (
+        <a href={href} hreflang={l} lang={l} aria-current={l === lang ? 'true' : undefined}>{l.toUpperCase()}</a>
+      ))}
+    </div>
+    <a class="gh" href={REPO}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 19c-4 1.5-4-2-6-2.5M15 21v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12 12 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>
+      GitHub
+    </a>
+  </nav>
+</header>
