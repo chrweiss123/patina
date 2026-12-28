@@ -11,7 +11,19 @@ name: Checks
 on:
   push:
     branches: ['paket-*', 'p[0-9]*-*']
-    paths-ignore: ['docs/**', '**.md']
+    # Not for the documentation alone, except the files built into the binary and checked by
+    # its tests (include_str!; ci/test_workflows.py keeps this list complete).
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!*.md'
+      - 'CHANGELOG.md'
+      - 'docs/colour-schemes.md'
+      - 'docs/compatibility.md'
+      - 'docs/configuration.md'
+      - 'docs/formats.md'
+      - 'docs/policy.md'
+      - 'docs/plugins/tutorial/hello-plugin/manifest.toml'
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -19,11 +31,11 @@ on:
 permissions:
   contents: read
 
-# A new push cancels the outdated run of the same branch or pull request; main and tags
-# (called from ci.yml) are never cancelled.
+# A new push cancels the outdated run of the same branch or pull request. Main, tags and the
+# calls by ci.yml get a group per run: never cancelled.
 concurrency:
-  group: checks-${{ github.workflow == 'Checks' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref_type != 'tag' }}
+  group: checks-${{ github.workflow == 'Checks' && github.ref != 'refs/heads/main' && github.ref_type != 'tag' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 env:
   # Keep these in step with ci.yml (ci/test_workflows.py checks it).

@@ -48,10 +48,11 @@ permissions:
   contents: read
 
 # A new push cancels the outdated run of the same pull request (or a run by hand of the same
-# branch); main and tags are never cancelled. Called by nightly.yml: its own group.
+# branch). Main, tags and the calls by nightly.yml get a group per run: never cancelled (a
+# shared group would also cancel a pending run when a third one starts).
 concurrency:
-  group: ci-${{ github.workflow == 'CI' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref_type != 'tag' }}
+  group: ci-${{ github.workflow == 'CI' && github.ref != 'refs/heads/main' && github.ref_type != 'tag' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 env:
   # RUST_TOOLCHAIN and RUSTUP_* also in checks.yml and docs.yml (ci/test_workflows.py).
@@ -1402,24 +1403,29 @@ jobs:
           pacman -Si patina | grep -Eq '^Repository +: patina$'
 
   # Every check a release waits for (not coverage, performance and the soak test, which
-  # only inform). Runs also when one failed, and fails then; a skipped job is fine except on
-  # a release tag (where every job runs).
+  # only inform; ci/test_workflows.py checks that every other job is named). Runs also when
+  # one failed, and fails then; a skipped job is fine except on a release tag and in the
+  # release dry run of a release (where every job runs).
   gate:
     name: 4 · All checks green
     if: always()
-    needs: [checks, deps, stress, conformance, relay, fuzz, build, package, arch-package, smoke, upgrade, plugin-examples, docs, repo-build, repo-smoke]
+    needs: [checks, deps, stress, conformance, relay, fuzz-build, fuzz, build, package, arch-package, smoke, upgrade, plugin-examples, docs, repo-build, repo-smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every check passed
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          DRY_RUN: ${{ inputs.release_dry_run }}
+          PLAIN: ${{ needs.package.outputs.plain }}
         run: |
           echo "$RESULTS"
           for result in $RESULTS; do
             case "$result" in
               success) ;;
-              skipped) [ "$GITHUB_REF_TYPE" != tag ] || [[ "$GITHUB_REF_NAME" == *-* ]] || exit 1 ;;
+              skipped)
+                if [ "$GITHUB_REF_TYPE" = tag ] && [[ "$GITHUB_REF_NAME" != *-* ]]; then exit 1; fi
+                if [ "$DRY_RUN" = true ] && [ "$PLAIN" != false ]; then exit 1; fi ;;
               *) exit 1 ;;
             esac
           done

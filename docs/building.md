@@ -43,8 +43,10 @@ warnings. Run it before every push and push only when it ends with "all green".
 CI runs in stages (`.github/workflows/`):
 
 - every push to a work branch: `checks.yml`, the same fast checks (`docs.yml` when the
-  documentation changed); by hand `gh workflow run checks.yml --ref <branch>`;
-- pull requests to `main`, `main` itself and `v*` tags: `ci.yml`, the full run with the
+  documentation changed; the documentation alone does not run `checks.yml`, except
+  `CHANGELOG.md` and the pages built into the binary); by hand
+  `gh workflow run checks.yml --ref <branch>`;
+- pull requests to `main` and `release/*`, `main` itself and `v*` tags: `ci.yml`, the full run with the
   packages, smoke tests, stress, conformance, coverage, performance and fuzzing. By hand:
   `gh workflow run ci.yml --ref <branch>` (`-f quick=true` only the fast checks and the
   dependencies, `-f extra='perf soak'` adds groups, `-f release_dry_run=true` everything a
