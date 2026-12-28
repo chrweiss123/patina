@@ -560,7 +560,11 @@ mod tests {
         let started = crate::cpu_time::CpuInstant::now();
         let book = parse(&"p\n\n".repeat(MAX_FILE_BYTES as usize / 3));
         assert_eq!(book.items.len(), MAX_TEXTS);
-        assert!(started.elapsed().as_millis() < 500, "{:?}", started.elapsed());
+        assert!(
+            started.elapsed().as_millis() < 500,
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     fn values(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {

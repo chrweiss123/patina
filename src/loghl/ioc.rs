@@ -294,8 +294,8 @@ pub fn load(paths: &[String], home: Option<&Path>) -> (IocSet, Vec<String>) {
 /// The text of a regular file of at most [`MAX_FILE_BYTES`] (invalid UTF-8 replaced), or why
 /// not. A FIFO is refused without waiting for a writer (`config::read_capped_to`).
 fn read_bounded(path: &Path) -> Result<String, String> {
-    let bytes = crate::config::read_capped_to(path, MAX_FILE_BYTES)
-        .map_err(|error| error.to_string())?;
+    let bytes =
+        crate::config::read_capped_to(path, MAX_FILE_BYTES).map_err(|error| error.to_string())?;
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(tr("larger than 4 MiB").to_owned());
     }
