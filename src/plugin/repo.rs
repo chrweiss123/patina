@@ -2097,7 +2097,7 @@ mod tests {
         };
         assert_eq!(offer(&future, None), Offer::NeedsPatina("99.0.0".into()));
         let newer_api = IndexEntry {
-            api: 5,
+            api: manifest::API + 1,
             ..entry.clone()
         };
         assert_eq!(offer(&newer_api, Some("0.1.0")), Offer::NeedsNewer);

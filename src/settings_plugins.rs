@@ -1180,6 +1180,25 @@ fn right_hint(right: Right) -> Option<String> {
             tr("Drawn by Patina in its own style. Hosts open the usual way (a live pane asks first), text goes to the input line without Enter.")
                 .to_owned(),
         ),
+        Right::MenuSelection => Some(
+            tr("A click on its entry hands it the selected text.").to_owned(),
+        ),
+        Right::MenuHost => Some(
+            tr("A click on its entry hands it the host name under the pointer or the pane's host.")
+                .to_owned(),
+        ),
+        Right::HoverHost => Some(
+            tr("While the pointer rests on a host name in the output, the plugin gets that name. Presentation mode masks the card.")
+                .to_owned(),
+        ),
+        Right::PaneBadge => Some(
+            tr("Patina puts them on the panes to the hosts the plugin names; the plugin does not learn which panes are open.")
+                .to_owned(),
+        ),
+        Right::Shortcut => Some(
+            tr("You can change or remove them in Settings → Keyboard shortcuts; Patina's own shortcuts win.")
+                .to_owned(),
+        ),
         Right::Clipboard => Some(
             tr("Only after a click in its sidebar, through the clipboard history (which keeps no secrets).")
                 .to_owned(),

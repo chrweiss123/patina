@@ -87,6 +87,9 @@ pub struct Strip<'a, M> {
     pub git: Option<Element<'a, M>>,
     /// The pane's VPN pill ("VPN: office", see `vpn_app.rs`), shown first.
     pub vpn: Option<Element<'a, M>>,
+    /// The badges plugins name for the pane's host (API 4, `plugin_extend_app.rs`), shown
+    /// after the Git info.
+    pub badges: Option<Element<'a, M>>,
 }
 
 /// Longest note shown in the header row; a longer one ends in "…" and shows whole as its tooltip.
@@ -116,6 +119,7 @@ pub fn strip<'a, M: Clone + 'a>(
         unencrypted,
         git,
         vpn,
+        badges,
     } = strip;
     let with_pills = vpn.is_some()
         || live
@@ -220,6 +224,7 @@ pub fn strip<'a, M: Clone + 'a>(
         });
     }
     items.extend(git);
+    items.extend(badges);
     if let Some(note) = note {
         let (shown, cut) = crate::hosts::lists::shown_note(note, NOTE_CHARS);
         let label = text(shown)
@@ -307,6 +312,8 @@ mod tests {
                         git: live
                             .then(|| crate::git_app::header(&crate::git_info::GitInfo::default())),
                         vpn: None,
+                        badges: renaming
+                            .then(|| crate::overlay::pill("2 alarms", theme::PillKind::Copper)),
                     },
                     |_| 0,
                 );

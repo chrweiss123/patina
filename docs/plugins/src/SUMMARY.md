@@ -33,6 +33,11 @@
 - [Forms](forms.md)
 - [Files](files.md)
 
+# API 4
+
+- [Menu entries, host cards, badges and shortcuts](extensions.md)
+- [Sidebar and form building blocks](blocks.md)
+
 # Shipping
 
 - [Testing locally](testing.md)

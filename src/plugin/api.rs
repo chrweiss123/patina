@@ -184,6 +184,21 @@ pub enum Call {
         panel: String,
         event: super::ui::Event,
     },
+    /// A context menu entry `id` of kind `on` was clicked (API 4, see `extend.rs`): whether the
+    /// pane is live, and only what the kind hands over (the selection for a selection entry,
+    /// the host name for a host entry). It makes no requests.
+    Menu {
+        id: String,
+        on: super::extend::On,
+        live: bool,
+        selection: Option<String>,
+        host: Option<String>,
+    },
+    /// The host name under the pointer (API 4, right `hover.host`): the answer holds the card
+    /// (`extend::parse_card`). It makes no requests.
+    Hover {
+        host: String,
+    },
 }
 
 impl Call {
@@ -200,6 +215,8 @@ impl Call {
             Call::Timer { .. } => "timer",
             Call::Start => "start",
             Call::Panel { .. } => "panel",
+            Call::Menu { .. } => "menu",
+            Call::Hover { .. } => "hover",
         }
     }
 
@@ -216,7 +233,9 @@ impl Call {
             | Call::Snippets
             | Call::Fetched { .. }
             | Call::RuleEvent(_)
-            | Call::Rules => None,
+            | Call::Rules
+            | Call::Menu { .. }
+            | Call::Hover { .. } => None,
         }
     }
 
@@ -225,6 +244,7 @@ impl Call {
         matches!(
             self,
             Call::Command { .. }
+                | Call::Menu { .. }
                 | Call::Fetched {
                     origin: FetchFor::Command,
                     ..
@@ -290,6 +310,16 @@ struct Request<'a> {
     panel: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     event: Option<serde_json::Value>,
+    /// API 4: the entry of a `menu` call and its kind, the pane's live mark, and the host name
+    /// of a host entry or a `hover` call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    menu: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    on: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    live: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    host: Option<&'a str>,
 }
 
 /// The Git repository of the focused pane's folder, for a plugin with the right `pane.git` (API
@@ -470,12 +500,18 @@ pub fn request_json_git(
             host: context.host.as_deref(),
         }),
         screen: context.map(|context| crate::cleantext::cut_bytes(&context.screen, MAX_SCREEN)),
-        selection: context.map(|context| {
-            context
-                .selection
-                .as_deref()
-                .map(|text| crate::cleantext::cut_bytes(text, MAX_SCREEN))
-        }),
+        selection: match call {
+            Call::Menu {
+                selection: Some(text),
+                ..
+            } => Some(Some(crate::cleantext::cut_bytes(text, MAX_SCREEN))),
+            _ => context.map(|context| {
+                context
+                    .selection
+                    .as_deref()
+                    .map(|text| crate::cleantext::cut_bytes(text, MAX_SCREEN))
+            }),
+        },
         origin,
         state,
         responses,
@@ -522,6 +558,23 @@ pub fn request_json_git(
         tz: (api >= 3).then(|| super::timezone::zone(crate::clock::now_secs())),
         panel: panel.filter(|_| api >= 3),
         event: event.filter(|_| api >= 3),
+        menu: match call {
+            Call::Menu { id, .. } => Some(id),
+            _ => None,
+        },
+        on: match call {
+            Call::Menu { on, .. } => Some(on.id()),
+            _ => None,
+        },
+        live: match call {
+            Call::Menu { live, .. } => Some(*live),
+            _ => None,
+        },
+        host: match call {
+            Call::Menu { host, .. } => host.as_deref(),
+            Call::Hover { host } => Some(host),
+            _ => None,
+        },
     };
     serde_json::to_vec(&request).unwrap_or_default()
 }
@@ -999,7 +1052,9 @@ pub fn parse_output_with(
         | Call::Fetched { .. }
         | Call::RuleEvent(_)
         | Call::Timer { .. }
-        | Call::Start => {
+        | Call::Start
+        | Call::Menu { .. }
+        | Call::Hover { .. } => {
             let raw_actions = raw.actions.unwrap_or_default();
             if raw_actions.len()
                 > if api >= 3 {
@@ -1234,6 +1289,45 @@ mod tests {
 
     /// A plugin built with the SDK cleans its text with the SDK's set; if that set missed a
     /// character Patina refuses, the whole answer would be refused and the plugin suspended.
+    #[test]
+    fn menu_and_hover_calls_carry_only_what_their_kind_hands_over() {
+        use super::super::extend::On;
+        let json = |call: &Call| -> serde_json::Value {
+            serde_json::from_slice(&request_json(call, 4, Lang::En)).unwrap()
+        };
+        let menu = |on, selection: Option<&str>, host: Option<&str>| Call::Menu {
+            id: "look-up".into(),
+            on,
+            live: true,
+            selection: selection.map(str::to_owned),
+            host: host.map(str::to_owned),
+        };
+        let pane = json(&menu(On::Pane, None, None));
+        assert_eq!(pane["call"], "menu");
+        assert_eq!(pane["menu"], "look-up");
+        assert_eq!(pane["on"], "pane");
+        assert_eq!(pane["live"], true);
+        for key in ["selection", "host", "screen", "pane"] {
+            assert!(pane.get(key).is_none(), "{key}");
+        }
+        let selection = json(&menu(On::Selection, Some("error 42"), None));
+        assert_eq!(selection["selection"], "error 42");
+        assert!(selection.get("host").is_none());
+        let host = json(&menu(On::Host, None, Some("web01")));
+        assert_eq!(host["host"], "web01");
+        assert!(host.get("selection").is_none());
+        let hover = json(&Call::Hover {
+            host: "web01".into(),
+        });
+        assert_eq!(hover["call"], "hover");
+        assert_eq!(hover["host"], "web01");
+        assert!(hover.get("live").is_none() && hover.get("menu").is_none());
+        // Neither makes requests; a menu answer may type (a command's rules), a hover one not.
+        assert_eq!(menu(On::Pane, None, None).fetch_origin(), None);
+        assert!(menu(On::Pane, None, None).may_send() && !menu(On::Pane, None, None).may_publish());
+        assert!(!Call::Hover { host: "x".into() }.may_send());
+    }
+
     #[test]
     fn the_sdk_removes_exactly_the_characters_a_send_may_not_hold() {
         for c in (0..=0x10_FFFF).filter_map(char::from_u32) {

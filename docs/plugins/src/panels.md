@@ -168,33 +168,8 @@ thousand rows stay smooth.
 
 ## API 4
 
-A plugin with `api = 4` gets more; for an older plugin these keys are not read and the new
-types, colours and actions are unknown (as before).
-
-- **Colours**: `yellow`, `orange` and `purple` too, wherever a `color` goes.
-- **Buttons** and table `actions`: `color` (a colour of its own instead of `style`), `variant`
-  (`solid`, `soft`, `ghost`) and `disabled` (dimmed, a click does nothing).
-- **Tiles**: `{"type": "tiles", "items": [{"id", "label", "value", "color"}]}`, at most 200;
-  a tile with an `id` is clicked like a button (`click`). A badge with an `id` too.
-- **Cells**: `style` (`bold`, `dim`, `mono`, or a list of them) and `sub` (a second, dimmed
-  line, found by the filter too). A table with a `sub` anywhere has lines two high.
-- **Unfolding rows**: with `"expandable": true` a row with `detail` or actions gets ▸; it
-  unfolds its details in `detail_columns` columns (1 to 4, default 2) and its actions in place,
-  instead of below the table.
-- **Forms**: new field types and `inline` ([Forms](forms.md)); typing in a `live` form reaches
-  you 300 ms after the last key, not with every key.
-
-Actions of API 4:
-
-| Action | What Patina does |
-|---|---|
-| `{"open_host": {..., "target": "tab", "live": true}}` | `target`: `pane` (beside the focused one, the default), `split` (below it) or `tab`; `live: true` protects the pane as a live host whatever its name (it never lifts a protection) |
-| `{"open_settings": {}}` | opens your page in Patina's settings; only after something the user started |
-| `{"copy": {"text": "10.0.0.1"}}` | the text into the clipboard, through the clipboard history (right `clipboard`); at most 64 KiB, no control characters but line breaks and tabs; only after something the user started |
-| `{"publish": {"channel": "alarms", "data": {...}}}` | publishes in your channel (right `channel.publish`, its size and rate limits), from any sidebar answer: a sidebar call never carries what a pane shows |
-
-Also in API 4, a `command` answer may publish when the plugin lacks `screen.read` (a command
-of such a plugin cannot hold what a pane shows).
+Plugins of API 4 get tiles, coloured and dimmed buttons, cell styles, rows that unfold and
+more actions: [Sidebar and form building blocks](blocks.md).
 
 ## Forms
 

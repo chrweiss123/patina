@@ -36,7 +36,7 @@ description = "Open alarms: count and affected hosts"
 
 | Key | Required | Rules |
 |---|---|---|
-| `api` | yes | `1`, `2` or `3` (API 3: Patina 2.0). A higher number: "needs a newer Patina". |
+| `api` | yes | `1` to `4` (API 3: Patina 2.0, API 4: Patina 2.2). A higher number: "needs a newer Patina". |
 | `name` | yes | `[a-z0-9][a-z0-9-]{0,39}`: letters, digits and `-`, starting with a letter or digit. It is the folder name and the id everywhere. |
 | `version` | yes | at most 20 characters of `A-Z a-z 0-9 . + -`. A [repository](repository.md) needs a plain `X.Y.Z`. |
 | `title` | no | at most 60 characters; default: the name |
@@ -65,6 +65,10 @@ is German and falls back to the English ones.
 | `[[channel]]` | at most 4 | 2 | a channel it publishes: `name` (like a name), `description` (at most 120), `description_de`; needs `channel.publish`, and the right needs a channel |
 | `[[setting]]` | at most 16 | 2 | a settings field ([Settings fields](settings.md)) |
 | `[[panel]]` | at most 8 | 3 | a sidebar: `id` (like a name), `title` (at most 60), `title_de`; needs the right `panel`, and the right needs a sidebar ([Sidebars](panels.md)) |
+| `[[menu]]` | at most 8 | 4 | a context menu entry: `id` (like a name), `title` (at most 60), `title_de`, `on` (`pane`, `selection` or `host`); needs the right of its kind, and the right needs an entry ([Menu entries](extensions.md)) |
+
+API 4 adds `shortcut` to a `[[command]]`: its default shortcut (`ctrl+alt+j`), with the right
+`shortcut`, and the right needs a command with one ([Shortcuts](extensions.md#shortcuts)).
 
 A command:
 
@@ -108,5 +112,6 @@ supported.
 | `api = 1` with `[[setting]]` | settings fields need API 2 |
 | `api = 2` with `[[panel]]` | sidebars need API 3 |
 | `rights = ["panel"]` without `[[panel]]` | the right and the sidebars come together |
+| `api = 3` with `[[menu]]` | menu entries need API 4 |
 | `colour = "blue"` | unknown key |
 | `rights = ["palette", "palette"]` | a right twice |

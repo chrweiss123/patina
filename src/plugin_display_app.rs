@@ -224,6 +224,7 @@ impl App {
                 win.plugin_items = items.clone();
             }
         }
+        self.sync_plugin_keys();
     }
 
     pub(crate) fn plugin_display_message(&mut self, message: Msg) -> Task<Message> {

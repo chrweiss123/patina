@@ -188,6 +188,31 @@ fn check_manifest(manifest: &Manifest) {
         }
     }
     check_settings(manifest);
+    // API 4: menu entries are few, named, each once, and come with the right of their kind;
+    // shortcuts are chords the user could set, with the right `shortcut`.
+    use crate::plugin::extend::{On, MAX_MENUS};
+    assert!(manifest.menus.len() <= MAX_MENUS);
+    for (at, menu) in manifest.menus.iter().enumerate() {
+        assert!(manifest.api >= 4);
+        assert!(valid_name(&menu.id));
+        assert!(!manifest.menus[..at].iter().any(|known| known.id == menu.id));
+        check_text(&menu.title, manifest::MAX_TITLE);
+        assert!(manifest.rights.contains(&menu.on.right()));
+    }
+    for on in On::ALL {
+        if manifest.rights.contains(&on.right()) {
+            assert!(manifest.menus.iter().any(|menu| menu.on == on));
+        }
+    }
+    for command in &manifest.commands {
+        if let Some(text) = &command.shortcut {
+            assert!(manifest.api >= 4 && manifest.rights.contains(&Right::Shortcut));
+            let chord = crate::keymap::Chord::parse(text).expect("a chord");
+            assert!(chord.check_assignable().is_ok());
+            assert_eq!(&chord.to_config_string(), text);
+        }
+    }
+    assert!(manifest.panels.iter().all(|panel| panel.shortcut.is_none()));
     // Channels: few, named like plugins, each once, with a description.
     assert!(manifest.channels.len() <= manifest::MAX_CHANNELS);
     for (at, def) in manifest.channels.iter().enumerate() {
@@ -431,6 +456,32 @@ pub fn plugin_output(data: &[u8]) {
             assert!(
                 spec.every == 0 || (5..=*crate::plugin::timer::SECS.end()).contains(&spec.every)
             );
+        }
+    }
+    // API 4: badges name valid hosts in lower case with a text; a card has few lines; every
+    // text is one line without hidden characters.
+    use crate::plugin::display::RAW_FACTOR;
+    use crate::plugin::extend;
+    if let Ok(Some(badges)) = extend::parse_badges(data) {
+        assert!(badges.len() <= extend::MAX_BADGES);
+        for badge in &badges {
+            assert!(crate::hosts::validate_host(&badge.host), "{:?}", badge.host);
+            assert_eq!(badge.host, badge.host.to_ascii_lowercase());
+            assert!(!badge.text.is_empty());
+            assert!(badge.text.chars().count() <= extend::MAX_BADGE_CHARS * RAW_FACTOR);
+            assert!(!badge
+                .text
+                .chars()
+                .any(|c| c.is_control() || crate::cleantext::is_hidden(c)));
+        }
+    }
+    if let Ok(Some(card)) = extend::parse_card(data) {
+        assert!(card.lines.len() <= extend::MAX_CARD_LINES);
+        assert!(card.title.chars().count() <= extend::MAX_CARD_TITLE * RAW_FACTOR);
+        for line in std::iter::once(&card.title).chain(&card.lines) {
+            assert!(!line
+                .chars()
+                .any(|c| c.is_control() || crate::cleantext::is_hidden(c)));
         }
     }
     for (call, plugin_api) in calls.iter().flat_map(|call| [(call, 2), (call, 3)]) {

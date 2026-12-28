@@ -339,6 +339,24 @@ keep their old limits and behave as before.
   every use is confirmed by the user; the `files` right for direct access
   remains unavailable.
 
+## Plugin API v4 (2.2)
+
+API 4 lets a plugin add context menu entries, cards on host names, badges in
+pane headers and shortcuts for its commands. Each is declared in the
+manifest and is a right of its own (`menu.pane`, `menu.selection`,
+`menu.host`, `hover.host`, `pane.badge`, `shortcut`) in the install review;
+an API 3 manifest does not know them. A plugin gets only what the entry is
+for: the selection only for a selection entry (`menu.selection`, off at
+first), a host name only for a host entry or a card (`hover.host`, off at
+first), never the user of `user@host`. A pane entry gets only whether the
+pane is live. Badges name hosts; Patina matches them to panes, so the plugin
+does not learn which panes are open. Menu and hover calls make no network
+requests. Every text is plain text in one line with length limits, prefixed
+with the plugin's title where it could pass for Patina's, and masked in
+presentation mode before it is cut. Hover calls run on a background thread,
+one at a time per plugin, at most 20 a minute, with cards cached for a minute.
+Plugin shortcuts never take a chord from Patina's own actions.
+
 ## SSH tunnels
 
 Patina can start SSH port forwards (local `-L`, SOCKS `-D`, remote `-R`, see

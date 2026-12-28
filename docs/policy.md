@@ -38,8 +38,9 @@ it.
 enabled = true            # false: no plugin is installed or loaded
 # Rights no plugin gets, whatever the user allows. Known rights: palette,
 # status, hosts, snippets, screen.read, pane.send, network, channel.publish,
-# channel.read, rule.events, rule.suggest, pane.git, notify, panel, clipboard,
-# files, programs
+# channel.read, rule.events, rule.suggest, pane.git, notify, panel, files,
+# programs, menu.pane, menu.selection, menu.host, hover.host, pane.badge,
+# shortcut, clipboard
 deny_rights = ["screen.read"]
 # Servers plugins may reach (without the line: any the user approves)
 allowed_servers = ["api.example.com", "*.corp.example.com"]
@@ -56,7 +57,7 @@ key = "RWQ..."
 | Key | What it does |
 |---|---|
 | `enabled` | `false` switches plugins off (also repositories and trusted sources) |
-| `deny_rights` | rights no plugin gets; a denied right is never ticked in the review and never granted from a trusted source. Includes the rights of plugin API 3: `notify` (desktop notifications) and `panel` ([plugin sidebars](plugin-sidebars.md)), and of API 4: `clipboard` (copying from a sidebar); `status` covers the header element too. `files` and `programs` are refused in this version anyway; a plugin's save or open dialog needs no right (the user picks each file) |
+| `deny_rights` | rights no plugin gets; a denied right is never ticked in the review and never granted from a trusted source. Includes the rights of plugin API 3: `notify` (desktop notifications) and `panel` ([plugin sidebars](plugin-sidebars.md)); `status` covers the header element too. The rights of plugin API 4: `menu.pane`, `menu.selection`, `menu.host`, `hover.host`, `pane.badge`, `shortcut` ([extensions](plugins.md#plugin-api-4)), `clipboard` (copying from a sidebar). `files` and `programs` are refused in this version anyway; a plugin's save or open dialog needs no right (the user picks each file) |
 | `allowed_servers` | the servers plugins may reach; an empty list allows none |
 | `trusted_sources`, `trusted_repos`, `trusted_keys` | whether and which repositories and signing keys users may trust ([below](#trusted-plugin-sources)) |
 | `store_mib` | the size of the plugins' key-value stores ([below](#plugin-stores)) |

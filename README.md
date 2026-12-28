@@ -284,7 +284,8 @@ More in [Security](docs/security.md), the [system policy](docs/policy.md) and
 
 Plugins add palette commands, hosts, snippets, hints, rules, sidebars with
 tiles, tables that unfold, buttons and forms, notices and header elements
-with counters; they run as
+with counters, context menu entries, host cards, pane badges and shortcuts;
+they run as
 WebAssembly in a sandbox and only get the rights you grant. Install them from a
 file or from signed plugin repositories, such as the official one with the
 examples ([Plugins](docs/plugins.md)); to write your own, see the

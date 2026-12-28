@@ -154,6 +154,21 @@ working.
 [Presentation mode](presentation-mode.md) masks everything these show, desktop
 notifications included (the desktop shows them on the shared screen too).
 
+## Plugin API 4
+
+Plugins of API 4 (Patina 2.2) can add to Patina's own interface, each part with a right of its
+own in the install review:
+
+* **Context menu entries** for a pane, for selected text and for a host name (the one under the
+  pointer, else the pane's host), named after the plugin. A click hands the plugin only what the
+  entry is for.
+* **Host cards**: while the pointer rests on a host name in the output, a card of the plugin
+  shows at the bottom of the pane (asked once a minute at most per name).
+* **Badges** in the header row of panes to the hosts the plugin names, such as "2 alarms".
+* **Shortcuts** for its commands, which you change in Settings → Keyboard shortcuts.
+
+Presentation mode masks host names and users in all of them.
+
 ## Installing and managing plugins
 
 Settings → **Plugins**, from top to bottom: Install from file, the

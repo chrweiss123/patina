@@ -24,7 +24,13 @@ refused and written to the action log as "refused".
 | `pane.git` | 2 (Patina 2.0) | **off** | the Git repository of the focused local pane: branch, upstream, remote host and path |
 | `notify` | 3 | on | desktop notifications, named with the plugin ([Desktop notifications](display.md#desktop-notifications)) |
 | `panel` | 3 | on | sidebars of its own (`[[panel]]`), drawn by Patina; see [Sidebars](panels.md) |
-| `clipboard` | 4 | on | text to the clipboard from a sidebar, after a click ([Sidebars](panels.md#api-4)) |
+| `menu.pane` | 4 | on | entries of its own in a pane's context menu ([Menu entries](extensions.md#context-menu-entries)) |
+| `menu.selection` | 4 | **off** | context menu entries for selected text; a click hands it the selection |
+| `menu.host` | 4 | on | context menu entries for a host name; a click hands it the name |
+| `hover.host` | 4 | **off** | the host name under the pointer, answered with a card ([Cards](extensions.md#cards-on-host-names)) |
+| `pane.badge` | 4 | on | badges in the header row of panes to the hosts it names |
+| `shortcut` | 4 | on | default shortcuts of its commands, which the user can change |
+| `clipboard` | 4 | on | text to the clipboard from a sidebar, after a click ([Building blocks](blocks.md#actions)) |
 | `files` | – | never | known, always refused in this version (a save or open dialog needs no right: [Files](files.md)) |
 | `programs` | – | never | known, always refused in this version |
 

@@ -23,7 +23,7 @@ A repository entry of an API 4 plugin gets `min_patina` 2.2.0.
   colour. [Display](display.md#header-element)
 - **Sidebars**: tiles, clickable badges, buttons and row actions with `color`, `variant` and
   `disabled`, cells with `style` and `sub`, tables with `expandable` and `detail_columns`.
-  [Sidebars](panels.md#api-4)
+  [Building blocks](blocks.md#actions)
 - **Forms**: `multiselect` (value: an array of option values), `segment` (`options[].color`),
   `inline` on any field; typing in a `live` form reaches the plugin 300 ms after the last key.
   [Forms](forms.md)
