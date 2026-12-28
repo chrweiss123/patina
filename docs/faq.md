@@ -123,7 +123,7 @@ anywhere. See
 ## Does Patina start without a graphics card or driver?
 
 Yes. Without a usable graphics driver Patina draws in software by itself and
-says so in the notice bar. Settings → Appearance → Advanced → **Software
+says so in the notice bar. Settings → Advanced → System → **Software
 rendering** always draws in software (after a restart); for a single start use
 `ICED_BACKEND=tiny-skia patina`. See
 [Drawing is slow or the window stays empty](troubleshooting.md#drawing-is-slow-or-the-window-stays-empty).

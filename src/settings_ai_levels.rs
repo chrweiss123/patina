@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The classification part of Settings → AI assistant: levels (their names, the levels of the
-//! providers, hosts, broadcast groups and workspaces) and redaction before sending (see
-//! `ai/levels.rs`). What the system policy holds is shown locked.
+//! The classification part of Settings → Security & privacy → Privacy: levels (their names,
+//! the levels of the providers, hosts, broadcast groups and workspaces) and redaction before
+//! sending (see `ai/levels.rs`). What the system policy holds is shown locked.
 //!
 //! Every change builds the new `levels::Settings` and hands it to the application, which keeps
 //! and saves it (`ai-levels.toml`). A pane's level is set from the pane's context menu ("AI level
