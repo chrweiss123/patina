@@ -260,6 +260,14 @@ pub const ENTRIES: &[Entry] = &[
     row(Terminal, Some("Scrollback and selection"), "Copy on select")
         .key("terminal.copy_on_select")
         .keywords(&["clipboard", "zwischenablage"]),
+    row(
+        Terminal,
+        Some("Scrollback and selection"),
+        "Clipboard history",
+    )
+    .key("terminal.clipboard_history_minutes")
+    .locked_by(Locked::ClipboardHistory)
+    .keywords(&["clipboard", "zwischenablage", "verlauf", "history"]),
     part(Terminal, "Images"),
     row(Terminal, Some("Images"), IMAGES)
         .key("terminal.images")

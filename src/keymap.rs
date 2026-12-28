@@ -155,11 +155,13 @@ pub enum Action {
     /// Show or hide a plugin's sidebar: the one shown last, the only one, or a choice in the
     /// command palette (see `plugin_panel_app.rs`).
     TogglePluginPanel,
+    /// Choose one of Patina's recent copies to copy again (see `cliphistory_app.rs`).
+    ClipboardHistory,
 }
 
 impl Action {
     /// All actions in display order.
-    pub const ALL: [Action; 64] = [
+    pub const ALL: [Action; 65] = [
         Action::NewTab,
         Action::NewWindow,
         Action::NextTab,
@@ -224,6 +226,7 @@ impl Action {
         Action::ToggleAi,
         Action::InsertPassword,
         Action::TogglePluginPanel,
+        Action::ClipboardHistory,
     ];
 
     /// Stable id used as key in the config map.
@@ -293,6 +296,7 @@ impl Action {
             Action::ToggleAi => "toggle_ai",
             Action::InsertPassword => "insert_password",
             Action::TogglePluginPanel => "toggle_plugin_panel",
+            Action::ClipboardHistory => "clipboard_history",
         }
     }
 
@@ -367,6 +371,7 @@ impl Action {
             Action::ToggleAi => "Show or hide the AI assistant",
             Action::InsertPassword => "Insert the saved password",
             Action::TogglePluginPanel => "Show or hide a plugin sidebar",
+            Action::ClipboardHistory => "Clipboard history…",
         }
     }
 
@@ -479,6 +484,9 @@ impl Action {
             Action::InsertPassword => Chord::new(true, true, true, ChordKey::Char('k')),
             // "G as in gadget", free in Patina, GNOME and KDE (Ctrl+Shift+G searches all panes).
             Action::TogglePluginPanel => Chord::new(true, true, true, ChordKey::Char('g')),
+            // "V as in paste", beside Ctrl+Shift+V: free in Patina, GNOME and KDE (Klipper's
+            // popup is Ctrl+Alt+V or Meta+V, without Shift).
+            Action::ClipboardHistory => Chord::new(true, true, true, ChordKey::Char('v')),
         }
     }
 
@@ -939,7 +947,7 @@ const MOVED_DEFAULTS: [(Action, &str); 1] = [
 
 /// Actions that came with a release, with a default chord a config of an earlier release
 /// may already give to another action (see `Keymap::release_added_defaults`).
-const ADDED_DEFAULTS: [Action; 23] = [
+const ADDED_DEFAULTS: [Action; 24] = [
     // 0.7.1: Shift+F10 opens the context menu.
     Action::ContextMenu,
     // 0.8.0: Ctrl+Shift+M opens a new window.
@@ -982,6 +990,8 @@ const ADDED_DEFAULTS: [Action; 23] = [
     Action::InsertPassword,
     // 2.0.0-alpha.4: Ctrl+Shift+Alt+G shows or hides a plugin sidebar.
     Action::TogglePluginPanel,
+    // 2.1.0: Ctrl+Shift+Alt+V opens the clipboard history.
+    Action::ClipboardHistory,
 ];
 
 /// The current assignment of chords to actions.
@@ -1572,7 +1582,8 @@ mod tests {
             // or stops the evidence log (0.13.0); 2.0.0: Ctrl+Shift+Alt+C opens the case file,
             // Ctrl+Shift+Alt+B shows the runbooks, Ctrl+Shift+Alt+J opens the job overview,
             // Ctrl+Shift+Alt+W switches the workspace, Ctrl+Shift+Alt+H shows the host cockpit,
-            // Ctrl+Shift+Alt+F shows the file browser, Ctrl+Shift+Alt+A the AI assistant.
+            // Ctrl+Shift+Alt+F shows the file browser, Ctrl+Shift+Alt+A the AI assistant;
+            // 2.1.0: Ctrl+Shift+Alt+V opens the clipboard history.
             let with_alt = match letter {
                 "t" => Some(Action::ReopenClosed),
                 "l" => Some(Action::ToggleEvidenceLog),
@@ -1583,6 +1594,7 @@ mod tests {
                 "h" => Some(Action::ToggleHostCockpit),
                 "f" => Some(Action::ToggleFiles),
                 "a" => Some(Action::ToggleAi),
+                "v" => Some(Action::ClipboardHistory),
                 _ => None,
             };
             assert_eq!(

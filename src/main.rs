@@ -23,6 +23,8 @@ mod case_app;
 mod case_card;
 mod changelog;
 mod cleantext;
+mod cliphistory;
+mod cliphistory_app;
 mod clock;
 mod cockpit;
 mod cockpit_app;
@@ -1117,6 +1119,8 @@ struct App {
     palette_mru: palette::Mru,
     /// Presentation mode: on or off, its masking, its menu (see `present_app.rs`).
     present: present_app::State,
+    /// Patina's recent copies, only in memory (see `cliphistory_app.rs`).
+    clips: std::cell::RefCell<cliphistory::History>,
     /// `PATINA_NO_ANIMATIONS=1` was set at startup.
     anim_env_off: bool,
     /// What the system says about animations (`None`: not asked yet or no answer: allowed).
@@ -1930,6 +1934,7 @@ impl App {
             link_opener: links::open,
             palette_mru: palette::Mru::default(),
             present: present_app::State::default(),
+            clips: Default::default(),
             anim_env_off: anim::env_disabled(std::env::var("PATINA_NO_ANIMATIONS").ok().as_deref()),
             system_animations: None,
             system_checked: None,
@@ -3972,6 +3977,7 @@ impl App {
                 return self.quit();
             }
             Message::Housekeeping => {
+                self.clip_expire();
                 self.expire_progress(Instant::now());
                 self.sweep_recordings_if_due(Instant::now());
                 self.auto_record_panes();
@@ -4263,6 +4269,7 @@ impl App {
             Action::ToggleAi => return self.toggle_sidebar(sidebar::Panel::Ai),
             Action::InsertPassword => return self.password_shortcut(),
             Action::TogglePluginPanel => return self.plugin_panel_shortcut(),
+            Action::ClipboardHistory => return self.open_clip_history(),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_block(false, false),
             Action::NextPrompt => self.jump_block(true, false),
@@ -7070,6 +7077,7 @@ impl App {
             || self.settings.recording.keep_days != 0
             || self.auto_record_wanted()
             || self.net_watch_wanted()
+            || !self.clips.borrow().is_empty()
     }
 
     /// A pane whose event loop has ended without an exit (a bug, or a PTY that failed, see
@@ -9731,6 +9739,9 @@ impl App {
             }
             Command::OpenHostList(name) => self.open_host_dialog_with_list(&name),
             Command::WhatsNew => self.open_whats_new(),
+            command @ (Command::PickClip(_) | Command::ClearClips) => {
+                self.run_clip_command(command)
+            }
             Command::AiLog => self.ai_show_log(),
             Command::AiDocs => self.docs_message(ai::docs_card::Msg::Open(None)),
             Command::AiAgent => self.agent_message(ai::agent::app::Msg::Open),

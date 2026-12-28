@@ -315,6 +315,8 @@ pub enum Change {
     CursorBlink(bool),
     ScrollbackLines(u32),
     CopyOnSelect(bool),
+    /// Minutes copies stay in the clipboard history (0: none).
+    ClipboardHistory(u32),
     /// Programs may show images (kitty graphics, Sixel) ...
     Images(bool),
     /// ... also in ssh panes.
@@ -433,6 +435,7 @@ impl Change {
             Change::CursorBlink(value) => settings.terminal.cursor_blink = value,
             Change::ScrollbackLines(value) => settings.terminal.scrollback_lines = value,
             Change::CopyOnSelect(value) => settings.terminal.copy_on_select = value,
+            Change::ClipboardHistory(value) => settings.terminal.clipboard_history_minutes = value,
             Change::Opacity(value) => settings.appearance.background_opacity = value,
             Change::Blur(value) => settings.appearance.blur = value,
             Change::SoftwareRendering(value) => settings.appearance.software_rendering = value,
@@ -2126,6 +2129,10 @@ mod tests {
                 Box::new(|s| s.terminal.copy_on_select = true),
             ),
             (
+                Change::ClipboardHistory(60),
+                Box::new(|s| s.terminal.clipboard_history_minutes = 60),
+            ),
+            (
                 Change::Opacity(85),
                 Box::new(|s| s.appearance.background_opacity = 85),
             ),
@@ -2806,6 +2813,7 @@ mod tests {
         settings.general.persistent_sessions = true;
         settings.editor.history = crate::config::HistoryMode::Off;
         settings.recording.auto_hosts = "db-*".into();
+        settings.terminal.clipboard_history_minutes = 60;
         let dir = crate::test_dir::TempDir::new();
         for category in Category::ALL {
             let recorded = every_row_of(category, &dir);
@@ -2826,6 +2834,7 @@ mod tests {
             "general.persistent_sessions",
             "editor.history",
             "recording.auto_hosts",
+            "terminal.clipboard_history_minutes",
         ] {
             assert!(!settings_index::resettable(key), "{key}");
             assert_eq!(

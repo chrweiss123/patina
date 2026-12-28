@@ -42,6 +42,8 @@ pub const MIN_FONT_SIZE: f32 = 8.0;
 pub const MAX_FONT_SIZE: f32 = 32.0;
 pub const DEFAULT_FONT_SIZE: f32 = 14.0;
 pub const MAX_SCROLLBACK_LINES: u32 = 100_000;
+/// Longest time a copy stays in the clipboard history, in minutes.
+pub const MAX_CLIPBOARD_HISTORY_MINUTES: u32 = 120;
 pub const DEFAULT_SCROLLBACK_LINES: u32 = 10_000;
 /// Opacity of the terminal area in percent (`appearance.background_opacity`).
 pub const MIN_OPACITY: u32 = 30;
@@ -651,6 +653,9 @@ pub struct Terminal {
     pub scrollback_lines: u32,
     /// Also copy to the clipboard when selecting (the primary selection is always set).
     pub copy_on_select: bool,
+    /// Minutes Patina keeps its copies in the clipboard history (0: no history, see
+    /// `cliphistory.rs`). Clamped to `0..=MAX_CLIPBOARD_HISTORY_MINUTES`.
+    pub clipboard_history_minutes: u32,
     /// The prompt's `user@host` in bold colour in the terminal and in the pane's header row
     /// (see `userhost.rs`).
     pub highlight_user_host: bool,
@@ -896,6 +901,7 @@ impl Default for Terminal {
             cursor_blink: false,
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             copy_on_select: false,
+            clipboard_history_minutes: 15,
             highlight_user_host: true,
             log_highlight: false,
             ioc_files: Vec::new(),
@@ -1905,6 +1911,15 @@ impl Reader<'_> {
             ("terminal", "copy_on_select") => {
                 self.out.terminal.copy_on_select =
                     self.boolean(&name, &value, base.terminal.copy_on_select);
+                true
+            }
+            ("terminal", "clipboard_history_minutes") => {
+                self.out.terminal.clipboard_history_minutes = self.int_in(
+                    &name,
+                    &value,
+                    (0, MAX_CLIPBOARD_HISTORY_MINUTES),
+                    base.terminal.clipboard_history_minutes,
+                );
                 true
             }
             ("terminal", "images") => {
@@ -3003,6 +3018,13 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!(
         "copy_on_select = {}\n",
         settings.terminal.copy_on_select
+    ));
+    out.push_str(&format!(
+        "clipboard_history_minutes = {}\n",
+        settings
+            .terminal
+            .clipboard_history_minutes
+            .min(MAX_CLIPBOARD_HISTORY_MINUTES)
     ));
     out.push_str(&format!(
         "highlight_user_host = {}\n",

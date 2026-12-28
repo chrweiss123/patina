@@ -260,6 +260,9 @@ pub struct Policy {
     // tmux integration
     /// `[tmux] enabled`: "Connect with tmux" may attach to tmux on a host.
     pub tmux: bool,
+    // Clipboard history
+    /// `[clipboard] history`: Patina may keep its recent copies in memory (see `cliphistory.rs`).
+    pub clipboard_history: bool,
     // AI assistant
     /// `[ai]`: what the AI assistant may do (see `ai/`).
     pub ai: AiPolicy,
@@ -422,6 +425,9 @@ pub enum Locked {
     // Persistent sessions
     /// General: "Keep shells running in the background".
     PersistentSessions,
+    // Clipboard history
+    /// Terminal: the clipboard history (held off).
+    ClipboardHistory,
 }
 
 impl Policy {
@@ -443,6 +449,7 @@ impl Policy {
             persistent_sessions: true,
             connection_sharing: true,
             tmux: true,
+            clipboard_history: true,
             ai: AiPolicy::unrestricted(),
             vpn: VpnRules::unrestricted(),
             remote: RemoteRules::unrestricted(),
@@ -455,7 +462,7 @@ impl Policy {
     /// The strictest settings (a trusted file that cannot be used): no plugins, every right
     /// denied, no servers, no automatic runs, no rules from plugins, no update checks, no SSH
     /// tunnels, no input history, no evidence logs, no kept shells, no shared ssh connections, no
-    /// tmux integration, no AI assistant, no pane VPN, no remote access or sharing (a security
+    /// tmux integration, no clipboard history, no AI assistant, no pane VPN, no remote access or sharing (a security
     /// key required, no guests), no team libraries.
     pub fn strictest() -> Self {
         Self {
@@ -474,6 +481,7 @@ impl Policy {
             persistent_sessions: false,
             connection_sharing: false,
             tmux: false,
+            clipboard_history: false,
             ai: AiPolicy::strictest(),
             vpn: VpnRules::strictest(),
             remote: RemoteRules::strictest(),
@@ -548,6 +556,11 @@ impl Policy {
     /// "Connect with tmux" may attach to tmux on a host (`[tmux] enabled`).
     pub fn tmux_allowed(&self) -> bool {
         self.tmux
+    }
+
+    /// Patina may keep its recent copies in memory (`[clipboard] history`).
+    pub fn clipboard_history_allowed(&self) -> bool {
+        self.clipboard_history
     }
 
     /// The AI assistant may send requests (`[ai] enabled`).
@@ -696,6 +709,8 @@ impl Policy {
             Locked::Recording => !self.recording,
             // Persistent sessions
             Locked::PersistentSessions => !self.persistent_sessions,
+            // Clipboard history
+            Locked::ClipboardHistory => !self.clipboard_history,
         }
     }
 
@@ -776,6 +791,11 @@ impl Policy {
         ));
         // tmux integration
         rows.push((tr("tmux integration").to_owned(), allowed(self.tmux)));
+        // Clipboard history
+        rows.push((
+            tr("Clipboard history").to_owned(),
+            allowed(self.clipboard_history),
+        ));
         // AI assistant
         rows.push((tr("AI assistant").to_owned(), allowed(self.ai.enabled)));
         rows.push((
@@ -1113,6 +1133,8 @@ enum Table {
     Ssh,
     // tmux integration
     Tmux,
+    // Clipboard history
+    Clipboard,
     // AI assistant
     Ai,
     // Pane VPN
@@ -1294,6 +1316,8 @@ impl Reader {
             (Table::Ssh, "connection_sharing") => self.policy.connection_sharing = false,
             // tmux integration
             (Table::Tmux, "enabled") => self.policy.tmux = false,
+            // Clipboard history
+            (Table::Clipboard, "history") => self.policy.clipboard_history = false,
             // AI assistant
             (Table::Ai, "enabled") => self.policy.ai.enabled = false,
             (Table::Ai, "agent") => self.policy.ai.agent = false,
@@ -1443,6 +1467,11 @@ impl Reader {
             // tmux integration
             (Table::Tmux, "enabled", Value::Bool(on)) => {
                 self.policy.tmux = on;
+                true
+            }
+            // Clipboard history
+            (Table::Clipboard, "history", Value::Bool(on)) => {
+                self.policy.clipboard_history = on;
                 true
             }
             // AI assistant
@@ -1677,6 +1706,8 @@ pub fn parse(text: &str) -> Parsed {
                     "ssh" => Table::Ssh,
                     // tmux integration
                     "tmux" => Table::Tmux,
+                    // Clipboard history
+                    "clipboard" => Table::Clipboard,
                     // AI assistant
                     "ai" => Table::Ai,
                     // Pane VPN
@@ -2307,6 +2338,7 @@ mod tests {
                 persistent_sessions: true,
                 connection_sharing: true,
                 tmux: true,
+                clipboard_history: true,
                 ai: AiPolicy::unrestricted(),
                 vpn: VpnRules::unrestricted(),
                 remote: RemoteRules::unrestricted(),
@@ -2718,6 +2750,7 @@ mod tests {
             policy.plugin_rules_allowed(),
             policy.update_checks_allowed(),
             !policy.updater_notice_only(),
+            policy.clipboard_history_allowed(),
         ]);
         out
     }
@@ -3867,5 +3900,32 @@ mod tests {
         let parsed = parse("[tmux]\nsession = \"x\"\n");
         assert!(parsed.policy.tmux_allowed());
         assert_eq!(parsed.problems.len(), 1);
+    }
+
+    #[test]
+    fn the_clipboard_history_can_be_switched_off_and_never_on() {
+        assert!(Policy::unrestricted().clipboard_history_allowed());
+        assert!(!Policy::strictest().clipboard_history_allowed());
+        assert!(Policy::strictest().locked(Locked::ClipboardHistory));
+        let policy = policy_of("[clipboard]\nhistory = false\n");
+        assert!(!policy.clipboard_history_allowed());
+        assert!(policy.locked(Locked::ClipboardHistory));
+        assert!(policy
+            .summary()
+            .contains(&("Clipboard history".to_owned(), "Not allowed".to_owned())));
+        assert_eq!(
+            policy_of("[clipboard]\nhistory = true\n"),
+            Policy::unrestricted()
+        );
+        // An invalid value takes it away.
+        let parsed = parse("[clipboard]\nhistory = 1\n");
+        assert!(!parsed.policy.clipboard_history_allowed());
+        assert_eq!(
+            parsed.problems,
+            [Problem::Invalid {
+                line: 2,
+                key: "history".to_owned(),
+            }]
+        );
     }
 }

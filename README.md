@@ -187,6 +187,8 @@ A short tour: [First steps](docs/getting-started.md). More in
   [presentation mode](docs/presentation-mode.md), a [job overview](docs/job-overview.md),
   [Git info](docs/git-info.md) with a GitHub plugin, a
   [file browser](docs/file-browser.md) over SFTP and a [host cockpit](docs/host-cockpit.md)
+- **Clipboard history** (2.1): Patina's own recent copies, in memory only,
+  without secrets – [Clipboard history](docs/clipboard-history.md)
 - **Team library** (2.0): snippets, runbooks, host lists and rules shared
   with your team through a git repository, fetched and published only on your
   click, every change reviewed before it applies – [Team library](docs/team-library.md)

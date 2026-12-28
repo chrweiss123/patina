@@ -42,6 +42,7 @@ cursor_shape = "block"     # "block", "beam", "underline"
 cursor_blink = false
 scrollback_lines = 10000   # 0 to 100000
 copy_on_select = false
+clipboard_history_minutes = 15 # clipboard history, 0 (off) to 120
 highlight_user_host = true # prompt's user@host in bold colour, label in the pane header
 images = true              # kitty graphics and Sixel images (see Images)
 images_ssh = false         # ... also in panes of hosts and with ssh/tsh in the foreground

@@ -24,6 +24,7 @@ for writing plugins.
 - [Persistent sessions](persistent-sessions.md): shells that keep running when Patina closes
 - [Mouse](mouse.md): selection, panes, tabs, links
 - [Presentation mode](presentation-mode.md): mask addresses, names and secrets while sharing the screen
+- [Clipboard history](clipboard-history.md): copy one of Patina's recent copies again, kept in memory only
 
 ## SSH and hosts
 

@@ -3,7 +3,7 @@
 An administrator can limit Patina for every user of a machine with
 `/etc/patina/policy.toml`. Each section below covers one area: plugins and
 their repositories, rules, updates, SSH tunnels, the input editor, evidence
-logs, persistent sessions, shared ssh connections, tmux, the AI assistant, the
+logs, persistent sessions, shared ssh connections, tmux, the clipboard history, the AI assistant, the
 pane VPN, remote access and team libraries. The policy wins over the user's
 settings; what it holds is greyed out with "Set by the system policy", and
 Settings → Policy shows what applies.
@@ -244,6 +244,21 @@ enabled = true        # false: no "Connect with tmux"
   the integration off, never force it on.
 
 More in [tmux](tmux.md).
+
+## Clipboard history
+
+```toml
+[clipboard]
+history = true        # false: Patina keeps no history of its copies
+```
+
+- With `history = false` Patina keeps none of its copies in memory, and the
+  setting "Clipboard history" in Settings → Terminal shows "Set by the system
+  policy". Copying itself works as always.
+- A value that is not understood counts as `false`. The policy can only switch
+  the history off, never force it on.
+
+More in [Clipboard history](clipboard-history.md).
 
 ## AI assistant
 

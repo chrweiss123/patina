@@ -69,6 +69,7 @@
 - [Bookmarks and the scrollback](recording.md)
 - [Log highlighting](log-highlighting.md)
 - [Presentation mode](presentation-mode.md)
+- [Clipboard history](clipboard-history.md)
 
 # Look and feel
 

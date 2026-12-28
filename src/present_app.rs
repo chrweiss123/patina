@@ -133,18 +133,34 @@ impl App {
     }
 
     /// Puts terminal text into the clipboard (every copy of terminal text goes this way):
-    /// masked while the mode is on.
+    /// masked while the mode is on. The clipboard history keeps it (see `cliphistory_app.rs`).
     pub(crate) fn copy_to_clipboard(&self, text: String) -> Task<Message> {
+        self.write_clipboard(text, true)
+    }
+
+    /// [`App::copy_to_clipboard`] for a one-time code: never kept in the clipboard history.
+    pub(crate) fn copy_code_to_clipboard(&self, text: String) -> Task<Message> {
+        self.write_clipboard(text, false)
+    }
+
+    fn write_clipboard(&self, text: String, keep: bool) -> Task<Message> {
         let text = self.present_copy(text);
+        if keep {
+            self.clip_keep(&text);
+        }
         #[cfg(test)]
         self.present.copies.borrow_mut().push(text.clone());
         iced::clipboard::write(text)
     }
 
     /// Puts a selection into the primary selection (and the clipboard with copy-on-select,
-    /// see `terminal_settings::publish_selection`): masked while the mode is on.
+    /// see `terminal_settings::publish_selection`): masked while the mode is on. A copy to the
+    /// clipboard goes into the clipboard history too.
     pub(crate) fn copy_to_selection(&self, text: String, copy_on_select: bool) -> Task<Message> {
         let text = self.present_copy(text);
+        if copy_on_select {
+            self.clip_keep(&text);
+        }
         #[cfg(test)]
         self.present.copies.borrow_mut().push(text.clone());
         crate::terminal_settings::publish_selection(text, copy_on_select)
