@@ -93,7 +93,7 @@ is a plain shell again.
 
 The shell runs in a network namespace of its own with two devices: `lo` and
 `wg0` with the addresses of the profile. The only routes are the `AllowedIPs` of
-the peers. There is no other way out: while the tunnel is not up, or when it
+the peers. There is no other route out: while the tunnel is not up, or when it
 stops, nothing leaves the pane (no leak to the normal network).
 
 The encrypted WireGuard packets are sent by Patina itself, outside the namespace,
@@ -104,10 +104,24 @@ DNS inside the pane uses the `DNS` servers of the profile (and its search
 domains): the pane gets a `resolv.conf` of its own, only in its namespace; the
 real `/etc/resolv.conf` is never touched. The sockets of local resolvers
 (systemd-resolved, nscd, avahi) are hidden there, so no lookup goes around the
-tunnel. A profile without DNS servers resolves no names in the pane.
+tunnel; when they cannot be hidden, the shell does not start. A profile without
+DNS servers resolves no names in the pane.
 
 The shell runs as your user, with the same files and folders. `sudo` and other
 programs that change the user do not work inside (the namespace maps only your user).
+
+The namespace separates the network, not the files. A program in the pane can
+still talk to services outside it through socket files, and those connect by the
+normal network:
+
+- an ssh connection shared through `ControlMaster`/`ControlPath` in your ssh
+  configuration: `ssh host` in the pane reuses a connection to that host that is
+  already open outside the pane (start it with `ssh -o ControlPath=none host`);
+- a tmux or screen server started outside: `tmux attach` shows its shells, which
+  run outside the VPN;
+- the session bus (programs started through it, `systemd-run --user`) and
+  Patina itself (a `patina` started in the pane can open its window outside the
+  VPN).
 
 ## Status and errors
 
