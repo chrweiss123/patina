@@ -1175,7 +1175,11 @@ fn scroll_to_selected(table: &ui::Table, state: &mut TableState) -> Task<Message
         return Task::none();
     };
     let height = row_height(table);
-    let top = at as f32 * height;
+    // Unfolded rows above it are taller.
+    let top = state.lines[..at]
+        .iter()
+        .map(|line| extent(table, state, line, height))
+        .sum::<f32>();
     let view = state.view_height();
     let offset = if top < state.offset {
         top

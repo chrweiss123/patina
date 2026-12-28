@@ -1221,6 +1221,43 @@ fn api_4_rows_unfold_in_place_and_the_table_still_lays_out_only_what_is_in_view(
 }
 
 #[test]
+fn api_4_a_chosen_row_below_unfolded_rows_is_scrolled_into_view() {
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree_4(100));
+    for index in 0..10 {
+        let _ = app.update(panel_message(Msg::Expand(
+            "alarms".into(),
+            format!("r{index}"),
+        )));
+    }
+    let _ = app.update(panel_message(Msg::Scrolled("alarms".into(), 0, 300)));
+    let table = open(&app)
+        .tree
+        .as_ref()
+        .and_then(|shown| shown.table("alarms"))
+        .unwrap()
+        .clone();
+    let height = super::row_height(&table);
+    let unfolded = super::unfolded_height(&table, &table.rows[0]);
+    for (key, top) in [
+        ("r12", 12.0 * height + 10.0 * unfolded),
+        ("r3", 3.0 * height + 3.0 * unfolded),
+    ] {
+        let _ = app.update(panel_message(Msg::Select("alarms".into(), key.into())));
+        let state = &open(&app).tables["alarms"];
+        assert!(
+            state.offset <= top && top + height <= state.offset + 300.0,
+            "{key} at {top} is out of view at {}",
+            state.offset
+        );
+        if open(&app).calling.is_some() {
+            answer(&mut app, &json!({}));
+        }
+    }
+}
+
+#[test]
 fn api_4_a_row_with_nothing_to_unfold_any_more_takes_no_room_for_it() {
     let mut app = app_with(MANIFEST_4);
     let _ = app.open_plugin_panel("alarms", "list");
