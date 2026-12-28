@@ -52,6 +52,19 @@ pub(crate) struct TabRef {
 /// window forces it): rounding by one cell must not make tmux and Patina chase each other.
 const SIZE_STEP: u16 = 2;
 
+/// Largest side of a tmux pane's terminal: its scrollback grows with its width, so a flood into
+/// a pane of tmux's largest size (10,000 cells) would cost gigabytes. A larger pane (another
+/// client of tmux on a huge screen) is shown cut to this size.
+const MAX_PANE_SIDE: u16 = 1000;
+
+/// The terminal grid of a tmux pane of `columns` × `lines` cells.
+fn virtual_grid(columns: u16, lines: u16) -> GridSize {
+    GridSize {
+        columns: usize::from(columns.min(MAX_PANE_SIDE)),
+        lines: usize::from(lines.min(MAX_PANE_SIDE)),
+    }
+}
+
 /// The tmux connections of the app.
 #[derive(Default)]
 pub(crate) struct Tmux {
@@ -617,10 +630,7 @@ impl App {
         let mut made = Vec::new();
         let config = tmux_layout::configuration(&tree, &mut |pane| {
             let (columns, lines) = sizes.get(&pane).copied()?;
-            let size = GridSize {
-                columns: usize::from(columns),
-                lines: usize::from(lines),
-            };
+            let size = virtual_grid(columns, lines);
             let new = self.tmux_spawn(link, pane, size)?;
             self.count_unplaced(&new);
             made.push(new.id);
@@ -784,10 +794,7 @@ impl App {
             if present.contains(&pane) {
                 continue;
             }
-            let size = GridSize {
-                columns: usize::from(columns),
-                lines: usize::from(lines),
-            };
+            let size = virtual_grid(columns, lines);
             if let Some(new) = self.tmux_spawn(link, pane, size) {
                 made.push(new.id);
                 fresh.insert(pane, new);
@@ -852,11 +859,10 @@ impl App {
                 continue;
             };
             let current = pane.session.window_size();
-            if (current.num_cols, current.num_lines) != (columns, lines) {
-                let grid = GridSize {
-                    columns: usize::from(columns),
-                    lines: usize::from(lines),
-                };
+            let grid = virtual_grid(columns, lines);
+            if (usize::from(current.num_cols), usize::from(current.num_lines))
+                != (grid.columns, grid.lines)
+            {
                 let own = pane.metrics(metrics);
                 pane.resize_grid(grid, own);
             }
@@ -1341,6 +1347,26 @@ mod tests {
     use crate::policy::Policy;
     use crate::test_dir::TempDir;
     use crate::test_env::key_press as press;
+
+    #[test]
+    fn huge_tmux_panes_get_a_terminal_of_bounded_size() {
+        // Scrollback grows with the width: a flood into a pane of tmux's 10,000 columns would
+        // cost gigabytes.
+        assert_eq!(
+            virtual_grid(10_000, 5_000),
+            GridSize {
+                columns: 1000,
+                lines: 1000,
+            }
+        );
+        assert_eq!(
+            virtual_grid(80, 24),
+            GridSize {
+                columns: 80,
+                lines: 24,
+            }
+        );
+    }
 
     /// A layout as tmux writes it (with its checksum).
     fn layout(body: &str) -> String {
