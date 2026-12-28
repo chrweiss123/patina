@@ -1354,6 +1354,54 @@ fn api_4_typing_reaches_the_plugin_after_a_pause() {
     assert_eq!(changes(&app), 2, "the typing went out with the choice");
 }
 
+#[test]
+fn api_4_typing_in_one_form_is_not_lost_to_a_change_in_another() {
+    let forms = json!({"panel": [
+        {"type": "form", "id": "f", "live": true, "fields": [{"id": "q", "type": "text", "label": "Search"}]},
+        {"type": "form", "id": "g", "live": true, "fields": [
+            {"id": "on", "type": "switch", "label": "On"},
+            {"id": "name", "type": "text", "label": "Name"},
+        ]},
+    ]});
+    let changes = |app: &App, form: &str| -> Vec<Value> {
+        sent(app)
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Form(value) if value["event"] == "form_change" && value["form"] == form => {
+                    Some(value["values"].clone())
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let edit = |app: &mut App, form: &str, message: FormMsg| {
+        let _ = app.update(panel_message(Msg::Form(form.into(), FormMessage(message))));
+        while open(app).calling.is_some() {
+            answer(app, &json!({}));
+        }
+    };
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &forms);
+    // Typing in one form, then a switch in the other before the pause is over.
+    edit(&mut app, "f", FormMsg::Edit(vec![0], "db-".into()));
+    edit(&mut app, "g", FormMsg::Switch(vec![0], true));
+    assert_eq!(changes(&app, "f"), [json!({"q": "db-"})], "the typing still goes out");
+    assert_eq!(changes(&app, "g"), [json!({"on": true, "name": ""})]);
+    // Typing in one form, then in the other: each form's last typing reaches the plugin.
+    edit(&mut app, "f", FormMsg::Edit(vec![0], "db-1".into()));
+    edit(&mut app, "g", FormMsg::Edit(vec![1], "x".into()));
+    let _ = app.update(panel_message(Msg::FormDue(open(&app).form_edit)));
+    while open(&app).calling.is_some() {
+        answer(&mut app, &json!({}));
+    }
+    assert_eq!(changes(&app, "f").last(), Some(&json!({"q": "db-1"})));
+    assert_eq!(
+        changes(&app, "g").last(),
+        Some(&json!({"on": true, "name": "x"}))
+    );
+}
+
 /// API 1 to 3 plugins run as before: the keys of API 4 in a tree are not read, its colours and
 /// actions are refused, and typing in a live form goes out at once.
 #[test]

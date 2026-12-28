@@ -957,18 +957,34 @@ impl App {
                 // API 4: typing reaches the plugin after a pause, not with every key.
                 let change = matches!(&event, Event::Form(value)
                     if value.get("event") == Some(&serde_json::Value::from("form_change")));
+                // The typing waiting in another form goes out now: this event lacks its values.
+                let form_of = |event: &Event| match event {
+                    Event::Form(value) => value.get("form").cloned(),
+                    _ => None,
+                };
+                let other = open
+                    .form_typed
+                    .take_if(|(_, waiting)| form_of(waiting) != form_of(&event))
+                    .map(|(_, waiting)| waiting);
+                let first = other.map_or_else(Task::none, |other| self.plugin_panel_event(other));
+                let Some(open) = self.w.plugin_panel.open.as_mut() else {
+                    return first;
+                };
                 if v4 && typed && change {
                     open.form_edit += 1;
                     let edit = open.form_edit;
                     open.form_typed = Some((edit, event));
-                    return Task::perform(
-                        updater::blocking(|| std::thread::sleep(DEBOUNCE)),
-                        move |_| panel_message(Msg::FormDue(edit)),
-                    );
+                    return Task::batch([
+                        first,
+                        Task::perform(
+                            updater::blocking(|| std::thread::sleep(DEBOUNCE)),
+                            move |_| panel_message(Msg::FormDue(edit)),
+                        ),
+                    ]);
                 }
                 // Anything else of the form says more than the typing before it.
                 open.form_typed = None;
-                return self.plugin_panel_event(event);
+                return Task::batch([first, self.plugin_panel_event(event)]);
             }
         }
         Task::none()
