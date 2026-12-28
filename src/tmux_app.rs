@@ -860,8 +860,10 @@ impl App {
             };
             let current = pane.session.window_size();
             let grid = virtual_grid(columns, lines);
-            if (usize::from(current.num_cols), usize::from(current.num_lines))
-                != (grid.columns, grid.lines)
+            if (
+                usize::from(current.num_cols),
+                usize::from(current.num_lines),
+            ) != (grid.columns, grid.lines)
             {
                 let own = pane.metrics(metrics);
                 pane.resize_grid(grid, own);
