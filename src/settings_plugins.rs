@@ -1443,10 +1443,10 @@ fn plugin_page<'a>(state: &'a State, form: &'a Form, row: &'a Row) -> Element<'a
         (Tab::Log, tr("Log").to_owned()),
     ];
     // Built in reading order: the keyboard's stops follow the order the controls are made in.
-    let mut sections = vec![
-        form::head(row),
-        segmented_of(tabs, state.tab, |tab| msg(Msg::Tab(tab))),
-    ];
+    let mut sections = vec![form::head(row)];
+    // Why it does not run, seen from every tab.
+    sections.extend(state_hints(row));
+    sections.push(segmented_of(tabs, state.tab, |tab| msg(Msg::Tab(tab))));
     sections.push(match state.tab {
         Tab::Overview => about_section(state, row),
         Tab::Settings => form::settings_section(state, form, row).unwrap_or_else(|| {
@@ -1865,7 +1865,6 @@ fn about_section<'a>(state: &State, row: &'a Row) -> Element<'a, Message> {
         )),
         text(row.description.clone()).size(dim::font_ui()).into(),
     ];
-    rows.extend(state_hints(row));
     rows.push(muted(fill(
         tr("Source: {source}"),
         &[("source", &row.source.label())],
@@ -3857,6 +3856,55 @@ label = "Name"
         short.set_data(data);
         let (_, page) = laid_out(&short);
         assert_eq!(long.height, page.height);
+    }
+
+    #[test]
+    fn why_a_plugin_does_not_run_shows_on_every_tab_of_its_page() {
+        let settings = Settings::default();
+        let mut failed = fields_row();
+        failed.state = RowState::Failed("broken".into());
+        let mut suspended = row("halted");
+        suspended.state = RowState::Suspended;
+        let mut blocked = row("banned");
+        blocked.blocked = true;
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            rows: vec![failed, suspended],
+            ..Snapshot::default()
+        });
+        let shown = |state: &State| {
+            crate::present_view::start_recording();
+            drop(view(state, &settings));
+            crate::present_view::take_shown()
+        };
+        let hints = [
+            (
+                "feed",
+                fill(tr("Could not be loaded: {error}"), &[("error", "broken")]),
+            ),
+            (
+                "halted",
+                tr("Stopped after repeated errors. Switch it off and on again to restart it.")
+                    .to_owned(),
+            ),
+        ];
+        for (name, hint) in hints {
+            let _ = state.update(Msg::OpenSettings(name.into()));
+            for tab in [Tab::Overview, Tab::Settings, Tab::Rights, Tab::Log] {
+                let _ = state.update(Msg::Tab(tab));
+                let texts = shown(&state);
+                let count = texts.iter().filter(|text| **text == hint).count();
+                assert_eq!(count, 1, "{name} on {tab:?}: {texts:?}");
+            }
+        }
+        // A plugin the policy does not allow has no page; its tile says why.
+        state.set_data(Snapshot {
+            rows: vec![blocked],
+            ..Snapshot::default()
+        });
+        let _ = state.update(Msg::CloseSettings);
+        let _ = state.update(Msg::OpenSettings("banned".into()));
+        assert!(state.form.is_none());
     }
 
     #[test]
