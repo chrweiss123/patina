@@ -409,6 +409,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Regel „{rule}“: Ein Wert enthält einen Backslash, ein einfaches Anführungszeichen, einen Backtick, $( oder ${ oder beginnt mit einem Bindestrich, darum wurde kein Befehl gebaut.",
     ),
     (
+        "The system policy does not allow rules from plugins: this rule does not run.",
+        "Die Systemrichtlinie erlaubt keine Regeln aus Plugins: Diese Regel läuft nicht.",
+    ),
+    (
         "The pattern took too long on this output and was stopped.",
         "Das Muster hat für diese Ausgabe zu lange gebraucht und wurde abgebrochen.",
     ),
