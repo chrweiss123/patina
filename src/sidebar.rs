@@ -195,10 +195,7 @@ impl App {
             self.close_sidebar();
             return Task::none();
         }
-        self.w.sidebar.open = Some(panel);
-        self.w.sidebar.focused = true;
-        // The keys leave any text field (the input line, a search bar keeps its text).
-        self.w.input_line_focused = false;
+        self.focus_sidebar(panel);
         match panel {
             Panel::Runbooks => self.runbooks_opened(),
             Panel::Hosts => return self.cockpit_opened(),
@@ -212,8 +209,16 @@ impl App {
         crate::focus::release_text()
     }
 
-    fn close_sidebar(&mut self) {
+    pub(crate) fn close_sidebar(&mut self) {
         self.w.sidebar = Slot::default();
+    }
+
+    /// Shows `panel` with the keyboard in the sidebar.
+    pub(crate) fn focus_sidebar(&mut self, panel: Panel) {
+        self.w.sidebar.open = Some(panel);
+        self.w.sidebar.focused = true;
+        // The keys leave any text field (the input line, a search bar keeps its text).
+        self.w.input_line_focused = false;
     }
 
     pub(crate) fn sidebar_message(&mut self, message: Msg) -> Task<Message> {

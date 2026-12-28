@@ -73,6 +73,7 @@ pub struct State {
 }
 
 /// One plugin sidebar and what the user did in it.
+#[derive(Default)]
 pub struct Open {
     pub plugin: String,
     pub panel: String,
@@ -102,18 +103,7 @@ impl Open {
         Open {
             plugin: plugin.to_owned(),
             panel: panel.to_owned(),
-            tree: None,
-            error: None,
-            calling: None,
-            calling_user: false,
-            redirected: false,
-            calling_redirect: false,
-            queue: VecDeque::new(),
-            tables: HashMap::new(),
-            forms: HashMap::new(),
-            filter_edit: 0,
-            #[cfg(test)]
-            sent: Vec::new(),
+            ..Open::default()
         }
     }
 
@@ -216,6 +206,17 @@ pub struct TableState {
     /// The order and selection of the plugin's last tree.
     plugin_sort: Option<Sort>,
     plugin_selected: Option<String>,
+}
+
+impl TableState {
+    /// The table's last reported height, or [`FIRST_HEIGHT`] before it reported one.
+    fn view_height(&self) -> f32 {
+        if self.height > 0.0 {
+            self.height
+        } else {
+            FIRST_HEIGHT
+        }
+    }
 }
 
 /// A message of a form. `sidebar::Msg` compares messages; a form's message never needs to
@@ -335,9 +336,7 @@ impl App {
             self.show_toast(why);
             return Task::none();
         }
-        self.w.sidebar.open = Some(Panel::Plugin);
-        self.w.sidebar.focused = true;
-        self.w.input_line_focused = false;
+        self.focus_sidebar(Panel::Plugin);
         let state = &mut self.w.plugin_panel;
         if !state
             .open
@@ -357,7 +356,7 @@ impl App {
     /// The palette entry of a sidebar: shows it, or hides it when it is shown.
     pub(crate) fn toggle_plugin_panel(&mut self, plugin: &str, panel: &str) -> Task<Message> {
         if self.plugin_panel_shown(plugin, panel) {
-            self.w.sidebar = sidebar::Slot::default();
+            self.close_sidebar();
             return Task::none();
         }
         self.open_plugin_panel(plugin, panel)
@@ -377,7 +376,7 @@ impl App {
     /// last, or the only one there is, or lets the palette offer them all.
     pub(crate) fn plugin_panel_shortcut(&mut self) -> Task<Message> {
         if self.w.sidebar.shows(Panel::Plugin) {
-            self.w.sidebar = sidebar::Slot::default();
+            self.close_sidebar();
             return Task::none();
         }
         let entries = self.plugin_panel_entries();
@@ -472,6 +471,20 @@ impl App {
         })
     }
 
+    /// A call of the open sidebar failed: its hint shows `message`, the next event goes out.
+    fn plugin_panel_failed(
+        &mut self,
+        plugin: &str,
+        message: String,
+        failure: bool,
+    ) -> Task<Message> {
+        if let Some(open) = self.w.plugin_panel.open.as_mut() {
+            open.error = Some(message.clone());
+        }
+        let failed = self.plugin_failed(plugin, Kind::Panel, None, &message, failure);
+        Task::batch([failed, self.plugin_panel_next()])
+    }
+
     fn plugin_panel_answer(
         &mut self,
         call: u64,
@@ -489,17 +502,16 @@ impl App {
         open.calling = None;
         let user = open.calling_user;
         let redirect = open.calling_redirect;
-        let running = self
-            .plugins
-            .find(plugin)
-            .is_some_and(|found| found.state == crate::plugin_app::State::Running);
-        if load != self.plugins.generation || !running {
+        let running = self.plugins.find_running(plugin);
+        let Some((api, min)) = running
+            .filter(|_| load == self.plugins.generation)
+            .map(|found| {
+                let manifest = &found.installed.manifest;
+                (manifest.api, manifest.timer_min_interval)
+            })
+        else {
             return self.plugin_panel_next();
-        }
-        let (api, min) = self.plugins.find(plugin).map_or((0, 0), |found| {
-            let manifest = &found.installed.manifest;
-            (manifest.api, manifest.timer_min_interval)
-        });
+        };
         let parsed = match result {
             // A file to save or open (API 3) only from an event the user started.
             Ok(bytes) => ui::parse_answer(bytes).and_then(|answer| {
@@ -518,28 +530,17 @@ impl App {
                 return self.plugin_panel_next();
             }
             Err(error) => {
-                let message = error.message();
-                if let Some(open) = self.w.plugin_panel.open.as_mut() {
-                    open.error = Some(message.clone());
-                }
-                let failure = error.is_plugin_failure();
-                let failed = self.plugin_failed(plugin, Kind::Panel, None, &message, failure);
-                return Task::batch([failed, self.plugin_panel_next()]);
+                return self.plugin_panel_failed(plugin, error.message(), error.is_plugin_failure())
             }
         };
         let (answer, ask) = match parsed {
             Ok(parsed) => parsed,
             Err(error) => {
-                let message = error.message();
-                if let Some(open) = self.w.plugin_panel.open.as_mut() {
-                    open.error = Some(message.clone());
-                }
                 let failure = matches!(error, OutputError::Invalid(_));
-                let failed = self.plugin_failed(plugin, Kind::Panel, None, &message, failure);
-                return Task::batch([failed, self.plugin_panel_next()]);
+                return self.plugin_panel_failed(plugin, error.message(), failure);
             }
         };
-        if let Some(found) = self.plugins.list.iter_mut().find(|p| p.name() == plugin) {
+        if let Some(found) = self.plugins.find_mut(plugin) {
             found.failures.record(false);
         }
         self.plugins.record(plugin, Right::Panel, None, Outcome::Ok);
@@ -738,11 +739,11 @@ impl App {
                     return Task::none();
                 };
                 // A late edit from the field of an older tree: this table has no field now.
-                let search = open
+                let (search, events) = open
                     .tree
                     .as_ref()
                     .and_then(|tree| tree.table(&table))
-                    .is_some_and(|found| found.search);
+                    .map_or((false, false), |found| (found.search, found.filter_events));
                 let Some(state) = open.tables.get_mut(&table).filter(|_| search) else {
                     return Task::none();
                 };
@@ -750,18 +751,7 @@ impl App {
                 state.offset = 0.0;
                 open.rearrange(&table);
                 // The table itself to the top too: its rows are laid out from there now.
-                let top = iced::widget::operation::scroll_to(
-                    scroll_id(&table),
-                    iced::widget::operation::AbsoluteOffset {
-                        x: None,
-                        y: Some(0.0),
-                    },
-                );
-                let events = open
-                    .tree
-                    .as_ref()
-                    .and_then(|tree| tree.table(&table))
-                    .is_some_and(|found| found.filter_events);
+                let top = scroll_table(&table, 0.0);
                 if events {
                     open.filter_edit += 1;
                     let edit = open.filter_edit;
@@ -1004,11 +994,7 @@ fn scroll_to_selected(table: &ui::Table, state: &mut TableState) -> Task<Message
     };
     let height = line_height();
     let top = at as f32 * height;
-    let view = if state.height > 0.0 {
-        state.height
-    } else {
-        FIRST_HEIGHT
-    };
+    let view = state.view_height();
     let offset = if top < state.offset {
         top
     } else if top + height > state.offset + view {
@@ -1017,11 +1003,16 @@ fn scroll_to_selected(table: &ui::Table, state: &mut TableState) -> Task<Message
         return Task::none();
     };
     state.offset = offset;
+    scroll_table(&table.id, offset)
+}
+
+/// Scrolls `table` so that `y` is at its top.
+fn scroll_table(table: &str, y: f32) -> Task<Message> {
     iced::widget::operation::scroll_to(
-        scroll_id(&table.id),
+        scroll_id(table),
         iced::widget::operation::AbsoluteOffset {
             x: None,
-            y: Some(offset),
+            y: Some(y),
         },
     )
 }
@@ -1242,7 +1233,7 @@ fn table_view<'a>(open: &'a Open, table: &'a ui::Table, top: bool) -> Element<'a
             Length::Fixed(dim::scaled(NESTED_HEIGHT))
         });
     parts.push(list.into());
-    if total > 0 && state.lines.len() != table.rows.len() + groups_shown(state) {
+    if total > 0 && rows_shown(state) != table.rows.len() {
         parts.push(overlay::hint(fill(
             tr("{shown} of {count}"),
             &[
@@ -1272,18 +1263,10 @@ fn rows_shown(state: &TableState) -> usize {
         .count()
 }
 
-fn groups_shown(state: &TableState) -> usize {
-    state.lines.len() - rows_shown(state)
-}
-
 /// The lines to lay out: those in view (by the table's last reported scroll position and
 /// height) and [`OVERSCAN`] more on each side.
 fn visible_range(state: &TableState, total: usize, height: f32) -> (usize, usize) {
-    let view = if state.height > 0.0 {
-        state.height
-    } else {
-        FIRST_HEIGHT
-    };
+    let view = state.view_height();
     let first = ((state.offset / height) as usize)
         .saturating_sub(OVERSCAN)
         .min(total);
