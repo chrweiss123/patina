@@ -398,11 +398,11 @@ mod tests {
         assert!(item.clickable);
         let _ = app.plugin_display_message(Msg::HeaderClick("alarms".into()));
         assert!(running(&mut app), "the click runs the command");
-        // It stays until it changes; with secs it goes when they are over.
+        // It stays until it changes; with secs it goes when they are over. (HEADER_MAX changes
+        // a second: a pause after every second answer.)
         let later = std::time::Instant::now() + std::time::Duration::from_secs(3600);
         app.sync_plugin_items(later);
         assert_eq!(app.w.plugin_items.len(), 1, "no time limit");
-        std::thread::sleep(std::time::Duration::from_millis(1100));
         answer(
             &mut app,
             "alarms",
@@ -421,7 +421,6 @@ mod tests {
             r#"{"actions":[{"header":{"text":"x"}}]}"#,
         );
         assert_eq!(app.w.plugin_items.len(), 1);
-        std::thread::sleep(std::time::Duration::from_millis(1100));
         answer(
             &mut app,
             "alarms",

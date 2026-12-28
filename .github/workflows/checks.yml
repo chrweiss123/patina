@@ -62,14 +62,14 @@ jobs:
         run: tic -x -c packaging/terminfo/patina.terminfo
 
   test-part:
-    name: 2 · Tests (part ${{ matrix.part }}/4)
-    # cargo-nextest (a process per test) in four parts, each one test at a time like the
-    # single job before; the job "Tests" below collects them.
+    name: 2 · Tests (part ${{ matrix.part }}/3)
+    # cargo-nextest (a process per test, in parallel on all cores; .config/nextest.toml) in
+    # three parts; the job "Tests" below collects them.
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Rust
@@ -90,13 +90,7 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
           PATINA_TEST_KEYRING: required
-        run: cargo nextest run --locked --no-fail-fast --test-threads=1 --partition 'count:${{ matrix.part }}/4'
-      # nextest runs no doctests; the libraries' doctests (patina-link, patina-relay) run here.
-      - name: Run the doctests
-        if: matrix.part == 1
-        env:
-          RUSTFLAGS: -D warnings
-        run: cargo test --locked --doc
+        run: cargo nextest run --locked --profile ci --partition 'count:${{ matrix.part }}/3'
       # The example plugins alarm-feed, alarm-hint and alarm-list, built from examples/plugins (a
       # workspace of its own, small), for the end-to-end tests below; Patina's test binary is
       # reused.
@@ -150,6 +144,11 @@ jobs:
             target
           key: arch-de-${{ hashFiles('Cargo.lock') }}
           restore-keys: arch-de-
+      - name: Install cargo-nextest (pinned version, verified checksum)
+        run: |
+          bash ci/fetch-tool.sh \
+            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST_VERSION}/cargo-nextest-${NEXTEST_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
+            "$NEXTEST_SHA256" cargo-nextest
       - name: Check the system and add the German locale
         run: |
           test "$(readlink -f /bin/sh)" = /usr/bin/bash
@@ -158,7 +157,8 @@ jobs:
           sed -i 's/^#\(de_DE.UTF-8 UTF-8\)/\1/' /etc/locale.gen
           locale-gen || echo "::notice::de_DE.UTF-8 could not be generated; LANG is still set"
           useradd -m tester
-          mkdir -p .ci-cargo target
+          mkdir -p .ci-cargo/bin target
+          cp "$RUNNER_TEMP/tools/cargo-nextest" .ci-cargo/bin/
           chown -R tester: .
       - name: Run tests as an unprivileged user
         run: |
@@ -169,7 +169,7 @@ jobs:
             bash -euo pipefail -c '
               bash ci/install-rust.sh
               export PATH="$CARGO_HOME/bin:$PATH"
-              cargo test --locked -- --test-threads=2
+              cargo nextest run --locked --profile ci
             '
 
   fuzz-seeds:

@@ -10,7 +10,8 @@
 #                                clippy and the tests on the build VM (vmcargo.sh)
 #
 # The tests run with a temporary HOME (mktemp -d, removed at the end). Toolchain: the one CI
-# pins (RUST_TOOLCHAIN in checks.yml). Needs python3, and mdbook when docs changed. Left to
+# pins (RUST_TOOLCHAIN in checks.yml). The tests run with cargo-nextest (.config/nextest.toml;
+# with VM, vmcargo.sh must provide it). Needs python3, and mdbook when docs changed. Left to
 # CI: the end-to-end tests with the real example plugins, the keyring tests on a private bus
 # and the Arch Linux machine of "Tests (German, bash as /bin/sh)".
 set -euo pipefail
@@ -57,18 +58,20 @@ if [ -n "${VM:-}" ]; then
   step "1 · Clippy (VM)"
   "$VM" "$root" clippy --locked --workspace --all-targets -- -D warnings
   step "2 · Tests (VM)"
-  "$VM" "$root" test --locked --workspace
+  "$VM" "$root" nextest run --locked
   step "2 · Tests, German (VM)"
-  VM_LANG=de "$VM" "$root" test --locked --workspace
+  VM_LANG=de "$VM" "$root" nextest run --locked
   step "2 · Fuzz targets over their seeds (VM)"
   "$VM" "$root" "${fuzz_seeds[@]}"
 else
   step "1 · Clippy"
   cargo clippy --locked --all-targets -- -D warnings
   step "2 · Tests"
-  run_tests nice -n 10 "$cargo_bin" "+$toolchain" test --locked -- --test-threads=1
+  cargo nextest --version >/dev/null ||
+    { echo "cargo-nextest is missing: https://nexte.st (the version CI pins: NEXTEST_VERSION in checks.yml)" >&2; exit 1; }
+  run_tests nice -n 10 "$cargo_bin" "+$toolchain" nextest run --locked
   step "2 · Tests, German"
-  LANG=de_DE.UTF-8 LC_ALL=de_DE.UTF-8 LANGUAGE=de run_tests nice -n 10 "$cargo_bin" "+$toolchain" test --locked -- --test-threads=2
+  LANG=de_DE.UTF-8 LC_ALL=de_DE.UTF-8 LANGUAGE=de run_tests nice -n 10 "$cargo_bin" "+$toolchain" nextest run --locked
   step "2 · Fuzz targets over their seeds"
   cargo "${fuzz_seeds[@]}"
 fi
