@@ -2169,31 +2169,23 @@ impl App {
             .collect();
         let windows: Vec<_> = wins.iter().map(|win| win.snap()).collect();
         let active = windows.first().map_or(0, |window| window.active);
-        let snapshot = session_state::Snapshot::new(active, tabs).with_windows(windows);
         // tmux tabs are tmux's to keep (see `tmux_app.rs`).
         let keep: Vec<bool> = wins
             .iter()
             .flat_map(|win| &win.tabs)
             .map(Tab::kept)
             .collect();
-        if keep.contains(&false) {
-            snapshot.keep_tabs(&keep)
-        } else {
-            snapshot
-        }
+        session_state::Snapshot::new(active, tabs)
+            .with_windows(windows)
+            .keep_tabs(&keep)
     }
 
     /// The tabs of the acting window only (a copy of a tab, "Save window as layout").
     fn window_snapshot(&self) -> session_state::Snapshot {
         let tabs = self.w.tabs.iter().map(Self::tab_snap).collect();
-        let snapshot = session_state::Snapshot::new(self.w.active, tabs);
         // tmux tabs are tmux's to keep (see `tmux_app.rs`).
         let keep: Vec<bool> = self.w.tabs.iter().map(Tab::kept).collect();
-        if keep.contains(&false) {
-            snapshot.keep_tabs(&keep)
-        } else {
-            snapshot
-        }
+        session_state::Snapshot::new(self.w.active, tabs).keep_tabs(&keep)
     }
 
     /// What the session keeps of `tab`.
