@@ -273,18 +273,13 @@ impl Form {
     }
 }
 
-/// A shown value: one line, control and invisible characters removed, cut.
-fn shown(text: &str, max: usize) -> String {
-    one_line_max(text, max)
-}
-
 /// What the rule does, in a few words (also the "Would …" of the dry run).
 fn action_text(spec: &Spec) -> String {
-    let command = || shown(&spec.command, SUMMARY_CHARS);
+    let command = || one_line_max(&spec.command, SUMMARY_CHARS);
     match spec.action_kind() {
         Some(ActionKind::Notice) => fill(
             tr("show the notice “{text}”"),
-            &[("text", &shown(&spec.message, SUMMARY_CHARS))],
+            &[("text", &one_line_max(&spec.message, SUMMARY_CHARS))],
         ),
         Some(ActionKind::Mark) => match MarkTarget::from_id(&spec.mark) {
             Some(MarkTarget::Pane) => tr("mark the pane").to_owned(),
@@ -294,7 +289,7 @@ fn action_text(spec: &Spec) -> String {
         Some(ActionKind::HostNote) => tr("show the host note").to_owned(),
         Some(ActionKind::Suggest) if spec.command.is_empty() => fill(
             tr("suggest the snippet “{name}”"),
-            &[("name", &shown(&spec.snippet, SUMMARY_CHARS))],
+            &[("name", &one_line_max(&spec.snippet, SUMMARY_CHARS))],
         ),
         Some(ActionKind::Suggest) => fill(tr("suggest “{command}”"), &[("command", &command())]),
         Some(ActionKind::Run) => fill(
@@ -303,15 +298,15 @@ fn action_text(spec: &Spec) -> String {
         ),
         Some(ActionKind::Plugin) => fill(
             tr("call the plugin “{plugin}”"),
-            &[("plugin", &shown(&spec.plugin, SUMMARY_CHARS))],
+            &[("plugin", &one_line_max(&spec.plugin, SUMMARY_CHARS))],
         ),
-        None => shown(&spec.action, SUMMARY_CHARS),
+        None => one_line_max(&spec.action, SUMMARY_CHARS),
     }
 }
 
 /// One line about a rule: when it fires, where, and what it does.
 pub fn summary(spec: &Spec) -> String {
-    let pattern = || shown(&spec.pattern, SUMMARY_CHARS);
+    let pattern = || one_line_max(&spec.pattern, SUMMARY_CHARS);
     let when = match spec.trigger_kind() {
         Some(TriggerKind::Output) if spec.regex => fill(
             tr("When the output matches /{pattern}/"),
@@ -323,7 +318,7 @@ pub fn summary(spec: &Spec) -> String {
         ),
         Some(TriggerKind::CommandEnd) if !spec.exit.is_empty() => fill(
             tr("When a command ends with exit code {exit}"),
-            &[("exit", &shown(&spec.exit, SUMMARY_CHARS))],
+            &[("exit", &one_line_max(&spec.exit, SUMMARY_CHARS))],
         ),
         Some(TriggerKind::CommandEnd) => tr("When a command ends").to_owned(),
         Some(TriggerKind::Connection) => match ConnEvent::from_id(&spec.event) {
@@ -333,9 +328,9 @@ pub fn summary(spec: &Spec) -> String {
         },
         Some(TriggerKind::Channel) => fill(
             tr("When “{channel}” gets data"),
-            &[("channel", &shown(&spec.channel, SUMMARY_CHARS))],
+            &[("channel", &one_line_max(&spec.channel, SUMMARY_CHARS))],
         ),
-        None => shown(&spec.trigger, SUMMARY_CHARS),
+        None => one_line_max(&spec.trigger, SUMMARY_CHARS),
     };
     let mut text = when;
     if spec.trigger_kind() != Some(TriggerKind::Channel) {
@@ -350,7 +345,10 @@ pub fn summary(spec: &Spec) -> String {
             text += " · ";
             text += &fill(
                 tr("on {hosts}"),
-                &[("hosts", &shown(&spec.hosts.join(", "), SUMMARY_CHARS))],
+                &[(
+                    "hosts",
+                    &one_line_max(&spec.hosts.join(", "), SUMMARY_CHARS),
+                )],
             );
         }
     }
@@ -383,14 +381,14 @@ impl BlockInfo {
     pub fn label(&self) -> String {
         let mut text = fill(
             tr("“{command}”"),
-            &[("command", &shown(&self.command, SUMMARY_CHARS))],
+            &[("command", &one_line_max(&self.command, SUMMARY_CHARS))],
         );
         if let Some(exit) = self.exit {
             text += " · ";
             text += &fill(tr("exit {code}"), &[("code", &exit.to_string())]);
         }
         text += " · ";
-        text += &shown(&self.pane, SUMMARY_CHARS);
+        text += &one_line_max(&self.pane, SUMMARY_CHARS);
         text
     }
 }
@@ -477,7 +475,7 @@ pub fn dry_run(spec: &Spec, block: &BlockInfo, env: &DryEnv) -> DryRun {
     let verdict = match values.0.get("match") {
         Some(found) => fill(
             tr("Match: “{text}”"),
-            &[("text", &shown(found, MATCH_CHARS))],
+            &[("text", &one_line_max(found, MATCH_CHARS))],
         ),
         None => tr("The rule fires for this block.").to_owned(),
     };
@@ -503,7 +501,7 @@ pub fn dry_run(spec: &Spec, block: &BlockInfo, env: &DryEnv) -> DryRun {
                 None => {
                     out.notes.push(fill(
                         tr("The snippet “{snippet}” was not found: nothing would be suggested."),
-                        &[("snippet", &shown(&spec.snippet, MATCH_CHARS))],
+                        &[("snippet", &one_line_max(&spec.snippet, MATCH_CHARS))],
                     ));
                     return out;
                 }
@@ -514,7 +512,7 @@ pub fn dry_run(spec: &Spec, block: &BlockInfo, env: &DryEnv) -> DryRun {
     for name in crate::snippets::placeholders(&command) {
         if let Some(value) = values.0.get(&name) {
             let quoted = template::shell_quote(&template::clean_value(value).0);
-            out.values.push((name, shown(&quoted, MATCH_CHARS)));
+            out.values.push((name, one_line_max(&quoted, MATCH_CHARS)));
         }
     }
     let rendered = match template::render(&command, &values) {
