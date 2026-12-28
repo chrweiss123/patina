@@ -412,7 +412,10 @@ fn check_program(program: &str, args: &[&str]) -> Result<(), Refusal> {
             // `/T[EMPORARY]`, abbreviated at will and in any case.
             let windows = |arg: &str| {
                 let arg = arg.to_ascii_lowercase();
-                arg.len() > 1 && ["/output", "/temporary"].iter().any(|o| o.starts_with(&arg))
+                arg.len() > 1
+                    && ["/output", "/temporary"]
+                        .iter()
+                        .any(|o| o.starts_with(&arg))
             };
             match args.iter().find(|arg| {
                 long_forbidden(arg, &LONG) || short_holds(arg, &['o', 'T']) || windows(arg)
