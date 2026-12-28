@@ -66,7 +66,8 @@ const LINK_OPTIONS: [&str; 9] = [
 ];
 /// How long tmux has to answer the version question.
 const ANSWER_DEADLINE: Duration = if cfg!(test) {
-    Duration::from_millis(800)
+    // The fakes are shell scripts: on a busy test machine their start alone took over 800 ms.
+    Duration::from_secs(5)
 } else {
     Duration::from_secs(30)
 };
@@ -1074,11 +1075,11 @@ mod tests {
     #[test]
     fn a_silent_host_ends_without_answer_and_the_child_goes() {
         let dir = TempDir::for_programs();
-        let program = fake(&dir, "echo $$ > \"$(dirname \"$0\")/pid\"\nexec sleep 5\n");
+        let program = fake(&dir, "echo $$ > \"$(dirname \"$0\")/pid\"\nexec sleep 60\n");
         let started = Instant::now();
         let (_link, rx) = Link::start(&program, &[]).unwrap();
         assert_eq!(ended(&all_events(rx)), End::NoAnswer);
-        assert!(started.elapsed() < Duration::from_secs(4));
+        assert!(started.elapsed() < Duration::from_secs(30));
         let pid: i32 = std::fs::read_to_string(dir.join("pid"))
             .unwrap()
             .trim()
