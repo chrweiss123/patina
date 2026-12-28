@@ -1243,13 +1243,19 @@ mod tests {
             custom,
             ..Options::default()
         });
+        let whole = |text: &str| {
+            vec![Range {
+                start: 0,
+                end: text.len(),
+            }]
+        };
         let begin = format!(
             "-----BEGIN OPENSSH PRIVATE KEY----- {}",
             "a".repeat(crate::rules::engine::MAX_SCAN_BYTES)
         );
-        assert_eq!(redactor.ranges(&begin), [0..begin.len()]);
+        assert_eq!(redactor.ranges(&begin), whole(&begin));
         // The search gave up on the begin line: the body after it is hidden all the same.
         let body = "b3BlbnNzaC1rZXktdjEAAAAA";
-        assert_eq!(redactor.ranges(body), [0..body.len()]);
+        assert_eq!(redactor.ranges(body), whole(body));
     }
 }
