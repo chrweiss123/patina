@@ -23,6 +23,8 @@ mod case_app;
 mod case_card;
 mod changelog;
 mod cleantext;
+mod cliphistory;
+mod cliphistory_app;
 mod clock;
 mod cockpit;
 mod cockpit_app;
@@ -66,6 +68,8 @@ mod graphics;
 mod group;
 mod group_app;
 mod guard;
+mod host_info;
+mod host_info_app;
 mod hostcopy;
 mod hostcopy_app;
 mod hostdialog;
@@ -225,6 +229,7 @@ mod test_https;
 mod theme;
 mod themefile;
 mod ticker;
+mod timestamp;
 mod tip;
 mod titlebar;
 mod tmux_app;
@@ -237,6 +242,7 @@ mod transfer_app;
 mod tunnel_app;
 mod tunnel_list;
 mod tunnels;
+mod tzif;
 mod update_check;
 mod updater;
 mod urlhost;
@@ -625,6 +631,8 @@ struct Pane {
     host: Option<String>,
     /// The user's note about `host`, shown in the header row (see `notes_app.rs`).
     note: Option<String>,
+    /// The host info card over the pane while it is open (see `host_info_app.rs`).
+    info: Vec<host_info::Entry>,
     /// Best-effort copy of the command line typed into this pane, fed with the
     /// bytes actually sent to it (see `guard::LineBuffer`).
     line: guard::LineBuffer,
@@ -1117,6 +1125,8 @@ struct App {
     palette_mru: palette::Mru,
     /// Presentation mode: on or off, its masking, its menu (see `present_app.rs`).
     present: present_app::State,
+    /// Patina's recent copies, only in memory (see `cliphistory_app.rs`).
+    clips: std::cell::RefCell<cliphistory::History>,
     /// `PATINA_NO_ANIMATIONS=1` was set at startup.
     anim_env_off: bool,
     /// What the system says about animations (`None`: not asked yet or no answer: allowed).
@@ -1139,6 +1149,11 @@ struct App {
     case: Option<case_card::Open>,
     /// The user's host notes from `hosts.toml`, shown beside the hosts (see `notes_app.rs`).
     host_notes: Arc<hosts::lists::Notes>,
+    /// Host info: notes and documentation links (see `host_info_app.rs`).
+    host_info: Arc<Vec<host_info::Entry>>,
+    /// `host-info.toml` (next to the config file), watched for hand edits; no path: none
+    /// (tests).
+    info_file: WatchedFile,
     /// Export and import of the settings (see `transfer_app.rs`).
     transfer: transfer_app::State,
     /// The SSH tunnels that run, and their hidden consoles (see `tunnel_app.rs`).
@@ -1347,6 +1362,8 @@ enum Message {
     Picker(picker::Msg),
     /// The host notes were read again (see `notes_app.rs`).
     HostNotes(Arc<hosts::lists::Notes>),
+    /// The host info card or a link of it (see `host_info_app.rs`).
+    HostInfo(host_info_app::Msg),
     /// Message from the command palette.
     Palette(palette::Msg),
     /// Message from the "Search in all panes" card.
@@ -1803,6 +1820,9 @@ impl App {
         );
         // The saved layouts too (the name of the start layout is in the config file).
         let layouts_path = config_path.as_deref().map(layouts::path_beside);
+        let info_path = config_path
+            .as_deref()
+            .map(|path| path.with_file_name(host_info::FILE));
         if let Some(path) = &layouts_path {
             match layouts::reload_from(path) {
                 layouts::Reload::Loaded(loaded) => {
@@ -1930,6 +1950,7 @@ impl App {
             link_opener: links::open,
             palette_mru: palette::Mru::default(),
             present: present_app::State::default(),
+            clips: Default::default(),
             anim_env_off: anim::env_disabled(std::env::var("PATINA_NO_ANIMATIONS").ok().as_deref()),
             system_animations: None,
             system_checked: None,
@@ -1945,6 +1966,8 @@ impl App {
             failures: failures::Failures::default(),
             case: None,
             host_notes: Arc::new(notes_app::read()),
+            host_info: Arc::new(host_info_app::read(info_path.as_deref()).0),
+            info_file: WatchedFile::new(info_path),
             transfer: transfer_app::State::new(),
             tunnels: tunnel_app::Tunnels::default(),
             // Tests never reach the real runtime folder: they set a socket of their own.
@@ -3842,6 +3865,7 @@ impl App {
             Message::HostDialog(message) => return self.host_dialog_message(message),
             Message::Picker(message) => return self.picker_message(message),
             Message::HostNotes(notes) => self.set_host_notes(&notes),
+            Message::HostInfo(msg) => return self.host_info_message(msg),
             Message::Palette(message) => return self.palette_message(message),
             Message::AllSearch(message) => return self.all_search_message(message),
             Message::AllSearchRun(generation) => return self.all_search_run(generation),
@@ -3883,6 +3907,7 @@ impl App {
                 self.reload_workspaces();
                 self.reload_layouts();
                 self.reload_selections();
+                self.reload_host_info();
                 return self.sync_plugins_setting();
             }
             Message::NoticesDismiss => {
@@ -3972,6 +3997,7 @@ impl App {
                 return self.quit();
             }
             Message::Housekeeping => {
+                self.clip_expire();
                 self.expire_progress(Instant::now());
                 self.sweep_recordings_if_due(Instant::now());
                 self.auto_record_panes();
@@ -4138,6 +4164,7 @@ impl App {
             menu::Message::Share(pane) => {
                 self.share_message(remote::share::app::Msg::Open(Some(pane)))
             }
+            menu::Message::Docs(pane) => self.host_docs(pane),
             menu::Message::DisconnectShared(pane) => {
                 self.sharing_message(sshmux_app::Msg::Disconnect(pane))
             }
@@ -4263,6 +4290,7 @@ impl App {
             Action::ToggleAi => return self.toggle_sidebar(sidebar::Panel::Ai),
             Action::InsertPassword => return self.password_shortcut(),
             Action::TogglePluginPanel => return self.plugin_panel_shortcut(),
+            Action::ClipboardHistory => return self.open_clip_history(),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_block(false, false),
             Action::NextPrompt => self.jump_block(true, false),
@@ -6218,6 +6246,7 @@ impl App {
             ligatures: self.settings.appearance.ligatures,
             loghl: self.log_highlighter(pane),
             present: self.present_masker(),
+            time_hover: self.settings.terminal.time_hover,
         };
         let id = pane.id;
         let canvas = Element::from(
@@ -6281,6 +6310,12 @@ impl App {
                 .into()
         } else {
             canvas
+        };
+        // The host info card over the top of the terminal while it is open.
+        let canvas: Element<'_, Message> = if pane.info.is_empty() {
+            canvas
+        } else {
+            iced::widget::stack![canvas, host_info_app::card(id, &pane.info)].into()
         };
         // The input editor's list of suggestions over the terminal, right above its bar.
         let canvas: Element<'_, Message> = match editor_app::list_overlay(pane, metrics) {
@@ -7038,6 +7073,7 @@ impl App {
             .chain(self.layouts_file.path.iter())
             .chain(self.selections.path.iter())
             .chain(self.themes_dir.path.iter())
+            .chain(self.info_file.path.iter())
             .cloned()
             .collect();
         if !watched.is_empty() {
@@ -7070,6 +7106,7 @@ impl App {
             || self.settings.recording.keep_days != 0
             || self.auto_record_wanted()
             || self.net_watch_wanted()
+            || !self.clips.borrow().is_empty()
     }
 
     /// A pane whose event loop has ended without an exit (a bug, or a PTY that failed, see
@@ -8108,6 +8145,7 @@ impl App {
             let mut pane = self.spawn_disconnected(size, launch, Some(member.title))?;
             pane.live = member.live;
             pane.note = self.note_for(member.host.as_deref());
+            pane.info = self.host_info_card(member.host.as_deref());
             pane.host = member.host;
             self.connect_after_stop(pane.id);
             return Some(pane);
@@ -8135,6 +8173,7 @@ impl App {
         pane.launched = true;
         pane.live = member.live;
         pane.note = self.note_for(member.host.as_deref());
+        pane.info = self.host_info_card(member.host.as_deref());
         pane.host = member.host;
         pane.launch = member.launch;
         if pane.launch.is_some() {
@@ -9152,6 +9191,7 @@ impl App {
         pane.launched = true;
         pane.live = guard::is_live(&launch.host, &self.settings.broadcast.live_pattern);
         pane.note = self.note_for(Some(launch.host.as_str()));
+        pane.info = self.host_info_card(Some(launch.host.as_str()));
         pane.host = Some(launch.host.clone());
         pane.status = connection::Status::Disconnected;
         pane.launch = Some(launch);
@@ -9532,6 +9572,7 @@ impl App {
             tmux: self.tmux_palette(),
             editor_history: self.palette_editor_history(),
             shared_connection: self.palette_shared_connection(),
+            host_docs: self.docs_menu_entry(self.focused().id).is_some(),
             watch: self.palette_watch(),
             remote_devices: self.remote_shells_devices(),
             tab: palette_entries::TabState {
@@ -9731,6 +9772,9 @@ impl App {
             }
             Command::OpenHostList(name) => self.open_host_dialog_with_list(&name),
             Command::WhatsNew => self.open_whats_new(),
+            command @ (Command::PickClip(_) | Command::ClearClips) => {
+                self.run_clip_command(command)
+            }
             Command::AiLog => self.ai_show_log(),
             Command::AiDocs => self.docs_message(ai::docs_card::Msg::Open(None)),
             Command::AiAgent => self.agent_message(ai::agent::app::Msg::Open),
@@ -9757,6 +9801,7 @@ impl App {
             Command::DisconnectShared => {
                 self.sharing_message(sshmux_app::Msg::Disconnect(self.focused().id))
             }
+            Command::HostDocs => self.host_docs(self.focused().id),
             Command::Watch => self.watch_message(watch_app::Msg::Open(self.focused().id)),
             Command::StopWatch => {
                 self.stop_watch(self.focused().id, watch::Stop::User);
@@ -10688,6 +10733,7 @@ impl Pane {
             live: false,
             host: None,
             note: None,
+            info: Vec::new(),
             line: guard::LineBuffer::new(),
             ring: None,
             broadcast_excluded: false,
@@ -17648,7 +17694,7 @@ mod tests {
             app.settings_dialog.as_mut().unwrap().advanced = Category::ALL.into_iter().collect();
             select_page(&mut app, category);
             let count = focus::slots(focus::Scope::Settings).len();
-            for index in Category::ALL.len()..count {
+            for index in settings_ui::SIDEBAR_STOPS..count {
                 let Some(settings_ui::Message::Set(change)) =
                     focus::press::<settings_ui::Message>(focus::Scope::Settings, index)
                 else {
@@ -18103,10 +18149,24 @@ mod tests {
             app.settings_dialog.as_ref().map(|d| d.category),
             Some(Category::General)
         );
-        // Tab leaves the list for the first control of the page: the language segment that is chosen.
+        // Tab leaves the list for the section's tabs (the shown page's), then the first control of
+        // the page: the language segment that is chosen.
+        dialog_key(&mut app, Named::Tab, Modifiers::empty());
+        assert_eq!(ring_index(&app), Some(settings_ui::SIDEBAR_STOPS));
+        // Right on the tabs shows the section's next page; Left comes back.
+        dialog_key(&mut app, Named::ArrowRight, Modifiers::empty());
+        assert_eq!(
+            app.settings_dialog.as_ref().map(|d| d.category),
+            Some(Category::Layouts)
+        );
+        dialog_key(&mut app, Named::ArrowLeft, Modifiers::empty());
+        assert_eq!(
+            app.settings_dialog.as_ref().map(|d| d.category),
+            Some(Category::General)
+        );
         dialog_key(&mut app, Named::Tab, Modifiers::empty());
         let first = ring_index(&app).unwrap();
-        assert!(first >= settings_ui::SIDEBAR_STOPS);
+        assert!(first > settings_ui::SIDEBAR_STOPS + 1);
         assert_eq!(app.settings.general.language, config::LanguageSetting::Auto);
         // Right chooses the next segment and applies it at once; Left chooses back.
         dialog_key(&mut app, Named::ArrowRight, Modifiers::empty());
@@ -18118,7 +18178,9 @@ mod tests {
         dialog_key(&mut app, Named::ArrowLeft, Modifiers::empty());
         assert_eq!(app.settings.general.language, config::LanguageSetting::Auto);
         i18n::set_language(i18n::Lang::En);
-        // Shift+Tab goes back to the category list.
+        // Shift+Tab goes back to the tabs, then to the section list.
+        dialog_key(&mut app, Named::Tab, Modifiers::SHIFT);
+        assert_eq!(ring_index(&app), Some(settings_ui::SIDEBAR_STOPS));
         dialog_key(&mut app, Named::Tab, Modifiers::SHIFT);
         assert_eq!(ring_index(&app), Some(1));
         // A stepper: Right and Up make more, Left and Down less.

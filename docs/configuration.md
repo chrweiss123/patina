@@ -22,6 +22,10 @@ animations = true          # subtle fades; see Troubleshooting
 persistent_sessions = false # keep shells running in the background; see Persistent sessions
 default_profile = ""       # name of the profile for new tabs; empty = built-in Default
 log_level = "info"         # "error", "warn", "info", "debug", "trace"; PATINA_LOG overrides
+settings_width = 0         # size of the settings dialog in pixels as last left; 0 = preferred
+settings_height = 0
+settings_x = 50            # its place in the free room of the window: 0 left, 50 centred, 100 right
+settings_y = 50            # 0 top, 50 centred, 100 bottom; these four are never exported
 
 [appearance]
 scheme = "patina-dark"     # "system", a scheme id (see Colour schemes) or "custom:<file name>"
@@ -38,6 +42,7 @@ cursor_shape = "block"     # "block", "beam", "underline"
 cursor_blink = false
 scrollback_lines = 10000   # 0 to 100000
 copy_on_select = false
+clipboard_history_minutes = 15 # clipboard history, 0 (off) to 120
 highlight_user_host = true # prompt's user@host in bold colour, label in the pane header
 images = true              # kitty graphics and Sixel images (see Images)
 images_ssh = false         # ... also in panes of hosts and with ssh/tsh in the foreground
@@ -46,6 +51,7 @@ log_highlight = false      # colour IPs, hashes, URLs, timestamps, error words (
 ioc_files = []             # IOC lists (.txt / .csv, absolute or ~/), at most 16; never exported
 git_info = true            # branch, changes, ahead/behind, last commit in local panes' header (read-only git)
 csv_formula_guard = true   # table view's CSV copy: ' before cells starting with = + - @ tab CR (spreadsheet formulas)
+time_hover = true          # pointer over a timestamp: it in UTC and local time (see Time zones)
 
 [editor]                   # the input editor, see Input editor
 enabled = false            # true: new panes start with it; Ctrl+Shift+J toggles it per pane
@@ -95,8 +101,8 @@ idle_minutes = 15          # guests end after this long without typing in Patina
 [meter]                    # performance meter in the title bar
 enabled = false
 interval_ms = 2000         # 500 to 60000
-items = ["cpu", "load1", "ram", "net", "vpn", "clock"]   # order = shown order
-# more: cpu_cores cpu_freq load5 load15 swap psi_cpu psi_mem psi_io "net:<interface>"
+items = ["cpu", "load1", "ram", "net", "vpn", "clock", "clock_other"]   # order = shown order
+# more: cpu_cores cpu_freq load5 load15 swap psi_cpu psi_mem psi_io "net:<interface>" "tz:<zone>"
 #       disk disk_fill temp fan gpu gpu_temp battery uptime clock_other self_cpu self_ram ssh
 clock = "utc"              # "utc" or "local"; clock_other shows the other one
 vpn_interfaces = ["cscotun*", "tun*", "vpn*", "wg*"]
@@ -266,6 +272,7 @@ and change nothing. `open_settings` cannot be hidden.
 | `ai_level`            | AI level for this pane…                  | pane          |
 | `vpn`                 | VPN for this pane or turn it off         | pane          |
 | `share`               | Share pane                               | pane          |
+| `docs`                | Open documentation                       | pane          |
 | `block.copy_command`  | Copy command                             | command block |
 | `block.copy_output`   | Copy output                              | command block |
 | `block.copy_block`    | Copy command and output                  | command block |

@@ -10,15 +10,15 @@ terminal.
 - **Enter or Space** presses a button or flips a switch.
 - **Arrow keys** change the choice in a segmented control or the colour scheme
   cards, step a number field (Left/Down: less, Right/Up: more; also the font
-  list), move between the categories of the settings sidebar and between the
-  rows of the shortcut list. Typing in a text field works as usual.
+  list), move between the sections of the settings sidebar, the tabs of a section
+  and the rows of the shortcut list. Typing in a text field works as usual.
 - **Esc** closes the dialog. With a text field being edited or a shortcut being
   captured, the first Esc only ends that. In the shortcut list, Enter or Space on
   a row starts capturing; while capturing, Tab and the arrow keys do not move
   the focus (with Ctrl or Alt they can be the new shortcut), Backspace or Delete removes the shortcut and Esc cancels. The host dialog is the exception: Esc
   cancels it directly.
 - **Settings search**: Ctrl+F in the settings dialog puts the focus on the
-  search field at the top of the sidebar (Shift+Tab from the category list
+  search field at the top of the sidebar (Shift+Tab from the section list
   reaches it too). Enter
   opens the first hit; Esc empties the field, a second Esc leaves it (see
   [Searching the settings](settings.md#searching-the-settings)).

@@ -2,7 +2,7 @@
 //! The items of a library as Patina holds them, and their canonical text.
 //!
 //! Every item file of the repository is read with the reader of its kind (the same as for
-//! Patina's own files: `snippets.rs`, `hosts/lists.rs`, `rules/file.rs`) and written back with
+//! Patina's own files: `snippets.rs`, `hosts/lists.rs`, `rules/file.rs`, `host_info.rs`) and written back with
 //! its writer: that text is the canonical text the merge compares (`merge.rs`). A file a
 //! colleague wrote by hand therefore compares equal to the same item written by Patina, and an
 //! item the user did not touch is never a change.
@@ -15,6 +15,7 @@
 //! Plain Rust (the fuzz crate compiles it).
 
 use super::layout::{Kind, MAX_ITEM_BYTES};
+use crate::host_info::{self, Entry};
 use crate::hosts::lists::{self, HostList, HostsFile};
 use crate::rules::{self, Origin, RuleSet, Spec};
 use crate::snippets::{self, Snippet, Snippets};
@@ -29,16 +30,18 @@ pub enum Item {
     Rule(Box<Spec>),
     /// The text value of a shared plugin store key.
     Data(String),
+    HostInfo(Entry),
 }
 
 impl Item {
-    /// The name of a named item (snippet, host list, rule); `None` for runbooks and plugin
+    /// The name of a named item (snippet, host list, rule, host info); `None` for runbooks and plugin
     /// data, which are named by their file and key.
     pub fn name(&self) -> Option<&str> {
         match self {
             Item::Snippet(snippet) => Some(&snippet.name),
             Item::HostList(list) => Some(&list.name),
             Item::Rule(spec) => Some(&spec.name),
+            Item::HostInfo(entry) => Some(&entry.name),
             Item::Runbook(_) | Item::Data(_) => None,
         }
     }
@@ -49,6 +52,7 @@ impl Item {
             Item::Snippet(snippet) => snippet.name = name.to_owned(),
             Item::HostList(list) => list.name = name.to_owned(),
             Item::Rule(spec) => spec.name = name.to_owned(),
+            Item::HostInfo(entry) => entry.name = name.to_owned(),
             Item::Runbook(_) | Item::Data(_) => {}
         }
         self
@@ -91,6 +95,11 @@ pub fn parse(kind: Kind, bytes: &[u8]) -> Option<Item> {
         }
         Kind::Runbook => (!text.contains('\0')).then(|| Item::Runbook(text.to_owned())),
         Kind::PluginData => Some(Item::Data(text.to_owned())),
+        Kind::HostInfo => {
+            let mut parsed = host_info::parse(text);
+            (parsed.entries.len() == 1 && parsed.dropped == 0 && parsed.newer.is_none())
+                .then(|| Item::HostInfo(parsed.entries.remove(0)))
+        }
     }
 }
 
@@ -120,6 +129,7 @@ pub fn render(item: &Item) -> String {
             .0
         }
         Item::Runbook(text) | Item::Data(text) => text.clone(),
+        Item::HostInfo(entry) => host_info::serialize(std::slice::from_ref(entry)),
     }
 }
 
@@ -165,6 +175,14 @@ mod tests {
             canonical(Kind::PluginData, &vec![b'a'; MAX_ITEM_BYTES + 1]),
             None
         );
+        let info = "[[info]]\nname = 'Web'\nhosts = ['web-*']\ntext = '''\nRead **me**\n'''\n";
+        let text = canonical(Kind::HostInfo, info.as_bytes()).unwrap();
+        assert!(text.contains("name = \"Web\""), "{text}");
+        assert_eq!(canonical(Kind::HostInfo, text.as_bytes()), Some(text));
+        // An entry that breaks a rule, or two entries, are no item.
+        assert_eq!(canonical(Kind::HostInfo, b"[[info]]\nname = 'x'\n"), None);
+        let two = format!("{info}[[info]]\nname = 'b'\nhosts = ['b']\ntext = 't'\n");
+        assert_eq!(canonical(Kind::HostInfo, two.as_bytes()), None);
     }
 
     #[test]

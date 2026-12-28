@@ -71,6 +71,8 @@ pub enum Kind {
     Info,
     /// A row of the shortcut overview (F1); only listed there, never in the full palette.
     Shortcut,
+    /// A copy of the clipboard history; only listed there (see `cliphistory_app.rs`).
+    Clipboard,
 }
 
 impl Kind {
@@ -90,7 +92,7 @@ impl Kind {
             Kind::Bookmark => Some(tr("Bookmark")),
             Kind::Settings => Some(tr("Settings")),
             Kind::HostList => Some(tr("Host list")),
-            Kind::Info | Kind::Shortcut => None,
+            Kind::Info | Kind::Shortcut | Kind::Clipboard => None,
         }
     }
 
@@ -110,7 +112,7 @@ impl Kind {
             Kind::Bookmark => Some("Bookmark"),
             Kind::Settings => Some("Settings"),
             Kind::HostList => Some("Host list"),
-            Kind::Info | Kind::Shortcut => None,
+            Kind::Info | Kind::Shortcut | Kind::Clipboard => None,
         }
     }
 }
@@ -136,6 +138,10 @@ pub enum Command {
     ClearBookmarks,
     /// The palette with only the focused pane's bookmarks.
     ShowBookmarks,
+    /// Copy the clipboard history's entry with this number again (see `cliphistory_app.rs`).
+    PickClip(u64),
+    /// Forget every entry of the clipboard history.
+    ClearClips,
     /// The settings dialog on one page.
     SettingsPage(Category),
     /// The kept shells of a paired device (on the "Remote access" page).
@@ -227,6 +233,8 @@ pub enum Command {
     ClearEditorHistory,
     /// End the shared ssh connection of the focused pane (as its context menu, see `sshmux.rs`).
     DisconnectShared,
+    /// The documentation links of the focused pane's host info (as its context menu).
+    HostDocs,
     /// The watch mode card of the focused pane: the form, or the runs while it has a watch
     /// (see `watch_app.rs`).
     Watch,
@@ -470,6 +478,8 @@ pub struct Snapshot<'a> {
     pub editor_history: Option<String>,
     /// The focused pane was started with a shared ssh connection: its target (`user@host`).
     pub shared_connection: Option<String>,
+    /// The focused pane's host info has documentation links.
+    pub host_docs: bool,
     /// The focused pane can have a watch: `Some(true)` while it has a running one.
     pub watch: Option<bool>,
     /// The paired devices whose kept shells can be asked for (not blocked), with their names.
@@ -511,8 +521,14 @@ pub struct BookmarkInfo {
 
 /// ID prefixes of entries left out of the "recently used" order: they come and go (the
 /// broadcast history has its own order; closed tabs, bookmarks and the shortcut overview's
-/// rows are no commands to repeat).
-const NOT_RECENT: [&str; 4] = [HISTORY_ID_PREFIX, "reopen:", "bookmark:", "shortcut:"];
+/// rows are no commands to repeat; the clipboard history has its own order).
+const NOT_RECENT: [&str; 5] = [
+    HISTORY_ID_PREFIX,
+    "reopen:",
+    "bookmark:",
+    "shortcut:",
+    "clip:",
+];
 
 /// Whether running the entry `id` leaves the "recently used" order alone.
 pub fn skips_recent(id: &str) -> bool {
@@ -662,6 +678,16 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     broadcast(snapshot, &mut entries);
     recording(snapshot, &mut entries);
     shared_connection(snapshot, &mut entries);
+    if snapshot.host_docs {
+        entries.push(bilingual_entry(
+            "host:docs".to_owned(),
+            Kind::Action,
+            "Open documentation",
+            None,
+            Some(tr("Opens the documentation links of the host").to_owned()),
+            Command::HostDocs,
+        ));
+    }
     watch(snapshot, &mut entries);
     evidence_logs(&mut entries);
     case_entries(&mut entries);
@@ -1631,7 +1657,7 @@ fn info(out: &mut Vec<PaletteEntry>) {
 
 /// An entry with its title in both languages; `value` fills one placeholder of the title:
 /// `(key, value)` puts `value` in place of `{key}`.
-fn bilingual_entry(
+pub(crate) fn bilingual_entry(
     id: String,
     kind: Kind,
     english: &'static str,
@@ -1923,6 +1949,7 @@ mod tests {
             tmux: None,
             editor_history: None,
             shared_connection: None,
+            host_docs: false,
             watch: None,
             remote_devices: Vec::new(),
         }
@@ -3088,6 +3115,7 @@ mod tests {
                 panel: false,
             }],
             shared_connection: Some("root@web01".into()),
+            host_docs: true,
             watch: Some(false),
             ..snapshot(keymap)
         }

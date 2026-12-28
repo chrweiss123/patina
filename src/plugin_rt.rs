@@ -1071,6 +1071,45 @@ mod tests {
         (job, state)
     }
 
+    /// Queues a call of `name` by hand and waits until the worker runs it (a fixed pause or a
+    /// thread started first is too late on a busy machine); returns where its answer comes.
+    fn start_slow(runtime: &Runtime, name: &str) -> Receiver<Result<Vec<u8>, CallError>> {
+        let (reply, answer) = mpsc::sync_channel(1);
+        let state = Arc::new(AtomicU8::new(WAITING));
+        let call = Job::Call {
+            name: name.into(),
+            input: Vec::new(),
+            reply,
+            state: state.clone(),
+        };
+        runtime.send(call).unwrap();
+        let until = std::time::Instant::now() + T;
+        while state.load(Ordering::SeqCst) != RUNNING {
+            assert!(std::time::Instant::now() < until, "the slow call never ran");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        answer
+    }
+
+    /// Queues calls of `name` while the worker is busy, until the queue is full; their states.
+    fn fill_queue(runtime: &Runtime, name: &str) -> Vec<Arc<AtomicU8>> {
+        let until = std::time::Instant::now() + T;
+        let mut queued = Vec::new();
+        loop {
+            assert!(
+                std::time::Instant::now() < until,
+                "the queue never got full ({} queued)",
+                queued.len()
+            );
+            let (job, state) = job(name);
+            match runtime.send(job) {
+                Ok(()) => queued.push(state),
+                Err(CallError::Busy) => return queued,
+                Err(other) => panic!("queueing a call failed: {other:?}"),
+            }
+        }
+    }
+
     #[test]
     fn a_full_queue_is_busy_and_a_gone_worker_is_stopped() {
         let runtime = Runtime::with_limits(FUEL_PER_CALL, 1, CALL_TICKS).unwrap();
@@ -1079,30 +1118,14 @@ mod tests {
             .unwrap();
         // The worker is busy with the first call (for a while), the second waits in the queue, the
         // third finds the queue full.
-        let worker = runtime.clone();
-        let first = std::thread::spawn(move || worker.call("slow", Vec::new(), T));
-        let mut busy = false;
-        let mut queued = Vec::new();
-        for _ in 0..200 {
-            let (job, state) = job("slow");
-            if runtime.send(job) == Err(CallError::Busy) {
-                busy = true;
-                break;
-            }
-            queued.push(state);
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(busy);
+        let first = start_slow(&runtime, "slow");
+        let queued = fill_queue(&runtime, "slow");
+        assert_eq!(queued.len(), 1);
         // Nobody waits for the ones queued by hand: given up, they never run.
         for state in queued {
             let _ = state.compare_exchange(WAITING, GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst);
         }
-        // Runs out of fuel, or (on a loaded machine) found the queue taken by a job above first.
-        let first = first.join().unwrap();
-        assert!(
-            matches!(first, Err(CallError::OutOfFuel | CallError::Busy)),
-            "{first:?}"
-        );
+        assert_eq!(Runtime::wait(&first, T).unwrap(), Err(CallError::OutOfFuel));
         // A runtime whose worker is gone.
         let (jobs, rx) = mpsc::sync_channel(1);
         drop(rx);
@@ -1123,23 +1146,14 @@ mod tests {
             .load("slow", module("", "(loop $l (br $l)) (i64.const 0)"), T)
             .unwrap();
         runtime.load("echo", fixtures::echo_wasm(), T).unwrap();
-        let worker = runtime.clone();
-        let first = std::thread::spawn(move || worker.call("slow", Vec::new(), T));
-        let mut queued = Vec::new();
-        loop {
-            let (job, state) = job("echo");
-            if runtime.send(job) == Err(CallError::Busy) {
-                break;
-            }
-            queued.push(state);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let first = start_slow(&runtime, "slow");
+        let queued = fill_queue(&runtime, "echo");
         // The queue is full: the unload still reaches the worker.
         runtime.unload("echo");
         for state in queued {
             let _ = state.compare_exchange(WAITING, GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst);
         }
-        let _ = first.join();
+        assert_eq!(Runtime::wait(&first, T).unwrap(), Err(CallError::OutOfFuel));
         // The worker still works through the given-up jobs before the unload: wait while the
         // queue is full (a loaded machine takes a while), then the plugin is gone.
         let end = std::time::Instant::now() + Duration::from_secs(20);
@@ -1191,23 +1205,7 @@ mod tests {
     fn a_call_queued_behind_another_plugin_is_given_up_and_not_the_plugins_fault() {
         let runtime = loaded(memset_wasm());
         runtime.load("ok", fixtures::answer_wasm("{}"), T).unwrap();
-        // The slow call, queued as `call` does it, so the test sees when the worker takes it.
-        let (reply, slow) = mpsc::sync_channel(1);
-        let state = Arc::new(AtomicU8::new(WAITING));
-        runtime
-            .send(Job::Call {
-                name: "p".to_owned(),
-                input: Vec::new(),
-                reply,
-                state: state.clone(),
-            })
-            .unwrap();
-        // Wait until the slow call runs (a fixed pause is too short on a busy machine).
-        let until = std::time::Instant::now() + T;
-        while state.load(Ordering::SeqCst) != RUNNING {
-            assert!(std::time::Instant::now() < until, "the slow call never ran");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        let slow = start_slow(&runtime, "p");
         let waited = runtime.call("ok", Vec::new(), Duration::from_millis(100));
         assert_eq!(waited, Err(CallError::Queued));
         assert!(!CallError::Queued.is_plugin_failure());
@@ -1221,9 +1219,7 @@ mod tests {
         let runtime = loaded(memset_wasm());
         let alive = runtime.alive.clone();
         // One call runs, a few wait; then every handle goes (as on a reload of the plugins).
-        let worker = runtime.clone();
-        let running = std::thread::spawn(move || worker.call("p", Vec::new(), T));
-        std::thread::sleep(Duration::from_millis(200));
+        let running = start_slow(&runtime, "p");
         let waiting: Vec<_> = (0..3)
             .map(|_| {
                 let worker = runtime.clone();
@@ -1234,7 +1230,10 @@ mod tests {
             assert_eq!(waiter.join().unwrap(), Err(CallError::Queued));
         }
         drop(runtime);
-        assert_eq!(running.join().unwrap(), Err(CallError::OutOfFuel));
+        assert_eq!(
+            Runtime::wait(&running, T).unwrap(),
+            Err(CallError::OutOfFuel)
+        );
         // The worker ends after the call it ran; the given-up ones do not run.
         let until = std::time::Instant::now() + Duration::from_secs(5);
         while alive.upgrade().is_some() {

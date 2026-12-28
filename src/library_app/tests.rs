@@ -1090,3 +1090,80 @@ fn an_apply_runs_once_off_the_window_thread_and_never_overwrites_newer_items() {
     let _ = a.library_message(applied("ops"));
     assert!(a.settings.snippets.list.is_empty());
 }
+
+#[test]
+fn host_info_goes_through_a_library_and_shows_at_once() {
+    if no_git() {
+        return;
+    }
+    let dir = TempDir::new();
+    let remote = remote(dir.path());
+    let (mut a, mut b) = (app(&dir, "a"), app(&dir, "b"));
+    let id_a = add_library(&mut a, &remote);
+    let info_a = a
+        .library
+        .hosts_file
+        .clone()
+        .unwrap()
+        .with_file_name(host_info::FILE);
+    let entry = |text: &str| host_info::Entry {
+        name: "Web".into(),
+        scope: crate::snippet_scope::Scope {
+            hosts: vec!["web-*".into()],
+            ..Default::default()
+        },
+        level: host_info::Level::Warning,
+        text: text.into(),
+        links: vec![host_info::Link::parse("Wiki https://wiki.example.org/web").unwrap()],
+    };
+    host_info::save(&info_a, &[entry("Maintenance on **Tuesdays**")]).unwrap();
+    let candidates = candidates(&mut a, &id_a);
+    assert_eq!(candidates.len(), 1, "{candidates:?}");
+    assert_eq!(candidates[0].kind, Kind::HostInfo);
+    let _ = a.library_request(Request::Share(
+        id_a.clone(),
+        Kind::HostInfo,
+        "Web".into(),
+        None,
+    ));
+    publish(&mut a, &id_a);
+
+    // B takes it into its own file and shows it without a restart.
+    let id_b = add_library(&mut b, &remote);
+    let _ = b.library_request(Request::Apply);
+    let info_b = b
+        .library
+        .hosts_file
+        .clone()
+        .unwrap()
+        .with_file_name(host_info::FILE);
+    let read_b = || host_info::load(&info_b).unwrap().unwrap().entries;
+    assert_eq!(read_b(), [entry("Maintenance on **Tuesdays**")]);
+    assert_eq!(*b.host_info, read_b());
+    assert!(crate::library::badge(Kind::HostInfo, "Web").is_some());
+
+    // A changes it: B's fetch shows the change, applying takes it.
+    host_info::save(&info_a, &[entry("Maintenance on Wednesdays")]).unwrap();
+    publish(&mut a, &id_a);
+    assert!(fetch(&mut b, &id_b));
+    let _ = b.library_request(Request::Apply);
+    assert_eq!(read_b()[0].text, "Maintenance on Wednesdays");
+    assert_eq!(b.host_info[0].text, "Maintenance on Wednesdays");
+
+    // A file with an entry B cannot read is never written over: the library's change waits.
+    std::fs::write(
+        &info_b,
+        format!(
+            "{}\n[[info]]\nname = \"bad\"\n",
+            std::fs::read_to_string(&info_b).unwrap()
+        ),
+    )
+    .unwrap();
+    host_info::save(&info_a, &[entry("Maintenance on Fridays")]).unwrap();
+    publish(&mut a, &id_a);
+    let _ = fetch(&mut b, &id_b);
+    let _ = b.library_request(Request::Apply);
+    assert!(std::fs::read_to_string(&info_b)
+        .unwrap()
+        .contains("Wednesdays"));
+}

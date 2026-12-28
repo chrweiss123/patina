@@ -19,6 +19,7 @@ mod de_blocks;
 mod de_broadcast;
 mod de_broadcast_menu;
 mod de_case;
+mod de_clipboard;
 mod de_cockpit;
 mod de_comfort;
 mod de_compat;
@@ -45,6 +46,7 @@ mod de_guard;
 mod de_hostdialog;
 mod de_hostinfo;
 mod de_hostlists;
+mod de_hostnotes;
 mod de_hosts;
 mod de_images;
 mod de_jobs;
@@ -94,6 +96,7 @@ mod de_store;
 mod de_table;
 mod de_tabs;
 mod de_terminal;
+mod de_time;
 mod de_tips;
 mod de_tmux;
 mod de_transfer;
@@ -106,7 +109,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 95] = [
+const TABLES: [&[(&str, &str)]; 98] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
@@ -179,7 +182,9 @@ const TABLES: [&[(&str, &str)]; 95] = [
     de_compat::ENTRIES,
     de_sessions::ENTRIES,
     de_sharing::ENTRIES,
+    de_time::ENTRIES,
     de_tmux::ENTRIES,
+    de_clipboard::ENTRIES,
     de_table::ENTRIES,
     de_watch::ENTRIES,
     de_jobs::ENTRIES,
@@ -198,6 +203,7 @@ const TABLES: [&[(&str, &str)]; 95] = [
     de_library::ENTRIES,
     de_plugin_display::ENTRIES,
     de_hostinfo::ENTRIES,
+    de_hostnotes::ENTRIES,
     de_runtime::ENTRIES,
     de_trust::ENTRIES,
     de_panels::ENTRIES,

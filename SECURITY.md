@@ -1162,6 +1162,21 @@ every key.
   clone inside is written by git under that folder. Only counts and kinds are
   logged.
 
+## Host info (2.1)
+
+- **Text from others is only shown.** `host-info.toml` may come from a team
+  library. It is read with a size cap (256 KiB, 500 entries); an entry that
+  breaks a rule is left out and the file is then never rewritten. Texts keep only
+  line breaks and tabs: control and invisible (direction) characters are removed.
+  The Markdown subset renders headings, lists, emphasis, code and links; nothing
+  in a note runs or is sent anywhere.
+- **Links open only on a click.** Only `http` and `https` addresses are kept
+  (`links::validate_link`, checked again before opening); they open through the
+  same opener as other links, as one argument without a shell. Nothing opens when
+  a card shows.
+- **Presentation mode** hides the texts and links of every entry (a note may hold
+  anything); only the level and the name, masked as usual, show.
+
 ## Remote access, relays and live sharing (2.0)
 
 Remote access lets your other Patina devices reach this one, to watch, type or
@@ -1514,6 +1529,12 @@ See also the [Security](docs/security.md) page of the documentation.
   pane: OSC 52 stays disabled. Copied host names are
   checked host names only, one per line; the label click copies only the host
   and writes nothing to the pane.
+- **Clipboard history** (2.1). Only Patina's own copies, at most 50, for 15
+  minutes by default, kept in memory only (never on disk, in the session, an
+  export or a log) and wiped when they go. A copy in which the redaction finds
+  a secret, and one-time codes, are never kept; nothing is kept while
+  presentation mode is on. Plugins cannot read it; choosing an entry only
+  copies it. The system policy can turn it off (`[clipboard] history`).
 - **Export and import.** Export files get mode 600 and are never written over
   an existing file or through a link. They never hold the session, histories,
   plugin tokens or other secrets, trusted signing keys, the plugin action log,

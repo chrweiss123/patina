@@ -99,6 +99,9 @@ pub enum Place {
     Center,
     /// Horizontally centred, this far (design pixels) below the top edge.
     Top(f32),
+    /// The card's top left corner this far (logical pixels) from the window's (the settings
+    /// dialog, which can be moved).
+    At(f32, f32),
 }
 
 /// The modal layer: a dimming scrim over the whole window with the card on it.
@@ -115,11 +118,17 @@ pub fn modal<'a, M: Clone + 'a>(
     let layer = container(opaque(card))
         .width(Length::Fill)
         .height(Length::Fill)
-        .align_x(alignment::Horizontal::Center)
         .style(move |_theme| scrim(anim));
     let layer = match place {
-        Place::Center => layer.align_y(alignment::Vertical::Center),
-        Place::Top(_) => layer.align_y(alignment::Vertical::Top),
+        Place::Center => layer
+            .align_x(alignment::Horizontal::Center)
+            .align_y(alignment::Vertical::Center),
+        Place::Top(_) => layer
+            .align_x(alignment::Horizontal::Center)
+            .align_y(alignment::Vertical::Top),
+        Place::At(..) => layer
+            .align_x(alignment::Horizontal::Left)
+            .align_y(alignment::Vertical::Top),
     }
     .padding(layer_padding(place, anim));
     match on_dismiss {
@@ -139,6 +148,11 @@ pub fn layer_padding(place: Place, anim: f32) -> Padding {
         },
         Place::Top(offset) => Padding {
             top: dim::scaled(offset) + slide,
+            ..Padding::ZERO
+        },
+        Place::At(left, top) => Padding {
+            top: top + slide,
+            left,
             ..Padding::ZERO
         },
     }

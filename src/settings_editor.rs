@@ -163,7 +163,7 @@ pub fn section<'a>(
         HistoryMode::Off => rows.push(setting(
             tr("Input history").to_owned(),
             Some(tr("The system policy switched the input history off.").to_owned()),
-            muted(tr("Off").to_owned()),
+            crate::settings_pages::locked_value(tr("Off").to_owned()),
         )),
         _ => {
             let options: Vec<(HistoryMode, String)> = [

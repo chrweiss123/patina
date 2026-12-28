@@ -39,6 +39,7 @@ rename or delete one (see [Drag and drop](drag-and-drop.md) and the
 | `serial.toml` | config | serial consoles (device, speed, framing) | `version = 1` | yes | no | 2.0.0 |
 | `vpn.toml` | config | WireGuard profiles for the VPN of a pane, without keys (those are in the keyring) | `version = 1` | yes | yes | 2.0.0 |
 | `relays.toml` | config | registered relays, the relays of each paired device, the direct path; no keys (those are in the keyring) | `version = 1` | yes | no | 2.0.0 |
+| `host-info.toml` | config | host info: notes and documentation links per host, pattern or list | `version = 1` | yes | no | 2.1.0 |
 | `devices.toml` | config | paired devices of the remote access and this device's public keys (the private keys and pair secrets are in the keyring) | `version = 1` | no | no | 2.0.0 |
 | `broadcast-selections.json` | config | saved broadcast selections | `"version": 1` | yes | yes | 0.9.0 |
 | `plugin-repos.toml` | config | registered plugin repositories | `version = 1` | yes | no | 0.12.0 |
@@ -157,7 +158,7 @@ added are new keys and files. These formats stay readable and writable within a 
 version: `config.toml` (with the ids it
 uses: shortcut actions, context menu entries, colour scheme ids, extras, meter items, redaction
 categories), `hosts.toml`, `snippets.toml`, `layouts.toml`, `rules.toml`, `tunnels.toml`,
-`workspaces.toml`, `serial.toml`, `vpn.toml`, `relays.toml`, `broadcast-selections.json`,
+`workspaces.toml`, `serial.toml`, `vpn.toml`, `relays.toml`, `host-info.toml`, `broadcast-selections.json`,
 `plugin-repos.toml`, `plugin-settings/<plugin>.toml`,
 `themes/<name>.toml`, `/etc/patina/policy.toml`, export files (formats 1 to 5), evidence logs
 (format 1 and the older plain logs), the keyring entries, and the plugin formats of the plugin

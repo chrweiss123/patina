@@ -1,7 +1,7 @@
 # Team library
 
-A team library is a git repository with snippets, runbooks, host lists, rules and
-plugin data that a team shares. Patina fetches it and publishes to it only when you
+A team library is a git repository with snippets, runbooks, host lists, rules,
+[host info](host-info.md) and plugin data that a team shares. Patina fetches it and publishes to it only when you
 click, shows every change before it applies it, and never overwrites one of your
 own items without asking.
 
@@ -87,6 +87,7 @@ snippets/<name>.toml          one snippet each, as in snippets.toml
 runbooks/<name>.md            one runbook each
 hosts/<name>.toml             one host list each, as in hosts.toml
 rules/<name>.toml             one rule each, as in rules.toml (enabled = false)
+host-info/<name>.toml         one host info entry each, as in host-info.toml
 plugin-data/<plugin>/<key>.txt  one value of a plugin's store
 ```
 
