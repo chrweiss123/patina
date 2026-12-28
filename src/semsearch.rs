@@ -332,6 +332,9 @@ pub struct Hit {
     /// The piece's text as it is now.
     pub text: String,
     pub target: Target,
+    /// The hosts and users its source names (presentation mode masks them).
+    pub hosts: Vec<String>,
+    pub users: Vec<String>,
 }
 
 /// The pieces of `found` (best first) as they are now in their sources; a piece that is gone
@@ -339,6 +342,7 @@ pub struct Hit {
 pub fn resolve(found: &[(Entry, f32)], history: &History, folders: &Folders) -> Vec<Hit> {
     let mut pieces: HashMap<(Kind, String), Vec<Piece>> = HashMap::new();
     let mut titles: HashMap<String, String> = HashMap::new();
+    let mut names: HashMap<String, (Vec<String>, Vec<String>)> = HashMap::new();
     let mut hits = Vec::new();
     for (entry, score) in found {
         let key = (entry.kind, entry.source.clone());
@@ -371,6 +375,15 @@ pub fn resolve(found: &[(Entry, f32)], history: &History, folders: &Folders) -> 
                         entry.source.clone(),
                         format!("{} · {}", case.id(), case.title()),
                     );
+                    let (mut hosts, mut users) = (Vec::new(), Vec::new());
+                    for entry in &case.entries {
+                        for (list, name) in [(&mut hosts, &entry.host), (&mut users, &entry.user)] {
+                            if !name.is_empty() && !list.contains(name) {
+                                list.push(name.clone());
+                            }
+                        }
+                    }
+                    names.insert(entry.source.clone(), (hosts, users));
                 }
                 case.map(|case| case_pieces(&entry.source, &case))
                     .unwrap_or_default()
@@ -383,6 +396,7 @@ pub fn resolve(found: &[(Entry, f32)], history: &History, folders: &Folders) -> 
                     if let Some(name) = header.host.clone().or(header.pane.clone()) {
                         titles.insert(entry.source.clone(), name);
                     }
+                    names.insert(entry.source.clone(), format::hosts_and_users(log));
                 }
                 log.map(|log| evidence_pieces(&entry.source, &log))
                     .unwrap_or_default()
@@ -414,6 +428,17 @@ pub fn resolve(found: &[(Entry, f32)], history: &History, folders: &Folders) -> 
             score: *score,
             text: piece.text.clone(),
             target,
+            hosts: match entry.kind {
+                Kind::History => vec![entry.source.clone()],
+                _ => names
+                    .get(&entry.source)
+                    .map(|n| n.0.clone())
+                    .unwrap_or_default(),
+            },
+            users: names
+                .get(&entry.source)
+                .map(|n| n.1.clone())
+                .unwrap_or_default(),
         });
     }
     hits

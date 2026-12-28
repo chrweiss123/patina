@@ -44,6 +44,9 @@ pub(crate) struct State {
     built: Option<Built>,
     /// The hosts and users of the host lists, read when the mode is switched on.
     listed: (Vec<String>, Vec<String>),
+    /// Hosts and users of search results (their logs may stay open in a pane): kept while
+    /// Patina runs.
+    noted: (Vec<String>, Vec<String>),
     /// Something was copied masked since the last message (the notice follows).
     copied: Cell<bool>,
     /// The open menu: its window and where it stands.
@@ -51,6 +54,23 @@ pub(crate) struct State {
     /// Tests: what went to the clipboard or the primary selection.
     #[cfg(test)]
     pub(crate) copies: std::cell::RefCell<Vec<String>>,
+}
+
+/// Most names [`State::note_names`] keeps, each kind.
+const MAX_NOTED: usize = 4096;
+
+impl State {
+    /// Keeps `hosts` and `users` of something Patina shows outside the known sources (a search
+    /// result), so presentation mode masks them from now on.
+    pub(crate) fn note_names(&mut self, hosts: &[String], users: &[String]) {
+        for (list, names) in [(&mut self.noted.0, hosts), (&mut self.noted.1, users)] {
+            for name in names {
+                if list.len() < MAX_NOTED && !name.is_empty() && !list.contains(name) {
+                    list.push(name.clone());
+                }
+            }
+        }
+    }
 }
 
 /// The hosts and users of the host lists.
@@ -210,6 +230,8 @@ impl App {
     /// The host and user names Patina knows (sorted, no repeats).
     pub(crate) fn present_names(&self) -> (Vec<String>, Vec<String>) {
         let (mut hosts, mut users) = self.present.listed.clone();
+        hosts.extend(self.present.noted.0.iter().cloned());
+        users.extend(self.present.noted.1.iter().cloned());
         for tunnel in &self.settings.tunnels.list {
             hosts.push(tunnel.host.clone());
             hosts.extend(tunnel.target.clone());
