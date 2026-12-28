@@ -18,7 +18,6 @@ Patina is a private project. This roadmap shows direction, not dates.
 
 ## 2.3
 
-- Support for coding agents and a tool check (to be specified)
 - Relay management in Patina: a one-time admin code, roles (admin, approver, member), optional approval by members, a queue, blocks, invitations, activations, a signed log
 - Sharing over the relay: end-to-end encrypted storage, folders, write rights per folder (inherited)
 
