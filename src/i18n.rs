@@ -65,6 +65,7 @@ mod de_menu_settings;
 mod de_meter;
 mod de_misc;
 mod de_notice;
+mod de_outdiff;
 mod de_palette;
 mod de_panels;
 mod de_panes;
@@ -111,7 +112,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 100] = [
+const TABLES: [&[(&str, &str)]; 101] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
@@ -189,6 +190,7 @@ const TABLES: [&[(&str, &str)]; 100] = [
     de_toolcheck::ENTRIES,
     de_clipboard::ENTRIES,
     de_table::ENTRIES,
+    de_outdiff::ENTRIES,
     de_watch::ENTRIES,
     de_jobs::ENTRIES,
     de_coding_agents::ENTRIES,

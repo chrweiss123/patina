@@ -132,6 +132,8 @@ pub enum Key {
     EvidenceLogs,
     /// The table view of a command block's output.
     Table,
+    /// The comparison of two outputs.
+    OutDiff,
     /// The card "Documentation from command blocks".
     Docs,
     /// The card "Case file".
