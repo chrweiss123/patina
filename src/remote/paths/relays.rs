@@ -555,7 +555,8 @@ pub struct Invite {
     pub mode: Mode,
     pub path: String,
     pub fingerprint: RelayFingerprint,
-    pub code: String,
+    /// The one-time code (wiped when dropped).
+    pub code: zeroize::Zeroizing<String>,
 }
 
 // The one-time code is a secret: never in a debug text.
@@ -755,7 +756,7 @@ pub(crate) mod tests {
         assert_eq!(invite.host, "relay.example.org");
         assert_eq!(invite.port, 7443);
         assert_eq!(invite.mode, Mode::Tls);
-        assert_eq!(invite.code, CODE);
+        assert_eq!(invite.code.as_str(), CODE);
         assert!(
             !format!("{invite:?}").contains("abcd"),
             "the code in a debug text"

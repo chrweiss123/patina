@@ -816,18 +816,21 @@ impl App {
                         continue;
                     }
                 }
-                let code = if self.present_masker().is_some() {
+                let code = zeroize::Zeroizing::new(if self.present_masker().is_some() {
                     "••••-••••-••••".to_owned()
                 } else {
                     invite.code.to_string()
-                };
+                });
                 let left = invite.until.saturating_sub(now).div_ceil(60) as usize;
                 rows.push(
                     row![
                         column![
-                            text(fill(tr("One-time code: {code}"), &[("code", &code)]))
-                                .size(dim::font_ui())
-                                .font(crate::fonts::TERMINAL_FONT),
+                            text(fill(
+                                tr("One-time code: {code}"),
+                                &[("code", code.as_str())]
+                            ))
+                            .size(dim::font_ui())
+                            .font(crate::fonts::TERMINAL_FONT),
                             overlay::hint(count_text(
                                 left,
                                 "valid for 1 more minute, for one guest",

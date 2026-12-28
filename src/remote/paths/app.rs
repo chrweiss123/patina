@@ -491,7 +491,7 @@ impl App {
                         .message()
                         .to_owned()))));
                 }
-                let code = Zeroizing::new(invite.code);
+                let code = invite.code;
                 let (connector, store) = (Arc::clone(&state.connector), Arc::clone(&state.store));
                 Task::perform(
                     crate::updater::blocking(move || redeem(&*connector, &*store, relay, &code)),
@@ -512,7 +512,7 @@ impl App {
                     },
                     fingerprint: RelayFingerprint::parse(&"0".repeat(64)).expect("64 hex digits"),
                 };
-                let code = hand.code.trim().to_owned();
+                let code = Zeroizing::new(hand.code.trim().to_owned());
                 let problem = if !relay.valid() {
                     Some(tr("Name, host, port or path are not usable."))
                 } else if state.paths.relay(&relay.name).is_some() {
@@ -529,7 +529,7 @@ impl App {
                     let why = refusal.message().to_owned();
                     return Task::done(Message::RemotePaths(Msg::Probed(Err(why))));
                 }
-                state.probing = Some((relay.clone(), Zeroizing::new(code)));
+                state.probing = Some((relay.clone(), code));
                 let connector = Arc::clone(&state.connector);
                 Task::perform(
                     crate::updater::blocking(move || {
@@ -782,7 +782,7 @@ mod tests {
     fn an_invitation_is_refused_without_touching_the_list_when_it_is_not_one() {
         let mut app = crate::test_env::app();
         app.open_settings();
-        let _ = app.remote_paths_request(Request::AddInvite("hello".into()));
+        let _ = app.remote_paths_request(Request::AddInvite(Zeroizing::new("hello".into())));
         assert!(app.remote_paths.paths.relays.is_empty());
         // No relay: nothing runs, nothing connects.
         assert!(!app.remote_paths.configured(&rules()));
