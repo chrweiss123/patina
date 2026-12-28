@@ -128,9 +128,8 @@ impl RemoteRules {
         if !self.enabled {
             return Err(Refusal::Disabled);
         }
-        let by_host = |entry: &String| {
-            RelayFingerprint::parse(entry).is_none() && names(entry, relay)
-        };
+        let by_host =
+            |entry: &String| RelayFingerprint::parse(entry).is_none() && names(entry, relay);
         if self.forbidden.iter().any(by_host) {
             return Err(Refusal::Relay);
         }

@@ -2222,8 +2222,8 @@ mod tests {
             if line.starts_with('[') {
                 table = line.trim_matches(|c| c == '[' || c == ']').to_owned();
             } else if let Some((key, _)) = line.split_once(" = ") {
-                let named = !key.is_empty()
-                    && key.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+                let named =
+                    !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_');
                 if named && (in_block || !text.contains("```")) {
                     keys.insert((table.clone(), key.to_owned()));
                 }

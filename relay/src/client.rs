@@ -627,7 +627,10 @@ mod tests {
         );
         assert_eq!(inv.fingerprint, normalize_fingerprint(&fp).unwrap());
         assert_eq!(inv.code, code);
-        assert!(!format!("{inv:?}").contains("abcd"), "the code in a debug text");
+        assert!(
+            !format!("{inv:?}").contains("abcd"),
+            "the code in a debug text"
+        );
         let proxy = Invitation::parse(&format!(
             "patina-relay://relay.example.org/patina?mode=proxy&fp={fp}&code={code}"
         ))

@@ -399,7 +399,10 @@ mod tests {
         let mut forbidden = open.clone();
         forbidden.remote.forbidden.push("relay.example".into());
         assert_ne!(rules_of(&open), rules_of(&forbidden));
-        assert_ne!(rules_of(&open), rules_of(&crate::policy::Policy::strictest()));
+        assert_ne!(
+            rules_of(&open),
+            rules_of(&crate::policy::Policy::strictest())
+        );
     }
 
     #[test]

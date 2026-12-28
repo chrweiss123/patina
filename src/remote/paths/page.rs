@@ -735,7 +735,10 @@ mod tests {
         crate::present_view::set(Some(std::rc::Rc::new(masker)));
         let presenting = shown(&state);
         crate::present_view::set(None);
-        assert!(!presenting.iter().any(|t| t.contains("wxyz")), "{presenting:?}");
+        assert!(
+            !presenting.iter().any(|t| t.contains("wxyz")),
+            "{presenting:?}"
+        );
         assert!(shown(&state).iter().any(|t| t.contains("wxyz")));
     }
 }

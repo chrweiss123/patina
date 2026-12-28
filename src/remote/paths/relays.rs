@@ -756,7 +756,10 @@ pub(crate) mod tests {
         assert_eq!(invite.port, 7443);
         assert_eq!(invite.mode, Mode::Tls);
         assert_eq!(invite.code, CODE);
-        assert!(!format!("{invite:?}").contains("abcd"), "the code in a debug text");
+        assert!(
+            !format!("{invite:?}").contains("abcd"),
+            "the code in a debug text"
+        );
         assert_eq!(invite.fingerprint, RelayFingerprint::parse(FP).unwrap());
         let ws = parse_invite(&format!(
             "patina-relay://relay.example.org/patina?mode=proxy&fp={FP}&code={CODE}"

@@ -458,7 +458,10 @@ impl App {
         // share while the policy forbids sharing flagged panes.
         if !crate::policy::current().sharing.share_flagged {
             let flagged: Vec<u32> = (self.share.hub.shares.iter())
-                .filter(|s| self.any_pane(s.pane).is_some_and(|p| self.share_hint(p).is_some()))
+                .filter(|s| {
+                    self.any_pane(s.pane)
+                        .is_some_and(|p| self.share_hint(p).is_some())
+                })
                 .map(|s| s.id)
                 .collect();
             for share in flagged {

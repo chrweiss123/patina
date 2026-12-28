@@ -1226,9 +1226,8 @@ mod tests {
 
     /// Presentation mode on or off for the views built now.
     fn present(on: bool) {
-        let masker = on.then(|| {
-            std::rc::Rc::new(crate::present::Masker::new(&[], &[], vec![], vec![]))
-        });
+        let masker =
+            on.then(|| std::rc::Rc::new(crate::present::Masker::new(&[], &[], vec![], vec![])));
         crate::present_view::set(masker);
     }
 
@@ -1248,7 +1247,10 @@ mod tests {
         let _ = sections(&state);
         let shown = crate::present_view::take_shown();
         present(false);
-        assert!(!shown.iter().any(|t| t.contains("SECRETPAYLOAD")), "{shown:?}");
+        assert!(
+            !shown.iter().any(|t| t.contains("SECRETPAYLOAD")),
+            "{shown:?}"
+        );
     }
 
     #[test]
