@@ -108,7 +108,8 @@ exactly as it will be typed, the pane and host, and hints (the model proposed it
 a live host, only this pane gets it). **Cancel** has the focus; Enter and Escape cancel, also
 when a key comes before the dialog is drawn. Only a click on **Run** or **Ctrl+Enter** runs
 the command, typed into that pane alone with Enter, never into a broadcast. The pane must
-wait at a prompt with an empty command line. A dangerous command on a live host gets the
+wait at a prompt with an empty command line (not at a continuation prompt such as the one
+after an open quote). A dangerous command on a live host gets the
 live host warning on top. Presentation mode masks the dialog like every other.
 
 ## Read-only commands

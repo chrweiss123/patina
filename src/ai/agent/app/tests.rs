@@ -1278,3 +1278,27 @@ fn a_command_with_non_ascii_letters_goes_only_to_a_shell_that_takes_pastes_as_th
     assert!(wait_for(&app, "grep -c"), "{}", screen(&app));
     assert_eq!(state_of(&app, pasted), ProposalState::Ran { output: None });
 }
+
+#[test]
+fn nothing_is_typed_at_a_continuation_prompt() {
+    let server = Server::start();
+    server.set_reply("```sh\ngrep -c '; touch /tmp/patina-agent-none; ' app.log\n```\n");
+    let dir = TempDir::new();
+    let mut app = app_with(&server, &dir.join("state"));
+    start(&mut app, "count");
+    run_once(&mut app);
+    let grep = proposal_steps(&app)[0];
+    assert!(run(&app).proposal(grep).unwrap().verdict.is_ok());
+    // The user left an open quote: the shell waits at its continuation prompt (PS2, which
+    // the shell integration does not mark). The quote of the command would close it there
+    // and put `; touch …; ` outside of any quote.
+    feed_session(&app.focused().session, "echo 'abc\r\n> ");
+    assert!(!app.focused().rule_prompt_ready());
+    ui(&mut app, Msg::Review(grep));
+    key(&mut app, Named::Enter, Modifiers::CTRL);
+    assert!(matches!(state_of(&app, grep), ProposalState::NotSent(_)));
+    assert!(stays_silent(&app, "patina-agent-none"));
+    // A new prompt: the pane takes commands again.
+    feed_session(&app.focused().session, "\r\n\x1b]133;A\x07$ \x1b]133;B\x07");
+    assert!(app.focused().rule_prompt_ready());
+}
