@@ -69,15 +69,13 @@ only part of a name, type that. See [Command palette](command-palette.md).
 |---|---|
 | `~/.config/patina/` | `config.toml` (settings and shortcuts), host lists, snippets, layouts, rules, tunnels, your colour schemes |
 | `~/.local/state/patina/` | the session, histories, the log `patina.log` and crash reports |
-| `~/.local/share/patina/` | installed plugins |
+| `~/.local/share/patina/` | installed plugins and their data, team libraries |
 | `~/Documents/patina-protokolle/` | [evidence logs](evidence-log.md), only when you start one (the folder can be changed) |
 
 The folders follow `$XDG_CONFIG_HOME`, `$XDG_STATE_HOME` and `$XDG_DATA_HOME`
 when those are set. Folders have mode 700 and files mode 600: only you can read
-them. Patina writes nothing anywhere else and changes nothing on the hosts you
-connect to. To take your setup to another computer, use
-[Export and import](export-import.md); the file format is described in
-[Configuration file](configuration.md).
+them. Every file and folder is listed in [Files and formats](formats.md). To
+take your setup to another computer, use [Export and import](export-import.md).
 
 ## Next
 

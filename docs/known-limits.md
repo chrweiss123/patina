@@ -1,7 +1,10 @@
 # Known limits
 
 Deliberate choices and limits of the toolkit or the desktop. Most of them are
-also described where the feature is.
+also described where the feature is. Security limits (such as the clocks of
+paired devices at most an hour apart, and classical TLS to servers without a
+post-quantum group) are in
+[SECURITY.md](https://github.com/chrweiss123/patina/blob/main/SECURITY.md#known-limits).
 
 * Screen contents are never saved (by design).
 * Terminal emulation: no VT52 mode, no screen read-back (DECRQCRA), widths per

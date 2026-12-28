@@ -200,19 +200,19 @@ secrets and may write (`contents: write`). It:
   gh release edit vX.Y.Z --notes-file notes.md
   ```
 
-## 8. The 1.0 checklist
+## 8. Checklist for a major release
 
-Once, for the step from the release candidates to `1.0.0`. Tick every box before tagging
-`v1.0.0`; the ones under "After the release" right after it.
+For the step from the pre-releases to `X.0.0`. Tick every box before tagging `vX.0.0`; the
+ones under "After the release" right after it.
 
 ### Version
 
-- [ ] `Cargo.toml` and `Cargo.lock`: `1.0.0-rc.N` becomes `1.0.0`.
-- [ ] `CHANGELOG.md`: the `## [1.0.0-rc.N]` sections become one `## [1.0.0] - <date>` with
-  `### Highlights` first; no pre-release section stays (section 1; the changelog test refuses
-  two sections of the same release).
-- [ ] `SECURITY.md`, "Supported versions": `1.0.x` yes, `< 1.0` no.
-- [ ] `ROADMAP.md`: everything done for 1.0 is ticked.
+- [ ] `Cargo.toml` and `Cargo.lock`: `X.0.0-rc.N` (or `-beta.N`) becomes `X.0.0`.
+- [ ] `CHANGELOG.md`: the pre-release sections become one `## [X.0.0] - <date>` with
+  `### Highlights` first and a `### Known limitations` section; no pre-release section stays
+  (section 1; the changelog test refuses two sections of the same release).
+- [ ] `SECURITY.md`, "Supported versions": `X.0.x` yes, older majors as decided.
+- [ ] `ROADMAP.md`: everything done for `X.0` is ticked.
 
 ### Tests
 
@@ -220,18 +220,15 @@ Once, for the step from the release candidates to `1.0.0`. Tick every box before
   release commit: fuzz, stress, soak, perf, conformance, packages, arch-de, coverage,
   docs.
 - [ ] The format tests are green without `PATINA_BLESS` (`cargo test formats::`): the old
-  fixtures in `testdata/formats/` read and migrate, the golden files of
-  `testdata/formats/1.0.0/` are what 1.0.0 writes.
-- [ ] The everyday test list of the last release candidate is done on its packages
+  fixtures in `testdata/formats/` read and migrate.
+- [ ] The everyday test list of the last pre-release is done on its packages
   (`gh run download <run id> -n packages`).
 
 ### Migration
 
-- [ ] An upgrade by hand, as a fresh user (a temporary `HOME`, no real hosts): install the
-  0.13.0 package, add a host list, a snippet, a layout, a rule and a tunnel, then install
-  the 1.0.0 package and change each of them once. Each file shows one notice and gets a
-  `<file>.format-0.bak` next to it; no other notice appears.
-- [ ] Back to 0.13.0 with the `.format-0.bak` copies: 0.13.0 reads them without a notice.
+- [ ] The CI job "Upgrade from 1.x" is green: the last release of the previous major installed
+  from the package repositories, its files from `testdata/upgrade/` in place, then the new
+  package installed over it (`ci/upgrade-check.sh`: read without a problem, nothing changed).
 
 ### Documentation
 
@@ -239,7 +236,7 @@ Once, for the step from the release candidates to `1.0.0`. Tick every box before
   link and anchor resolves, every page is in `docs/SUMMARY.md` and `docs/README.md`
   (`python3 -I -B ci/check_book.py docs`).
 - [ ] `docs/formats.md` lists every file Patina writes and says which formats are stable.
-- [ ] README, `SECURITY.md`, `CHANGELOG.md` and the handbook describe 1.0.0; the screenshots
+- [ ] README, `SECURITY.md`, `CHANGELOG.md` and the handbook describe `X.0.0`; the screenshots
   are current.
 
 ### Signatures
@@ -268,12 +265,13 @@ Once, for the step from the release candidates to `1.0.0`. Tick every box before
 
 ### After the release
 
-- [ ] The commands of section 6 show 1.0.0 in apt, dnf and pacman.
-- [ ] `git log -1 -- packaging/arch/PKGBUILD` on `main` is "AUR PKGBUILD: patina-bin 1.0.0",
+- [ ] The commands of section 6 show `X.0.0` in apt, dnf and pacman.
+- [ ] `git log -1 -- packaging/arch/PKGBUILD` on `main` is "AUR PKGBUILD: patina-bin X.0.0",
   and the AUR package `patina-bin` was updated from it.
 - [ ] <https://chrweiss123.github.io/patina/docs/> and
   <https://chrweiss123.github.io/patina/docs/plugins/> answer `HTTP/2 200`.
-- [ ] An installed release candidate offers the update to 1.0.0.
+- [ ] An installed pre-release and the last release of the previous major offer the update
+  to `X.0.0`.
 - [ ] The announcement is posted (below).
 
 ### Announcement
@@ -282,24 +280,24 @@ The GitHub release description is made from the changelog (section 2). For posts
 (forums, mailing lists), start from this text and fill in the highlights:
 
 ```markdown
-# Patina 1.0
+# Patina X.0
 
 Patina is a lean terminal for Linux with split panes, made for working on many
 servers at once: hosts and host lists, broadcast to chosen panes, SSH tunnels,
 command blocks and an evidence log, with plugins in a sandbox.
 
-1.0 means the file formats are stable: settings, host lists, snippets, layouts,
-rules, tunnels, colour schemes, exports and evidence logs written by 1.0 stay
-readable by every 1.x (https://github.com/chrweiss123/patina/blob/main/docs/formats.md).
+The file formats stay stable: settings, host lists, snippets, layouts, rules,
+tunnels, colour schemes, exports and evidence logs stay readable by every X.y
+(https://github.com/chrweiss123/patina/blob/main/docs/formats.md).
 
-Highlights since 0.x:
+Highlights since the previous major:
 
 - …
 - …
 - …
 
 Install: packages for Ubuntu, Debian, Fedora, AlmaLinux, Arch and an AppImage at
-https://github.com/chrweiss123/patina/releases/tag/v1.0.0, or the signed
+https://github.com/chrweiss123/patina/releases/tag/vX.0.0, or the signed
 package repositories for apt, dnf and pacman: https://chrweiss123.github.io/patina/
 
 Verify a download:
