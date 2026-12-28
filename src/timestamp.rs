@@ -92,7 +92,7 @@ pub fn find_epochs(chars: &[char]) -> Vec<Range<usize>> {
         let after = chars.get(end);
         let after_ok = after.is_none_or(|c| !(c.is_alphanumeric() || *c == '_'))
             && !(after == Some(&'.') && chars.get(end + 1).is_some_and(char::is_ascii_digit));
-        if matches!(run, 10 | 13) && after_ok && parse(&chars[start..end], 0, &|_| 0).is_some() {
+        if after_ok && epoch(&chars[start..end]).is_some() {
             found.push(start..end);
             i = end;
         }
@@ -118,7 +118,7 @@ impl Cursor<'_> {
         let part = self.chars.get(self.at..self.at + count)?;
         let mut value = 0;
         for c in part {
-            value = value * 10 + u64::from(c.to_digit(10).filter(|_| c.is_ascii_digit())?);
+            value = value * 10 + u64::from(c.to_digit(10)?);
         }
         self.at += count;
         Some(value)
