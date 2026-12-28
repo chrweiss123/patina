@@ -1206,10 +1206,8 @@ impl State {
         let changed = settings_index::changed_keys(settings);
         settings_index::ENTRIES
             .iter()
-            .filter(|entry| {
-                entry.page == self.category
-                    && entry.anchor == settings_index::Anchor::Row(entry.label)
-            })
+            // A keyed entry is always a row of its own (`settings_index` tests).
+            .filter(|entry| entry.page == self.category)
             .filter_map(|entry| {
                 let key = entry.key?;
                 (changed.contains(key) && settings_index::resettable(key))

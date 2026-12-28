@@ -839,12 +839,13 @@ pub fn changed_keys(settings: &Settings) -> BTreeSet<&'static str> {
 
 /// Whether the entry with `key` can be reset now: listed, and not held by the system policy.
 pub fn resettable(key: &str) -> bool {
-    ENTRIES.iter().any(|entry| entry.key == Some(key))
-        && !ENTRIES.iter().any(|entry| {
-            entry.key == Some(key)
-                && entry
-                    .lock
-                    .is_some_and(|lock| crate::policy::current().locked(lock))
+    ENTRIES
+        .iter()
+        .find(|entry| entry.key == Some(key))
+        .is_some_and(|entry| {
+            entry
+                .lock
+                .is_none_or(|lock| !crate::policy::current().locked(lock))
         })
 }
 
@@ -899,9 +900,11 @@ mod tests {
         let default = Settings::default();
         let known = values(&default);
         assert!(changed_keys(&default).is_empty());
+        let mut seen = BTreeSet::new();
         for entry in ENTRIES {
             let Some(key) = entry.key else { continue };
             assert!(known.contains_key(key), "{key} is no key of config.toml");
+            assert!(seen.insert(key), "{key} belongs to one row only");
             assert!(
                 matches!(entry.anchor, Anchor::Row(label) if label == entry.label),
                 "{key}: only a row of its own shows the mark"
