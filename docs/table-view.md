@@ -8,7 +8,8 @@ as a table or a tree, to filter, sort and copy it.
 **Open as table** is in the block menu (a right click inside the block, **More…**
 in its header, Shift+F10 on the selected block) and in the command palette as
 "Command block: open as table" (the selected block of the focused pane, else its
-newest finished one). It is offered only when the output reads as one of:
+newest finished one). There is no shortcut. It is offered only when the
+output reads as one of:
 
 | Output                                   | Shown as                         |
 |------------------------------------------|----------------------------------|
@@ -26,8 +27,6 @@ start is ignored. JSON keys keep the order the program printed them in; nested
 values in a table cell are shown as compact JSON, and a tree shows the size of
 an array (`[3]`) or object (`{2}`).
 
-There is no shortcut.
-
 ## Using it
 
 - **Filter**: the field at the top has the keys when the view opens. Only rows
@@ -43,8 +42,8 @@ There is no shortcut.
   `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'`, so a
   spreadsheet shows it as text and never runs it as a formula. Plain numbers
   such as `-5` stay as they are. Switch it off in Settings → Terminal →
-  Advanced → "Guard CSV copies against formulas" (`csv_formula_guard`). The
-  Markdown copy is not changed.
+  Advanced → "Guard CSV copies against formulas" (`[terminal]
+  csv_formula_guard`). The Markdown copy is not changed.
 - Tab moves between the field, the headers and the buttons; Escape closes the
   view, also from the field.
 
@@ -68,5 +67,5 @@ columns and depth (checked before the JSON parser runs) and are fuzzed
 characters) are removed from every cell; line breaks and tabs stay only in the
 CSV copy. Nothing is written to disk or sent anywhere; the data stays in memory
 while the view is open. A program's output can hold spreadsheet formulas (CSV
-injection, for example `=HYPERLINK(...)` or `=cmd|...`): the formula guard
-defuses them in the CSV copy unless it is switched off.
+injection, for example `=HYPERLINK(...)`): the formula guard defuses them in
+the CSV copy unless it is switched off.

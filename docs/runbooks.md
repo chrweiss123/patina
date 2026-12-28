@@ -65,23 +65,20 @@ click into the sidebar takes it again. The shortcut closes the sidebar.
 asks for its value. Values are remembered for the other steps of the same runbook until
 Patina ends; they are never written to a file.
 
-Each value is put in like the values of [rule](rules.md) placeholders: cleaned (no line
-breaks or control characters, at most 256 characters) and quoted for the shell as one word.
-`echo {{word}}` with the value `a b; reboot` sends `echo 'a b; reboot'`. Patina does not run
-a step when:
+Each value is put in and checked like the value of a [rule placeholder](rules.md):
+cleaned (no line breaks or control characters, at most 256 characters) and quoted for the
+shell as one word. `echo {{word}}` with the value `a b; reboot` sends `echo 'a b; reboot'`.
+Patina does not run a step that a rule would refuse (a value with a backslash, a single
+quote or a leading dash; a variable inside quotes, in arithmetic, among the arguments of
+`trap` and the other places listed there), and also not when:
 
-- a value holds a backslash or a single quote, or starts with a dash,
-- a variable stands inside quotes, after a backslash or `$`, where bash evaluates
-  arithmetic, among the arguments of `trap`, or in the value of a variable the
-  shell runs as code later (`PS1`, `PROMPT_COMMAND` and the like),
 - a line with a variable does not close its quotes (quotes over several lines work only in
   steps without variables),
 - a variable stands in the text of a here-document (`<<EOF`): the shell expands `$(…)` there,
   quotes or not.
 
-Commands that run their argument as code (`eval`, `sh -c`) and the remote command of
-ssh (`ssh host cmd {{name}}`: the remote shell parses the string again, so the quotes do
-not hold there) are up to the author of the runbook; check such steps before you run them.
+As with rules, `eval`, `sh -c` and the remote command of ssh parse a value again, so the
+quotes do not protect it there: check such steps before you run them.
 
 A step without variables is sent exactly as written.
 

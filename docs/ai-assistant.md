@@ -20,22 +20,22 @@ Settings → **AI assistant**:
 2. **Add provider**: a name, the kind of API, the URL and the model.
    - Ollama on this computer: `http://localhost:11434`, a model such as `llama3:8b`.
    - OpenAI-compatible: the API's base URL, for OpenAI `https://api.openai.com/v1`.
-3. Optionally paste an **API key**. It is kept in the system keyring (Secret Service, as
-   plugin tokens are), never in a file, and sent only in the `Authorization` header of
-   requests to this provider. The key belongs to the URL it was saved for: a changed URL
-   drops it, and a key saved for another URL (or by Patina before 2.0.0-alpha.4) is never
-   sent; enter it again.
+3. Optionally paste an **API key**. It is kept in the system keyring (Secret Service), never
+   in a file, and sent only in the `Authorization` header of requests to this provider. The
+   key belongs to the URL it was saved for: a changed URL drops it, and a key saved for
+   another URL is never sent; enter it again.
 4. **Save**. Patina asks once more and names the URL: saving approves exactly that URL as a
    target of AI requests. A changed URL must be approved again.
 
-Then **List models** asks the provider for its models (a request like any other: through
-the approval and into the request log); you can also type the model name.
+Then **List models** asks the provider for its models (a request like any other, in the
+request log); you can also type the model name.
 
 Only `https://` URLs are allowed, and plain `http://` only to this computer (`localhost`,
 `127.0.0.1`, `::1`). No user name or password in the URL, no `?` or `#`.
 
-The providers are kept in `ai.toml` beside `config.toml` (file mode 600, folder 700), without
-keys. Export and Import do not carry it: set the assistant up on each computer.
+The providers are kept in `ai.toml` beside `config.toml` (mode 600), without keys; see
+[configuration](configuration.md#ai-assistant). Export and Import do not carry it: set the
+assistant up on each computer.
 
 ## Asking
 
@@ -66,8 +66,9 @@ Commands are taken from fenced code blocks marked `sh`, `bash`, `zsh`, `fish`, `
 without a language; in `console` blocks the lines that start with `$ ` or `# `. At most 16 per
 answer, each at most 20 lines and 4 KiB.
 
-**Put into input** pastes the command into the focused pane, never with Enter. A one-line command loses control and invisible characters. A command of several lines
-is offered only when it holds none of them, and only goes into a pane with the
+**Put into input** pastes the command into the focused pane, never with Enter. Control and
+invisible characters are removed from a one-line command. A command of several lines is
+offered only when it holds none of them, and only goes into a pane with the
 [input editor](input-editor.md) on or a shell that understands bracketed paste; otherwise the
 shell would run its lines at once, and Patina says so instead.
 
@@ -77,9 +78,9 @@ While a pane is part of the conversation, its top right corner shows **AI mode �
 provider/model**, or with [classification levels](#classification-levels) on **AI mode •
 LEVEL** (the pane's level, for example `AI mode • CONFIDENTIAL`). A pane is part of it from
 the moment you attach something from it or ask a question while it has the focus, until
-**New chat**. The indicator is always shown while that lasts: with the sidebar open or closed,
-with split or maximised panes, in presentation mode. The pane an [AI agent](ai-agent.md) run
-works in shows it too, until the run is stopped.
+**New chat**. The indicator stays while the sidebar is closed, with split or maximised panes
+and in presentation mode. The pane an [AI agent](ai-agent.md) run works in shows it until
+the run is stopped.
 
 ## Classification levels
 
@@ -95,14 +96,15 @@ least the data's level.
   the active [workspace](workspaces.md)'s; the highest counts. A question counts the panes of
   its attachments (also the level their pane had when they were attached, so leaving the
   host or closing the pane lowers nothing), the pane that had the focus, and the levels of the
-  earlier questions of the conversation (they are sent again). **Unclassified data counts as the highest level**: when
-  none of these has a level, it only goes to a provider of the highest level.
+  earlier questions of the conversation (they are sent again). **Unclassified data counts as
+  the highest level**: when none of these has a level, it only goes to a provider of the
+  highest level.
 - **Where levels are set**: hosts, broadcast groups and workspaces on Settings → AI assistant
   (by name); a pane from its context menu, **AI level for this pane…**, which opens the chat
   with the pane's level to choose (it lasts until Patina ends and is not saved with the
   session: a restored pane starts unclassified).
-- An [AI agent](ai-agent.md) run with a folder counts as the highest level: the folder's
-  files are unclassified.
+- An [AI agent](ai-agent.md) run with a folder counts as the highest level (its files are
+  unclassified).
 - Levels are given by name. A renamed level, group, workspace or host counts as
   unclassified until it gets its level again: the safe side.
 
@@ -152,9 +154,8 @@ system policy"); a provider the policy does not list is marked and gets no reque
 
 ## Files
 
-The classification settings are kept in `ai-levels.toml` beside `config.toml` (mode 600):
-the switch and names of the levels, the levels of providers (by id), hosts, broadcast groups
-and workspaces (by name), and the redaction settings. See
+The levels and redaction settings are kept in `ai-levels.toml` beside `config.toml` (mode 600;
+providers by id, hosts, broadcast groups and workspaces by name). See
 [configuration](configuration.md#ai-assistant).
 
 ## Limits
@@ -162,7 +163,6 @@ and workspaces (by name), and the redaction settings. See
 - Levels and redaction protect what Patina sends; they do not look at what you type into
   the question beyond the redaction patterns. A pane's level is only Patina's: a program in
   the pane knows nothing of it.
-
 - An answer is cut at 256 KiB of text; a request times out after ten minutes, or three
   minutes without a byte.
 - Cancel takes effect as the answer streams; a request still waiting for its first byte

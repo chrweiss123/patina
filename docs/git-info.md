@@ -17,7 +17,7 @@ prompts send).
 ## When it is updated
 
 - when the shell changes into another folder (`cd`), seen within about two seconds;
-- after a command ended (with the [shell integration](command-blocks.md), or an estimated
+- after a command ended (with the [shell integration](command-blocks.md#shell-integration), or an estimated
   command block);
 - at most once every two seconds per pane, and only for the panes of the tabs you see. A tab in
   the background catches up when you show it.
@@ -35,16 +35,14 @@ Settings → Terminal → Advanced → **Git info in the pane header**, or in th
 git_info = false
 ```
 
-It is on by default: it only reads, runs nothing on servers and shows where you work at a
-glance. Without a `git` program on `PATH` nothing is shown, and nothing runs.
+It is on by default. Without a `git` program on `PATH` nothing is shown, and nothing runs.
 
 ## Plugins
 
-A plugin with the right `pane.git` (off until you switch it on) gets the branch, the
+A plugin you granted the right `pane.git` (see [Plugins](plugins.md)) gets the branch, the
 upstream's branch name and the remote's host and repository path of the active pane, as the
 Git info found them: never a user name or password from the remote's address. The official
-plugin **GitHub** uses it to show the pull request and CI status of your branch (see
-[Plugins](plugins.md)). With the Git info switched off, plugins get nothing.
+plugin **GitHub** uses it to show the pull request and CI status of your branch. With the Git info switched off, plugins get nothing.
 
 ## Limits
 
@@ -69,7 +67,7 @@ plugin **GitHub** uses it to show the pull request and CI status of your branch 
   `GIT_TERMINAL_PROMPT=0` makes sure Git never waits for input; `core.fsmonitor=false` keeps a
   repository's configuration from starting a file system monitor; `--no-show-signature` keeps
   `git log` from running gpg.
-- Every command has a time limit and a cap on its output, runs in the background and never
-  holds up the window.
+- Every command has a time limit and a cap on its output (see [Limits](#limits)), runs in the
+  background and never holds up the window.
 - Like every Git prompt, `git status` can still run a *clean* filter that the repository's own
   `.git/config` names (for example Git LFS). Only use repositories whose `.git` folder you trust.

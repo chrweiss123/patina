@@ -45,8 +45,8 @@ title of the AI assistant's panel, opens the panel in the sidebar. There is no s
   - an entry of a case file opens the case file card at that entry. Opening a case file that
     is not the open case makes it the open case, as **Open case…** does.
 
-Every request is a line in the [AI request log](ai-assistant.md) (purpose `embed`), never
-with its text.
+Every request is a line in the [AI request log](ai-assistant.md#request-log) (purpose
+`embed`), never with its text.
 
 ## What is indexed
 
@@ -95,9 +95,8 @@ then deletes the index; the sources stay. Switching the search off keeps the ind
 
 ## Security notes
 
-- Default off. Embeddings only to an Ollama server on this computer, through the AI gate
-  (system policy, master switch, approval of the URL); the evidence logs and case files are
-  sensitive and never go to a remote provider.
+- Default off. Embeddings only go to an Ollama server on this computer, through the same
+  checks as every AI request (system policy, master switch, approval of the URL).
 - Vectors can give away something of the text they come from (a fingerprint can confirm a
   guessed command). That is why the index has the same protection as the evidence logs: a
   private folder and files of mode 600.

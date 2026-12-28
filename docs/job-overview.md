@@ -32,7 +32,7 @@ long command ends. The threshold applies even while those notices are switched o
 
 Patina has to know when a command started. That works
 
-- with the [shell integration](command-blocks.md) (OSC 133 marks): the command and its
+- with the [shell integration](command-blocks.md#shell-integration) (OSC 133 marks): the command and its
   start come from the marks;
 - without it, at a recognised [`user@host` prompt](user-host.md): Enter starts the clock
   and the line you submitted is the command.

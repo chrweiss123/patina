@@ -13,8 +13,9 @@ own items without asking.
     ssh agent (or have no passphrase) and the server's host key must be known
     (connect once with `ssh` or `git` in a terminal). Patina runs ssh in batch
     mode: it never asks for a passphrase or a host key on a hidden terminal. A
-    `core.sshCommand` in your global git config (for example `ssh -i ~/.ssh/team`)
-    is used, with `-o BatchMode=yes` added.
+    `core.sshCommand` in your global or system git config (for example
+    `ssh -i ~/.ssh/team`) is used, with `-o BatchMode=yes` added. A `GIT_SSH` or
+    `GIT_SSH_COMMAND` you set yourself is used as it is.
   - **https**: your git credential helper (`git config credential.helper`)
     answers. A URL with a user name or password (or a token in their place)
     in it is refused.
@@ -26,7 +27,8 @@ own items without asking.
 
 Settings → **Team library**, "Add a library": a name, the git URL and the branch
 (default `main`). Patina keeps a private clone in
-`$XDG_DATA_HOME/patina/library/<name>/` (folder mode 700) and fetches once. An empty
+`$XDG_DATA_HOME/patina/library/<id>/` (named after the library, folder mode 700)
+and fetches once. An empty
 repository is fine: the first publish fills it. Up to 8 libraries.
 
 "Fetch when Patina starts" (off by default) fetches the library when Patina starts;
@@ -120,8 +122,9 @@ item as Patina's is no change.
   URL you entered, only through your git.
 - git runs without a shell, with `--` before its arguments, without hooks
   (`core.hooksPath=/dev/null`), without the `ext::` transport, with object checks,
-  and without the `GIT_*` variables of Patina's environment. The clone is bare: the
-  repository's files are never checked out on your computer.
+  and without the `GIT_*` variables of Patina's environment (except `GIT_SSH`,
+  `GIT_SSH_COMMAND`, `GIT_ASKPASS` and the author and committer name and e-mail).
+- The clone is bare: the repository's files are never checked out on your computer.
 - No password or token is stored; git asks your agent or credential helper.
 - The system policy can forbid libraries or allow only certain URLs (see
   [System policy](policy.md#team-libraries)).

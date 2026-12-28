@@ -26,7 +26,7 @@ pane.
   command asks as it does when typed or pasted (the question shows the text
   including the Enter). The text uses bracketed paste if the program asked for
   it, Enter follows outside of it.
-* Manage them under **Settings, Snippets**: add, duplicate, move up or down,
+* Manage them under **Settings → Snippets**: add, duplicate, move up or down,
   delete (asks first), name, optional description, text (several lines),
   "Send Enter". The page lists the placeholders it found. A name must be
   unique, a text must not be empty (at most 8 KB, at most 12 different

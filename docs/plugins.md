@@ -28,7 +28,7 @@ later:
 | `channel.read` | read the channels of other plugins you approved (API 2) |
 | `rule.events` | receive the events of your [rules](rules.md) that name the plugin (API 2) |
 | `rule.suggest` | suggest rules, which you accept one by one (API 2) |
-| `pane.git` | the Git branch and remote of the active pane's folder, from the [Git info](git-info.md) (API 2, Patina 2.0) |
+| `pane.git` | the Git branch and remote of the active pane's folder, from the [Git info](git-info.md) (API 2) |
 | `notify` | desktop notifications, named with the plugin (API 3) |
 | `panel` | [sidebars](plugin-sidebars.md) of its own (API 3) |
 
@@ -54,7 +54,7 @@ The plugin itself still has no network: it answers with the requests it wants,
 Patina checks each one (HTTPS to an approved server only, GET or POST, a few
 allowed headers, no cookies), makes it in the background and calls the plugin
 again with the responses. Certificates are checked against the system's CA
-bundle, redirects are never followed, responses are limited to 64 KiB of text,
+bundle (Mozilla's roots when there is none), redirects are never followed, responses are limited to 64 KiB of text,
 and a plugin makes at most 10 requests a minute (API 3: responses up to 16 MiB,
 or up to 64 MiB if the manifest asks, gzip, and 120 requests a minute). Every request is logged with
 server, status and size, never its content. A plugin with a `refresh_interval`
@@ -81,12 +81,12 @@ removes it first (if the keyring cannot remove it, nothing is installed), and yo
 enter a new one.
 
 **Channels.** A plugin of API 2 can share small data with other plugins: one
-that declares channels in its manifest (`[[channel]]`, at most 4) publishes
-JSON values there (at most 16 KiB each, one per channel in 10 seconds), always
-under its own name (`<plugin>.<channel>`). Another plugin lists the channels it
-reads (`reads`), and you approve each one in the review or in its details; they
-start switched on, since reading shares nothing with the outside, and an update
-keeps the ones you switched off. Channels live in memory only and go when their
+that declares channels in its manifest publishes small JSON values there,
+always under its own name (`<plugin>.<channel>`; limits in the
+[plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/channels.html)).
+Another plugin lists the channels it reads, and you approve each one in the
+review or on its page; they start switched on, since reading shares nothing
+with the outside, and an update keeps the ones you switched off. Channels live in memory only and go when their
 plugin stops. Only the answers of background calls (status and refresh) may
 publish, never a command, so what a pane shows cannot flow into a channel.
 Publishing is logged with the size, reading with the number of new values,
@@ -96,8 +96,8 @@ is still limited by its other rights.
 Plugins run as WebAssembly in a sandbox (Wasmtime): no system interface at all
 (no WASI: no files, no network, no programs), a fresh instance per call, a
 memory limit (128 MiB; more only for a call that reads a large network answer),
-a CPU budget per call and a time limit (a call is stopped after 2 seconds). A plugin that keeps failing is stopped. Patina uses Wasmtime directly rather than a
-plugin framework such as Extism: plugins exchange plain JSON through two
+a CPU budget per call and a time limit (a call is stopped after 2 seconds). A
+plugin that keeps failing is stopped. Plugins exchange plain JSON through two
 exported functions; the only host functions are those of a plugin's own
 key-value store (API 3, see
 [Storage](https://chrweiss123.github.io/patina/docs/plugins/storage.html)). Every plugin action is logged (time, plugin,
@@ -122,14 +122,14 @@ different versions cannot be combined.
 
 ## Plugin API 3
 
-Plugins written for plugin API 3 (Patina 2.0.0-alpha.4 and newer) can do
-more, with the same rights and the one confirmation at install. Plugins of
-API 1 and 2 work as before.
+Plugins written for plugin API 3 (Patina 2.0) can do more, with the same
+rights and the one confirmation at install. Plugins of API 1 and 2 keep
+working.
 
 * **Notices**: short messages at the bottom of the window (info, warning,
   error), always with the plugin's title, sometimes with a button that runs one
   of its commands or opens its sidebar. They need no right; at most 10 a minute
-  per plugin. A plugin's error now shows as such a notice too.
+  per plugin. A plugin's error shows as such a notice too.
 * **Header element**: with the right `status`, a plugin has an element of its
   own in the header: a text, an icon and a colour for its state (green, blue,
   copper, red, grey), a tooltip with its name, and a click that opens its
@@ -315,44 +315,34 @@ key, `[[trusted_key]]`); they are not part of an export.
 
 ## The GitHub plugin
 
-The official repository has the plugin **GitHub**: a hint in the header with the pull request
-and the CI status of the branch in the active pane, such as `owner/repo · PR #12 open · CI
-passed`. It looks every three minutes; the palette command **GitHub: PR and CI status** asks at
-once.
+The official repository has the plugin **GitHub** (plugin API 3): an element in the header with the
+pull request and the CI status of the branch in the active pane, such as `PR #12 open · CI passed`,
+coloured by the CI state. Its tooltip shows the repository, the branch and the pull request's title.
+It looks every three minutes; a click on the element or the palette command **GitHub: PR and CI
+status** asks at once.
 
 * It needs the rights `status`, `palette`, `network` (with the server `api.github.com`) and
   `pane.git`, which hands it the branch and the remote of the active pane from the
-  [Git info](git-info.md). Switch `network`, the server and `pane.git` on in its review.
+  [Git info](git-info.md). The review ticks them all.
 * Without a token it works for public repositories (GitHub allows 60 requests an hour without
   one; the plugin makes at most 40). For private repositories, or more requests, enter a
   read-only GitHub token on its page: Patina keeps it in the system keyring and sends it only to
   `api.github.com`; the plugin never sees it, and it is never written to a log.
 * It contacts only `api.github.com`, and sends it the repository path and the branch name of the
-  active pane. It never shows text from GitHub, only numbers and fixed words.
+  active pane. The element's text holds only numbers and fixed words; text from GitHub (the pull
+  request's title) appears only in the tooltip, on one line and cut.
 * Only repositories on github.com (no GitHub Enterprise); a pull request is looked up in the
   remote's own repository, so one from a fork into another repository is not found; the CI
-  status looks at the first 10 check runs.
+  status looks at the first 100 check runs.
 
 ## Writing plugins
 
-[examples/plugins](https://github.com/chrweiss123/patina/blob/main/examples/plugins/README.md) has six example plugins (a host
-source that also suggests a rule; a palette command that sends the selection to the next pane; and, for
-plugin API 2, `alarm-feed`, which fetches open alarms from a server with an API
-token and publishes them in a channel, `alarm-hint`, which reads that
-channel and shows a hint in the header, and `github`, see below; for plugin API 3, `alarm-list`, a
-template for real plugins with a sidebar table, a filter editor, a poll timer and the store), a small
-Rust SDK and `pack.sh`. In short:
-
-```sh
-cd examples/plugins
-rustup target add wasm32-unknown-unknown
-cargo build --release --target wasm32-unknown-unknown
-./pack.sh hosts-list target/wasm32-unknown-unknown/release/hosts_list.wasm hosts-list.patina-plugin
-patina --check-plugin hosts-list.patina-plugin
-```
-
-Pass a minisign key pair to `pack.sh` to sign the plugin. The README there
-describes the manifest, the JSON calls (including requests, tokens, channels,
-rule events and rule suggestions) and the module interface (any language that compiles to WebAssembly
-without imports works). The full guide for plugin authors is the
+The full guide for plugin authors (manifest, calls, rights, limits, signing, repositories) is the
 [plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/).
+[examples/plugins](https://github.com/chrweiss123/patina/blob/main/examples/plugins/README.md) has
+a small Rust SDK, `pack.sh` and six example plugins: `hosts-list` (a host source that also
+suggests a rule), `send-selection` (sends the selection to the next pane), `alarm-feed` and
+`alarm-hint` (fetch alarms with an API token and share them in a channel), `github` (see
+above) and `alarm-list` (a template for real plugins with a sidebar table, a filter editor, a
+poll timer and the store). All of them use plugin API 3. `patina --check-plugin` checks a packed
+plugin without installing it.

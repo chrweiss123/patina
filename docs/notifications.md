@@ -1,6 +1,6 @@
 # Notifications
 
-Setting **Terminal, Notifications, Notify when long commands finish**
+Setting **Terminal → Notifications → Notify when long commands finish**
 (`[notifications] enabled`, on by default). When a command that ran at least *N*
 seconds (default 10, 1 to 3600) ends where you cannot see it (another tab or
 window, another pane maximised, the hidden dropdown), the window you work in shows
@@ -14,10 +14,11 @@ the command or its output. A tab in the background is marked as well: a small ch
 in verdigris, a red warning sign after a failure, or a grey check when the exit code
 is not known, in place of the close button, until you show the tab.
 
-How the end of a command is recognised: by the shell integration (with the exit
-code), or, without it (an ssh session, a shell Patina did not set up), by a prompt
-with `user@host` coming back after Enter (this needs **Highlight user@host in the
-prompt**; there is no exit code then). The duration is always measured by Patina.
+How the end of a command is recognised: by the
+[shell integration](command-blocks.md#shell-integration) (with the exit code), or,
+without it (an ssh session, a shell Patina did not set up), by a prompt with
+`user@host` coming back after Enter (this needs
+[Highlight user@host in the prompt](user-host.md); there is no exit code then). The duration is always measured by Patina.
 Panes that show a remote host (opened through the host picker or a host group:
 `ssh`, `tsh`) get the notice and the tab mark too, never a desktop notification: a
 program on the other side can send any shell integration mark or print a prompt and

@@ -61,12 +61,12 @@ Off until you set it up. **Set up wiki upload…** in the result asks for:
 
 **Save** asks once more and names the address: saving approves exactly that address as the
 target of uploads. A changed address must be approved again. The address must be `https://`
-(plain `http://` only to this computer). The address and book are kept in `wiki.toml` beside
-`config.toml` (mode 600); the token only in the system keyring, never in a file or a log.
-Leave the token fields empty to keep the saved token. The token belongs to the address it
-was saved for: saving another address drops it, and a token saved for another address (or by
-Patina before 2.0.0-alpha.4) is never sent; enter it again. **Remove wiki upload** removes the
-file and the token.
+(plain `http://` only to this computer); no redirect is followed. The address and book are
+kept in `wiki.toml` beside `config.toml` (mode 600); the token only in the system keyring,
+never in a file or a log. Leave the token fields empty to keep the saved token. The token
+belongs to the address it was saved for: saving another address drops it, and a token saved
+for another address is never sent; enter it again. **Remove wiki upload** removes the file
+and the token.
 
 **Upload to wiki…** asks before every upload and names the wiki and the page title (the
 document's first heading). The page is created with `POST /api/pages` in the chosen book; the
@@ -99,13 +99,10 @@ text. What else Markdown has (footnotes, task lists, HTML blocks) stays plain te
   use a personal access token (your profile → Personal Access Tokens). The user needs the
   permission to add pages in the space.
 
-The rules are the same as for BookStack: **Save** asks once more and names the address, which
-approves exactly that address; it must be `https://` (plain `http://` only to this computer),
-and no redirect is followed. The address, space and parent page are kept in `confluence.toml`
-beside `config.toml` (mode 600); the token only in the system keyring, bound to the address
-(another address drops it; leave the token empty to keep the saved one). Cloud gets the e-mail
-and token as HTTP Basic, Data Center the token as Bearer. **Remove Confluence upload** removes
-the file and the token.
+Approval, address, redirect and token rules are the
+[same as for BookStack](#uploading-to-a-wiki-bookstack). The address, space and parent page
+are kept in `confluence.toml` beside `config.toml` (mode 600). Cloud gets the e-mail and token as HTTP Basic, Data Center the token as Bearer.
+**Remove Confluence upload** removes the file and the token.
 
 **Upload to Confluence…** asks before every upload and names the site, the space and the page
 title (the document's first heading). The page is created with `POST /rest/api/content`; the
