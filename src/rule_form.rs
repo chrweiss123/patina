@@ -519,7 +519,7 @@ pub fn dry_run(spec: &Spec, block: &BlockInfo, env: &DryEnv) -> DryRun {
         Ok(rendered) => rendered,
         Err(template::RenderError::Value) => {
             out.notes.push(
-                tr("A value holds a backslash or a single quote, or starts with a dash: no command would be built.")
+                tr("A value holds a backslash, a single quote, a backtick, $( or ${, or starts with a dash: no command would be built.")
                     .to_owned(),
             );
             return out;
@@ -957,7 +957,7 @@ mod tests {
         assert!(quote.fires && quote.command.is_empty());
         assert_eq!(
             quote.notes,
-            ["A value holds a backslash or a single quote, or starts with a dash: no command would be built."]
+            ["A value holds a backslash, a single quote, a backtick, $( or ${, or starts with a dash: no command would be built."]
         );
         // Neither does a value that starts with a dash (it would be an option).
         let dash = dry_run(&spec, &block("x\nunit --now failed\n"), &env());

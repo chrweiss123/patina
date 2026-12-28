@@ -381,7 +381,7 @@ fn here_documents(line: &str) -> Vec<(String, bool)> {
 pub fn render_error_text(error: &RenderError) -> &'static str {
     match error {
         RenderError::Value => tr(
-            "A value holds a backslash or a single quote, or starts with a dash: it cannot be put in safely.",
+            "A value holds a backslash, a single quote, a backtick, $( or ${, or starts with a dash: it cannot be put in safely.",
         ),
         RenderError::Quoted => {
             tr("A variable stands inside quotes, after a backslash, after a $ or in the text of a here-document: Patina quotes its value itself.")

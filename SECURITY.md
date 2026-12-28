@@ -562,11 +562,15 @@ text, the output is treated as hostile:
   backticks or `${ }` inside double quotes. Since the pane's shell is not
   known for sure and fish reads `\` and `\'` inside single quotes, a value
   holding a backslash or a single quote builds no command at all. Neither does
-  a value that starts with a dash: quoted or not, a command reads it as an
-  option (`ssh {{g1}}` with `-oProxyCommand=…` would run a command locally).
+  a value with a backtick, `$(` or `${`: zsh evaluates the numeric arguments of
+  `printf %d`, `shift`, `exit` and the like as arithmetic, quotes or not, and
+  runs a substitution in the subscript of an array it always has
+  (`printf '%d' 'path[$(cmd)]'`), as bash does for a variable declared as an
+  integer. Neither does a value that starts with a dash: quoted or not, a
+  command reads it as an option (`ssh {{g1}}` with `-oProxyCommand=…` would
+  run a command locally).
   This holds for a placeholder in the middle of a word (`--x={{g1}}`) too, and
-  a negative number is refused the same way. Not covered: a plain assignment
-  to a variable the shell already declared as an integer, aliases, commands
+  a negative number is refused the same way. Not covered: aliases, commands
   such as `eval` or `sh -c` that visibly run their argument, a remote command
   of ssh (`ssh host cmd {{g1}}`: the remote shell parses the joined string
   again, so the quotes do not hold there), and commands that take a later

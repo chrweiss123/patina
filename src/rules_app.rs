@@ -517,7 +517,7 @@ impl App {
             Err(template::RenderError::Value) => {
                 // No command is built: nothing is put in, no question opens.
                 let text = fill(
-                    tr("Rule “{rule}”: a value holds a backslash or a single quote, or starts with a dash, so no command was built."),
+                    tr("Rule “{rule}”: a value holds a backslash, a single quote, a backtick, $( or ${, or starts with a dash, so no command was built."),
                     &[("rule", &one_line_max(&rule.name, MAX_MESSAGE_CHARS))],
                 );
                 self.rule_toast(text, Some(pane));

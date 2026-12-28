@@ -81,8 +81,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("The runbook file is gone.", "Die Runbook-Datei ist nicht mehr da."),
     (
-        "A value holds a backslash or a single quote, or starts with a dash: it cannot be put in safely.",
-        "Ein Wert enthält einen Backslash oder ein einfaches Anführungszeichen oder beginnt mit einem Bindestrich: Er kann nicht sicher eingesetzt werden.",
+        "A value holds a backslash, a single quote, a backtick, $( or ${, or starts with a dash: it cannot be put in safely.",
+        "Ein Wert enthält einen Backslash, ein einfaches Anführungszeichen, einen Backtick, $( oder ${ oder beginnt mit einem Bindestrich: Er kann nicht sicher eingesetzt werden.",
     ),
     (
         "A variable stands inside quotes, after a backslash, after a $ or in the text of a here-document: Patina quotes its value itself.",

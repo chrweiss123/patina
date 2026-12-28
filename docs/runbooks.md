@@ -69,7 +69,7 @@ Each value is put in and checked like the value of a [rule placeholder](rules.md
 cleaned (no line breaks or control characters, at most 256 characters) and quoted for the
 shell as one word. `echo {{word}}` with the value `a b; reboot` sends `echo 'a b; reboot'`.
 Patina does not run a step that a rule would refuse (a value with a backslash, a single
-quote or a leading dash; a variable inside quotes, in arithmetic, among the arguments of
+quote, a backtick, `$(` or `${`, or a leading dash; a variable inside quotes, in arithmetic, among the arguments of
 `trap` and the other places listed there), and also not when:
 
 - a line with a variable does not close its quotes (quotes over several lines work only in

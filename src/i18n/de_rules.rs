@@ -405,15 +405,15 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     // A value fish could read differently, or one a command would take as an option
     (
-        "Rule “{rule}”: a value holds a backslash or a single quote, or starts with a dash, so no command was built.",
-        "Regel „{rule}“: Ein Wert enthält einen Backslash oder ein einfaches Anführungszeichen oder beginnt mit einem Bindestrich, darum wurde kein Befehl gebaut.",
+        "Rule “{rule}”: a value holds a backslash, a single quote, a backtick, $( or ${, or starts with a dash, so no command was built.",
+        "Regel „{rule}“: Ein Wert enthält einen Backslash, ein einfaches Anführungszeichen, einen Backtick, $( oder ${ oder beginnt mit einem Bindestrich, darum wurde kein Befehl gebaut.",
     ),
     (
         "The pattern took too long on this output and was stopped.",
         "Das Muster hat für diese Ausgabe zu lange gebraucht und wurde abgebrochen.",
     ),
     (
-        "A value holds a backslash or a single quote, or starts with a dash: no command would be built.",
-        "Ein Wert enthält einen Backslash oder ein einfaches Anführungszeichen oder beginnt mit einem Bindestrich: Es würde kein Befehl gebaut.",
+        "A value holds a backslash, a single quote, a backtick, $( or ${, or starts with a dash: no command would be built.",
+        "Ein Wert enthält einen Backslash, ein einfaches Anführungszeichen, einen Backtick, $( oder ${ oder beginnt mit einem Bindestrich: Es würde kein Befehl gebaut.",
     ),
 ];

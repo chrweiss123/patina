@@ -23,6 +23,8 @@
 //!
 //! The shell of a pane is not known for sure, and fish reads `\` and `\'` inside single quotes as
 //! escapes: a value that holds a backslash or a single quote is refused (no command is built).
+//! So is a value with `$(`, `${` or a backtick: zsh evaluates numeric arguments (`printf %d`,
+//! `shift`, `exit`) as arithmetic and runs a substitution in an array subscript there.
 
 use std::collections::BTreeMap;
 
@@ -584,16 +586,22 @@ pub enum RenderError {
     Unclosed,
     /// The command is longer than a pane takes at once.
     TooLong,
-    /// A value holds a backslash or a single quote (fish reads those inside single quotes), or
-    /// starts with a dash (the command would read it as an option).
+    /// A value holds a backslash or a single quote (fish reads those inside single quotes), a
+    /// substitution, or starts with a dash (the command would read it as an option).
     Value,
 }
 
 /// Whether a value may go into a command: fish reads `\` and `\'` inside single quotes, and
 /// the shell of a pane is not known for sure. A value from the output that starts with `-` would
-/// become an option of the command (`ssh {{g1}}` with `-oProxyCommand=…`), quoted or not.
+/// become an option of the command (`ssh {{g1}}` with `-oProxyCommand=…`), quoted or not. A
+/// substitution (`$(`, `${`, a backtick) is refused too: where a shell evaluates a word as
+/// arithmetic, it runs one in an array subscript, quotes or not (zsh for `printf %d`, `shift`,
+/// `exit` with its array `path`; bash for a variable declared as an integer).
 pub fn value_allowed(value: &str) -> bool {
-    !value.starts_with('-') && !value.contains(['\\', '\''])
+    !value.starts_with('-')
+        && !value.contains(['\\', '\'', '`'])
+        && !value.contains("$(")
+        && !value.contains("${")
 }
 
 /// Why `template` gives no command with `values`, in words, after [`render`] failed otherwise
@@ -841,10 +849,27 @@ mod tests {
         assert_eq!(render("cp {{g1}} {{g2}}", &fish), Err(RenderError::Value));
         let quote = values(&[("g1", "it's")]);
         assert_eq!(render("echo {{g1}}", &quote), Err(RenderError::Value));
-        assert!(value_allowed("plain; $(x) `y` \"z\" !"));
+        assert!(value_allowed("plain; $x $ (y) [z] \"z\" !"));
         assert!(!value_allowed("a\\b") && !value_allowed("a'b"));
         let fine = render("echo {{g1}}", &values(&[("g1", "a\"b")])).unwrap();
         assert_eq!(fine.command, "echo 'a\"b'");
+    }
+
+    #[test]
+    fn values_with_a_substitution_are_refused() {
+        // zsh evaluates a numeric argument (`printf %d`, `shift`, `exit`, `repeat`) as
+        // arithmetic, quotes or not, and runs a substitution in the subscript of an array it
+        // has (`path` always): `printf '%d\n' 'path[$(touch x)]'` runs `touch x`. So does bash
+        // for a variable declared as an integer. `${…}` can build one with zsh's `(e)` flag.
+        for bad in ["path[$(touch x)]", "path[`touch x`]", "path[${(e)x}]"] {
+            let value = values(&[("g1", bad)]);
+            assert_eq!(
+                render("printf '%d\\n' {{g1}}", &value),
+                Err(RenderError::Value),
+                "{bad}"
+            );
+            assert!(!value_allowed(bad), "{bad}");
+        }
     }
 
     #[test]
