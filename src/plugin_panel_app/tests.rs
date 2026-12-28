@@ -292,6 +292,10 @@ fn keys_choose_rows_and_type_into_the_filter() {
     assert_eq!(open(&app).tables["alarms"].selected.as_deref(), Some("r5"));
     press(&mut app, Key::Character("x".into()), Some("x"));
     assert_eq!(open(&app).tables["alarms"].filter, "x");
+    // Typing goes on when no row matches any more.
+    press(&mut app, Key::Character("q".into()), Some("q"));
+    press(&mut app, Key::Character("u".into()), Some("u"));
+    assert_eq!(open(&app).tables["alarms"].filter, "xqu");
 }
 
 #[test]

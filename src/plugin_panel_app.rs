@@ -874,6 +874,15 @@ impl App {
         let open = self.w.plugin_panel.open.as_ref()?;
         let table = open.tree.as_ref()?.tables().into_iter().next()?;
         let state = open.tables.get(&table.id)?;
+        // Typing goes into the filter even when no row matches (any more).
+        if let (Key::Character(typed), true) = (key, table.search) {
+            let filter = format!("{}{typed}", state.filter);
+            let id = table.id.clone();
+            return Some(Task::batch([
+                self.plugin_panel_message(Msg::Filter(id.clone(), filter)),
+                iced::widget::operation::focus(filter_id(&id)),
+            ]));
+        }
         let rows: Vec<usize> = state
             .lines
             .iter()
@@ -894,14 +903,6 @@ impl App {
             Key::Named(Named::PageDown) => at.map_or(0, |at| (at + 10).min(last)),
             Key::Named(Named::Home) => 0,
             Key::Named(Named::End) => last,
-            Key::Character(typed) if table.search => {
-                let filter = format!("{}{typed}", state.filter);
-                let id = table.id.clone();
-                return Some(Task::batch([
-                    self.plugin_panel_message(Msg::Filter(id.clone(), filter)),
-                    iced::widget::operation::focus(filter_id(&id)),
-                ]));
-            }
             _ => return None,
         };
         let (id, row) = (table.id.clone(), table.rows[rows[next]].key.clone());
