@@ -39,6 +39,7 @@ jobs:
     name: Formatting and clippy
     # The lint level lives in Cargo.toml ([lints]); here every warning is an error.
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # A tag without its CHANGELOG section fails here, within a minute; the release job
@@ -66,6 +67,7 @@ jobs:
     # cargo-nextest (a process per test, in parallel on all cores; .config/nextest.toml) in
     # three parts; the job "Tests" below collects them.
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -119,6 +121,7 @@ jobs:
     if: always()
     needs: test-part
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Every part passed
         env:
@@ -132,7 +135,7 @@ jobs:
     # unprivileged user. The tests must not depend on any of it (src/test_env.rs). Pinned by
     # digest like the arch-package container (archlinux:base-devel of 2026-12-22).
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     container: archlinux:base-devel@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -177,6 +180,7 @@ jobs:
     # fuzz/tests/seeds.rs: every target over its seeds, the saved regressions and a fixed
     # sequence of mutations, without libFuzzer. The real fuzzing runs in ci.yml.
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Rust

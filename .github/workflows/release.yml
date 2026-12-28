@@ -22,6 +22,7 @@ jobs:
     # -rc.N: any tag with a '-') is tested from the artifacts of its run (RELEASING.md,
     # section 3).
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     # Only this job sees the signing secrets and may write: the release, the branch gh-pages
     # with the package repositories, and one commit on main with the AUR PKGBUILD. contents:
     # write covers all three; nothing else is granted.

@@ -1123,11 +1123,8 @@ mod tests {
             .load("slow", module("", "(loop $l (br $l)) (i64.const 0)"), T)
             .unwrap();
         runtime.load("echo", fixtures::echo_wasm(), T).unwrap();
-        // Sent from here, not from a second thread: started late, that thread's call could find
-        // the queue taken by an echo job (Busy) and leave the worker idle, so the queue below
-        // would never fill. The worker is busy with this call for a while.
-        let (slow, _slow) = job("slow");
-        runtime.send(slow).unwrap();
+        let worker = runtime.clone();
+        let first = std::thread::spawn(move || worker.call("slow", Vec::new(), T));
         let mut queued = Vec::new();
         loop {
             let (job, state) = job("echo");
@@ -1142,7 +1139,8 @@ mod tests {
         for state in queued {
             let _ = state.compare_exchange(WAITING, GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst);
         }
-        // The worker finishes the slow call and works through the given-up jobs: wait while the
+        let _ = first.join();
+        // The worker still works through the given-up jobs before the unload: wait while the
         // queue is full (a loaded machine takes a while), then the plugin is gone.
         let end = std::time::Instant::now() + Duration::from_secs(20);
         let answer = loop {

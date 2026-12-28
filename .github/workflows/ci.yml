@@ -90,6 +90,7 @@ jobs:
     # (cargo-audit): it fails on vulnerabilities; unmaintained, unsound and yanked crates are
     # only printed there because cargo-deny already fails on them (exceptions in deny.toml).
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Rust
@@ -278,6 +279,7 @@ jobs:
     # Patina uses), a release binary, and the container started the way docs/relay.md runs it
     # (read-only, no capabilities, the seccomp profile) with a client going through it.
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Rust
@@ -336,6 +338,7 @@ jobs:
     name: 2 · Fuzz targets (build)
     if: ${{ !inputs.quick || contains(inputs.extra, 'fuzz') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up nightly Rust (fuzzing only)
@@ -376,6 +379,7 @@ jobs:
     if: ${{ !inputs.quick || contains(inputs.extra, 'fuzz') }}
     needs: fuzz-build
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -544,6 +548,7 @@ jobs:
     name: 3 · Binary (glibc 2.34)
     if: ${{ !inputs.quick || contains(inputs.extra, 'plugins') || contains(inputs.extra, 'packages') || contains(inputs.extra, 'perf') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     # AlmaLinux 9 ships the oldest supported glibc; the binary therefore also
     # runs on Ubuntu 22.04+, Debian 12+, Fedora and Arch. The image is pinned by digest
     # (almalinux:9 of 2026-11-16), so a changed tag cannot change what builds the release;
@@ -575,6 +580,7 @@ jobs:
     if: ${{ !inputs.quick || contains(inputs.extra, 'packages') }}
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       # Checked against the tag; the jobs after this one take it from here.
       version: ${{ steps.version.outputs.version }}
@@ -690,6 +696,7 @@ jobs:
     if: ${{ !inputs.quick || contains(inputs.extra, 'packages') }}
     needs: [build, package]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # Official image with makepkg and fakeroot (base-devel), pinned by digest like the build
     # container (archlinux:base-devel of 2026-12-22; update the digest on purpose).
     container: archlinux:base-devel@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36
@@ -795,6 +802,7 @@ jobs:
     if: ${{ !inputs.quick || contains(inputs.extra, 'plugins') || contains(inputs.extra, 'packages') }}
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: examples/plugins
@@ -1001,6 +1009,7 @@ jobs:
     if: ${{ !inputs.quick || contains(inputs.extra, 'packages') }}
     needs: [package, arch-package, build, plugin-examples]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     outputs:
       fingerprint: ${{ steps.build.outputs.fingerprint }}
       version: ${{ steps.build.outputs.version }}
@@ -1399,6 +1408,7 @@ jobs:
     if: always()
     needs: [checks, deps, stress, conformance, relay, fuzz, build, package, arch-package, smoke, upgrade, plugin-examples, docs, repo-build, repo-smoke]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Every check passed
         env:
