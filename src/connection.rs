@@ -424,4 +424,9 @@ mod tests {
             KeyCommand::Nothing
         );
     }
+
+    #[test]
+    fn the_texts_are_translated() {
+        crate::i18n::tests::assert_translated(include_str!("connection.rs"));
+    }
 }

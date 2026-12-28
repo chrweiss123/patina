@@ -1079,4 +1079,9 @@ pub(crate) mod tests {
             .count();
         assert_eq!(notices, 1);
     }
+
+    #[test]
+    fn the_texts_are_translated() {
+        crate::i18n::tests::assert_translated(include_str!("persist_app.rs"));
+    }
 }
