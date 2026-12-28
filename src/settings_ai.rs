@@ -318,12 +318,16 @@ pub fn view(state: &State) -> Element<'_, Message> {
     if let Some(form) = &state.form {
         sections.push(editor_section(state, form));
     }
-    sections.extend(crate::settings_ai_levels::sections(
-        &data.levels,
-        &data.config.providers,
-        &state.levels,
-    ));
     page(sections)
+}
+
+/// The classification levels and the redaction before sending (on the Privacy page).
+pub fn levels_sections(state: &State) -> Vec<Element<'_, Message>> {
+    crate::settings_ai_levels::sections(
+        &state.data.levels,
+        &state.data.config.providers,
+        &state.levels,
+    )
 }
 
 fn list_section(state: &State) -> Element<'_, Message> {

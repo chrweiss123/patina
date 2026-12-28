@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# cargo-nextest (CI and scripts/ci-local.sh): every test in a process of its own, in
+# parallel on all cores.
+
+[profile.default]
+# A test running longer than 60 s is ended and fails: the slowest take about 10 s on the CI
+# runners. Give a test more only with a reason, in an override below.
+slow-timeout = { period = "30s", terminate-after = 2 }
+
+[test-groups]
+# Each of these starts a private D-Bus and GNOME Keyring (src/keyring.rs, tests::start);
+# one at a time keeps the daemons' start-up apart.
+keyring = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = 'test(/::(a_token_is_kept_per_plugin_and_key_and_removed_with_it|the_password_filler_finds_labels_and_reads_a_secret_only_when_asked|a_bus_without_a_keyring_is_no_keyring|an_import_that_removes_profiles_removes_their_keys|identity_and_pair_secrets_are_kept_in_the_keyring|credentials_are_kept_per_relay_in_the_keyring|keys_are_kept_per_profile_in_the_keyring)$/)'
+test-group = 'keyring'
+
+[[profile.default.overrides]]
+# The remote tests wait up to 60 s for a state (shells_client.rs, tests::wait: the German job
+# is slow); 120 s lets that wait end with its own message.
+filter = 'test(/^remote::(paths|shells_app)::/)'
+slow-timeout = { period = "30s", terminate-after = 4 }
+
+[profile.ci]
+# Every failure of a run, not only the first.
+fail-fast = false

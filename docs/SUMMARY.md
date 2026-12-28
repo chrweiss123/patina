@@ -22,6 +22,7 @@
 
 - [Hosts](hosts.md)
 - [Host cockpit](host-cockpit.md)
+- [Host info](host-info.md)
 - [user@host in the prompt](user-host.md)
 - [Live hosts](live-hosts.md)
 - [SSH tunnels](tunnels.md)
@@ -68,7 +69,9 @@
 - [Case files](case-file.md)
 - [Bookmarks and the scrollback](recording.md)
 - [Log highlighting](log-highlighting.md)
+- [Time zones](time-zones.md)
 - [Presentation mode](presentation-mode.md)
+- [Clipboard history](clipboard-history.md)
 
 # Look and feel
 

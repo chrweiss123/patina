@@ -1,0 +1,25 @@
+version = 1
+
+[[info]]
+name = "Quotes"
+hosts = ["web-*"]
+text = '''
+It's "quoted"
+ends with two''''' # done
+
+[[info]]
+name = "Twice"
+hosts = ["a"]
+text = "t"
+text = '''u'''
+
+[[info]]
+name = "After"
+hosts = ["b"]
+text = '''y''' z
+links = ["Wiki https://wiki.example.org"]
+
+[[info]]
+name = "Brackets"
+lists = ["Prod"]
+text = "[[[[a](https://x.example) [b]c](https://y.example)"

@@ -28,12 +28,13 @@ use crate::colors::{self, dimmed, rgb_for_index_in, to_iced};
 use crate::graphics;
 use crate::hostlinks;
 use crate::hyperlinks;
-use crate::i18n::tr;
+use crate::i18n::{fill, tr};
 use crate::links;
 use crate::mouse_report::{self, Button};
 use crate::search::{self, Highlight};
 use crate::session::{Listener, PaneId};
 use crate::theme;
+use crate::timestamp;
 use crate::userhost;
 
 /// Line height as a multiple of the font size.
@@ -430,6 +431,8 @@ pub struct TerminalView<'a> {
     pub loghl: Option<&'a crate::loghl::Highlighter>,
     /// Presentation mode is on: what it finds is drawn masked (see `present.rs`).
     pub present: Option<&'a crate::present::Masker>,
+    /// A timestamp under the pointer shows in UTC and local time ("terminal.time_hover").
+    pub time_hover: bool,
 }
 
 #[derive(Default)]
@@ -459,6 +462,8 @@ pub struct ViewState {
     report_cell: Option<(usize, usize)>,
     /// Screen cell (row, column) of the program link under the pointer (to redraw its hover only when it changes).
     hover: Option<(usize, usize)>,
+    /// Screen row and first column of the timestamp under the pointer (redrawn when it changes).
+    hover_stamp: Option<(usize, usize)>,
     /// What the terminal looked like the last time it was read for a mouse event (see `TerminalView::report_mouse`).
     modes: Option<Modes>,
     /// The pointer is inside the pane (followed only with "Focus follows the mouse").
@@ -644,19 +649,24 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 // program's link up to date (redraw only while one is or was under it), and
                 // the command block whose header shows.
                 // (While the terminal is busy the pointer does not wait for it: the hover stays as it was.)
-                let (over, block) = match cursor.position_in(bounds) {
+                let (over, block, stamp) = match cursor.position_in(bounds) {
                     // Over the block's header (a layer above the canvas): it stays.
-                    None if cursor.is_levitating() => (None, state.hover_block),
-                    None => (None, None),
+                    None if cursor.is_levitating() => (None, state.hover_block, None),
+                    None => (None, None, None),
                     Some(position) => match self.term.try_lock_unfair() {
                         Some(term) => (
                             self.hyperlink_cell_in(&term, position),
                             self.block_at_position(&term, position, state.shift),
+                            (!self.owns_mouse_in(Modes::of(&*term), state))
+                                .then(|| self.stamp_under_in(&term, position))
+                                .flatten()
+                                .map(|(row, range, _)| (row, range.start)),
                         ),
                         None => return state.ctrl.then(Action::request_redraw),
                     },
                 };
-                let changed = std::mem::replace(&mut state.hover, over) != over;
+                let changed = (std::mem::replace(&mut state.hover, over) != over)
+                    | (std::mem::replace(&mut state.hover_stamp, stamp) != stamp);
                 if block != state.hover_block {
                     state.hover_block = block;
                     return Some(Action::publish(ViewEvent::BlockHover(block)));
@@ -850,7 +860,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
             return geometries;
         };
         // One lock for everything the hover needs to know.
-        let (span, plain, modes) = {
+        let (span, plain, stamp, modes) = {
             let term = self.lock_term();
             let modes = Modes::of(&*term);
             let owns = self.owns_mouse_in(modes, state);
@@ -866,7 +876,13 @@ impl Program<ViewEvent> for TerminalView<'_> {
             } else {
                 None
             };
-            (span, plain, modes)
+            // A timestamp, when nothing else is under the pointer.
+            let stamp = if span.is_none() && plain.is_none() && !owns {
+                self.stamp_shown_in(&term, pointer)
+            } else {
+                None
+            };
+            (span, plain, stamp, modes)
         };
         if let Some(span) = &span {
             let mut frame = Frame::new(renderer, bounds.size());
@@ -894,6 +910,19 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 };
                 self.paint_pill(&mut frame, &span, Some(pointer), true);
             }
+            geometries.push(frame.into_geometry());
+        } else if let Some((row, range, stamp)) = stamp {
+            let mut frame = Frame::new(renderer, bounds.size());
+            let line = row as i32 - modes.offset as i32;
+            let rows = std::iter::once((line, range.start, range.end - 1));
+            self.underline(
+                &mut frame,
+                rows,
+                modes,
+                LINE_THICKNESS,
+                theme::tokens().text_tertiary,
+            );
+            paint_stamp_pill(&mut frame, &stamp, Some(pointer));
             geometries.push(frame.into_geometry());
         }
         geometries
@@ -1210,6 +1239,47 @@ impl TerminalView<'_> {
         Some((row as usize, column as usize))
     }
 
+    /// The timestamp under a position in the canvas (only with "terminal.time_hover"): its
+    /// screen row, its columns and the moment. Looks at that one row only.
+    fn stamp_under_in(
+        &self,
+        term: &Term<Listener>,
+        position: Point,
+    ) -> Option<(usize, std::ops::Range<usize>, timestamp::Stamp)> {
+        if !self.time_hover {
+            return None;
+        }
+        let (row, column) = self.screen_cell(term, position)?;
+        let line = row as i32 - term.grid().display_offset() as i32;
+        let chars = crate::loghl::row_chars(term.grid(), line);
+        let (range, stamp) = timestamp::at(
+            &chars,
+            column,
+            crate::clock::now_secs(),
+            &crate::clock::local_offset,
+        )?;
+        Some((row, range, stamp))
+    }
+
+    /// [`Self::stamp_under_in`], except in presentation mode a timestamp whose text is masked
+    /// (its moment would give away the hidden digits).
+    fn stamp_shown_in(
+        &self,
+        term: &Term<Listener>,
+        position: Point,
+    ) -> Option<(usize, std::ops::Range<usize>, timestamp::Stamp)> {
+        self.stamp_under_in(term, position)
+            .filter(|(row, range, _)| {
+                self.present.is_none_or(|masker| {
+                    masker.rows(term).get(*row).is_none_or(|masked| {
+                        !masked
+                            .iter()
+                            .any(|cells| cells.start < range.end && range.start < cells.end)
+                    })
+                })
+            })
+    }
+
     /// Screen cell (row, column) under a position in the canvas if a program's link is on it.
     fn hyperlink_cell_in(&self, term: &Term<Listener>, position: Point) -> Option<(usize, usize)> {
         let offset = term.grid().display_offset() as i32;
@@ -1462,6 +1532,45 @@ fn pill_metrics() -> (f32, f32, Size, f32) {
         Size::new(theme::dim::scaled(8.0), theme::dim::scaled(4.0)),
         theme::dim::scaled(10.0),
     )
+}
+
+/// The texts of a timestamp's pill: the moment in UTC and in local time, and a hint when the
+/// text gave no zone or was a Unix time.
+fn stamp_texts(stamp: &timestamp::Stamp, local: i32) -> (String, Option<&'static str>) {
+    let utc = crate::clock::fmt_date_time(stamp.unix, stamp.millis, 0);
+    let here = fill(
+        tr("{time} local ({offset})"),
+        &[
+            (
+                "time",
+                &crate::clock::fmt_date_time(stamp.unix, stamp.millis, local),
+            ),
+            ("offset", &crate::clock::offset_caption(local)),
+        ],
+    );
+    let hint = match stamp.zone {
+        timestamp::Zone::Given => None,
+        timestamp::Zone::Assumed => Some(tr("No zone given: local time assumed")),
+        timestamp::Zone::Epoch => Some(tr("Unix time")),
+    };
+    (format!("{utc} UTC  \u{b7}  {here}"), hint)
+}
+
+/// The pill of a timestamp under the pointer, drawn like a link's (left out when the pane is
+/// too narrow for it; the hint goes first).
+fn paint_stamp_pill(frame: &mut Frame, stamp: &timestamp::Stamp, pointer: Option<Point>) {
+    let local = crate::clock::local_offset(stamp.unix);
+    let (shown, hint) = stamp_texts(stamp, local);
+    let size = theme::dim::font_small();
+    let shown_width = ui_text_width(&shown, size);
+    for hint in [hint, None] {
+        let hint_width = pill_hint_width(hint);
+        if shown_width <= pill_room(frame, hint_width) {
+            let hint = hint.map(|hint| (hint, theme::tokens().text_secondary));
+            draw_pill(frame, shown, shown_width, hint, hint_width, pointer);
+            return;
+        }
+    }
 }
 
 /// The width a link pill's hint takes, with the gap before it (none without a hint).
@@ -2542,6 +2651,7 @@ mod tests {
             ligatures: false,
             loghl: None,
             present: None,
+            time_hover: true,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, _, status) = action.into_inner();
@@ -2614,6 +2724,7 @@ mod tests {
             ligatures: false,
             loghl: Some(lit),
             present: None,
+            time_hover: true,
         };
         view.update(state, &Event::Mouse(event), BOUNDS, cursor)?
             .into_inner()
@@ -2890,6 +3001,7 @@ mod tests {
             ligatures,
             loghl: None,
             present: None,
+            time_hover: true,
         };
         let renderer = software_renderer();
         DRAWN.with(|drawn| *drawn.borrow_mut() = Some(Vec::new()));
@@ -2982,6 +3094,7 @@ mod tests {
             ligatures: false,
             loghl: None,
             present: None,
+            time_hover: true,
         };
         let mut st = state();
         st.ctrl = true;
@@ -3076,6 +3189,7 @@ mod tests {
             ligatures: false,
             loghl: None,
             present: None,
+            time_hover: true,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, redraw, status) = action.into_inner();
@@ -3416,6 +3530,134 @@ mod tests {
         let outside = mouse::Cursor::Available(Point::new(5.0, 5.0));
         assert!(canvas_event(&pane, &mut state, true, moved(outside), outside).is_some());
         assert_eq!(state.hover, None);
+    }
+
+    /// The timestamp a view of `session` finds under a cell (cells are 10 x 20), with the hover
+    /// on or off and in presentation mode or not.
+    fn stamp_text(
+        session: &Session,
+        time_hover: bool,
+        present: Option<&crate::present::Masker>,
+        cell: (usize, usize),
+    ) -> Option<String> {
+        let cache = Cache::new();
+        let origin = std::cell::Cell::new(None);
+        let view = TerminalView {
+            pane: 1,
+            term: &session.term,
+            cache: &cache,
+            metrics: metrics(),
+            focused: true,
+            cursor_visible: true,
+            highlight: Highlight::NONE,
+            excluded: false,
+            running: true,
+            blocks: session.blocks(),
+            images: session.images(),
+            bookmarks: None,
+            palette: colors::palette(),
+            prompt: None,
+            live_pattern: "",
+            live: false,
+            origin: &origin,
+            putty: false,
+            host_links: false,
+            dim: 0.0,
+            stamps: None,
+            flash: false,
+            follow_focus: false,
+            pane_zoom: false,
+            selected_block: None,
+            ligatures: false,
+            loghl: None,
+            present,
+            time_hover,
+        };
+        let term = session.term.lock();
+        let position = Point::new(cell.1 as f32 * 10.0 + 5.0, cell.0 as f32 * 20.0 + 5.0);
+        let (row, range, stamp) = view.stamp_shown_in(&term, position)?;
+        assert_eq!(row, cell.0);
+        let (text, _) = stamp_texts(&stamp, 0);
+        Some(format!("{}..{} {text}", range.start, range.end))
+    }
+
+    #[test]
+    fn a_timestamp_under_the_pointer_shows_in_utc_and_local_time() {
+        let pane = pane_with("at 2024-05-01T10:20:30+02:00 id=1700000000 ts=1700000001\r\n");
+        let text = stamp_text(&pane, true, None, (0, 5)).unwrap();
+        assert!(
+            text.starts_with("3..28 2024-05-01 08:20:30 UTC  \u{b7}  2024-05-01 08:20:30"),
+            "{text}"
+        );
+        assert!(stamp_text(&pane, true, None, (0, 35)).is_some());
+        assert_eq!(stamp_text(&pane, true, None, (0, 1)), None);
+        assert_eq!(stamp_text(&pane, false, None, (0, 5)), None, "switched off");
+        // Presentation mode: a timestamp inside masked text shows nothing, others still do.
+        let masker = crate::present::Masker::new(
+            &[crate::evidence::redact::Category::Custom],
+            &["id=[0-9]+".to_owned()],
+            Vec::new(),
+            Vec::new(),
+        );
+        assert_eq!(stamp_text(&pane, true, Some(&masker), (0, 35)), None);
+        assert!(stamp_text(&pane, true, Some(&masker), (0, 50)).is_some());
+        assert!(stamp_text(&pane, true, Some(&masker), (0, 5)).is_some());
+    }
+
+    #[test]
+    fn hovering_a_timestamp_redraws_only_when_it_changes() {
+        let pane = pane_with("Dec 24 03:15:00 host sshd[1]: ok\r\n");
+        let mut state = state();
+        // Onto the timestamp: redraw, its row and start remembered.
+        let result = canvas_event(
+            &pane,
+            &mut state,
+            true,
+            moved(at(45.0, 10.0)),
+            at(45.0, 10.0),
+        );
+        assert!(matches!(result, Some((None, true, false))), "{result:?}");
+        assert_eq!(state.hover_stamp, Some((0, 0)));
+        // Along it: the same timestamp, nothing to do.
+        assert!(canvas_event(
+            &pane,
+            &mut state,
+            true,
+            moved(at(95.0, 10.0)),
+            at(95.0, 10.0)
+        )
+        .is_none());
+        // Off it: one redraw to remove the pill.
+        let result = canvas_event(
+            &pane,
+            &mut state,
+            true,
+            moved(at(200.0, 10.0)),
+            at(200.0, 10.0),
+        );
+        assert!(matches!(result, Some((None, true, false))), "{result:?}");
+        assert_eq!(state.hover_stamp, None);
+    }
+
+    #[test]
+    fn the_stamp_pill_names_an_assumed_zone_and_unix_times() {
+        let stamp = |zone| timestamp::Stamp {
+            unix: 1_798_082_100,
+            millis: Some(5),
+            zone,
+        };
+        let (text, hint) = stamp_texts(&stamp(timestamp::Zone::Assumed), 3600);
+        assert!(
+            text.starts_with("2026-12-24 03:15:00.005 UTC  \u{b7}  2026-12-24 04:15:00.005"),
+            "{text}"
+        );
+        assert!(text.ends_with("(+01)"), "{text}");
+        assert_eq!(hint, Some(tr("No zone given: local time assumed")));
+        assert_eq!(
+            stamp_texts(&stamp(timestamp::Zone::Epoch), 0).1,
+            Some(tr("Unix time"))
+        );
+        assert_eq!(stamp_texts(&stamp(timestamp::Zone::Given), 0).1, None);
     }
 
     /// The stretches that get a subtle underline, as the painter collects them.

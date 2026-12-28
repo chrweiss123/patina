@@ -2,56 +2,51 @@
 
 Patina is a private project. This roadmap shows direction, not dates.
 
-## Towards 1.0
+## Released
 
-- [x] Rule engine and admin policy (`/etc/patina/policy.toml`)
-- [x] Plugin management: tiles in settings, multiple plugin repositories, full developer documentation
-- [x] SSH tunnels and connections (port forwards, jump hosts, reconnect)
-- [x] Evidence log (timestamps per line, export, redaction)
-- [x] Input editor (multi-line input, suggestions from history)
-- [x] Compatibility, robustness and performance
-- [x] 1.0 polish (stable config formats, user docs, tidy context menu)
+- 1.0: rule engine and admin policy, plugin management, SSH tunnels, evidence log, input editor.
+- 2.0 (2026-12-28): VPN per pane, persistent sessions, tmux, remote access and live sharing over your own relay (post-quantum), runbooks, watch mode, tables, case files, AI assistant, team library, plugin API 3 with sidebars, host cockpit. See the [changelog](CHANGELOG.md).
+- 2.1 (2026-12-28): settings with a sidebar, search and reset per option; host info with documentation links; clocks for more time zones and timestamps in UTC and local time; a clipboard history of Patina's own copies; the CI in stages.
 
-## 2.0 (released 2026-12-28)
+## 2.2
 
-Networking and SSH
-- [x] VPN per pane: WireGuard profiles (import, keyring, export without keys), tunnel in a user and network namespace without root, no leak, own DNS, pane header status, policy, AppArmor profile for Ubuntu
-- [x] Automatic SSH multiplexing
-- [x] Password filler for sudo prompts (and ssh passphrases, from the system keyring)
-- [x] Drag and drop files into SSH panes (SFTP upload; local panes get the quoted path)
-- [x] tmux integration (control mode)
-- [x] Persistent sessions
-- [x] Shared live sessions (end-to-end encrypted, post-quantum): share a pane with paired devices or a guest, view only until you allow typing, security status per connection, emergency stop, hints for flagged hosts and VPNs
-- [x] Remote access: pairing by QR code or typed code with digit comparison, on a relay or directly, trust levels with rights and an end, device list with an immediate block, optionally a security key (YubiKey/FIDO) touch before every connection with a device
-- [x] Own relay (`patina-relay`): own port with post-quantum TLS, behind a reverse proxy, or only inside WireGuard; several relays with failover, a direct path in the LAN or WireGuard, reachable through the session service while Patina is closed, `[remote]` policy
-- [x] Serial console, Mosh, Telnet
+- Plugin API v4, declarative: context menu entries, detections in the pane with hover cards, badges in the pane header, status bar, command palette and shortcuts
 
-Analysis
-- [x] Runbooks with executable steps
-- [x] Watch mode with change highlighting
-- [x] Log highlighting (IPs, hashes, IOC lists)
-- [x] JSON and CSV output as tables
-- [x] Case file / incident mode with tamper-evident timeline
+## 2.3
 
-AI assistant
-- [x] Local, self-hosted and cloud providers, selectable models
-- [x] Chat and agent mode
-- [x] Optional data classification levels and guard rails; visible "AI mode" indicator per pane
-- [x] Semantic search over history, evidence logs and case files (local embeddings)
-- [x] Runbooks and wiki articles from sessions
+- Relay management in Patina: a one-time admin code, roles (admin, approver, member), optional approval by members, a queue, blocks, invitations, activations, a signed log
+- Sharing over the relay: end-to-end encrypted storage, folders, write rights per folder (inherited)
 
-Comfort and organisation
-- [x] Workspaces
-- [x] Presentation mode (configurable masking)
-- [x] Job overview
-- [x] Git info for local folders, GitHub via plugin
-- [x] File browser (local and SFTP)
-- [x] Team library via Git: snippets, runbooks, host lists, rules and shared plugin data; fetch and publish on click, changes reviewed before they apply, conflicts resolved per item
+## 2.4
 
-Plugins
-- [x] Plugin API v3: timers, a key-value store, the clock and time zone, answers of up to 64 MiB with gzip, notices, a header element, desktop notifications, host subtitles and badges, a save/open dialog, trusted plugin sources
-- [x] Plugin UI panels: declarative plugin sidebars with tables, filters, groups, details, row actions and forms
-- [x] Host cockpit
+- Connection checks for SoD/NOC (opt-in, read-only over a second ssh channel): Linux checks; network devices (Juniper, Cisco, Aruba, HPE, VyOS, UniFi) with vendor profiles as data files; a notice with an enhancement issue for devices not supported
+- Compare outputs
+
+## 2.5
+
+- SOC tools: decoders, IOC enrichment, a timeline, triage sets
+
+## 2.6
+
+- Change mode, BMC access (IPMI SOL), optional session handover
+
+## 2.7 and later
+
+- Ticket systems, containers, script automation, accessibility, a theme editor, a canvas, session replay, log queries
+
+## 3.0
+
+Deliberately five big features, above the [release scope guideline](#release-scope-guideline):
+
+- Windows and macOS
+- Teleport natively: hosts with labels, login state, several clusters, ssh, tunnels and files over Teleport, access requests, recording notice and moderated sessions, App Access, databases and Kubernetes, labels in the cockpit
+- Quarantine pane
+- Fleet queries
+- patina-hub, built on the relay: shift log, plugin repository mirror, login with an SSH key or an SSH CA, an invitation as fallback
+
+## Small candidates
+
+Ed448, hybrid relay certificates, HQC, the crypto crates from 1.0 on.
 
 ## Release scope guideline
 
@@ -63,6 +58,6 @@ From 3.0 on, each major release aims at:
 
 This is a guideline, not a rule: the maintainer may deliberately deviate from it.
 
-## Not planned for now
+## Not planned
 
-Session replay, Windows, macOS.
+Central management or distributing policies, a four-eyes principle, SIEM export.

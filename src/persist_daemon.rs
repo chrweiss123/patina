@@ -1474,6 +1474,10 @@ pub(crate) fn serve_for_test_with(
         .expect("the socket folder");
     let mut config = Config::new(dir.clone());
     config.tick = Duration::from_millis(50);
+    // Not the 10 s of a real service: a test on a busy machine can take longer than that to
+    // its first shell, and the service would end and take its socket along. Dropping the
+    // handle ends it.
+    config.idle_grace = Duration::from_secs(600);
     config.policy = policy;
     config.policy_ticks = policy_ticks;
     let handle = serve(config).expect("the session service");

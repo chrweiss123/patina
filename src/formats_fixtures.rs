@@ -197,7 +197,7 @@ fn every_version_since_0_2_0_is_covered() {
     for kind in Kind::ALL {
         if !matches!(
             kind,
-            Kind::Export | Kind::Workspaces | Kind::Vpn | Kind::Relays
+            Kind::Export | Kind::Workspaces | Kind::Vpn | Kind::Relays | Kind::HostInfo
         ) {
             assert!(
                 COVERAGE

@@ -68,6 +68,7 @@ mod patina {
     pub mod graphics;
     pub mod group;
     pub mod guard;
+    pub mod host_info;
     pub mod hostcopy;
     pub mod hostdialog;
     pub mod hostedit;
@@ -204,6 +205,7 @@ mod patina {
     pub mod theme;
     pub mod themefile;
     pub mod ticker;
+    pub mod timestamp;
     pub mod tip;
     pub mod titlebar;
     pub mod tmux_cm;
@@ -212,6 +214,7 @@ mod patina {
     pub mod transfer;
     pub mod tunnel_list;
     pub mod tunnels;
+    pub mod tzif;
     pub mod update_check;
     pub mod updater;
     pub mod urlhost;
@@ -255,6 +258,7 @@ mod share;
 mod shell_messages;
 mod stream;
 mod table_view;
+mod times;
 mod tmux;
 mod tunnel_files;
 mod wireguard;
@@ -276,7 +280,7 @@ pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
 pub use ioc_lists::ioc_list;
 pub use keyboard::kitty_keys;
-pub use library_files::{library_conflict, library_manifest};
+pub use library_files::{host_info, library_conflict, library_manifest};
 pub use link::{link_handshake, link_pairing, link_protocol};
 pub use plugin_files::{
     plugin_archive, plugin_fetch, plugin_index, plugin_manifest, plugin_output, plugin_settings,
@@ -296,6 +300,7 @@ pub use share::share_messages;
 pub use shell_messages::shell_messages;
 pub use stream::terminal;
 pub use table_view::table_parser;
+pub use times::{timestamp, tzif};
 pub use tmux::tmux_control;
 pub use tunnel_files::tunnels_toml;
 pub use wireguard::wireguard_conf;

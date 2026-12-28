@@ -582,15 +582,7 @@ fn valid_date(text: &str) -> bool {
     let (Some(year), Some(month), Some(day)) = (digits(year), digits(month), digits(day)) else {
         return false;
     };
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let days = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return false,
-    };
-    (1..=days).contains(&day)
+    (1..=crate::clock::month_days(year.into(), month.into())).contains(&u64::from(day))
 }
 
 fn valid_time(text: &str) -> bool {

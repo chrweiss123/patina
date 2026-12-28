@@ -12,14 +12,15 @@ and in everything you copy.
 - the command palette: "Presentation mode on or off".
 
 While the mode is on, the eye button is filled in the accent colour: the sign that the screen
-is masked. A short notice confirms each switch. Every start of Patina begins with the mode off.
+is masked. A short notice confirms each switch; switching it on closes an open command palette (its
+list was built before the masking). Every start of Patina begins with the mode off.
 In a window too narrow for the eye button, it is left out while the mode is off; while the mode
 is on, it takes the place of the search button, so the sign is always there.
 
 ## What is masked
 
 Right click the eye button to choose what is masked. The same choices are under
-Settings → Terminal → Presentation mode. By default everything is ticked.
+Settings → Security & privacy → Privacy → Presentation mode. By default everything is ticked.
 
 | Choice | What is found |
 |--------|---------------|

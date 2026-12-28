@@ -525,6 +525,9 @@ mod tests {
 
     #[test]
     fn blink_runs_only_when_wanted_and_restarts_on_input() {
+        // A tick switches once half an interval has passed since the last change.
+        const PAST_HALF: Duration =
+            Duration::from_millis(BLINK_INTERVAL.as_millis() as u64 / 2 + 20);
         let mut app = app();
         assert_eq!(
             app.blink_subscription().units(),
@@ -532,13 +535,13 @@ mod tests {
             "no timer while blinking is off"
         );
         // Off: ticks change nothing.
-        std::thread::sleep(BLINK_INTERVAL);
+        std::thread::sleep(PAST_HALF);
         let _ = app.update(Message::BlinkTick);
         assert!(app.fx.blink.is_on());
 
         change(&mut app, |s| s.terminal.cursor_blink = true);
         assert_eq!(app.blink_subscription().units(), 1);
-        std::thread::sleep(BLINK_INTERVAL);
+        std::thread::sleep(PAST_HALF);
         let _ = app.update(Message::BlinkTick);
         assert!(!app.fx.blink.is_on());
         // A key press shows the cursor again.
@@ -546,7 +549,7 @@ mod tests {
         assert!(app.fx.blink.is_on());
 
         // Output of the focused pane restarts the phase as well.
-        std::thread::sleep(BLINK_INTERVAL);
+        std::thread::sleep(PAST_HALF);
         let _ = app.update(Message::BlinkTick);
         assert!(!app.fx.blink.is_on());
         let id = app.focused().id;
@@ -554,7 +557,7 @@ mod tests {
         assert!(app.fx.blink.is_on());
 
         // Without the window focus the cursor stays steady and the timer is gone.
-        std::thread::sleep(BLINK_INTERVAL);
+        std::thread::sleep(PAST_HALF);
         let _ = app.update(Message::BlinkTick);
         assert!(!app.fx.blink.is_on());
         let _ = app.update(Message::WindowFocus(false));
@@ -564,7 +567,7 @@ mod tests {
         assert_eq!(app.blink_subscription().units(), 1);
 
         // Switching blinking off leaves a visible cursor.
-        std::thread::sleep(BLINK_INTERVAL);
+        std::thread::sleep(PAST_HALF);
         let _ = app.update(Message::BlinkTick);
         assert!(!app.fx.blink.is_on());
         change(&mut app, |s| s.terminal.cursor_blink = false);

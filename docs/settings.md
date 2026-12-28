@@ -2,56 +2,89 @@
 
 Open with the gear in the title bar, the context menu entry "Settings" or
 Ctrl+Comma. Changes apply immediately and are written to the
-[configuration file](configuration.md). Long lists (snippets, layouts, host
+[configuration file](configuration.md).
+
+## The settings window
+
+The settings open as a panel over the Patina window. The sidebar has eight
+sections: General, Appearance, Terminal, Connections (hosts, ssh tunnels, VPN,
+relays), Security & privacy (presentation mode, AI classification levels,
+system policy), Tools, Plugins and Advanced. A section with more than one page
+shows its pages as tabs above the page.
+
+- **Size and place**: drag the right or bottom edge or the corner to resize the
+  panel, drag its title ("Settings" or the section's name) to move it. The
+  smallest panel is 640 × 420 pixels (at interface size 100 %); in a smaller
+  window it shrinks with the window. Size and place are kept in
+  `config.toml` (`general.settings_width`, `settings_height`, `settings_x`,
+  `settings_y`) and come back the next time, on X11 and Wayland alike: the
+  panel lives inside the Patina window, so it needs no window position from the
+  desktop. A double click on the title brings back the preferred size,
+  centred. These keys belong to the machine and are never exported.
+- **Changed values**: a row whose value differs from the default shows a small
+  dot after its label and a "Reset" button after its control; "Reset" puts
+  back the default of that one option and leaves everything else as it is.
+- **Locked values**: a control the [system policy](policy.md) holds shows a
+  lock, is greyed out, says "Set by the system policy." and offers no "Reset".
+- **Not set up**: options of a feature that is not set up stay hidden, in the
+  page and in the search. The AI classification levels, the redaction before
+  sending and the semantic search show once an AI provider exists.
+
+Keys: Tab and Shift+Tab move between the search field, the sections, the
+tabs, the controls of the page and the close button. Up and Down move between
+the sections, Left and Right between the tabs of a section; Enter or Space
+press the control with the focus (also "Reset"). Ctrl+F goes to the search
+field, Esc closes the panel (in a text field it leaves the field first). Long lists (snippets, layouts, host
 lists) scroll in a box of their own; like the shortcut list, they build only
 the rows near the visible part, so thousands of entries stay smooth.
 
-| Page               | Option                 | Values (default first)                              |
-|--------------------|------------------------|-----------------------------------------------------|
-| General            | Language               | Automatic, English, Deutsch (see [Languages](#languages)) |
-| General            | Check for updates automatically | on / off; "Check for updates now" checks once, also with the automatic check off |
-| General            | Restore session at startup | on / off                                        |
-| General            | Keep shells running in the background | off / on (see [Persistent sessions](persistent-sessions.md)) |
-| General            | Animations             | on / off (subtle fades; also off when GNOME animations are off or `PATINA_NO_ANIMATIONS=1`) |
-| General            | Dropdown window        | height, width, screen, always on top, hide when another app is focused (see [windows](windows.md#one-patina-dropdown-window)) |
-| General            | One Patina for all windows | on / off                                        |
-| General            | Log level              | info (error, warn, info, debug, trace; `PATINA_LOG` wins) |
-| Appearance         | Color scheme           | Patina Dark, Patina Light, Follow system, the other built-in schemes and your own (see [Colour schemes](colour-schemes.md)) |
-| Appearance         | Font                   | bundled JetBrains Mono, DejaVu Sans Mono or an installed monospace font; size 14 (8 to 32); ligatures off / on (see [Font](fonts.md)) |
-| Appearance         | Interface size         | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size. − and + step by 10 |
-| Appearance         | Transparency           | background opacity 100 % (30 to 100 %); blur behind the terminal off / on (see [Transparency](colour-schemes.md#transparency)) |
-| Appearance         | Software rendering     | off / on: draw without the graphics card (after a restart; see [Troubleshooting](troubleshooting.md#drawing-is-slow-or-the-window-stays-empty)) |
-| Terminal           | Cursor                 | Block, Beam, Underline; blink off / on              |
-| Terminal           | Scrollback and selection | 10000 lines (0 to 100000); copy on select off / on (the primary selection is always set) |
-| Terminal           | Images                 | on / off; also in ssh panes off / on (see [Images](images.md)) |
-| Terminal           | Log highlighting       | off / on (see [Log highlighting](log-highlighting.md)) |
-| Terminal           | Notifications          | notify when long commands finish on / off, only for commands that ran at least 10 s (1 to 3600); also as a desktop notification off / on (see [Notifications](notifications.md)) |
-| Terminal           | Input editor           | off / on; suggestions on / off; input history: Kept on disk, This session only, Off; commands kept per host 1000 (10 to 10000); delete a host's history (see [Input editor](input-editor.md)) |
-| Terminal           | Evidence log           | start automatically for hosts, "Show evidence logs…", redact by default, own patterns, folder, delete after (see [Evidence log](evidence-log.md#settings-and-config)) |
-| Terminal           | Presentation mode      | what is masked; all ticked (see [Presentation mode](presentation-mode.md)) |
-| Terminal           | Shell                  | shell integration on / off (for new panes); highlight user@host in the prompt on / off; git info in the pane header on / off; guard CSV copies against formulas on / off |
-| Terminal           | Keyboard               | kitty keyboard protocol on / off (off: classic xterm keys for all programs) |
-| Performance meter  | values, order, clock, thresholds, interval, sources, VPN names | off (see [Performance meter](performance-meter.md)) |
-| Profiles           | list, editor           | name, shell, start directory, color scheme, arguments, environment variables; use for new tabs (see [Profiles](profiles.md)) |
-| Snippets           | list, editor           | name, description, text with `{{placeholders}}`, send Enter, show in (see [Snippets](snippets.md)) |
-| Layouts            | When Patina starts, saved layouts, workspaces | on start: Last session, Start layout, Both (see [Layouts](layouts.md), [Workspaces](workspaces.md)) |
-| Hosts & Broadcast  | Groups                 | 12 hosts per tab (1 to 64); layout: grid spread over tabs, or all in one tab; keep panes open when a connection ends on / off |
-| Hosts & Broadcast  | Shared ssh connections | on / off; keep an unused connection open for 5 min (30 s to 1 h); not for these hosts (see [Shared ssh connections](ssh-sharing.md)) |
-| Hosts & Broadcast  | Live hosts             | pattern `-live-`, a test field, the commands that need confirmation (see [Live hosts](live-hosts.md)) |
-| Hosts & Broadcast  | History, host lists, host notes, saved broadcast selections | see [Hosts](hosts.md) and [Broadcast](broadcast.md) |
-| Hosts & Broadcast  | Sources                | SSH config, host lists, history, Teleport: each on / off (Teleport only with `tsh` installed and logged in) |
-| Hosts & Broadcast  | Broadcast, broadcast input line | broadcast on for opened groups on / off; compare outputs on / off; keep the broadcast history after a restart off / on |
-| Tunnels            | list, editor           | see [SSH tunnels](tunnels.md)                       |
-| VPN                | Import, Profiles       | import a WireGuard `.conf` file, remove a profile (see [VPN for a pane](vpn.md)) |
-| Remote access      | this device, pairing, devices, relays, reachability, paths, sharing | see [Paired devices](remote-devices.md), [Relays and the direct path](remote-paths.md), [Live sharing](sharing.md) |
-| Extras             | copy and paste, hosts and groups, display and control, context menu | each off / on (see [Extras](extras.md)) |
-| Keyboard shortcuts | all actions ([list](shortcuts.md)) | change by pressing the new keys (Backspace: no shortcut); conflicts are reported; reset one or all |
-| Rules              | automatic runs, allow list, rules, rule log | automatic runs off (see [Rules](rules.md)) |
-| Team library       | libraries, add a library | see [Team library](team-library.md)               |
-| Plugins            | plugins, repositories, install from file | see [Plugins](plugins.md)                  |
-| AI assistant       | assistant, providers, classification levels, redaction, semantic search | all off (see [AI assistant](ai-assistant.md), [Semantic search](semantic-search.md)) |
-| Export & Import    | Export, Import         | see [Export and import](export-import.md)           |
-| Policy             | –                      | read only: what the [system policy](policy.md) holds, or that there is none |
+| Section › page | Option | Values (default first) |
+|---|---|---|
+| General | Language | Automatic, English, Deutsch (see [Languages](#languages)) |
+| General | Check for updates automatically | on / off; "Check for updates now" checks once, also with the automatic check off |
+| General | Restore session at startup | on / off |
+| General | Keep shells running in the background | off / on (see [Persistent sessions](persistent-sessions.md)) |
+| General | Animations | on / off (subtle fades; also off when GNOME animations are off or `PATINA_NO_ANIMATIONS=1`) |
+| General | Dropdown window | height, width, screen, always on top, hide when another app is focused (see [windows](windows.md#one-patina-dropdown-window)) |
+| General › Layouts | When Patina starts, saved layouts, workspaces | on start: Last session, Start layout, Both (see [Layouts](layouts.md), [Workspaces](workspaces.md)) |
+| Appearance | Color scheme | Patina Dark, Patina Light, Follow system, the other built-in schemes and your own (see [Colour schemes](colour-schemes.md)) |
+| Appearance | Font | bundled JetBrains Mono, DejaVu Sans Mono or an installed monospace font; size 14 (8 to 32); ligatures off / on (see [Font](fonts.md)) |
+| Appearance | Interface size | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size. − and + step by 10 |
+| Appearance | Transparency | background opacity 100 % (30 to 100 %); blur behind the terminal off / on (see [Transparency](colour-schemes.md#transparency)) |
+| Appearance › Performance meter | values, order, clock, more time zones, thresholds, interval, sources, VPN names | off (see [Performance meter](performance-meter.md)) |
+| Terminal | Cursor | Block, Beam, Underline; blink off / on |
+| Terminal | Scrollback and selection | 10000 lines (0 to 100000); copy on select off / on (the primary selection is always set); clipboard history 15 min (off, 5, 15, 60; see [Clipboard history](clipboard-history.md)) |
+| Terminal | Images | on / off; also in ssh panes off / on (see [Images](images.md)) |
+| Terminal | Log highlighting | off / on (see [Log highlighting](log-highlighting.md)); timestamps in UTC and local time on hover on / off (see [Time zones](time-zones.md)) |
+| Terminal | Notifications | notify when long commands finish on / off, only for commands that ran at least 10 s (1 to 3600); also as a desktop notification off / on (see [Notifications](notifications.md)) |
+| Terminal | Input editor | off / on; suggestions on / off; input history: Kept on disk, This session only, Off; commands kept per host 1000 (10 to 10000); delete a host's history (see [Input editor](input-editor.md)) |
+| Terminal | Evidence log | start automatically for hosts, "Show evidence logs…", redact by default, own patterns, folder, delete after (see [Evidence log](evidence-log.md#settings-and-config)) |
+| Terminal | Shell | shell integration on / off (for new panes); highlight user@host in the prompt on / off; git info in the pane header on / off; guard CSV copies against formulas on / off |
+| Terminal | Keyboard | kitty keyboard protocol on / off (off: classic xterm keys for all programs) |
+| Terminal › Profiles | list, editor | name, shell, start directory, color scheme, arguments, environment variables; use for new tabs (see [Profiles](profiles.md)) |
+| Terminal › Keyboard shortcuts | all actions ([list](shortcuts.md)) | change by pressing the new keys (Backspace: no shortcut); conflicts are reported; reset one or all |
+| Connections › Hosts & Broadcast | Groups | 12 hosts per tab (1 to 64); layout: grid spread over tabs, or all in one tab; keep panes open when a connection ends on / off |
+| Connections › Hosts & Broadcast | Shared ssh connections | on / off; keep an unused connection open for 5 min (30 s to 1 h); not for these hosts (see [Shared ssh connections](ssh-sharing.md)) |
+| Connections › Hosts & Broadcast | Live hosts | pattern `-live-`, a test field, the commands that need confirmation (see [Live hosts](live-hosts.md)) |
+| Connections › Hosts & Broadcast | History, host lists, host notes, saved broadcast selections | see [Hosts](hosts.md) and [Broadcast](broadcast.md) |
+| Connections › Hosts & Broadcast | Sources | SSH config, host lists, history, Teleport: each on / off (Teleport only with `tsh` installed and logged in) |
+| Connections › Hosts & Broadcast | Broadcast, broadcast input line | broadcast on for opened groups on / off; compare outputs on / off; keep the broadcast history after a restart off / on |
+| Connections › Tunnels | list, editor | see [SSH tunnels](tunnels.md) |
+| Connections › VPN | Import, Profiles | import a WireGuard `.conf` file, remove a profile (see [VPN for a pane](vpn.md)) |
+| Connections › Remote access | this device, pairing, devices, relays, reachability, paths, sharing | see [Paired devices](remote-devices.md), [Relays and the direct path](remote-paths.md), [Live sharing](sharing.md) |
+| Security & privacy › Privacy | Presentation mode | what is masked; all ticked (see [Presentation mode](presentation-mode.md)) |
+| Security & privacy › Privacy | Classification levels, redaction | only with an AI provider set up (see [AI assistant](ai-assistant.md)) |
+| Security & privacy › Policy | – | read only: what the [system policy](policy.md) holds, or that there is none |
+| Tools › Snippets | list, editor | name, description, text with `{{placeholders}}`, send Enter, show in (see [Snippets](snippets.md)) |
+| Tools › Rules | automatic runs, allow list, rules, rule log | automatic runs off (see [Rules](rules.md)) |
+| Tools › Extras | copy and paste, hosts and groups, display and control, context menu | each off / on (see [Extras](extras.md)) |
+| Tools › Team library | libraries, add a library | see [Team library](team-library.md) |
+| Tools › AI assistant | assistant, providers, semantic search | all off; the semantic search only with an AI provider (see [AI assistant](ai-assistant.md), [Semantic search](semantic-search.md)) |
+| Plugins | plugins, repositories, install from file | see [Plugins](plugins.md) |
+| Advanced › System | One Patina for all windows | on / off |
+| Advanced › System | Log level | info (error, warn, info, debug, trace; `PATINA_LOG` wins) |
+| Advanced › System | Software rendering | off / on: draw without the graphics card (after a restart; see [Troubleshooting](troubleshooting.md#drawing-is-slow-or-the-window-stays-empty)) |
+| Advanced › Export & Import | Export, Import | see [Export and import](export-import.md) |
 
 Rows the system policy holds are read only and say so. The live host pattern and the command
 list apply after a short pause in typing. Host lists and notes (`hosts.toml`) and the history
@@ -65,10 +98,11 @@ Which keys a shortcut may use: see [Keyboard shortcuts](shortcuts.md#changing-sh
 The field at the top of the sidebar searches every page. Ctrl+F (only while
 the settings are open) puts the focus there; in the shell Ctrl+F stays cursor
 forward. From 2 characters on, the page area lists the options that match, at
-most 50, each with its page and section and a mark when it sits in the page's
-"Advanced" block. The search knows the labels in English and German, whichever
-language is shown, and a few other words ("sprung" or "bastion" find the jump
-hosts of a tunnel). Enter opens the first hit; a click or Enter on a hit opens
+most 50, each with its section, page and part and a mark when it sits in the
+page's "Advanced" block. The search knows the labels in English and German,
+whichever language is shown, the keys of `config.toml` (`scrollback_lines`
+finds "Scrollback lines") and a few other words ("sprung" or "bastion" find the
+jump hosts of a tunnel). Enter opens the first hit; a click or Enter on a hit opens
 it. Its page is shown, its "Advanced" block opened if needed, and the row or
 section is highlighted and scrolled into view until the next change. Esc
 empties the field first and leaves it the second time; choosing a page in the
@@ -88,8 +122,7 @@ security always stay outside the block.
 
 | Page              | In "Advanced"                                                    |
 |-------------------|------------------------------------------------------------------|
-| General           | One Patina for all windows, log level                            |
-| Appearance        | Blur behind the terminal, software rendering                     |
+| Appearance        | Blur behind the terminal                                         |
 | Terminal          | Shell (shell integration, highlight user@host, git info, CSV guard), the minimum duration of notifications, folder for evidence logs, delete evidence logs after, kitty keyboard protocol |
 | Performance meter | Interval, thresholds, sources (VPN, network, disk, mount point, temperature, graphics card), VPN names |
 | Profiles          | Arguments and environment variables of each profile              |

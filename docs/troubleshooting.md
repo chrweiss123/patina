@@ -48,7 +48,7 @@ back to software (tiny-skia) by itself when it does not; a notice then says
 "No usable graphics driver was found". Software rendering is slower but needs
 no graphics driver.
 
-- **Settings → Appearance → Advanced → Software rendering**
+- **Settings → Advanced → System → Software rendering**
   (`[appearance] software_rendering = true`) always draws in software. It takes
   effect after a restart; the settings page shows what draws now.
 - For a single start: `ICED_BACKEND=tiny-skia patina`. Patina leaves a value

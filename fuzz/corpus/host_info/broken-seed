@@ -1,0 +1,7 @@
+[[info]]
+name = "x"
+hosts = ["a b"]
+text = '''
+open
+[other]
+links = ["javascript:alert(1)"]

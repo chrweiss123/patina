@@ -50,6 +50,7 @@ pub enum Kind {
     Workspaces,
     Vpn,
     Relays,
+    HostInfo,
 }
 
 impl Kind {
@@ -58,7 +59,7 @@ impl Kind {
         not(test),
         allow(dead_code, reason = "the tests go through every kind")
     )]
-    pub const ALL: [Kind; 26] = [
+    pub const ALL: [Kind; 27] = [
         Kind::Config,
         Kind::Hosts,
         Kind::Snippets,
@@ -85,6 +86,7 @@ impl Kind {
         Kind::Workspaces,
         Kind::Vpn,
         Kind::Relays,
+        Kind::HostInfo,
     ];
 }
 
@@ -280,6 +282,16 @@ pub const SPECS: &[Spec] = &[
     spec_of(Kind::Vpn, "vpn.toml", "version", 1, 1, true, true),
     // The relays and paths of remote access (2.0.0), new with a version line.
     spec_of(Kind::Relays, "relays.toml", "version", 1, 1, true, true),
+    // Host notes and documentation links (2.1.0), new with a version line.
+    spec_of(
+        Kind::HostInfo,
+        "host-info.toml",
+        "version",
+        1,
+        1,
+        true,
+        true,
+    ),
 ];
 
 const fn spec_of(

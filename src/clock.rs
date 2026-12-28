@@ -105,6 +105,19 @@ pub fn unix_from_civil(
     Some(days * 86_400 + hour * 3600 + minute * 60 + second)
 }
 
+/// Days in `month` of `year` (proleptic Gregorian); 0 for a month that is not 1 to 12, so
+/// `(1..=month_days(year, month)).contains(&day)` checks a whole date.
+pub fn month_days(year: u64, month: u64) -> u64 {
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => 0,
+    }
+}
+
 /// Date and time of `unix` shifted by `offset` seconds (see [`civil`]); a shift before the epoch
 /// gives the epoch.
 pub fn civil_at(unix: u64, offset: i32) -> (u64, u64, u64, u64, u64, u64) {
@@ -179,6 +192,17 @@ pub fn fmt_hms(unix: u64, offset: i32) -> String {
     format!("{hour:02}:{minute:02}:{second:02}")
 }
 
+/// `2024-05-01 10:20:30` (with `.123` when there are milliseconds) of `unix` shifted by
+/// `offset` seconds.
+pub fn fmt_date_time(unix: u64, millis: Option<u16>, offset: i32) -> String {
+    let (year, month, day, hour, minute, second) = civil_at(unix, offset);
+    let mut out = format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}");
+    if let Some(millis) = millis {
+        out.push_str(&format!(".{millis:03}"));
+    }
+    out
+}
+
 /// The short name shown next to a time: `UTC`, or the offset of local time like `+01`
 /// (`+05:30` where it is not whole hours).
 pub fn zone_caption(zone: ClockZone, unix: u64) -> String {
@@ -218,6 +242,26 @@ mod tests {
         assert!(!period_passed(day, hour, start, start - 86_400));
         assert!(period_passed(day, day, start, start - 86_400));
         assert!(period_passed(day, day, start, 0));
+    }
+
+    #[test]
+    fn moments_are_written_with_their_date() {
+        assert_eq!(fmt_date_time(1_798_082_100, None, 0), "2026-12-24 03:15:00");
+        assert_eq!(
+            fmt_date_time(1_798_082_100, Some(7), -4 * 3600),
+            "2026-12-23 23:15:00.007"
+        );
+    }
+
+    #[test]
+    fn month_lengths() {
+        assert_eq!(month_days(2024, 2), 29);
+        assert_eq!(month_days(2100, 2), 28);
+        assert_eq!(month_days(2000, 2), 29);
+        assert_eq!(month_days(2026, 4), 30);
+        assert_eq!(month_days(2026, 12), 31);
+        assert_eq!(month_days(2026, 0), 0);
+        assert_eq!(month_days(2026, 13), 0);
     }
 
     #[test]

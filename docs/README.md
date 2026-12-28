@@ -24,6 +24,7 @@ for writing plugins.
 - [Persistent sessions](persistent-sessions.md): shells that keep running when Patina closes
 - [Mouse](mouse.md): selection, panes, tabs, links
 - [Presentation mode](presentation-mode.md): mask addresses, names and secrets while sharing the screen
+- [Clipboard history](clipboard-history.md): copy one of Patina's recent copies again, kept in memory only
 
 ## SSH and hosts
 
@@ -40,6 +41,7 @@ for writing plugins.
 - [Password filler](password-filler.md): saved passwords from the system keyring at a password prompt, inserted on request
 - [tmux](tmux.md): tmux windows on an SSH host as tabs, tmux panes as panes
 - [Host cockpit](host-cockpit.md): all hosts with tags, search, a reachability check on click
+- [Host info](host-info.md): notes with a level and documentation links per host, pattern or group
 - [Connection types](connection-types.md): mosh and telnet (with its warning), per host or typed in the picker
 - [Serial consoles](serial-console.md): USB serial adapters and serial ports in a pane, without extra programs
 - [File browser](file-browser.md): local folders and ssh hosts over SFTP, preview, download, upload
@@ -76,6 +78,7 @@ for writing plugins.
 - [Runbooks](runbooks.md): Markdown steps in a sidebar, each run only after a confirmation
 - [Watch mode](watch-mode.md): run a command again and see what changed
 - [Log highlighting](log-highlighting.md): IP addresses, hashes, URLs and your own IOC lists
+- [Time zones](time-zones.md): clocks for more zones, timestamps in UTC and local time on hover
 - [Table view](table-view.md): CSV and JSON output as a table
 - [Case files](case-file.md): a timeline with a hash chain for an incident
 

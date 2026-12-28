@@ -1,11 +1,12 @@
 # Fuzzing
 
 Fuzz targets for the parts of Patina that read input it does not control: program
-output, its own files and pasted or typed text. They run in CI (job `fuzz` in
-`.github/workflows/ci.yml`): about two minutes per target on every push, pull request
-and manual run, fifteen minutes per target in the weekly scheduled run.
+output, its own files and pasted or typed text. Every push runs them over their seeds on
+stable (`tests/seeds.rs`, job "Fuzz targets over their seeds" in
+`.github/workflows/checks.yml`). The full CI (`.github/workflows/ci.yml`, four shard jobs)
+fuzzes each about two minutes, the nightly run (`nightly.yml`) fifteen minutes.
 
-Targets (60):
+Targets (63):
 
 - `terminal`: Program output through the PTY tap, the keyboard-mode stack guard and the OSC 133 scanner into the terminal (OSC 52 off, kitty keyboard modes on; the only bytes added are the pops right after a push past the limit), with images (kitty graphics, Sixel) placed on the grid, then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
 - `blocks`: Command blocks from OSC 133 marks and from guesses without marks, on a small terminal that scrolls, is resized and cleared (steps as bytes `0xF0..=0xFB`, see `src/blocks_marks.rs`): the blocks stay ordered and consistent, what is drawn, the header and the jumps stay in the viewport and on the right blocks, the texts keep their caps, and the scanner finds the same marks however the stream is cut
@@ -23,6 +24,8 @@ Targets (60):
 - `chord`: Shortcut texts and the keymap built from them
 - `prompt`: The `user@host` of shell prompts (one text left of the cursor per line): only exact, valid names, only prompts that end at the cursor
 - `ioc_list`: IOC lists of log highlighting (first byte: bit 0 picks CSV, the rest the room for entries; then the file): entries stay within the room and the length limits and never hold white space, control or hidden characters; each line as a terminal row: the IOC and detector matches are ordered, without overlaps and inside the row, IPv6 matches read as addresses, hashes are hex words of 32, 40 or 64 digits
+- `timestamp`: Timestamps in terminal text (first byte: "now" and the local offset; each line a row): Unix times are whole runs of 10 or 13 digits naming 2001 to 2100; the timestamp under a column holds it, lies inside the row and parses alone to the same moment, after 1970 and before the year 10000
+- `tzif`: TZif files of the time zone database, or (not starting with `TZif`) the POSIX TZ rule of a minimal one: at any time an offset within 26 hours and a short printable abbreviation
 - `instance`: Requests of a later start on the single-instance socket: only the two commands with an absolute folder and a plain token; what is accepted reads back the same
 - `session_protocol`: The messages between the window and the session service that keeps shells running (first byte picks: frames to the service, frames from it, or layout pieces and the output ring; frames as a `u16` length and bytes): a decoded message encodes to a frame within the limits that decodes to the same message, strings stay within their limits without NUL, a layout never grows past 1 MiB, and the ring keeps a suffix of the output within its size that starts at a character boundary once something was dropped
 - `kitty_graphics`: kitty graphics commands (one APC body per line, split in two pieces): control keys, chunks, base64, zlib, PNG and raw pixels within small limits, carried out on a small terminal; replies have the fixed form
@@ -34,6 +37,7 @@ Targets (60):
 - `plugin_ui_tree`: The answers of plugin sidebars (plugin API 3): what is accepted keeps the element, row and column limits, one cell per column, unique row keys, valid ids and texts without hidden characters; actions are valid ssh targets, a line for the input without control characters or plugin names; arranging any table by any column, filter and folded group shows each row at most once
 - `plugin_fetch`: A fetch answer of a plugin (API 2) and the requests Patina makes for it: each request goes to an approved server, as HTTPS, with allowed headers only, a token goes only where it may and never survives in a response the plugin gets
 - `plugin_store`: The store file of a plugin's key-value store (plugin API 3; the plugin decides what is in it): an accepted file has only valid keys, its size is counted right and it is written back to a file that reads the same; anything else is corrupt or of a newer format, never a panic
+- `host_info`: `host-info.toml` (host notes and documentation links): what reads writes back to the same entries, every kept entry has a host pattern or list, a clean text and only http(s) links, and the Markdown of a text links only to http(s)
 - `library_manifest`: Team libraries (first byte: the kind of an item file, then text): `patina-library.toml` reads into a manifest that writes back to the same, an item file's canonical text is canonical again, paths of the layout keep their kind and a shared plugin key reads back from its file name
 - `library_conflict`: The three-way merge of a team library (base, mine and theirs for four items, then a choice per conflict): one-sided changes merge, both-sided ones wait for a choice, and no version that differs from the base is ever lost unless the user chose the other one; the next publish sends exactly what differs
 - `plugin_settings`: Settings fields of a manifest (`[[setting]]`) and their values file: accepted fields read any values file into valid values (defaults where the file is wrong) that are written back to the same values and fit into a request

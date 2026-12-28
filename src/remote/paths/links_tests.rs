@@ -11,7 +11,7 @@ use patina_link::TrustLevel;
 use super::*;
 use crate::remote::devices::book::tests::identities;
 use crate::remote::paths::access::{AccessStore, MemoryStore};
-use crate::remote::paths::outgoing::tests::paired;
+use crate::remote::paths::outgoing::tests::{paired, up};
 use crate::remote::paths::policy::RemoteRules;
 use crate::remote::paths::relay::tests::{join, start};
 use crate::remote::paths::relay::RelayConnector;
@@ -70,12 +70,7 @@ impl Side {
     }
 
     fn up(&self) -> bool {
-        let end = self.end.as_ref().unwrap();
-        end.dialer().running.pool.as_ref().is_some_and(|p| {
-            p.status()
-                .iter()
-                .all(|(_, s)| matches!(s, RelayState::Connected { .. }))
-        })
+        up(self.end.as_ref().unwrap())
     }
 
     fn run<R>(&mut self, f: impl FnOnce(&mut Hub, &mut Env<'_>) -> R) -> (R, Vec<Effect>) {
@@ -336,6 +331,7 @@ fn the_inbound_path_shown_follows_the_session_to_the_relay_it_failed_over_to() {
     };
     let (laptop, _) = start(laptop_registry, false, vec![route]);
     let dialer = laptop.dialer();
+    wait_for("both relays", || up(&pc) && up(&laptop));
     let mut link = None;
     wait_for("a connection", || {
         link = dialer.connect(&pc_fp, Rights::ALL).ok();

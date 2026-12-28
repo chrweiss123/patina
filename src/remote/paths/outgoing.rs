@@ -32,7 +32,12 @@ use crate::remote::devices::access::{ConnectionId, Registry};
 use crate::remote::devices::fido::KeyError;
 
 /// How long one path may take to answer the handshake (messages of about 45 KB, slow links).
-const HANDSHAKE_WAIT: Duration = Duration::from_secs(30);
+const HANDSHAKE_WAIT: Duration = if cfg!(test) {
+    // The fake network of the tests answers within milliseconds.
+    Duration::from_secs(5)
+} else {
+    Duration::from_secs(30)
+};
 /// How long the other device may take to decide (its user may have to confirm: 60 s there).
 const DECISION_WAIT: Duration = Duration::from_secs(75);
 
@@ -488,6 +493,7 @@ pub(crate) mod tests {
     use crate::remote::paths::endpoint::Service;
     use crate::remote::paths::policy::RemoteRules;
     use crate::remote::paths::pool::tests::{relays_with_keys, wait_for, FakeConnector, FakeNet};
+    use crate::remote::paths::pool::RelayState;
     use crate::remote::paths::relays::DeviceRoute;
     use crate::remote::paths::remote_end::RemoteEnd;
 
@@ -571,6 +577,17 @@ pub(crate) mod tests {
         .unwrap()
     }
 
+    /// Whether `end` is connected to all its relays and holds its contact addresses there. A
+    /// device dialed before that is reported absent and not tried at that relay again for 10 s
+    /// (pool.rs, `ABSENT_FOR`): wait for this on both sides before the first dial.
+    pub(crate) fn up(end: &RemoteEnd) -> bool {
+        end.dialer().running.pool.as_ref().is_some_and(|p| {
+            p.status()
+                .iter()
+                .all(|(_, s)| matches!(s, RelayState::Connected { .. }))
+        })
+    }
+
     fn echo(link: &mut Outgoing, text: &[u8]) -> Vec<u8> {
         link.send(text).unwrap();
         link.recv(Duration::from_secs(10))
@@ -586,7 +603,7 @@ pub(crate) mod tests {
         net.add("b", true);
         let (pc_registry, laptop_registry) = paired(TrustLevel::Own);
         let pc_fp = identities()[0].fingerprint();
-        let _pc = start(&net, &["a", "b"], pc_registry.clone(), true, Vec::new());
+        let pc = start(&net, &["a", "b"], pc_registry.clone(), true, Vec::new());
         // The laptop is not reachable itself; it only dials, through a first, then b.
         let route = DeviceRoute {
             device: hex(&pc_fp.0),
@@ -601,7 +618,7 @@ pub(crate) mod tests {
             vec![route],
         );
         let dialer = laptop.dialer();
-        // The pool needs a moment to connect and register the contact addresses.
+        wait_for("both relays", || up(&pc) && up(&laptop));
         let mut link = None;
         wait_for("a connection", || {
             link = dialer.connect(&pc_fp, Rights::ALL).ok();
@@ -657,9 +674,10 @@ pub(crate) mod tests {
         renewed.rotate_kem_key(crate::clock::now_secs()).unwrap();
         let public = renewed.public().clone();
         pc_registry.install_identity(renewed).unwrap();
-        let _pc = start(&net, &["a"], pc_registry, true, Vec::new());
+        let pc = start(&net, &["a"], pc_registry, true, Vec::new());
         let laptop = start(&net, &["a"], laptop_registry.clone(), false, Vec::new());
         let dialer = laptop.dialer();
+        wait_for("the relay", || up(&pc) && up(&laptop));
         let mut link = None;
         wait_for("a connection", || {
             link = dialer.connect(&pc_fp, Rights::ALL).ok();
@@ -710,9 +728,10 @@ pub(crate) mod tests {
         net.add("a", true);
         let (pc_registry, laptop_registry) = paired(TrustLevel::Trusted);
         let pc_fp = identities()[0].fingerprint();
-        let _pc = start(&net, &["a"], pc_registry.clone(), true, Vec::new());
+        let pc = start(&net, &["a"], pc_registry.clone(), true, Vec::new());
         let laptop = start(&net, &["a"], laptop_registry, false, Vec::new());
         let dialer = laptop.dialer();
+        wait_for("the relay", || up(&pc) && up(&laptop));
         let answering = std::thread::spawn(move || {
             wait_for("the question", || !pc_registry.questions().is_empty());
             let q = pc_registry.questions().pop().unwrap();

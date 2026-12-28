@@ -1162,6 +1162,22 @@ every key.
   clone inside is written by git under that folder. Only counts and kinds are
   logged.
 
+## Host info (2.1)
+
+- **Text from others is only shown.** `host-info.toml` may come from a team
+  library. It is read with a size cap (256 KiB, 500 entries); an entry that
+  breaks a rule is left out and the file is then never rewritten. Texts keep only
+  line breaks and tabs: control and invisible (direction) characters are removed.
+  The Markdown subset renders headings, lists, emphasis, code and links; nothing
+  in a note runs or is sent anywhere.
+- **Links open only on a click.** Only `http` and `https` addresses are kept
+  (`links::validate_link`, checked again before opening); they open through the
+  same opener as other links, as one argument without a shell. Nothing opens when
+  a card shows. A label that names another host, an international host name or
+  user information in the address asks first, as for a link in the terminal.
+- **Presentation mode** hides the texts and links of every entry (a note may hold
+  anything); only the level and the name, masked as usual, show.
+
 ## Remote access, relays and live sharing (2.0)
 
 Remote access lets your other Patina devices reach this one, to watch, type or
@@ -1514,6 +1530,12 @@ See also the [Security](docs/security.md) page of the documentation.
   pane: OSC 52 stays disabled. Copied host names are
   checked host names only, one per line; the label click copies only the host
   and writes nothing to the pane.
+- **Clipboard history** (2.1). Only Patina's own copies, at most 50, for 15
+  minutes by default, kept in memory only (never on disk, in the session, an
+  export or a log) and wiped when they go. A copy in which the redaction finds
+  a secret, and one-time codes, are never kept; nothing is kept while
+  presentation mode is on. Plugins cannot read it; choosing an entry only
+  copies it. The system policy can turn it off (`[clipboard] history`).
 - **Export and import.** Export files get mode 600 and are never written over
   an existing file or through a link. They never hold the session, histories,
   plugin tokens or other secrets, trusted signing keys, the plugin action log,
@@ -1674,14 +1696,18 @@ See also the [Security](docs/security.md) page of the documentation.
 - A relay and the network see the sizes and timing of remote access and
   live sharing (frames are not padded); a relay can drop frames. Register
   several relays to route around one.
-- GitHub turns off the weekly scheduled CI run after 60 days without activity
+- GitHub turns off the nightly CI run after 60 days without activity
   in the repository; new advisories then only show up with the next change.
 
 ## Checks that run
 
-CI runs on every push to `main`, every pull request and every release tag:
+The full CI runs on every push to `main`, every pull request to `main` or `release/*` and
+every release tag, and every night; a push to a work branch runs the fast checks
+(formatting, clippy, the tests in English and German, the fuzz targets over their seeds;
+for a change to the documentation alone only the documentation checks):
 
-- The test suite (`cargo test`), with zsh and fish installed for the shell
+- The test suite (cargo-nextest, every test in a process of its own, a time limit per
+  test), with zsh and fish installed for the shell
   integration tests, and again on Arch Linux with German as the system
   language, bash as `/bin/sh` and an unprivileged user. The keyring tests run
   against a temporary GNOME Keyring on a private D-Bus, the network tests
@@ -1694,7 +1720,7 @@ CI runs on every push to `main`, every pull request and every release tag:
   fail the run.
 - `cargo deny` (licences, sources, duplicate crates, known vulnerabilities,
   unsound and unmaintained crates, OpenSSL and a second TLS stack; configuration and exceptions with reasons in
-  `deny.toml`) and `cargo audit`. Both also run once a week, so new advisories
+  `deny.toml`) and `cargo audit`. Both also run every night, so new advisories
   show up without a code change. The plugin SDK and examples are checked with
   their own `examples/plugins/deny.toml`, which allows only permissive
   licences.
@@ -1702,8 +1728,8 @@ CI runs on every push to `main`, every pull request and every release tag:
   configuration, state and import files, plugin archives and answers, the
   system policy, the session service's and tmux's protocols, the end-to-end
   protocol of remote access, and more; the targets are listed in
-  [`fuzz/README.md`](fuzz/README.md)): briefly on every run, longer in the
-  weekly run.
+  [`fuzz/README.md`](fuzz/README.md)): over their seeds on every push, briefly
+  in every full run, longer in the nightly run.
 - The example plugins and their SDK are linted, tested, built for WebAssembly,
   packed (signed and unsigned) and checked with `patina --check-plugin`; the
   official plugin repository is built from them in a dry run with a throwaway
@@ -1723,7 +1749,7 @@ CI runs on every push to `main`, every pull request and every release tag:
   against their signatures first) with fixed targets for start time, key
   latency, output throughput and memory per pane, a check of the software
   rendering fallback and the crash leftovers, and a coverage report. They do
-  not block a release. A weekly three-hour soak test of simulated use fails
+  not block a release. A nightly three-hour soak test of simulated use fails
   on memory growth or leaked files, threads or child processes.
 - The actions used in CI are pinned by commit hash and the build containers by
   digest. Downloaded helper tools (cargo-deny, cargo-audit, cargo-llvm-cov,

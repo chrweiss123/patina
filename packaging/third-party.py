@@ -49,7 +49,7 @@ print("|-------|---------|--------|")
 for name, version, lic, _repo in rows:
     print(f"| {name} | {version} | {lic} |")
 
-# The plugin book: what mdBook 0.5.4 (MDBOOK_VERSION in ci.yml) and rustdoc put into its pages.
+# The plugin book: what mdBook 0.5.4 (MDBOOK_VERSION in docs.yml) and rustdoc put into its pages.
 print("\n## Plugin documentation (website)\n")
 print("The plugin documentation at https://chrweiss123.github.io/patina/docs/plugins/ is not part")
 print("of the packages. It is built with mdBook 0.5.4 and rustdoc, which add these files of their")

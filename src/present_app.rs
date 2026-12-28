@@ -133,18 +133,34 @@ impl App {
     }
 
     /// Puts terminal text into the clipboard (every copy of terminal text goes this way):
-    /// masked while the mode is on.
+    /// masked while the mode is on. The clipboard history keeps it (see `cliphistory_app.rs`).
     pub(crate) fn copy_to_clipboard(&self, text: String) -> Task<Message> {
+        self.write_clipboard(text, true)
+    }
+
+    /// [`App::copy_to_clipboard`] for a one-time code: never kept in the clipboard history.
+    pub(crate) fn copy_code_to_clipboard(&self, text: String) -> Task<Message> {
+        self.write_clipboard(text, false)
+    }
+
+    fn write_clipboard(&self, text: String, keep: bool) -> Task<Message> {
         let text = self.present_copy(text);
+        if keep {
+            self.clip_keep(&text);
+        }
         #[cfg(test)]
         self.present.copies.borrow_mut().push(text.clone());
         iced::clipboard::write(text)
     }
 
     /// Puts a selection into the primary selection (and the clipboard with copy-on-select,
-    /// see `terminal_settings::publish_selection`): masked while the mode is on.
+    /// see `terminal_settings::publish_selection`): masked while the mode is on. A copy to the
+    /// clipboard goes into the clipboard history too.
     pub(crate) fn copy_to_selection(&self, text: String, copy_on_select: bool) -> Task<Message> {
         let text = self.present_copy(text);
+        if copy_on_select {
+            self.clip_keep(&text);
+        }
         #[cfg(test)]
         self.present.copies.borrow_mut().push(text.clone());
         crate::terminal_settings::publish_selection(text, copy_on_select)
@@ -154,6 +170,9 @@ impl App {
     pub(crate) fn present_toggle(&mut self) -> Task<Message> {
         self.present.on = !self.present.on;
         if self.present.on {
+            // An open palette's titles were cut unmasked, and a cut name or address is no
+            // longer recognised by the view's masking.
+            self.w.palette = None;
             self.present.listed = listed_names(&crate::hosts::lists::saved());
             // The aliases and users of `~/.ssh/config` (read here, never with `ssh -G`).
             let (hosts, users) = &mut self.present.listed;
@@ -359,7 +378,7 @@ impl App {
                 self.present.menu = None;
                 self.open_settings();
                 self.settings_message(SettingsMessage::Select(
-                    crate::settings_ui::Category::Terminal,
+                    crate::settings_ui::Category::Privacy,
                 ))
             }
         }
@@ -380,6 +399,18 @@ mod tests {
     use super::*;
     use crate::hosts::lists::ListHost;
     use crate::i18n::tr;
+
+    #[test]
+    fn the_menu_opens_the_settings_page_of_the_presentation_mode() {
+        let mut app = crate::test_env::app();
+        let _ = app.present_menu_message(present_menu::Message::Choose(
+            present_menu::Choice::Settings,
+        ));
+        assert_eq!(
+            app.settings_dialog.as_ref().map(|dialog| dialog.category),
+            Some(crate::settings_ui::Category::Privacy)
+        );
+    }
 
     #[test]
     fn ticking_keeps_the_order_of_the_categories() {

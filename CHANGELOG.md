@@ -8,6 +8,42 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [2.1.0] - 2026-12-28
+
+### Highlights
+
+- Settings reworked: eight sections with page tabs, search by option or config key, a Reset per changed option and a lock on values the system policy holds.
+- Host info: notes with a level, simple Markdown and documentation links per host, host pattern or host list, shown when a host pane opens and in the cockpit.
+- Time zones: clocks for UTC, local time and more zones, and timestamps in the output shown in UTC and local time on hover.
+- Clipboard history of Patina's own copies, in memory only and without secrets.
+
+### Added
+
+- Settings: sidebar with eight sections and page tabs. Each changed option shows a mark and a Reset button. Values held by the system policy show a lock. The panel can be resized and moved and remembers its size and place.
+- The settings search also finds config.toml keys.
+- Host info: notes with a level (info/warning), simple Markdown and documentation links per host, host pattern or host list/group in `host-info.toml`. Shown as a closable card when a host pane opens and as the host card in the cockpit (with an Info/Warning badge), and shared through the team library (`host-info/`).
+- "Open documentation" in the context menu and the command palette: opens the host's documentation link, or with several, lets you pick one.
+- Time zones: the performance meter shows UTC and local time by default and takes clocks for more zones of the system time zone database ("More time zones", `tz:<zone>` items).
+- Pointing at a timestamp in the output (ISO 8601/RFC 3339, syslog, web server logs, Unix time in s/ms) shows it in UTC and local time; a time without a zone is marked as assumed local; `[terminal] time_hover` switches it off.
+- Clipboard history: Ctrl+Shift+Alt+V lists Patina's own recent copies (at most 50, 15 minutes by default; Settings → Terminal: Off/5/15/60) to copy one again; "Clear clipboard history".
+- System policy key `[clipboard] history` (false turns the clipboard history off; strictest when the file cannot be used).
+
+### Changed
+
+- Presentation mode and the AI classification levels moved to Security & privacy › Privacy. One instance, log level and software rendering moved to Advanced › System. The AI levels and the semantic search show only once an AI provider is set up.
+- CI: fast checks on every push to a work branch (`checks.yml`, the same as `scripts/ci-local.sh`), the full run for main, tags and pull requests to main, a nightly run with the soak test and longer fuzzing, and the release as its own workflow with a dry run.
+- CI: tests with cargo-nextest in parallel in three parts; every test is ended after 60 seconds and every job has a time limit, so a hanging test can no longer hold a run for hours.
+- CI: fuzzing in four shard jobs, one smoke image per package kind on pull requests (all images on tags and nightly), and a cache for the Rust builds.
+
+### Security
+
+- Settings: the Terminal page showed the evidence log's own redaction patterns empty until the Hosts page had been opened, and typing there replaced the stored patterns, so what they hid showed again in exported logs (since 2.0.0).
+- Switching presentation mode on closes an open command palette, whose titles were cut before they were masked.
+- "Reset" is never offered for a value the system policy holds, and the dialog refuses it as well.
+- Host info texts and links are hidden in presentation mode. Links open only on a click, only http(s), never through a shell; a link whose label names another host, with user information or with an international (look-alike) host asks first, as in the terminal. A host-info.toml with entries Patina cannot read is never rewritten, and a team library keeps a copy (`host-info.toml.bak`) of your own comments.
+- In presentation mode, timestamps inside masked text show no conversion, so hidden digits cannot be read back. The zone database is read only by checked names, with no network.
+- The clipboard history is kept in memory only and wiped on drop. It never takes copies with a detected secret (or a line too long to search for one in time), one-time codes, or copies made in presentation mode, and plugins cannot read it.
+
 ## [2.0.0] - 2026-12-28
 
 ### Highlights

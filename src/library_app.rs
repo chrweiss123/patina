@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Team libraries in the application: the libraries the user set up, the git jobs, the review
 //! of what a fetch brings, the publish, and applying it all to Patina's own snippets, rules,
-//! host lists, runbooks and plugin stores. Git, the compare and the apply run off the window's
+//! host lists, runbooks, plugin stores and host info. Git, the compare and the apply run off the window's
 //! thread, one job at a time ([`State::busy`]); only the snippets and rules are taken over on
 //! it, and only when they did not change while the job ran.
 //!
@@ -24,6 +24,7 @@ use std::sync::Arc;
 
 use iced::Task;
 
+use crate::host_info;
 use crate::hosts::lists::{self, HostsFile};
 use crate::i18n::{count_text, fill, tr};
 use crate::library::git::{Files, Git, GitError, Write_};
@@ -140,6 +141,8 @@ pub struct Written {
     /// The host lists now, when they changed.
     pub hosts: Option<Vec<lists::HostList>>,
     pub runbooks: bool,
+    /// The host info file was written.
+    pub info: bool,
     pub notices: Vec<String>,
     pub failed: usize,
 }
@@ -261,6 +264,10 @@ struct Local {
     rules_changed: bool,
     hosts: Option<(PathBuf, HostsFile)>,
     hosts_changed: bool,
+    /// `host-info.toml` beside the host lists file (`None`: no such folder, or a file with
+    /// entries Patina cannot read, which is never rewritten).
+    info: Option<(PathBuf, Vec<host_info::Entry>)>,
+    info_changed: bool,
     runbooks: Option<PathBuf>,
     /// File name → new text (`None`: remove).
     runbook_writes: BTreeMap<String, Option<String>>,
@@ -279,6 +286,10 @@ impl Local {
         runbooks: Option<PathBuf>,
         data_dir: Option<PathBuf>,
     ) -> Local {
+        let info = hosts_file
+            .as_deref()
+            .map(|path| path.with_file_name(host_info::FILE))
+            .and_then(|path| read_info(&path).map(|entries| (path, entries)));
         let hosts = hosts_file.and_then(|path| {
             let file = lists::load_file(&path).ok()?;
             Some((path, file))
@@ -290,6 +301,8 @@ impl Local {
             rules_changed: false,
             hosts,
             hosts_changed: false,
+            info,
+            info_changed: false,
             runbooks,
             runbook_writes: BTreeMap::new(),
             data_dir,
@@ -316,6 +329,14 @@ impl Local {
                 .find(|list| list.name == name)
                 .cloned()
                 .map(Item::HostList),
+            Kind::HostInfo => self
+                .info
+                .as_ref()?
+                .1
+                .iter()
+                .find(|entry| entry.name == name)
+                .cloned()
+                .map(Item::HostInfo),
             Kind::Runbook => {
                 if let Some(write) = self.runbook_writes.get(name) {
                     return write.clone().map(Item::Runbook);
@@ -352,6 +373,7 @@ impl Local {
         match kind {
             Kind::Snippet | Kind::Rule => true,
             Kind::HostList => self.hosts.is_some(),
+            Kind::HostInfo => self.info.is_some(),
             Kind::Runbook => self.runbooks.is_some(),
             Kind::PluginData => layout::plugin_of(path)
                 .and_then(|plugin| self.store(plugin))
@@ -452,6 +474,38 @@ impl Local {
                 self.hosts_changed = true;
                 Ok(name)
             }
+            (Kind::HostInfo, Item::HostInfo(mut entry)) => {
+                let Some((_, entries)) = &mut self.info else {
+                    return Err(tr("Host info is not available here.").to_owned());
+                };
+                let at = replace.and_then(|old| entries.iter().position(|e| e.name == old));
+                let old = at.map(|at| entries.remove(at));
+                let now = &*entries;
+                let taken = |name: &str| {
+                    now.iter()
+                        .any(|e| crate::cleantext::same_name(&e.name, name))
+                };
+                if taken(&entry.name) {
+                    entry.name =
+                        crate::cleantext::free_name(&entry.name, host_info::MAX_NAME_CHARS, taken);
+                }
+                if entries.len() >= host_info::MAX_ENTRIES {
+                    return Err(full());
+                }
+                let name = entry.name.clone();
+                let place = at.unwrap_or(entries.len());
+                entries.insert(place, entry);
+                // A file over the reader's cap would be read as nothing at all.
+                if host_info::serialize(entries).len() as u64 > host_info::MAX_FILE_BYTES {
+                    entries.remove(place);
+                    if let Some(old) = old {
+                        entries.insert(place, old);
+                    }
+                    return Err(full());
+                }
+                self.info_changed = true;
+                Ok(name)
+            }
             (Kind::Runbook, Item::Runbook(text)) => {
                 if self.runbooks.is_none() {
                     return Err(tr("Runbooks are not available here.").to_owned());
@@ -502,6 +556,13 @@ impl Local {
                     let before = file.lists.len();
                     file.lists.retain(|l| l.name != name);
                     self.hosts_changed |= before != file.lists.len();
+                }
+            }
+            Kind::HostInfo => {
+                if let Some((_, entries)) = &mut self.info {
+                    let before = entries.len();
+                    entries.retain(|e| e.name != name);
+                    self.info_changed |= before != entries.len();
                 }
             }
             Kind::Runbook => {
@@ -578,6 +639,16 @@ impl Local {
     /// Whether the item of `kind` called `name` is here but cannot be read.
     fn unreadable(&self, kind: Kind, path: &str, name: &str) -> bool {
         kind == Kind::Runbook && self.runbook_on_disk(name) && self.get(kind, path, name).is_none()
+    }
+}
+
+/// The entries of the host info file at `path` (none without a file); `None` when Patina
+/// cannot read every entry of it (it is never written over then).
+fn read_info(path: &Path) -> Option<Vec<host_info::Entry>> {
+    match host_info::load(path) {
+        Ok(None) => Some(Vec::new()),
+        Ok(Some(parsed)) if parsed.dropped == 0 && parsed.newer.is_none() => Some(parsed.entries),
+        _ => None,
     }
 }
 
@@ -687,6 +758,17 @@ fn write_files(local: &Local) -> Written {
             }
         }
         written.hosts = Some(file.lists.clone());
+    }
+    if let (true, Some((path, entries))) = (local.info_changed, &local.info) {
+        match host_info::save(path, entries) {
+            Ok(Some(backup)) => written.notices.push(fill(
+                tr("host-info.toml had comments Patina could not keep; the previous version was saved as {path}."),
+                &[("path", &backup.display().to_string())],
+            )),
+            Ok(None) => {}
+            Err(_) => written.failed += 1,
+        }
+        written.info = true;
     }
     if let Some(folder) = &local.runbooks {
         for (name, text) in &local.runbook_writes {
@@ -845,6 +927,7 @@ fn apply(
     let snippets = local.snippets.clone();
     let rules = local.rules.clone();
     let hosts = local.hosts.clone();
+    let info = local.info.clone();
     let paths: BTreeSet<&String> = review
         .theirs
         .keys()
@@ -916,6 +999,14 @@ fn apply(
         if lists::load_file(path).ok().as_ref() != Some(file) {
             local.hosts_changed = false;
             keep_old(&mut items, &library.items, Kind::HostList);
+            stale = true;
+        }
+    }
+    // The same for the host info file (edited by hand meanwhile).
+    if let (true, Some((path, entries))) = (local.info_changed, &info) {
+        if read_info(path).as_ref() != Some(entries) {
+            local.info_changed = false;
+            keep_old(&mut items, &library.items, Kind::HostInfo);
             stale = true;
         }
     }
@@ -1084,6 +1175,9 @@ impl App {
         }
         if written.runbooks {
             self.runbooks_opened();
+        }
+        if written.info {
+            self.host_info_reload();
         }
         self.dialog_reload();
     }
@@ -1914,6 +2008,11 @@ fn candidates(local: &Local, tracked: &BTreeSet<(Kind, String)>) -> Vec<page::Ca
         if let Some((_, file)) = &local.hosts {
             for list in file.lists.iter().filter(|list| !list.device_only) {
                 push(Kind::HostList, list.name.clone(), None);
+            }
+        }
+        if let Some((_, entries)) = &local.info {
+            for entry in entries {
+                push(Kind::HostInfo, entry.name.clone(), None);
             }
         }
         if let Some(folder) = &local.runbooks {

@@ -88,7 +88,8 @@ Optional, off by default. With levels on, data only goes to a provider whose lev
 least the data's level.
 
 - **Levels**: `public`, `internal`, `confidential`, `secret` (lowest first); rename them in
-  Settings → AI assistant → **Level names** (2 to 8 names, separated by commas).
+  Settings → Security & privacy → Privacy → **Level names** (2 to 8 names, separated by
+  commas).
 - **Providers** get a level on the same page. A provider without a level only gets data of
   the lowest level. A changed URL drops the provider's level.
 - **Data** gets its level from where it comes from: the pane's own level, its host's, the
@@ -99,8 +100,8 @@ least the data's level.
   earlier questions of the conversation (they are sent again). **Unclassified data counts as
   the highest level**: when none of these has a level, it only goes to a provider of the
   highest level.
-- **Where levels are set**: hosts, broadcast groups and workspaces on Settings → AI assistant
-  (by name); a pane from its context menu, **AI level for this pane…**, which opens the chat
+- **Where levels are set**: hosts, broadcast groups and workspaces on Settings → Security &
+  privacy → Privacy (by name); a pane from its context menu, **AI level for this pane…**, which opens the chat
   with the pane's level to choose (it lasts until Patina ends and is not saved with the
   session: a restored pane starts unclassified).
 - An [AI agent](ai-agent.md) run with a folder counts as the highest level (its files are

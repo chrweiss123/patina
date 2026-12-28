@@ -1255,7 +1255,8 @@ mod tests {
              printf '\\033]133;C\\007out-%s\\n\\033]133;D;0\\007' $((40+2))",
         );
         enter(&mut app);
-        assert!(wait_for_line(&app, |line| line.ends_with("root@db-live-1:~#")));
+        // The whole line: while its echo comes in, the typed command can end with the prompt too.
+        assert!(wait_for_line(&app, |line| line == "root@db-live-1:~#"));
         type_text(&mut app, "ls -la");
         enter(&mut app);
         assert!(wait_for_line(&app, |line| line == "out-42"));

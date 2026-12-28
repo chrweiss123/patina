@@ -57,6 +57,35 @@ impl IfName {
     }
 }
 
+/// The name of a time zone of the system database (`America/New_York`), for an extra clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ZoneName {
+    bytes: [u8; ZoneName::MAX],
+    len: u8,
+}
+
+impl ZoneName {
+    /// The longest name (the longest in the database has 32 characters).
+    pub const MAX: usize = 40;
+
+    pub fn new(name: &str) -> Option<Self> {
+        if name.len() > Self::MAX || !crate::plugin::timezone::valid_name(name) {
+            return None;
+        }
+        let mut bytes = [0; Self::MAX];
+        bytes[..name.len()].copy_from_slice(name.as_bytes());
+        Some(Self {
+            bytes,
+            len: name.len() as u8,
+        })
+    }
+
+    pub fn as_str(&self) -> &str {
+        // Only ASCII went in.
+        std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or("")
+    }
+}
+
 /// One value the meter can show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Item {
@@ -84,13 +113,15 @@ pub enum Item {
     Uptime,
     Clock,
     ClockOther,
+    /// A clock in a time zone of the system database.
+    Zone(ZoneName),
     SelfCpu,
     SelfRam,
     Ssh,
 }
 
 /// The items shown when the meter is switched on and nothing else was chosen.
-pub const DEFAULT_ITEMS: [&str; 6] = ["cpu", "load1", "ram", "net", "vpn", "clock"];
+pub const DEFAULT_ITEMS: [&str; 7] = ["cpu", "load1", "ram", "net", "vpn", "clock", "clock_other"];
 /// The interval between samples: default, shortest, longest (milliseconds).
 pub const INTERVAL_MS: (u32, u32, u32) = (2000, 500, 60_000);
 /// The interval while no Patina window has the focus, at least.
@@ -99,7 +130,8 @@ pub const UNFOCUSED: Duration = Duration::from_secs(5);
 pub const MAX_ITEMS: usize = 32;
 
 impl Item {
-    /// Every item except the per-interface network ones, in the order of the settings page.
+    /// Every item except the per-interface network ones and the time zone clocks, in the order
+    /// of the settings page.
     pub const ALL: [Item; 26] = [
         Item::Cpu,
         Item::CpuCores,
@@ -129,15 +161,17 @@ impl Item {
         Item::Ssh,
     ];
 
-    /// The id in the config file (`cpu`, `net:wlan0`).
+    /// The id in the config file (`cpu`, `net:wlan0`, `tz:Asia/Tokyo`).
     pub fn id(&self) -> String {
         match self {
             Item::NetIf(name) => format!("net:{}", name.as_str()),
+            Item::Zone(name) => format!("tz:{}", name.as_str()),
             _ => self.static_id().unwrap_or_default().to_owned(),
         }
     }
 
-    /// The id of every item but the per-interface network ones (`None` for those).
+    /// The id of every item but the per-interface network ones and the time zone clocks
+    /// (`None` for those).
     pub fn static_id(self) -> Option<&'static str> {
         Some(match self {
             Item::Cpu => "cpu",
@@ -164,6 +198,7 @@ impl Item {
             Item::Uptime => "uptime",
             Item::Clock => "clock",
             Item::ClockOther => "clock_other",
+            Item::Zone(_) => return None,
             Item::SelfCpu => "self_cpu",
             Item::SelfRam => "self_ram",
             Item::Ssh => "ssh",
@@ -174,6 +209,9 @@ impl Item {
         let id = id.trim();
         if let Some(name) = id.strip_prefix("net:") {
             return IfName::new(name).map(Item::NetIf);
+        }
+        if let Some(name) = id.strip_prefix("tz:") {
+            return ZoneName::new(name).map(Item::Zone);
         }
         Item::ALL
             .into_iter()
@@ -506,6 +544,8 @@ mod tests {
         }
         let wlan = Item::from_id("net:wlp0s20f3").unwrap();
         assert_eq!(wlan.id(), "net:wlp0s20f3");
+        let zone = Item::from_id("tz:America/Argentina/ComodRivadavia").unwrap();
+        assert_eq!(zone.id(), "tz:America/Argentina/ComodRivadavia");
         for bad in [
             "",
             "net:",
@@ -513,6 +553,11 @@ mod tests {
             "net:0123456789abcdef",
             "cpu2",
             "net:a/b",
+            "tz:",
+            "tz:../etc/passwd",
+            "tz:/etc/localtime",
+            "tz:CET-1CEST",
+            "tz:Europe/Some_Very_Long_Name_Beyond_Forty_Chars",
         ] {
             assert_eq!(Item::from_id(bad), None, "{bad}");
         }

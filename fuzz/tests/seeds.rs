@@ -222,6 +222,16 @@ fn ioc_list() {
 }
 
 #[test]
+fn timestamp() {
+    run("timestamp", patina_fuzz::timestamp);
+}
+
+#[test]
+fn tzif() {
+    run("tzif", patina_fuzz::tzif);
+}
+
+#[test]
 fn instance() {
     run("instance", patina_fuzz::instance_request);
 }
@@ -299,6 +309,11 @@ fn plugin_fetch() {
 #[test]
 fn plugin_store() {
     run("plugin_store", patina_fuzz::plugin_store);
+}
+
+#[test]
+fn host_info() {
+    run("host_info", patina_fuzz::host_info);
 }
 
 #[test]
