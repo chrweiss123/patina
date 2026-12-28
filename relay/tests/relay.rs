@@ -907,9 +907,11 @@ fn limits_on_connections_addresses_frames_and_idleness() {
 
     // An idle connection is closed after idle_timeout_secs.
     wait_until(|| relay.relay.snapshot().connections == 0);
+    // The clock starts before the connection: the relay's idle timer starts before the
+    // authentication ends, so starting it after auth() could measure just under 2 s.
+    let started = Instant::now();
     let mut idle = Client::connect(&relay.options(tls())).unwrap();
     idle.auth(&key).unwrap();
-    let started = Instant::now();
     assert!(idle.recv().is_err());
     assert!(
         started.elapsed() >= Duration::from_secs(2) && started.elapsed() < Duration::from_secs(30),
