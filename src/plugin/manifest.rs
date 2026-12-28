@@ -1335,10 +1335,12 @@ fn build(
 }
 
 /// A command's default shortcut: a chord the user could set (`keymap::Chord`), in the form the
-/// config writes it.
+/// config writes it. It needs Ctrl with Shift or Alt: Alt+letter, F-keys and Ctrl+arrows belong
+/// to terminal programs, and a plugin may not take them unasked (the user may, in the settings).
 fn shortcut(text: &str) -> Result<String, ManifestError> {
     crate::keymap::Chord::parse(text)
         .ok()
+        .filter(|chord| chord.ctrl && (chord.shift || chord.alt))
         .filter(|chord| chord.check_assignable().is_ok())
         .map(|chord| chord.to_config_string())
         .ok_or(ManifestError::Invalid("command.shortcut"))
@@ -1578,6 +1580,23 @@ on = "host"
                 FOUR.replace("\"Ctrl+Alt+J\"", "\"j\""),
                 ManifestError::Invalid("command.shortcut"),
             ),
+            // Keys terminal programs use: a default needs Ctrl with Shift or Alt.
+            (
+                FOUR.replace("\"Ctrl+Alt+J\"", "\"alt+b\""),
+                ManifestError::Invalid("command.shortcut"),
+            ),
+            (
+                FOUR.replace("\"Ctrl+Alt+J\"", "\"f5\""),
+                ManifestError::Invalid("command.shortcut"),
+            ),
+            (
+                FOUR.replace("\"Ctrl+Alt+J\"", "\"shift+f5\""),
+                ManifestError::Invalid("command.shortcut"),
+            ),
+            (
+                FOUR.replace("\"Ctrl+Alt+J\"", "\"ctrl+left\""),
+                ManifestError::Invalid("command.shortcut"),
+            ),
             (
                 FOUR.replace("id = \"look-up\"", "id = \"pane-alarms\""),
                 ManifestError::Invalid("menu.id"),
@@ -1593,6 +1612,11 @@ on = "host"
         ] {
             assert_eq!(parse(&broken), Err(error), "{broken}");
         }
+        let shifted = FOUR.replace("\"Ctrl+Alt+J\"", "\"ctrl+shift+f5\"");
+        assert_eq!(
+            parse(&shifted).unwrap().commands[0].shortcut.as_deref(),
+            Some("ctrl+shift+f5")
+        );
         let unknown = FOUR.replace("on = \"pane\"", "on = \"pane\"\nicon = \"x\"");
         assert!(matches!(parse(&unknown), Err(ManifestError::Unknown(_, _))));
         let many: String = (0..extend::MAX_MENUS)

@@ -211,6 +211,9 @@ impl App {
     /// The pointer came onto host name `host` in `pane` (or left it): the plugins with
     /// `hover.host` that have no fresh card for it are asked.
     pub(crate) fn plugin_hover(&mut self, pane: PaneId, host: Option<String>) -> Task<Message> {
+        // The console of an SSH tunnel is never handed to plugins (as its menu leaves it out).
+        let tunnel = self.pane_by_id(pane).is_none_or(|found| found.is_tunnel());
+        let host = host.filter(|_| !tunnel);
         self.w.hover_host = host.clone().map(|host| (pane, host));
         let Some(host) = host.map(|host| host.to_ascii_lowercase()) else {
             return Task::none();
@@ -706,6 +709,13 @@ on = "host"
             fixtures::outcomes(&app, Right::HoverHost).last(),
             Some(&Outcome::RateLimited)
         );
+        // The console of an SSH tunnel is never handed to plugins: no call, no host entry.
+        let mut tunnel = app_with(MANIFEST);
+        let id = tunnel.focused().id;
+        tunnel.pane_mut(id).unwrap().tunnel = Some("db".into());
+        let _ = tunnel.plugin_hover(id, Some("web01".into()));
+        assert!(fixtures::outcomes(&tunnel, Right::HoverHost).is_empty());
+        assert_eq!(tunnel.w.hover_host, None);
         // Without the right: no card, no call.
         revoke(&mut app, Right::HoverHost);
         let _ = app.plugin_hover(id, Some("web01".into()));

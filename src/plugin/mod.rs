@@ -193,6 +193,15 @@ impl Right {
         )
     }
 
+    /// Rights that hand the plugin what a pane shows: the screen and selection, the selection of
+    /// a menu entry, the host names under the pointer (`powerful` with a way out).
+    pub fn reads_panes(self) -> bool {
+        matches!(
+            self,
+            Right::ScreenRead | Right::MenuSelection | Right::HoverHost
+        )
+    }
+
     /// Whether the right is on in the install review before the user changes anything.
     pub fn granted_by_default(self) -> bool {
         self.available() && !self.sensitive()
@@ -259,13 +268,13 @@ impl Right {
     }
 }
 
-/// A plugin of manifest API `api` that may read a terminal and type into one, or send what it
-/// read to its servers, or (API 3) publish it in a channel through its store: marked as
-/// "powerful" everywhere.
+/// A plugin of manifest API `api` that may read a terminal ([`Right::reads_panes`]) and type
+/// into one, or send what it read to its servers, or (API 3) publish it in a channel through its
+/// store: marked as "powerful" everywhere.
 pub fn powerful<'a>(api: u32, rights: impl IntoIterator<Item = &'a Right>) -> bool {
     let (mut read, mut send, mut network, mut publish) = (false, false, false, false);
     for right in rights {
-        read |= *right == Right::ScreenRead;
+        read |= right.reads_panes();
         send |= *right == Right::PaneSend;
         network |= *right == Right::Network;
         publish |= *right == Right::ChannelPublish;
@@ -432,6 +441,17 @@ mod tests {
         // API 3: the store carries what a command read into a call that publishes.
         assert!(powerful(3, &[Right::ScreenRead, Right::ChannelPublish]));
         assert!(!powerful(2, &[Right::ScreenRead, Right::ChannelPublish]));
+        // API 4: the selection of a menu entry and the host name under the pointer are reads.
+        for read in [Right::MenuSelection, Right::HoverHost] {
+            assert!(powerful(4, &[read, Right::Network]));
+            assert!(powerful(4, &[read, Right::PaneSend]));
+            assert!(powerful(4, &[read, Right::ChannelPublish]));
+            assert!(!powerful(4, &[read, Right::Palette]));
+        }
+        assert!(
+            !powerful(4, &[Right::MenuHost, Right::Network]),
+            "only on a click"
+        );
     }
 
     #[test]

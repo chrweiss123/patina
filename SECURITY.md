@@ -71,7 +71,8 @@ Patina has: code from someone else that runs inside it. They are kept small:
   `screen.read` gives the active pane's screen, only when you run one of the
   plugin's commands. A plugin with `screen.read` and `pane.send`, with `screen.read` and
   the network, or (API 3) with `screen.read` and `channel.publish`, is marked as
-  **powerful** everywhere, and its palette commands say which it can do; the
+  **powerful** everywhere (from API 4 on, `menu.selection` and `hover.host` count like
+  `screen.read`), and its palette commands say which it can do; the
   review warns when screen and network together let a plugin send what a pane
   shows to its servers, or screen and publishing let it put that into its
   channels through its store. `rule.events`
@@ -350,7 +351,8 @@ an API 3 manifest does not know them. A plugin gets only what the entry is
 for: the selection only for a selection entry (`menu.selection`, off at
 first), a host name only for a host entry or a card (`hover.host`, off at
 first), never the user of `user@host`. A pane entry gets only whether the
-pane is live. Badges name hosts; Patina matches them to panes, so the plugin
+pane is live. The console of an SSH tunnel has no plugin entries and asks for
+no cards. Badges name hosts; Patina matches them to panes, so the plugin
 does not learn which panes are open. Menu and hover calls make no network
 requests. Every text is plain text in one line with length limits, prefixed
 with the plugin's title where it could pass for Patina's, and masked in

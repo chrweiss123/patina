@@ -546,6 +546,27 @@ impl Program<ViewEvent> for TerminalView<'_> {
             }
             return None;
         }
+        // Output or scrolling changed what lies under a resting pointer: the host name there is
+        // looked up again, so no card or menu entry names one that is gone.
+        if let Event::Window(iced::window::Event::RedrawRequested(_)) = event {
+            if state.hover_host.is_none() || cursor.is_levitating() {
+                return None;
+            }
+            let host = match cursor.position_in(bounds) {
+                Some(position) => {
+                    let term = self.term.try_lock_unfair()?;
+                    (!self.owns_mouse_in(Modes::of(&*term), state))
+                        .then(|| self.watched_host_in(&term, position))
+                        .flatten()
+                }
+                None => None,
+            };
+            if host == state.hover_host {
+                return None;
+            }
+            state.hover_host = host.clone();
+            return Some(Action::publish(ViewEvent::HostHover(host)));
+        }
         let Event::Mouse(mouse_event) = event else {
             return None;
         };
@@ -992,6 +1013,37 @@ impl Program<ViewEvent> for TerminalView<'_> {
             mouse::Interaction::default()
         }
     }
+}
+
+/// The rows of plugin cards: each card's head (the plugin's title, the card's title) in its
+/// tone, then its lines, masked in presentation mode before they are cut.
+fn card_rows(
+    cards: &[crate::plugin::extend::ShownCard],
+    present: Option<&crate::present::Masker>,
+) -> Vec<(String, Option<crate::plugin::display::Tone>)> {
+    use crate::plugin::extend::{MAX_CARD_LINE, MAX_CARD_TITLE};
+    let shown = |text: &str, max: usize| {
+        let text = match present {
+            Some(masker) => masker.text(text),
+            None => text.to_owned(),
+        };
+        crate::plugin::shown(&text, max)
+    };
+    let mut rows = Vec::new();
+    for shown_card in cards {
+        let card = &shown_card.card;
+        let plugin = shown(&shown_card.plugin, crate::plugin::manifest::MAX_TITLE);
+        let head = if card.title.is_empty() {
+            plugin
+        } else {
+            format!("{plugin} · {}", shown(&card.title, MAX_CARD_TITLE))
+        };
+        rows.push((head, Some(card.tone)));
+        for line in card.lines.iter().filter(|line| !line.is_empty()) {
+            rows.push((shown(line, MAX_CARD_LINE), None));
+        }
+    }
+    rows
 }
 
 impl Modes {
@@ -1460,33 +1512,15 @@ impl TerminalView<'_> {
         cards: &[crate::plugin::extend::ShownCard],
         pointer: Point,
     ) {
-        use crate::plugin::extend::{MAX_CARD_LINE, MAX_CARD_TITLE};
         let t = theme::tokens();
         let (size, margin, pad, _) = pill_metrics();
-        let shown = |text: &str, max: usize| {
-            let text = match self.present {
-                Some(masker) => masker.text(text),
-                None => text.to_owned(),
-            };
-            crate::plugin::shown(&text, max)
-        };
-        let mut rows: Vec<(String, iced::Color)> = Vec::new();
-        for shown_card in cards {
-            let card = &shown_card.card;
-            let head = if card.title.is_empty() {
-                shown_card.plugin.clone()
-            } else {
-                format!(
-                    "{} · {}",
-                    shown_card.plugin,
-                    shown(&card.title, MAX_CARD_TITLE)
-                )
-            };
-            rows.push((head, crate::plugin_display::tone_color(card.tone)));
-            for line in card.lines.iter().filter(|line| !line.is_empty()) {
-                rows.push((shown(line, MAX_CARD_LINE), t.text));
-            }
-        }
+        let rows: Vec<(String, iced::Color)> = card_rows(cards, self.present)
+            .into_iter()
+            .map(|(text, tone)| {
+                let color = tone.map_or(t.text, crate::plugin_display::tone_color);
+                (text, color)
+            })
+            .collect();
         let line = size * 1.3;
         let room = frame.width() - 2.0 * (margin + pad.width);
         let width = rows
@@ -2471,6 +2505,31 @@ impl RowPainter {
 mod tests {
     use super::*;
 
+    #[test]
+    fn card_rows_mask_the_plugin_title_too() {
+        use crate::evidence::redact::Category;
+        use crate::plugin::display::Tone;
+        use crate::plugin::extend::{Card, ShownCard};
+        let cards = [ShownCard {
+            plugin: "Alarms 10.0.0.1".into(),
+            card: Card {
+                title: "db 10.0.0.2".into(),
+                lines: vec!["disk 10.0.0.3".into(), String::new()],
+                tone: Tone::Warning,
+            },
+        }];
+        let masker = crate::present::Masker::new(&[Category::Ip], &[], Vec::new(), Vec::new());
+        let rows = card_rows(&cards, Some(&masker));
+        assert_eq!(rows.len(), 2, "an empty line is left out");
+        assert_eq!(rows[0].1, Some(Tone::Warning));
+        assert_eq!(rows[1].1, None);
+        for (text, _) in &rows {
+            assert!(!text.contains("10.0.0"), "{text}");
+        }
+        let plain = card_rows(&cards, None);
+        assert_eq!(plain[0].0, "Alarms 10.0.0.1 · db 10.0.0.2");
+    }
+
     thread_local! {
         /// The texts drawn in this thread while a test records them: (row, column, text).
         static DRAWN: std::cell::RefCell<Option<Vec<(i32, usize, String)>>> =
@@ -2762,8 +2821,20 @@ mod tests {
         session: &Session,
         state: &mut ViewState,
         running: bool,
-        (putty, host_links): (bool, bool),
+        extras: (bool, bool),
         event: mouse::Event,
+        cursor: mouse::Cursor,
+    ) -> Option<(Option<ViewEvent>, bool)> {
+        event_with(session, state, running, extras, Event::Mouse(event), cursor)
+    }
+
+    /// What the canvas does with any event (see [`mouse_event_with`]).
+    fn event_with(
+        session: &Session,
+        state: &mut ViewState,
+        running: bool,
+        (putty, host_links): (bool, bool),
+        event: Event,
         cursor: mouse::Cursor,
     ) -> Option<(Option<ViewEvent>, bool)> {
         let cache = Cache::new();
@@ -2802,7 +2873,7 @@ mod tests {
             host_watch: host_links,
             host_cards: None,
         };
-        let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
+        let action = view.update(state, &event, BOUNDS, cursor)?;
         let (message, _, status) = action.into_inner();
         Some((message, status == iced::event::Status::Captured))
     }
@@ -3558,6 +3629,42 @@ mod tests {
         // Nobody watches: nothing is reported.
         let mut state = super::tests::state();
         assert_eq!(hover(&mut state, false, 105.0), None);
+    }
+
+    #[test]
+    fn a_host_name_that_output_moves_away_from_a_resting_pointer_is_dropped() {
+        let pane = pane_with("ping web01.example.com\r\n");
+        let mut state = super::tests::state();
+        let frame = |pane: &Session, state: &mut ViewState| {
+            let redraw = Event::Window(iced::window::Event::RedrawRequested(
+                std::time::Instant::now(),
+            ));
+            event_with(pane, state, true, (false, true), redraw, at(65.0, 10.0)).map(
+                |(event, _)| match event {
+                    Some(ViewEvent::HostHover(host)) => host,
+                    other => panic!("{other:?}"),
+                },
+            )
+        };
+        let moved_on = mouse_event_with(
+            &pane,
+            &mut state,
+            true,
+            (false, true),
+            moved(at(65.0, 10.0)),
+            at(65.0, 10.0),
+        );
+        assert!(matches!(
+            moved_on,
+            Some((Some(ViewEvent::HostHover(Some(_))), _))
+        ));
+        // The same picture: nothing new.
+        assert_eq!(frame(&pane, &mut state), None);
+        // Output clears the screen under the resting pointer: the name is gone.
+        let mut parser: Processor<StdSyncHandler> = Processor::new();
+        parser.advance(&mut *pane.term.lock(), b"\x1b[2J\x1b[Hdone\r\n");
+        assert_eq!(frame(&pane, &mut state), Some(None));
+        assert_eq!(frame(&pane, &mut state), None);
     }
 
     #[test]

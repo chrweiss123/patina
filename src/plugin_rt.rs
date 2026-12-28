@@ -296,7 +296,8 @@ impl Caller for Runtime {
     }
 }
 
-/// The engine: fuel and epoch deadlines on, small memory reservations, a small wasm stack.
+/// The engine: fuel and epoch deadlines on, small memory reservations, a small wasm stack, no
+/// native unwind info.
 fn engine() -> wasmtime::Result<Engine> {
     let mut config = Config::new();
     config
@@ -308,6 +309,9 @@ fn engine() -> wasmtime::Result<Engine> {
         // A memory that outgrows its reservation (only with a large API 3 request) moves once
         // into room for the largest one, not again for every step it grows.
         .memory_reservation_for_growth(MEMORY_CAP as u64)
+        // Only for outside unwinders. Registered, it is removed again by the worker when a
+        // module goes: at the same time as the process exits, libgcc then aborts it.
+        .native_unwind_info(false)
         .debug_info(false);
     Engine::new(&config)
 }
@@ -1212,6 +1216,63 @@ mod tests {
         // The slow one ran into its own limit; the one given up never ran (nothing is in the way).
         assert_eq!(Runtime::wait(&slow, T).unwrap(), Err(CallError::OutOfFuel));
         assert_eq!(runtime.call("ok", Vec::new(), T).unwrap(), b"{}");
+    }
+
+    #[test]
+    fn compiled_code_registers_no_native_unwind_info() {
+        // Registered unwind info is removed again when a module goes; a worker that does that
+        // while the process exits races libgcc's own clean-up, which then aborts the process.
+        let engine = engine().unwrap();
+        let code = compile(&engine, &memset_wasm(), 2)
+            .unwrap()
+            .serialize()
+            .unwrap();
+        assert!(!code.windows(9).any(|name| name == b".eh_frame"));
+    }
+
+    #[test]
+    fn a_panicking_host_function_ends_the_call_and_does_not_abort() {
+        // Without native unwind info the panic cannot unwind through wasm frames: Wasmtime
+        // catches it at the host function and resumes it once the wasm frames are gone, where
+        // the worker's `catch_unwind` turns it into `Crashed` for that call.
+        let engine = engine().unwrap();
+        let mut linker: Linker<()> = Linker::new(&engine);
+        linker
+            .func_wrap("patina", "boom", || -> i32 {
+                panic!("test panic in a host function")
+            })
+            .unwrap();
+        let wasm = wat::parse_str(
+            r#"(module
+                (import "patina" "boom" (func $boom (result i32)))
+                (func (export "run") (result i32) (i32.add (call $boom) (i32.const 1))))"#,
+        )
+        .unwrap();
+        let module = Module::new(&engine, wasm).unwrap();
+        let mut store = Store::new(&engine, ());
+        store.set_fuel(1_000_000).unwrap();
+        store.set_epoch_deadline(1_000);
+        let instance = linker.instantiate(&mut store, &module).unwrap();
+        let run = instance
+            .get_typed_func::<(), i32>(&mut store, "run")
+            .unwrap();
+        let outcome = catch_unwind(AssertUnwindSafe(|| run.call(&mut store, ())));
+        assert!(outcome.is_err(), "the panic reaches the host side");
+        // The engine goes on: another store runs a module.
+        let mut store = Store::new(&engine, ());
+        store.set_fuel(1_000_000).unwrap();
+        store.set_epoch_deadline(1_000);
+        let plain = Module::new(
+            &engine,
+            wat::parse_str(r#"(module (func (export "one") (result i32) (i32.const 1)))"#).unwrap(),
+        )
+        .unwrap();
+        let one = Linker::new(&engine)
+            .instantiate(&mut store, &plain)
+            .unwrap()
+            .get_typed_func::<(), i32>(&mut store, "one")
+            .unwrap();
+        assert_eq!(one.call(&mut store, ()).unwrap(), 1);
     }
 
     #[test]

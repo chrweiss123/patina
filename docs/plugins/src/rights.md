@@ -182,7 +182,9 @@ A plugin with `screen.read` and `pane.send` (it can read a terminal and type int
 `screen.read` and `network` (it can send what it read to its servers), or with API 3 with
 `screen.read` and `channel.publish` (what a command read can stay in its
 [store](storage.md) until a background call publishes it), is marked **powerful**
-everywhere: in the review, on its tile and in its palette commands. Ask for this combination
+everywhere: in the review, on its tile and in its palette commands. From API 4 on,
+`menu.selection` (the selection of a menu entry) and `hover.host` (the host names under the
+pointer, without a click) count as reading here like `screen.read`. Ask for this combination
 only if your plugin cannot work without it; many users will not grant it.
 
 ## Design for missing rights
