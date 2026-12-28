@@ -129,6 +129,7 @@ mod plugin;
 mod plugin_app;
 mod plugin_display;
 mod plugin_display_app;
+mod plugin_extend_app;
 mod plugin_form_view;
 mod plugin_net;
 mod plugin_panel_app;
@@ -826,6 +827,10 @@ struct Win {
     active: usize,
     /// Open context menu (right click), otherwise `None`.
     menu: Option<menu::State>,
+    /// The plugins' entries of the open context menu (`menu::Message::Plugin` indexes them).
+    menu_plugins: Vec<plugin_extend_app::MenuEntry>,
+    /// The host name under the pointer and its pane, while a plugin may want it (API 4).
+    hover_host: Option<(PaneId, String)>,
     /// The menu of profiles at the "+" button while it is open.
     profile_menu: Option<profile_menu::State>,
     /// The broadcast menu at the broadcast button while it is open.
@@ -2358,6 +2363,7 @@ impl App {
     ) -> Vec<String> {
         let (keymap, notices) = Keymap::from_overrides(overrides);
         self.keymap = keymap;
+        self.sync_plugin_keys();
         notices
     }
 
@@ -4173,6 +4179,7 @@ impl App {
                 self.sharing_message(sshmux_app::Msg::Disconnect(pane))
             }
             menu::Message::PluginCommands => self.open_palette(Some(palette_entries::Kind::Plugin)),
+            menu::Message::Plugin(index) => self.run_plugin_menu(index),
             menu::Message::ResetTerminal(id) => self.reset_terminal(id),
             menu::Message::Watch(pane) => self.watch_menu(pane),
             menu::Message::AskAi(pane) => self.ai_message(ai::chat_app::Msg::AskSelection(pane)),
@@ -5060,6 +5067,12 @@ impl App {
             }
             return self.run_action(action);
         }
+        // The shortcut of a plugin command (API 4), only while no input field is open.
+        if self.open_field().is_none() {
+            if let Some(task) = self.plugin_shortcut_key(key, modifiers, text) {
+                return task;
+            }
+        }
         // While an input field is open, nothing reaches the shell. If the field lost
         // the focus (a click on the title bar or a search button, another pane), the
         // key puts it back. Keys a field does not take (Ctrl+D, Tab, Up) end here too.
@@ -5841,6 +5854,7 @@ impl App {
                 self.block_hovered(id, block);
                 return Task::none();
             }
+            ViewEvent::HostHover(host) => return self.plugin_hover(id, host),
             ViewEvent::CopyMatch(text) => {
                 let end = self.update_view(id, ViewEvent::Select(Selecting::End));
                 return Task::batch([end, self.copy_log_match(text)]);
@@ -5987,6 +6001,7 @@ impl App {
             ViewEvent::PointerEntered
             | ViewEvent::Zoom(_)
             | ViewEvent::BlockHover(_)
+            | ViewEvent::HostHover(_)
             | ViewEvent::CopyMatch(_) => {}
         }
         Task::none()
@@ -6255,6 +6270,8 @@ impl App {
             loghl: self.log_highlighter(pane),
             present: self.present_masker(),
             time_hover: self.settings.terminal.time_hover,
+            host_watch: self.plugins_watch_hosts(),
+            host_cards: self.plugin_cards(pane.id),
         };
         let id = pane.id;
         let canvas = Element::from(
@@ -6310,6 +6327,7 @@ impl App {
                         .is_some_and(|l| l.connect.unencrypted()),
                     git: pane.git_info().map(git_app::header),
                     vpn: pane.vpn.as_ref().map(vpn_app::header),
+                    badges: self.pane_badges_view(pane.host.as_deref()),
                 },
                 move |msg| Message::Rename(id, msg),
             );
@@ -6563,6 +6581,10 @@ impl App {
                     &self.keymap,
                     appear(anim::Key::Menu),
                     win.menu_highlight,
+                    win.menu_plugins
+                        .iter()
+                        .map(|entry| entry.label.clone())
+                        .collect(),
                 )
                 .map(Message::Menu),
             );

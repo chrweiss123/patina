@@ -718,7 +718,7 @@ pub const ENTRIES: &[Entry] = &[
         Some("Repositories"),
         "Check for plugin updates once a day",
     ),
-    part(Plugins, "Install from file").advanced(),
+    part(Plugins, "Install from file"),
     // AI assistant
     whole(Ai).keywords(&["ki", "llm", "ollama", "openai", "chat"]),
     part(Ai, "Assistant"),

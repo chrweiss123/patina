@@ -167,4 +167,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Plugin updates are available: {plugins}. Settings → Plugins.",
         "Plugin-Updates sind verfügbar: {plugins}. Einstellungen → Plugins.",
     ),
+    // The tabs of the page of a plugin
+    ("Overview", "Übersicht"),
+    ("Rights", "Rechte"),
+    ("Log", "Protokoll"),
+    (
+        "This plugin has no settings.",
+        "Dieses Plugin hat keine Einstellungen.",
+    ),
 ];

@@ -816,7 +816,48 @@ fn sidebar_answers_show_notices_header_and_notifications_and_set_timers() {
 
 /// The scrollables of a laid-out window: their id, height and content height.
 #[derive(Default)]
-struct Scrollables(Vec<(Option<iced::advanced::widget::Id>, f32, f32)>);
+pub(crate) struct Scrollables(pub Vec<(Option<iced::advanced::widget::Id>, f32, f32)>);
+
+impl Scrollables {
+    /// Lays `element` out in `limits` and collects its scrollables.
+    pub(crate) fn of<M>(
+        element: &mut iced::Element<'_, M>,
+        renderer: &iced::Renderer,
+        limits: Limits,
+    ) -> (Self, Size) {
+        let mut widgets = WidgetTree::new(&*element);
+        let node = element
+            .as_widget_mut()
+            .layout(&mut widgets, renderer, &limits);
+        let mut found = Scrollables::default();
+        element.as_widget_mut().operate(
+            &mut widgets,
+            iced::advanced::Layout::new(&node),
+            renderer,
+            &mut found,
+        );
+        (found, node.size())
+    }
+
+    /// The height and content height of the scrollable `id`.
+    pub(crate) fn get(&self, id: &str) -> Option<(f32, f32)> {
+        let id = iced::advanced::widget::Id::from(id.to_owned());
+        self.0
+            .iter()
+            .find(|(found, ..)| found.as_ref() == Some(&id))
+            .map(|(_, height, content)| (*height, *content))
+    }
+}
+
+/// A renderer for layouts without a GPU.
+pub(crate) fn renderer() -> iced::Renderer {
+    iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        Font::DEFAULT,
+        Pixels(14.0),
+        Some("tiny-skia"),
+    ))
+    .expect("a renderer without a GPU")
+}
 
 impl iced::advanced::widget::Operation for Scrollables {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
@@ -838,12 +879,7 @@ impl iced::advanced::widget::Operation for Scrollables {
 
 #[test]
 fn a_tall_form_beside_a_table_scrolls() {
-    let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
-        Font::DEFAULT,
-        Pixels(14.0),
-        Some("tiny-skia"),
-    ))
-    .expect("a renderer without a GPU");
+    let renderer = renderer();
     let mut app = app();
     let _ = app.open_plugin_panel("alarms", "list");
     let fields: Vec<Value> = (0..60)
@@ -856,23 +892,194 @@ fn a_tall_form_beside_a_table_scrolls() {
         .push(json!({"type": "form", "id": "edit", "fields": fields}));
     answer(&mut app, &value);
     let mut element = app.view();
-    let mut widgets = WidgetTree::new(&element);
     let limits = Limits::new(Size::ZERO, Size::new(1400.0, 900.0));
-    let node = element
-        .as_widget_mut()
-        .layout(&mut widgets, &renderer, &limits);
-    let mut found = Scrollables::default();
-    element.as_widget_mut().operate(
-        &mut widgets,
-        iced::advanced::Layout::new(&node),
-        &renderer,
-        &mut found,
-    );
-    let form = iced::advanced::widget::Id::from("plugin-panel-form-edit");
-    let scroll = found
-        .0
-        .iter()
-        .find(|(id, ..)| id.as_ref() == Some(&form))
+    let (found, _) = Scrollables::of(&mut element, &renderer, limits);
+    let (height, content) = found
+        .get("plugin-panel-form-edit")
         .expect("the form scrolls");
-    assert!(scroll.2 > scroll.1, "taller than its place: {scroll:?}");
+    assert!(
+        content > height,
+        "taller than its place: {height} for {content}"
+    );
+    // It leaves the table room.
+    assert!(height <= crate::theme::dim::scaled(super::FORM_MAX_HEIGHT) + 0.5);
+    let (table, _) = found.get("plugin-panel-table-alarms").expect("the table");
+    assert!(table > 100.0, "{table}");
+}
+
+#[test]
+fn a_sidebar_named_like_its_plugin_says_the_name_once() {
+    let manifest = MANIFEST.replace("version = ", "title = \"Alarms\"\nversion = ");
+    let mut app = app_with(&manifest);
+    let _ = app.open_plugin_panel("alarms", "list");
+    assert_eq!(app.plugin_panel_view(&app.w).title, "Alarms");
+    let _ = app.open_plugin_panel("alarms", "filters");
+    assert_eq!(app.plugin_panel_view(&app.w).title, "Filters · Alarms");
+}
+
+#[test]
+fn short_forms_and_nested_tables_take_their_own_height() {
+    let renderer = renderer();
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    let mut value = tree(20);
+    let panel = value["panel"].as_array_mut().unwrap();
+    panel.push(json!({"type": "form", "id": "edit", "fields": [
+        {"id": "a", "type": "text", "label": "Name"},
+        {"id": "b", "type": "switch", "label": "Loud"},
+    ]}));
+    let mut nested = table(2);
+    nested["id"] = json!("few");
+    panel.push(json!({"type": "section", "title": "Few", "children": [nested]}));
+    answer(&mut app, &value);
+    let mut element = app.view();
+    let limits = Limits::new(Size::ZERO, Size::new(1400.0, 900.0));
+    let (found, _) = Scrollables::of(&mut element, &renderer, limits);
+    // The form as high as its fields: no room below them that the table could use.
+    let (height, content) = found.get("plugin-panel-form-edit").expect("the form");
+    assert!((height - content).abs() < 1.0, "{height} for {content}");
+    assert!(height < crate::theme::dim::scaled(super::FORM_MAX_HEIGHT));
+    // Two rows in two groups: the nested table is four lines high, not the most it may take.
+    let (height, _) = found
+        .get("plugin-panel-table-few")
+        .expect("the nested table");
+    assert_eq!(open(&app).tables["few"].lines.len(), 4);
+    let lines = 4.0 * super::line_height();
+    assert!((height - lines).abs() < 1.0, "{height} for {lines}");
+    // The top-level table takes the rest.
+    let (height, _) = found.get("plugin-panel-table-alarms").expect("the table");
+    assert!(height > 200.0, "{height}");
+}
+
+/// Lays `element` out at most `width` wide; its size.
+fn size_in<M>(element: iced::Element<'_, M>, renderer: &iced::Renderer, width: f32) -> Size {
+    let mut element = element;
+    let limits = Limits::new(Size::ZERO, Size::new(width, 10_000.0));
+    Scrollables::of(&mut element, renderer, limits).1
+}
+
+#[test]
+fn a_badge_never_wraps() {
+    use crate::theme::PillKind;
+    let renderer = renderer();
+    let one = size_in(
+        crate::overlay::chip::<()>("open", PillKind::Live),
+        &renderer,
+        300.0,
+    );
+    let long = size_in(
+        crate::overlay::chip::<()>("acknowledged by the night shift", PillKind::Live),
+        &renderer,
+        60.0,
+    );
+    assert_eq!(one.height, long.height, "one line, cut where the room ends");
+}
+
+#[test]
+fn buttons_flow_side_by_side_and_wrap_only_without_room() {
+    let renderer = renderer();
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    let button = |id: &str| json!({"type": "button", "id": id, "label": "Go"});
+    answer(
+        &mut app,
+        &json!({"panel": [button("a"), button("b"), button("c"), {"type": "divider"}, button("d")]}),
+    );
+    let open = open(&app);
+    let elements = &open.tree.as_ref().unwrap().elements;
+    let groups: Vec<usize> = elements
+        .chunk_by(super::both_buttons)
+        .map(<[_]>::len)
+        .collect();
+    assert_eq!(groups, [3, 1, 1]);
+    let one = size_in(
+        super::group_view(open, &elements[4..], false),
+        &renderer,
+        300.0,
+    );
+    let three = size_in(
+        super::group_view(open, &elements[..3], false),
+        &renderer,
+        300.0,
+    );
+    assert_eq!(three.height, one.height, "one line");
+    assert!(three.width > 2.0 * one.width);
+    let narrow = size_in(
+        super::group_view(open, &elements[..3], false),
+        &renderer,
+        one.width * 1.5,
+    );
+    assert!(narrow.height > 2.0 * one.height, "one per line: {narrow:?}");
+}
+
+fn column(width: u16, align: crate::plugin::ui::Align) -> crate::plugin::ui::Column {
+    crate::plugin::ui::Column {
+        id: String::new(),
+        title: String::new(),
+        width,
+        sortable: false,
+        align,
+    }
+}
+
+#[test]
+fn short_columns_take_what_they_need_and_the_last_text_column_the_rest() {
+    use crate::plugin::ui::Align::{Left, Right};
+    let columns = [column(3, Left), column(2, Left), column(1, Right)];
+    // Host names, badges only, small numbers.
+    let widths = super::widths_in(
+        &columns,
+        &[400.0, 50.0, 20.0],
+        &[true, false, true],
+        300.0,
+        40.0,
+    );
+    assert_eq!(widths.rest, 0, "the badge column is no text column");
+    assert_eq!(widths.px, [210.0, 50.0, 40.0], "at least the minimum");
+    // Wide cells in a short column get its share of the room at most.
+    let widths = super::widths_in(
+        &columns,
+        &[100.0, 500.0, 20.0],
+        &[true, true, true],
+        300.0,
+        40.0,
+    );
+    assert_eq!(widths.rest, 1, "the last left-aligned text column");
+    assert_eq!(widths.px, [100.0, 160.0, 40.0]);
+    // Too many columns: the others shrink evenly, the rest column keeps the minimum.
+    let many: Vec<_> = (0..8).map(|_| column(1, Left)).collect();
+    let widths = super::widths_in(&many, &[100.0; 8], &[true; 8], 300.0, 40.0);
+    assert_eq!(widths.rest, 7);
+    assert!(
+        (widths.px.iter().sum::<f32>() - 300.0).abs() < 0.01,
+        "{widths:?}"
+    );
+    assert_eq!(widths.px[7], 40.0);
+    assert!(super::widths_in(&[], &[], &[], 300.0, 40.0).px.is_empty());
+}
+
+#[test]
+fn cells_are_cut_with_an_ellipsis_at_their_end_only() {
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    let long = "db-0001.a-very-long-subdomain.of-a-data-centre.example.com";
+    let mut value = tree(3);
+    value["panel"][1]["rows"][1]["cells"][0] = json!(long);
+    answer(&mut app, &value);
+    crate::present_view::start_recording();
+    drop(app.view());
+    let shown = crate::present_view::take_shown();
+    // A name that fits stays whole, a long one keeps its start and ends in "…".
+    assert!(
+        shown.iter().any(|text| text == "db-0000.example.com"),
+        "{shown:?}"
+    );
+    let cut = shown
+        .iter()
+        .find(|text| text.starts_with("db-0001.a-very") && text.ends_with('…'))
+        .expect("the long name cut");
+    assert!(cut.len() < long.len());
+    assert!(!shown.iter().any(|text| text == long));
+    assert_eq!(super::fit_shown("short", 300.0), "short");
+    assert_eq!(super::fit_shown(long, 0.0), "…");
 }

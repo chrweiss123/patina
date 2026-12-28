@@ -95,6 +95,10 @@ pub(crate) enum Kind {
     Panel,
     /// A host source's call (`plugin::source`; its answers take their own way).
     Hosts,
+    /// A click on one of its context menu entries (API 4, `plugin_extend_app.rs`).
+    Menu(crate::plugin::extend::On),
+    /// A card for a host name under the pointer (API 4; its answers take their own way).
+    Hover,
 }
 
 impl Kind {
@@ -107,6 +111,8 @@ impl Kind {
             Kind::Rules => Right::RuleSuggest,
             Kind::Panel => Right::Panel,
             Kind::Hosts => Right::Hosts,
+            Kind::Menu(on) => on.right(),
+            Kind::Hover => Right::HoverHost,
         }
     }
 
@@ -128,6 +134,16 @@ impl Kind {
                 event: plugin::ui::Event::Open,
             },
             Kind::Hosts => Call::Hosts,
+            Kind::Menu(on) => Call::Menu {
+                id: String::new(),
+                on,
+                live: false,
+                selection: None,
+                host: None,
+            },
+            Kind::Hover => Call::Hover {
+                host: String::new(),
+            },
         }
     }
 }
@@ -182,6 +198,14 @@ pub(crate) enum Msg {
     RepoTick,
     /// The save or open dialog of a plugin (API 3, `plugin_app/file.rs`).
     File(file::Msg),
+    /// The answer of plugin `plugin` to a `hover` call for `host` (API 4,
+    /// `plugin_extend_app.rs`), started under load `load`.
+    Hovered {
+        plugin: String,
+        load: u64,
+        host: String,
+        result: Arc<Result<Vec<u8>, CallError>>,
+    },
 }
 
 /// What loading found, made on a background thread.
@@ -275,7 +299,7 @@ pub(crate) struct Plugin {
     sends: RateLimit,
     status: RateLimit,
     /// A command is running (one at a time per plugin).
-    busy: bool,
+    pub(crate) busy: bool,
     /// The running command is the `file` call of a dialog the user cancelled: its answer may
     /// not ask for a file again.
     pub(crate) file_declined: bool,
@@ -306,6 +330,8 @@ pub(crate) struct Plugin {
     /// Its timers (API 3) and whether a timer's call (or the start call) is out.
     pub(crate) timers: crate::plugin::timer::Timers,
     timer_busy: bool,
+    /// What it adds to the interface (API 4: cards, badges).
+    pub(crate) ext: crate::plugin_extend_app::PluginExt,
 }
 
 impl Plugin {
@@ -333,6 +359,7 @@ impl Plugin {
             display: Default::default(),
             timers: Default::default(),
             timer_busy: false,
+            ext: Default::default(),
         }
     }
 
@@ -914,6 +941,12 @@ impl App {
 
     fn plugin_message_inner(&mut self, message: Msg) -> Task<Message> {
         match message {
+            Msg::Hovered {
+                plugin,
+                load,
+                host,
+                result,
+            } => self.plugin_hovered(&plugin, load, host, &result),
             Msg::ReposLoaded(cached) => {
                 self.repos_loaded(&cached);
                 Task::none()
@@ -1170,7 +1203,12 @@ impl App {
 
     /// Calls plugin `name` in the background; the answer comes back as `Msg::Reply`. A command,
     /// status or refresh call of an API 2 plugin runs as a fetch exchange.
-    fn call_plugin(&self, name: &str, call: Call, pane: Option<PaneId>) -> Task<Message> {
+    pub(crate) fn call_plugin(
+        &self,
+        name: &str,
+        call: Call,
+        pane: Option<PaneId>,
+    ) -> Task<Message> {
         let kind = match &call {
             Call::Command { .. } => Kind::Command,
             Call::Snippets => Kind::Snippets,
@@ -1179,6 +1217,8 @@ impl App {
             Call::Rules => Kind::Rules,
             Call::Timer { .. } | Call::Start => Kind::Timer,
             Call::Panel { .. } => Kind::Panel,
+            Call::Menu { on, .. } => Kind::Menu(*on),
+            Call::Hover { .. } => Kind::Hover,
             // Hosts are asked for by the host source, and `fetched` by the exchange, never here.
             Call::Status | Call::Hosts | Call::Fetched { .. } => Kind::Status,
         };
@@ -1488,12 +1528,12 @@ impl App {
         };
         let declined = kind == Kind::Command && std::mem::take(&mut plugin.file_declined);
         match kind {
-            Kind::Command => plugin.busy = false,
+            Kind::Command | Kind::Menu(_) => plugin.busy = false,
             Kind::Status => plugin.status_busy = false,
             Kind::Refresh => plugin.refresh_busy = false,
             Kind::RuleEvent => plugin.rule_busy = false,
             Kind::Timer => plugin.timer_busy = false,
-            Kind::Snippets | Kind::Rules | Kind::Panel | Kind::Hosts => {}
+            Kind::Snippets | Kind::Rules | Kind::Panel | Kind::Hosts | Kind::Hover => {}
         }
         // Suspended or switched off meanwhile: the answer is dropped.
         if plugin.state != State::Running {
@@ -1520,7 +1560,13 @@ impl App {
                         plugin.timers.apply(specs, Instant::now())?;
                     }
                 }
-                Ok((output, ask))
+                // API 4: the badges it names for hosts (a broken one refuses the answer).
+                let badges = if plugin_api >= 4 {
+                    crate::plugin::extend::parse_badges(&bytes)?
+                } else {
+                    None
+                };
+                Ok((output, ask, badges))
             }),
             // The user took back a server or the token meanwhile: no failure, nothing to tell.
             Err(CallError::Cancelled) => {
@@ -1534,11 +1580,14 @@ impl App {
             }
         };
         match answer {
-            Ok((output, ask)) => {
+            Ok((output, ask, badges)) => {
                 if let Some(plugin) = self.plugins.find_mut(name) {
                     plugin.failures.record(false);
                 }
                 self.plugin_output(name, kind, pane, output);
+                if let Some(badges) = badges {
+                    self.plugin_badges(name, badges);
+                }
                 match ask {
                     Some(ask) => self.plugin_file_ask(name, pane, ask),
                     None => Task::none(),
@@ -1595,7 +1644,9 @@ impl App {
                 tr("Plugin “{plugin}” was stopped after repeated errors: {error}"),
                 &[("plugin", &title), ("error", error)],
             ));
-        } else if kind == Kind::Command && plugin.installed.manifest.api >= 3 {
+        } else if matches!(kind, Kind::Command | Kind::Menu(_))
+            && plugin.installed.manifest.api >= 3
+        {
             // API 3 shows notices on their own: an error stays an error, marked as one.
             self.plugin_error_notice(name, &title, error);
         } else if kind == Kind::Command {
@@ -1640,8 +1691,8 @@ impl App {
             // Hosts are only asked for by the host source.
             Output::Hosts { .. } => {}
             Output::Actions(actions) => {
-                if kind == Kind::Command {
-                    self.plugins.record(name, Right::Palette, pane, Outcome::Ok);
+                if matches!(kind, Kind::Command | Kind::Menu(_)) {
+                    self.plugins.record(name, kind.right(), pane, Outcome::Ok);
                 }
                 for action in actions {
                     match action {

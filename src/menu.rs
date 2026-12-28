@@ -74,6 +74,9 @@ pub enum Message {
     Share(PaneId),
     /// "Open documentation": the documentation links of the pane's host info.
     Docs(PaneId),
+    /// A plugin's entry (API 4): an index into the entries the app keeps for the open menu
+    /// (`App::finish_menu`).
+    Plugin(u8),
 }
 
 /// The entries for a pane's scrollback (saving, opening, bookmarks); only while no full-screen
@@ -215,6 +218,8 @@ pub struct State {
     pub setup: Setup,
     /// The entries the user hid (Settings → Extras → Context menu).
     pub hidden: Hidden,
+    /// How many entries of plugins the menu has (API 4; their labels come from the app).
+    pub plugin_entries: u8,
 }
 
 impl State {
@@ -243,6 +248,7 @@ impl State {
             docs: None,
             setup: Setup::default(),
             hidden: Hidden::NONE,
+            plugin_entries: 0,
         }
     }
 }
@@ -690,6 +696,7 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::Vpn(_) => Some("vpn"),
         Message::Share(_) => Some("share"),
         Message::Docs(_) => Some("docs"),
+        Message::Plugin(_) => None,
     }
 }
 
@@ -943,6 +950,14 @@ pub fn extras(state: &State) -> Vec<Extra> {
             message: Message::Docs(pane),
         });
     }
+    // Plugins' entries (labels from the app, see `overlay`).
+    if !state.block_only {
+        extras.extend((0..state.plugin_entries).map(|index| Extra {
+            label: "",
+            glyph: Glyph::Bolt,
+            message: Message::Plugin(index),
+        }));
+    }
     if state.setup.plugin_commands && !state.block_only {
         extras.push(Extra {
             label: "Plugin commands…",
@@ -1135,12 +1150,14 @@ pub fn edge_highlight<T>(choices: &[Option<T>], last: bool) -> Option<usize> {
 }
 
 /// The menu as an overlay over the whole window; a click outside closes it.
-/// `anim` is the appearance progress of the card (0..1); `highlight` the row the keyboard is on.
+/// `anim` is the appearance progress of the card (0..1); `highlight` the row the keyboard is on;
+/// `plugins` the labels of the plugins' entries (`Message::Plugin`).
 pub fn overlay<'a>(
     state: State,
     keymap: &Keymap,
     anim: f32,
     highlight: Option<usize>,
+    plugins: Vec<String>,
 ) -> Element<'a, Message> {
     let items = state_items(&state, keymap);
     let extras = extras(&state);
@@ -1150,7 +1167,7 @@ pub fn overlay<'a>(
         size,
         edge_gap(),
         Message::Close,
-        move || menu_widget(&items, &extras, size, anim, highlight),
+        move || menu_widget(&items, &extras, &plugins, size, anim, highlight),
     )
 }
 
@@ -1158,6 +1175,7 @@ pub fn overlay<'a>(
 fn menu_widget<'a>(
     items: &[Item],
     extras: &[Extra],
+    plugins: &[String],
     size: Size,
     anim: f32,
     highlight: Option<usize>,
@@ -1179,7 +1197,11 @@ fn menu_widget<'a>(
         }
         for extra in extras {
             row_index += 1;
-            rows.push(extra_widget(extra, highlight == Some(row_index - 1)));
+            rows.push(extra_widget(
+                extra,
+                plugins,
+                highlight == Some(row_index - 1),
+            ));
         }
     }
     overlay::card(column(rows).spacing(0), CardKind::Menu, anim)
@@ -1287,7 +1309,19 @@ fn entry_widget<'a>(entry: Entry, highlighted: bool) -> Element<'a, Message> {
     )
 }
 
-fn extra_widget<'a>(extra: &Extra, highlighted: bool) -> Element<'a, Message> {
+fn extra_widget<'a>(extra: &Extra, plugins: &[String], highlighted: bool) -> Element<'a, Message> {
+    if let Message::Plugin(index) = extra.message {
+        let label = plugins.get(usize::from(index)).cloned().unwrap_or_default();
+        return row_widget_text(
+            extra.glyph,
+            label,
+            "",
+            true,
+            false,
+            highlighted,
+            Some(extra.message),
+        );
+    }
     row_widget(
         extra.glyph,
         extra.label,
@@ -1366,9 +1400,9 @@ mod tests {
     fn the_menu_builds_with_a_highlight() {
         let keymap = Keymap::default();
         for highlight in [None, Some(0), Some(3), Some(9)] {
-            let _ = overlay(state(false), &keymap, 1.0, highlight);
+            let _ = overlay(state(false), &keymap, 1.0, highlight, Vec::new());
             let items = items(true, &keymap);
-            let _ = menu_widget(&items, &[], size_of(&items, &[]), 1.0, highlight);
+            let _ = menu_widget(&items, &[], &[], size_of(&items, &[]), 1.0, highlight);
         }
     }
 
@@ -1987,7 +2021,7 @@ mod tests {
             choices(&all, &keymap),
             [Some(Message::Choose(Action::OpenSettings))]
         );
-        let _ = overlay(all, &keymap, 1.0, Some(0));
+        let _ = overlay(all, &keymap, 1.0, Some(0), Vec::new());
     }
 
     #[test]

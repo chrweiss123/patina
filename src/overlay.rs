@@ -263,7 +263,12 @@ pub fn footer_style(card_radius: f32) -> impl Fn(&iced::Theme) -> container::Sty
 
 /// A round status chip (12 px), e.g. "8 hosts", "1 invalid"; also the filter chips.
 pub fn chip<'a, M: 'a>(label: impl IntoFragment<'a>, kind: PillKind) -> Element<'a, M> {
-    container(text(label).size(dim::font_small()).font(fonts::UI_MEDIUM))
+    // A badge never wraps: in a narrow place it is cut, not broken over two lines.
+    let label = text(label)
+        .size(dim::font_small())
+        .font(fonts::UI_MEDIUM)
+        .wrapping(text::Wrapping::None);
+    container(label)
         .padding([dim::space_xs(), dim::scaled(10.0)])
         .style(theme::pill_style(kind))
         .into()
