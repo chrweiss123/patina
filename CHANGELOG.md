@@ -97,6 +97,7 @@ nothing is fetched from the network.
 - "Fetch fingerprint" no longer contacts relays the policy forbids or does not list.
 - Presentation mode hides relay one-time codes and a shown pairing code at once, and masks the names of paired devices, the hosts of their kept shells, the hosts and users of the open case file, of workspaces and of listed evidence logs, and those of search results from case files and evidence logs.
 - A case export in which something was redacted no longer contains the entry hashes and the head hash, from which redacted values with few candidates (addresses, known host names) could be recovered.
+- Every copy Patina keeps of a pairing code, a relay invitation or a guest code is wiped from memory when dropped; only the copies the toolkit keeps to draw and edit them are not, and SECURITY.md says so.
 - With the input history kept off the disk ("this session only" or the policy), the semantic search index leaves it out.
 
 ### Known limitations
