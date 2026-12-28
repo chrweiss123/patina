@@ -465,8 +465,8 @@ impl Policy {
     /// The strictest settings (a trusted file that cannot be used): no plugins, every right
     /// denied, no servers, no automatic runs, no rules from plugins, no update checks, no SSH
     /// tunnels, no input history, no evidence logs, no kept shells, no shared ssh connections, no
-    /// tmux integration, no clipboard history, no AI assistant, no pane VPN, no remote access or sharing (a security
-    /// key required, no guests), no team libraries.
+    /// tmux integration, no clipboard history, no AI assistant, no pane VPN, no remote access or
+    /// sharing (a security key required, no guests), no team libraries.
     pub fn strictest() -> Self {
         Self {
             plugins: PluginAccess::Off,
