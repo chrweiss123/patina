@@ -6,7 +6,7 @@
 //! Such a tab is a pane without a process (`Session::virtual_pane`), kept nowhere (like the tab
 //! of a shared pane). Closing it detaches the shell, which keeps running on the other device.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use iced::widget::pane_grid;
@@ -43,6 +43,38 @@ pub(crate) struct State {
     listing: Option<Listing>,
     /// The panes that show a shell of a paired device, with the size last sent.
     panes: Vec<(PaneId, RemoteShells, (u16, u16))>,
+    /// The hosts of every shell listed since the start: presentation mode masks them (they are
+    /// in tab names too).
+    pub(crate) hosts: BTreeSet<String>,
+}
+
+impl State {
+    /// What the list's connection told.
+    fn apply(&mut self, event: Event) {
+        let Some(listing) = &mut self.listing else {
+            return;
+        };
+        let shown = &mut listing.shown;
+        match event {
+            Event::Connected(rights) => shown.rights = Some(rights),
+            Event::Shells(list) => {
+                self.hosts
+                    .extend(list.iter().map(|shell| shell.host.clone()));
+                shown.list = list;
+                shown.problem = None;
+            }
+            Event::Refused(refusal) => {
+                shown.list.clear();
+                shown.problem = Some(refusal_text(refusal).to_owned());
+            }
+            Event::Failed(error) => {
+                shown.list.clear();
+                shown.rights = None;
+                shown.problem = Some(error.message().to_owned());
+                listing.view = None;
+            }
+        }
+    }
 }
 
 fn ticks() -> impl iced::futures::Stream<Item = Message> {
@@ -243,28 +275,11 @@ impl App {
         if self.settings_dialog.is_none() {
             self.remote_shells.listing = None;
         }
-        if let Some(listing) = &mut self.remote_shells.listing {
-            let events = listing.view.as_ref().map(RemoteShells::events);
-            for event in events.into_iter().flatten() {
-                let shown = &mut listing.shown;
-                match event {
-                    Event::Connected(rights) => shown.rights = Some(rights),
-                    Event::Shells(list) => {
-                        shown.list = list;
-                        shown.problem = None;
-                    }
-                    Event::Refused(refusal) => {
-                        shown.list.clear();
-                        shown.problem = Some(refusal_text(refusal).to_owned());
-                    }
-                    Event::Failed(error) => {
-                        shown.list.clear();
-                        shown.rights = None;
-                        shown.problem = Some(error.message().to_owned());
-                        listing.view = None;
-                    }
-                }
-            }
+        let events = (self.remote_shells.listing.as_ref())
+            .and_then(|listing| listing.view.as_ref())
+            .map(RemoteShells::events);
+        for event in events.into_iter().flatten() {
+            self.remote_shells.apply(event);
         }
         self.remote_shells_show();
         // A tab that is gone (closed, its window closed) lets its shell go; the others tell
@@ -353,6 +368,38 @@ mod tests {
         assert_eq!(app.w.tabs.len(), 1, "no connection to a host named PC");
         let page = shown(&app).expect("the list on the page");
         assert_eq!(page.device, pc_fp);
+    }
+
+    #[test]
+    fn presentation_mode_knows_paired_devices_and_the_hosts_of_their_shells() {
+        let mut app = crate::test_env::app();
+        pair(&registry(), app.remote_devices.registry(), TrustLevel::Own);
+        let shell = crate::remote::paths::shell_proto::Listed {
+            id: 3,
+            cols: 80,
+            rows: 24,
+            created: 1_700_000_000,
+            last_active: 0,
+            attached: false,
+            name: String::new(),
+            host: "bastion7".into(),
+        };
+        app.remote_shells.listing = Some(Listing {
+            view: None,
+            shown: Shells {
+                device: identities()[0].fingerprint(),
+                rights: None,
+                list: Vec::new(),
+                problem: None,
+            },
+            name: "PC".into(),
+        });
+        app.remote_shells.apply(Event::Shells(vec![shell]));
+        // The tab of the shell keeps its name after the list is gone.
+        app.remote_shells.listing = None;
+        let (hosts, _) = app.present_names();
+        assert!(hosts.contains(&"PC".to_owned()), "{hosts:?}");
+        assert!(hosts.contains(&"bastion7".to_owned()), "{hosts:?}");
     }
 
     #[test]

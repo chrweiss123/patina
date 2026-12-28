@@ -246,6 +246,10 @@ impl App {
                 }
             }
         }
+        // Paired devices and the hosts of their kept shells (lists, tab names, the picker).
+        let devices = self.remote_devices.registry().list().into_iter();
+        hosts.extend(devices.map(|device| device.name));
+        hosts.extend(self.remote_shells.hosts.iter().cloned());
         users.extend(std::env::var("USER").ok());
         for names in [&mut hosts, &mut users] {
             names.retain(|name| !name.trim().is_empty());
