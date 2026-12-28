@@ -1811,6 +1811,11 @@ mod tests {
                 assert_eq!(entry.place, Place::Block, "{}", entry.id);
             }
         }
+        // The list of hideable ids in the documentation names every one.
+        let docs = include_str!("../docs/configuration.md");
+        for entry in ENTRIES.iter().filter(|entry| entry.hideable) {
+            assert!(docs.contains(&format!("| `{}` ", entry.id)), "{}", entry.id);
+        }
         // Every regular entry has its line, under its action's id.
         for item in items(true, &Keymap::default()) {
             if let Item::Entry(entry) = item {
