@@ -301,18 +301,6 @@ mod tests {
         }));
     }
 
-    /// The outcomes of the log for `right`, oldest first.
-    fn outcomes(app: &App, right: Right) -> Vec<Outcome> {
-        let mut list: Vec<Outcome> = app
-            .plugin_log()
-            .into_iter()
-            .filter(|entry| entry.right == right)
-            .map(|entry| entry.outcome)
-            .collect();
-        list.reverse();
-        list
-    }
-
     /// Whether the command `show` of `alarms` is running (a second start is refused as busy).
     fn running(app: &mut App) -> bool {
         app.w.toast = None;
@@ -481,7 +469,7 @@ mod tests {
             );
         }
         assert_eq!(recorder.sent().len(), super::DESKTOP_MAX, "limited");
-        assert!(outcomes(&app, Right::Notify).contains(&Outcome::RateLimited));
+        assert!(fixtures::outcomes(&app, Right::Notify).contains(&Outcome::RateLimited));
         // Without the right: nothing.
         revoke(&mut app, "alarms", Right::Notify);
         let before = recorder.sent().len();
@@ -493,7 +481,7 @@ mod tests {
         );
         assert_eq!(recorder.sent().len(), before);
         assert_eq!(
-            outcomes(&app, Right::Notify).last(),
+            fixtures::outcomes(&app, Right::Notify).last(),
             Some(&Outcome::Refused)
         );
     }

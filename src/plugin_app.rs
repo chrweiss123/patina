@@ -3863,18 +3863,6 @@ mod tests {
         reply(app, Kind::Command, Some(pane), &answer);
     }
 
-    /// The outcomes of the log for `right`, oldest first.
-    fn outcomes(app: &App, right: Right) -> Vec<Outcome> {
-        let mut list: Vec<Outcome> = app
-            .plugin_log()
-            .into_iter()
-            .filter(|entry| entry.right == right)
-            .map(|entry| entry.outcome)
-            .collect();
-        list.reverse();
-        list
-    }
-
     #[test]
     fn without_plugins_no_runtime_starts() {
         let mut app = crate::test_env::app();
@@ -3894,8 +3882,8 @@ mod tests {
         send(&mut app, id, "active", "echo hi");
         assert!(app.w.pending_run.is_none());
         assert_eq!(app.focused().line.line(), "echo hi");
-        assert_eq!(outcomes(&app, Right::PaneSend), [Outcome::Sent]);
-        assert_eq!(outcomes(&app, Right::Palette), [Outcome::Ok]);
+        assert_eq!(fixtures::outcomes(&app, Right::PaneSend), [Outcome::Sent]);
+        assert_eq!(fixtures::outcomes(&app, Right::Palette), [Outcome::Ok]);
     }
 
     #[test]
@@ -3918,7 +3906,7 @@ mod tests {
         let _ = app.update(Message::Guard(guard::Msg::Run));
         assert_eq!(app.focused().line.line(), "uptime");
         assert_eq!(
-            outcomes(&app, Right::PaneSend),
+            fixtures::outcomes(&app, Right::PaneSend),
             [
                 Outcome::Held,
                 Outcome::Declined,
@@ -3946,7 +3934,7 @@ mod tests {
         let win = app.windows().find(|win| win.dropdown).unwrap();
         assert!(win.hidden() && win.pending_run.is_none());
         assert_eq!(
-            outcomes(&app, Right::PaneSend),
+            fixtures::outcomes(&app, Right::PaneSend),
             [Outcome::Held, Outcome::Declined]
         );
         assert_eq!(app.any_pane(id).unwrap().line.line(), "", "nothing typed");
@@ -3994,7 +3982,10 @@ mod tests {
             .remove(&Right::PaneSend);
         send(&mut app, id, "active", "echo no");
         assert_eq!(app.focused().line.line(), "");
-        assert_eq!(outcomes(&app, Right::PaneSend), [Outcome::Refused]);
+        assert_eq!(
+            fixtures::outcomes(&app, Right::PaneSend),
+            [Outcome::Refused]
+        );
         // Text with control characters never gets through (checked when parsing, too).
         app.plugins.list[0]
             .installed
@@ -4012,7 +4003,7 @@ mod tests {
         // A gone pane is no target.
         send(&mut app, 9999, "active", "echo gone");
         assert_eq!(
-            outcomes(&app, Right::PaneSend),
+            fixtures::outcomes(&app, Right::PaneSend),
             [Outcome::Refused, Outcome::Refused, Outcome::Refused]
         );
         // A suspended plugin does nothing at all.
@@ -4030,7 +4021,7 @@ mod tests {
         }
         assert_eq!(app.focused().line.line(), "xxxxx");
         assert_eq!(
-            outcomes(&app, Right::PaneSend).last(),
+            fixtures::outcomes(&app, Right::PaneSend).last(),
             Some(&Outcome::RateLimited)
         );
     }
@@ -4056,7 +4047,7 @@ mod tests {
         );
         assert_eq!(app.w.plugin_hint.as_ref().unwrap().text, "3 alerts");
         assert_eq!(
-            outcomes(&app, Right::Status),
+            fixtures::outcomes(&app, Right::Status),
             [Outcome::Ok, Outcome::RateLimited]
         );
         let _ = app.plugin_tick(Instant::now() + Duration::from_secs(3));
@@ -4149,7 +4140,7 @@ mod tests {
         reply(&mut app, Kind::Command, None, "not json");
         assert_eq!(app.plugins.list[0].state, State::Suspended);
         assert!(app.notices.iter().any(|notice| notice.contains("demo")));
-        assert!(outcomes(&app, Right::Palette).contains(&Outcome::Suspended));
+        assert!(fixtures::outcomes(&app, Right::Palette).contains(&Outcome::Suspended));
         assert!(app.plugin_palette_commands().is_empty());
     }
 
@@ -4292,8 +4283,8 @@ mod tests {
         let _ = app.update(Message::Guard(guard::Msg::Cancel));
         assert_eq!(sent(&app), b"");
         // The log names the snippets right, never a send.
-        assert!(outcomes(&app, Right::PaneSend).is_empty());
-        let snippets = outcomes(&app, Right::Snippets);
+        assert!(fixtures::outcomes(&app, Right::PaneSend).is_empty());
+        let snippets = fixtures::outcomes(&app, Right::Snippets);
         assert_eq!(
             snippets[1..],
             [
@@ -4314,7 +4305,7 @@ mod tests {
         let mut app = app_with(&["palette"]);
         let _ = app.run_plugin_command("demo", "go");
         assert!(app.plugins.list[0].busy);
-        assert!(outcomes(&app, Right::ScreenRead).is_empty());
+        assert!(fixtures::outcomes(&app, Right::ScreenRead).is_empty());
         let _ = app.run_plugin_command("demo", "go");
         assert!(app.w.toast.is_some(), "still busy");
         reply(&mut app, Kind::Command, None, r#"{"actions":[]}"#);
@@ -4324,14 +4315,14 @@ mod tests {
         assert!(!app.plugins.list[0].busy);
         let mut app = app_with(&["palette", "screen.read"]);
         let _ = app.run_plugin_command("demo", "go");
-        assert_eq!(outcomes(&app, Right::ScreenRead), [Outcome::Ok]);
+        assert_eq!(fixtures::outcomes(&app, Right::ScreenRead), [Outcome::Ok]);
         // The console of an SSH tunnel is never read for a plugin.
         let mut app = app_with(&["palette", "screen.read"]);
         let id = app.focused().id;
         app.pane_mut(id).unwrap().tunnel = Some("db".into());
         let _ = app.run_plugin_command("demo", "go");
         assert!(app.plugins.list[0].busy, "the command runs");
-        assert!(outcomes(&app, Right::ScreenRead).is_empty());
+        assert!(fixtures::outcomes(&app, Right::ScreenRead).is_empty());
     }
 
     #[test]
@@ -4378,7 +4369,7 @@ mod tests {
         let _ = app.update(crate::windows::for_window(third, answer(pane, send)));
         assert!(!app.plugins.list[0].busy);
         assert_eq!(app.any_pane(pane).unwrap().line.line(), "ls");
-        assert_eq!(outcomes(&app, Right::PaneSend), [Outcome::Sent]);
+        assert_eq!(fixtures::outcomes(&app, Right::PaneSend), [Outcome::Sent]);
     }
 
     #[test]
@@ -4783,7 +4774,10 @@ mod tests {
             app.plugins.find("ticks").unwrap().timers.intervals(),
             [("poll", 5), ("slow", 60)]
         );
-        assert_eq!(outcomes(&app, Right::Status).last(), Some(&Outcome::Failed));
+        assert_eq!(
+            fixtures::outcomes(&app, Right::Status).last(),
+            Some(&Outcome::Failed)
+        );
         // Stopping one.
         reply_of(
             &mut app,
@@ -4846,7 +4840,7 @@ mod tests {
             pane: None,
             result: Err(CallError::Timeout),
         }));
-        assert_eq!(outcomes(&app, Right::Network), [Outcome::Failed]);
+        assert_eq!(fixtures::outcomes(&app, Right::Network), [Outcome::Failed]);
     }
 
     #[test]
@@ -4878,13 +4872,13 @@ mod tests {
             serde_json::json!({"branch": "main",
                 "remote": {"host": "github.com", "path": "owner/repo"}})
         );
-        assert_eq!(outcomes(&app, Right::PaneGit), [Outcome::Ok]);
+        assert_eq!(fixtures::outcomes(&app, Right::PaneGit), [Outcome::Ok]);
         assert!(request(&app, "plain", &Call::Status).get("git").is_none());
         assert!(request(&app, "net", &Call::Snippets).get("git").is_none());
         // With the Git info switched off, plugins get nothing either.
         app.settings.terminal.git_info = false;
         assert!(request(&app, "net", &Call::Refresh).get("git").is_none());
-        assert_eq!(outcomes(&app, Right::PaneGit), [Outcome::Ok]);
+        assert_eq!(fixtures::outcomes(&app, Right::PaneGit), [Outcome::Ok]);
     }
 
     #[test]
@@ -5139,7 +5133,7 @@ mod tests {
             "not busy any more"
         );
         assert_eq!(
-            outcomes(&app, Right::RuleEvents),
+            fixtures::outcomes(&app, Right::RuleEvents),
             [Outcome::Refused, Outcome::Ok, Outcome::Refused, Outcome::Ok]
         );
     }
@@ -5184,7 +5178,7 @@ mod tests {
             [(Outcome::RateLimited, None), (Outcome::Refused, None)]
         );
         reply_of(&mut app, "feed", Kind::Command, &publish("alarms", 4));
-        assert_eq!(outcomes(&app, Right::Palette), [Outcome::Failed]);
+        assert_eq!(fixtures::outcomes(&app, Right::Palette), [Outcome::Failed]);
         assert_eq!(channels_of(&app, "hint")["feed.alarms"]["data"]["count"], 2);
         // The host source of the reader carries the channels as well.
         let sources = app.plugin_host_sources();
@@ -6311,7 +6305,10 @@ mod tests {
         assert_eq!(app.plugins.list[0].state, State::Running);
         assert!(app.w.toast.is_none(), "no toast");
         assert!(app.notices.is_empty(), "{:?}", app.notices);
-        assert_eq!(outcomes(&app, Right::Palette), [Outcome::Refused; 4]);
+        assert_eq!(
+            fixtures::outcomes(&app, Right::Palette),
+            [Outcome::Refused; 4]
+        );
     }
 
     #[test]
@@ -6528,11 +6525,14 @@ mod tests {
         let id = app.focused().id;
         send(&mut app, id, "active", "echo no");
         assert_eq!(app.focused().line.line(), "");
-        assert_eq!(outcomes(&app, Right::PaneSend), [Outcome::Refused]);
+        assert_eq!(
+            fixtures::outcomes(&app, Right::PaneSend),
+            [Outcome::Refused]
+        );
         let _ = app.run_plugin_command("demo", "go");
         assert!(app.plugins.list[0].busy, "the command runs");
         assert!(
-            outcomes(&app, Right::ScreenRead).is_empty(),
+            fixtures::outcomes(&app, Right::ScreenRead).is_empty(),
             "the request carries no screen"
         );
     }
