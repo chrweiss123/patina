@@ -70,14 +70,11 @@ The panel lists every remote connection with:
   post-quantum. The direct path has none.
 - **Next key update** of the end-to-end session.
 
-A connection turns red and asks first when something differs from the usual: the peer shows a
-new key (a renewed device key, still signed by its root key) or the outer layer is not
-post-quantum. Until you answer **Continue**, nothing is shared over it and nothing typed
-over it (keys, pastes) is accepted or sent; **Disconnect** ends it.
-**Outer layer post-quantum only** is on by default (Settings → Remote access → Sharing; the
-system policy can hold it on): connections whose outer layer is not post-quantum end at once
-instead of asking. Switch it off only for a relay behind a reverse proxy without post-quantum
-key exchange; the end-to-end layer inside is post-quantum either way.
+A connection turns red and asks first when the peer shows a new key (a renewed device key,
+still signed by its root key). Until you answer **Continue**, nothing is shared over it and
+nothing typed over it (keys, pastes) is accepted or sent; **Disconnect** ends it. A connection
+whose outer layer is not post-quantum never comes up: relays and reverse proxies without a
+post-quantum key exchange are refused.
 
 ## Emergency stop
 

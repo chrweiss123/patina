@@ -1276,11 +1276,12 @@ the network.
   over another device's address without a valid proof of that key. Contact
   addresses can only be computed by the two devices of a pairing; they change
   daily, differ per relay, and are given back within 30 seconds when a device
-  is blocked or removed. With "Outer layer post-quantum only" (on by default)
-  the access key is never sent to a relay without a hybrid post-quantum TLS
-  group.
+  is blocked or removed. Patina offers only hybrid post-quantum groups to
+  relays and reverse proxies, so the access key is never sent to one without
+  a hybrid post-quantum TLS group; there is no switch to allow classical TLS.
 - **The relay program.** TLS 1.3 with only the hybrid groups
-  SECP384R1MLKEM1024 and X25519MLKEM768 (by default), 256-bit ciphers, a fresh
+  SECP384R1MLKEM1024 and X25519MLKEM768 (a configuration that asks for
+  classical groups does not start), 256-bit ciphers, a fresh
   ML-DSA-87 certificate at every start and no session resumption. It stores
   only hashed invitations and access-key verifiers, logs only time, key and
   volume (never the client address), bounds every connection's buffers,
@@ -1309,10 +1310,10 @@ the network.
   sequences. A viewer's input is taken only after an explicit release in that
   share and a check of the connection's current rights for every frame, and
   it passes the live host guard and paste cleaning like your own. A paired
-  device can keep at most 8 offers waiting. A new peer key or an outer layer
-  without post-quantum key exchange turns the connection red and holds
-  sharing, and every key or paste across it, until the user answers; with "Outer layer post-quantum only" such
-  connections end at once. A hint comes before sharing a pane on a flagged
+  device can keep at most 8 offers waiting. A new peer key turns the
+  connection red and holds sharing, and every key or paste across it, until
+  the user answers; a connection whose outer layer is not post-quantum ends
+  at once. A hint comes before sharing a pane on a flagged
   host or with a VPN. The emergency stop ends every connection, share, offer
   and guest code at once, whatever the policy says.
 - **Direct path and session service.** The direct path is off by default and
@@ -1329,9 +1330,9 @@ the network.
   `relays`, `forbidden_relays`), forbid the direct path (`direct_path`), lower
   the highest trust level (`max_trust_level`), bound guests
   (`max_guest_minutes`), forbid sharing, guests or flagged panes (`sharing`,
-  `guest_sharing`, `share_flagged`) and hold the post-quantum outer layer on
-  (`outer_pq_only`). A value that is not understood makes its setting as
-  strict as possible.
+  `guest_sharing`, `share_flagged`). The post-quantum outer layer needs no key
+  (an old `outer_pq_only` is ignored). A value that is not understood makes
+  its setting as strict as possible.
 
 ### Cryptographic dependencies
 
@@ -1358,8 +1359,8 @@ the network.
   our own (draft-irtf-cfrg-cpace, checked against its test vectors); the
   AVX-512 backend is refused at build time.
 - `rustls` with `aws-lc-rs` (AWS): Patina's only TLS stack, its provider
-  always set explicitly. TLS 1.3 to relays and in the relay with the hybrid
-  post-quantum groups (only those, with "Outer layer post-quantum only");
+  always set explicitly. TLS 1.3 to relays and in the relay with only the
+  hybrid post-quantum groups;
   every other HTTPS client (update check, plugin network access and
   repositories, AI providers) offers X25519MLKEM768 first, then
   SECP384R1MLKEM1024, and classical groups only for servers without a hybrid
@@ -1394,9 +1395,9 @@ the network.
 - **Relay certificate ML-DSA-87 only.** rustls has no hybrid certificate
   signatures. The certificate is throwaway; the relay's pinned identity is
   hybrid and signs the TLS exporter of the connection.
-- **Behind a reverse proxy** the outer TLS is the proxy's: whether it is
-  post-quantum depends on the proxy (by default Patina refuses it if not), and
-  the relay's identity proof cannot be bound to it. It is still signed and
+- **Behind a reverse proxy** the outer TLS is the proxy's: it must offer a
+  hybrid post-quantum group (Patina refuses it otherwise), and the relay's
+  identity proof cannot be bound to it. It is still signed and
   checked.
 - **No ACME.** The relay is identified by its pinned key, not by a public
   certificate; behind a reverse proxy the proxy does ACME.
