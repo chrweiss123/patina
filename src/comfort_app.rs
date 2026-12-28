@@ -146,19 +146,25 @@ impl App {
             self.w.palette = None;
             return Task::none();
         }
+        // In the keymap's order: the list is a reference.
+        self.open_palette_list(keyhelp::entries(&self.keymap), Kind::Shortcut)
+    }
+
+    /// Opens the palette with `entries` alone, all of kind `kind`, in their order (no
+    /// "recently used" first).
+    pub(crate) fn open_palette_list(
+        &mut self,
+        entries: Vec<palette_entries::PaletteEntry>,
+        kind: Kind,
+    ) -> Task<Message> {
         self.w.menu = None;
         self.w.profile_menu = None;
         self.w.all_search = None;
         self.w.input_line_focused = false;
         let visible =
             palette::visible_rows(iced::Size::new(self.w.window_width, self.w.window_height));
-        // In the keymap's order (no "recently used" first): the list is a reference.
-        let state = palette::State::open_with_kind(
-            keyhelp::entries(&self.keymap),
-            &palette::Mru::default(),
-            visible,
-            Kind::Shortcut,
-        );
+        let state =
+            palette::State::open_with_kind(entries, &palette::Mru::default(), visible, kind);
         let focus = iced::widget::operation::focus(state.input_id.clone());
         self.w.palette = Some(state);
         focus

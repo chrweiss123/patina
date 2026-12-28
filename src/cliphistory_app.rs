@@ -20,7 +20,7 @@ use iced::Task;
 
 use crate::i18n::{count_text, tr};
 use crate::palette_entries::{self, Command, Kind, PaletteEntry};
-use crate::{palette, App, Message};
+use crate::{App, Message};
 
 impl App {
     /// How long copies are kept, in minutes (0: not at all).
@@ -68,22 +68,8 @@ impl App {
             self.show_toast(tr("The clipboard history is empty.").to_owned());
             return Task::none();
         }
-        self.w.menu = None;
-        self.w.profile_menu = None;
-        self.w.all_search = None;
-        self.w.input_line_focused = false;
-        let visible =
-            palette::visible_rows(iced::Size::new(self.w.window_width, self.w.window_height));
-        // Newest first: no "recently used" order.
-        let state = palette::State::open_with_kind(
-            self.clip_entries(),
-            &palette::Mru::default(),
-            visible,
-            Kind::Clipboard,
-        );
-        let focus = iced::widget::operation::focus(state.input_id.clone());
-        self.w.palette = Some(state);
-        focus
+        // Newest first.
+        self.open_palette_list(self.clip_entries(), Kind::Clipboard)
     }
 
     /// The rows of the list: each entry (its first line, the number of lines), then "Clear".
