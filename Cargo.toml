@@ -96,8 +96,8 @@ webpki-roots = "1.0.12"
 # Remote access (src/remote/): the end-to-end protocol of the workspace (link/), pure
 # computation over byte messages; Patina's paths (src/remote/paths/) carry its frames.
 patina-link = { path = "link" }
-# Wipes the secrets of the remote access (pair secrets, identity seeds, relay access keys)
-# after use; already in the tree through patina-link.
+# Wipes secrets after use: remote access (pair secrets, identity seeds, relay access keys),
+# VPN keys and filled passwords; already in the tree through patina-link.
 zeroize = "1.9.2"
 # The pairing code as a QR code (remote/devices/qr.rs): the matrix only, no image crate, no
 # dependencies. MIT OR Apache-2.0.
