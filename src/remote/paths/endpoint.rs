@@ -33,8 +33,7 @@ use std::time::{Duration, Instant};
 
 use patina_link::frame::FrameHeader;
 use patina_link::{
-    Control, DeviceIdentity, FrameKind, Incoming, PublicIdentity, Responder, Rights, Session,
-    SessionInfo,
+    Control, FrameKind, Incoming, PublicIdentity, Responder, Rights, Session, SessionInfo,
 };
 use zeroize::Zeroizing;
 
@@ -147,6 +146,8 @@ struct Pending {
     responder: Responder,
     via: Via,
     since: Instant,
+    /// The epoch of this device's KEM key the initiator used, if it was the current one.
+    kem: Option<u32>,
 }
 
 /// Where an authenticated session stands.
@@ -194,7 +195,6 @@ pub type Waiting = Arc<Mutex<HashMap<u32, mpsc::Sender<Inbound>>>>;
 
 /// The responder state of this device.
 pub struct Endpoint {
-    identity: Arc<DeviceIdentity>,
     registry: Registry,
     pending: HashMap<u32, Pending>,
     sessions: HashMap<u32, Peer>,
@@ -221,12 +221,11 @@ impl Endpoint {
     /// The endpoint for `registry` (registers its [`Controls`] there); `None` while the
     /// registry has no device identity (not set up, or the keyring is locked).
     pub fn new(registry: Registry, attended: bool) -> Option<Self> {
-        let identity = registry.identity()?;
+        registry.identity()?;
         let (tx, commands) = mpsc::channel();
         let control: Arc<dyn ConnectionControl> = Arc::new(Controls { tx: Mutex::new(tx) });
         registry.add_control(Arc::clone(&control));
         Some(Self {
-            identity,
             registry,
             pending: HashMap::new(),
             sessions: HashMap::new(),
@@ -323,20 +322,26 @@ impl Endpoint {
             return None;
         }
         let registry = self.registry.clone();
+        // The identity as it is now (renewed keys answer at once).
+        let identity = registry.identity()?;
         // Any error: no answer at all (patina-link's rule for message 1).
         let (responder, reply) = Responder::accept(
-            &self.identity,
+            &identity,
             frame,
             |fp| registry.lookup(fp),
             |fp, ts| registry.seen(fp, ts),
         )
         .ok()?;
+        let kem = responder
+            .used_current_kem()
+            .then_some(identity.public().kem.epoch);
         self.pending.insert(
             responder.local_index(),
             Pending {
                 responder,
                 via: via.clone(),
                 since: Instant::now(),
+                kem,
             },
         );
         Some(vec![Action::Send {
@@ -355,6 +360,10 @@ impl Endpoint {
         let peer = pending.responder.peer().clone();
         let timestamp = pending.responder.timestamp();
         let session = pending.responder.finish(frame, now).ok()?;
+        // Authenticated: the peer holds this device's KEM key of that epoch.
+        if let Some(epoch) = pending.kem {
+            self.registry.knows_kem(&peer.fingerprint(), epoch);
+        }
         self.sessions.insert(
             index,
             Peer {
@@ -789,7 +798,7 @@ pub fn run(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use patina_link::{Grant, Initiator, PairSecret, TrustLevel};
+    use patina_link::{DeviceIdentity, Grant, Initiator, PairSecret, TrustLevel};
 
     use super::*;
     use crate::remote::devices::access::tests::{pair, registry};
@@ -899,6 +908,51 @@ pub(crate) mod tests {
             })]
         );
         (session, index)
+    }
+
+    #[test]
+    fn a_handshake_with_the_current_kem_key_is_noted_for_its_renewal() {
+        let r = target(TrustLevel::Own);
+        let mut ep = Endpoint::new(r.clone(), true).unwrap();
+        let fp = laptop().fingerprint();
+        let old = identities()[0].public().clone();
+        let mut renewed = copy(0);
+        renewed.rotate_kem_key(crate::clock::now_secs()).unwrap();
+        let new = renewed.public().clone();
+        r.install_identity(renewed).unwrap();
+        let secret = PairSecret::from_bytes(&[1; 32]);
+        // With the previous key it is answered, but the laptop does not hold the current one.
+        for (to, known) in [(&old, 0), (&new, new.kem.epoch)] {
+            let (init, m1) = Initiator::start(laptop(), to, &secret, timestamp()).unwrap();
+            let now = Instant::now();
+            let m2 = sends(&ep.handle(inbound(&via(), m1), now))
+                .pop()
+                .expect("answered");
+            let done = init.read_response(&m2, now).unwrap();
+            assert_eq!(r.kem_known(&fp), 0, "noted only once authenticated");
+            ep.handle(inbound(&via(), done.finish), now);
+            assert_eq!(r.kem_known(&fp), known);
+        }
+    }
+
+    #[test]
+    fn handshakes_are_answered_with_the_identity_the_registry_holds_now() {
+        let r = target(TrustLevel::Own);
+        let mut ep = Endpoint::new(r.clone(), true).unwrap();
+        // The identity is renewed while the endpoint runs.
+        let mut renewed = copy(0);
+        renewed.rotate_kem_key(crate::clock::now_secs()).unwrap();
+        let public = renewed.public().clone();
+        r.install_identity(renewed).unwrap();
+        // The laptop knows the new identity already (from a connection the target made).
+        let secret = PairSecret::from_bytes(&[1; 32]);
+        let (init, m1) = Initiator::start(laptop(), &public, &secret, timestamp()).unwrap();
+        let now = Instant::now();
+        let m2 = sends(&ep.handle(inbound(&via(), m1), now))
+            .pop()
+            .expect("answered with the new key");
+        let done = init.read_response(&m2, now).unwrap();
+        assert_eq!(done.peer_identity, public);
     }
 
     #[test]

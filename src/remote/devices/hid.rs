@@ -131,6 +131,11 @@ impl Device {
 
     fn read(file: &mut File, deadline: Instant) -> io::Result<[u8; REPORT]> {
         let left = deadline.saturating_duration_since(Instant::now());
+        // Also when reports keep coming: a device that never stops sending must not hold the
+        // caller beyond the deadline.
+        if left.is_zero() {
+            return Err(io::Error::from(io::ErrorKind::TimedOut));
+        }
         let mut poll = libc::pollfd {
             fd: file.as_raw_fd(),
             events: libc::POLLIN,
@@ -274,5 +279,25 @@ mod tests {
             .ok_or(io::ErrorKind::UnexpectedEof.into()))
         .is_err());
         assert!(super::reports(cid, CMD_MSG, &vec![0; MAX_MESSAGE + 1]).is_err());
+    }
+
+    #[test]
+    fn a_device_that_keeps_sending_cannot_outlast_the_deadline() {
+        use std::os::unix::net::UnixStream;
+        // A device that sends report after report (keep-alives, other channels) without end.
+        let (mut device, ours) = UnixStream::pair().unwrap();
+        let mut alive = [0u8; REPORT];
+        alive[..5].copy_from_slice(&[1, 2, 3, 4, CMD_KEEPALIVE]);
+        for _ in 0..16 {
+            device.write_all(&alive).unwrap();
+        }
+        ours.set_nonblocking(true).unwrap();
+        let mut file = File::from(std::os::fd::OwnedFd::from(ours));
+        let past = Instant::now();
+        let error = message([1, 2, 3, 4], || Device::read(&mut file, past)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        // Nothing was read after the deadline.
+        let mut left = [0u8; REPORT];
+        assert_eq!(file.read(&mut left).unwrap(), REPORT);
     }
 }

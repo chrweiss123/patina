@@ -369,6 +369,11 @@ impl DeviceIdentity {
         self.previous_kem = None;
     }
 
+    /// Whether the previous KEM key is still kept.
+    pub fn has_previous_kem_key(&self) -> bool {
+        self.previous_kem.is_some()
+    }
+
     /// The secret seeds (root, device key, KEM key, previous KEM key) for the keyring.
     pub fn secret_bytes(&self) -> Zeroizing<Vec<u8>> {
         let mut out = Zeroizing::new(Vec::with_capacity(
@@ -389,7 +394,9 @@ impl DeviceIdentity {
     }
 
     /// Restores an identity from [`DeviceIdentity::secret_bytes`] and its stored public
-    /// identity; fails unless the two belong together and the chain verifies.
+    /// identity; fails unless the two belong together and the chain verifies. Secrets of a KEM
+    /// rotation whose public identity was never stored (the secrets are written first) give
+    /// the identity before that rotation: its KEM key is their previous one.
     pub fn from_parts(secret: &[u8], public: PublicIdentity) -> Result<Self> {
         let mut r = Reader::new(secret);
         let v = r.u8("secret version")?;
@@ -400,9 +407,9 @@ impl DeviceIdentity {
             RootSigningKey::from_seed(&Zeroizing::new(r.array::<ROOT_SEED_LEN>("root seed")?));
         let device_key =
             SigningKey::from_seed(&Zeroizing::new(r.array::<HYBRID_SEED_LEN>("device seed")?));
-        let kem_key =
+        let mut kem_key =
             KemSecretKey::from_seed(&Zeroizing::new(r.array::<KEM_SEED_LEN>("kem seed")?));
-        let previous_kem = match r.u8("previous kem")? {
+        let mut previous_kem = match r.u8("previous kem")? {
             0 => None,
             1 => Some(KemSecretKey::from_seed(&Zeroizing::new(
                 r.array::<KEM_SEED_LEN>("kem seed")?,
@@ -410,6 +417,13 @@ impl DeviceIdentity {
             _ => return Err(Error::Malformed("previous kem")),
         };
         r.finish("secret")?;
+        let unfinished = kem_key.public_key() != public.kem.kem_key
+            && previous_kem
+                .as_ref()
+                .is_some_and(|previous| previous.public_key() == public.kem.kem_key);
+        if unfinished {
+            kem_key = previous_kem.take().ok_or(Error::State)?;
+        }
         if root.verifying_key() != public.root
             || device_key.verifying_key() != public.device.signing_key
             || kem_key.public_key() != public.kem.kem_key
@@ -566,5 +580,26 @@ pub(crate) mod tests {
         // Secrets survive the round trip with the previous KEM key.
         let back = DeviceIdentity::from_parts(&a.secret_bytes(), a.public().clone()).unwrap();
         assert_eq!(back.kem_keys().count(), 2);
+    }
+
+    #[test]
+    fn secrets_of_an_unstored_kem_rotation_restore_the_identity_before_it() {
+        let a = clone_identity(alice());
+        let stored = a.public().clone();
+        let mut rotated = clone_identity(&a);
+        rotated.rotate_kem_key(1_700_000_100).unwrap();
+        assert!(rotated.has_previous_kem_key() && !a.has_previous_kem_key());
+        // The keyring holds the rotated secrets, the file still the old public identity.
+        let back = DeviceIdentity::from_parts(&rotated.secret_bytes(), stored.clone()).unwrap();
+        assert_eq!(back.public(), &stored);
+        assert_eq!(back.kem_secret().public_key(), stored.kem.kem_key);
+        assert!(!back.has_previous_kem_key());
+        // Secrets that fit neither key still fail.
+        let mut other = clone_identity(&rotated);
+        other.rotate_kem_key(1_700_000_200).unwrap();
+        assert!(DeviceIdentity::from_parts(&other.secret_bytes(), stored).is_err());
+        // Forgetting the previous key ends its grace.
+        rotated.forget_previous_kem_key();
+        assert_eq!(rotated.kem_keys().count(), 1);
     }
 }

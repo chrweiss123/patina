@@ -261,6 +261,8 @@ impl Dialer {
             }
             return Err(fail(DialError::Refused));
         };
+        // It granted access, so it took the identity of message 1 (and pinned it).
+        self.registry.knows_kem(target, me.public().kem.epoch);
         Ok(Outgoing {
             dialer: self.clone(),
             session,
@@ -271,7 +273,8 @@ impl Dialer {
             index,
             id,
             rights: decision.0,
-            peer_key_changed: done.peer_rotated,
+            // A renewed KEM key under the same device key is routine (`Registry::renew_kem_key`).
+            peer_key_changed: done.peer_identity.device != peer.identity.device,
             ended: false,
         })
     }
@@ -610,6 +613,13 @@ pub(crate) mod tests {
         assert_eq!(echo(&mut link, b"one"), b"echo:one");
         assert_eq!(laptop_registry.connections().len(), 1);
         assert_eq!(pc_registry.connections().len(), 1);
+        // Each side now knows that the other holds its current KEM key.
+        let epoch = |i: usize| identities()[i].public().kem.epoch;
+        assert_eq!(laptop_registry.kem_known(&pc_fp), epoch(1));
+        assert_eq!(
+            pc_registry.kem_known(&identities()[1].fingerprint()),
+            epoch(0)
+        );
 
         net.kill("a");
         // The next frame goes through b; the session goes on.
@@ -635,6 +645,29 @@ pub(crate) mod tests {
         };
         assert_eq!(ended, Some(DialError::Ended));
         assert!(laptop_registry.connections().is_empty());
+    }
+
+    #[test]
+    fn a_renewed_kem_key_is_learned_without_a_warning() {
+        let net = Arc::new(FakeNet::default());
+        net.add("a", true);
+        let (pc_registry, laptop_registry) = paired(TrustLevel::Own);
+        let pc_fp = identities()[0].fingerprint();
+        let mut renewed = copy(0);
+        renewed.rotate_kem_key(crate::clock::now_secs()).unwrap();
+        let public = renewed.public().clone();
+        pc_registry.install_identity(renewed).unwrap();
+        let _pc = start(&net, &["a"], pc_registry, true, Vec::new());
+        let laptop = start(&net, &["a"], laptop_registry.clone(), false, Vec::new());
+        let dialer = laptop.dialer();
+        let mut link = None;
+        wait_for("a connection", || {
+            link = dialer.connect(&pc_fp, Rights::ALL).ok();
+            link.is_some()
+        });
+        // Same device key: nothing to warn about; the new KEM key is pinned.
+        assert!(!link.unwrap().peer_key_changed());
+        assert_eq!(laptop_registry.peer(&pc_fp).unwrap().identity, public);
     }
 
     #[test]

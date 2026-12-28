@@ -34,6 +34,8 @@ use crate::{App, Message};
 const TICK: Duration = Duration::from_secs(2);
 /// How long the window waits before it tries again to start a remote end that could not start.
 const RETRY: Duration = Duration::from_secs(20);
+/// How often the window that runs remote access looks whether the KEM key is due for renewal.
+const KEM_CHECK: Duration = Duration::from_secs(3600);
 
 #[derive(Clone, Debug)]
 pub(crate) enum Msg {
@@ -64,6 +66,8 @@ pub(crate) struct State {
     rendezvous_for: Option<Vec<String>>,
     /// The device key was read from the keyring once (without asking), with the window lock.
     keys_read: bool,
+    /// When this window last looked whether the KEM key is due for renewal.
+    kem_checked: Option<Instant>,
     /// The connections of live sharing.
     pub(crate) table: Arc<Table>,
 }
@@ -120,6 +124,7 @@ impl State {
             next_try: Instant::now(),
             rendezvous_for: None,
             keys_read: false,
+            kem_checked: None,
             table: Arc::default(),
         }
     }
@@ -324,6 +329,22 @@ impl App {
             );
         }
         let wanted = set_up && registry.identity().is_some();
+        // Only the window that runs remote access renews the KEM key: the session service
+        // never changes this device's keys.
+        let renew = (state.end.is_some()
+            && state.kem_checked.is_none_or(|at| at.elapsed() >= KEM_CHECK))
+        .then(|| {
+            state.kem_checked = Some(Instant::now());
+            let registry = registry.clone();
+            Task::perform(
+                crate::updater::blocking(move || {
+                    if let Err(why) = registry.renew_kem_key(crate::clock::now_secs()) {
+                        log::warn!("remote access: {why}");
+                    }
+                }),
+                |_| Message::RemotePaths(Msg::Tick),
+            )
+        });
         let current = Some((state.paths.clone(), rules.clone()));
         if state.end.is_some() && (!wanted || state.started != current) {
             if let Some(end) = state.end.take() {
@@ -356,7 +377,7 @@ impl App {
             state.status = None;
         }
         self.remote_paths_refresh();
-        Task::none()
+        renew.unwrap_or_else(Task::none)
     }
 
     /// The page shows the relays, the switches and the paths to the paired devices.

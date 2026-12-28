@@ -18,7 +18,8 @@ system keyring (Secret Service: GNOME Keyring, KWallet, KeePassXC) and nowhere e
 
 The **fingerprint** (16 groups of 4 hex digits) names this device. It stays the same when
 you **renew the device key** (the root key signs the new one; paired devices learn it with
-the next connection).
+the next connection). The key for the key exchange is renewed weekly by itself, once every
+paired device has connected since the last renewal (the evidence log notes it).
 
 The name of this device is what other devices see.
 

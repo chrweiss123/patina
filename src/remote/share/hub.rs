@@ -65,7 +65,7 @@ pub struct ConnectionFacts {
     pub outer: Outer,
     /// Time to the next key update of the end-to-end session.
     pub next_rekey: Option<Duration>,
-    /// The peer presented another device or KEM key than last time (a valid rotation under
+    /// The peer presented another device key than last time (a valid rotation under
     /// its pinned root key, else there would be no connection).
     pub peer_key_changed: bool,
 }
