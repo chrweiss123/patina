@@ -296,7 +296,8 @@ impl Caller for Runtime {
     }
 }
 
-/// The engine: fuel and epoch deadlines on, small memory reservations, a small wasm stack.
+/// The engine: fuel and epoch deadlines on, small memory reservations, a small wasm stack, no
+/// native unwind info.
 fn engine() -> wasmtime::Result<Engine> {
     let mut config = Config::new();
     config
@@ -308,6 +309,9 @@ fn engine() -> wasmtime::Result<Engine> {
         // A memory that outgrows its reservation (only with a large API 3 request) moves once
         // into room for the largest one, not again for every step it grows.
         .memory_reservation_for_growth(MEMORY_CAP as u64)
+        // Only for outside unwinders. Registered, it is removed again by the worker when a
+        // module goes: at the same time as the process exits, libgcc then aborts it.
+        .native_unwind_info(false)
         .debug_info(false);
     Engine::new(&config)
 }
@@ -1212,6 +1216,18 @@ mod tests {
         // The slow one ran into its own limit; the one given up never ran (nothing is in the way).
         assert_eq!(Runtime::wait(&slow, T).unwrap(), Err(CallError::OutOfFuel));
         assert_eq!(runtime.call("ok", Vec::new(), T).unwrap(), b"{}");
+    }
+
+    #[test]
+    fn compiled_code_registers_no_native_unwind_info() {
+        // Registered unwind info is removed again when a module goes; a worker that does that
+        // while the process exits races libgcc's own clean-up, which then aborts the process.
+        let engine = engine().unwrap();
+        let code = compile(&engine, &memset_wasm(), 2)
+            .unwrap()
+            .serialize()
+            .unwrap();
+        assert!(!code.windows(9).any(|name| name == b".eh_frame"));
     }
 
     #[test]
