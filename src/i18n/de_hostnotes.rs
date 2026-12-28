@@ -15,6 +15,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "host-info.toml: {count} entries or lines could not be read and were left out.",
         "host-info.toml: {count} Einträge oder Zeilen konnten nicht gelesen werden und wurden ausgelassen.",
     ),
+    (
+        "host-info.toml had comments Patina could not keep; the previous version was saved as {path}.",
+        "host-info.toml enthielt Kommentare, die Patina nicht übernehmen konnte; die vorherige Fassung wurde als {path} gesichert.",
+    ),
     ("Open documentation", "Doku öffnen"),
     (
         "Only when the host info of the pane has links",

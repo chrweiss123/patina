@@ -33,8 +33,8 @@ const CARD_WIDTH: f32 = 440.0;
 pub enum Msg {
     /// Close the card of the pane.
     Close(PaneId),
-    /// Open a link of an entry (a click on it).
-    Open(String),
+    /// Open a link of an entry (a click on it): what it shows and its address.
+    Open(String, String),
 }
 
 /// The entries of the file at `path` that Patina can use, with how many it dropped (none
@@ -51,6 +51,17 @@ pub fn read(path: Option<&Path>) -> (Vec<Entry>, usize) {
             (Vec::new(), 1)
         }
     }
+}
+
+/// The notice when `dropped` entries or lines of the file were left out (none for none).
+pub fn dropped_notice(dropped: usize) -> Option<String> {
+    (dropped > 0).then(|| {
+        count_text(
+            dropped,
+            "host-info.toml: 1 entry or line could not be read and was left out.",
+            "host-info.toml: {count} entries or lines could not be read and were left out.",
+        )
+    })
 }
 
 /// A target of the host `host` alone (a pane that is just opening, a row of the cockpit).
@@ -116,12 +127,16 @@ impl App {
     pub(crate) fn host_info_reload(&mut self) {
         let _ = self.info_file.take_change();
         let (entries, dropped) = read(self.info_file.path.as_deref());
-        if dropped > 0 {
-            self.add_notice(count_text(
-                dropped,
-                "host-info.toml: 1 entry or line could not be read and was left out.",
-                "host-info.toml: {count} entries or lines could not be read and were left out.",
-            ));
+        if let Some(notice) = dropped_notice(dropped) {
+            self.add_notice(notice);
+        }
+        // An open card keeps only what the file still holds: a removed link is not offered.
+        for win in self.windows_mut() {
+            for tab in &mut win.tabs {
+                for (_, pane) in tab.panes.iter_mut() {
+                    pane.info.retain(|entry| entries.contains(entry));
+                }
+            }
         }
         self.host_info = Arc::new(entries);
         self.cockpit_info_refresh();
@@ -154,8 +169,8 @@ impl App {
         match links.as_slice() {
             [] => {}
             [link] => {
-                let url = link.url.clone();
-                return self.host_info_message(Msg::Open(url));
+                let open = Msg::Open(link.shown().to_owned(), link.url.clone());
+                return self.host_info_message(open);
             }
             _ => {
                 if let Some(pane) = self.any_pane_mut(pane) {
@@ -173,12 +188,9 @@ impl App {
                     pane.info.clear();
                 }
             }
-            Msg::Open(url) => {
-                // Checked again: the address came through the view.
-                if crate::links::validate_link(&url).is_ok() {
-                    self.open_link(&url);
-                }
-            }
+            // As a link in the terminal: checked again (it came through the view), and a text
+            // that claims another host, a look-alike host or user information asks first.
+            Msg::Open(text, url) => self.open_hyperlink(&text, &text, &url, false),
         }
         Task::none()
     }
@@ -234,7 +246,10 @@ fn entry_view(entry: &Entry) -> Element<'_, Message> {
         parts.push(overlay::compact_action(
             link.shown().to_owned(),
             ButtonKind::Secondary,
-            Some(Message::HostInfo(Msg::Open(link.url.clone()))),
+            Some(Message::HostInfo(Msg::Open(
+                link.shown().to_owned(),
+                link.url.clone(),
+            ))),
         ));
     }
     column(parts).spacing(dim::space_xs()).into()
@@ -273,9 +288,10 @@ fn block_view<'a>(block: Block) -> Element<'a, Message> {
 /// A paragraph of styled pieces; a link opens on a click.
 fn rich<'a>(spans: Vec<host_info::Span>, font: iced::Font) -> Element<'a, Message> {
     let t = theme::tokens();
-    let pieces: Vec<iced::widget::text::Span<'a, String>> = spans
+    let pieces: Vec<iced::widget::text::Span<'a, (String, String)>> = spans
         .into_iter()
         .map(|piece| {
+            let label = piece.link.is_some().then(|| piece.text.clone());
             let shown = span(piece.text);
             let shown = match piece.style {
                 Style::Plain => shown,
@@ -286,14 +302,17 @@ fn rich<'a>(spans: Vec<host_info::Span>, font: iced::Font) -> Element<'a, Messag
                 }),
                 Style::Code => shown.font(fonts::TERMINAL_FONT),
             };
-            match piece.link {
-                Some(url) => shown.link(url).underline(true).color(t.verdigris_text),
-                None => shown,
+            match (label, piece.link) {
+                (Some(label), Some(url)) => shown
+                    .link((label, url))
+                    .underline(true)
+                    .color(t.verdigris_text),
+                _ => shown,
             }
         })
         .collect();
-    rich_text::<String, Message, iced::Theme, iced::Renderer>(pieces)
-        .on_link_click(|url| Message::HostInfo(Msg::Open(url)))
+    rich_text::<(String, String), Message, iced::Theme, iced::Renderer>(pieces)
+        .on_link_click(|(text, url)| Message::HostInfo(Msg::Open(text, url)))
         .size(dim::font_ui())
         .font(font)
         .color(t.text)
@@ -443,15 +462,32 @@ mod tests {
         let _ = app.update(Message::Menu(menu::Message::Docs(id)));
         assert!(opened().is_empty());
         assert_eq!(names(&app.focused().info), ["Web servers"]);
-        let _ = app.update(Message::HostInfo(Msg::Open(
-            "https://docs.example.org/web".into(),
-        )));
+        let open = |app: &mut App, text: &str, url: &str| {
+            let _ = app.update(Message::HostInfo(Msg::Open(text.into(), url.into())));
+        };
+        open(
+            &mut app,
+            "https://docs.example.org/web",
+            "https://docs.example.org/web",
+        );
         assert_eq!(opened(), ["https://docs.example.org/web"]);
         // Only http(s) addresses ever reach the opener.
         for url in ["file:///etc/passwd", "javascript:alert(1)", "https://x y"] {
-            let _ = app.update(Message::HostInfo(Msg::Open(url.into())));
+            open(&mut app, "Wiki", url);
         }
         assert!(opened().is_empty());
+        assert!(app.w.link_confirm.is_none());
+        // A label that names another host, user information or a look-alike host asks first.
+        for (text, url) in [
+            ("wiki.example.org", "https://evil.example/"),
+            ("Wiki", "https://wiki.example.org@evil.example/"),
+            ("Wiki", "https://wіki.example.org/"),
+        ] {
+            open(&mut app, text, url);
+            assert!(opened().is_empty(), "{url}");
+            let pending = app.w.link_confirm.take().expect("a question");
+            assert_eq!(pending.uri, url);
+        }
     }
 
     #[test]
@@ -507,10 +543,27 @@ mod tests {
         std::fs::write(&path, FILE_TEXT).unwrap();
         let _ = app.update(Message::ConfigPoll);
         assert_eq!(names(&app.host_info), ["Web servers", "Database"]);
+        // An open card loses an entry that is gone from the file, with its links.
+        let id = host_pane(&mut app, "web-01");
+        app.pane_mut(id).unwrap().info = app.host_info_card(Some("web-01"));
+        assert_eq!(names(&app.focused().info), ["Web servers"]);
+        let without_web =
+            FILE_TEXT.replace("[[info]]\nname = \"Web servers\"", "[[x]]\nname = \"x\"");
+        std::fs::write(&path, &without_web).unwrap();
+        let _ = app.update(Message::ConfigPoll);
+        assert!(app.focused().info.is_empty(), "{:?}", app.focused().info);
         // An entry Patina cannot read is left out, with a notice.
         let bad = format!("{FILE_TEXT}\n[[info]]\nname = \"no hosts\"\ntext = \"x\"\n\n");
         std::fs::write(&path, bad).unwrap();
         let _ = app.update(Message::ConfigPoll);
+        assert_eq!(app.host_info.len(), 2);
+        assert!(
+            app.notices.iter().any(|n| n.contains("host-info.toml")),
+            "{:?}",
+            app.notices
+        );
+        // The same notice at the next start.
+        app = crate::test_env::app_with_config(&dir);
         assert_eq!(app.host_info.len(), 2);
         assert!(
             app.notices.iter().any(|n| n.contains("host-info.toml")),

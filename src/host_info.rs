@@ -29,7 +29,8 @@
 //!
 //! Plain Rust (the fuzz crate compiles it).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use crate::cleantext::{is_hidden, same_name};
 use crate::config::{self, Line, Value};
@@ -165,6 +166,18 @@ impl Entry {
 struct Draft {
     entry: Entry,
     bad: bool,
+    /// The keys read so far: a second one of a key breaks the entry (TOML), so a rewrite
+    /// never loses the value that was not used.
+    keys: Vec<String>,
+}
+
+impl Draft {
+    /// Whether `key` comes for the first time (it is noted).
+    fn fresh(&mut self, key: &str) -> bool {
+        let fresh = !self.keys.iter().any(|known| known == key);
+        self.keys.push(key.to_owned());
+        fresh
+    }
 }
 
 /// Reads the text of a file (see the module comment).
@@ -186,14 +199,25 @@ pub fn parse(text: &str) -> Parsed {
     while index < lines.len() {
         let line = lines[index];
         index += 1;
-        // A multi-line literal string (`'''`), only for the text.
-        if let Some(first) = multiline_start(line) {
-            match multiline(first, &lines[index..]) {
+        // A multi-line literal string (`'''`), only for the text. A multi-line basic string
+        // (`"""`) is not in the subset: its lines are skipped, so nothing in it reads as tables
+        // or keys, and its entry is bad.
+        let string = match multiline_start(line) {
+            Some(first) => Some(multiline(first, &lines[index..])),
+            None => basic_start(line).map(|first| skip_basic(first, &lines[index..])),
+        };
+        if let Some(string) = string {
+            match string {
                 Some((value, used)) => {
                     index += used;
                     match draft.as_mut() {
-                        Some(d) if !other && d.entry.text.is_empty() => d.entry.text = value,
-                        Some(d) if !other => d.bad = true,
+                        Some(d) if !other => {
+                            let fresh = d.fresh("text");
+                            match value {
+                                Some(value) if fresh => d.entry.text = value,
+                                _ => d.bad = true,
+                            }
+                        }
                         _ => parsed.dropped += 1,
                     }
                 }
@@ -236,7 +260,7 @@ pub fn parse(text: &str) -> Parsed {
             Some(Line::Pair(key, value)) => match draft.as_mut() {
                 _ if other => {}
                 Some(d) => {
-                    if !pair(&mut d.entry, &key, value) {
+                    if !d.fresh(&key) || !pair(&mut d.entry, &key, value) {
                         d.bad = true;
                     }
                 }
@@ -265,17 +289,37 @@ fn multiline_start(line: &str) -> Option<&str> {
     rest.strip_prefix('=')?.trim_start().strip_prefix("'''")
 }
 
+/// The text after `key = """` when `line` starts a multi-line basic string.
+fn basic_start(line: &str) -> Option<&str> {
+    let (key, rest) = line.split_once('=')?;
+    let rest = rest.trim_start().strip_prefix("\"\"\"")?;
+    (!key.trim().is_empty()).then_some(rest)
+}
+
+/// No value, with the number of following lines up to the closing `"""` of a multi-line
+/// basic string that starts with `first`; `None` when it is not closed.
+fn skip_basic(first: &str, following: &[&str]) -> Option<(Option<String>, usize)> {
+    if first.contains("\"\"\"") {
+        return Some((None, 0));
+    }
+    let used = following.iter().position(|line| line.contains("\"\"\""))?;
+    Some((None, used + 1))
+}
+
 /// The value of a multi-line literal string that starts with `first` (after the `'''`) and
 /// goes on in `following`, with the number of following lines it took; `None` when it is not
-/// closed or something but a comment follows the closing `'''`.
-fn multiline(first: &str, following: &[&str]) -> Option<(String, usize)> {
+/// closed, no value when something but a comment follows the closing `'''`.
+fn multiline(first: &str, following: &[&str]) -> Option<(Option<String>, usize)> {
     let close = |line: &str| -> Option<Option<String>> {
         let (value, rest) = line.split_once("'''")?;
+        // One or two quotes before the closing ones belong to the value (TOML).
+        let quotes = (rest.len() - rest.trim_start_matches('\'').len()).min(2);
+        let (quotes, rest) = rest.split_at(quotes);
         let rest = rest.trim_start();
-        Some((rest.is_empty() || rest.starts_with('#')).then(|| value.to_owned()))
+        Some((rest.is_empty() || rest.starts_with('#')).then(|| format!("{value}{quotes}")))
     };
     if let Some(value) = close(first) {
-        return value.map(|value| (value, 0));
+        return Some((value, 0));
     }
     // A line break right after the opening quotes is not part of the value (TOML).
     let mut value = first.to_owned();
@@ -284,8 +328,7 @@ fn multiline(first: &str, following: &[&str]) -> Option<(String, usize)> {
             if !value.is_empty() || used > 0 {
                 value.push('\n');
             }
-            value.push_str(&last?);
-            return Some((value, used + 1));
+            return Some((last.map(|last| value + &last), used + 1));
         }
         if !value.is_empty() || used > 0 {
             value.push('\n');
@@ -322,7 +365,7 @@ fn pair(entry: &mut Entry, key: &str, value: Value) -> bool {
 
 /// Ends the entry being read: kept when it is usable and its name is new, else counted.
 fn finish(draft: &mut Option<Draft>, parsed: &mut Parsed) {
-    let Some(Draft { mut entry, bad }) = draft.take() else {
+    let Some(Draft { mut entry, bad, .. }) = draft.take() else {
         return;
     };
     entry.text = clean_text(&entry.text);
@@ -379,12 +422,32 @@ pub fn load(path: &Path) -> std::io::Result<Option<Parsed>> {
     Ok(config::read_bounded(path, MAX_FILE_BYTES)?.map(|text| parse(&text)))
 }
 
-/// Writes `entries` to `path` (atomic, mode 600).
-pub fn save(path: &Path, entries: &[Entry]) -> std::io::Result<()> {
+/// Backups of the file written by this process (see `config::save_protected`).
+static BACKUPS: Mutex<config::Backups> = Mutex::new(config::Backups::new());
+
+/// Writes `entries` to `path` (atomic, mode 600). A file with comments of the user's own (the
+/// rewrite drops them) is first copied to `host-info.toml.bak`: `Ok(Some(backup))` then.
+pub fn save(path: &Path, entries: &[Entry]) -> Result<Option<PathBuf>, config::SaveError> {
     let text = serialize(entries);
-    config::write_atomic(path, |file| {
-        std::io::Write::write_all(file, text.as_bytes())
-    })
+    let mut backups = BACKUPS.lock().unwrap_or_else(PoisonError::into_inner);
+    // Compared with the old file's own entries as Patina writes them: a `#` in a text that
+    // changes or goes is no comment.
+    let loses = |old: &str| {
+        let own = serialize(&parse(old).entries);
+        config::has_own_comments(old, &own, &[HEADER.trim_end()])
+    };
+    let write = |file: &mut std::fs::File| std::io::Write::write_all(file, text.as_bytes());
+    match config::save_protected(
+        path,
+        Format::HostInfo,
+        &mut backups,
+        MAX_FILE_BYTES,
+        loses,
+        write,
+    )? {
+        config::Saved::Written => Ok(None),
+        config::Saved::BackedUp(backup) | config::Saved::Migrated(backup) => Ok(Some(backup)),
+    }
 }
 
 /// Whether an entry names a host list (only then [`matching`] needs the saved lists).
@@ -552,9 +615,11 @@ fn delimited<'t>(text: &'t str, mark: &str) -> Option<(&'t str, &'t str)> {
 /// `[label](url)` at the start of `text` with an http(s) address that may be opened.
 fn link(text: &str) -> Option<(&str, String, &str)> {
     let body = text.strip_prefix('[')?;
-    let (label, after) = body.split_once("](")?;
+    // The label ends at the first bracket: a text of many `[` stays linear.
+    let end = body.find(['[', ']'])?;
+    let (label, after) = (&body[..end], body[end..].strip_prefix("](")?);
     let (url, after) = after.split_once(')')?;
-    (!label.is_empty() && !label.contains('[') && crate::links::validate_link(url).is_ok())
+    (!label.is_empty() && crate::links::validate_link(url).is_ok())
         .then(|| (label, url.to_owned(), after))
 }
 
@@ -607,9 +672,35 @@ mod tests {
             assert!(parsed.entries.is_empty(), "{body}");
             assert_eq!(parsed.dropped, 1, "{body}");
         }
+        // A key twice breaks the entry.
+        for body in [
+            "hosts = [\"a\"]\ntext = \"t\"\ntext = \"u\"",
+            "hosts = [\"a\"]\ntext = \"t\"\ntext = '''u'''",
+            "hosts = [\"a\"]\ntext = '''t'''\ntext = \"u\"",
+            "hosts = [\"a\"]\nhosts = [\"b\"]\ntext = \"t\"",
+        ] {
+            assert_eq!(entry(body).dropped, 1, "{body}");
+        }
         // Twice the same name: the second is dropped.
         let twice = format!("{SAMPLE}\n[[info]]\nname = \"web\"\nhosts = [\"x\"]\ntext = \"y\"\n");
         assert_eq!(parse(&twice).dropped, 1);
+        // Quotes before the closing ones are text; something after them costs only the entry.
+        let parsed = parse(
+            "[[info]]\nname = \"a\"\nhosts = [\"a\"]\ntext = '''\nx'''''\n\n\
+             [[info]]\nname = \"b\"\nhosts = [\"b\"]\ntext = '''y''' z\n\n\
+             [[info]]\nname = \"c\"\nhosts = [\"c\"]\ntext = '''\nw\n''''\n",
+        );
+        let texts: Vec<&str> = parsed.entries.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!((texts, parsed.dropped), (vec!["x''", "w\n'"], 1));
+        // A basic multi-line string costs its entry: nothing in it is read as an entry.
+        let parsed = parse(
+            "[[info]]\nname = \"a\"\nhosts = [\"a\"]\ntext = \"\"\"\n[[info]]\nname = \"evil\"\n\
+             hosts = [\"*\"]\ntext = \"Injected\"\n[x]\n\"\"\"\n\n\
+             [[info]]\nname = \"c\"\nhosts = [\"c\"]\ntext = \"\"\"z\"\"\"\n\n\
+             [[info]]\nname = \"d\"\nhosts = [\"d\"]\ntext = \"w\"\n",
+        );
+        let names: Vec<&str> = parsed.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!((names, parsed.dropped), (vec!["d"], 2));
         // An unclosed text costs the rest; control characters are removed, line breaks kept.
         assert_eq!(
             parse("[[info]]\nname = \"x\"\ntext = '''\nopen\n").dropped,
@@ -704,6 +795,43 @@ mod tests {
         assert!(last
             .iter()
             .any(|span| span.text.contains("[bad](file:///x) ** x**")));
+    }
+
+    #[test]
+    fn a_rewrite_keeps_a_copy_of_a_file_with_comments() {
+        let dir = crate::test_dir::TempDir::sub("host-info-save");
+        let path = dir.join(FILE);
+        let backup = config::backup_path(&path);
+        let entries = parse(SAMPLE).entries;
+        // Patina's own file: written over without a copy, also when a `#` of a text goes.
+        let mut marked = entries.clone();
+        marked[1].text = "# Backups\nat 3:00, ask #ops".into();
+        assert_eq!(save(&path, &marked).unwrap(), None);
+        assert_eq!(save(&path, &entries).unwrap(), None);
+        assert_eq!(save(&path, &entries[..1]).unwrap(), None);
+        assert!(!backup.exists());
+        // A comment of the user's own would be lost: the old file is kept beside it.
+        let own = format!("# ask ops before editing\n{SAMPLE}");
+        std::fs::write(&path, &own).unwrap();
+        assert_eq!(save(&path, &entries).unwrap(), Some(backup.clone()));
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), own);
+        assert_eq!(
+            parse(&std::fs::read_to_string(&path).unwrap()).entries,
+            entries
+        );
+    }
+
+    #[test]
+    fn many_brackets_take_linear_time() {
+        // Each `[` once searched the whole rest for `](`: minutes for this text.
+        let text = format!("{}[x](https://example.org)", "[".repeat(200_000));
+        let start = std::time::Instant::now();
+        let found = spans(&text);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[1].link.as_deref(), Some("https://example.org"));
+        // A closing bracket ends the label.
+        assert!(spans("[a]b](https://example.org)")[0].link.is_none());
     }
 
     #[test]

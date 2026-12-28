@@ -19,7 +19,9 @@ beside a host stay as they are.)
 
 The browser opens only when you click a link (a link in the text, a link button,
 the menu or palette entry), only for `http` and `https` addresses, and never
-through a shell. In [presentation mode](presentation-mode.md) the texts and links
+through a shell. As for a link in the terminal, Patina asks first when a label
+names another host than the link, when the host has international characters,
+or when the address carries user information (`https://name@host`). In [presentation mode](presentation-mode.md) the texts and links
 are hidden; only the level and the name show.
 
 ## The file
@@ -52,7 +54,7 @@ links = ["Wiki https://wiki.example.org/web", "https://bookstack.example.org/boo
   characters; control and invisible characters are removed.
 - `links`: at most 16, each an `http` or `https` address, optionally after a
   label (`"Wiki https://…"`).
-- An entry that breaks a rule, or a table other than `[[info]]`, is left out
+- An entry that breaks a rule (a key given twice, too), or a table other than `[[info]]`, is left out
   and a notice says how many were; Patina never rewrites such a file. The file is read up to 256 KiB and 500
   entries.
 
@@ -62,4 +64,6 @@ Host info is a content type of the [team library](team-library.md): each entry
 is one file `host-info/<name>.toml` in the format above. "Add to library"
 offers your entries; a fetch shows what would change and applies only after
 your review, with conflicts per entry. A library never writes over a
-`host-info.toml` that has entries Patina cannot read.
+`host-info.toml` that has entries Patina cannot read. Comments are not kept when
+a library writes the file: one with comments of your own is first copied to
+`host-info.toml.bak`, as for the host lists.

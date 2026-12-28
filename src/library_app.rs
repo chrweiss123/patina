@@ -479,9 +479,7 @@ impl Local {
                     return Err(tr("Host info is not available here.").to_owned());
                 };
                 let at = replace.and_then(|old| entries.iter().position(|e| e.name == old));
-                if let Some(at) = at {
-                    entries.remove(at);
-                }
+                let old = at.map(|at| entries.remove(at));
                 let now = &*entries;
                 let taken = |name: &str| {
                     now.iter()
@@ -495,7 +493,16 @@ impl Local {
                     return Err(full());
                 }
                 let name = entry.name.clone();
-                entries.insert(at.unwrap_or(entries.len()), entry);
+                let place = at.unwrap_or(entries.len());
+                entries.insert(place, entry);
+                // A file over the reader's cap would be read as nothing at all.
+                if host_info::serialize(entries).len() as u64 > host_info::MAX_FILE_BYTES {
+                    entries.remove(place);
+                    if let Some(old) = old {
+                        entries.insert(place, old);
+                    }
+                    return Err(full());
+                }
                 self.info_changed = true;
                 Ok(name)
             }
@@ -753,8 +760,13 @@ fn write_files(local: &Local) -> Written {
         written.hosts = Some(file.lists.clone());
     }
     if let (true, Some((path, entries))) = (local.info_changed, &local.info) {
-        if host_info::save(path, entries).is_err() {
-            written.failed += 1;
+        match host_info::save(path, entries) {
+            Ok(Some(backup)) => written.notices.push(fill(
+                tr("host-info.toml had comments Patina could not keep; the previous version was saved as {path}."),
+                &[("path", &backup.display().to_string())],
+            )),
+            Ok(None) => {}
+            Err(_) => written.failed += 1,
         }
         written.info = true;
     }
