@@ -1173,7 +1173,8 @@ every key.
 - **Links open only on a click.** Only `http` and `https` addresses are kept
   (`links::validate_link`, checked again before opening); they open through the
   same opener as other links, as one argument without a shell. Nothing opens when
-  a card shows.
+  a card shows. A label that names another host, an international host name or
+  user information in the address asks first, as for a link in the terminal.
 - **Presentation mode** hides the texts and links of every entry (a note may hold
   anything); only the level and the name, masked as usual, show.
 
