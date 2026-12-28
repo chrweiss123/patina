@@ -16,7 +16,9 @@ Settings → Remote access → **Relays**:
    begins with `patina-relay://`.
 2. Paste the line into **Add a relay** and press **Add**. Patina connects, checks that the
    relay's identity is the one in the line (it is pinned from then on), redeems the one-time
-   code and keeps the **access key** it gets in the keyring.
+   code and keeps the **access key** it gets in the keyring. Adding a relay again with a new
+   line (a new access key) keeps this device's address there; a connection with the old key
+   that is still open is replaced at once.
 
 **Add by hand…** takes host, port, mode and the one-time code separately. Patina then fetches
 the relay's fingerprint and shows it; compare it with `patina-relay fingerprint` on the relay

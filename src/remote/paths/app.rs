@@ -202,8 +202,10 @@ fn rules() -> RemoteRules {
     crate::policy::current().remote.clone()
 }
 
-/// Redeems `code` at `relay` (pinned) and keeps the access key with a fresh address key.
-fn redeem(
+/// Redeems `code` at `relay` (pinned) and keeps the access key with the address key this
+/// device has there already, else a fresh one. Kept, the address and its takeover guard stay
+/// the same: a connection with the old access key that is still open is taken over at once.
+pub(super) fn redeem(
     connector: &dyn Connector,
     store: &dyn AccessStore,
     relay: Relay,
@@ -213,8 +215,15 @@ fn redeem(
     let (key, _outer) = connector
         .redeem(&relay, pq_only, code)
         .map_err(|e| e.message())?;
+    let credentials = match store.get(&relay.fingerprint, true) {
+        Ok(Some(old)) => Credentials {
+            access_key: key,
+            address_key: old.address_key,
+        },
+        _ => Credentials::new(key),
+    };
     store
-        .set(&relay.fingerprint, &Credentials::new(key))
+        .set(&relay.fingerprint, &credentials)
         .map_err(|e| e.message())?;
     Ok(relay)
 }
