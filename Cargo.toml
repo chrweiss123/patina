@@ -41,7 +41,7 @@ memchr = "2"
 # The patterns of rules (rules/pattern.rs): linear time, no backtracking (the meta engine with the
 # backtracker off). Already in the tree through alacritty_terminal.
 regex-automata = "0.4.19"
-ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 # One TLS stack for every HTTPS client (updater, plugins, plugin repositories, AI providers) and
 # the relay: rustls with the aws-lc-rs provider, the only one with the hybrid post-quantum groups
 # (updater::tls_config). TLS 1.2 stays for servers without TLS 1.3.

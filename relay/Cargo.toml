@@ -23,7 +23,7 @@ required-features = ["server"]
 # The relay protocol (frames, addresses, access keys, the relay identity).
 patina-link = { path = "../link" }
 # One async runtime for many idle connections; already in the tree of Patina.
-tokio = { optional = true, version = "1.55", default-features = false, features = ["rt-multi-thread", "net", "io-util", "time", "macros", "sync", "signal", "fs"] }
+tokio = { optional = true, version = "1.55", default-features = false, features = ["rt-multi-thread", "net", "io-util", "time", "macros", "sync", "signal"] }
 # TLS 1.3 only, with the aws-lc-rs provider: the only rustls provider with the hybrid
 # post-quantum groups (SECP384R1MLKEM1024, X25519MLKEM768) and ML-DSA certificates.
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
