@@ -12,7 +12,7 @@
 use super::archive::SignatureFiles;
 use super::valid_name;
 use crate::config::{parse_line, quote, Line, Value};
-use crate::i18n::{fill, tr};
+use crate::i18n::tr;
 
 /// The largest key store that is read.
 pub const MAX_KEYS_FILE: u64 = 256 << 10;
@@ -72,7 +72,7 @@ pub fn verify(sig: &SignatureFiles, manifest: &[u8], wasm: &[u8]) -> Result<Stri
     let key = key_line(&sig.public_key)?;
     let check = |what: &str, data: &[u8], signature: &str| {
         crate::updater::check_signature(&sig.public_key, data, signature)
-            .map_err(|error| fill(tr("{file}: {error}"), &[("file", what), ("error", &error)]))
+            .map_err(|error| format!("{what}: {error}"))
     };
     check(super::archive::MANIFEST, manifest, &sig.manifest_sig)?;
     let module = check(super::archive::WASM, wasm, &sig.wasm_sig)?;

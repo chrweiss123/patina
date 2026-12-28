@@ -503,18 +503,191 @@ pub(crate) mod tests {
     /// third argument), which hands it to `tr_in` for both languages, and both forms passed as
     /// literals to `count_text`.
     pub(crate) fn assert_translated(source: &str) {
+        let literals = tr_literals(source);
         let source = join_call_lines(source);
-        let literals = source
-            .split("tr(\"")
-            .skip(1)
-            .map(|part| &part[..part.find('"').expect("closing quote")]);
         let counts = [1, 2].map(|index| literal_arguments(&source, "count_text(", index));
         for key in literals
+            .iter()
+            .map(String::as_str)
             .chain(literal_arguments(&source, "bilingual_entry(", 2))
             .chain(counts.into_iter().flatten())
         {
             assert!(has_german(key), "missing German text: {key}");
         }
+    }
+
+    /// The decoded string literals passed straight to `tr(` (not `str(` or similar).
+    fn tr_literals(source: &str) -> Vec<String> {
+        string_literals(source)
+            .into_iter()
+            .filter(|(at, _)| {
+                source[..*at]
+                    .trim_end()
+                    .strip_suffix("tr(")
+                    .is_some_and(|before| {
+                        !before.ends_with(|c: char| c.is_alphanumeric() || c == '_')
+                    })
+            })
+            .map(|(_, text)| text)
+            .collect()
+    }
+
+    /// The string literals of Rust `source` (plain and raw), decoded, each with its byte
+    /// offset; comments, char literals and lifetimes are skipped.
+    pub(crate) fn string_literals(source: &str) -> Vec<(usize, String)> {
+        let bytes = source.as_bytes();
+        let mut found = Vec::new();
+        let mut at = 0;
+        while at < bytes.len() {
+            let rest = &bytes[at..];
+            let after_ident =
+                at > 0 && (bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_');
+            let hashes = rest.iter().skip(1).take_while(|&&b| b == b'#').count();
+            if rest.starts_with(b"//") {
+                at += rest.iter().position(|&b| b == b'\n').unwrap_or(rest.len());
+            } else if rest.starts_with(b"/*") {
+                let mut depth = 0;
+                while at < bytes.len() {
+                    if bytes[at..].starts_with(b"/*") {
+                        depth += 1;
+                        at += 2;
+                    } else if bytes[at..].starts_with(b"*/") {
+                        depth -= 1;
+                        at += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else {
+                        at += 1;
+                    }
+                }
+            } else if rest[0] == b'r' && !after_ident && rest.get(1 + hashes) == Some(&b'"') {
+                let body = at + 2 + hashes;
+                let end = format!("\"{}", "#".repeat(hashes));
+                let len = source[body..].find(&end).expect("raw string end");
+                found.push((at, source[body..body + len].to_owned()));
+                at = body + len + end.len();
+            } else if rest[0] == b'"' {
+                let mut text = String::new();
+                let mut i = at + 1;
+                loop {
+                    let c = source[i..].chars().next().expect("closing quote");
+                    i += c.len_utf8();
+                    match c {
+                        '"' => break,
+                        '\\' => {
+                            let escape = source[i..].chars().next().expect("escape");
+                            i += escape.len_utf8();
+                            match escape {
+                                'n' => text.push('\n'),
+                                't' => text.push('\t'),
+                                'r' => text.push('\r'),
+                                '0' => text.push('\0'),
+                                // A line continuation: the next line's indent is no text.
+                                '\n' => i = source.len() - source[i..].trim_start().len(),
+                                'u' => {
+                                    let end = i + source[i..].find('}').expect("escape end");
+                                    let code = u32::from_str_radix(&source[i + 1..end], 16);
+                                    text.extend(code.ok().and_then(char::from_u32));
+                                    i = end + 1;
+                                }
+                                'x' => {
+                                    let code = u8::from_str_radix(&source[i..i + 2], 16);
+                                    text.extend(code.ok().map(char::from));
+                                    i += 2;
+                                }
+                                other => text.push(other),
+                            }
+                        }
+                        c => text.push(c),
+                    }
+                }
+                found.push((at, text));
+                at = i;
+            } else if rest[0] == b'\'' {
+                // A char literal ('x', '\'', '\u{1F600}', 'ä') or a lifetime ('a).
+                let c = source[at + 1..].chars().next().unwrap_or(' ');
+                at += if c == '\\' {
+                    3 + source[at + 3..].find('\'').expect("char literal end") + 1
+                } else if source[at + 1 + c.len_utf8()..].starts_with('\'') {
+                    c.len_utf8() + 2
+                } else {
+                    1
+                };
+            } else {
+                at += source[at..].chars().next().map_or(1, char::len_utf8);
+            }
+        }
+        found
+    }
+
+    /// Every Rust file under `src/` except the catalogs and this file (whose tests use texts
+    /// that have no entry on purpose), read at test time so a new file needs no list entry.
+    pub(crate) fn tree() -> Vec<(std::path::PathBuf, String)> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut dirs = vec![root.clone()];
+        let mut files = Vec::new();
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).expect("source folder") {
+                let path = entry.expect("source entry").path();
+                if path.is_dir() {
+                    if path != root.join("i18n") {
+                        dirs.push(path);
+                    }
+                } else if path.extension().is_some_and(|ext| ext == "rs")
+                    && path != root.join("i18n.rs")
+                {
+                    let source = std::fs::read_to_string(&path).expect("source file");
+                    files.push((path, source));
+                }
+            }
+        }
+        assert!(files.len() > 100, "the source tree was not found");
+        files
+    }
+
+    #[test]
+    fn the_literal_scan_decodes_and_skips_what_is_no_text() {
+        let source =
+            "// \"comment\"\n/* \"block /* nested */ \" */ let a = '\"'; let b: &'a str = \
+                      tr(\"x \\\"q\\\" \\\n      y\"); f(r#\"raw \"x\"\"#, '\\'', \"ä\\u{e4}\");";
+        let texts: Vec<String> = string_literals(source)
+            .into_iter()
+            .map(|(_, t)| t)
+            .collect();
+        assert_eq!(texts, ["x \"q\" y", "raw \"x\"", "ää"]);
+        assert_eq!(tr_literals(source), ["x \"q\" y"]);
+        assert!(tr_literals("as_str(\"x\")").is_empty());
+    }
+
+    #[test]
+    fn every_german_entry_is_used() {
+        let mut used = std::collections::HashSet::new();
+        for (path, source) in tree() {
+            if path.ends_with("tests.rs")
+                || path.components().any(|part| part.as_os_str() == "tests")
+            {
+                continue;
+            }
+            let production = source
+                .find("\n#[cfg(test)]\nmod tests {")
+                .map_or(&source[..], |end| &source[..end]);
+            used.extend(
+                string_literals(production)
+                    .into_iter()
+                    .map(|(_, text)| text),
+            );
+        }
+        let unused: Vec<&str> = TABLES
+            .iter()
+            .flat_map(|table| table.iter())
+            .map(|(english, _)| *english)
+            .filter(|english| !used.contains(*english))
+            .collect();
+        assert!(
+            unused.is_empty(),
+            "German entries that no code uses: {unused:#?}"
+        );
     }
 
     /// The string literals passed as argument `index` (counted from 0) of the calls of `call`
@@ -595,170 +768,9 @@ pub(crate) mod tests {
 
     #[test]
     fn core_ui_texts_have_german_translations() {
-        // Texts passed to `tr()` as literals in these files.
-        for source in [
-            include_str!("updater.rs"),
-            include_str!("plugin_panel_app.rs"),
-            include_str!("plugin/ui.rs"),
-            include_str!("keyhelp.rs"),
-            include_str!("reopen.rs"),
-            include_str!("comfort_app.rs"),
-            include_str!("scrollback_io.rs"),
-            include_str!("bookmarks.rs"),
-            include_str!("update_check.rs"),
-            include_str!("search.rs"),
-            include_str!("settings_ui.rs"),
-            include_str!("settings_pages.rs"),
-            include_str!("settings_hosts.rs"),
-            include_str!("broadcast.rs"),
-            include_str!("hostdialog.rs"),
-            include_str!("picker.rs"),
-            include_str!("guard.rs"),
-            include_str!("palette.rs"),
-            include_str!("palette_entries.rs"),
-            include_str!("tabmenu.rs"),
-            include_str!("settings_layouts.rs"),
-            include_str!("settings_snippets.rs"),
-            include_str!("snippet_scope.rs"),
-            include_str!("settings_extras.rs"),
-            include_str!("settings_plugins.rs"),
-            include_str!("plugin_app.rs"),
-            include_str!("settings_plugins/form.rs"),
-            include_str!("settings_plugins/tiles.rs"),
-            include_str!("settings_plugins/repos.rs"),
-            include_str!("plugin_app/repos.rs"),
-            include_str!("plugin_app/file.rs"),
-            include_str!("plugin/file.rs"),
-            include_str!("plugin_app/trusted.rs"),
-            include_str!("settings_plugins/trust.rs"),
-            include_str!("plugin/settings.rs"),
-            include_str!("plugin/mod.rs"),
-            include_str!("plugin_display.rs"),
-            include_str!("plugin_display_app.rs"),
-            include_str!("plugin_rt.rs"),
-            include_str!("hostcopy.rs"),
-            include_str!("broadcast_menu.rs"),
-            include_str!("compare_card.rs"),
-            include_str!("compare_app.rs"),
-            include_str!("panename.rs"),
-            include_str!("done_notice.rs"),
-            include_str!("toast.rs"),
-            include_str!("policy.rs"),
-            include_str!("settings_policy.rs"),
-            include_str!("settings_rules.rs"),
-            include_str!("rule_form.rs"),
-            include_str!("rulelog.rs"),
-            include_str!("rules_editor_app.rs"),
-            include_str!("editor_app.rs"),
-            include_str!("settings_editor.rs"),
-            include_str!("editor/history.rs"),
-            include_str!("evidence_app.rs"),
-            include_str!("evidence_list.rs"),
-            include_str!("case_app.rs"),
-            include_str!("case_card.rs"),
-            include_str!("case/export.rs"),
-            include_str!("tmux_link.rs"),
-            include_str!("tmux_app.rs"),
-            include_str!("recovery_app.rs"),
-            include_str!("render_mode.rs"),
-            include_str!("sshmux.rs"),
-            include_str!("sshmux_app.rs"),
-            include_str!("group.rs"),
-            include_str!("table_card.rs"),
-            include_str!("watch.rs"),
-            include_str!("watch_card.rs"),
-            include_str!("watch_app.rs"),
-            include_str!("loghl/ioc.rs"),
-            include_str!("runbook.rs"),
-            include_str!("runbook_card.rs"),
-            include_str!("runbooks_app.rs"),
-            include_str!("sidebar.rs"),
-            include_str!("jobs.rs"),
-            include_str!("present_app.rs"),
-            include_str!("present_menu.rs"),
-            include_str!("present_settings.rs"),
-            include_str!("titlebar.rs"),
-            include_str!("workspaces.rs"),
-            include_str!("workspaces_app.rs"),
-            include_str!("settings_workspaces.rs"),
-            include_str!("git_app.rs"),
-            include_str!("cockpit.rs"),
-            include_str!("cockpit_app.rs"),
-            include_str!("hosts/ssh_resolve.rs"),
-            include_str!("sftp.rs"),
-            include_str!("files.rs"),
-            include_str!("files_app.rs"),
-            include_str!("graphics/paint.rs"),
-            include_str!("transfer_app.rs"),
-            include_str!("settings_ai.rs"),
-            include_str!("ai/chat_app.rs"),
-            include_str!("ai/client.rs"),
-            include_str!("ai/context.rs"),
-            include_str!("ai/gate.rs"),
-            include_str!("ai/keys.rs"),
-            include_str!("ai/log.rs"),
-            include_str!("ai/provider.rs"),
-            include_str!("ai/docs.rs"),
-            include_str!("ai/docs_card.rs"),
-            include_str!("ai/docs_app.rs"),
-            include_str!("ai/upload.rs"),
-            include_str!("ai/confluence_upload.rs"),
-            include_str!("ai/docs_confluence.rs"),
-            include_str!("ai/agent/app.rs"),
-            include_str!("ai/agent/folder.rs"),
-            include_str!("ai/agent/readonly.rs"),
-            include_str!("ai/levels.rs"),
-            include_str!("ai/levels_app.rs"),
-            include_str!("settings_ai_levels.rs"),
-            include_str!("semsearch_app.rs"),
-            include_str!("settings_search.rs"),
-            include_str!("dnd.rs"),
-            include_str!("dnd_app.rs"),
-            include_str!("password_app.rs"),
-            include_str!("conntype.rs"),
-            include_str!("serial.rs"),
-            include_str!("serial_port.rs"),
-            include_str!("serial_app.rs"),
-            include_str!("settings_conn.rs"),
-            include_str!("vpn_app.rs"),
-            include_str!("settings_vpn.rs"),
-            include_str!("vpn/allowed.rs"),
-            include_str!("vpn/conf.rs"),
-            include_str!("vpn/keys.rs"),
-            include_str!("vpn/ns.rs"),
-            include_str!("remote/devices/access.rs"),
-            include_str!("remote/devices/app.rs"),
-            include_str!("remote/devices/book.rs"),
-            include_str!("remote/devices/confirm.rs"),
-            include_str!("remote/devices/keys.rs"),
-            include_str!("remote/devices/page.rs"),
-            include_str!("remote/devices/pairing.rs"),
-            include_str!("remote/devices/policy.rs"),
-            include_str!("remote/paths/access.rs"),
-            include_str!("remote/paths/app.rs"),
-            include_str!("remote/paths/client.rs"),
-            include_str!("remote/paths/outgoing.rs"),
-            include_str!("remote/paths/page.rs"),
-            include_str!("remote/paths/policy.rs"),
-            include_str!("library/layout.rs"),
-            include_str!("library/manifest.rs"),
-            include_str!("library/allowed.rs"),
-            include_str!("library/git.rs"),
-            include_str!("library/mod.rs"),
-            include_str!("library_app.rs"),
-            include_str!("settings_library.rs"),
-            include_str!("hosts/extra.rs"),
-            include_str!("plugin/timer.rs"),
-            include_str!("plugin/form.rs"),
-            include_str!("plugin_form_view.rs"),
-            include_str!("remote/share/app.rs"),
-            include_str!("remote/share/hub.rs"),
-            include_str!("remote/share/status.rs"),
-            include_str!("remote/share/policy.rs"),
-            include_str!("remote/share/settings.rs"),
-            include_str!("remote/share/registry.rs"),
-        ] {
-            assert_translated(source);
+        // Texts passed to `tr()` as literals anywhere in the tree.
+        for (_, source) in tree() {
+            assert_translated(&source);
         }
         // The buttons of the restore offer reach `tr()` through `bar_button`.
         let recovery = join_call_lines(include_str!("recovery_app.rs"));

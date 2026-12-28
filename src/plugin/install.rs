@@ -278,7 +278,7 @@ fn write_keys(data_dir: &Path, keys: &KeyStore) -> io::Result<()> {
 pub fn inspect(file: &Path, data_dir: &Path) -> Result<Review, String> {
     let bytes = crate::config::read_capped_to(file, archive::MAX_ARCHIVE).map_err(|error| {
         fill(
-            tr("{file}: {error}"),
+            tr("Could not read {file}: {error}"),
             &[
                 ("file", &file.display().to_string()),
                 ("error", &error.to_string()),
@@ -510,7 +510,7 @@ fn read_text(path: &Path, max: usize) -> Result<String, String> {
             &[("file", &path.display().to_string())],
         )),
         Err(error) => Err(fill(
-            tr("{file}: {error}"),
+            tr("Could not read {file}: {error}"),
             &[
                 ("file", &path.display().to_string()),
                 ("error", &error.to_string()),
@@ -702,7 +702,7 @@ pub fn load_wasm(installed: &Installed, keys: &KeyStore) -> Result<Vec<u8>, Stri
     let path = dir.join(archive::WASM);
     let wasm = crate::config::read_capped_to(&path, archive::MAX_WASM as u64).map_err(|error| {
         fill(
-            tr("{file}: {error}"),
+            tr("Could not read {file}: {error}"),
             &[("file", archive::WASM), ("error", &error.to_string())],
         )
     })?;
