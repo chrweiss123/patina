@@ -462,7 +462,7 @@ fn fitted(
     limit: usize,
 ) -> Vec<u8> {
     loop {
-        let request = api::request_json_full(&call, api, lang, &Channels::new(), settings);
+        let request = api::request_json_git(&call, api, lang, &Channels::new(), settings, None);
         if request.len() <= limit {
             return request;
         }
