@@ -42,11 +42,15 @@ memchr = "2"
 # backtracker off). Already in the tree through alacritty_terminal.
 regex-automata = "0.4.19"
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# One TLS stack for every HTTPS client (updater, plugins, plugin repositories, AI providers) and
+# the relay: rustls with the aws-lc-rs provider, the only one with the hybrid post-quantum groups
+# (updater::tls_config). TLS 1.2 stays for servers without TLS 1.3.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 minisign-verify = "0.3.2"
-# SHA-256 of plugin files in plugin repositories (plugin/repo.rs); already in the tree through
-# rustls, the same version. Tests also make minisign-compatible Ed25519 signatures with it.
-ring = { version = "0.17.14", default-features = false }
+# The crypto of rustls, also for Patina's own hashes, HKDF and random bytes (plugin/repo.rs,
+# semsearch.rs, remote/paths/) and the Ed25519 test signatures. The AWS-LC that Cargo.lock pins,
+# never a system one (.cargo/config.toml); no OpenSSL.
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 serde_json = "1.0.157"
 serde = { version = "1.0.230", features = ["derive"] }
 png = "0.18.1"
@@ -78,10 +82,12 @@ zbus = { version = "=6.9.0", default-features = false, features = ["default-rt"]
 # The WireGuard protocol for the VPN of a pane (vpn/engine.rs only; not in the fuzz crate): only
 # its `noise` module (handshake, sessions, timers, cookies), no device, sockets or threads of
 # its own; Patina reads and writes the TUN device and the UDP sockets itself. BSD-3-Clause.
+# It still needs ring (unconditionally, for one constant-time comparison of its cookie MACs);
+# ring is no TLS or crypto provider anywhere in Patina (deny.toml allows it only under boringtun).
 boringtun = { version = "0.7.1", default-features = false }
 # The blocking client of the relay (relay/, same workspace) without its server part: TLS 1.3
-# with the hybrid post-quantum groups through rustls and aws-lc-rs, for relay connections only
-# (src/remote/paths/relay.rs); the rest of Patina keeps ring.
+# with only the hybrid post-quantum groups (with the default `outer_pq_only`) through rustls and
+# aws-lc-rs (src/remote/paths/relay.rs).
 patina-relay = { path = "relay", default-features = false }
 # The public roots for a reverse proxy in front of a relay; already in the tree through ureq.
 webpki-roots = "1.0.12"
@@ -100,8 +106,8 @@ qrcode = { version = "0.14.1", default-features = false }
 # Plugin modules for the tests of plugin_rt.rs, written in the WebAssembly text format.
 wat = "~1.236.1"
 # Certificates for the local HTTPS server of the plugin network tests (test_https.rs), made in
-# the test; ring as for rustls, no PEM.
-rcgen = { version = "=0.14.12", default-features = false, features = ["ring"] }
+# the test; aws-lc-rs as for rustls, no PEM.
+rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs"] }
 # A real relay on loopback for the tests of the relay connections (src/remote/paths/), and its
 # runtime; both already in the tree.
 patina-relay = { path = "relay" }

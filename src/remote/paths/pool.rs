@@ -63,7 +63,8 @@ impl Backoff {
         let factor = 1u32 << failures.saturating_sub(1).min(16);
         let base = self.first.saturating_mul(factor).min(self.max);
         let mut byte = [0u8; 1];
-        let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut byte);
+        let _ =
+            aws_lc_rs::rand::SecureRandom::fill(&aws_lc_rs::rand::SystemRandom::new(), &mut byte);
         base + base.mul_f64(f64::from(byte[0]) / 255.0 * 0.2)
     }
 }

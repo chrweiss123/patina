@@ -738,18 +738,29 @@ impl Timeouts {
     }
 }
 
-/// The TLS settings of every HTTPS client in Patina (the updater and `plugin_net`): rustls with
-/// ring, certificates checked against `roots`.
+/// The key exchange groups of every HTTPS client, the hybrid post-quantum ones first. The classical
+/// ones are only for servers without a hybrid group: TLS 1.3 signs the whole handshake, so a man
+/// in the middle cannot strip the hybrid groups from a server that has them.
+pub fn kx_groups() -> Vec<&'static dyn rustls::crypto::SupportedKxGroup> {
+    use rustls::crypto::aws_lc_rs::kx_group;
+    vec![
+        kx_group::X25519MLKEM768,
+        kx_group::SECP384R1MLKEM1024,
+        kx_group::X25519,
+        kx_group::SECP256R1,
+        kx_group::SECP384R1,
+    ]
+}
+
+/// The TLS settings of every HTTPS client in Patina (the updater, `plugin_net`, the plugin
+/// repositories and the AI providers): rustls with aws-lc-rs, given here and never taken from a
+/// process default, the groups of [`kx_groups`], certificates checked against `roots`.
 pub fn tls_config(roots: RootCerts) -> TlsConfig {
-    // ring offers no post-quantum algorithms; classic TLS 1.3/1.2 is enough here.
-    #[allow(
-        deprecated,
-        reason = "rustls deprecates ring for lacking post-quantum key exchange; see above"
-    )]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+    provider.kx_groups = kx_groups();
     TlsConfig::builder()
         .provider(TlsProvider::Rustls)
-        .unversioned_rustls_crypto_provider(provider)
+        .unversioned_rustls_crypto_provider(Arc::new(provider))
         .root_certs(roots)
         .build()
 }
@@ -1306,6 +1317,21 @@ mod tests {
     use super::*;
     use std::io::Read;
     use std::net::TcpListener;
+
+    #[test]
+    fn https_clients_offer_the_hybrid_groups_first() {
+        let names: Vec<_> = kx_groups().iter().map(|group| group.name()).collect();
+        assert_eq!(names[0], rustls::NamedGroup::X25519MLKEM768);
+        let hybrid = |name: &rustls::NamedGroup| {
+            matches!(
+                name,
+                rustls::NamedGroup::X25519MLKEM768 | rustls::NamedGroup::secp384r1MLKEM1024
+            )
+        };
+        let first_classical = names.iter().position(|name| !hybrid(name)).unwrap();
+        assert!(names[first_classical..].iter().all(|name| !hybrid(name)));
+        assert_eq!(first_classical, 2);
+    }
 
     // Throwaway key for tests only; signature over `DATA` with the comment "Patina v0.2.1".
     const TEST_KEY: &str = "untrusted comment: minisign public key: 3E2CE19AF54525E3\nRWTjJUX1muEsPlWrMx0FYz3O2gwRx6XtYSvHNKdvGx6Ln6gLjXHl/8qN\n";

@@ -2792,6 +2792,7 @@ name = "patina-fuzz"
 version = "0.0.0"
 dependencies = [
  "alacritty_terminal",
+ "aws-lc-rs",
  "flate2",
  "iced",
  "libc",
@@ -2806,7 +2807,6 @@ dependencies = [
  "polling",
  "qrcode",
  "regex-automata",
- "ring",
  "rustls",
  "serde",
  "serde_json",
@@ -3280,7 +3280,6 @@ dependencies = [
  "aws-lc-rs",
  "log",
  "once_cell",
- "ring",
  "rustls-pki-types",
  "rustls-webpki",
  "subtle",

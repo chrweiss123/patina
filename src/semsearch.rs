@@ -59,7 +59,7 @@ pub type History = Vec<(String, Vec<history::Entry>)>;
 
 /// 64 bits of the SHA-256 of `text`.
 pub fn fingerprint(text: &str) -> u64 {
-    let digest = ring::digest::digest(&ring::digest::SHA256, text.as_bytes());
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, text.as_bytes());
     let mut bytes = [0; 8];
     bytes.copy_from_slice(&digest.as_ref()[..8]);
     u64::from_le_bytes(bytes)

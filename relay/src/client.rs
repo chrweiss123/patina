@@ -580,6 +580,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_strict_client_offers_only_hybrid_groups_in_every_mode() {
+        let roots = Arc::new(rustls::RootCertStore::empty());
+        for mode in [
+            Mode::Tls,
+            Mode::Wss { path: "/r".into() },
+            Mode::Proxy {
+                path: "/r".into(),
+                roots,
+            },
+        ] {
+            let config = client_config(&mode, true).unwrap();
+            let groups = &config.crypto_provider().kx_groups;
+            assert!(!groups.is_empty());
+            assert!(groups.iter().all(|group| tls::is_pq(group.name())));
+        }
+    }
+
+    #[test]
     fn invitation_links_parse_strictly() {
         let fp = "ab12".repeat(16);
         let code = "abcd-efgh-ijkm-npqr-stuv-wxyz-2345-6789";

@@ -52,6 +52,8 @@ pub struct Seen {
     pub path: String,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// The key exchange group of the TLS handshake (`X25519MLKEM768`).
+    pub group: String,
 }
 
 pub struct Server {
@@ -101,11 +103,8 @@ impl Server {
                 leaf("localhost", other_params, &other_key)
             }
         };
-        #[allow(
-            deprecated,
-            reason = "rustls deprecates ring for lacking post-quantum key exchange; tests use what the client uses"
-        )]
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        // The provider's default groups, as a public server offers them.
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let config = rustls::ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .expect("TLS versions")
@@ -226,6 +225,11 @@ fn serve(
         path: path.clone(),
         headers,
         body: body.clone(),
+        group: tls
+            .conn
+            .negotiated_key_exchange_group()
+            .map(|group| format!("{:?}", group.name()))
+            .unwrap_or_default(),
     });
     let route = path.split('?').next().unwrap_or_default();
     let file = files.lock().unwrap().get(route).cloned();
