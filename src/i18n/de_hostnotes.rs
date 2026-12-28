@@ -15,4 +15,13 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "host-info.toml: {count} entries or lines could not be read and were left out.",
         "host-info.toml: {count} Einträge oder Zeilen konnten nicht gelesen werden und wurden ausgelassen.",
     ),
+    ("Open documentation", "Doku öffnen"),
+    (
+        "Only when the host info of the pane has links",
+        "Nur wenn die Host-Infos des Panes Links haben",
+    ),
+    (
+        "Opens the documentation links of the host",
+        "Öffnet die Doku-Links des Hosts",
+    ),
 ];

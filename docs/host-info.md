@@ -9,11 +9,16 @@ beside a host stay as they are.)
 - **When a host pane opens:** a card at the top right of the pane with every
   entry that fits the host, warnings first. The × closes it; it does not come
   back by itself.
+- **Context menu → "Open documentation"** (also in the
+  [command palette](command-palette.md)): with one link it opens that link in the
+  browser, with several the card shows them all to pick one. The entry is only
+  there when the host info of the pane has a link.
 - **[Host cockpit](host-cockpit.md):** a host with host info has an "Info" or
   "Warning" badge; the highlighted host (its host card) shows the notes and the
   link buttons.
 
-The browser opens only when you click a link (a link in the text or a link button), only for `http` and `https` addresses, and never
+The browser opens only when you click a link (a link in the text, a link button,
+the menu or palette entry), only for `http` and `https` addresses, and never
 through a shell. In [presentation mode](presentation-mode.md) the texts and links
 are hidden; only the level and the name show.
 

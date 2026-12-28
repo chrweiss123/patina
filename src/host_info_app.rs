@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Host info in the application (the file and its rules are `host_info.rs`): the card a host
-//! pane shows when it opens and the host card of the cockpit (`cockpit_app.rs` draws it with [`entries_view`]).
+//! pane shows when it opens, "Open documentation" (context menu and palette), and the host
+//! card of the cockpit (`cockpit_app.rs` draws it with [`entries_view`]).
 //!
 //! The file is read at the start, whenever it changes on disk (the config poll) and after a
-//! team library changed it. A link opens only on a click (a link of the text, a link button), always through `links::validate_link` and
+//! team library changed it. A link opens only on a click (a link of the text, a link button,
+//! the menu entry or the palette entry), always through `links::validate_link` and
 //! `App::open_link`, never through a shell. While presentation mode is on, the texts and
 //! links of every entry are hidden: a note may hold anything.
 
@@ -13,7 +15,7 @@ use std::sync::Arc;
 use iced::widget::{button, column, container, rich_text, row};
 use iced::{Element, Length, Task};
 
-use crate::host_info::{self, Block, Entry, Level, Style};
+use crate::host_info::{self, Block, Entry, Level, Link, Style};
 use crate::i18n::{count_text, tr};
 use crate::icons::{self, Glyph};
 use crate::overlay::{self, CardKind};
@@ -72,6 +74,19 @@ impl App {
             .collect()
     }
 
+    /// The entries of a pane: its host, the ssh/tsh in it, the host its prompt shows, its
+    /// tab's group (as for snippet scopes).
+    fn pane_host_info(&self, pane: PaneId) -> Vec<Entry> {
+        let Some((tab, pane)) = self.tab_and_pane(pane) else {
+            return Vec::new();
+        };
+        let target = self.scope_target(tab, pane);
+        if target.hosts.is_empty() && target.group.is_none() {
+            return Vec::new();
+        }
+        self.host_info_for(&target)
+    }
+
     /// The card for a host pane that opens now (empty: none).
     pub(crate) fn host_info_card(&self, host: Option<&str>) -> Vec<Entry> {
         match host {
@@ -100,6 +115,38 @@ impl App {
         if self.info_file.take_change().is_some() {
             self.host_info_reload();
         }
+    }
+
+    /// The pane `pane` for the context menu's "Open documentation", when its entries have a
+    /// link.
+    pub(crate) fn docs_menu_entry(&self, pane: PaneId) -> Option<PaneId> {
+        if self.host_info.is_empty() {
+            return None;
+        }
+        self.pane_host_info(pane)
+            .iter()
+            .any(|entry| !entry.links.is_empty())
+            .then_some(pane)
+    }
+
+    /// "Open documentation" for `pane`: its one link opens; with several, the card shows them
+    /// all to pick one.
+    pub(crate) fn host_docs(&mut self, pane: PaneId) -> Task<Message> {
+        let entries = self.pane_host_info(pane);
+        let links: Vec<&Link> = entries.iter().flat_map(|entry| &entry.links).collect();
+        match links.as_slice() {
+            [] => {}
+            [link] => {
+                let url = link.url.clone();
+                return self.host_info_message(Msg::Open(url));
+            }
+            _ => {
+                if let Some(pane) = self.any_pane_mut(pane) {
+                    pane.info = entries;
+                }
+            }
+        }
+        Task::none()
     }
 
     pub(crate) fn host_info_message(&mut self, msg: Msg) -> Task<Message> {
@@ -244,10 +291,13 @@ fn rich<'a>(spans: Vec<host_info::Span>, font: iced::Font) -> Element<'a, Messag
 mod tests {
     use std::cell::RefCell;
 
+    use iced::Point;
+
     use super::*;
     use crate::session::GridSize;
     use crate::test_env::app;
-    use crate::{cockpit_app, connection, hosts, sidebar};
+    use crate::view::ViewEvent;
+    use crate::{cockpit_app, connection, hosts, menu, sidebar};
 
     const FILE_TEXT: &str =
         "version = 1\n\n[[info]]\nname = \"Web servers\"\nhosts = [\"web-*\"]\n\
@@ -344,6 +394,51 @@ mod tests {
                 .any(|text| text.contains("Backups") || text.contains("Runbook")),
             "{shown:?}"
         );
+    }
+
+    #[test]
+    fn open_documentation_opens_the_one_link_or_shows_them_all() {
+        let mut app = app_with_info();
+        let right_click = |app: &mut App| {
+            let id = app.focused().id;
+            let _ = app.update(Message::View(
+                id,
+                ViewEvent::ContextMenu {
+                    position: Point::new(10.0, 20.0),
+                    block: None,
+                },
+            ));
+            app.w.menu.take().expect("the menu opens")
+        };
+        // A shell pane has no host info: no entry.
+        assert_eq!(right_click(&mut app).docs, None);
+        assert_eq!(app.docs_menu_entry(app.focused().id), None);
+
+        // One link: the menu entry opens it (a click), nothing else.
+        let id = host_pane(&mut app, "db1");
+        let state = right_click(&mut app);
+        assert_eq!(state.docs, Some(id));
+        assert!(menu::extras(&state)
+            .iter()
+            .any(|extra| extra.message == menu::Message::Docs(id)));
+        let _ = app.update(Message::Menu(menu::Message::Docs(id)));
+        assert_eq!(opened(), ["https://wiki.example.org/db"]);
+        assert!(app.focused().info.is_empty());
+
+        // Several links: the card shows them, nothing opens before a click on one.
+        let id = host_pane(&mut app, "web-7");
+        let _ = app.update(Message::Menu(menu::Message::Docs(id)));
+        assert!(opened().is_empty());
+        assert_eq!(names(&app.focused().info), ["Web servers"]);
+        let _ = app.update(Message::HostInfo(Msg::Open(
+            "https://docs.example.org/web".into(),
+        )));
+        assert_eq!(opened(), ["https://docs.example.org/web"]);
+        // Only http(s) addresses ever reach the opener.
+        for url in ["file:///etc/passwd", "javascript:alert(1)", "https://x y"] {
+            let _ = app.update(Message::HostInfo(Msg::Open(url.into())));
+        }
+        assert!(opened().is_empty());
     }
 
     #[test]

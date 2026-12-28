@@ -4156,6 +4156,7 @@ impl App {
             menu::Message::Share(pane) => {
                 self.share_message(remote::share::app::Msg::Open(Some(pane)))
             }
+            menu::Message::Docs(pane) => self.host_docs(pane),
             menu::Message::DisconnectShared(pane) => {
                 self.sharing_message(sshmux_app::Msg::Disconnect(pane))
             }
@@ -9560,6 +9561,7 @@ impl App {
             tmux: self.tmux_palette(),
             editor_history: self.palette_editor_history(),
             shared_connection: self.palette_shared_connection(),
+            host_docs: self.docs_menu_entry(self.focused().id).is_some(),
             watch: self.palette_watch(),
             remote_devices: self.remote_shells_devices(),
             tab: palette_entries::TabState {
@@ -9785,6 +9787,7 @@ impl App {
             Command::DisconnectShared => {
                 self.sharing_message(sshmux_app::Msg::Disconnect(self.focused().id))
             }
+            Command::HostDocs => self.host_docs(self.focused().id),
             Command::Watch => self.watch_message(watch_app::Msg::Open(self.focused().id)),
             Command::StopWatch => {
                 self.stop_watch(self.focused().id, watch::Stop::User);
