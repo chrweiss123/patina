@@ -25,6 +25,8 @@ local shells.
   workspace variables for new shells. Shells that already run keep what they
   were started with.
 * The active workspace is not remembered: after a restart none is active.
+  Renamed, it stays active; deleted, none is active (a workspace that gets its
+  name later is not active until you switch to it).
 
 ## Making and editing workspaces
 

@@ -3659,6 +3659,7 @@ impl App {
                         self.save_tunnels();
                     }
                     if workspaces_changed {
+                        self.follow_active_workspace(&old.workspaces);
                         self.save_workspaces();
                     }
                     self.save_config_and_layouts(&old);
