@@ -165,6 +165,18 @@ impl Entry {
 struct Draft {
     entry: Entry,
     bad: bool,
+    /// The keys read so far: a second one of a key breaks the entry (TOML), so a rewrite
+    /// never loses the value that was not used.
+    keys: Vec<String>,
+}
+
+impl Draft {
+    /// Whether `key` comes for the first time (it is noted).
+    fn fresh(&mut self, key: &str) -> bool {
+        let fresh = !self.keys.iter().any(|known| known == key);
+        self.keys.push(key.to_owned());
+        fresh
+    }
 }
 
 /// Reads the text of a file (see the module comment).
@@ -192,10 +204,13 @@ pub fn parse(text: &str) -> Parsed {
                 Some((value, used)) => {
                     index += used;
                     match draft.as_mut() {
-                        Some(d) if !other => match value {
-                            Some(value) if d.entry.text.is_empty() => d.entry.text = value,
-                            _ => d.bad = true,
-                        },
+                        Some(d) if !other => {
+                            let fresh = d.fresh("text");
+                            match value {
+                                Some(value) if fresh => d.entry.text = value,
+                                _ => d.bad = true,
+                            }
+                        }
                         _ => parsed.dropped += 1,
                     }
                 }
@@ -238,7 +253,7 @@ pub fn parse(text: &str) -> Parsed {
             Some(Line::Pair(key, value)) => match draft.as_mut() {
                 _ if other => {}
                 Some(d) => {
-                    if !pair(&mut d.entry, &key, value) {
+                    if !d.fresh(&key) || !pair(&mut d.entry, &key, value) {
                         d.bad = true;
                     }
                 }
@@ -326,7 +341,7 @@ fn pair(entry: &mut Entry, key: &str, value: Value) -> bool {
 
 /// Ends the entry being read: kept when it is usable and its name is new, else counted.
 fn finish(draft: &mut Option<Draft>, parsed: &mut Parsed) {
-    let Some(Draft { mut entry, bad }) = draft.take() else {
+    let Some(Draft { mut entry, bad, .. }) = draft.take() else {
         return;
     };
     entry.text = clean_text(&entry.text);
@@ -610,6 +625,15 @@ mod tests {
             let parsed = entry(body);
             assert!(parsed.entries.is_empty(), "{body}");
             assert_eq!(parsed.dropped, 1, "{body}");
+        }
+        // A key twice breaks the entry.
+        for body in [
+            "hosts = [\"a\"]\ntext = \"t\"\ntext = \"u\"",
+            "hosts = [\"a\"]\ntext = \"t\"\ntext = '''u'''",
+            "hosts = [\"a\"]\ntext = '''t'''\ntext = \"u\"",
+            "hosts = [\"a\"]\nhosts = [\"b\"]\ntext = \"t\"",
+        ] {
+            assert_eq!(entry(body).dropped, 1, "{body}");
         }
         // Twice the same name: the second is dropped.
         let twice = format!("{SAMPLE}\n[[info]]\nname = \"web\"\nhosts = [\"x\"]\ntext = \"y\"\n");
