@@ -1183,3 +1183,24 @@ fn more_panes_than_the_agent_takes_get_a_note() {
     ui(&mut app, Msg::Choose(panes[0], false));
     assert_eq!(reach_note(&app.w), None);
 }
+
+#[test]
+fn a_run_that_stops_at_its_limit_ends_autonomous_mode_too() {
+    let server = Server::start();
+    server.set_reply("Looking.");
+    let dir = TempDir::new();
+    let mut app = app_with(&server, &dir.join("state"));
+    ui(&mut app, Msg::Rights(Rights::Autonomous));
+    ui(&mut app, Msg::Autonomous(true));
+    start(&mut app, "why is the disk full?");
+    run_once(&mut app);
+    assert_eq!(app.agent_rights(), Rights::Autonomous);
+    // The next message would be one request too many: the run stops by itself, and the next
+    // run starts with the dialog again, as after Stop.
+    app.w.agent.run.as_mut().unwrap().rounds = MAX_ROUNDS;
+    ui(&mut app, Msg::Input("and now?".into()));
+    ui(&mut app, Msg::Submit);
+    assert_eq!(run(&app).phase, Phase::Stopped);
+    assert_eq!(app.agent_rights(), Rights::Confirm);
+    assert!(!app.agent_autonomous_any());
+}

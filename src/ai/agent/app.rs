@@ -462,7 +462,8 @@ impl App {
     /// Sends the run's conversation as the next request (through the gate).
     fn agent_send(&mut self) -> Task<Message> {
         let key = self.w.key;
-        let Some(run) = self.w.agent.run.as_mut() else {
+        let state = &mut self.w.agent;
+        let Some(run) = state.run.as_mut() else {
             return Task::none();
         };
         if run.rounds >= MAX_ROUNDS {
@@ -471,6 +472,7 @@ impl App {
                 &[("count", &MAX_ROUNDS.to_string())],
             )));
             run.phase = Phase::Stopped;
+            state.end_autonomous();
             return Task::none();
         }
         let bytes = context::size(&run.messages);
@@ -479,6 +481,7 @@ impl App {
                 tr("The conversation is too long; start a new run.").to_owned(),
             ));
             run.phase = Phase::Stopped;
+            state.end_autonomous();
             return Task::none();
         }
         let messages = run.messages.clone();
@@ -721,13 +724,7 @@ impl App {
     /// the agent, and the agent's command that still runs in the pane ([`App::agent_end`]).
     fn agent_stop(&mut self) -> Task<Message> {
         let state = &mut self.w.agent;
-        // Stop also ends autonomous mode: a new run starts with the dialog again.
-        if state.rights == Rights::Autonomous {
-            state.rights = Rights::Confirm;
-        }
-        state.autonomous_until = None;
-        state.autonomous_since = None;
-        state.confirm_autonomous = false;
+        state.end_autonomous();
         if let Some(cancel) = state.cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }

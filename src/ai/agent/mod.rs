@@ -339,6 +339,17 @@ impl State {
             .is_some_and(|run| run.works_in(pane) && run.phase != Phase::Stopped)
     }
 
+    /// Ends autonomous mode (Stop, or a run that stopped by itself): a new run starts with the
+    /// dialog again.
+    pub fn end_autonomous(&mut self) {
+        if self.rights == Rights::Autonomous {
+            self.rights = Rights::Confirm;
+        }
+        self.autonomous_until = None;
+        self.autonomous_since = None;
+        self.confirm_autonomous = false;
+    }
+
     /// The rights in force at `now`: the chosen ones as far as the policy allows
     /// (`forbidden`); autonomous only until its time is up, then as "Run after approval".
     pub fn rights_now(&self, forbidden: &[Rights], now: Instant) -> Rights {
