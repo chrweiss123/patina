@@ -710,7 +710,7 @@ impl App {
                     if let Some(done) = self.dnd_close() {
                         notice = format!("{notice} {done}");
                     }
-                    self.show_toast(notice);
+                    self.show_toast(self.present_text(notice));
                     return;
                 }
                 if card.session.as_ref().is_some_and(Shared::broken) {
@@ -1273,5 +1273,18 @@ mod tests {
         let host = app.present_text(card(&app).launch.title());
         assert!(!host.contains("10.20.30.40"), "{host}");
         let _ = app.view();
+        // A cancelled upload's notice is masked too (an error of the host may name it).
+        let gen = card(&app).gen;
+        app.w.dnd.card.as_mut().unwrap().stage = Stage::Stopping;
+        app.dnd_event(Event::Uploaded {
+            gen,
+            result: Ok(vec![(
+                0,
+                Err("The host refused: /srv/10.20.30.40/a.txt".into()),
+            )]),
+            stopped: true,
+        });
+        let toast = &app.w.toast.as_ref().unwrap().text;
+        assert!(!toast.contains("10.20.30.40"), "{toast}");
     }
 }
