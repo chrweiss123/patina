@@ -32,6 +32,8 @@ use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+/// The folder of the files below `<base>/patina`.
+pub const DIR_NAME: &str = "shell-integration";
 pub const BASH_SCRIPT: &str = include_str!("../assets/shell-integration/patina.bash");
 pub const ZSH_SCRIPT: &str = include_str!("../assets/shell-integration/patina.zsh");
 pub const FISH_SCRIPT: &str = include_str!("../assets/shell-integration/patina.fish");
@@ -165,7 +167,7 @@ pub struct Base {
 impl Base {
     /// The generated files below this folder (`patina/shell-integration`).
     pub fn files(&self) -> Option<Files> {
-        Files::in_dir(&self.path.join("patina").join("shell-integration"))
+        Files::in_dir(&self.path.join("patina").join(DIR_NAME))
     }
 }
 

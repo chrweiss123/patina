@@ -105,6 +105,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Die Sockets der lokalen Namensauflösung konnten im VPN-Namespace nicht verborgen werden.",
     ),
     (
+        "The sockets of tmux, screen, the session bus or Patina could not be hidden in the VPN namespace.",
+        "Die Sockets von tmux, screen, dem Sitzungsbus oder Patina konnten im VPN-Namespace nicht verborgen werden.",
+    ),
+    (
         "The VPN helper got arguments it does not understand.",
         "Der VPN-Helfer hat unverständliche Argumente bekommen.",
     ),

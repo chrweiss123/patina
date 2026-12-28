@@ -154,6 +154,8 @@ pub enum Failure {
     Route,
     /// The sockets of local resolvers could not be hidden (a lookup could go around the tunnel).
     Resolvers,
+    /// The sockets of local servers (tmux, screen, the session bus, Patina) could not be hidden.
+    Sockets,
     /// The helper got arguments it does not understand (a Patina of another version?).
     Arguments,
     /// The helper did not answer in time, or its socket broke.
@@ -171,6 +173,7 @@ impl Failure {
             Failure::Address => "address",
             Failure::Route => "route",
             Failure::Resolvers => "resolvers",
+            Failure::Sockets => "sockets",
             Failure::Arguments => "arguments",
             Failure::NoReport => "noreport",
         }
@@ -186,6 +189,7 @@ impl Failure {
             Failure::Address,
             Failure::Route,
             Failure::Resolvers,
+            Failure::Sockets,
             Failure::Arguments,
         ]
         .into_iter()
@@ -204,6 +208,7 @@ impl Failure {
             Failure::Address => tr("An address of the profile could not be set on the tunnel device."),
             Failure::Route => tr("A route of the profile could not be set."),
             Failure::Resolvers => tr("The sockets of local name resolvers could not be hidden in the VPN namespace."),
+            Failure::Sockets => tr("The sockets of tmux, screen, the session bus or Patina could not be hidden in the VPN namespace."),
             Failure::Arguments => tr("The VPN helper got arguments it does not understand."),
             Failure::NoReport => tr("The VPN helper did not report back."),
         }
@@ -293,9 +298,8 @@ pub fn run_from_args(mut args: impl Iterator<Item = OsString>) -> Option<i32> {
             drop(device);
             drop(socket);
             // `exec` only returns on an error.
-            let error = std::os::unix::process::CommandExt::exec(
-                std::process::Command::new(&program).args(&rest),
-            );
+            let error =
+                std::os::unix::process::CommandExt::exec(&mut shell_command(&program, &rest));
             let _ = writeln!(io::stderr(), "patina: {error}");
             Some(127)
         }
@@ -344,15 +348,12 @@ fn enter_with(setup: &Setup, flags: libc::c_int) -> Result<(OwnedFd, Vec<Warning
             Failure::NoUserNamespaces
         });
     }
-    // The same user and group inside, so files keep their owner; `setgroups` must be denied
-    // before an unprivileged process may write the group map.
-    let write = |path: &str, text: String| std::fs::write(path, text).map_err(|_| Failure::Maps);
-    write("/proc/self/setgroups", "deny".into())?;
-    write("/proc/self/uid_map", format!("{uid} {uid} 1"))?;
-    write("/proc/self/gid_map", format!("{gid} {gid} 1"))?;
+    map_user(uid, gid)?;
     let mut warnings = Vec::new();
     // Fatal, unlike the resolv.conf: a resolver outside would answer for the pane.
     let hidden = hide_resolvers().map_err(|_| Failure::Resolvers)?;
+    // Fatal too: a server outside would run the pane's commands or connections past the tunnel.
+    hide_local_servers(&Local::from_env(uid)).map_err(|_| Failure::Sockets)?;
     if setup_dns(setup, resolv_target, &hidden).is_err() {
         warnings.push(Warning::Dns);
     }
@@ -413,6 +414,136 @@ fn enter_with(setup: &Setup, flags: libc::c_int) -> Result<(OwnedFd, Vec<Warning
     Ok((device, warnings))
 }
 
+/// The same user and group inside, so files keep their owner; `setgroups` must be denied
+/// before an unprivileged process may write the group map.
+fn map_user(uid: libc::uid_t, gid: libc::gid_t) -> Result<(), Failure> {
+    let write = |path: &str, text: String| std::fs::write(path, text).map_err(|_| Failure::Maps);
+    write("/proc/self/setgroups", "deny".into())?;
+    write("/proc/self/uid_map", format!("{uid} {uid} 1"))?;
+    write("/proc/self/gid_map", format!("{gid} {gid} 1"))
+}
+
+/// Where local servers keep the sockets through which a program in the pane would reach a
+/// shell or a connection outside the namespace (from the helper's environment).
+#[derive(Clone, Debug, Default)]
+struct Local {
+    uid: libc::uid_t,
+    /// The folders that hold tmux's `tmux-<uid>`: `/tmp` and `$TMUX_TMPDIR`.
+    tmux: Vec<PathBuf>,
+    /// screen's socket folders: `/run/screen`, `/var/run/screen`, `~/.screen`, `$SCREENDIR`.
+    screen: Vec<PathBuf>,
+    /// `$XDG_RUNTIME_DIR`: Patina's folder (its instance socket, the session service) and
+    /// the session bus.
+    runtime: Option<PathBuf>,
+}
+
+impl Local {
+    fn from_env(uid: libc::uid_t) -> Local {
+        let env = |name: &str| {
+            std::env::var_os(name)
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+        };
+        let mut screen = vec![
+            PathBuf::from("/run/screen"),
+            PathBuf::from("/var/run/screen"),
+        ];
+        screen.extend(env("HOME").map(|home| home.join(".screen")));
+        screen.extend(env("SCREENDIR"));
+        Local {
+            uid,
+            // Tests never create `/tmp/tmux-<uid>` on the real system.
+            tmux: std::iter::once(PathBuf::from("/tmp"))
+                .filter(|_| !cfg!(test))
+                .chain(env("TMUX_TMPDIR"))
+                .collect(),
+            screen,
+            runtime: env("XDG_RUNTIME_DIR"),
+        }
+    }
+}
+
+/// An empty private tmpfs over `dir`, only inside the new mount namespace.
+fn hide_dir(dir: &Path) -> io::Result<()> {
+    mount(
+        Some(b"tmpfs"),
+        dir,
+        Some("tmpfs"),
+        libc::MS_NOSUID | libc::MS_NODEV,
+        Some("mode=0700"),
+    )
+}
+
+/// Hides the sockets of [`Local`]: a tmux or screen server started outside (whose shells run
+/// outside), Patina's own folder (a new window, the session service) and the session bus
+/// (programs it starts). The shell integration in Patina's folder stays visible.
+fn hide_local_servers(local: &Local) -> io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+    let mut hidden: Vec<PathBuf> = Vec::new();
+    let mut hide = |dir: PathBuf| -> io::Result<()> {
+        if !hidden.contains(&dir) {
+            hide_dir(&dir)?;
+            hidden.push(dir);
+        }
+        Ok(())
+    };
+    // tmux's folder is created when missing, so a server started outside later is hidden too;
+    // one that is not a private folder of this user tmux refuses anyway.
+    for base in &local.tmux {
+        let dir = base.join(format!("tmux-{}", local.uid));
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            // No such base folder: tmux outside cannot use it either.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        }
+        let meta = std::fs::symlink_metadata(&dir)?;
+        if meta.is_dir() && meta.uid() == local.uid {
+            hide(std::fs::canonicalize(&dir)?)?;
+        }
+    }
+    for dir in &local.screen {
+        if let Ok(real) = std::fs::canonicalize(dir) {
+            if real.is_dir() {
+                hide(real)?;
+            }
+        }
+    }
+    let Some(runtime) = &local.runtime else {
+        return Ok(());
+    };
+    let own = runtime.join("patina");
+    if std::fs::symlink_metadata(&own).is_ok_and(|meta| meta.is_dir()) {
+        // Held open before the folder is hidden, then put back in the empty one.
+        let integration = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(own.join(crate::shellint::DIR_NAME))
+            .ok();
+        hide(own.clone())?;
+        if let Some(integration) = integration {
+            let target = own.join(crate::shellint::DIR_NAME);
+            std::fs::DirBuilder::new().mode(0o700).create(&target)?;
+            let source = format!("/proc/self/fd/{}", integration.as_raw_fd());
+            mount(Some(source.as_bytes()), &target, None, libc::MS_BIND, None)?;
+        }
+    }
+    let bus = runtime.join("bus");
+    if std::fs::symlink_metadata(&bus).is_ok_and(|meta| !meta.is_dir()) {
+        // A socket is no folder: /dev/null over it, where a connect finds no socket.
+        mount(Some(b"/dev/null"), &bus, None, libc::MS_BIND, None)?;
+    }
+    Ok(())
+}
+
+/// The shell, as the helper becomes it: without the address of the session bus outside.
+fn shell_command(program: &OsString, rest: &[OsString]) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    command.args(rest).env_remove("DBUS_SESSION_BUS_ADDRESS");
+    command
+}
+
 /// The file `/etc/resolv.conf` stands for (it is often a link), before anything is hidden.
 fn resolv_target() -> Option<PathBuf> {
     let link = Path::new("/etc/resolv.conf");
@@ -440,7 +571,13 @@ const RESOLVER_SOCKETS: [&str; 4] = [
 /// mount namespace; the folders hidden.
 fn hide_resolvers() -> io::Result<Vec<PathBuf>> {
     // Nothing of this may reach the mounts outside.
-    mount(None, Path::new("/"), None, libc::MS_REC | libc::MS_PRIVATE)?;
+    mount(
+        None,
+        Path::new("/"),
+        None,
+        libc::MS_REC | libc::MS_PRIVATE,
+        None,
+    )?;
     let mut hidden = Vec::new();
     for dir in RESOLVER_SOCKETS {
         let dir = Path::new(dir);
@@ -451,6 +588,7 @@ fn hide_resolvers() -> io::Result<Vec<PathBuf>> {
                     &real,
                     Some("tmpfs"),
                     libc::MS_NOSUID | libc::MS_NODEV,
+                    None,
                 )?;
                 hidden.push(real);
             }
@@ -489,6 +627,7 @@ fn setup_dns(setup: &Setup, target: Option<PathBuf>, hidden: &[PathBuf]) -> io::
             &target,
             None,
             libc::MS_BIND,
+            None,
         )
     })();
     let _ = std::fs::remove_file(&own);
@@ -500,6 +639,7 @@ fn mount(
     target: &Path,
     kind: Option<&str>,
     flags: libc::c_ulong,
+    data: Option<&str>,
 ) -> io::Result<()> {
     let c = |bytes: &[u8]| {
         CString::new(bytes).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
@@ -507,6 +647,7 @@ fn mount(
     let source = source.map(c).transpose()?;
     let target = c(target.as_os_str().as_bytes())?;
     let kind = kind.map(|k| c(k.as_bytes())).transpose()?;
+    let data = data.map(|d| c(d.as_bytes())).transpose()?;
     let ptr = |s: &Option<CString>| s.as_ref().map_or(std::ptr::null(), |s| s.as_ptr());
     // SAFETY: the strings live for the call; null pointers are allowed for source and type.
     let result = unsafe {
@@ -515,7 +656,7 @@ fn mount(
             target.as_ptr(),
             ptr(&kind),
             flags,
-            std::ptr::null(),
+            ptr(&data).cast(),
         )
     };
     if result == 0 {
@@ -923,6 +1064,87 @@ mod tests {
                 },
             );
         assert_eq!(code, 0);
+    }
+
+    /// Inside, the sockets of a tmux server, the session bus and Patina's folder outside are
+    /// hidden; the shell integration stays readable; outside, everything stays.
+    #[test]
+    fn local_servers_outside_are_hidden_in_the_namespace() {
+        use std::os::unix::net::{UnixListener, UnixStream};
+        if !namespaces_work() {
+            eprintln!(
+                "skipped: unprivileged user namespaces or /dev/net/tun are not available here"
+            );
+            return;
+        }
+        let dir = crate::test_dir::TempDir::new();
+        let uid = crate::shellint::effective_uid();
+        let (tmux_base, runtime, screen) = (
+            dir.path().join("tmp"),
+            dir.path().join("run"),
+            dir.path().join("screen"),
+        );
+        let integration = runtime.join("patina").join(crate::shellint::DIR_NAME);
+        let tmux = tmux_base.join(format!("tmux-{uid}"));
+        for folder in [&tmux, &integration, &screen] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(integration.join("patina.bash"), "# integration\n").unwrap();
+        let _tmux = UnixListener::bind(tmux.join("default")).unwrap();
+        let _bus = UnixListener::bind(runtime.join("bus")).unwrap();
+        let _patina = UnixListener::bind(runtime.join("patina").join("socket")).unwrap();
+        let _screen = UnixListener::bind(screen.join("1.pts-0.host")).unwrap();
+        let local = Local {
+            uid,
+            tmux: vec![tmux_base.clone(), dir.path().join("missing")],
+            screen: vec![screen.clone()],
+            runtime: Some(runtime.clone()),
+        };
+        let (gid, (tmux_c, runtime_c, screen_c)) = (
+            // SAFETY: getgid cannot fail.
+            unsafe { libc::getgid() },
+            (tmux.clone(), runtime.clone(), screen.clone()),
+        );
+        let code = in_child(move || {
+            // SAFETY: plain system call without pointers, in the single-threaded child.
+            let flags = libc::CLONE_NEWUSER | libc::CLONE_NEWNET | libc::CLONE_NEWNS;
+            if unsafe { libc::unshare(flags) } != 0 || map_user(uid, gid).is_err() {
+                return 10;
+            }
+            if hide_resolvers().is_err() || hide_local_servers(&local).is_err() {
+                return 11;
+            }
+            for socket in [
+                tmux_c.join("default"),
+                runtime_c.join("bus"),
+                runtime_c.join("patina").join("socket"),
+                screen_c.join("1.pts-0.host"),
+            ] {
+                if UnixStream::connect(&socket).is_ok() {
+                    return 12;
+                }
+            }
+            let kept = runtime_c
+                .join("patina")
+                .join(crate::shellint::DIR_NAME)
+                .join("patina.bash");
+            if std::fs::read_to_string(kept).ok().as_deref() != Some("# integration\n") {
+                return 13;
+            }
+            0
+        });
+        assert_eq!(code, 0);
+        assert!(UnixStream::connect(tmux.join("default")).is_ok());
+        assert!(UnixStream::connect(runtime.join("bus")).is_ok());
+    }
+
+    #[test]
+    fn the_shell_gets_no_session_bus_address() {
+        let command = shell_command(&"bash".into(), &["-l".into()]);
+        assert!(command
+            .get_envs()
+            .any(|(key, value)| key == "DBUS_SESSION_BUS_ADDRESS" && value.is_none()));
+        assert_eq!(command.get_args().collect::<Vec<_>>(), ["-l"]);
     }
 
     #[test]
