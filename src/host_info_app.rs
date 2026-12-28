@@ -33,8 +33,8 @@ const CARD_WIDTH: f32 = 440.0;
 pub enum Msg {
     /// Close the card of the pane.
     Close(PaneId),
-    /// Open a link of an entry (a click on it).
-    Open(String),
+    /// Open a link of an entry (a click on it): what it shows and its address.
+    Open(String, String),
 }
 
 /// The entries of the file at `path` that Patina can use, with how many it dropped (none
@@ -154,8 +154,8 @@ impl App {
         match links.as_slice() {
             [] => {}
             [link] => {
-                let url = link.url.clone();
-                return self.host_info_message(Msg::Open(url));
+                let open = Msg::Open(link.shown().to_owned(), link.url.clone());
+                return self.host_info_message(open);
             }
             _ => {
                 if let Some(pane) = self.any_pane_mut(pane) {
@@ -173,12 +173,9 @@ impl App {
                     pane.info.clear();
                 }
             }
-            Msg::Open(url) => {
-                // Checked again: the address came through the view.
-                if crate::links::validate_link(&url).is_ok() {
-                    self.open_link(&url);
-                }
-            }
+            // As a link in the terminal: checked again (it came through the view), and a text
+            // that claims another host, a look-alike host or user information asks first.
+            Msg::Open(text, url) => self.open_hyperlink(&text, &text, &url, false),
         }
         Task::none()
     }
@@ -234,7 +231,10 @@ fn entry_view(entry: &Entry) -> Element<'_, Message> {
         parts.push(overlay::compact_action(
             link.shown().to_owned(),
             ButtonKind::Secondary,
-            Some(Message::HostInfo(Msg::Open(link.url.clone()))),
+            Some(Message::HostInfo(Msg::Open(
+                link.shown().to_owned(),
+                link.url.clone(),
+            ))),
         ));
     }
     column(parts).spacing(dim::space_xs()).into()
@@ -273,9 +273,10 @@ fn block_view<'a>(block: Block) -> Element<'a, Message> {
 /// A paragraph of styled pieces; a link opens on a click.
 fn rich<'a>(spans: Vec<host_info::Span>, font: iced::Font) -> Element<'a, Message> {
     let t = theme::tokens();
-    let pieces: Vec<iced::widget::text::Span<'a, String>> = spans
+    let pieces: Vec<iced::widget::text::Span<'a, (String, String)>> = spans
         .into_iter()
         .map(|piece| {
+            let label = piece.link.is_some().then(|| piece.text.clone());
             let shown = span(piece.text);
             let shown = match piece.style {
                 Style::Plain => shown,
@@ -286,14 +287,17 @@ fn rich<'a>(spans: Vec<host_info::Span>, font: iced::Font) -> Element<'a, Messag
                 }),
                 Style::Code => shown.font(fonts::TERMINAL_FONT),
             };
-            match piece.link {
-                Some(url) => shown.link(url).underline(true).color(t.verdigris_text),
-                None => shown,
+            match (label, piece.link) {
+                (Some(label), Some(url)) => shown
+                    .link((label, url))
+                    .underline(true)
+                    .color(t.verdigris_text),
+                _ => shown,
             }
         })
         .collect();
-    rich_text::<String, Message, iced::Theme, iced::Renderer>(pieces)
-        .on_link_click(|url| Message::HostInfo(Msg::Open(url)))
+    rich_text::<(String, String), Message, iced::Theme, iced::Renderer>(pieces)
+        .on_link_click(|(text, url)| Message::HostInfo(Msg::Open(text, url)))
         .size(dim::font_ui())
         .font(font)
         .color(t.text)
@@ -443,15 +447,32 @@ mod tests {
         let _ = app.update(Message::Menu(menu::Message::Docs(id)));
         assert!(opened().is_empty());
         assert_eq!(names(&app.focused().info), ["Web servers"]);
-        let _ = app.update(Message::HostInfo(Msg::Open(
-            "https://docs.example.org/web".into(),
-        )));
+        let open = |app: &mut App, text: &str, url: &str| {
+            let _ = app.update(Message::HostInfo(Msg::Open(text.into(), url.into())));
+        };
+        open(
+            &mut app,
+            "https://docs.example.org/web",
+            "https://docs.example.org/web",
+        );
         assert_eq!(opened(), ["https://docs.example.org/web"]);
         // Only http(s) addresses ever reach the opener.
         for url in ["file:///etc/passwd", "javascript:alert(1)", "https://x y"] {
-            let _ = app.update(Message::HostInfo(Msg::Open(url.into())));
+            open(&mut app, "Wiki", url);
         }
         assert!(opened().is_empty());
+        assert!(app.w.link_confirm.is_none());
+        // A label that names another host, user information or a look-alike host asks first.
+        for (text, url) in [
+            ("wiki.example.org", "https://evil.example/"),
+            ("Wiki", "https://wiki.example.org@evil.example/"),
+            ("Wiki", "https://wіki.example.org/"),
+        ] {
+            open(&mut app, text, url);
+            assert!(opened().is_empty(), "{url}");
+            let pending = app.w.link_confirm.take().expect("a question");
+            assert_eq!(pending.uri, url);
+        }
     }
 
     #[test]
