@@ -122,6 +122,24 @@ impl RemoteRules {
         }
     }
 
+    /// Whether `relay`, whose fingerprint is not known yet, may be contacted to fetch it:
+    /// [`check_relay`](Self::check_relay) by host; a list with fingerprints decides at "Add".
+    pub fn check_probe(&self, relay: &Relay) -> Result<(), Refusal> {
+        if !self.enabled {
+            return Err(Refusal::Disabled);
+        }
+        let by_host =
+            |entry: &String| RelayFingerprint::parse(entry).is_none() && names(entry, relay);
+        if self.forbidden.iter().any(by_host) {
+            return Err(Refusal::Relay);
+        }
+        let fingerprint = |entry: &String| RelayFingerprint::parse(entry).is_some();
+        match &self.relays {
+            Some(list) if !list.iter().any(|e| by_host(e) || fingerprint(e)) => Err(Refusal::Relay),
+            _ => Ok(()),
+        }
+    }
+
     /// Whether the direct path may be switched on.
     pub fn check_direct(&self) -> Result<(), Refusal> {
         if !self.enabled {
@@ -259,6 +277,24 @@ mod tests {
         );
         assert!(rules.is_preset("office"));
         assert!(rules.summary().len() >= 5);
+    }
+
+    #[test]
+    fn fetching_a_fingerprint_contacts_no_relay_the_policy_rules_out() {
+        let rules = |text: &str| parse(text).policy.remote;
+        let mut bad = relay("bad");
+        bad.host = "bad.example".into();
+        let forbidden = rules("[remote]\nforbidden_relays = [\"BAD.example\"]\n");
+        assert_eq!(forbidden.check_probe(&bad), Err(Refusal::Relay));
+        assert_eq!(forbidden.check_probe(&relay("a")), Ok(()));
+        // Only hosts listed: another host is not contacted.
+        let hosts = rules("[remote]\nrelays = [\"relay.corp.example\"]\n");
+        assert_eq!(hosts.check_probe(&bad), Err(Refusal::Relay));
+        // Fingerprints listed: the fingerprint decides after the fetch, at "Add".
+        let prints = rules(&format!("[remote]\nrelays = [\"{FP}\"]\n"));
+        assert_eq!(prints.check_probe(&bad), Ok(()));
+        let off = rules("[remote]\nenabled = false\n");
+        assert_eq!(off.check_probe(&relay("a")), Err(Refusal::Disabled));
     }
 
     #[test]

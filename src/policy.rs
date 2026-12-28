@@ -455,7 +455,8 @@ impl Policy {
     /// The strictest settings (a trusted file that cannot be used): no plugins, every right
     /// denied, no servers, no automatic runs, no rules from plugins, no update checks, no SSH
     /// tunnels, no input history, no evidence logs, no kept shells, no shared ssh connections, no
-    /// tmux integration, no AI requests, no pane VPN, no remote access or sharing, no team library.
+    /// tmux integration, no AI assistant, no pane VPN, no remote access or sharing (a security
+    /// key required, no guests), no team libraries.
     pub fn strictest() -> Self {
         Self {
             plugins: PluginAccess::Off,
@@ -1999,6 +2000,19 @@ pub fn fresh_sessions_verdict() -> SessionsVerdict {
     }
 }
 
+/// The whole policy as the file says now (the session service's remote end looks at it every
+/// second, see [`fresh_sessions_verdict`]); a file that cannot be used gives the strictest.
+pub fn fresh() -> Policy {
+    #[cfg(not(any(test, fuzzing)))]
+    {
+        load(&Source::system()).policy
+    }
+    #[cfg(any(test, fuzzing))]
+    {
+        loaded().policy.clone()
+    }
+}
+
 /// The policy in effect (cheap: one pointer load after the start).
 pub fn current() -> &'static Policy {
     &loaded().policy
@@ -2193,6 +2207,39 @@ mod tests {
         assert_eq!(parsed.problems, []);
         assert_eq!(parsed.broken, None);
         assert_eq!(parsed.policy, Policy::unrestricted());
+    }
+
+    /// The (table, key) pairs of the `toml` blocks of a text; `# key = …` lines count too.
+    fn documented_keys(text: &str) -> BTreeSet<(String, String)> {
+        let mut keys = BTreeSet::new();
+        let (mut in_block, mut table) = (false, String::new());
+        for line in text.lines() {
+            if line.starts_with("```") {
+                in_block = !in_block && line == "```toml";
+                continue;
+            }
+            let line = line.trim_start_matches('#').trim();
+            if line.starts_with('[') {
+                table = line.trim_matches(|c| c == '[' || c == ']').to_owned();
+            } else if let Some((key, _)) = line.split_once(" = ") {
+                let named =
+                    !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+                if named && (in_block || !text.contains("```")) {
+                    keys.insert((table.clone(), key.to_owned()));
+                }
+            }
+        }
+        keys
+    }
+
+    #[test]
+    fn the_example_file_shows_every_documented_key() {
+        let example = documented_keys(include_str!("../packaging/policy.example.toml"));
+        let missing: Vec<_> = documented_keys(include_str!("../docs/policy.md"))
+            .into_iter()
+            .filter(|key| !example.contains(key))
+            .collect();
+        assert_eq!(missing, Vec::<(String, String)>::new());
     }
 
     #[test]

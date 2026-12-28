@@ -496,7 +496,7 @@ pub enum InviteMode {
 /// What `patina-relay invite` prints for Patina:
 /// `patina-relay://HOST[:PORT][/PATH]?mode=tls|wss|proxy&fp=FINGERPRINT&code=CODE`.
 /// Redeeming it pins the fingerprint it carries, so no trust on first use is needed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Invitation {
     pub host: String,
     pub port: u16,
@@ -505,6 +505,19 @@ pub struct Invitation {
     /// In the form of [`identity::fingerprint`].
     pub fingerprint: String,
     pub code: String,
+}
+
+// The one-time code is a secret: never in a debug text.
+impl std::fmt::Debug for Invitation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Invitation")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("path", &self.path)
+            .field("mode", &self.mode)
+            .field("fingerprint", &self.fingerprint)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Invitation {
@@ -614,6 +627,10 @@ mod tests {
         );
         assert_eq!(inv.fingerprint, normalize_fingerprint(&fp).unwrap());
         assert_eq!(inv.code, code);
+        assert!(
+            !format!("{inv:?}").contains("abcd"),
+            "the code in a debug text"
+        );
         let proxy = Invitation::parse(&format!(
             "patina-relay://relay.example.org/patina?mode=proxy&fp={fp}&code={code}"
         ))

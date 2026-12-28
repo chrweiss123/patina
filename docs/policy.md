@@ -24,7 +24,7 @@ Settings → Policy shows what applies.
   checks a draft before it goes to `/etc`.
 - Patina reads the policy when it starts: changes apply from the next start
   (only the service for [kept shells](#persistent-sessions) reads it again
-  while it runs).
+  while it runs: `[sessions]` and `[remote]` apply to it within seconds).
 - It limits Patina, not the user (see [SECURITY.md](https://github.com/chrweiss123/patina/blob/main/SECURITY.md#system-policy)).
 
 ## Plugins
@@ -56,7 +56,7 @@ key = "RWQ..."
 | Key | What it does |
 |---|---|
 | `enabled` | `false` switches plugins off (also repositories and trusted sources) |
-| `deny_rights` | rights no plugin gets; a denied right is never ticked in the review and never granted from a trusted source. Includes the rights of plugin API 3: `notify` (desktop notifications) and `panel` ([plugin sidebars](plugin-sidebars.md)); `status` covers the header element too |
+| `deny_rights` | rights no plugin gets; a denied right is never ticked in the review and never granted from a trusted source. Includes the rights of plugin API 3: `notify` (desktop notifications) and `panel` ([plugin sidebars](plugin-sidebars.md)); `status` covers the header element too. `files` and `programs` are refused in this version anyway; a plugin's save or open dialog needs no right (the user picks each file) |
 | `allowed_servers` | the servers plugins may reach; an empty list allows none |
 | `trusted_sources`, `trusted_repos`, `trusted_keys` | whether and which repositories and signing keys users may trust ([below](#trusted-plugin-sources)) |
 | `store_mib` | the size of the plugins' key-value stores ([below](#plugin-stores)) |
@@ -168,7 +168,8 @@ history = "file"      # "file", "memory" (this session only) or "off"
 - `history` is the most the [input editor](input-editor.md)'s history may
   keep. `"memory"` keeps it off the disk (the user can still choose "off"),
   `"off"` keeps nothing. Patina then neither reads nor writes
-  `input-history.json`; a file left from before stays until the user also
+  `input-history.json`, and the [semantic search](semantic-search.md) index
+  leaves the history out; a file left from before stays until the user also
   picks "this session only" or off (or deletes the whole history).
 - A value that is not understood means `"off"`.
 - The input editor itself stays available; its text goes the same way as
@@ -188,6 +189,8 @@ enabled = true        # false: no evidence logs can be started (by hand or autom
   are, and users can still search, read and export them.
 - A value that is not understood counts as `false`. The policy can only switch
   evidence logs off, never force them on.
+- The record of remote access (`remote-access-<time>.log`, who connected and
+  shared what, never screen contents) is written whatever this key says.
 
 More in [Evidence log](evidence-log.md).
 
@@ -323,6 +326,9 @@ share_flagged = true          # false: panes on hosts of the hint patterns or wi
   policy allows it. Pairing and "Change" offer only allowed levels. With `none`, no paired
   device is answered and running connections end.
 - `max_guest_minutes` is at most 7 days (10080).
+- With `share_flagged = false` a pane with a VPN counts as flagged even if the user switched
+  the VPN hint off, and a shared pane that becomes flagged (it connects to a host of the hint
+  patterns, gets a VPN) stops being shared at once. The hint patterns are the user's.
 - With `require_security_key = true`, a device without a security key gets no answer, is not
   dialled and its running connections end; "Change" → "Security key" sets one up.
 - A value that is not understood makes that setting as strict as possible: no remote access,

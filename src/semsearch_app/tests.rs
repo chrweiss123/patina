@@ -319,3 +319,21 @@ fn snippets_are_masked_before_they_are_cut() {
     let text = "one\n\n two\nthree\nfour";
     assert_eq!(snippet_text(text), "one\ntwo\nthree");
 }
+
+#[test]
+fn a_history_kept_off_the_disk_stays_out_of_the_index() {
+    let mut app = crate::test_env::app();
+    let max = app.settings.editor.history_max;
+    let _ = app
+        .editor_history
+        .set_mode(crate::config::HistoryMode::Memory, max, false);
+    let _ = app.editor_history.record("db-7", 1, "systemctl restart db");
+    assert!(
+        app.search_history().is_empty(),
+        "the index would write it to disk"
+    );
+    let _ = app
+        .editor_history
+        .set_mode(crate::config::HistoryMode::File, max, false);
+    assert!(!app.search_history().is_empty());
+}

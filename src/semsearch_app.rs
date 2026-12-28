@@ -200,8 +200,12 @@ impl App {
         }
     }
 
-    /// The input history as the scan gets it.
+    /// The input history as the scan gets it: none while it is kept off the disk (the index
+    /// on disk holds its hosts, times and vectors).
     fn search_history(&self) -> semsearch::History {
+        if !self.editor_history.on_disk() {
+            return semsearch::History::default();
+        }
         self.editor_history
             .hosts()
             .into_iter()

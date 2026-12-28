@@ -260,6 +260,19 @@ impl App {
         }
         // Paired devices and the hosts of their kept shells (lists, tab titles).
         hosts.extend(self.remote_shells_known().iter().cloned());
+        // The hosts and users of the evidence logs listed.
+        for win in self.windows() {
+            let card = win.evidence_logs.as_ref().map(|card| &card.listing);
+            if let Some(crate::evidence_list::Listing::Ready(logs)) = card {
+                for header in logs.iter().map(|log| &log.header) {
+                    hosts.extend(header.host.clone());
+                    users.extend(header.user.clone());
+                }
+            }
+        }
+        // Every paired device, also one whose shells were never listed.
+        let devices = self.remote_devices.registry().list().into_iter();
+        hosts.extend(devices.map(|device| device.name));
         users.extend(std::env::var("USER").ok());
         for names in [&mut hosts, &mut users] {
             names.retain(|name| !name.trim().is_empty());
@@ -354,6 +367,51 @@ mod tests {
             crate::present_settings::ticked(mask, Category::Email, false),
             vec![Category::Ip]
         );
+    }
+
+    #[test]
+    fn hosts_of_evidence_logs_and_case_entries_are_known() {
+        use crate::case::{store, Draft, Kind};
+        let mut app = crate::test_env::app();
+        let _ = app.open_evidence_logs();
+        let card = app.w.evidence_logs.as_mut().expect("open");
+        card.listing = crate::evidence_list::Listing::Ready(std::sync::Arc::new(vec![
+            crate::evidence::store::Summary {
+                path: "/logs/jumpbox-20261223.log".into(),
+                kind: crate::evidence::format::LogKind::Evidence,
+                header: crate::evidence::format::Header {
+                    host: Some("jumpbox".into()),
+                    user: Some("carol".into()),
+                    ..Default::default()
+                },
+                ended: None,
+                size: 1,
+                modified: 0,
+                running: false,
+            },
+        ]));
+        let dir = crate::test_dir::TempDir::new();
+        let folder = store::folder(dir.path());
+        let (path, _) = store::create(&folder, "INC-1", "t", 1).expect("created");
+        let draft = Draft {
+            kind: Some(Kind::Note),
+            host: "gateway3".into(),
+            user: "dave".into(),
+            text: "x".into(),
+            ..Draft::default()
+        };
+        let case = store::append(&path, &draft, 2).expect("added");
+        app.case = Some(crate::case_card::Open {
+            path,
+            case: std::sync::Arc::new(case),
+        });
+        let (hosts, users) = app.present_names();
+        for host in ["jumpbox", "gateway3"] {
+            assert!(hosts.contains(&host.to_owned()), "{hosts:?}");
+        }
+        for user in ["carol", "dave"] {
+            assert!(users.contains(&user.to_owned()), "{users:?}");
+        }
     }
 
     #[test]

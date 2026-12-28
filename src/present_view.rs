@@ -49,6 +49,12 @@ pub fn set(masker: Option<Rc<Masker>>) {
     MASKER.with(|cell| *cell.borrow_mut() = masker);
 }
 
+/// Whether presentation mode is on for the views built now (for secrets the masking cannot
+/// recognise, see [`secret_input`]).
+pub fn active() -> bool {
+    MASKER.with(|cell| cell.borrow().is_some())
+}
+
 /// `content` as the views show it: masked while presentation mode is on.
 pub fn shown<'a>(content: impl Into<Cow<'a, str>>) -> Cow<'a, str> {
     let content = content.into();

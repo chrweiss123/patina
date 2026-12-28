@@ -48,6 +48,33 @@ pub(crate) struct State {
     known: Vec<String>,
 }
 
+impl State {
+    /// What the list's connection told.
+    fn apply(&mut self, event: Event) {
+        let Some(listing) = &mut self.listing else {
+            return;
+        };
+        let shown = &mut listing.shown;
+        match event {
+            Event::Connected(rights) => shown.rights = Some(rights),
+            Event::Shells(list) => {
+                shown.list = list;
+                shown.problem = None;
+            }
+            Event::Refused(refusal) => {
+                shown.list.clear();
+                shown.problem = Some(refusal_text(refusal).to_owned());
+            }
+            Event::Failed(error) => {
+                shown.list.clear();
+                shown.rights = None;
+                shown.problem = Some(error.message().to_owned());
+                listing.view = None;
+            }
+        }
+    }
+}
+
 /// Most names [`State::known`] keeps.
 const MAX_KNOWN: usize = 1024;
 
@@ -265,28 +292,11 @@ impl App {
         if self.settings_dialog.is_none() {
             self.remote_shells.listing = None;
         }
-        if let Some(listing) = &mut self.remote_shells.listing {
-            let events = listing.view.as_ref().map(RemoteShells::events);
-            for event in events.into_iter().flatten() {
-                let shown = &mut listing.shown;
-                match event {
-                    Event::Connected(rights) => shown.rights = Some(rights),
-                    Event::Shells(list) => {
-                        shown.list = list;
-                        shown.problem = None;
-                    }
-                    Event::Refused(refusal) => {
-                        shown.list.clear();
-                        shown.problem = Some(refusal_text(refusal).to_owned());
-                    }
-                    Event::Failed(error) => {
-                        shown.list.clear();
-                        shown.rights = None;
-                        shown.problem = Some(error.message().to_owned());
-                        listing.view = None;
-                    }
-                }
-            }
+        let events = (self.remote_shells.listing.as_ref())
+            .and_then(|listing| listing.view.as_ref())
+            .map(RemoteShells::events);
+        for event in events.into_iter().flatten() {
+            self.remote_shells.apply(event);
         }
         self.remote_shells_show();
         // A tab that is gone (closed, its window closed) lets its shell go; the others tell

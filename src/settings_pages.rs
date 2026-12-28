@@ -752,7 +752,28 @@ pub(crate) fn field<'a>(
     on_input: impl Fn(String) -> Message + 'a,
     width: Length,
 ) -> Element<'a, Message> {
-    let input = text_input(placeholder, value)
+    field_of(id, text_input(placeholder, value), on_input, width)
+}
+
+/// [`field`] for a secret the masking cannot recognise: dots while presentation mode is on.
+pub(crate) fn secret_field<'a>(
+    id: &'static str,
+    placeholder: &str,
+    value: &str,
+    on_input: impl Fn(String) -> Message + 'a,
+    width: Length,
+) -> Element<'a, Message> {
+    let input = secret_input(placeholder, value, crate::present_view::active());
+    field_of(id, input, on_input, width)
+}
+
+fn field_of<'a>(
+    id: &'static str,
+    input: iced::widget::TextInput<'a, Message>,
+    on_input: impl Fn(String) -> Message + 'a,
+    width: Length,
+) -> Element<'a, Message> {
+    let input = input
         .id(id)
         .on_input(on_input)
         .on_submit(Message::FieldSubmitted)

@@ -3886,7 +3886,8 @@ impl App {
             }
             Message::CrashHintCopy => {
                 return match &self.crash_hint {
-                    Some(path) => iced::clipboard::write(path.to_string_lossy().into_owned()),
+                    // Masked in presentation mode: the path names the user.
+                    Some(path) => self.copy_to_clipboard(path.to_string_lossy().into_owned()),
                     None => Task::none(),
                 };
             }
@@ -11182,6 +11183,9 @@ mod tests {
         // Copying keeps the hint; closing hides it and remembers the report as seen.
         let _ = app.update(Message::CrashHintCopy);
         assert!(app.crash_hint.is_some());
+        // The copy goes the masked way (the path names the user in presentation mode).
+        let copied = app.present.copies.borrow().last().cloned();
+        assert_eq!(copied.as_deref(), report.to_str());
         let _ = app.update(Message::CrashHintDismiss);
         assert!(app.crash_hint.is_none() && app.crash_banner().is_none());
         assert_eq!(crashlog::pending(&dir), None);

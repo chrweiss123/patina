@@ -205,8 +205,6 @@ pub struct State {
     pub direct: bool,
     /// ... and the direct path has approved addresses to listen on.
     pub direct_listen: bool,
-    /// Presentation mode is on: codes are not shown.
-    pub presenting: bool,
     pub draft: Draft,
     pub code: String,
     /// The other device's address for a direct pairing (empty: through a relay).
@@ -233,7 +231,6 @@ impl Default for State {
             reachable: false,
             direct: false,
             direct_listen: false,
-            presenting: false,
             draft: Draft::new(TrustLevel::Trusted),
             code: String::new(),
             address: String::new(),
@@ -710,7 +707,8 @@ fn pairing(state: &State) -> Element<'_, Message> {
             return section(Some(tr("Pair a device")), rows);
         }
         Some(Phase::Waiting) => {
-            if state.presenting {
+            // The mode as the view is built now, not as the page last heard of it.
+            if crate::present_view::active() {
                 rows.push(note_hint(
                     tr("The pairing code is hidden while presentation mode is on.").to_owned(),
                 ));
@@ -781,7 +779,8 @@ fn pairing(state: &State) -> Element<'_, Message> {
         Msg::Right,
         Msg::Time,
     ));
-    let can = ready && !state.presenting && state.rules.allows(state.draft.level);
+    let presenting = crate::present_view::active();
+    let can = ready && !presenting && state.rules.allows(state.draft.level);
     let direct = !state.address.trim().is_empty();
     let can_enter = can
         && if direct {
@@ -789,7 +788,7 @@ fn pairing(state: &State) -> Element<'_, Message> {
         } else {
             state.reachable
         };
-    if state.presenting {
+    if presenting {
         rows.push(note_hint(
             tr("The pairing code is hidden while presentation mode is on.").to_owned(),
         ));
@@ -832,7 +831,7 @@ fn pairing(state: &State) -> Element<'_, Message> {
         CODE_FIELD,
         "ABCD-EFGH-JKMN",
         &state.code,
-        state.presenting,
+        presenting,
         |code| msg(Msg::Code(code)),
         can_enter.then_some(msg(Msg::EnterCode)),
         enter,
@@ -1215,23 +1214,55 @@ mod tests {
             typed: Some("ABCD-EFGH-JKMN".into()),
             addresses: vec!["192.168.1.20:7450".into()],
         };
-        state.presenting = true;
+        present(true);
+        crate::present_view::start_recording();
         let _ = sections(&state);
-        state.presenting = false;
+        let shown = crate::present_view::take_shown();
+        present(false);
+        assert!(!shown.iter().any(|t| t.contains("ABCD")), "{shown:?}");
         state.direct = true;
         let _ = sections(&state);
+    }
+
+    /// Presentation mode on or off for the views built now.
+    fn present(on: bool) {
+        let masker =
+            on.then(|| std::rc::Rc::new(crate::present::Masker::new(&[], &[], vec![], vec![])));
+        crate::present_view::set(masker);
+    }
+
+    #[test]
+    fn a_shown_pairing_code_hides_as_soon_as_presentation_mode_is_on() {
+        let state = State {
+            pairing: Pairing {
+                phase: Some(Phase::Waiting),
+                qr: Some("PATINA-PAIR1:SECRETPAYLOAD".into()),
+                typed: None,
+                addresses: Vec::new(),
+            },
+            ..State::default()
+        };
+        present(true);
+        crate::present_view::start_recording();
+        let _ = sections(&state);
+        let shown = crate::present_view::take_shown();
+        present(false);
+        assert!(
+            !shown.iter().any(|t| t.contains("SECRETPAYLOAD")),
+            "{shown:?}"
+        );
     }
 
     #[test]
     fn a_typed_pairing_code_is_not_shown_in_presentation_mode() {
         let mut state = State::default();
         state.update(Msg::Code("WXYZ-EFGH-JKMN".into()));
-        state.presenting = true;
+        present(true);
         crate::present_view::start_recording();
         let _ = sections(&state);
         let shown = crate::present_view::take_shown();
+        present(false);
         assert!(!shown.iter().any(|t| t.contains("WXYZ")), "{shown:?}");
-        state.presenting = false;
         crate::present_view::start_recording();
         let _ = sections(&state);
         assert!(crate::present_view::take_shown()
