@@ -66,6 +66,7 @@ pub mod levels;
 mod levels_app;
 pub mod log;
 pub mod provider;
+pub mod rights;
 pub mod upload;
 
 use std::collections::BTreeMap;

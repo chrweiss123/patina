@@ -365,8 +365,26 @@ impl App {
             })
     }
 
+    /// How long autonomous mode still lasts for an AI agent run that works in `pane`.
+    pub(crate) fn ai_autonomous_left(&self, pane: PaneId) -> Option<std::time::Duration> {
+        let forbidden = &crate::policy::current().ai.agent_forbid;
+        let now = std::time::Instant::now();
+        self.windows().find_map(|win| {
+            win.agent
+                .involves(pane)
+                .then(|| win.agent.autonomous_left(forbidden, now))
+                .flatten()
+        })
+    }
+
     /// The text of the indicator of an AI active pane.
     pub(crate) fn ai_indicator_text(&self, pane: PaneId) -> Option<String> {
+        if let Some(left) = self.ai_autonomous_left(pane) {
+            return Some(fill(
+                tr("AI autonomous • {minutes} min left"),
+                &[("minutes", &left.as_secs().div_ceil(60).to_string())],
+            ));
+        }
         let label = self.ai_active(pane)?;
         if let Some(level) = self.ai_indicator_level(pane) {
             return Some(fill(
@@ -393,7 +411,13 @@ impl App {
         let Some(label) = self.ai_indicator_text(pane) else {
             return content;
         };
-        let pill = container(overlay::pill(&label, PillKind::Copper))
+        // Red while the agent runs commands in the pane without asking.
+        let kind = if self.ai_autonomous_left(pane).is_some() {
+            PillKind::Live
+        } else {
+            PillKind::Copper
+        };
+        let pill = container(overlay::pill(&label, kind))
             .width(Length::Fill)
             .align_x(iced::alignment::Horizontal::Right)
             .padding([dim::space_xs(), dim::space_s()]);

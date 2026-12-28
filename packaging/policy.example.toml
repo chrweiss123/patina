@@ -171,6 +171,10 @@ user_repos = true
 # false: no agent mode (the chat stays).
 # agent = true
 #
+# Rights levels of the agent that may not be chosen: read, suggest, confirm, allowlist,
+# autonomous (Patina 2.2). "read" in the list forbids the agent mode.
+# agent_forbid = ["autonomous"]
+#
 # Requests go only to providers at these hosts (name, name:port, *.suffix, an IP address).
 # providers = ["ai.example.org", "localhost:11434"]
 #

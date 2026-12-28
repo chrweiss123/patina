@@ -270,6 +270,7 @@ and change nothing. `open_settings` cannot be hidden.
 | `watch`               | Watch command or stop the watch          | pane          |
 | `ask_ai`              | Ask AI about the selection               | pane          |
 | `ai_level`            | AI level for this pane…                  | pane          |
+| `ai_assist`           | AI assistance for this pane              | pane          |
 | `vpn`                 | VPN for this pane or turn it off         | pane          |
 | `share`               | Share pane                               | pane          |
 | `docs`                | Open documentation                       | pane          |

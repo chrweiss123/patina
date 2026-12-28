@@ -266,6 +266,7 @@ More in [Clipboard history](clipboard-history.md).
 [ai]
 enabled = true        # false: the AI assistant sends no request
 agent = true          # false: no agent mode (the chat stays)
+agent_forbid = ["autonomous", "allowlist"]   # rights levels of the agent not offered
 providers = ["ai.example.org", "localhost:11434", "*.corp.example"]
 levels = true         # classification levels held on (false: held off)
 level_names = ["public", "internal", "confidential", "secret"]   # lowest first
@@ -278,6 +279,10 @@ redact_categories = ["ip", "host", "user", "secret", "email", "custom"]
 - With `agent = false` the [agent mode](ai-agent.md) cannot start and sends
   nothing; the chat is not affected. Without the assistant there is no agent
   mode either.
+- `agent_forbid`: the [rights levels](ai-agent.md#rights) of the agent that
+  cannot be chosen (`read`, `suggest`, `confirm`, `allowlist`, `autonomous`); the
+  agent uses the next lower allowed level. `"read"` forbids the agent mode. A
+  value that is not understood forbids every level but `read`.
 - A value that is not understood counts as `false`. The policy can only switch
   the assistant off, never force it on.
 - `providers`: requests go only to providers whose URL has one of these hosts:
