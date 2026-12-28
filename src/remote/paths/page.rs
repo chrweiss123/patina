@@ -128,9 +128,6 @@ pub struct State {
     pub devices: Vec<DeviceRow>,
     pub reachable: bool,
     pub while_closed: bool,
-    /// Relays without a post-quantum outer layer are refused (the sharing's setting or the
-    /// policy's `outer_pq_only`).
-    pub pq_only: bool,
     pub direct: bool,
     /// The policy forbids the direct path.
     pub direct_locked: bool,
@@ -336,12 +333,7 @@ fn relays(state: &State) -> Element<'_, Message> {
         ));
     }
     rows.push(muted(
-        if state.pq_only {
-            tr("Relays without a post-quantum key exchange in TLS are refused, and the access key is never sent to them (“Outer layer post-quantum only” under Sharing).")
-        } else {
-            tr("Relays without a post-quantum key exchange in TLS are allowed (“Outer layer post-quantum only” under Sharing is off).")
-        }
-        .to_owned(),
+        tr("Relays and reverse proxies without a post-quantum key exchange in TLS are refused, and the access key is never sent to them.").to_owned(),
     ));
     if state.relays.is_empty() {
         rows.push(muted(tr("No relays yet.").to_owned()));

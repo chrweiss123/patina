@@ -104,9 +104,6 @@ pub fn question(deviation: Deviation) -> &'static str {
         Deviation::NewPeerKey => tr(
             "This device shows a new key (signed by its root key). Continue only if you expected a key change.",
         ),
-        Deviation::OuterNotPq => tr(
-            "The outer layer of this connection is not post-quantum (the end-to-end layer still is). Continue?",
-        ),
     }
 }
 

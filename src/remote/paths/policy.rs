@@ -12,8 +12,8 @@
 //! direct_path = false                # forbid the direct path (LAN, WireGuard)
 //! ```
 //!
-//! Whether the outer layer must be post-quantum is the sharing's key `outer_pq_only` of the
-//! same table (`remote/share/policy.rs`); it holds for every relay connection.
+//! The outer layer of every relay connection is always post-quantum; an old `outer_pq_only`
+//! key is accepted and ignored (`remote/share/policy.rs`).
 //!
 //! Preset relays appear in every user's relay list and cannot be edited or removed there; the
 //! user still needs an access key for them (an invitation). A value Patina does not understand

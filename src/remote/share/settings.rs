@@ -7,8 +7,9 @@
 //! hint_vpn = true                         # … and of a pane with a VPN
 //! guest_minutes = 60                      # how long a one-time code and its guest last
 //! idle_minutes = 15                       # guests stop watching after this long without typing
-//! outer_pq_only = true                    # end connections whose outer layer is not post-quantum
 //! ```
+//!
+//! An old `outer_pq_only` key is accepted and ignored: the outer layer is always post-quantum.
 
 use iced::{Element, Length};
 
@@ -36,7 +37,6 @@ pub struct ShareSettings {
     pub hint_vpn: bool,
     pub guest_minutes: u32,
     pub idle_minutes: u32,
-    pub outer_pq_only: bool,
 }
 
 impl Default for ShareSettings {
@@ -46,8 +46,6 @@ impl Default for ShareSettings {
             hint_vpn: true,
             guest_minutes: GUEST_MINUTES.1,
             idle_minutes: IDLE_MINUTES.1,
-            // Security first: the inner layer is post-quantum anyway, the outer one hides metadata.
-            outer_pq_only: true,
         }
     }
 }
@@ -71,7 +69,6 @@ pub enum Msg {
     HintVpn(bool),
     GuestMinutes(u32),
     IdleMinutes(u32),
-    OuterPqOnly(bool),
 }
 
 /// The page's state: the pattern field while it is typed in.
@@ -96,7 +93,6 @@ impl State {
             Msg::HintVpn(on) => sharing.hint_vpn = on,
             Msg::GuestMinutes(minutes) => sharing.guest_minutes = minutes,
             Msg::IdleMinutes(minutes) => sharing.idle_minutes = minutes,
-            Msg::OuterPqOnly(on) => sharing.outer_pq_only = on,
         }
         next.sharing = next.sharing.clone().clamped();
         (next != *current).then_some(next)
@@ -162,18 +158,6 @@ pub fn sharing_section<'a>(state: &'a State, settings: &'a Settings) -> Element<
         Some(tr("Without typing in Patina for this long; locking the screen ends their access at once.").to_owned()),
         step(s.idle_minutes, IDLE_MINUTES, Msg::IdleMinutes),
     ));
-    rows.push(setting(
-        tr("Outer layer post-quantum only").to_owned(),
-        Some(
-            tr("Refuses relays whose TLS has no post-quantum key exchange (the access key is never sent to them) and ends such connections instead of asking.")
-                .to_owned(),
-        ),
-        if rules.outer_pq_only {
-            locked_switch(true)
-        } else {
-            switch_with(s.outer_pq_only, move |on| msg(Msg::OuterPqOnly(on)))
-        },
-    ));
     section(Some(tr("Sharing")), rows)
 }
 
@@ -194,8 +178,5 @@ mod tests {
         let flushed = state.flush(&current).unwrap();
         assert_eq!(flushed.sharing.hint_hosts, "prod-*");
         assert_eq!(state.flush(&current), None);
-        assert!(current.sharing.outer_pq_only, "on by default");
-        let next = state.update(Msg::OuterPqOnly(false), &current).unwrap();
-        assert!(!next.sharing.outer_pq_only);
     }
 }

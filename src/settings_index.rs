@@ -489,7 +489,6 @@ pub const ENTRIES: &[Entry] = &[
     row(Remote, Some("Sharing"), "Hint for panes with a VPN"),
     row(Remote, Some("Sharing"), "Guests may watch for"),
     row(Remote, Some("Sharing"), "Guests stop watching after").keywords(&["idle", "leerlauf"]),
-    row(Remote, Some("Sharing"), "Outer layer post-quantum only").keywords(&["pq", "tls"]),
     // Team library
     whole(Library).keywords(&["git", "team", "share", "bibliothek", "teilen"]),
     part(Library, "Libraries"),

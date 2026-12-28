@@ -35,7 +35,7 @@ fn web_roots() -> Arc<rustls::RootCertStore> {
 }
 
 /// The client's options for `relay`.
-fn options(relay: &Relay, pq_only: bool) -> Options {
+fn options(relay: &Relay) -> Options {
     let path = relay.path.clone();
     Options {
         host: relay.host.clone(),
@@ -49,7 +49,6 @@ fn options(relay: &Relay, pq_only: bool) -> Options {
             },
         },
         fingerprint: relay.fingerprint.as_str().to_owned(),
-        pq_only,
         timeout: TIMEOUT,
     }
 }
@@ -62,13 +61,13 @@ fn outer(info: &Info) -> OuterLayer {
     }
 }
 
-/// What a client error means for the paths. A handshake refused while only hybrid groups
-/// were offered is reported as "not post-quantum": the relay (or a proxy) knows none of them.
-fn error(e: Error, pq_only: bool) -> LinkError {
+/// What a client error means for the paths. The client offers only hybrid groups, so a refused
+/// handshake is reported as "not post-quantum": the relay (or a proxy) knows none of them.
+fn error(e: Error) -> LinkError {
     match e {
         Error::Io(e) => LinkError::Io(e.to_string()),
         // rustls names the alert so: "received fatal alert: HandshakeFailure".
-        Error::Tls(e) if pq_only && e.contains("HandshakeFailure") => LinkError::NotPq,
+        Error::Tls(e) if e.contains("HandshakeFailure") => LinkError::NotPq,
         Error::Tls(e) => LinkError::Io(e),
         Error::Identity => LinkError::Identity,
         // Our address is still held by the connection we lost: it frees up soon.
@@ -80,11 +79,11 @@ fn error(e: Error, pq_only: bool) -> LinkError {
 }
 
 /// Connects and checks the identity and the outer layer; nothing secret is sent yet.
-fn open(relay: &Relay, pq_only: bool) -> Result<Client, LinkError> {
-    let client = Client::connect(&options(relay, pq_only)).map_err(|e| error(e, pq_only))?;
+fn open(relay: &Relay) -> Result<Client, LinkError> {
+    let client = Client::connect(&options(relay)).map_err(error)?;
     // The client offered only hybrid groups, so this holds already; checked again because a
     // reverse proxy decides its own TLS.
-    if pq_only && !client.info.pq {
+    if !client.info.pq {
         client.close();
         return Err(LinkError::NotPq);
     }
@@ -96,42 +95,31 @@ fn open(relay: &Relay, pq_only: bool) -> Result<Client, LinkError> {
 pub struct RelayConnector;
 
 impl Connector for RelayConnector {
-    fn connect(
-        &self,
-        relay: &Relay,
-        pq_only: bool,
-        access_key: &str,
-    ) -> Result<Box<dyn RelayLink>, LinkError> {
+    fn connect(&self, relay: &Relay, access_key: &str) -> Result<Box<dyn RelayLink>, LinkError> {
         let key = AccessKey::from_code(access_key).ok_or(LinkError::NoAccessKey)?;
-        let mut client = open(relay, pq_only)?;
-        client.auth(&key).map_err(|e| error(e, pq_only))?;
+        let mut client = open(relay)?;
+        client.auth(&key).map_err(error)?;
         let outer = outer(&client.info);
-        Ok(Box::new(Link {
-            client,
-            outer,
-            pq_only,
-        }))
+        Ok(Box::new(Link { client, outer }))
     }
 
     fn redeem(
         &self,
         relay: &Relay,
-        pq_only: bool,
         code: &str,
     ) -> Result<(Zeroizing<String>, OuterLayer), LinkError> {
-        let mut client = open(relay, pq_only)?;
-        let key = client.redeem(code).map_err(|e| error(e, pq_only))?;
+        let mut client = open(relay)?;
+        let key = client.redeem(code).map_err(error)?;
         let outer = outer(&client.info);
         client.close();
         Ok((key.to_code(), outer))
     }
 
-    fn probe(
-        &self,
-        relay: &Relay,
-        pq_only: bool,
-    ) -> Result<(RelayFingerprint, OuterLayer), LinkError> {
-        let info = Client::probe(&options(relay, pq_only)).map_err(|e| error(e, pq_only))?;
+    fn probe(&self, relay: &Relay) -> Result<(RelayFingerprint, OuterLayer), LinkError> {
+        let info = Client::probe(&options(relay)).map_err(error)?;
+        if !info.pq {
+            return Err(LinkError::NotPq);
+        }
         let fingerprint = RelayFingerprint::parse(&info.fingerprint).ok_or(LinkError::Protocol)?;
         Ok((fingerprint, outer(&info)))
     }
@@ -141,7 +129,6 @@ impl Connector for RelayConnector {
 struct Link {
     client: Client,
     outer: OuterLayer,
-    pq_only: bool,
 }
 
 impl RelayLink for Link {
@@ -150,22 +137,17 @@ impl RelayLink for Link {
     }
 
     fn register(&mut self, key: &patina_link::AddressKey) -> Result<Addr, LinkError> {
-        self.client
-            .register(key)
-            .map(|a| a.0)
-            .map_err(|e| error(e, self.pq_only))
+        self.client.register(key).map(|a| a.0).map_err(error)
     }
 
     fn unregister(&mut self, addr: &Addr) -> Result<(), LinkError> {
-        self.client
-            .unregister(&RelayAddress(*addr))
-            .map_err(|e| error(e, self.pq_only))
+        self.client.unregister(&RelayAddress(*addr)).map_err(error)
     }
 
     fn send(&mut self, from: &Addr, to: &Addr, payload: &[u8]) -> Result<(), LinkError> {
         self.client
             .send(&RelayAddress(*from), &RelayAddress(*to), payload)
-            .map_err(|e| error(e, self.pq_only))
+            .map_err(error)
     }
 
     fn recv(&mut self, wait: Duration) -> Result<Option<Event>, LinkError> {
@@ -184,7 +166,7 @@ impl RelayLink for Link {
             Ok(RelayFrame::Ping(n)) => {
                 self.client
                     .send_frame(&RelayFrame::Pong(n))
-                    .map_err(|e| error(e, self.pq_only))?;
+                    .map_err(error)?;
                 Ok(None)
             }
             Ok(_) => Err(LinkError::Protocol),
@@ -196,12 +178,12 @@ impl RelayLink for Link {
             {
                 Ok(None)
             }
-            Err(e) => Err(error(e, self.pq_only)),
+            Err(e) => Err(error(e)),
         }
     }
 
     fn ping(&mut self) -> Result<(), LinkError> {
-        self.client.ping(0).map_err(|e| error(e, self.pq_only))
+        self.client.ping(0).map_err(error)
     }
 }
 

@@ -52,7 +52,6 @@ impl Side {
                 Arc::clone(&table),
             )),
             true,
-            true,
             Arc::new(RelayConnector),
             store as Arc<dyn AccessStore>,
         )
@@ -84,7 +83,6 @@ impl Side {
             links: &mut self.links,
             devices: &mut self.devices,
             policy: &self.policy,
-            outer_pq_only: true,
             now: crate::clock::now_millis() / 1000,
             effects: Vec::new(),
         };

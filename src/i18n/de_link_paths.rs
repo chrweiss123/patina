@@ -177,12 +177,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Der Sitzungsdienst hält die gehaltenen Shells für deine eigenen Geräte erreichbar, solange kein Fenster offen ist. Vertraute Geräte und Gäste brauchen ein Fenster, weil jemand sie zulassen muss.",
     ),
     (
-        "Relays without a post-quantum key exchange in TLS are refused, and the access key is never sent to them (“Outer layer post-quantum only” under Sharing).",
-        "Relays ohne Post-Quanten-Schlüsselaustausch in TLS werden abgelehnt, und der Zugangsschlüssel wird ihnen nie geschickt („Äußere Schicht nur post-quanten-sicher“ unter Teilen).",
-    ),
-    (
-        "Relays without a post-quantum key exchange in TLS are allowed (“Outer layer post-quantum only” under Sharing is off).",
-        "Relays ohne Post-Quanten-Schlüsselaustausch in TLS sind erlaubt („Äußere Schicht nur post-quanten-sicher“ unter Teilen ist aus).",
+        "Relays and reverse proxies without a post-quantum key exchange in TLS are refused, and the access key is never sent to them.",
+        "Relays und Reverse-Proxys ohne Post-Quanten-Schlüsselaustausch in TLS werden abgelehnt, und der Zugangsschlüssel wird ihnen nie geschickt.",
     ),
     ("Direct path (LAN, WireGuard)", "Direktweg (LAN, WireGuard)"),
     (

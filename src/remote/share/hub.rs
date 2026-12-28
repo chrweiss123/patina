@@ -151,8 +151,6 @@ pub struct Env<'a> {
     pub links: &'a mut dyn Links,
     pub devices: &'a mut dyn Devices,
     pub policy: &'a SharePolicy,
-    /// Connections whose outer layer is not post-quantum end at once (setting or policy).
-    pub outer_pq_only: bool,
     /// Unix seconds.
     pub now: u64,
     pub effects: Vec<Effect>,
@@ -240,7 +238,6 @@ impl Refusal {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Deviation {
     NewPeerKey,
-    OuterNotPq,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -932,7 +929,6 @@ impl Hub {
         let name = env.name(&question.peer);
         let what = match question.deviation {
             Deviation::NewPeerKey => "a new key of the peer",
-            Deviation::OuterNotPq => "an outer layer without post-quantum key exchange",
         };
         if keep {
             if question.deviation == Deviation::NewPeerKey {
@@ -953,15 +949,6 @@ impl Hub {
         let mut out = Vec::new();
         if facts.peer_key_changed {
             out.push(Deviation::NewPeerKey);
-        }
-        if matches!(
-            facts.outer,
-            Outer::Tls {
-                post_quantum: false,
-                ..
-            }
-        ) {
-            out.push(Deviation::OuterNotPq);
         }
         out
     }
@@ -1053,28 +1040,34 @@ impl Hub {
         }
     }
 
-    /// New deviations become questions; with "outer layer post-quantum only" such a
-    /// connection ends at once.
+    /// New deviations become questions. A connection whose outer layer is not post-quantum
+    /// ends at once (the relay paths refuse such relays already; checked again here).
     fn check_connections(&mut self, env: &mut Env<'_>) {
         for conn in env.links.connections() {
             let Some(facts) = env.links.facts(conn) else {
                 continue;
             };
-            for deviation in Self::deviations(&facts) {
-                if deviation == Deviation::OuterNotPq && env.outer_pq_only {
-                    env.links.close(conn);
-                    let name = env.name(&facts.peer);
-                    env.evidence(
-                        None,
-                        format!("Disconnected {name}: the outer layer is not post-quantum"),
-                    );
-                    env.effects.push(Effect::Notice(fill(
-                        tr("The connection to “{name}” was ended: its outer layer is not post-quantum."),
-                        &[("name", &name)],
-                    )));
-                    self.closed(conn, env);
-                    break;
+            if matches!(
+                facts.outer,
+                Outer::Tls {
+                    post_quantum: false,
+                    ..
                 }
+            ) {
+                env.links.close(conn);
+                let name = env.name(&facts.peer);
+                env.evidence(
+                    None,
+                    format!("Disconnected {name}: the outer layer is not post-quantum"),
+                );
+                env.effects.push(Effect::Notice(fill(
+                    tr("The connection to “{name}” was ended: its outer layer is not post-quantum."),
+                    &[("name", &name)],
+                )));
+                self.closed(conn, env);
+                continue;
+            }
+            for deviation in Self::deviations(&facts) {
                 let asked = self
                     .questions
                     .iter()
@@ -1328,7 +1321,6 @@ mod tests {
         links: FakeLinks,
         devices: FakeDevices,
         policy: SharePolicy,
-        pq_only: bool,
         now: u64,
         screen: Snapshot,
     }
@@ -1350,7 +1342,6 @@ mod tests {
                 links: FakeLinks::default(),
                 devices,
                 policy: SharePolicy::unrestricted(),
-                pq_only: false,
                 now: NOW,
                 screen,
             }
@@ -1361,7 +1352,6 @@ mod tests {
                 links: &mut self.links,
                 devices: &mut self.devices,
                 policy: &self.policy,
-                outer_pq_only: self.pq_only,
                 now: self.now,
                 effects: Vec::new(),
             };
@@ -1714,7 +1704,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_peer_key_or_an_outer_layer_without_pq_asks_first() {
+    fn a_new_peer_key_asks_first_and_an_outer_layer_without_pq_ends_at_once() {
         let mut w = World::new();
         w.links.open(&fingerprint(1));
         w.links.conns.get_mut(&1).unwrap().peer_key_changed = true;
@@ -1742,26 +1732,16 @@ mod tests {
         );
         w.tick();
         assert!(w.hub.questions.is_empty(), "asked once per connection");
-        // An outer layer without post-quantum key exchange: asked, and "disconnect" ends it.
-        w.links.open(&fingerprint(2));
-        w.links.conns.get_mut(&2).unwrap().outer = Outer::Tls {
-            group: "X25519".into(),
-            post_quantum: false,
-        };
-        w.tick();
-        assert_eq!(w.hub.questions[0].deviation, Deviation::OuterNotPq);
-        w.run(|hub, env| hub.answer(0, false, env));
-        assert_eq!(w.links.closed, [2]);
-        // With "outer layer post-quantum only" it ends without a question.
-        w.pq_only = true;
+        // An outer layer without post-quantum key exchange ends without a question.
         w.links.open(&fingerprint(3));
         w.links.conns.get_mut(&3).unwrap().outer = Outer::Tls {
             group: "X25519".into(),
             post_quantum: false,
         };
-        w.tick();
+        let effects = w.tick();
         assert!(w.hub.questions.is_empty());
-        assert_eq!(w.links.closed, [2, 3]);
+        assert_eq!(w.links.closed, [3]);
+        assert!(effects.iter().any(|e| matches!(e, Effect::Notice(_))));
     }
 
     #[test]
@@ -1780,12 +1760,9 @@ mod tests {
             text: "ls\n".into(),
         };
         assert_eq!(inputs(&w.from(1, keys.clone())).len(), 1);
-        // A relay reconnect gives the connection an outer layer without post-quantum key
-        // exchange: until the user answers, nothing typed from there reaches the pane.
-        w.links.conns.get_mut(&1).unwrap().outer = Outer::Tls {
-            group: "X25519".into(),
-            post_quantum: false,
-        };
+        // The peer shows a new key: until the user answers, nothing typed from there reaches
+        // the pane.
+        w.links.conns.get_mut(&1).unwrap().peer_key_changed = true;
         w.tick();
         assert_eq!(w.hub.questions.len(), 1);
         assert!(inputs(&w.from(1, keys.clone())).is_empty());

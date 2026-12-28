@@ -86,7 +86,7 @@ zbus = { version = "=6.9.0", default-features = false, features = ["default-rt"]
 # ring is no TLS or crypto provider anywhere in Patina (deny.toml allows it only under boringtun).
 boringtun = { version = "0.7.1", default-features = false }
 # The blocking client of the relay (relay/, same workspace) without its server part: TLS 1.3
-# with only the hybrid post-quantum groups (with the default `outer_pq_only`) through rustls and
+# with only the hybrid post-quantum groups (in every mode) through rustls and
 # aws-lc-rs (src/remote/paths/relay.rs).
 patina-relay = { path = "relay", default-features = false }
 # The public roots for a reverse proxy in front of a relay; already in the tree through ureq.

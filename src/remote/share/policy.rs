@@ -7,8 +7,9 @@
 //! sharing = false        # no pane may be shared and no share watched
 //! guest_sharing = false  # no one-time codes for guests
 //! share_flagged = false  # panes the hint flags (host patterns, VPN) cannot be shared
-//! outer_pq_only = true   # connections whose outer layer is not post-quantum end at once
 //! ```
+//!
+//! An old `outer_pq_only` key is accepted and ignored: the outer layer is always post-quantum.
 
 use crate::config::Value;
 use crate::i18n::tr;
@@ -18,8 +19,6 @@ pub struct SharePolicy {
     pub sharing: bool,
     pub guest_sharing: bool,
     pub share_flagged: bool,
-    /// The user's "outer layer post-quantum only" is on and cannot be turned off.
-    pub outer_pq_only: bool,
 }
 
 impl SharePolicy {
@@ -28,7 +27,6 @@ impl SharePolicy {
             sharing: true,
             guest_sharing: true,
             share_flagged: true,
-            outer_pq_only: false,
         }
     }
 
@@ -37,13 +35,21 @@ impl SharePolicy {
             sharing: false,
             guest_sharing: false,
             share_flagged: false,
-            outer_pq_only: true,
         }
     }
 
     /// A key of `[remote]`; false if it is none of the sharing keys or its value is not
     /// understood (the policy reader then makes it as strict as possible).
     pub(crate) fn apply(&mut self, key: &str, value: Value) -> bool {
+        // Older policies: relay connections are always post-quantum now; any value is ignored.
+        if key == "outer_pq_only" {
+            if value == Value::Bool(false) {
+                log::warn!(
+                    "policy: outer_pq_only = false is ignored: relay connections are always post-quantum"
+                );
+            }
+            return true;
+        }
         let Value::Bool(on) = value else {
             return false;
         };
@@ -51,7 +57,6 @@ impl SharePolicy {
             "sharing" => self.sharing = on,
             "guest_sharing" => self.guest_sharing = on,
             "share_flagged" => self.share_flagged = on,
-            "outer_pq_only" => self.outer_pq_only = on,
             _ => return false,
         }
         true
@@ -63,7 +68,6 @@ impl SharePolicy {
             "sharing" => self.sharing = strict.sharing,
             "guest_sharing" => self.guest_sharing = strict.guest_sharing,
             "share_flagged" => self.share_flagged = strict.share_flagged,
-            "outer_pq_only" => self.outer_pq_only = strict.outer_pq_only,
             _ => return false,
         }
         true
@@ -83,12 +87,6 @@ impl SharePolicy {
                 allowed(self.share_flagged),
             ));
         }
-        if self.outer_pq_only {
-            rows.push((
-                tr("Outer layer").to_owned(),
-                tr("Post-quantum only").to_owned(),
-            ));
-        }
         rows
     }
 }
@@ -99,14 +97,11 @@ mod tests {
 
     #[test]
     fn the_sharing_keys_are_read_from_the_remote_table() {
-        let parsed =
-            parse("[remote]\nsharing = true\nguest_sharing = false\nouter_pq_only = true\n");
+        let parsed = parse("[remote]\nsharing = true\nguest_sharing = false\n");
         assert_eq!(parsed.problems, []);
         let rules = parsed.policy.sharing;
-        assert!(
-            rules.sharing && !rules.guest_sharing && rules.share_flagged && rules.outer_pq_only
-        );
-        assert_eq!(rules.summary().len(), 4);
+        assert!(rules.sharing && !rules.guest_sharing && rules.share_flagged);
+        assert_eq!(rules.summary().len(), 3);
         let off = parse("[remote]\nsharing = false\n").policy.sharing;
         assert!(!off.sharing);
         assert_eq!(off.summary().len(), 1);
@@ -115,5 +110,17 @@ mod tests {
             .policy
             .sharing;
         assert!(!odd.share_flagged && odd.sharing);
+    }
+
+    #[test]
+    fn an_old_outer_pq_only_key_is_accepted_and_ignored() {
+        for value in ["false", "true", "\"maybe\""] {
+            let parsed = parse(&format!("[remote]\nouter_pq_only = {value}\n"));
+            assert_eq!(parsed.problems, [], "{value}");
+            assert_eq!(
+                parsed.policy.sharing,
+                crate::policy::parse("").policy.sharing
+            );
+        }
     }
 }
