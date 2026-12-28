@@ -99,6 +99,7 @@ nothing is fetched from the network.
 - Policy `share_flagged = false`: a pane with a VPN counts as flagged whatever the user's hint switch, and a shared pane that becomes flagged stops being shared.
 - "Fetch fingerprint" no longer contacts relays the policy forbids or does not list.
 - Presentation mode hides relay one-time codes and a shown pairing code at once, and masks the names of paired devices, the hosts of their kept shells, the hosts and users of the open case file, of workspaces and of listed evidence logs, and those of search results from case files and evidence logs.
+- Redaction (presentation mode, evidence logs, AI requests): when the line that starts a private key could not be searched in time (a slow own pattern, or a stalled virtual machine), the key's following lines were left in clear; they are now hidden like a key's body.
 - A case export in which something was redacted no longer contains the entry hashes and the head hash, from which redacted values with few candidates (addresses, known host names) could be recovered.
 - Every copy Patina keeps of a pairing code, a relay invitation or a guest code is wiped from memory when dropped; only the copies the toolkit keeps to draw and edit them are not, and SECURITY.md says so.
 - With the input history kept off the disk ("this session only" or the policy), the semantic search index leaves it out.

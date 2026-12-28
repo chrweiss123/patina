@@ -377,7 +377,7 @@ impl Redactor {
         }
         let mut spans = match self.spans(text) {
             Ok(spans) => spans,
-            Err(TooSlow) => return Plan::Whole(Category::Custom),
+            Err(TooSlow) => return self.too_slow(text),
         };
         if self.wants(Category::Secret) {
             match private_key_on_line(text) {
@@ -389,10 +389,19 @@ impl Redactor {
                     }
                     self.in_private_key = true;
                 }
-                Err(TooSlow) => return Plan::Whole(Category::Custom),
+                Err(TooSlow) => return self.too_slow(text),
             }
         }
         Plan::Spans(spans)
+    }
+
+    /// A line that could not be searched in time is replaced whole; if it may start a private
+    /// key, the lines after it count as the key's body (the safe side), or they would show.
+    fn too_slow(&mut self, text: &str) -> Plan {
+        if self.wants(Category::Secret) && text.contains("BEGIN") {
+            self.in_private_key = true;
+        }
+        Plan::Whole(Category::Custom)
     }
 
     /// The whole line replaced (a private key's line, or a line that took too long).
@@ -1224,5 +1233,23 @@ mod tests {
         let text = "a".repeat(crate::rules::engine::MAX_SCAN_BYTES);
         assert_eq!(redactor.line(&text), "[REDACTED]");
         assert_eq!(redactor.counts().get(&Category::Custom), Some(&1));
+    }
+
+    #[test]
+    fn a_key_begin_line_that_takes_too_long_still_hides_the_key_after_it() {
+        let (custom, _) = compile_custom(&[r"([a-z]*a[a-z]{2000}[^a-z])".to_owned()]);
+        let mut redactor = Redactor::new(Options {
+            categories: [Category::Custom, Category::Secret].into(),
+            custom,
+            ..Options::default()
+        });
+        let begin = format!(
+            "-----BEGIN OPENSSH PRIVATE KEY----- {}",
+            "a".repeat(crate::rules::engine::MAX_SCAN_BYTES)
+        );
+        assert_eq!(redactor.ranges(&begin), [0..begin.len()]);
+        // The search gave up on the begin line: the body after it is hidden all the same.
+        let body = "b3BlbnNzaC1rZXktdjEAAAAA";
+        assert_eq!(redactor.ranges(body), [0..body.len()]);
     }
 }
