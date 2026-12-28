@@ -1119,6 +1119,7 @@ impl State {
                     self.clear_edits();
                     self.hosts.settings_reloaded(reset);
                     self.meter.settings_reloaded(reset);
+                    self.focus_control_of_reset(key);
                 }
                 reset.or(base).map_or(Outcome::Nothing, Outcome::Apply)
             }
@@ -1188,6 +1189,24 @@ impl State {
     /// The list box to scroll after the last message (its id and offset), once.
     pub fn take_reveal(&mut self) -> Option<(&'static str, f32)> {
         self.reveal.take()
+    }
+
+    /// The keyboard pressed "Reset" of `key`: the button goes away, so the focus moves to the
+    /// row's control before it (not to the control of the next row, which a second Enter
+    /// would then work).
+    fn focus_control_of_reset(&mut self, key: &'static str) {
+        let Some(index) = self.focus.shown() else {
+            return;
+        };
+        if focus::press::<Message>(Scope::Settings, index) != Some(Message::Reset(key)) {
+            return;
+        }
+        let slots = focus::slots(Scope::Settings);
+        if let Some(control) = focus::next_stop(&slots, Some(index), false) {
+            self.focus.set(control, &slots);
+            // Shown on a text field, not entered: Enter does nothing there.
+            self.focus.leave_text();
+        }
     }
 
     /// A drag of the panel ends without being saved (the dialog moved to another window, whose
@@ -2915,6 +2934,40 @@ mod tests {
         assert_eq!(
             state.update(Message::Reset("terminal.nothing"), &settings, &keymap),
             Outcome::Nothing
+        );
+        focus::clear(Scope::Settings);
+    }
+
+    #[test]
+    fn after_a_reset_by_keyboard_the_focus_is_on_the_control_of_the_row() {
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        let keymap = Keymap::default();
+        let mut settings = Settings::default();
+        settings.terminal.scrollback_lines = 500;
+        let mut state = state();
+        let _ = state.update(Message::Select(Category::Terminal), &settings, &keymap);
+        let slots = slots_of(&mut state, Category::Terminal, &settings);
+        let reset = (0..slots.len())
+            .find(|&i| {
+                focus::press::<Message>(Scope::Settings, i)
+                    == Some(Message::Reset("terminal.scrollback_lines"))
+            })
+            .expect("a reset button");
+        let control = focus::next_stop(&slots, Some(reset), false).expect("the row's control");
+        let row_control = focus::press::<Message>(Scope::Settings, control);
+        state.focus.set(reset, &slots);
+        let enter = Key::Named(iced::keyboard::key::Named::Enter);
+        let (message, _) = state.key(&enter, Modifiers::empty());
+        assert_eq!(message, Some(Message::Reset("terminal.scrollback_lines")));
+        let Outcome::Apply(after) = state.update(message.unwrap(), &settings, &keymap) else {
+            panic!("reset applies");
+        };
+        assert_eq!(state.focus.shown(), Some(control));
+        // The focused slot is still the row's control once the button is gone.
+        state.rebuild(&after, &keymap);
+        assert_eq!(
+            focus::press::<Message>(Scope::Settings, control),
+            row_control
         );
         focus::clear(Scope::Settings);
     }
