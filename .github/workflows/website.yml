@@ -63,7 +63,7 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
           # The host key is pinned by the secret; an unknown or changed one stops here.
           # One key exchange only, post-quantum: a server without it fails, nothing falls back.
-          # D0755,F0644: the web server reads as "other", whatever the server's umask is.
-          rsync -rlt --delete --delay-updates --chmod=D0755,F0644 \
+          # D0755,F0644: the web server reads as "other". Only with -p does this beat the server's umask.
+          rsync -rlpt --delete --delay-updates --chmod=D0755,F0644 \
             -e "ssh -i $dir/key -p $SSH_PORT -o KexAlgorithms=mlkem768x25519-sha256 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$dir/known_hosts" \
             dist/ "patina-deploy@$SSH_HOST:./"

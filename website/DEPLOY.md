@@ -32,7 +32,7 @@ printf 'restrict,command="/usr/bin/rrsync -wo /var/www/html/patina-cli.eu" %s\n'
 ```
 
 With a umask of 027 new files would be 0640 and the web server, reading as "other", could not
-see them. The workflow therefore sets 0755 and 0644 itself (`rsync --chmod`); give directories and
+see them. The workflow therefore sets 0755 and 0644 itself (`rsync -p --chmod`); give directories and
 files you create by hand the same modes.
 
 `-wo` allows writing only, `restrict` forbids shells, terminals and forwarding. Turn password
