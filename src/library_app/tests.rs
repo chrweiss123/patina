@@ -1092,6 +1092,50 @@ fn an_apply_runs_once_off_the_window_thread_and_never_overwrites_newer_items() {
 }
 
 #[test]
+fn host_info_from_a_library_never_grows_the_file_past_what_is_read() {
+    let dir = TempDir::new();
+    let mut local = Local::read(
+        Snippets::default(),
+        vec![],
+        Some(dir.join("hosts.toml")),
+        None,
+        None,
+    );
+    let entry = |name: &str| {
+        Item::HostInfo(host_info::Entry {
+            name: name.into(),
+            scope: crate::snippet_scope::Scope {
+                hosts: vec!["web-*".into()],
+                ..Default::default()
+            },
+            text: "x".repeat(host_info::MAX_TEXT_CHARS),
+            ..Default::default()
+        })
+    };
+    let path = "host-info/n.toml";
+    let mut taken = 0;
+    while local
+        .put(Kind::HostInfo, path, None, entry(&format!("n{taken}")))
+        .is_ok()
+    {
+        taken += 1;
+    }
+    let (file, entries) = local.info.clone().unwrap();
+    assert_eq!(entries.len(), taken);
+    assert!(taken > 1 && taken < host_info::MAX_ENTRIES);
+    // The written file reads back whole; a change that does not fit keeps the old entry.
+    host_info::save(&file, &entries).unwrap();
+    assert_eq!(host_info::load(&file).unwrap().unwrap().entries, entries);
+    let mut bigger = entry("n0");
+    if let Item::HostInfo(info) = &mut bigger {
+        let long = format!("https://e.org/{}", "a".repeat(1000));
+        info.links = vec![host_info::Link::parse(&long).unwrap(); host_info::MAX_LINKS];
+    }
+    assert!(local.put(Kind::HostInfo, path, Some("n0"), bigger).is_err());
+    assert_eq!(local.info.unwrap().1, entries);
+}
+
+#[test]
 fn host_info_goes_through_a_library_and_shows_at_once() {
     if no_git() {
         return;

@@ -479,9 +479,7 @@ impl Local {
                     return Err(tr("Host info is not available here.").to_owned());
                 };
                 let at = replace.and_then(|old| entries.iter().position(|e| e.name == old));
-                if let Some(at) = at {
-                    entries.remove(at);
-                }
+                let old = at.map(|at| entries.remove(at));
                 let now = &*entries;
                 let taken = |name: &str| {
                     now.iter()
@@ -495,7 +493,16 @@ impl Local {
                     return Err(full());
                 }
                 let name = entry.name.clone();
-                entries.insert(at.unwrap_or(entries.len()), entry);
+                let place = at.unwrap_or(entries.len());
+                entries.insert(place, entry);
+                // A file over the reader's cap would be read as nothing at all.
+                if host_info::serialize(entries).len() as u64 > host_info::MAX_FILE_BYTES {
+                    entries.remove(place);
+                    if let Some(old) = old {
+                        entries.insert(place, old);
+                    }
+                    return Err(full());
+                }
                 self.info_changed = true;
                 Ok(name)
             }
