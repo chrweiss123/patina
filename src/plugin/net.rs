@@ -233,12 +233,6 @@ impl Transfer {
     }
 }
 
-impl Default for Transfer {
-    fn default() -> Self {
-        Transfer::V2
-    }
-}
-
 /// The time all requests of one exchange share.
 pub fn exchange_budget(api: u32) -> Duration {
     if api >= 3 {
@@ -831,7 +825,6 @@ mod tests {
             request.connect_timeout = connect;
             assert_eq!(base.with_request(&request), None, "{timeout:?} {connect:?}");
         }
-        assert_eq!(Transfer::default(), Transfer::V2);
         assert_eq!(
             (Transfer::V2.max_body, Transfer::V2.gzip),
             (MAX_BODY, false)

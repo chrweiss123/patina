@@ -33,11 +33,9 @@ fn app(runtime: &Arc<Runtime>) -> App {
 }
 
 fn api_of(name: &str) -> u32 {
-    match name {
-        "old" => 1,
-        "net" => 2,
-        _ => 3,
-    }
+    OLD.iter()
+        .find(|(old, _)| *old == name)
+        .map_or(3, |(_, api)| *api)
 }
 
 /// Plugin `name` answers `answer` to a call of `kind`, through the job, the exchange and the

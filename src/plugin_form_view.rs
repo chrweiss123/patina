@@ -143,14 +143,11 @@ fn field_view<'a>(
                 );
             }
         }
-        (Kind::Switch, Value::Switch(on)) => {
-            let flipped = FormMsg::Switch(path.clone(), !*on);
-            let target = path.clone();
-            let switch = overlay::switch_bare(*on, move |on| FormMsg::Switch(target.clone(), on));
+        (Kind::Switch, Value::Switch(_)) => {
             block = block.push(
                 row![
                     container(label()).width(Length::Fill),
-                    focus::control(switch, Spec::press(Some(flipped)), dim::scaled(10.0))
+                    control(form, field, value, path.clone())
                 ]
                 .align_y(Alignment::Center),
             );

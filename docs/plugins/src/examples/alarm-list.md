@@ -11,7 +11,7 @@ filter field, groups, badges and colours, details, row actions), a second sideba
 (a filter editor with a list of rules, an eye and an invert toggle per rule), sidebar actions
 (`open_host`, `input`, `command`, `open_panel`) and export and import through Patina's file
 dialog.
-**Rights:** `network` (the server starts off), `panel`, `status`, `palette`. API 3, so every
+**Rights:** `network` (with its server), `panel`, `status`, `palette`. API 3, so every
 request carries the time and the time zone, and the store needs no right.
 
 ## The manifest

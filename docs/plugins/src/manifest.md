@@ -36,7 +36,7 @@ description = "Open alarms: count and affected hosts"
 
 | Key | Required | Rules |
 |---|---|---|
-| `api` | yes | `1`, `2` or `3` (API 3: Patina 2.0.0-alpha.4). A higher number: "needs a newer Patina". |
+| `api` | yes | `1`, `2` or `3` (API 3: Patina 2.0). A higher number: "needs a newer Patina". |
 | `name` | yes | `[a-z0-9][a-z0-9-]{0,39}`: letters, digits and `-`, starting with a letter or digit. It is the folder name and the id everywhere. |
 | `version` | yes | at most 20 characters of `A-Z a-z 0-9 . + -`. A [repository](repository.md) needs a plain `X.Y.Z`. |
 | `title` | no | at most 60 characters; default: the name |
@@ -77,7 +77,7 @@ title_de = "Auswahl an das nächste Pane senden"
 
 ## API 1, 2 or 3?
 
-Use `api = 3` for new plugins that need Patina 2.0.0-alpha.4 anyway, and `api = 2` for a plugin
+Use `api = 3` for new plugins that need Patina 2.0 anyway, and `api = 2` for a plugin
 that should also run on older versions. An `api = 2` manifest with anything of API 3
 (`timer_min_interval`, `[[panel]]`, the `[network]` keys `max_response_mib`, `timeout`,
 `connect_timeout`, or one of the rights `notify`, `panel`) is refused; what API 3 changes is in

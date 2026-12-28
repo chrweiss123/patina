@@ -409,25 +409,14 @@ pub fn request_json(call: &Call, api: u32, lang: Lang) -> Vec<u8> {
 /// and never in a `fetched` call).
 #[cfg(test)]
 pub fn request_json_with(call: &Call, api: u32, lang: Lang, channels: &Channels) -> Vec<u8> {
-    request_json_full(call, api, lang, channels, None)
+    request_json_git(call, api, lang, channels, None, None)
 }
 
 /// The request for `call` to a plugin of manifest API `api`, as JSON, with the data `channels`
-/// the plugin may read (only API 2 plugins get them, and never in a `fetched` call) and the
-/// values of the plugin's settings fields (API 2 only, in every
-/// request; left out when there are none).
-pub fn request_json_full(
-    call: &Call,
-    api: u32,
-    lang: Lang,
-    channels: &Channels,
-    settings: Option<&SettingsJson>,
-) -> Vec<u8> {
-    request_json_git(call, api, lang, channels, settings, None)
-}
-
-/// [`request_json_full`] with the focused pane's Git repository for a plugin with `pane.git`:
-/// only API 2 plugins get it, and only in `command`, `status` and `refresh` calls.
+/// the plugin may read (only API 2 plugins get them, and never in a `fetched` call), the values
+/// of the plugin's settings fields (API 2 only, in every request; left out when there are none)
+/// and the focused pane's Git repository for a plugin with `pane.git` (only API 2 plugins get it,
+/// and only in `command`, `status` and `refresh` calls).
 pub fn request_json_git(
     call: &Call,
     api: u32,
@@ -537,29 +526,17 @@ pub fn request_json_git(
     serde_json::to_vec(&request).unwrap_or_default()
 }
 
-/// [`request_fitted_with`] without settings fields.
+/// [`request_fitted_git`] without settings fields and Git repository.
 #[cfg(test)]
 pub fn request_fitted(call: &Call, api: u32, lang: Lang, channels: Channels) -> Vec<u8> {
-    request_fitted_with(call, api, lang, channels, None)
+    fit(call, api, lang, channels, (None, None), MAX_INPUT)
 }
 
-/// [`request_json_full`] in at most [`MAX_INPUT`] bytes: while the request is larger, the largest
+/// [`request_json_git`] in at most [`MAX_INPUT`] bytes: while the request is larger, the largest
 /// channel is left out (the screen of a command goes first); once no channel is left, the longer
 /// of a command's selection and screen is cut to half (escaping in JSON can double a text). The
-/// values of the settings fields are never left out (they are at most
-/// `settings::MAX_SETTINGS_JSON` bytes).
-pub fn request_fitted_with(
-    call: &Call,
-    api: u32,
-    lang: Lang,
-    channels: Channels,
-    settings: Option<&SettingsJson>,
-) -> Vec<u8> {
-    fit(call, api, lang, channels, (settings, None), MAX_INPUT)
-}
-
-/// [`request_fitted_with`] with the focused pane's Git repository (see [`request_json_git`]);
-/// it is never left out (it is small).
+/// values of the settings fields and the Git repository are never left out (the settings are at
+/// most `settings::MAX_SETTINGS_JSON` bytes, the repository is small).
 pub fn request_fitted_git(
     call: &Call,
     api: u32,
@@ -953,7 +930,7 @@ pub fn send_text_ok(text: &str) -> bool {
         })
 }
 
-fn invalid(what: &'static str) -> OutputError {
+pub(super) fn invalid(what: &'static str) -> OutputError {
     OutputError::Invalid(tr(what).to_owned())
 }
 
@@ -1740,12 +1717,13 @@ mod tests {
         .unwrap()
         .clone();
         let json = |call: &Call, api: u32, settings: Option<&SettingsJson>| -> serde_json::Value {
-            serde_json::from_slice(&request_json_full(
+            serde_json::from_slice(&request_json_git(
                 call,
                 api,
                 Lang::En,
                 &Channels::new(),
                 settings,
+                None,
             ))
             .unwrap()
         };
@@ -1765,12 +1743,13 @@ mod tests {
             .get("settings")
             .is_none());
         // Fitting never drops them.
-        let fitted: serde_json::Value = serde_json::from_slice(&request_fitted_with(
+        let fitted: serde_json::Value = serde_json::from_slice(&request_fitted_git(
             &Call::Status,
             2,
             Lang::En,
             Channels::new(),
             Some(&settings),
+            None,
         ))
         .unwrap();
         assert_eq!(fitted["settings"]["hosts"][1], "b");

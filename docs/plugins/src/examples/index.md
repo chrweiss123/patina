@@ -15,7 +15,7 @@ repository](../repository.md#the-official-repository).
 | [github](github.md) | the pane's Git repository, two requests in one answer, an optional token with a second round without it, a header element, a palette command with a notice | `status`, `palette`, `network`, `pane.git` |
 | [alarm-list](alarm-list.md) | a template for real plugins: a poll timer, a large answer with gzip, the store, a header element, notices, a sidebar table with row actions, a filter editor form, export and import | `network`, `panel`, `status`, `palette` |
 
-All of them use plugin API 3 (`api = 3`, Patina 2.0.0-alpha.4). The tutorial plugin
+All of them use plugin API 3 (`api = 3`, Patina 2.0). The tutorial plugin
 [hello-plugin](../tutorial.md) is the smallest one: a command, a notice, the `start` call and
 the store.
 

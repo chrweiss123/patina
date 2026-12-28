@@ -7,7 +7,7 @@ says. It never presses Enter.
 **Shows:** a `[[command]]`, `screen.read` and `pane.send`, `sendable()`, a notice, a choice
 field.
 **Rights:** `palette`, `screen.read`, `pane.send`. Reading the screen and typing make it a
-**powerful** plugin: Patina marks it everywhere, and both rights start off.
+**powerful** plugin: Patina marks it everywhere.
 
 ## The manifest
 

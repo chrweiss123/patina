@@ -11,7 +11,7 @@ CI builds and tests it, so the code on this page works.
 
 ## 1. Tools (2 minutes)
 
-You need Rust (from [rustup](https://rustup.rs/)) and Patina 2.0.0-alpha.4 or newer (plugin
+You need Rust (from [rustup](https://rustup.rs/)) and Patina 2.0 or newer (plugin
 API 3). Add the WebAssembly target once:
 
 ```sh

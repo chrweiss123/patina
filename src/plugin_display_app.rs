@@ -24,7 +24,6 @@ use crate::plugin::actlog::Outcome;
 use crate::plugin::display::{Click, Desktop, Header, Level, Notice};
 use crate::plugin::limits::RateLimit;
 use crate::plugin::Right;
-use crate::plugin_app::State;
 use crate::plugin_display::{self, HeaderItem, Msg, ToastNotice};
 use crate::toast::Toast;
 use crate::{App, Message};
@@ -63,11 +62,7 @@ impl App {
     /// Shows a notice of plugin `name` (API 3) at the bottom of the window.
     pub(crate) fn plugin_notice(&mut self, name: &str, notice: Notice) {
         let now = Instant::now();
-        let Some(plugin) = self
-            .plugins
-            .find_mut(name)
-            .filter(|plugin| plugin.state == State::Running)
-        else {
+        let Some(plugin) = self.plugins.find_running_mut(name) else {
             return;
         };
         if !plugin.display.notices.allow(now) {
@@ -306,18 +301,6 @@ mod tests {
         }));
     }
 
-    /// The outcomes of the log for `right`, oldest first.
-    fn outcomes(app: &App, right: Right) -> Vec<Outcome> {
-        let mut list: Vec<Outcome> = app
-            .plugin_log()
-            .into_iter()
-            .filter(|entry| entry.right == right)
-            .map(|entry| entry.outcome)
-            .collect();
-        list.reverse();
-        list
-    }
-
     /// Whether the command `show` of `alarms` is running (a second start is refused as busy).
     fn running(app: &mut App) -> bool {
         app.w.toast = None;
@@ -486,7 +469,7 @@ mod tests {
             );
         }
         assert_eq!(recorder.sent().len(), super::DESKTOP_MAX, "limited");
-        assert!(outcomes(&app, Right::Notify).contains(&Outcome::RateLimited));
+        assert!(fixtures::outcomes(&app, Right::Notify).contains(&Outcome::RateLimited));
         // Without the right: nothing.
         revoke(&mut app, "alarms", Right::Notify);
         let before = recorder.sent().len();
@@ -498,7 +481,7 @@ mod tests {
         );
         assert_eq!(recorder.sent().len(), before);
         assert_eq!(
-            outcomes(&app, Right::Notify).last(),
+            fixtures::outcomes(&app, Right::Notify).last(),
             Some(&Outcome::Refused)
         );
     }

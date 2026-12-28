@@ -33,7 +33,7 @@
 //! `pane.git` (Patina 2.0) requests carry the Git repository of the focused pane
 //! ([`Request::git`]).
 //!
-//! API 3 (Patina 2.0.0-alpha.4) adds:
+//! API 3 (Patina 2.0) adds:
 //! - timers the plugin starts itself ([`Response::timer`], [`Call::Start`], [`Call::Timer`]) and
 //!   the clock in every request ([`Request::now_ms`], [`Request::tz`]);
 //! - a key-value store of the plugin's own that stays across calls and restarts ([`store`]);

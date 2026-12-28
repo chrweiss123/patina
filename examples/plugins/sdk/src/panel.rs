@@ -35,12 +35,6 @@ pub enum Color {
     Info,
 }
 
-impl Color {
-    fn is_default(&self) -> bool {
-        *self == Color::Default
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TextStyle {
@@ -49,12 +43,6 @@ pub enum TextStyle {
     Title,
     Dim,
     Mono,
-}
-
-impl TextStyle {
-    fn is_body(&self) -> bool {
-        *self == TextStyle::Body
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -66,10 +54,9 @@ pub enum ButtonStyle {
     Danger,
 }
 
-impl ButtonStyle {
-    fn is_secondary(&self) -> bool {
-        *self == ButtonStyle::Secondary
-    }
+/// Left out of the JSON: Patina takes the default for a missing style or color.
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 /// One element of a sidebar, from top to bottom.
@@ -79,9 +66,9 @@ pub enum Element {
     /// A paragraph (line breaks are kept).
     Text {
         text: String,
-        #[serde(skip_serializing_if = "TextStyle::is_body")]
+        #[serde(skip_serializing_if = "is_default")]
         style: TextStyle,
-        #[serde(skip_serializing_if = "Color::is_default")]
+        #[serde(skip_serializing_if = "is_default")]
         color: Color,
     },
     /// Small coloured labels side by side.
@@ -107,7 +94,7 @@ pub enum Element {
     Button {
         id: String,
         label: String,
-        #[serde(skip_serializing_if = "ButtonStyle::is_secondary")]
+        #[serde(skip_serializing_if = "is_default")]
         style: ButtonStyle,
     },
     Table(Table),
@@ -149,7 +136,7 @@ impl Element {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Badge {
     pub text: String,
-    #[serde(skip_serializing_if = "Color::is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub color: Color,
 }
 
@@ -166,7 +153,7 @@ impl Badge {
 pub struct Property {
     pub label: String,
     pub value: String,
-    #[serde(skip_serializing_if = "Color::is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub color: Color,
 }
 
@@ -224,7 +211,7 @@ impl Column {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Cell {
     pub text: String,
-    #[serde(skip_serializing_if = "Color::is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub color: Color,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub badge: bool,
@@ -278,7 +265,7 @@ pub struct Row {
     /// Unique in its table: the events name the row by it.
     pub key: String,
     pub cells: Vec<Cell>,
-    #[serde(skip_serializing_if = "Color::is_default")]
+    #[serde(skip_serializing_if = "is_default")]
     pub color: Color,
     /// Rows with a group are shown under its heading (groups in the order they first appear).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -329,7 +316,7 @@ impl Row {
 pub struct RowAction {
     pub id: String,
     pub label: String,
-    #[serde(skip_serializing_if = "ButtonStyle::is_secondary")]
+    #[serde(skip_serializing_if = "is_default")]
     pub style: ButtonStyle,
 }
 

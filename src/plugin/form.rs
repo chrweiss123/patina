@@ -193,10 +193,7 @@ fn problem(path: &str, message: &str) -> String {
 
 /// A one-line id: 1 to [`MAX_ID`] characters, no white space at either end, nothing hidden.
 fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.chars().count() <= MAX_ID
-        && id.trim() == id
-        && !id.chars().any(crate::cleantext::is_hidden)
+    super::repo::one_line(id, MAX_ID)
 }
 
 /// A label or hint: line breaks stay, other hidden characters go.

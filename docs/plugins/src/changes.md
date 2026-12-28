@@ -10,19 +10,17 @@ without a new version. Patina runs plugins of every API version it knows.
 | 0.9.0 | 2 | 0.2 | HTTPS requests through Patina (`network`, `[network]`, `refresh`, `fetched`), an API token (`[secret]`), data channels (`channel.publish`, `channel.read`, `reads`) |
 | 0.11.0 | 2 | 0.3 | rules: `rule.events` (`rule_event` call) and `rule.suggest` (`rules` call); the system policy |
 | 0.12.0 | 2 | 0.4 | settings fields (`[[setting]]`, `settings` in requests), secret settings fields (`"secret": "<key>"`), plugin repositories, `patina --plugin-tool` |
-| 2.0.0 | 2 | 0.5 | `pane.git`: the Git repository of the focused pane (`git` in `command`, `status` and `refresh` requests) |
-| 2.0.0-alpha.4 | 3 | 0.6 | timers and the clock, a key-value store, larger network answers with gzip, notices, the header element, desktop notifications (`notify`), host extras, sidebars and forms (`panel`), save and open dialogs |
+| 2.0.0 | 3 | 0.6 | timers and the clock, a key-value store, larger network answers with gzip, notices, the header element, desktop notifications (`notify`), host extras, sidebars and forms (`panel`), save and open dialogs; for API 2 too: `pane.git`, the Git repository of the focused pane (`git` in `command`, `status` and `refresh` requests) |
 
-## API 3 (Patina 2.0.0-alpha.4)
+## Patina 2.0: API 3
 
 A new API version: a plugin asks for it with `api = 3`. Plugins of API 1 and 2 run unchanged;
 every field, call and limit below applies only to a plugin whose manifest says `api = 3`. How
 to move a plugin over: [Migration from API 2 to API 3](migration-v3.md).
 
-**Patina version.** API 3 needs Patina 2.0.0-alpha.4 or newer; older versions refuse the
-manifest. A repository entry of an API 3 plugin gets `min_patina` 2.0.0 (written by
-`patina --plugin-tool index`); `min_patina` counts a pre-release as its release, so the
-pre-releases of 2.0.0 before alpha.4 offer such a plugin and then refuse its manifest.
+**Patina version.** API 3 needs Patina 2.0 or newer; older versions refuse the manifest. A
+repository entry of an API 3 plugin gets `min_patina` 2.0.0 (written by
+`patina --plugin-tool index`).
 
 **Manifest.**
 
@@ -81,21 +79,10 @@ pre-releases of 2.0.0 before alpha.4 offer such a plugin and then refuse its man
 `patina` (`store_get`, `store_set`, `store_delete`, `store_keys`, `store_clear`); they are the
 only imports allowed, and only with `api = 3`. [Storage](storage.md)
 
-**Limits** (all on [Limits](limits.md)):
+**Limits:** larger answers, responses, timeouts and request rates, and limits for timers, the
+store, notices, sidebars, forms and files; all on [Limits](limits.md).
 
-- answer 16 MiB (API 1/2: 256 KiB), actions per answer 64 (4);
-- response body 16 MiB, up to 64 MiB, gzip unpacked by Patina (64 KiB, no gzip); connect /
-  request / whole call 10 s / 60 s / 10 minutes (5 / 15 / 30 s); 120 requests a minute (10);
-- a request larger than 256 KiB gets memory (up to 1 GiB), fuel and time in proportion;
-- timers: 32 per plugin, 1 second to a year;
-- store: 16 MiB per plugin, keys up to 1024 bytes;
-- notices and desktop notifications: 10 a minute each; the header element changes twice a
-  second at most;
-- sidebars: 100,000 rows, 10,000 other elements, 8 panel actions per answer; forms: 500
-  fields, 5,000 entries per list;
-- files: 64 MiB to save or open.
-
-**Also new in Patina 2.0.0-alpha.4, for every API:**
+**Also new in Patina 2.0, for every API:**
 
 - **Trusted sources.** Users can mark a repository or a signing key as trusted; plugins from it
   install and update without the rights review. [Your own repository](repository.md#a-repository-users-trust)
@@ -109,11 +96,9 @@ only imports allowed, and only with `api = 3`. [Storage](storage.md)
 `panel`, `save_text`, `save_bytes`, `open_file`; the modules `store`, `display`, `panel`, `form`
 and `file`; `Fetch::timeout`, `connect_timeout`; `Host::subtitle`, `severity`.
 
-## Patina 2.0
+## Patina 2.0: within API 2
 
-New, within API 2:
-
-- **The right `pane.git`** (off at install): `command`, `status` and `refresh` requests carry
+- **The right `pane.git`**: `command`, `status` and `refresh` requests carry
   `git` with the branch, the upstream and the remote's host and path of the focused local pane.
   Patina 1.0 and older refuse a manifest with this right, so a repository entry of such a
   plugin needs Patina 2.0 (`min_patina` 2.0.0). See [Rights](rights.md#panegit).

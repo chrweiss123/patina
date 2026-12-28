@@ -200,3 +200,15 @@ pub fn installed_from(text: &str) -> super::install::Installed {
         origin: super::install::Origin::File,
     }
 }
+
+/// The outcomes logged for `right`, oldest first.
+pub fn outcomes(app: &crate::App, right: super::Right) -> Vec<super::actlog::Outcome> {
+    let mut list: Vec<_> = app
+        .plugin_log()
+        .into_iter()
+        .filter(|entry| entry.right == right)
+        .map(|entry| entry.outcome)
+        .collect();
+    list.reverse();
+    list
+}

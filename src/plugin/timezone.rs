@@ -65,7 +65,7 @@ pub fn name_of(tz: Option<&str>, localtime: Option<&str>) -> Option<String> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'+'))
         // A POSIX rule (`CET-1CEST`, `EST5EDT`) has digits after letters outside an `Etc/` name.
-        && (name.starts_with("Etc/") || !name.bytes().any(|b| b.is_ascii_digit()) || name == "UTC");
+        && (name.starts_with("Etc/") || !name.bytes().any(|b| b.is_ascii_digit()));
     valid.then_some(name)
 }
 

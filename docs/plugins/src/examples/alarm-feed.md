@@ -9,7 +9,7 @@ the job of [alarm-hint](alarm-hint.md). `alarms.example.com` stands for your own
 **Shows:** the `start` call and a timer, a request with the token, the `fetched` call, error
 handling, `publish`, the key-value store, a notice and a desktop notification, text, choice,
 list and number fields.
-**Rights:** `network` (starts off, and so does the server), `channel.publish`, `notify`.
+**Rights:** `network` (with its server), `channel.publish`, `notify`.
 
 ## The manifest
 

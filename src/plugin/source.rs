@@ -127,12 +127,13 @@ impl HostSource for PluginSource {
     }
 
     fn load_with_extras(&self) -> Result<(Vec<Host>, Extras), String> {
-        let request = api::request_fitted_with(
+        let request = api::request_fitted_git(
             &Call::Hosts,
             self.api,
             crate::i18n::language(),
             self.channels(),
             self.settings.as_deref(),
+            None,
         );
         let answer = self
             .caller

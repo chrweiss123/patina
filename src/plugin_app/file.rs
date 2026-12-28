@@ -20,7 +20,7 @@ use iced::keyboard::{Key, Modifiers};
 use iced::widget::{button, column, container, row, scrollable, space};
 use iced::{Element, Length, Task};
 
-use super::{Kind, State};
+use super::Kind;
 use crate::i18n::{fill, tr};
 use crate::icons::Glyph;
 use crate::overlay::{self, CardKind, Place};
@@ -35,6 +35,16 @@ use crate::{fonts, updater, App, Message, Win};
 
 /// Id of the path field.
 pub(crate) const PATH_FIELD: &str = "plugin-file-path";
+
+/// The keys into the path field, the cursor at its end.
+fn focus_path() -> Task<Message> {
+    let id = iced::widget::Id::from(PATH_FIELD);
+    Task::batch([
+        iced::widget::operation::focus(id.clone()),
+        iced::widget::operation::move_cursor_to_end(id),
+    ])
+}
+
 /// Entries of the folder listed at most.
 const LISTED: usize = 200;
 /// Rows shown without scrolling.
@@ -218,11 +228,7 @@ impl App {
             return Task::none();
         }
         self.w.plugin_file = Some(Dialog::new(name, version, &title, pane, request));
-        Task::batch([
-            iced::widget::operation::focus(iced::widget::Id::from(PATH_FIELD)),
-            iced::widget::operation::move_cursor_to_end(iced::widget::Id::from(PATH_FIELD)),
-            self.plugin_file_list(),
-        ])
+        Task::batch([focus_path(), self.plugin_file_list()])
     }
 
     /// Lists the folder of the typed path in the background when it changed.
@@ -287,11 +293,7 @@ impl App {
                     (false, _) => format!("{dir}/{name}"),
                 };
                 dialog.error = None;
-                Task::batch([
-                    self.plugin_file_list(),
-                    iced::widget::operation::focus(iced::widget::Id::from(PATH_FIELD)),
-                    iced::widget::operation::move_cursor_to_end(iced::widget::Id::from(PATH_FIELD)),
-                ])
+                Task::batch([self.plugin_file_list(), focus_path()])
             }
             Msg::Listed {
                 generation,
@@ -319,10 +321,7 @@ impl App {
         if dialog.working {
             return Task::none();
         }
-        let running = self
-            .plugins
-            .find(&dialog.plugin)
-            .is_some_and(|plugin| plugin.state == State::Running);
+        let running = self.plugins.find_running(&dialog.plugin).is_some();
         if !running {
             // Switched off or removed meanwhile: nothing is written or read.
             self.w.plugin_file = None;
@@ -504,10 +503,7 @@ impl App {
         request: &Request,
         outcome: &Outcome,
     ) -> Result<Option<crate::plugin::exchange::Job>, String> {
-        let running = self
-            .plugins
-            .find(name)
-            .is_some_and(|plugin| plugin.state == State::Running);
+        let running = self.plugins.find_running(name).is_some();
         let call = Call::Command {
             id: String::new(),
             context: None,
@@ -992,7 +988,7 @@ mod tests {
             Kind::Command,
             r#"{"file":{"save":{"name":"a.json","text":"x"}}}"#,
         );
-        app.plugins.list[0].state = State::Disabled;
+        app.plugins.list[0].state = crate::plugin_app::State::Disabled;
         send(
             &mut app,
             Msg::Path(dir.0.join("a.json").display().to_string()),
