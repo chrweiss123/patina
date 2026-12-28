@@ -8,6 +8,42 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [2.2.0] - 2026-12-29
+
+### Highlights
+
+- Plugin API 4: tiles, rows that unfold in place, richer forms, context menu entries, hover cards on host names, pane badges, shortcuts, copy and header bar entries, each a right of its own. Plugins of API 1–3 run unchanged.
+- Settings → Plugins with tabs per plugin (Overview, Settings, Rights, Log) and better plugin sidebars.
+- AI agent rights per session (read only up to autonomous for 15 minutes), its reach (this pane, chosen panes, all panes) and a progress line.
+
+### Added
+
+- Plugin API 4. Plugins can add entries to the pane context menu (for the pane, a selection or a host name), show hover cards on detected host names and put badges in the pane header. Each kind is a right of its own and shows in the review.
+- Plugin commands can bring a shortcut. You can change it in Settings → Keyboard, and conflicts are shown.
+- Plugin API 4 sidebars: tiles, clickable badges, coloured/soft/ghost/dimmed buttons, yellow/orange/purple, bold/dim/mono cells with a second line, rows that unfold in place with a detail grid and buttons; header counters with their own colour.
+- Plugin forms of API 4: multiple choice, segments with colour dots, fields side by side, typing reaches the plugin after 300 ms; plugin settings with sections, units and up to 64 fields.
+- Plugin actions open_settings, copy (new right `clipboard`), publish from sidebars and manual commands, open_host with target tab/pane/split and live; SDK 0.7.
+- Plugins with the right `status.bar` can show up to two short entries in the header bar beside the meter, also while the meter is off; hide them per plugin in Settings → Performance meter (`[meter] hidden_plugins`).
+- AI agent rights: read only, suggest, run after approval, allow list, and autonomous for 15 minutes after a warning, with a red mark on the panes; `[ai] agent_forbid` in the system policy forbids levels.
+- AI agent reach: this pane, chosen panes or all panes of the window; a progress line (what it does, requests, about how many tokens); "AI assistance for this pane" in the pane context menu; AI answers show their Markdown (links as text); a "possible prompt injection" notice.
+- `patina --check-config` also checks host-info.toml, serial.toml, ai-levels.toml, the stored data of every plugin and the team libraries, still without changing a file.
+
+### Changed
+
+- Settings → Plugins: Install from file and the repositories come first; the page of a plugin has the tabs Overview, Settings, Rights and Log; the action log scrolls in a view of its own.
+- Errors under plugin settings fields no longer move the page; repo entries of API 4 need Patina 2.2.0.
+- Upgrade tests with the files of Patina 2.1.0; the CI upgrade job also upgrades from the 2.1.0 packages.
+
+### Fixed
+
+- Plugin sidebars: a sidebar named like its plugin shows the name once; forms and nested tables take their content height instead of a fixed share; badges never wrap; table columns fit their content, the last text column takes the rest, and long texts end in "…"; buttons that follow each other stand side by side.
+
+### Security
+
+- Plugin API 4 hands the selection only to selection entries and the host name only to host entries. Cards, badges and entries are plain text with length limits and are masked in presentation mode. Hover calls are cached and rate-limited and never block the UI.
+- Plugin copy only after a click, through the clipboard history that keeps no secrets; open_host `live` can only add live protection, never remove it; plugins of API 1–3 parse exactly as before.
+- AI: pane text, files and command output go to the model in a fence they cannot close, marked as untrusted data; after a possible prompt injection no agent command runs without the dialog; live hosts and broadcasts always need the dialog; the allow list never matches commands with shell operators; autonomous mode never outlasts 15 minutes, also across a suspend.
+
 ## [2.1.0] - 2026-12-28
 
 ### Highlights
