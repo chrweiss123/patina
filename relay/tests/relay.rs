@@ -105,7 +105,6 @@ impl TestRelay {
             port: self.port,
             mode,
             fingerprint: self.fingerprint.clone(),
-            pq_only: true,
             timeout: Duration::from_secs(10),
         }
     }
@@ -211,22 +210,21 @@ fn raw_handshake(
 }
 
 #[test]
-fn a_classical_key_exchange_is_refused_unless_allowed() {
-    let classical =
-        || patina_relay::tls::provider(vec![rustls::crypto::aws_lc_rs::kx_group::X25519]);
-    let strict = start("tls", "", "");
-    assert!(raw_handshake(strict.port, classical()).is_err());
-
-    let lenient = start("tls", "pq_only = false", "");
-    assert_eq!(
-        raw_handshake(lenient.port, classical()).unwrap(),
-        rustls::NamedGroup::X25519
-    );
-    let mut options = lenient.options(tls());
-    options.pq_only = false;
-    let client = Client::connect(&options).unwrap();
-    // Offered both, the hybrid group still wins.
-    assert!(client.info.pq);
+fn a_classical_key_exchange_is_refused_in_every_tls_mode() {
+    use rustls::crypto::aws_lc_rs::kx_group;
+    for mode in ["tls", "wss"] {
+        let relay = start(mode, "", "");
+        for group in [kx_group::X25519, kx_group::SECP384R1, kx_group::SECP256R1] {
+            let classical = patina_relay::tls::provider(vec![group]);
+            assert!(raw_handshake(relay.port, classical).is_err(), "{mode}");
+        }
+        // Offered both, the hybrid group is taken.
+        let both = patina_relay::tls::provider(vec![kx_group::X25519, kx_group::X25519MLKEM768]);
+        assert_eq!(
+            raw_handshake(relay.port, both).unwrap(),
+            rustls::NamedGroup::X25519MLKEM768
+        );
+    }
 }
 
 #[test]
@@ -1054,8 +1052,7 @@ fn the_example_config_is_valid() {
         "/../examples/relay.toml"
     ))
     .unwrap();
-    let config = Config::parse(&text).unwrap();
-    assert!(config.listen.pq_only);
+    Config::parse(&text).unwrap();
 }
 
 /// Against a relay started elsewhere (the container in CI):
@@ -1072,7 +1069,6 @@ fn external_relay_smoke() {
         port: port.parse().unwrap(),
         mode: Mode::Tls,
         fingerprint: fingerprint.into(),
-        pq_only: true,
         timeout: Duration::from_secs(10),
     };
     let mut client = Client::connect(&options).unwrap();
@@ -1097,7 +1093,7 @@ fn a_frame_split_across_a_read_timeout_is_completed_later() {
     let fingerprint = identity.fingerprint();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let config = patina_relay::tls::server_config(true).unwrap();
+    let config = patina_relay::tls::server_config().unwrap();
     let addr = RelayAddress::random().unwrap();
     let server = std::thread::spawn(move || {
         let (tcp, _) = listener.accept().unwrap();
@@ -1139,7 +1135,6 @@ fn a_frame_split_across_a_read_timeout_is_completed_later() {
         port,
         mode: Mode::Tls,
         fingerprint,
-        pq_only: true,
         timeout: Duration::from_secs(5),
     };
     let mut client = Client::connect(&options).unwrap();
@@ -1203,7 +1198,6 @@ fn the_invitation_link_carries_the_pin() {
         port: inv.port,
         mode: Mode::Tls,
         fingerprint: inv.fingerprint,
-        pq_only: true,
         timeout: Duration::from_secs(10),
     };
     let mut client = Client::connect(&options).unwrap();

@@ -48,8 +48,6 @@ pub struct Options {
     pub mode: Mode,
     /// The fingerprint the relay must show (`identity::fingerprint`), from the invitation.
     pub fingerprint: String,
-    /// Offer only hybrid post-quantum key exchanges in TLS.
-    pub pq_only: bool,
     pub timeout: Duration,
 }
 
@@ -140,11 +138,11 @@ impl ServerCertVerifier for ThrowawayCert {
     }
 }
 
-/// The client TLS config: TLS 1.3, 256-bit suites, the hybrid groups first (only them with
-/// `pq_only`).
-pub fn client_config(mode: &Mode, pq_only: bool) -> Result<Arc<ClientConfig>, Error> {
+/// The client TLS config: TLS 1.3, 256-bit suites, only the hybrid post-quantum groups (in every
+/// mode, also to a reverse proxy).
+pub fn client_config(mode: &Mode) -> Result<Arc<ClientConfig>, Error> {
     let tls_err = |e: rustls::Error| Error::Tls(e.to_string());
-    let provider = Arc::new(tls::provider(tls::groups(pq_only)));
+    let provider = Arc::new(tls::provider(tls::pq_groups()));
     let builder = ClientConfig::builder_with_provider(Arc::clone(&provider))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(tls_err)?;
@@ -250,7 +248,7 @@ impl Client {
             mode => {
                 let name = ServerName::try_from(options.host.clone())
                     .map_err(|e| Error::Tls(e.to_string()))?;
-                let mut conn = ClientConnection::new(client_config(mode, options.pq_only)?, name)
+                let mut conn = ClientConnection::new(client_config(mode)?, name)
                     .map_err(|e| Error::Tls(e.to_string()))?;
                 let mut tcp = tcp;
                 while conn.is_handshaking() {
@@ -580,7 +578,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_strict_client_offers_only_hybrid_groups_in_every_mode() {
+    fn the_client_offers_only_hybrid_groups_in_every_mode() {
         let roots = Arc::new(rustls::RootCertStore::empty());
         for mode in [
             Mode::Tls,
@@ -590,7 +588,7 @@ mod tests {
                 roots,
             },
         ] {
-            let config = client_config(&mode, true).unwrap();
+            let config = client_config(&mode).unwrap();
             let groups = &config.crypto_provider().kx_groups;
             assert!(!groups.is_empty());
             assert!(groups.iter().all(|group| tls::is_pq(group.name())));

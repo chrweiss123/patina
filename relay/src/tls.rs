@@ -27,16 +27,6 @@ pub fn pq_groups() -> Vec<&'static dyn SupportedKxGroup> {
     vec![kx_group::SECP384R1MLKEM1024, kx_group::X25519MLKEM768]
 }
 
-/// The groups the relay accepts: the hybrid ones, and only with `pq_only` off the classical
-/// ones after them.
-pub fn groups(pq_only: bool) -> Vec<&'static dyn SupportedKxGroup> {
-    let mut groups = pq_groups();
-    if !pq_only {
-        groups.extend([kx_group::X25519, kx_group::SECP384R1]);
-    }
-    groups
-}
-
 /// The aws-lc-rs provider cut down to TLS 1.3 suites with 256-bit keys and the given groups.
 pub fn provider(groups: Vec<&'static dyn SupportedKxGroup>) -> rustls::crypto::CryptoProvider {
     let mut provider = aws_lc_rs::default_provider();
@@ -49,14 +39,14 @@ pub fn provider(groups: Vec<&'static dyn SupportedKxGroup>) -> rustls::crypto::C
 }
 
 #[cfg(feature = "server")]
-pub fn server_config(pq_only: bool) -> Result<Arc<ServerConfig>, String> {
+pub fn server_config() -> Result<Arc<ServerConfig>, String> {
     let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ML_DSA_87)
         .map_err(|e| format!("certificate key: {e}"))?;
     let cert = rcgen::CertificateParams::new(vec!["patina-relay".to_string()])
         .and_then(|params| params.self_signed(&key))
         .map_err(|e| format!("certificate: {e}"))?;
     let key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
-    let mut config = ServerConfig::builder_with_provider(Arc::new(provider(groups(pq_only))))
+    let mut config = ServerConfig::builder_with_provider(Arc::new(provider(pq_groups())))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|e| format!("tls: {e}"))?
         .with_no_client_auth()

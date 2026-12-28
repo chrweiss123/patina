@@ -89,3 +89,21 @@ fn init_invite_keys_and_revoke() {
     assert!(!ok);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn an_old_config_allowing_classical_tls_does_not_start() {
+    let dir = std::env::temp_dir().join(format!("patina-relay-cli-pq-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let config = dir.join("relay.toml");
+    std::fs::write(
+        &config,
+        "state_dir = \"state\"\n[listen]\naddress = \"127.0.0.1:0\"\npq_only = false\n",
+    )
+    .unwrap();
+    let (ok, text) = run(&config, &["serve"]);
+    assert!(
+        !ok && text.contains("pq_only = false is no longer supported"),
+        "{text}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
