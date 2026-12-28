@@ -1,6 +1,6 @@
 # Timers and the clock
 
-From API 3 on (`api = 3` in the manifest, Patina 2.0.0-alpha.4) a plugin sets its own
+From API 3 on (`api = 3` in the manifest, Patina 2.0) a plugin sets its own
 intervals: it starts named timers, and Patina calls it at each tick with the timer's name. Every
 request also carries the current time and the user's time zone. Neither needs a right: a timer
 only calls the plugin itself, and a call can do nothing more than the rights the user granted

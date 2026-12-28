@@ -3,14 +3,13 @@
 `github` shows the pull request and the CI status of the branch in the focused pane in its own
 element of the header, for example `PR #12 open · CI passed` with a green check. It asks
 `https://api.github.com` only, works without a token for public repositories and takes a token
-for private ones. It is an API 3 plugin and needs Patina 2.0.0-alpha.4.
+for private ones. It is an API 3 plugin and needs Patina 2.0.
 
 **Shows:** the right `pane.git`, two requests in one answer, `state` across the `fetched` call,
 an optional token with a second round without it, `status_interval` and a palette command that
 does the same at once, a header element with colour, icon, tooltip and click, a notice instead
 of an error answer, larger answers of API 3, texts in English and German.
-**Rights:** `status`, `palette`, `network` (starts off, and so does the server), `pane.git`
-(starts off).
+**Rights:** `status`, `palette`, `network` (with its server), `pane.git`.
 
 ## The manifest
 

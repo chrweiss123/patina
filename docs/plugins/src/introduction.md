@@ -41,12 +41,12 @@ confirmation. [How plugins work](concept.md) explains the model.
 
 - [Rust](https://rustup.rs/) with the target `wasm32-unknown-unknown` (any language that
   compiles to WebAssembly without imports works; Rust has an SDK),
-- Patina 0.12 or newer (2.0.0-alpha.4 or newer for API 3),
+- Patina 0.12 or newer (2.0 or newer for API 3),
 - [minisign](https://jedisct1.github.io/minisign/) to sign plugins (optional, recommended).
 
 ## Versions
 
-This book describes **Patina 2.0** (API 3 from 2.0.0-alpha.4 on), plugin **API 3** and the
+This book describes **Patina 2.0**, plugin **API 3** and the
 Rust SDK **`patina-plugin-sdk` 0.6**. Plugins written for API 1 and API 2 still work,
 unchanged; the chapters say what needs API 3. [API versions and
 changes](changes.md) lists what came when.

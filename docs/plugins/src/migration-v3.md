@@ -1,6 +1,6 @@
 # Migration from API 2 to API 3
 
-API 3 (Patina 2.0.0-alpha.4) is made for plugins that do real work: a monitoring or alarm
+API 3 (Patina 2.0) is made for plugins that do real work: a monitoring or alarm
 plugin with answers of a megabyte and more, lists the user filters, editors for those filters,
 an export and an import. It is generous: the rights are still confirmed once at install, and
 nothing asks again afterwards; the limits only stop a plugin that runs amok.
@@ -45,11 +45,9 @@ each only with `api = 3` (an older API refuses them):
 | `[[panel]]` with `id`, `title`, `title_de` | a sidebar, at most 8; comes with the right `panel` |
 | the rights `notify` and `panel` | desktop notifications; sidebars |
 
-A plugin with `api = 3` needs Patina 2.0.0-alpha.4 or newer; an older Patina refuses the
-manifest ("needs a newer Patina"). A [repository](repository.md) entry of an API 3 plugin gets
-`min_patina` 2.0.0 (`patina --plugin-tool index` writes it): a pre-release of 2.0.0 counts as
-2.0.0 there, so a 2.0.0-alpha.3 or older still offers the plugin and then refuses its manifest
-at install.
+A plugin with `api = 3` needs Patina 2.0 or newer; an older Patina refuses the manifest
+("needs a newer Patina"). A [repository](repository.md) entry of an API 3 plugin gets
+`min_patina` 2.0.0 (`patina --plugin-tool index` writes it).
 
 ### 2. The SDK
 
