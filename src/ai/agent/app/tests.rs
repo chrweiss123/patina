@@ -1129,7 +1129,7 @@ fn opening_the_agent_again_works_in_the_focused_pane_not_an_old_context_menu_pan
 }
 
 #[test]
-fn without_automatic_runs_in_the_policy_the_allow_list_runs_nothing_alone() {
+fn without_automatic_runs_in_the_policy_nothing_runs_alone() {
     use crate::policy::{set_policy_for_test, Policy};
     let server = Server::start();
     server.set_reply(PROPOSING);
@@ -1141,6 +1141,11 @@ fn without_automatic_runs_in_the_policy_the_allow_list_runs_nothing_alone() {
     policy.automatic = false;
     set_policy_for_test(policy);
     ui(&mut app, Msg::Rights(Rights::AllowList));
+    assert_eq!(app.agent_rights(), Rights::Confirm);
+    // Nor does autonomous mode switch on.
+    ui(&mut app, Msg::Rights(Rights::Autonomous));
+    ui(&mut app, Msg::Autonomous(true));
+    assert_eq!(app.w.agent.autonomous_until, None);
     assert_eq!(app.agent_rights(), Rights::Confirm);
     start(&mut app, "why is the disk full?");
     run_once(&mut app);

@@ -225,8 +225,7 @@ impl App {
             Msg::Autonomous(on) => {
                 let state = &mut self.w.agent;
                 let allowed = !crate::policy::current()
-                    .ai
-                    .agent_forbid
+                    .agent_forbidden()
                     .contains(&Rights::Autonomous);
                 if on && state.confirm_autonomous && allowed {
                     state.rights = Rights::Autonomous;

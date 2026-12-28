@@ -1046,7 +1046,7 @@ every key.
   command needs the dialog at every level. After a possible prompt injection in a
   file or output (also one hidden with invisible characters or lookalike letters,
   in English or German), no command of the run runs without the dialog. With
-  `[rules] allow_automatic = false` "Allow list" is not offered, and a run that
+  `[rules] allow_automatic = false` neither "Allow list" nor "Autonomous" is offered, and a run that
   stops at its limits ends "Autonomous" as Stop does. The read-only check refuses
   tabs (a shell without bracketed paste completes at them and joins words), and a
   command with letters beyond ASCII only goes to a shell with bracketed paste (an

@@ -81,14 +81,15 @@ ended (one after the other), in one message.
 
 - **Allow list**: a command with `;`, `&`, `|`, `<`, `>`, `$`, a backquote, parentheses,
   braces, a backslash or a line break never matches, so an allowed command cannot carry
-  another one. When the system policy holds every rule run behind its question
-  (`[rules] allow_automatic = false`), this level is not offered.
+  another one.
 - **Autonomous** starts only after a warning in the panel (**Cancel** or **Switch on for 15
   minutes**). While it lasts, the panes of the run show a red **AI autonomous • … min left**
   mark and the panel a red chip. It ends after 15 minutes, with **Stop**, **New run**,
   another choice of rights or a run that stops at one of its [limits](#limits); then every command needs the dialog again.
 - **Live hosts**: on a live host (and in a pane that takes part in a broadcast) every command
   needs the dialog, at every level and also when it is on the allow list.
+- With `[rules] allow_automatic = false` in the system policy (no command runs without
+  asking) neither **Allow list** nor **Autonomous** is offered.
 - The system policy can forbid levels with `[ai] agent_forbid` (see
   [System policy](policy.md#ai-assistant)); the agent then uses the next lower allowed level.
 
