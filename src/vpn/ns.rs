@@ -881,13 +881,18 @@ impl Socket {
     }
 }
 
-/// Patina's side: waits up to [`REPORT_TIMEOUT`] for the helper's report on `socket`.
-pub fn receive_report(socket: &SeqSocket) -> Result<(OwnedFd, Vec<Warning>), Failure> {
+/// Patina's side: waits up to [`REPORT_TIMEOUT`] for the report of the helper process `helper`
+/// on `socket` (which passes credentials, see [`SeqSocket::pass_credentials`]).
+pub fn receive_report(socket: &SeqSocket, helper: u32) -> Result<(OwnedFd, Vec<Warning>), Failure> {
     let mut buffer = [0u8; 256];
-    let (len, fd) = socket
+    let (len, fd, sender) = socket
         .set_timeouts(Some(REPORT_TIMEOUT), None)
-        .and_then(|()| socket.recv_with_fd(&mut buffer, true))
+        .and_then(|()| socket.recv_with_sender(&mut buffer, true))
         .map_err(|_| Failure::NoReport)?;
+    // Other programs Patina starts meanwhile can inherit the helper's end too.
+    if sender.and_then(|pid| u32::try_from(pid).ok()) != Some(helper) {
+        return Err(Failure::NoReport);
+    }
     let bytes = &buffer[..len];
     let text = String::from_utf8_lossy(bytes);
     let mut words = text.split(' ');
@@ -922,6 +927,12 @@ pub(crate) fn namespaces_work() -> bool {
 /// code. The child never returns into the test harness.
 #[cfg(test)]
 pub(crate) fn in_child(body: impl FnOnce() -> i32) -> i32 {
+    in_child_told(body, |_| {})
+}
+
+/// Like [`in_child`]; `told` gets the child's process id while the child runs.
+#[cfg(test)]
+pub(crate) fn in_child_told(body: impl FnOnce() -> i32, told: impl FnOnce(u32)) -> i32 {
     // SAFETY: getpid cannot fail.
     let parent = unsafe { libc::getpid() };
     // SAFETY: fork in a test; the child only runs `body` and leaves with `_exit`.
@@ -941,6 +952,7 @@ pub(crate) fn in_child(body: impl FnOnce() -> i32) -> i32 {
         // SAFETY: ends the child without running the harness's exit handlers.
         unsafe { libc::_exit(code) };
     }
+    told(pid as u32);
     let mut status = 0;
     // SAFETY: waits for our own child.
     unsafe { libc::waitpid(pid, &mut status, 0) };
@@ -1001,17 +1013,41 @@ mod tests {
     #[test]
     fn reports_carry_the_device_or_the_reason() {
         let (patina, helper) = SeqSocket::pair().unwrap();
+        patina.pass_credentials().unwrap();
+        let me = std::process::id();
         let (file, _) = SeqSocket::pair().unwrap();
         helper.send_with_fd(b"ok dns", file.as_fd()).unwrap();
-        let (fd, warnings) = receive_report(&patina).unwrap();
+        let (fd, warnings) = receive_report(&patina, me).unwrap();
         assert_ne!(fd.as_raw_fd(), file.as_raw_fd());
         assert_eq!(warnings, [Warning::Dns]);
         helper.send(b"err apparmor", true).unwrap();
-        assert_eq!(receive_report(&patina).unwrap_err(), Failure::AppArmor);
+        assert_eq!(receive_report(&patina, me).unwrap_err(), Failure::AppArmor);
         helper.send(b"ok", true).unwrap();
-        assert_eq!(receive_report(&patina).unwrap_err(), Failure::NoReport);
+        assert_eq!(receive_report(&patina, me).unwrap_err(), Failure::NoReport);
         drop(helper);
-        assert_eq!(receive_report(&patina).unwrap_err(), Failure::NoReport);
+        assert_eq!(receive_report(&patina, me).unwrap_err(), Failure::NoReport);
+    }
+
+    /// Any program Patina starts while the helper's end is inheritable gets a copy of it: what
+    /// such a process sends is no report, only the helper's own counts.
+    #[test]
+    fn a_report_from_another_process_is_refused() {
+        let (patina, helper) = SeqSocket::pair().unwrap();
+        patina.pass_credentials().unwrap();
+        let (file, _) = SeqSocket::pair().unwrap();
+        let sent = in_child(|| i32::from(helper.send_with_fd(b"ok dns", file.as_fd()).is_err()));
+        assert_eq!(sent, 0);
+        assert_eq!(
+            receive_report(&patina, std::process::id()).unwrap_err(),
+            Failure::NoReport
+        );
+        // Without credentials nothing counts either.
+        let (patina, helper) = SeqSocket::pair().unwrap();
+        helper.send_with_fd(b"ok", file.as_fd()).unwrap();
+        assert_eq!(
+            receive_report(&patina, std::process::id()).unwrap_err(),
+            Failure::NoReport
+        );
     }
 
     #[test]

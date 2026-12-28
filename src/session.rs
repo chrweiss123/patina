@@ -775,7 +775,6 @@ impl Session {
     }
 
     /// The id of the child process (`None` for an idle session).
-    #[cfg(test)]
     pub fn child_pid(&self) -> Option<u32> {
         self.io.as_ref().map(|io| io.child_pid)
     }

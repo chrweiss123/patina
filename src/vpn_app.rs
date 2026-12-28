@@ -532,7 +532,10 @@ impl App {
             self.add_notice(why.to_owned());
             return Task::none();
         }
-        let (patina, helper) = match SeqSocket::pair() {
+        // Only the helper's own report counts (`ns::receive_report`).
+        let pair = SeqSocket::pair()
+            .and_then(|(patina, helper)| patina.pass_credentials().map(|()| (patina, helper)));
+        let (patina, helper) = match pair {
             Ok(pair) => pair,
             Err(error) => {
                 self.add_notice(error.to_string());
@@ -549,7 +552,9 @@ impl App {
         let (new_id, task) = self.vpn_replace(pane);
         // Closes Patina's copy of the helper's end.
         self.vpn.launch = None;
-        let Some(new_id) = new_id else {
+        // The helper is the pane's process itself (the shell replaces it later).
+        let started = new_id.and_then(|id| Some((id, self.pane_by_id(id)?.session.child_pid()?)));
+        let Some((new_id, helper_pid)) = started else {
             self.add_notice(tr("The VPN shell could not be started.").to_owned());
             return task;
         };
@@ -558,7 +563,7 @@ impl App {
         let spawned = std::thread::Builder::new()
             .name("vpn-start".to_owned())
             .spawn(move || {
-                let next = match ns::receive_report(&patina) {
+                let next = match ns::receive_report(&patina, helper_pid) {
                     Ok((device, warnings)) => match engine::start(device, config) {
                         Ok(handle) => Phase::Running(handle, warnings),
                         Err(error) => Phase::Failed(error.to_string()),

@@ -198,6 +198,23 @@ impl SeqSocket {
         Ok(cred)
     }
 
+    /// Every frame received from now on names the process that sent it (`SO_PASSCRED`, see
+    /// [`SeqSocket::recv_with_sender`]).
+    pub fn pass_credentials(&self) -> io::Result<()> {
+        let on: libc::c_int = 1;
+        // SAFETY: `on` is a valid `c_int` for the call.
+        check(unsafe {
+            libc::setsockopt(
+                self.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PASSCRED,
+                (&raw const on).cast(),
+                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+            )
+        })
+        .map(|_| ())
+    }
+
     /// How long a waiting receive or send may block (`None`: no limit).
     pub fn set_timeouts(&self, read: Option<Duration>, write: Option<Duration>) -> io::Result<()> {
         for (option, limit) in [(libc::SO_RCVTIMEO, read), (libc::SO_SNDTIMEO, write)] {
@@ -302,11 +319,22 @@ impl SeqSocket {
     /// One frame into `buf`; `Ok(0)` is end of file. A frame larger than `buf` is consumed and
     /// reported as `ErrorKind::InvalidData`.
     pub fn recv(&self, buf: &mut [u8], wait: bool) -> io::Result<usize> {
-        self.recv_inner(buf, wait, false).map(|(len, _)| len)
+        self.recv_inner(buf, wait, false).map(|(len, _, _)| len)
     }
 
     /// Like [`SeqSocket::recv`], plus the descriptor that came with the frame, if any.
     pub fn recv_with_fd(&self, buf: &mut [u8], wait: bool) -> io::Result<(usize, Option<OwnedFd>)> {
+        self.recv_inner(buf, wait, true)
+            .map(|(len, fd, _)| (len, fd))
+    }
+
+    /// Like [`SeqSocket::recv_with_fd`], plus the id of the process that sent the frame (only
+    /// after [`SeqSocket::pass_credentials`]; the kernel fills it in, a sender cannot choose it).
+    pub fn recv_with_sender(
+        &self,
+        buf: &mut [u8],
+        wait: bool,
+    ) -> io::Result<(usize, Option<OwnedFd>, Option<libc::pid_t>)> {
         self.recv_inner(buf, wait, true)
     }
 
@@ -315,8 +343,10 @@ impl SeqSocket {
         buf: &mut [u8],
         wait: bool,
         take_fd: bool,
-    ) -> io::Result<(usize, Option<OwnedFd>)> {
-        let space = cmsg_space(MAX_FDS);
+    ) -> io::Result<(usize, Option<OwnedFd>, Option<libc::pid_t>)> {
+        // SAFETY: CMSG_SPACE only computes a size.
+        let space = cmsg_space(MAX_FDS)
+            + unsafe { libc::CMSG_SPACE(std::mem::size_of::<libc::ucred>() as u32) as usize };
         let mut control = vec![0u8; space];
         let mut iov = libc::iovec {
             iov_base: buf.as_mut_ptr().cast(),
@@ -340,9 +370,10 @@ impl SeqSocket {
         };
         // Every descriptor that came is owned here, so none leaks, whatever happens next.
         let mut fds = Vec::new();
+        let mut sender = None;
         // SAFETY: the kernel filled `control` up to `msg_controllen`; the CMSG macros walk only
-        // within it, and each SCM_RIGHTS header holds `(cmsg_len - CMSG_LEN(0)) / 4` descriptors
-        // that now belong to this process.
+        // within it, each SCM_RIGHTS header holds `(cmsg_len - CMSG_LEN(0)) / 4` descriptors
+        // that now belong to this process, and an SCM_CREDENTIALS header holds one `ucred`.
         unsafe {
             let mut header = libc::CMSG_FIRSTHDR(&msg);
             while !header.is_null() {
@@ -355,6 +386,12 @@ impl SeqSocket {
                         let raw = std::ptr::read_unaligned(data.add(index));
                         fds.push(OwnedFd::from_raw_fd(raw));
                     }
+                } else if (*header).cmsg_level == libc::SOL_SOCKET
+                    && (*header).cmsg_type == libc::SCM_CREDENTIALS
+                {
+                    let cred =
+                        std::ptr::read_unaligned(libc::CMSG_DATA(header).cast::<libc::ucred>());
+                    sender = Some(cred.pid);
                 }
                 header = libc::CMSG_NXTHDR(&msg, header);
             }
@@ -376,7 +413,7 @@ impl SeqSocket {
         } else {
             None
         };
-        Ok((len, fd))
+        Ok((len, fd, sender))
     }
 }
 
