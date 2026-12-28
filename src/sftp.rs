@@ -599,7 +599,14 @@ impl<R: Read, W: Write> Client<R, W> {
         let mut body = Vec::new();
         put_string(&mut body, &handle);
         let mut listing = Listing::default();
+        let mut rounds = 0;
         let result = loop {
+            // A server that never says EOF (sending only names left out, or none) ends here too.
+            if rounds == MAX_LISTING {
+                listing.more = true;
+                break Ok(());
+            }
+            rounds += 1;
             match self.request(READDIR, &body) {
                 Ok(Response::Name { names, .. }) => {
                     let full = names.iter().any(|name| {
@@ -877,6 +884,31 @@ mod tests {
         // A control character is a legal name; it is shown escaped, never acted on blindly.
         assert!(listing.push(b"line\nbreak", Kind::File, None));
         assert_eq!(listing.entries.len(), 2);
+    }
+
+    #[test]
+    fn a_listing_ends_even_if_the_server_never_says_eof() {
+        // Replies without a usable name (none, `.`, or names left out) and never EOF.
+        let mut replies = framed(&encode(&Response::Version(3)));
+        replies.extend(framed(&encode(&Response::Handle {
+            id: 1,
+            handle: b"h".to_vec(),
+        })));
+        let rounds = MAX_LISTING as u32;
+        for id in 2..rounds + 2 {
+            replies.extend(framed(&encode(&Response::Name {
+                id,
+                names: Vec::new(),
+            })));
+        }
+        replies.extend(framed(&encode(&Response::Status {
+            id: rounds + 2,
+            code: OK,
+            message: Vec::new(),
+        })));
+        let mut client = Client::start(io::Cursor::new(replies), io::sink()).expect("hello");
+        let listing = client.list("/").expect("a listing");
+        assert!(listing.entries.is_empty() && listing.more);
     }
 
     #[test]
