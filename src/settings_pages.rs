@@ -2400,6 +2400,14 @@ fn notification_rows<'a>(settings: &'a Settings) -> Vec<Element<'a, Message>> {
             switch(settings.notifications.desktop, Change::NotifyDesktop),
         ));
     }
+    rows.push(setting(
+        tr("Watch coding agents").to_owned(),
+        Some(
+            tr("Marks the tab and shows a notice when a coding agent (claude, codex, aider, …) in a pane waits for your input, and after a restart offers to resume it. Your desktop notifications setting applies.")
+                .to_owned(),
+        ),
+        switch(settings.notifications.agents, Change::NotifyAgents),
+    ));
     rows
 }
 
@@ -2543,10 +2551,10 @@ mod tests {
     #[test]
     fn the_desktop_switch_is_shown_only_while_notices_are_on() {
         let mut settings = Settings::default();
-        // The delay is in the page's "Advanced" block.
-        assert_eq!(notification_rows(&settings).len(), 2);
+        // The delay is in the page's "Advanced" block; the coding agents' switch is always there.
+        assert_eq!(notification_rows(&settings).len(), 3);
         settings.notifications.enabled = false;
-        assert_eq!(notification_rows(&settings).len(), 1);
+        assert_eq!(notification_rows(&settings).len(), 2);
         let applied = Change::NotifyDesktop(true).applied_to(&Settings::default());
         assert!(applied.notifications.desktop);
         assert!(!Settings::default().notifications.desktop);

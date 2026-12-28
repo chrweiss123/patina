@@ -547,6 +547,10 @@ pub struct Notifications {
     /// A command counts as long when it ran at least this many seconds
     /// (`MIN_FINISHED_AFTER_SECS..=MAX_FINISHED_AFTER_SECS`).
     pub finished_after_secs: u32,
+    /// Watch coding-agent CLIs in panes (`claude`, `codex`, ...): a mark and a notice when one
+    /// waits for input, and the offer to resume it after a restart (see `agents.rs`). On by
+    /// default; independent of `enabled`.
+    pub agents: bool,
 }
 
 impl Default for Notifications {
@@ -555,6 +559,7 @@ impl Default for Notifications {
             enabled: true,
             desktop: false,
             finished_after_secs: DEFAULT_FINISHED_AFTER_SECS,
+            agents: true,
         }
     }
 }
@@ -1996,6 +2001,11 @@ impl Reader<'_> {
                     self.boolean(&name, &value, base.notifications.desktop);
                 true
             }
+            ("notifications", "agents") => {
+                self.out.notifications.agents =
+                    self.boolean(&name, &value, base.notifications.agents);
+                true
+            }
             ("notifications", "finished_after_secs") => {
                 self.out.notifications.finished_after_secs = self.int_in(
                     &name,
@@ -3070,11 +3080,12 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!("enabled = {}\n", notifications.enabled));
     out.push_str(&format!("desktop = {}\n", notifications.desktop));
     out.push_str(&format!(
-        "finished_after_secs = {}\n\n",
+        "finished_after_secs = {}\n",
         notifications
             .finished_after_secs
             .clamp(MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS)
     ));
+    out.push_str(&format!("agents = {}\n\n", notifications.agents));
 
     out.push_str("[recording]\n");
     out.push_str(&format!("folder = {}\n", quote(&settings.recording.folder)));
@@ -4218,6 +4229,7 @@ mod tests {
             enabled: false,
             desktop: true,
             finished_after_secs: 75,
+            agents: false,
         };
         settings.recording.folder = "/home/me/Logs \"term\"".to_owned();
         settings
@@ -5375,6 +5387,7 @@ mod tests {
                 enabled: false,
                 desktop: true,
                 finished_after_secs: 90,
+                agents: true,
             },
             ..Settings::default()
         };

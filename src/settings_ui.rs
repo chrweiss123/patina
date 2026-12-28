@@ -355,6 +355,8 @@ pub enum Change {
     NotifyDesktop(bool),
     /// Seconds a command must run to notify.
     NotifyAfterSecs(u32),
+    /// Watch coding agents in panes (see `agents.rs`).
+    NotifyAgents(bool),
     /// Folder for recordings (empty: the default).
     RecordingFolder(String),
     /// Days old recordings are kept (0: forever).
@@ -466,6 +468,7 @@ impl Change {
             Change::NotifyEnabled(value) => settings.notifications.enabled = value,
             Change::NotifyDesktop(value) => settings.notifications.desktop = value,
             Change::NotifyAfterSecs(value) => settings.notifications.finished_after_secs = value,
+            Change::NotifyAgents(value) => settings.notifications.agents = value,
             Change::RecordingFolder(value) => settings.recording.folder = value,
             Change::RecordingKeepDays(value) => settings.recording.keep_days = value,
             Change::RecordingAutoHosts(value) => settings.recording.auto_hosts = value,
@@ -2237,6 +2240,10 @@ mod tests {
             (
                 Change::NotifyAfterSecs(90),
                 Box::new(|s| s.notifications.finished_after_secs = 90),
+            ),
+            (
+                Change::NotifyAgents(false),
+                Box::new(|s| s.notifications.agents = false),
             ),
             (
                 Change::RecordingFolder("/tmp/x".into()),

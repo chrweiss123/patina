@@ -390,7 +390,7 @@ impl App {
 
     /// The window the notice goes to: the current one, or (while that is the hidden dropdown
     /// or minimised) the visible window used last. `None` while no window is on the screen.
-    fn notice_window(&self) -> Option<WinKey> {
+    pub(crate) fn notice_window(&self) -> Option<WinKey> {
         let on_screen = |win: &crate::Win| !win.hidden() && !win.minimised;
         if self.win(self.current).is_some_and(on_screen) {
             return Some(self.current);
@@ -404,7 +404,7 @@ impl App {
     /// How the notice in window `notice` names pane `id`: the name the user gave it, the host
     /// it was opened for, the `user@host` of its prompt or its tab's number; with its window
     /// when that is another one (not for a held notice, `None`).
-    fn notice_label(&self, id: PaneId, notice: Option<WinKey>) -> String {
+    pub(crate) fn notice_label(&self, id: PaneId, notice: Option<WinKey>) -> String {
         let Some(owner) = self.owner_of(id) else {
             return String::new();
         };
@@ -522,6 +522,7 @@ mod tests {
             enabled: true,
             desktop: true,
             finished_after_secs: 10,
+            agents: true,
         }
     }
 

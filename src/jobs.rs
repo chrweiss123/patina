@@ -415,7 +415,14 @@ impl crate::App {
     }
 
     /// Where a job runs: its window (where there are several), tab and the pane's own name.
-    fn job_place(&self, key: WinKey, number: usize, tabs: usize, tab: &Tab, pane: &Pane) -> String {
+    pub(crate) fn job_place(
+        &self,
+        key: WinKey,
+        number: usize,
+        tabs: usize,
+        tab: &Tab,
+        pane: &Pane,
+    ) -> String {
         let mut parts: Vec<String> = self.window_name(key).into_iter().collect();
         let label = Self::tab_label(tab, self.settings.extras.tab_name_from_host);
         parts.push(if tabs > 1 {

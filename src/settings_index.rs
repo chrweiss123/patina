@@ -296,6 +296,9 @@ pub const ENTRIES: &[Entry] = &[
     row(Terminal, Some("Notifications"), NOTIFY)
         .key("notifications.enabled")
         .keywords(&["notify", "benachrichtigung"]),
+    row(Terminal, Some("Notifications"), "Watch coding agents")
+        .key("notifications.agents")
+        .keywords(&["agent", "claude", "codex", "aider", "ki", "resume"]),
     row(
         Terminal,
         Some("Notifications"),

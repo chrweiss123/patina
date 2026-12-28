@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Patina - a lean terminal with split panes.
 
+mod agents;
+mod agents_app;
 mod ai;
 mod allsearch;
 mod anim;
@@ -695,6 +697,9 @@ struct Pane {
     vpn: Option<vpn_app::PaneVpn>,
     /// Git info of its folder in the header row (see `git_app.rs`).
     git: git_app::PaneGit,
+    /// The coding agent in its foreground, and after a restart the offer to resume one (see
+    /// `agents_app.rs`).
+    agent: agents::PaneAgent,
 }
 
 /// What the app remembers of a recording: where it goes and the hint shown at its start.
@@ -1370,6 +1375,8 @@ enum Message {
     AllSearch(allsearch::Msg),
     /// Message from the job overview (and its timer).
     Jobs(jobs::Msg),
+    /// Coding agents in panes: their timer and the resume bar (see `agents_app.rs`).
+    Agents(agents_app::Msg),
     Vpn(vpn_app::Msg),
     /// Live sharing and remote access (see `remote/share/app.rs`).
     Share(remote::share::app::Msg),
@@ -2163,12 +2170,21 @@ impl App {
             }
             None => {
                 let cwd = session_state::resolve_cwd(leaf.cwd.as_deref(), home);
+                // The coding agent that ran here: offered to resume, only in its folder.
+                let resume = agents::resume_offer(
+                    leaf.agent.as_deref(),
+                    false,
+                    leaf.cwd.as_deref(),
+                    cwd.as_deref(),
+                )
+                .filter(|_| self.settings.notifications.agents);
                 // A profile that still exists starts as before; a missing one (or a
                 // file without profiles) gives the default profile. Quietly: a hint
                 // for every pane would be noise.
                 let mut pane =
                     self.spawn_profile(size, cwd, leaf.profile.as_deref(), false, true)?;
                 pane.name = leaf.name;
+                pane.agent.resume = resume;
                 pane
             }
         };
@@ -2267,6 +2283,12 @@ impl App {
             } else {
                 pane.name.clone()
             },
+            // The coding agent of a local shell (offered to resume when it comes back).
+            agent: pane
+                .agent
+                .program()
+                .filter(|_| launch.is_none() && !pane.launched)
+                .map(str::to_owned),
             launch,
             excluded: pane.broadcast_excluded,
             profile: pane.profile.clone(),
@@ -3480,6 +3502,8 @@ impl App {
             pane.prompt.forget_remote_label(&pane.session.term.lock());
             pane.cache.clear();
         }
+        // A coding agent in the foreground (see `agents_app.rs`).
+        pane.agent_output(self.settings.notifications.agents, Instant::now());
         // A pane of a host shows images only with the setting for ssh panes
         // (ssh or tsh in the foreground is also checked when an image starts).
         pane.session
@@ -3873,6 +3897,7 @@ impl App {
             Message::AllSearchRun(generation) => return self.all_search_run(generation),
             Message::AllSearchDone(results) => self.all_search_done(results),
             Message::Jobs(message) => return self.jobs_message(message),
+            Message::Agents(message) => return self.agents_message(message),
             Message::Vpn(message) => return self.vpn_message(message),
             Message::Share(message) => return self.share_message(message),
             Message::RemoteDevices(message) => return self.remote_devices_message(message),
@@ -6409,6 +6434,8 @@ impl App {
         let canvas = self.with_watch_bar(canvas, id, bar_width, ctx.now);
         // A saved password for the prompt of the focused pane: its offer below the terminal.
         let canvas = self.with_password_bar(canvas, id, bar_width, focused);
+        // After a restart: the offer to resume the coding agent that ran here.
+        let canvas = self.with_agent_bar(canvas, pane, bar_width);
         // The rounded pane: its padding keeps text away from the corners and the
         // canvas out of the dividers' grab zones (see divider.rs). The border
         // and glow show the state: focused (verdigris), broadcasting (copper),
@@ -7016,6 +7043,7 @@ impl App {
         if self.windows().any(|win| win.jobs.is_some()) {
             subscriptions.push(Subscription::run(jobs::ticks));
         }
+        subscriptions.push(self.agents_subscription());
         // The visual bell and "Focus follows the mouse" tick only while they wait for time.
         if self.bell_flashing(Instant::now()) {
             subscriptions.push(Subscription::run(extras_app::bell_ticks));
@@ -8348,6 +8376,7 @@ impl App {
             pane.session.scroll_to_bottom();
             pane.session.write(kitty.unwrap_or(data));
             pane.cache.clear();
+            pane.agent_typed(now);
         }
         // The input line's commands go into the broadcast history once they really went out.
         if input_line && !secret {
@@ -9504,6 +9533,7 @@ impl App {
             keymap: &self.keymap,
             comfort: self.comfort_info(),
             tabs,
+            agents: self.agent_infos(),
             lists,
             can_jump_prompts: self.focused().session.can_jump_prompts(),
             has_selection: self.focused().session.has_copyable_selection(),
@@ -9871,6 +9901,7 @@ impl App {
                 }
                 Task::none()
             }
+            Command::ShowPane(id) => self.show_agent_pane(id),
             Command::TabChoice(choice) => {
                 let id = self.tab().id;
                 self.tab_choice(id, choice)
@@ -10764,6 +10795,7 @@ impl Pane {
             tmux: None,
             vpn: None,
             git: git_app::PaneGit::default(),
+            agent: agents::PaneAgent::default(),
         }
     }
 
@@ -15126,6 +15158,7 @@ mod tests {
             launch: None,
             excluded: false,
             profile: None,
+            agent: None,
         };
         let nested = Layout::Split {
             axis: SplitAxis::Vertical,
@@ -21791,6 +21824,7 @@ mod tests {
                         launch: None,
                         excluded: false,
                         profile: None,
+                        agent: None,
                     },
                 })
                 .collect(),
@@ -21817,6 +21851,7 @@ mod tests {
                 launch: session_state::LaunchSnap::new("web01", Some("admin"), hosts::Connect::Ssh),
                 excluded: true,
                 profile: None,
+                agent: None,
             }),
         };
         ops.tabs[0].focus = 1;
@@ -21992,6 +22027,7 @@ mod tests {
                     launch: None,
                     excluded: false,
                     profile: None,
+                    agent: None,
                 },
                 group: None,
                 options: session_state::TabOptions {
@@ -22103,6 +22139,7 @@ mod tests {
                     launch: None,
                     excluded: false,
                     profile: None,
+                    agent: None,
                 },
                 group: None,
                 options: session_state::TabOptions {

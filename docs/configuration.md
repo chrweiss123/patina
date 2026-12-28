@@ -71,6 +71,7 @@ integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
 enabled = true             # notice in Patina + tab mark when a long command ends out of sight
 desktop = false            # also a desktop notification (notify-send)
 finished_after_secs = 10   # 1 to 3600; also from when on the job overview lists a command
+agents = true              # mark coding agents (claude, codex, ...) that wait for input, offer to resume them; see coding-agents.md
 
 [recording]                # the evidence log, see evidence-log.md
 folder = ""                # empty = $XDG_DOCUMENTS_DIR/patina-protokolle; or an absolute path / ~/...

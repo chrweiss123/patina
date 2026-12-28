@@ -405,6 +405,7 @@ mod tests {
                     launch: None,
                     excluded: false,
                     profile: None,
+                    agent: None,
                 },
             }],
         }

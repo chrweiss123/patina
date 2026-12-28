@@ -73,6 +73,8 @@ pub enum Kind {
     Shortcut,
     /// A copy of the clipboard history; only listed there (see `cliphistory_app.rs`).
     Clipboard,
+    /// A coding agent running in a pane (see `agents_app.rs`).
+    Agent,
 }
 
 impl Kind {
@@ -92,6 +94,7 @@ impl Kind {
             Kind::Bookmark => Some(tr("Bookmark")),
             Kind::Settings => Some(tr("Settings")),
             Kind::HostList => Some(tr("Host list")),
+            Kind::Agent => Some(tr("Coding agent")),
             Kind::Info | Kind::Shortcut | Kind::Clipboard => None,
         }
     }
@@ -112,6 +115,7 @@ impl Kind {
             Kind::Bookmark => Some("Bookmark"),
             Kind::Settings => Some("Settings"),
             Kind::HostList => Some("Host list"),
+            Kind::Agent => Some("Coding agent"),
             Kind::Info | Kind::Shortcut | Kind::Clipboard => None,
         }
     }
@@ -150,6 +154,8 @@ pub enum Command {
     OpenHostList(String),
     /// Show a tab.
     SwitchTab(TabId),
+    /// Show a pane wherever it is (a running coding agent, see `agents_app.rs`).
+    ShowPane(PaneId),
     /// The "What's new" card (the latest releases).
     WhatsNew,
     /// The overview of failed host connections (all of them).
@@ -412,6 +418,8 @@ pub struct Snapshot<'a> {
     /// Reopen closed, scrollback and bookmarks (see `ComfortInfo`).
     pub comfort: ComfortInfo,
     pub tabs: Vec<TabInfo>,
+    /// The coding agents running in panes, those that wait first.
+    pub agents: Vec<crate::agents_app::AgentInfo>,
     pub lists: Vec<ListInfo>,
     /// The focused pane has command marks to jump between.
     pub can_jump_prompts: bool,
@@ -701,6 +709,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     vpn(snapshot, &mut entries);
     tmux(snapshot, &mut entries);
     tabs(snapshot, &mut entries);
+    crate::agents_app::palette_entries(&snapshot.agents, &mut entries);
     reopen(snapshot, &mut entries);
     bookmarks(snapshot, &mut entries);
     editor_history(snapshot, &mut entries);
@@ -1852,6 +1861,7 @@ mod tests {
     fn snapshot(keymap: &Keymap) -> Snapshot<'_> {
         Snapshot {
             keymap,
+            agents: Vec::new(),
             comfort: ComfortInfo {
                 closed: vec![ClosedInfo {
                     seq: 1,
