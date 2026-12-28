@@ -10,8 +10,9 @@
 //! device gets none). A connection the end-to-end layer has not accepted ([`Direct::confirm`])
 //! within [`UNCONFIRMED`] is closed silently, and an address that keeps doing that is braked.
 //! Unconfirmed connections get at most [`MAX_UNCONFIRMED`] of the [`MAX_CONNECTIONS`] slots,
-//! and at most [`MAX_UNCONFIRMED_PER_NET`] per IPv4 address or IPv6 /64, so a stranger who
-//! changes addresses cannot keep paired devices out.
+//! at most [`MAX_UNCONFIRMED_PER_NET`] per IPv4 address or IPv6 /64, and at most
+//! [`MAX_UNCONFIRMED_PER_SITE`] per IPv6 /48, so a stranger who changes addresses cannot keep
+//! paired devices out.
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -35,6 +36,8 @@ const MAX_CONNECTIONS: usize = 32;
 const MAX_UNCONFIRMED: usize = MAX_CONNECTIONS / 2;
 /// Most unconfirmed connections at once from one IPv4 address or IPv6 /64.
 const MAX_UNCONFIRMED_PER_NET: usize = 4;
+/// Most unconfirmed connections at once from one IPv6 /48 (a site often holds many /64s).
+const MAX_UNCONFIRMED_PER_SITE: usize = 8;
 /// Unconfirmed closes from one address within [`BRAKE_WINDOW`] before it is refused.
 const BRAKE_AFTER: usize = 8;
 /// Most addresses the brake remembers.
@@ -262,30 +265,56 @@ fn net(ip: IpAddr) -> IpAddr {
     }
 }
 
-/// Counts `conns` (peer, confirmed) for a new connection from `ip`: all, unconfirmed, and
-/// unconfirmed from the same network.
-fn counts(conns: impl Iterator<Item = (IpAddr, bool)>, ip: IpAddr) -> (usize, usize, usize) {
-    let net = self::net(ip);
-    let (mut all, mut unconfirmed, mut same) = (0, 0, 0);
-    for (peer, confirmed) in conns {
-        all += 1;
-        if !confirmed {
-            unconfirmed += 1;
-            same += usize::from(self::net(peer) == net);
-        }
+/// The IPv6 /48 of a peer address; none for IPv4 (also IPv4-mapped).
+fn site(ip: IpAddr) -> Option<u128> {
+    match ip.to_canonical() {
+        IpAddr::V6(a) => Some(u128::from(a) & (u128::MAX << 80)),
+        IpAddr::V4(_) => None,
     }
-    (all, unconfirmed, same)
 }
 
-/// Whether a new unconfirmed connection fits, given [`counts`].
-fn fits((all, unconfirmed, same): (usize, usize, usize)) -> bool {
-    all < MAX_CONNECTIONS && unconfirmed < MAX_UNCONFIRMED && same < MAX_UNCONFIRMED_PER_NET
+/// What [`counts`] found for a new connection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Counts {
+    all: usize,
+    unconfirmed: usize,
+    /// Unconfirmed from the same network ([`net`]).
+    same: usize,
+    /// Unconfirmed from the same IPv6 /48 ([`site`]); 0 for IPv4.
+    same_site: usize,
+}
+
+impl Counts {
+    /// Over the share of its own network or /48: the address counts towards the brake.
+    fn over_share(self) -> bool {
+        self.same >= MAX_UNCONFIRMED_PER_NET || self.same_site >= MAX_UNCONFIRMED_PER_SITE
+    }
+
+    /// Whether a new unconfirmed connection fits.
+    fn fits(self) -> bool {
+        self.all < MAX_CONNECTIONS && self.unconfirmed < MAX_UNCONFIRMED && !self.over_share()
+    }
+}
+
+/// Counts `conns` (peer, confirmed) for a new connection from `ip`.
+fn counts(conns: impl Iterator<Item = (IpAddr, bool)>, ip: IpAddr) -> Counts {
+    let (net, site) = (self::net(ip), self::site(ip));
+    let mut c = Counts::default();
+    for (peer, confirmed) in conns {
+        c.all += 1;
+        if !confirmed {
+            c.unconfirmed += 1;
+            c.same += usize::from(self::net(peer) == net);
+            c.same_site += usize::from(site.is_some() && self::site(peer) == site);
+        }
+    }
+    c
 }
 
 /// Whether a new unconfirmed connection from `ip` fits next to `conns` (peer, confirmed).
 #[cfg(test)]
 fn room(conns: impl Iterator<Item = (IpAddr, bool)>, ip: IpAddr) -> bool {
-    fits(counts(conns, ip))
+    counts(conns, ip).fits()
 }
 
 fn accept_loop(listener: TcpListener, shared: Arc<Shared>, sink: mpsc::Sender<Inbound>) {
@@ -301,13 +330,13 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>, sink: mpsc::Sender<In
                         .map(|c| (c.peer.ip(), c.confirmed)),
                     peer.ip(),
                 );
-                // Over its own network's share: that address counts towards the brake too
-                // (refusing it only would let it knock without end). A full table alone does
-                // not, or a flood from elsewhere would brake paired devices.
-                if counted.2 >= MAX_UNCONFIRMED_PER_NET {
+                // Over its own network's or /48's share: that address counts towards the brake
+                // too (refusing it only would let it knock without end). A full table alone
+                // does not, or a flood from elsewhere would brake paired devices.
+                if counted.over_share() {
                     failed(&shared, peer.ip());
                 }
-                let full = !fits(counted);
+                let full = !counted.fits();
                 if full || braked(&shared, peer.ip()) {
                     // Closed without a byte.
                     let _ = stream.shutdown(Shutdown::Both);
@@ -493,17 +522,17 @@ mod tests {
             .collect();
         assert!(!room(same_net.iter().copied(), v6((1 << 64) + 999)));
         assert!(room(same_net.iter().copied(), v6(2 << 64)));
-        // With many /64s, at most half the slots; the rest stay for accepted peers.
+        // With many /48s, at most half the slots; the rest stay for accepted peers.
         let spread: Vec<_> = (0..MAX_UNCONFIRMED as u128)
-            .map(|n| (v6((n + 10) << 64), false))
+            .map(|n| (v6((n + 10) << 80), false))
             .collect();
-        assert!(!room(spread.iter().copied(), v6(9 << 64)));
+        assert!(!room(spread.iter().copied(), v6(9 << 80)));
         let accepted = (0..MAX_CONNECTIONS - MAX_UNCONFIRMED).map(|n| (v6(n as u128), true));
         let fewer = spread[1..].iter().copied();
-        assert!(room(accepted.clone().chain(fewer.clone()), v6(9 << 64)));
+        assert!(room(accepted.clone().chain(fewer.clone()), v6(9 << 80)));
         assert!(!room(
             accepted.chain(fewer).chain([(v6(5), true)]),
-            v6(9 << 64)
+            v6(9 << 80)
         ));
         // IPv4 counts per address, also in its IPv6-mapped form.
         let v4: IpAddr = "192.0.2.1".parse().unwrap();
@@ -511,6 +540,40 @@ mod tests {
         let four = [(v4, false); MAX_UNCONFIRMED_PER_NET];
         assert!(!room(four.iter().copied(), mapped));
         assert!(room(four.iter().copied(), "192.0.2.2".parse().unwrap()));
+    }
+
+    #[test]
+    fn one_ipv6_site_gets_a_limited_share_of_the_unconfirmed_slots() {
+        let v6 = |n: u128| IpAddr::V6(std::net::Ipv6Addr::from(n));
+        // One /48, every connection from another /64 in it.
+        let site = 0x2001_0db8_0001_u128 << 80;
+        let held: Vec<_> = (0..MAX_UNCONFIRMED_PER_SITE as u128)
+            .map(|n| (v6(site + ((n + 1) << 64) + 1), false))
+            .collect();
+        let next = v6(site + (0xffff << 64) + 1);
+        assert_eq!(counts(held.iter().copied(), next).same, 0);
+        assert!(counts(held.iter().copied(), next).over_share());
+        assert!(!room(held.iter().copied(), next));
+        // Below the limit it fits; accepted peers of the /48 do not count.
+        assert!(room(held[1..].iter().copied(), next));
+        let accepted = held.iter().map(|(ip, _)| (*ip, true));
+        assert!(room(accepted, next));
+        // Another /48 still gets a slot.
+        let other = v6((0x2001_0db8_0002_u128 << 80) + 1);
+        assert!(!counts(held.iter().copied(), other).over_share());
+        assert!(room(held.iter().copied(), other));
+        // IPv4 has no /48: as many addresses (also IPv6-mapped) leave room for another one.
+        let v4: Vec<_> = (1..=MAX_UNCONFIRMED_PER_SITE)
+            .map(|n| (format!("192.0.2.{n}").parse().unwrap(), false))
+            .collect();
+        assert!(room(v4.iter().copied(), "192.0.2.99".parse().unwrap()));
+        let mapped: Vec<_> = (1..=MAX_UNCONFIRMED_PER_SITE)
+            .map(|n| (format!("::ffff:192.0.2.{n}").parse().unwrap(), false))
+            .collect();
+        assert!(room(
+            mapped.iter().copied(),
+            "::ffff:192.0.2.99".parse().unwrap()
+        ));
     }
 
     #[test]
