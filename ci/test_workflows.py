@@ -7,6 +7,7 @@ need. python3 -I -m unittest discover -s ci (standard library only)."""
 import glob
 import os
 import re
+import subprocess
 import unittest
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -100,6 +101,29 @@ def book_includes():
     return found
 
 
+def job(text, name):
+    """The lines of a top-level job of the workflow."""
+    match = re.search(rf"(?ms)^  {re.escape(name)}:\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)", text)
+    assert match, name
+    return match.group(1)
+
+
+# Jobs of ci.yml that only inform (and the release jobs after the gate): the release does not
+# wait for them.
+NOT_GATED = {"gate", "release", "release-dry-run", "coverage", "soak", "perf", "perf-profile"}
+
+
+def gate(env):
+    """Runs the script of the job "4 · All checks green" with `env`: True when it passes."""
+    script = re.search(r"(?m)^        run: \|\n((?:          .*\n|\n)+)", job(read("ci.yml"), "gate"))
+    full = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "GITHUB_REF_TYPE": "branch",
+            "GITHUB_REF_NAME": "main", "DRY_RUN": "", "PLAIN": "true"}
+    full.update(env)
+    run = subprocess.run(["bash", "-e", "-c", script.group(1)], env=full,
+                         stdout=subprocess.DEVNULL, check=False)
+    return run.returncode == 0
+
+
 class Workflows(unittest.TestCase):
     def test_shared_pins_agree(self):
         seen = {}
@@ -140,6 +164,34 @@ class Workflows(unittest.TestCase):
         for path in sorted(files | {"docs/install.md", "README.md"}):
             self.assertTrue(push_runs(docs, path), f"docs.yml skips a push of {path}")
         self.assertFalse(push_runs(docs, "src/main.rs"))
+
+    def test_the_gate_waits_for_every_check(self):
+        text = read("ci.yml")
+        needs = re.search(r"(?m)^    needs: \[(.*)\]$", job(text, "gate")).group(1)
+        needs = {name.strip() for name in needs.split(",")}
+        jobs = set(re.findall(r"(?m)^  ([a-z0-9-]+):\n    name: ", text))
+        # A job the gate does not name is skipped when it fails, and on a branch or in a
+        # dry run a skipped job passes.
+        self.assertEqual(jobs - NOT_GATED, needs)
+
+    def test_the_gate_passes_only_when_every_check_did(self):
+        self.assertTrue(gate({"RESULTS": "success success"}))
+        for bad in ("failure", "cancelled"):
+            self.assertFalse(gate({"RESULTS": f"success {bad}"}))
+            self.assertFalse(gate({"RESULTS": bad, "GITHUB_REF_TYPE": "tag",
+                                   "GITHUB_REF_NAME": "v2.1.0-rc.1", "PLAIN": "false"}))
+        # A skipped job: fine on a branch and for a pre-release, not on a release tag.
+        self.assertTrue(gate({"RESULTS": "success skipped"}))
+        self.assertTrue(gate({"RESULTS": "skipped", "GITHUB_REF_TYPE": "tag",
+                              "GITHUB_REF_NAME": "v2.1.0-rc.1", "PLAIN": "false"}))
+        self.assertFalse(gate({"RESULTS": "skipped", "GITHUB_REF_TYPE": "tag",
+                               "GITHUB_REF_NAME": "v2.1.0"}))
+        # The release dry run tells what the tag would do: a skipped job fails it as well,
+        # also when the job "Packages" itself was skipped (no version known).
+        self.assertTrue(gate({"RESULTS": "success", "DRY_RUN": "true"}))
+        self.assertFalse(gate({"RESULTS": "success skipped", "DRY_RUN": "true"}))
+        self.assertFalse(gate({"RESULTS": "skipped", "DRY_RUN": "true", "PLAIN": ""}))
+        self.assertTrue(gate({"RESULTS": "skipped", "DRY_RUN": "true", "PLAIN": "false"}))
 
     def test_the_filter_patterns(self):
         self.assertTrue(glob_regex("**.md").fullmatch("docs/a/b.md"))
