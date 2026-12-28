@@ -192,8 +192,10 @@ pub fn parse(text: &str) -> Parsed {
                 Some((value, used)) => {
                     index += used;
                     match draft.as_mut() {
-                        Some(d) if !other && d.entry.text.is_empty() => d.entry.text = value,
-                        Some(d) if !other => d.bad = true,
+                        Some(d) if !other => match value {
+                            Some(value) if d.entry.text.is_empty() => d.entry.text = value,
+                            _ => d.bad = true,
+                        },
                         _ => parsed.dropped += 1,
                     }
                 }
@@ -267,15 +269,18 @@ fn multiline_start(line: &str) -> Option<&str> {
 
 /// The value of a multi-line literal string that starts with `first` (after the `'''`) and
 /// goes on in `following`, with the number of following lines it took; `None` when it is not
-/// closed or something but a comment follows the closing `'''`.
-fn multiline(first: &str, following: &[&str]) -> Option<(String, usize)> {
+/// closed, no value when something but a comment follows the closing `'''`.
+fn multiline(first: &str, following: &[&str]) -> Option<(Option<String>, usize)> {
     let close = |line: &str| -> Option<Option<String>> {
         let (value, rest) = line.split_once("'''")?;
+        // One or two quotes before the closing ones belong to the value (TOML).
+        let quotes = (rest.len() - rest.trim_start_matches('\'').len()).min(2);
+        let (quotes, rest) = rest.split_at(quotes);
         let rest = rest.trim_start();
-        Some((rest.is_empty() || rest.starts_with('#')).then(|| value.to_owned()))
+        Some((rest.is_empty() || rest.starts_with('#')).then(|| format!("{value}{quotes}")))
     };
     if let Some(value) = close(first) {
-        return value.map(|value| (value, 0));
+        return Some((value, 0));
     }
     // A line break right after the opening quotes is not part of the value (TOML).
     let mut value = first.to_owned();
@@ -284,8 +289,7 @@ fn multiline(first: &str, following: &[&str]) -> Option<(String, usize)> {
             if !value.is_empty() || used > 0 {
                 value.push('\n');
             }
-            value.push_str(&last?);
-            return Some((value, used + 1));
+            return Some((last.map(|last| value + &last), used + 1));
         }
         if !value.is_empty() || used > 0 {
             value.push('\n');
@@ -610,6 +614,14 @@ mod tests {
         // Twice the same name: the second is dropped.
         let twice = format!("{SAMPLE}\n[[info]]\nname = \"web\"\nhosts = [\"x\"]\ntext = \"y\"\n");
         assert_eq!(parse(&twice).dropped, 1);
+        // Quotes before the closing ones are text; something after them costs only the entry.
+        let parsed = parse(
+            "[[info]]\nname = \"a\"\nhosts = [\"a\"]\ntext = '''\nx'''''\n\n\
+             [[info]]\nname = \"b\"\nhosts = [\"b\"]\ntext = '''y''' z\n\n\
+             [[info]]\nname = \"c\"\nhosts = [\"c\"]\ntext = '''\nw\n''''\n",
+        );
+        let texts: Vec<&str> = parsed.entries.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!((texts, parsed.dropped), (vec!["x''", "w\n'"], 1));
         // An unclosed text costs the rest; control characters are removed, line breaks kept.
         assert_eq!(
             parse("[[info]]\nname = \"x\"\ntext = '''\nopen\n").dropped,
