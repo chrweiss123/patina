@@ -546,6 +546,27 @@ impl Program<ViewEvent> for TerminalView<'_> {
             }
             return None;
         }
+        // Output or scrolling changed what lies under a resting pointer: the host name there is
+        // looked up again, so no card or menu entry names one that is gone.
+        if let Event::Window(iced::window::Event::RedrawRequested(_)) = event {
+            if state.hover_host.is_none() || cursor.is_levitating() {
+                return None;
+            }
+            let host = match cursor.position_in(bounds) {
+                Some(position) => {
+                    let term = self.term.try_lock_unfair()?;
+                    (!self.owns_mouse_in(Modes::of(&*term), state))
+                        .then(|| self.watched_host_in(&term, position))
+                        .flatten()
+                }
+                None => None,
+            };
+            if host == state.hover_host {
+                return None;
+            }
+            state.hover_host = host.clone();
+            return Some(Action::publish(ViewEvent::HostHover(host)));
+        }
         let Event::Mouse(mouse_event) = event else {
             return None;
         };
@@ -2800,8 +2821,20 @@ mod tests {
         session: &Session,
         state: &mut ViewState,
         running: bool,
-        (putty, host_links): (bool, bool),
+        extras: (bool, bool),
         event: mouse::Event,
+        cursor: mouse::Cursor,
+    ) -> Option<(Option<ViewEvent>, bool)> {
+        event_with(session, state, running, extras, Event::Mouse(event), cursor)
+    }
+
+    /// What the canvas does with any event (see [`mouse_event_with`]).
+    fn event_with(
+        session: &Session,
+        state: &mut ViewState,
+        running: bool,
+        (putty, host_links): (bool, bool),
+        event: Event,
         cursor: mouse::Cursor,
     ) -> Option<(Option<ViewEvent>, bool)> {
         let cache = Cache::new();
@@ -2840,7 +2873,7 @@ mod tests {
             host_watch: host_links,
             host_cards: None,
         };
-        let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
+        let action = view.update(state, &event, BOUNDS, cursor)?;
         let (message, _, status) = action.into_inner();
         Some((message, status == iced::event::Status::Captured))
     }
@@ -3596,6 +3629,42 @@ mod tests {
         // Nobody watches: nothing is reported.
         let mut state = super::tests::state();
         assert_eq!(hover(&mut state, false, 105.0), None);
+    }
+
+    #[test]
+    fn a_host_name_that_output_moves_away_from_a_resting_pointer_is_dropped() {
+        let pane = pane_with("ping web01.example.com\r\n");
+        let mut state = super::tests::state();
+        let frame = |pane: &Session, state: &mut ViewState| {
+            let redraw = Event::Window(iced::window::Event::RedrawRequested(
+                std::time::Instant::now(),
+            ));
+            event_with(pane, state, true, (false, true), redraw, at(65.0, 10.0)).map(
+                |(event, _)| match event {
+                    Some(ViewEvent::HostHover(host)) => host,
+                    other => panic!("{other:?}"),
+                },
+            )
+        };
+        let moved_on = mouse_event_with(
+            &pane,
+            &mut state,
+            true,
+            (false, true),
+            moved(at(65.0, 10.0)),
+            at(65.0, 10.0),
+        );
+        assert!(matches!(
+            moved_on,
+            Some((Some(ViewEvent::HostHover(Some(_))), _))
+        ));
+        // The same picture: nothing new.
+        assert_eq!(frame(&pane, &mut state), None);
+        // Output clears the screen under the resting pointer: the name is gone.
+        let mut parser: Processor<StdSyncHandler> = Processor::new();
+        parser.advance(&mut *pane.term.lock(), b"\x1b[2J\x1b[Hdone\r\n");
+        assert_eq!(frame(&pane, &mut state), Some(None));
+        assert_eq!(frame(&pane, &mut state), None);
     }
 
     #[test]
