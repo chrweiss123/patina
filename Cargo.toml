@@ -48,7 +48,8 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 minisign-verify = "0.3.2"
 # The crypto of rustls, also for Patina's own hashes, HKDF and random bytes (plugin/repo.rs,
-# semsearch.rs, remote/paths/) and the Ed25519 test signatures. The AWS-LC that Cargo.lock pins,
+# semsearch.rs, remote/paths/), the security-key signatures (remote/devices/fido.rs) and the
+# Ed25519 test signatures. The AWS-LC that Cargo.lock pins,
 # never a system one (.cargo/config.toml); no OpenSSL.
 aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 serde_json = "1.0.157"

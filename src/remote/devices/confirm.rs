@@ -3,7 +3,8 @@
 //! It comes only for paired devices that completed the handshake (unknown devices never get
 //! this far, see `access.rs`). "Deny" is the safe default: Enter, Escape and a click beside the
 //! card deny; letting in needs Tab to a button and Enter or Space, or a click. Without an
-//! answer the connection is refused after a minute.
+//! answer the connection is refused after a minute. For a device with a security key the card
+//! first asks for its touch and offers only "Deny".
 
 use crate::present_view::text;
 use iced::widget::{column, row};
@@ -92,9 +93,11 @@ pub fn dialog<'a>(
             &[("time", &super::page::local_time(end))],
         )));
     }
-    content = content.push(overlay::hint(tr(
-        "Only allow what you expect: compare the fingerprint with the other device if in doubt. Enter denies.",
-    )));
+    content = content.push(overlay::hint(if question.touch {
+        tr("Touch your security key within 30 seconds to go on. Enter denies.")
+    } else {
+        tr("Only allow what you expect: compare the fingerprint with the other device if in doubt. Enter denies.")
+    }));
     let radius = theme::dim::radius_button_large();
     let view_only = question.rights != Rights::VIEW && question.rights.contains(Rights::VIEW);
     let buttons = focus::scoped(Scope::RemoteConfirm, shown, || {
@@ -107,6 +110,9 @@ pub fn dialog<'a>(
             ),
         ]
         .spacing(theme::dim::space_m());
+        if question.touch {
+            return buttons;
+        }
         if view_only {
             buttons = buttons.push(focus::control(
                 overlay::action(tr("Watch only"), ButtonKind::Secondary, Some(Msg::View)),
@@ -142,11 +148,17 @@ mod tests {
             rights: Rights::VIEW.union(Rights::TYPE),
             expires_at: Some(2_000_000_000),
             route: "relay home".into(),
+            touch: false,
         };
         assert_eq!(Msg::Deny.rights(&question), None);
         assert_eq!(Msg::View.rights(&question), Some(Rights::VIEW));
         assert_eq!(Msg::Allow.rights(&question), Some(question.rights));
         assert_eq!(heading("Laptop"), "“Laptop” wants to connect");
         let _ = dialog(&question, "Laptop", "relay home", 1.0, Some(0));
+        let touch = Question {
+            touch: true,
+            ..question
+        };
+        let _ = dialog(&touch, "Laptop", "relay home", 1.0, Some(0));
     }
 }

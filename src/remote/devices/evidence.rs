@@ -80,6 +80,11 @@ pub enum Event {
     Removed {
         who: Who,
     },
+    /// A security key was set up for the device (`true`) or taken off it.
+    SecurityKey {
+        who: Who,
+        set: bool,
+    },
     Ended {
         who: Who,
         side: Side,
@@ -202,6 +207,11 @@ impl Event {
             Event::Blocked { who } => format!("remote access: {} blocked", who.shown()),
             Event::Unblocked { who } => format!("remote access: {} unblocked", who.shown()),
             Event::Removed { who } => format!("remote access: {} removed", who.shown()),
+            Event::SecurityKey { who, set } => format!(
+                "remote access: security key {} {}",
+                if *set { "set up for" } else { "taken off" },
+                who.shown()
+            ),
             Event::Ended { who, side: s, why } => format!(
                 "remote access: {} connection with {} ended: {why}",
                 side(*s),

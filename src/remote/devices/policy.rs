@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The keys of the `[remote]` table of the system policy that belong to the paired devices: the
-//! highest trust level any device may have, and how long a guest may stay at most.
+//! highest trust level any device may have, how long a guest may stay at most, and whether
+//! every connection needs the touch of a security key.
 //!
 //! ```toml
 //! [remote]
 //! max_trust_level = "trusted"   # own, trusted, guest or none (no device is let in)
 //! max_guest_minutes = 60        # a guest grant ends after this at the latest
+//! require_security_key = true   # devices without a security key are not let in or reached
 //! ```
 //!
 //! A device whose stored level is above the policy's is treated as a device of the policy's
@@ -28,6 +30,8 @@ pub struct DeviceRules {
     pub max_level: Option<TrustLevel>,
     /// The longest guest grant, in minutes (0: no guests).
     pub max_guest_minutes: u64,
+    /// Only devices with a security key (`fido.rs`) connect, either way.
+    pub require_security_key: bool,
 }
 
 impl DeviceRules {
@@ -35,6 +39,7 @@ impl DeviceRules {
         Self {
             max_level: Some(TrustLevel::Own),
             max_guest_minutes: MAX_GUEST_MINUTES,
+            require_security_key: false,
         }
     }
 
@@ -42,6 +47,7 @@ impl DeviceRules {
         Self {
             max_level: None,
             max_guest_minutes: 0,
+            require_security_key: true,
         }
     }
 
@@ -86,6 +92,7 @@ impl DeviceRules {
             ("max_guest_minutes", Value::Int(minutes)) if minutes >= 0 => {
                 self.max_guest_minutes = (minutes as u64).min(MAX_GUEST_MINUTES);
             }
+            ("require_security_key", Value::Bool(on)) => self.require_security_key = on,
             _ => return false,
         }
         true
@@ -95,6 +102,7 @@ impl DeviceRules {
         match key {
             "max_trust_level" => self.max_level = None,
             "max_guest_minutes" => self.max_guest_minutes = 0,
+            "require_security_key" => self.require_security_key = true,
             _ => return false,
         }
         true
@@ -122,6 +130,12 @@ impl DeviceRules {
                         &[("minutes", &self.max_guest_minutes.to_string())],
                     )
                 },
+            ));
+        }
+        if self.require_security_key {
+            rows.push((
+                tr("Security key for paired devices").to_owned(),
+                tr("Required for every connection").to_owned(),
             ));
         }
         rows
@@ -220,5 +234,13 @@ mod tests {
         assert!(!rules.apply("max_guest_minutes", Value::Int(-1)));
         assert!(!rules.summary().is_empty());
         assert!(DeviceRules::unrestricted().summary().is_empty());
+        // The security key: required by the key, and when it is not understood.
+        let mut rules = DeviceRules::unrestricted();
+        assert!(rules.apply("require_security_key", Value::Bool(true)));
+        assert!(rules.require_security_key && !rules.summary().is_empty());
+        let mut rules = DeviceRules::unrestricted();
+        assert!(!rules.apply("require_security_key", Value::Int(1)));
+        assert!(rules.make_strictest("require_security_key"));
+        assert!(rules.require_security_key);
     }
 }

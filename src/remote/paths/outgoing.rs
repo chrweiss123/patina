@@ -7,6 +7,8 @@
 //! handshake carries the session; later frames fall back to the other paths when a send fails,
 //! and the session survives that (link frames name the session, not the path).
 //!
+//! A device with a security key (`devices/fido.rs`) is only dialled after its touch.
+//!
 //! After the handshake this device sends its `AccessRequest` and waits for the other device's
 //! `AccessDecision` (its user may have to confirm first). The devices part's registry logs the
 //! connection, pins a rotated identity and keeps the rights; `RightsChanged`, `Revoked` and the
@@ -26,6 +28,7 @@ use super::relays::Paths;
 use super::{Inbound, Via};
 use crate::i18n::tr;
 use crate::remote::devices::access::{ConnectionId, Registry};
+use crate::remote::devices::fido::KeyError;
 
 /// How long one path may take to answer the handshake (messages of about 45 KB, slow links).
 const HANDSHAKE_WAIT: Duration = Duration::from_secs(30);
@@ -49,6 +52,8 @@ pub enum DialError {
     Ended,
     /// Something did not fit the protocol.
     Protocol,
+    /// The device's security key was not touched (or is missing, or another one).
+    SecurityKey(KeyError),
 }
 
 impl DialError {
@@ -65,6 +70,7 @@ impl DialError {
             DialError::Refused => tr("The other device refused the connection."),
             DialError::Ended => tr("The other device ended the connection."),
             DialError::Protocol => tr("The other device answered something unexpected."),
+            DialError::SecurityKey(error) => error.message(),
         }
     }
 }
@@ -169,6 +175,10 @@ impl Dialer {
     ) -> Result<Outgoing, DialError> {
         let peer = self.registry.peer(target).ok_or(DialError::NotPaired)?;
         let me = self.registry.identity().ok_or(DialError::NoIdentity)?;
+        // Before anything goes out: the touch of the device's security key, if it has one.
+        self.registry
+            .confirm_outgoing(target)
+            .map_err(DialError::SecurityKey)?;
         let targets = self.targets(target, &peer.secret);
         if targets.is_empty() {
             return Err(DialError::NoPath);

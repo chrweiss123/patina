@@ -22,7 +22,7 @@ Networking and SSH
 - [x] tmux integration (control mode)
 - [x] Persistent sessions
 - [x] Shared live sessions (end-to-end encrypted, post-quantum): share a pane with paired devices or a guest, view only until you allow typing, security status per connection, emergency stop, hints for flagged hosts and VPNs
-- [x] Remote access: pairing by QR code or typed code with digit comparison, trust levels with rights and an end, device list with an immediate block (a YubiKey/FIDO2 confirmation is deferred)
+- [x] Remote access: pairing by QR code or typed code with digit comparison, trust levels with rights and an end, device list with an immediate block, optionally a security key (YubiKey/FIDO) touch before every connection with a device
 - [x] Own relay (`patina-relay`): own port with post-quantum TLS, behind a reverse proxy, or only inside WireGuard; several relays with failover, a direct path in the LAN or WireGuard, reachable through the session service while Patina is closed, `[remote]` policy
 - [x] Serial console, Mosh, Telnet
 

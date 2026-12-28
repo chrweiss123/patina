@@ -19,6 +19,7 @@
 //! granted = 1766000000             # when level or rights were last set
 //! last_contact = 1766100000        # last connection, Unix seconds (missing: never)
 //! last_handshake = 1766100000123456789   # newest handshake timestamp (replay protection)
+//! security_key = "…:…"            # optional: a security key to touch before every connection
 //! identity = "…"                   # the device's pinned public identity (base32)
 //! ```
 //!
@@ -33,6 +34,7 @@ use patina_link::codec::{base32_decode, base32_encode};
 use patina_link::identity::PUBLIC_IDENTITY_LEN;
 use patina_link::{Fingerprint, Grant, PublicIdentity, Rights, TrustLevel};
 
+use super::fido::SecurityKey;
 use super::policy::{level_id, level_of_id};
 use crate::config::{self, Line, Value};
 use crate::i18n::{fill, tr};
@@ -70,6 +72,8 @@ pub struct Device {
     pub last_handshake: u64,
     /// The pinned identity (the newest verified chain up to the pinned root).
     pub identity: PublicIdentity,
+    /// A security key to touch before every connection with it (`fido.rs`).
+    pub security_key: Option<SecurityKey>,
 }
 
 impl Device {
@@ -169,6 +173,7 @@ struct Draft {
     last_contact: Option<u64>,
     last_handshake: u64,
     identity: Option<PublicIdentity>,
+    security_key: Option<SecurityKey>,
     broken: bool,
 }
 
@@ -186,6 +191,11 @@ impl Draft {
             ("last_contact", Value::Int(at)) => self.last_contact = unix(at),
             ("last_handshake", Value::Int(at)) => self.last_handshake = unix(at).unwrap_or(0),
             ("identity", Value::Str(text)) => self.identity = identity_of(&text),
+            // One that does not read leaves the device out: never a device without its key.
+            ("security_key", Value::Str(text)) => match SecurityKey::from_text(&text) {
+                Some(key) => self.security_key = Some(key),
+                None => return false,
+            },
             _ => return false,
         }
         true
@@ -208,6 +218,7 @@ impl Draft {
             last_contact: self.last_contact,
             last_handshake: self.last_handshake,
             identity: self.identity?,
+            security_key: self.security_key,
         })
     }
 }
@@ -335,6 +346,9 @@ pub fn serialize(book: &Book) -> String {
             "last_handshake = {}\n",
             device.last_handshake.min(i64::MAX as u64)
         );
+        if let Some(key) = &device.security_key {
+            out += &format!("security_key = \"{}\"\n", key.to_text());
+        }
         out += &format!(
             "identity = \"{}\"\n",
             base32_encode(&device.identity.to_bytes())
@@ -418,6 +432,7 @@ pub(crate) mod tests {
             last_contact: None,
             last_handshake: 0,
             identity: identity.clone(),
+            security_key: None,
         }
     }
 
@@ -433,6 +448,10 @@ pub(crate) mod tests {
         book.devices[0].grant.expires_at = Some(5000);
         book.devices[0].last_contact = Some(4000);
         book.devices[0].last_handshake = 1_766_100_000_123_456_789;
+        book.devices[0].security_key = Some(SecurityKey {
+            handle: vec![7; 64],
+            public: [4; 65],
+        });
         let text = serialize(&book);
         assert!(text.contains("rights = [\"view\", \"files\"]"));
         let parsed = parse(&text);
@@ -441,6 +460,11 @@ pub(crate) mod tests {
         assert_eq!(back.grant, book.devices[0].grant);
         assert_eq!(back.last_contact, Some(4000));
         assert_eq!(back.last_handshake, 1_766_100_000_123_456_789);
+        assert_eq!(back.security_key, book.devices[0].security_key);
+        // A security key that does not read leaves the device out (never without its key).
+        let cut = text.replace(&format!(":{}", "04".repeat(65)), ":04");
+        assert_ne!(cut, text);
+        assert!(parse(&cut).book.devices.is_empty());
         assert!(back.fingerprint().ct_eq(&ids[1].fingerprint()));
         assert_eq!(parsed.book.name, "pc");
         assert_eq!(serialize(&parsed.book), text);

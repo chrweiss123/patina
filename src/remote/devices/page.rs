@@ -62,6 +62,8 @@ pub enum Request {
     CancelPairing,
     Block(Fingerprint, bool),
     SetGrant(Fingerprint, Grant),
+    /// Set up a security key for the device (`true`, the user touches it) or take it off.
+    SecurityKey(Fingerprint, bool),
     Remove(Fingerprint),
     /// Show the kept shells of a paired device (`None`: close the list).
     Shells(Option<Fingerprint>),
@@ -101,6 +103,7 @@ pub enum Msg {
     EditTime(Duration),
     SaveEdit,
     CancelEdit,
+    SecurityKey(Fingerprint, bool),
     AskRemove(Fingerprint),
     Remove,
     CancelRemove,
@@ -264,6 +267,9 @@ pub fn detail(row: &Listed) -> String {
         Some(_) => {}
     }
     parts.push(rights_label(row.grant.rights));
+    if row.security_key {
+        parts.push(tr("security key").to_owned());
+    }
     if row.blocked {
         parts.push(tr("blocked").to_owned());
     } else if row.expired {
@@ -461,6 +467,19 @@ impl State {
             Msg::CancelEdit => {
                 self.editing = None;
                 None
+            }
+            Msg::SecurityKey(fingerprint, set) => {
+                if self.busy {
+                    return None;
+                }
+                self.busy = true;
+                self.result = set.then(|| {
+                    (
+                        tr("Touch your security key now (within 30 seconds).").to_owned(),
+                        false,
+                    )
+                });
+                Some(Request::SecurityKey(fingerprint, set))
             }
             Msg::AskRemove(fingerprint) => {
                 self.confirm_remove = Some(fingerprint);
@@ -1001,6 +1020,32 @@ fn devices(state: &State) -> Element<'_, Message> {
                 }
                 editor = editor.push(
                     row![
+                        column![
+                            text(tr("Security key")).size(dim::font_ui()),
+                            crate::overlay::hint(tr(
+                                "Touch a security key (YubiKey or another FIDO key) before every connection with this device, either way.",
+                            )),
+                        ]
+                        .spacing(dim::space_xxs())
+                        .width(Length::Fill),
+                        button_of(
+                            if device.security_key {
+                                tr("Take off")
+                            } else {
+                                tr("Set up")
+                            },
+                            ButtonKind::Secondary,
+                            (!state.busy).then_some(msg(Msg::SecurityKey(
+                                fingerprint,
+                                !device.security_key
+                            )))
+                        ),
+                    ]
+                    .spacing(dim::space_m())
+                    .align_y(Alignment::Center),
+                );
+                editor = editor.push(
+                    row![
                         button_of(
                             tr("Cancel"),
                             ButtonKind::Secondary,
@@ -1069,6 +1114,7 @@ mod tests {
             expired: false,
             last_contact: None,
             connections: 1,
+            security_key: false,
         }
     }
 
@@ -1143,6 +1189,19 @@ mod tests {
             panic!("saved");
         };
         assert!(!grant.rights.contains(Rights::FILES) && grant.expires_at.is_none());
+        // The security key: one request at a time, with the hint to touch it.
+        state.update(Msg::Edit(fingerprint));
+        let _ = sections(&state);
+        assert_eq!(
+            state.update(Msg::SecurityKey(fingerprint, true)),
+            Some(Request::SecurityKey(fingerprint, true))
+        );
+        assert!(state.busy && state.result.is_some());
+        assert_eq!(state.update(Msg::SecurityKey(fingerprint, true)), None);
+        state.finished("done".into(), false);
+        state.rows[0].security_key = true;
+        assert!(detail(&state.rows[0]).contains("security key"));
+        state.update(Msg::CancelEdit);
         state.update(Msg::AskRemove(fingerprint));
         let _ = sections(&state);
         assert_eq!(

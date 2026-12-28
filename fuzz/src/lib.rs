@@ -124,6 +124,7 @@ mod patina {
             pub mod book;
             pub mod brake;
             pub mod evidence;
+            pub mod fido;
             pub mod keys;
             pub mod page;
             pub mod pairing;

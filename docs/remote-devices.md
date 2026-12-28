@@ -75,6 +75,27 @@ the way it came, its fingerprint and what it asks for. **Deny** is the default (
 Escape, a click beside the card); without an answer the connection is refused after a
 minute.
 
+## Security key
+
+A device can additionally need the touch of a security key (YubiKey or another FIDO key on
+USB) before every connection with it, either way: "Change" → **Security key** → "Set up",
+then touch the key. From then on:
+
+- When the device connects to this one, the card asks you to touch the key first (it offers
+  only "Deny" until then); a trusted device or a guest still needs your "Allow" afterwards.
+  An own device is let in by the touch.
+- Before this device connects to it, the key must be touched.
+- No key plugged in, no touch within 30 seconds, another key or an answer that does not
+  verify: the connection is refused, and a notice says why. Nothing is skipped silently.
+
+The key signs a fresh random challenge each time; Patina checks the signature against the
+public key stored at setup in `devices.toml` (the key keeps its secret; nothing about it is
+in the keyring). The key needs no PIN (FIDO U2F, which FIDO2 keys speak too). The touch
+proves that someone with the key is at this device, so set it up only for devices you
+connect to or from while you are here. "Take off" removes the requirement; a lost key is
+taken off the same way. Linux gives the logged-in user access to FIDO keys through udev
+(systemd 244 and newer do this by themselves); without it the notice says so.
+
 ## Devices
 
 The list shows each device's level, rights, end, last contact and fingerprint, and how many
@@ -83,7 +104,7 @@ connections run.
 - **Block**: one click; the device cannot connect any more and every running connection of
   it ends at once. "Unblock" lets it in again.
 - **Change**: level, rights and end ("No end", 1 hour, 1 day, 7 days; guests 15 min to
-  7 days).
+  7 days), and the security key.
 - **Remove**: forgets the device and its key; it can only connect after a new pairing.
 
 ## Shells of a paired device
@@ -112,15 +133,15 @@ it was last active, and whether a window or another device shows it now.
   (exponential, from 1 second up to 15 minutes per source). The brake applies to handshakes
   only: a connection that is already open is never slowed down by it.
 - At most 64 paired devices; at most 4 questions wait at once.
-- The system policy can lower the highest level and bound guests (see [Policy](policy.md),
-  `[remote]`).
+- The system policy can lower the highest level, bound guests and require a security key
+  (see [Policy](policy.md), `[remote]`).
 
 ## Security notes
 
 - Keys: system keyring only, never in files, logs or exports. Export/import does not carry
   paired devices: pair again on a new computer.
-- Every pairing, connection, decision, rights change, block and end is written into the
-  evidence log, on both sides: `remote-access-<time>.log` in the recording folder (see
-  [Evidence log](evidence-log.md)). It names devices by name and the start of their
-  fingerprint, never a key or a code.
+- Every pairing, connection, decision, rights change, security key change, block and end is
+  written into the evidence log, on both sides: `remote-access-<time>.log` in the recording
+  folder (see [Evidence log](evidence-log.md)). It names devices by name and the start of
+  their fingerprint, never a key or a code.
 - Compare the fingerprint shown on the card with the other device when in doubt.

@@ -286,14 +286,17 @@ More in [VPN for a pane](vpn.md).
 [remote]
 max_trust_level = "trusted"   # own, trusted, guest or none (no device is let in)
 max_guest_minutes = 60        # a guest's access ends after this at the latest (0: no guests)
+require_security_key = true   # only devices with a security key connect, either way
 ```
 
 - A device whose level is above `max_trust_level` counts as a device of that level: it
   needs that level's confirmation and gets at most its rights. Its own level stays and
   counts again once the policy allows it. Pairing and "Change" offer only allowed levels.
 - With `none`, no paired device is answered and running connections end.
+- With `require_security_key = true`, a device without a security key gets no answer, is
+  not dialled and its running connections end; "Change" → "Security key" sets one up.
 - A value that is not understood makes that setting as strict as possible (`none`, no
-  guests).
+  guests, a security key required).
 
 More in [Remote access: pairing and devices](remote-devices.md).
 

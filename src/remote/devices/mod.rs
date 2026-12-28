@@ -11,6 +11,7 @@
 //!   ([`access::ConnectionControl`] is what the connection layer and the sharing implement).
 //! - [`brake`]: repeated failed attempts are slowed down, in bounded memory.
 //! - [`policy`]: the `[remote]` keys of the system policy about devices.
+//! - [`fido`]: the optional security key touch before a connection with a device (`hid`: USB).
 //! - [`evidence`]: every pairing, connection and rights change in the evidence log.
 //! - [`page`], [`confirm`], [`qr`]: the settings page "Remote access", the confirmation card,
 //!   the QR code; [`app`]: all of it in the running application.
@@ -44,6 +45,11 @@ pub mod confirm;
     allow(dead_code, reason = "connections are logged through the access gate")
 )]
 pub mod evidence;
+pub mod fido;
+// USB access to security keys (not in the fuzz crate); the tests use software keys.
+#[cfg(not(fuzzing))]
+#[cfg_attr(test, allow(dead_code, reason = "the tests use software keys"))]
+mod hid;
 pub mod keys;
 pub mod page;
 pub mod pairing;
