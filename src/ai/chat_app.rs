@@ -1205,6 +1205,10 @@ impl App {
             }
         }
         self.ai_save();
+        // A level was given to the server at the old address, as was the key.
+        if moved {
+            self.ai_forget_provider_level(&id);
+        }
         let Some(key) = key else {
             if !moved {
                 return Task::none();

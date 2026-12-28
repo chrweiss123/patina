@@ -496,6 +496,22 @@ fn a_key_only_goes_to_the_address_it_was_saved_for() {
 }
 
 #[test]
+fn a_new_address_drops_the_providers_level() {
+    use crate::ai::levels::Kind as Of;
+    let dir = TempDir::new();
+    let (mut app, _store) = app_with_page(dir.path());
+    app.ai.levels_path = Some(dir.join("config").join(crate::ai::levels::FILE_NAME));
+    save_provider(&mut app, "https://llm.internal.example/v1", None);
+    assert!(app.ai.levels.set(Of::Provider, "p1", Some("secret")));
+    // The same address again keeps the level.
+    save_provider(&mut app, "https://llm.internal.example/v1", None);
+    assert_eq!(app.ai.levels.level(Of::Provider, "p1"), Some("secret"));
+    // The level was given to the server at the old address, not to whatever the new one is.
+    save_provider(&mut app, "https://api.cloud.example/v1", None);
+    assert_eq!(app.ai.levels.level(Of::Provider, "p1"), None);
+}
+
+#[test]
 fn the_id_of_a_deleted_provider_is_not_given_again_while_its_key_is_removed() {
     let dir = TempDir::new();
     let (mut app, _store) = app_with_page(dir.path());

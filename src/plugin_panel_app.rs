@@ -504,7 +504,7 @@ impl App {
         let redirect = open.calling_redirect;
         let running = self.plugins.find_running(plugin);
         let Some((api, min)) = running
-            .filter(|_| load == self.plugins.generation)
+            .filter(|found| load == self.plugins.generation && found.may(Right::Panel))
             .map(|found| {
                 let manifest = &found.installed.manifest;
                 (manifest.api, manifest.timer_min_interval)
@@ -559,9 +559,9 @@ impl App {
     }
 
     /// Does what a sidebar's answer asks for; `user`: the answer is to an event the user
-    /// started (only then may it run a command or put a line into the input editor);
-    /// `redirect`: the answer is to an `open` that an `open_panel` asked for (it may not send the
-    /// user on again, so two sidebars never open each other without end).
+    /// started (only then may it open a host or a sidebar, run a command or put a line into the
+    /// input editor); `redirect`: the answer is to an `open` that an `open_panel` asked for (it
+    /// may not send the user on again, so two sidebars never open each other without end).
     fn plugin_panel_actions(
         &mut self,
         plugin: &str,
@@ -574,9 +574,15 @@ impl App {
             tasks.push(match action {
                 PanelAction::OpenHost {
                     name,
-                    user,
+                    user: login,
                     connect,
-                } => self.plugin_panel_open_host(plugin, name, user, connect),
+                } if user => self.plugin_panel_open_host(plugin, name, login, connect),
+                // A selection or a filter text never starts a connection.
+                PanelAction::OpenHost { .. } => {
+                    self.plugins
+                        .record(plugin, Right::Panel, None, Outcome::Refused);
+                    Task::none()
+                }
                 PanelAction::Input(text) if user => self.plugin_panel_input(plugin, &text),
                 // Selecting or typing in the sidebar never replaces what the user typed.
                 PanelAction::Input(_) => {
@@ -599,7 +605,13 @@ impl App {
                         .record(plugin, Right::Panel, None, Outcome::Refused);
                     Task::none()
                 }
-                PanelAction::OpenPanel(id) => self.show_plugin_panel(plugin, &id, true),
+                PanelAction::OpenPanel(id) if user => self.show_plugin_panel(plugin, &id, true),
+                // Its `open` would count as the user's.
+                PanelAction::OpenPanel(_) => {
+                    self.plugins
+                        .record(plugin, Right::Panel, None, Outcome::Refused);
+                    Task::none()
+                }
                 // The ways of every other API 3 answer, with their rights and rate limits.
                 PanelAction::Notice(notice) => {
                     self.plugin_notice(plugin, notice);

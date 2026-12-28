@@ -80,7 +80,7 @@ offered. The check is an allow-list:
   would turn it into other words, such as a second file for `uniq` or a file named
   `-delete` for `find`); quote patterns (`find . -name '*.log'`).
 - The line: one line, no redirections (`<`, `>`), no `$`, backquotes or `!`, no `&`,
-  parentheses or braces, no backslashes or comments, no word that starts with `^` (older
+  parentheses or braces, no backslashes (not even in quotes) or comments, no word that starts with `^` (older
   fish versions redirect with it), no variable assignments. Pipes only
   between allowed programs; `;`, `&&` and `||` only when every part is allowed.
 
