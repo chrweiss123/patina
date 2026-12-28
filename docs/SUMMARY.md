@@ -68,6 +68,7 @@
 - [Case files](case-file.md)
 - [Bookmarks and the scrollback](recording.md)
 - [Log highlighting](log-highlighting.md)
+- [Time zones](time-zones.md)
 - [Presentation mode](presentation-mode.md)
 
 # Look and feel

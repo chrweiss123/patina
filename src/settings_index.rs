@@ -200,6 +200,20 @@ pub const ENTRIES: &[Entry] = &[
     part(Terminal, "Log highlighting"),
     row(Terminal, Some("Log highlighting"), "Highlight log output")
         .keywords(&["ioc", "ip", "hash", "log", "analyse"]),
+    row(
+        Terminal,
+        Some("Log highlighting"),
+        "Timestamps in UTC and local time",
+    )
+    .keywords(&[
+        "utc",
+        "zeitzone",
+        "time zone",
+        "epoch",
+        "unix",
+        "syslog",
+        "zeitstempel",
+    ]),
     part(Terminal, "Notifications"),
     row(Terminal, Some("Notifications"), NOTIFY).keywords(&["notify", "benachrichtigung"]),
     row(
@@ -300,6 +314,7 @@ pub const ENTRIES: &[Entry] = &[
     whole(Meter),
     row(Meter, None, "Show the performance meter").keywords(&["cpu", "ram", "load"]),
     row(Meter, None, "Clock").keywords(&["utc", "uhr"]),
+    row(Meter, None, "More time zones").keywords(&["zeitzone", "time zone", "tz", "uhr", "clock"]),
     part(Meter, "Shown values"),
     row(Meter, Some("Shown values"), "Network of one interface"),
     row(Meter, None, "Interval").advanced(),

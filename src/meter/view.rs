@@ -24,7 +24,7 @@ pub fn max_chars(item: Item) -> usize {
     match item {
         Item::Vpn => 8,
         Item::Uptime => 6,
-        Item::Clock | Item::ClockOther => 5,
+        Item::Clock | Item::ClockOther | Item::Zone(_) => 5,
         Item::Ssh => 3,
         _ => 4,
     }
@@ -35,6 +35,8 @@ fn second_chars(item: Item) -> usize {
     match item {
         Item::Net | Item::NetIf(_) => 4,
         Item::Clock | Item::ClockOther => 3,
+        // `EST`, `AEDT`, `+0545`.
+        Item::Zone(_) => 5,
         _ => 0,
     }
 }
@@ -55,7 +57,7 @@ pub fn glyph(item: Item) -> Glyph {
         Item::Gpu => Glyph::Gpu,
         Item::Battery => Glyph::Battery,
         Item::Uptime => Glyph::Hourglass,
-        Item::Clock | Item::ClockOther => Glyph::Clock,
+        Item::Clock | Item::ClockOther | Item::Zone(_) => Glyph::Clock,
         Item::SelfCpu | Item::SelfRam => Glyph::Prompt,
         Item::Ssh => Glyph::Server,
     }
@@ -89,6 +91,7 @@ pub fn english_label(item: Item) -> &'static str {
         Item::Uptime => "Uptime",
         Item::Clock => "Clock",
         Item::ClockOther => "Second clock",
+        Item::Zone(_) => "Clock {zone}",
         Item::SelfCpu => "Patina CPU",
         Item::SelfRam => "Patina memory",
         Item::Ssh => "ssh connections",
@@ -99,6 +102,7 @@ pub fn english_label(item: Item) -> &'static str {
 pub fn label(item: Item) -> String {
     match item {
         Item::NetIf(name) => fill(tr("Network {name}"), &[("name", name.as_str())]),
+        Item::Zone(name) => fill(tr("Clock {zone}"), &[("zone", name.as_str())]),
         _ => tr(english_label(item)).to_owned(),
     }
 }
@@ -127,7 +131,7 @@ pub fn slot_width(item: Item) -> f32 {
         Item::Net | Item::NetIf(_) => {
             dim::space_xs() + icon + second_chars(item) as f32 * char_width()
         }
-        Item::Clock | Item::ClockOther => {
+        Item::Clock | Item::ClockOther | Item::Zone(_) => {
             dim::space_xs() + second_chars(item) as f32 * char_width()
         }
         _ => 0.0,
@@ -177,7 +181,7 @@ pub fn color(shown: &Shown, settings: &MeterSettings) -> Color {
                 t.text_tertiary
             }
         }
-        Item::Clock | Item::ClockOther => return t.text_secondary,
+        Item::Clock | Item::ClockOther | Item::Zone(_) => return t.text_secondary,
         _ => {}
     }
     match (shown.level, thresholds(settings, shown.item)) {
@@ -287,7 +291,7 @@ fn slot<'a, M: 'a>(item: Item, shown: Option<&Shown>, settings: &MeterSettings) 
             .align_y(Alignment::Center);
             content = content.push(second);
         }
-        Item::Clock | Item::ClockOther => {
+        Item::Clock | Item::ClockOther | Item::Zone(_) => {
             content = content.push(number(
                 shown.second.clone().unwrap_or_default(),
                 second_chars(item),
@@ -391,7 +395,8 @@ mod tests {
 
     #[test]
     fn slots_hold_their_longest_numbers() {
-        for item in Item::ALL {
+        let zone = Item::Zone(super::super::ZoneName::new("Asia/Tokyo").unwrap());
+        for item in Item::ALL.into_iter().chain([zone]) {
             let room = slot_width(item) - icon_size() - dim::space_xs();
             let longest = max_chars(item) as f32 * char_width();
             if item != Item::CpuCores {

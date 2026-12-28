@@ -76,16 +76,19 @@ pub enum Field {
     Mount,
     Temp,
     Gpu,
+    /// The time zones of the extra clocks.
+    Zones,
 }
 
 impl Field {
-    const ALL: [Field; 6] = [
+    const ALL: [Field; 7] = [
         Field::Vpn,
         Field::Net,
         Field::Disk,
         Field::Mount,
         Field::Temp,
         Field::Gpu,
+        Field::Zones,
     ];
 
     fn id(self) -> &'static str {
@@ -96,6 +99,7 @@ impl Field {
             Field::Mount => "meter-mount",
             Field::Temp => "meter-temp",
             Field::Gpu => "meter-gpu",
+            Field::Zones => "meter-zones",
         }
     }
 
@@ -108,6 +112,14 @@ impl Field {
             Field::Mount => settings.mount.clone(),
             Field::Temp => settings.temp_sensor.clone(),
             Field::Gpu => settings.gpu_card.clone(),
+            Field::Zones => meter::items(settings)
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Zone(name) => Some(name.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
         }
     }
 }
@@ -136,12 +148,15 @@ pub enum Msg {
 
 #[derive(Default)]
 pub struct State {
-    texts: [String; 6],
+    texts: [String; 7],
     /// Which of `texts` were typed in since they were last applied: only those are applied,
     /// so a field the user did not touch never undoes a change made to the file outside.
-    edited: [bool; 6],
+    edited: [bool; 7],
     /// Whether a display name of "VPN names" was typed since the names were last applied.
     names_edited: bool,
+    /// Whether every zone typed into "More time zones" is in the database (checked on typing,
+    /// not while drawing).
+    zones_ok: bool,
     /// When the text edits are applied (an edit waits while it is pending).
     pub save: SaveTimer,
     /// What this machine has (read when the page opens).
@@ -186,7 +201,8 @@ impl State {
             *slot = field.text_of(&settings.meter);
         }
         self.names = name_rows(&self.tunnels, &settings.meter.vpn_names);
-        self.edited = [false; 6];
+        self.edited = [false; 7];
+        self.zones_ok = true;
         self.names_edited = false;
         self.save.clear();
     }
@@ -224,6 +240,11 @@ impl State {
                 Field::Net => {
                     if let Some(list) = patterns(text) {
                         meter.net_interfaces = list;
+                    }
+                }
+                Field::Zones => {
+                    if let Some(names) = zones(text, &zone_exists) {
+                        set_zones(meter, &names);
                     }
                 }
                 Field::Mount => {
@@ -287,6 +308,9 @@ impl State {
                 flushed
             }
             Msg::Text(field, text) => {
+                if field == Field::Zones {
+                    self.zones_ok = zones(&text, &zone_exists).is_some();
+                }
                 if let Some(index) = Field::ALL.iter().position(|f| *f == field) {
                     self.texts[index] = text;
                     self.edited[index] = true;
@@ -368,6 +392,43 @@ fn patterns(text: &str) -> Option<Vec<String>> {
         .map(String::from)
         .collect();
     (list.len() <= MAX_METER_PATTERNS && list.iter().all(|p| meter_name_ok(p))).then_some(list)
+}
+
+/// The most extra time zone clocks.
+const MAX_ZONES: usize = 8;
+
+/// The zone names of the "More time zones" field (commas or spaces between them), if every one
+/// is in the time zone database (`exists`).
+fn zones(text: &str, exists: &dyn Fn(&str) -> bool) -> Option<Vec<String>> {
+    let mut names: Vec<String> = Vec::new();
+    for name in text.split([',', ' ']).filter(|name| !name.is_empty()) {
+        meter::ZoneName::new(name).filter(|_| exists(name))?;
+        if !names.iter().any(|known| known == name) {
+            names.push(name.to_owned());
+        }
+    }
+    (names.len() <= MAX_ZONES).then_some(names)
+}
+
+/// Whether the system's time zone database has a usable zone `name`.
+fn zone_exists(name: &str) -> bool {
+    crate::tzif::load(name).is_some()
+}
+
+/// Shows a clock for each of `names` (new ones at the end) and none for other zones.
+fn set_zones(settings: &mut MeterSettings, names: &[String]) {
+    let mut ids = shown_ids(settings);
+    ids.retain(|id| {
+        id.strip_prefix("tz:")
+            .is_none_or(|name| names.iter().any(|n| n == name))
+    });
+    for name in names {
+        let id = format!("tz:{name}");
+        if !ids.contains(&id) && ids.len() < MAX_ITEMS {
+            ids.push(id);
+        }
+    }
+    settings.items = ids;
 }
 
 fn mount_ok(text: &str) -> bool {
@@ -452,7 +513,7 @@ fn msg(msg: Msg) -> Message {
 pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
     let meter = &settings.meter;
     let sections = vec![
-        general_section(meter),
+        general_section(state, meter),
         items_section(state, meter),
         muted(
             tr("Only this computer is measured: Patina reads /proc and /sys and starts no programs. The meter pauses while Patina is minimised and samples every 5 s at most while no Patina window has the focus. On Wayland, minimising from the desktop is not reported; there the meter keeps the 5 s pace.")
@@ -519,7 +580,7 @@ fn interval_row<'a>(meter: &MeterSettings) -> Element<'a, Message> {
     )
 }
 
-fn general_section(meter: &MeterSettings) -> Element<'_, Message> {
+fn general_section<'a>(state: &'a State, meter: &'a MeterSettings) -> Element<'a, Message> {
     let zones = vec![
         (ClockZone::Utc, tr("UTC").to_owned()),
         (ClockZone::Local, tr("Local time").to_owned()),
@@ -534,8 +595,22 @@ fn general_section(meter: &MeterSettings) -> Element<'_, Message> {
                 switch_with(meter.enabled, |on| msg(Msg::Enabled(on))),
             ),
             setting(tr("Clock").to_owned(), None, clock),
+            setting(
+                tr("More time zones").to_owned(),
+                Some(zones_hint(state.zones_ok).to_owned()),
+                field_of(Field::Zones, "America/New_York, Asia/Tokyo", &state.texts[Field::ALL.len() - 1]),
+            ),
         ],
     )
+}
+
+/// The hint below "More time zones": what to type, or why the typed text is not used.
+fn zones_hint(ok: bool) -> &'static str {
+    if ok {
+        tr("A clock for each zone of the system's time zone database, separated by commas (up to 8). The second clock shows the other of UTC and local time.")
+    } else {
+        tr("A zone is not in the time zone database (or more than 8); the last valid list stays.")
+    }
 }
 
 /// The segmented control for the clock zone (it sends a page message, not a `Change`).
@@ -897,6 +972,54 @@ mod tests {
     }
 
     #[test]
+    fn more_time_zones_become_zone_clocks() {
+        let known = |name: &str| ["Asia/Tokyo", "America/New_York", "UTC"].contains(&name);
+        assert_eq!(
+            zones("Asia/Tokyo, America/New_York  Asia/Tokyo", &known),
+            Some(vec!["Asia/Tokyo".to_owned(), "America/New_York".to_owned()])
+        );
+        assert_eq!(zones("", &known), Some(Vec::new()));
+        assert_eq!(zones("Asia/Tokyo, Mars/Olympus", &known), None);
+        assert_eq!(zones("../etc/passwd", &|_| true), None);
+        let nine = "UTC, ".repeat(9);
+        assert_eq!(
+            zones(&nine, &known).map(|z| z.len()),
+            Some(1),
+            "duplicates count once"
+        );
+        let many: Vec<String> = (0..9).map(|n| format!("Etc/GMT+{n}")).collect();
+        assert_eq!(zones(&many.join(","), &|_| true), None, "at most 8");
+
+        let mut meter = MeterSettings::default();
+        set_zones(&mut meter, &["Asia/Tokyo".to_owned(), "UTC".to_owned()]);
+        assert_eq!(meter.items.last().map(String::as_str), Some("tz:UTC"));
+        assert!(meter.items.contains(&"tz:Asia/Tokyo".to_owned()));
+        assert!(
+            meter.items.contains(&"cpu".to_owned()),
+            "the other values stay"
+        );
+        // Moved up, Tokyo keeps its place when the list changes; a zone left out goes.
+        move_item(&mut meter, "tz:Asia/Tokyo", true);
+        let tokyo_at = meter.items.iter().position(|id| id == "tz:Asia/Tokyo");
+        set_zones(
+            &mut meter,
+            &["Asia/Tokyo".to_owned(), "America/New_York".to_owned()],
+        );
+        assert_eq!(
+            meter.items.iter().position(|id| id == "tz:Asia/Tokyo"),
+            tokyo_at
+        );
+        assert!(!meter.items.contains(&"tz:UTC".to_owned()));
+        assert_eq!(
+            meter.items.last().map(String::as_str),
+            Some("tz:America/New_York")
+        );
+        assert_eq!(Field::Zones.text_of(&meter), "Asia/Tokyo, America/New_York");
+        set_zones(&mut meter, &[]);
+        assert!(!meter.items.iter().any(|id| id.starts_with("tz:")));
+    }
+
+    #[test]
     fn switches_order_and_thresholds_apply_at_once() {
         let mut state = State::new();
         let mut settings = Settings::default();
@@ -916,7 +1039,7 @@ mod tests {
             Some("temp")
         );
         settings = apply(&mut state, Msg::Move("temp".into(), true), &settings);
-        assert_eq!(settings.meter.items[5], "temp");
+        assert_eq!(settings.meter.items[6], "temp");
         settings = apply(&mut state, Msg::Show("cpu".into(), false), &settings);
         assert!(!settings.meter.items.contains(&"cpu".to_owned()));
         // The first one cannot move up.
