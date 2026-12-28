@@ -1047,7 +1047,16 @@ every key.
   right before each command, so it never runs past its time), ends with Stop, and
   marks the panes of the run in red. On a live host and in a broadcast every
   command needs the dialog at every level. After a possible prompt injection in a
-  file or output, no command of the run runs without the dialog. The read-only
+  file or output (also one hidden with invisible characters or lookalike letters,
+  in English or German), no command of the run runs without the dialog. With
+  `[rules] allow_automatic = false` neither "Allow list" nor "Autonomous" is offered, and a run that
+  stops at its limits ends "Autonomous" as Stop does. The read-only check refuses
+  tabs (a shell without bracketed paste completes at them and joins words), and a
+  command with letters beyond ASCII only goes to a shell with bracketed paste (an
+  older line editor in a C locale reads such bytes as Meta keys that edit the
+  line). The same holds for every text a rule, runbook step, snippet or plugin
+  sends with Enter into a shell without bracketed paste: tabs go as spaces, text
+  with letters beyond ASCII is not sent. The read-only
   check and the final check before writing apply at every level, and
   `[ai] agent_forbid` in the system policy forbids levels (a value it does not
   understand forbids all but "read").

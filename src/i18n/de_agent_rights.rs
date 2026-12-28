@@ -65,6 +65,19 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("A command runs", "Ein Befehl läuft"),
     ("Waiting for you", "Wartet auf dich"),
     ("Ready", "Bereit"),
+    (
+        "The window has {count} panes; the agent works in the first {max}, the focused one first.",
+        "Das Fenster hat {count} Panes; der Agent arbeitet in den ersten {max}, das fokussierte zuerst.",
+    ),
+    (
+        "The command holds letters beyond ASCII, and the shell in this pane does not take pasted text as it is (no bracketed paste): it might read them as editing keys. Nothing was sent.",
+        "Der Befehl enthält Zeichen außerhalb von ASCII, und die Shell in diesem Pane nimmt eingefügten Text nicht unverändert an (kein Bracketed Paste): Sie könnte sie als Bearbeitungstasten lesen. Es wurde nichts gesendet.",
+    ),
+    (
+        "Not sent: the text holds letters beyond ASCII, and the shell does not take pasted text as it is (no bracketed paste), so it might read them as editing keys.",
+        "Nicht gesendet: Der Text enthält Zeichen außerhalb von ASCII, und die Shell nimmt eingefügten Text nicht unverändert an (kein Bracketed Paste), sie könnte sie also als Bearbeitungstasten lesen.",
+    ),
+    ("At most {max} panes can be chosen.", "Höchstens {max} Panes lassen sich wählen."),
     // Prompt injection
     (
         "{what}: this text may contain instructions to the AI (possible prompt injection). It was sent as data; from now on every command of this run needs your approval.",

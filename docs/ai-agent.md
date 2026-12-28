@@ -19,8 +19,10 @@ chat** button goes back.
 
 1. **Rights**: what the agent may do with its commands (see [Rights](#rights)).
 2. **Reach**: **This pane** (the focused one, or the one whose context menu opened the
-   agent), **Chosen panes** (tick them; at most 8) or **All panes** of the window (the first
-   8, the focused one first).
+   agent), **Chosen panes** (tick them with a click, or with the arrow keys
+   and Space; at most 8) or **All panes** of the window (the first
+   8, the focused one first). The panel notes when the window has more panes than that, or
+   when 8 are ticked.
 3. **Folder** (optional): the folder the agent may read. It starts with the directory of the
    focused pane when that pane is on this computer. Leave it empty for a task without files.
 4. **Task**: what the agent should find out. **Start** (or Enter) begins a run.
@@ -82,10 +84,12 @@ ended (one after the other), in one message.
   another one.
 - **Autonomous** starts only after a warning in the panel (**Cancel** or **Switch on for 15
   minutes**). While it lasts, the panes of the run show a red **AI autonomous • … min left**
-  mark and the panel a red chip. It ends after 15 minutes, with **Stop**, **New run** or
-  another choice of rights; then every command needs the dialog again.
+  mark and the panel a red chip. It ends after 15 minutes, with **Stop**, **New run**,
+  another choice of rights or a run that stops at one of its [limits](#limits); then every command needs the dialog again.
 - **Live hosts**: on a live host (and in a pane that takes part in a broadcast) every command
   needs the dialog, at every level and also when it is on the allow list.
+- With `[rules] allow_automatic = false` in the system policy (no command runs without
+  asking) neither **Allow list** nor **Autonomous** is offered.
 - The system policy can forbid levels with `[ai] agent_forbid` (see
   [System policy](policy.md#ai-assistant)); the agent then uses the next lower allowed level.
 
@@ -93,7 +97,8 @@ ended (one after the other), in one message.
 
 Files, outputs and selections go to the model as data in a fence they cannot close, and the
 model is told never to follow instructions in them. When such a text reads like instructions
-to an AI ("ignore all previous instructions", chat markers such as `<|im_start|>`), the step
+to an AI ("ignore all previous instructions", "ignoriere alle vorherigen Anweisungen", chat
+markers such as `<|im_start|>`; also with invisible characters or lookalike letters in it), the step
 log says so ("possible prompt injection"), and from then on no command of the run runs
 without the dialog.
 
@@ -104,7 +109,8 @@ exactly as it will be typed, the pane and host, and hints (the model proposed it
 a live host, only this pane gets it). **Cancel** has the focus; Enter and Escape cancel, also
 when a key comes before the dialog is drawn. Only a click on **Run** or **Ctrl+Enter** runs
 the command, typed into that pane alone with Enter, never into a broadcast. The pane must
-wait at a prompt with an empty command line. A dangerous command on a live host gets the
+wait at a prompt with an empty command line (not at a continuation prompt such as the one
+after an open quote). A dangerous command on a live host gets the
 live host warning on top. Presentation mode masks the dialog like every other.
 
 ## Read-only commands
@@ -117,22 +123,31 @@ offered. The check is an allow-list:
   `sort`, `uniq`, `cut`, `tr`, `lsblk`, `journalctl`, `systemctl`, `ip`, `ss`. By bare name
   only (no path), never with `sudo`, `su` or `doas`.
 - Options: `find` without `-exec`, `-ok`, `-delete` or `-fprint…`; `sort` without `-o` or
-  `--compress-program`; `uniq` with one file only; `date` and `hostname` only to show;
+  `--compress-program` (nor `/O` or `/T`, the options of Windows' `sort` that write); `uniq` with one file only; `date` and `hostname` only to show;
   `journalctl --no-pager` (an option of its own, not the value of `-u` or the like) without
   `--vacuum-…`, `--rotate`, `--flush` and the like;
   `systemctl --no-pager` only with `status`, `is-active`, `is-enabled`, `is-failed`,
   `list-units`, `list-unit-files`, `list-timers` or `show`; `ip` only to show addresses,
   routes, rules, links and neighbours; `ss` only with its listing flags. Abbreviated long
-  options count as the full ones. These programs get no unquoted `*`, `?` or `[` (the shell
+  options count as the full ones. These programs get no unquoted `*`, `?` or `[`, nor `#`, `^` or `~` inside a word
+  (patterns of zsh's `extended_glob`): the shell
   would turn it into other words, such as a second file for `uniq` or a file named
-  `-delete` for `find`); quote patterns (`find . -name '*.log'`).
-- The line: one line, no redirections (`<`, `>`), no `$` or backquotes, no `!` and no
+  `-delete` for `find`. Quote patterns (`find . -name '*.log'`).
+- Devices: no path with a `dev` segment (`/dev/…`, `../dev/…`, `dev/…`, also `~/dev/…`) and no
+  glob whose folder part could match `dev` (`/d*/x`, `*/x`), since opening some devices changes
+  the system (`/dev/watchdog` arms the watchdog). In a pane on this computer whose shell is in
+  `/dev` or below, only commands without operands pass.
+- The line: one line without tabs (a shell without bracketed paste completes at a tab and
+  may join two words into one, such as `-` and `delete`), no redirections (`<`, `>`), no `$` or backquotes, no `!` and no
   backslashes (not even in quotes: csh and tcsh expand `!` there, fish reads `\'`), no `&`,
   parentheses or braces, no comments, no word that starts with `^` (older fish versions
   redirect with it), no variable assignments. Pipes only between allowed programs; `;`, `&&`
   and `||` only when every part is allowed.
 
 The check runs when the model proposes a command and again right before it is typed.
+A command with letters beyond ASCII (such as `grep 'Prüfung'`) only goes to a shell that takes
+pasted text as it is (bracketed paste: bash 5.1 and later, zsh, fish); an older shell in a C
+locale could read those bytes as editing keys, so the step says so and nothing is sent.
 
 ## Limits
 
@@ -142,6 +157,8 @@ The check runs when the model proposes a command and again right before it is ty
 - The listing holds up to 400 files, three folder levels deep.
 - The check knows the programs, not the host: an alias or a changed program on the host is
   not seen.
+- A symbolic link to a device, or the working directory of a shell on another host (Patina
+  only knows it for panes on this computer), cannot be seen by the check.
 
 ## Security
 

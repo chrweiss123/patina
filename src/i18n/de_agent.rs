@@ -176,6 +176,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "ip only to show addresses, routes, rules, links and neighbours.",
         "ip nur zum Anzeigen von Adressen, Routen, Regeln, Links und Nachbarn.",
     ),
+    (
+        "Paths that may lead to a device (/dev) are not allowed: opening some devices changes the system.",
+        "Pfade, die zu einem Gerät führen können (/dev), sind nicht erlaubt: Manche Geräte verändern das System schon beim Öffnen.",
+    ),
     // The folder
     ("This folder does not exist.", "Diesen Ordner gibt es nicht."),
     (

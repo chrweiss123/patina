@@ -8,14 +8,16 @@
 //! backquotes), no history expansion (`!`, also in single quotes: csh and tcsh expand it there),
 //! no background jobs, subshells or groups (`&`, parentheses, braces), no backslashes (also in
 //! single quotes: fish reads `\'` there), no comments, no word that starts with `^` (older fish
-//! redirects with it), no assignments before a command, a single line. Pipes are allowed
+//! redirects with it), no assignments before a command, a single line without tabs (a shell without bracketed
+//! paste completes at a tab and so may join two words into one). Pipes are allowed
 //! between allowed programs; `;`, `&&` and `||` join commands that must each pass. Every program must be on the list by its bare name (no path, so no
 //! `sudo`, no `/tmp/ls`), and some programs only with the options that cannot change
 //! anything (`find` without `-exec` or `-delete`, `sort` without `-o`, `journalctl` and
 //! `systemctl` only to read and with `--no-pager`, `ip` only to show, `ss` only with its
 //! listing flags). GNU long options may be abbreviated, so a forbidden long option is
 //! refused in every abbreviation too. The programs whose options are checked get no unquoted
-//! glob (`*`, `?`, `[`): the shell would expand it to words the check never saw.
+//! glob (`*`, `?`, `[`, and `#`, `^`, `~` inside a word for zsh's `extended_glob`): the shell
+//! would expand it to words the check never saw.
 //!
 //! The same check holds for every pane, local or on an ssh host, before the approval dialog
 //! opens and again right before the command is written to the pane.
@@ -111,6 +113,9 @@ pub enum Refusal {
     Systemctl,
     /// `ip` with something else than showing.
     Ip,
+    /// A path that may name a device (a `dev` segment, a glob that could match one, or any
+    /// operand in a working directory under `/dev`).
+    Device,
 }
 
 impl Refusal {
@@ -167,12 +172,26 @@ impl Refusal {
             .to_owned(),
             Refusal::Ip => tr("ip only to show addresses, routes, rules, links and neighbours.")
                 .to_owned(),
+            Refusal::Device => tr(
+                "Paths that may lead to a device (/dev) are not allowed: opening some devices changes the system.",
+            )
+            .to_owned(),
         }
     }
 }
 
 /// `Ok` if `line` only reads (see the module docs), else why not.
 pub fn check(line: &str) -> Result<(), Refusal> {
+    check_in(line, false)
+}
+
+/// [`check`] for a pane whose working directory is known to be under `/dev` (`in_dev`): there
+/// any operand may name a device, so only commands without one pass.
+pub fn check_in(line: &str, in_dev: bool) -> Result<(), Refusal> {
+    // Before trimming: a tab at the end completes too (`find . -del` + tab: `-delete`).
+    if line.contains('\t') {
+        return Err(Refusal::Hidden);
+    }
     let line = line.trim();
     if line.is_empty() {
         return Err(Refusal::Empty);
@@ -185,7 +204,7 @@ pub fn check(line: &str) -> Result<(), Refusal> {
     }
     if line
         .chars()
-        .any(|c| (c.is_control() && c != '\t') || crate::cleantext::is_invisible_format(c))
+        .any(|c| c.is_control() || crate::cleantext::is_invisible_format(c))
     {
         return Err(Refusal::Hidden);
     }
@@ -193,9 +212,41 @@ pub fn check(line: &str) -> Result<(), Refusal> {
     for pipeline in commands {
         for command in pipeline {
             check_command(&command)?;
+            if in_dev && command.len() > 1 {
+                return Err(Refusal::Device);
+            }
         }
     }
     Ok(())
+}
+
+/// Whether `word` may name a device: a path with a `dev` segment, or a glob with a segment
+/// that could match `dev` before another one (`/d*/x`, `*/x`). A single glob segment (`*`)
+/// names files of the working directory: see [`check_in`].
+fn names_device(word: &Word) -> bool {
+    let segments: Vec<&str> = word.text.split('/').collect();
+    if segments.len() < 2 {
+        return false;
+    }
+    let last = segments.len() - 1;
+    segments.iter().enumerate().any(|(index, segment)| {
+        *segment == "dev"
+            || (word.glob
+                && index < last
+                && could_be_dev(&segment.chars().collect::<Vec<_>>(), &['d', 'e', 'v']))
+    })
+}
+
+/// Whether the glob `pattern` could match `name` (`*`, `?`; a class or a zsh pattern is
+/// taken as matching).
+fn could_be_dev(pattern: &[char], name: &[char]) -> bool {
+    match pattern.split_first() {
+        None => name.is_empty(),
+        Some(('*', rest)) => (0..=name.len()).any(|at| could_be_dev(rest, &name[at..])),
+        Some(('?', rest)) => !name.is_empty() && could_be_dev(rest, &name[1..]),
+        Some(('[' | '#' | '^' | '~', _)) => true,
+        Some((c, rest)) => name.first() == Some(c) && could_be_dev(rest, &name[1..]),
+    }
 }
 
 /// A word as the shell passes it on: its text without the quotes, whether any part of it
@@ -295,7 +346,10 @@ fn split(line: &str) -> Result<Vec<Vec<Vec<Word>>>, Refusal> {
                     quoted: false,
                     glob: false,
                 });
-                current.glob |= matches!(c, '*' | '?' | '[');
+                // zsh's `extended_glob` adds `#`, `^` and `~` (but at the start of a word,
+                // where `~` is the home directory and the others are refused above).
+                current.glob |= matches!(c, '*' | '?' | '[')
+                    || (matches!(c, '#' | '^' | '~') && !current.text.is_empty());
                 current.text.push(c);
             }
         }
@@ -353,6 +407,9 @@ fn check_command(words: &[Word]) -> Result<(), Refusal> {
     if !PROGRAMS.contains(&program) {
         return Err(Refusal::NotListed(program.to_owned()));
     }
+    if words[1..].iter().any(names_device) {
+        return Err(Refusal::Device);
+    }
     // The options and operands of these programs are checked: a glob would expand to others.
     if CHECKED.contains(&program) {
         if let Some(word) = words[1..].iter().find(|word| word.glob) {
@@ -408,10 +465,18 @@ fn check_program(program: &str, args: &[&str]) -> Result<(), Refusal> {
                 "temporary-directory",
                 "random-source",
             ];
-            match args
-                .iter()
-                .find(|arg| long_forbidden(arg, &LONG) || short_holds(arg, &['o', 'T']))
-            {
+            // cmd.exe's `sort` (an ssh host on Windows) writes with `/O[UTPUT]` and
+            // `/T[EMPORARY]`, abbreviated at will and in any case.
+            let windows = |arg: &str| {
+                let arg = arg.to_ascii_lowercase();
+                arg.len() > 1
+                    && ["/output", "/temporary"]
+                        .iter()
+                        .any(|o| o.starts_with(&arg))
+            };
+            match args.iter().find(|arg| {
+                long_forbidden(arg, &LONG) || short_holds(arg, &['o', 'T']) || windows(arg)
+            }) {
                 Some(arg) => Err(option(program, arg)),
                 None => Ok(()),
             }
@@ -739,6 +804,7 @@ mod tests {
             "hostname -f",
             "zcat old.log.gz | grep -c error",
             "ls *.log",
+            "sort /var/log/app.log /opt/app/out.log",
         ] {
             assert_eq!(check(line), Ok(()), "{line}");
         }
@@ -776,6 +842,12 @@ mod tests {
             ("sed -i s/a/b/ f", Refusal::NotListed("sed".into())),
             ("less app.log", Refusal::NotListed("less".into())),
             ("ls\u{202e}", Refusal::Hidden),
+            // Typed into a shell without bracketed paste a tab completes, mostly to nothing,
+            // and joins the words around it: `find . -delete`, `sort -o out in`.
+            ("find . -\tdelete", Refusal::Hidden),
+            ("sort -\to out in", Refusal::Hidden),
+            ("ls\t-l", Refusal::Hidden),
+            ("find . -del\t", Refusal::Hidden),
             ("ls ;", Refusal::Empty),
             ("| ls", Refusal::Empty),
         ] {
@@ -794,6 +866,13 @@ mod tests {
             "sort --output=out in",
             "sort --out=out in",
             "sort --compress-program=sh in",
+            // The `sort` of Windows' cmd.exe (an ssh host may run it) writes with `/O`.
+            "sort in /O out",
+            "sort in /o out",
+            "sort /OUTPUT out in",
+            "sort /out out in",
+            "sort in /T x",
+            "sort in /temporary x",
             "uniq in out",
             "uniq -f 1 in",
             "date -s 2020-01-01",
@@ -924,14 +1003,65 @@ mod tests {
             "systemctl --no-pager status *",
             "journalctl --no-pager *",
             "ip link show *",
+            // zsh with `extended_glob`: `x#` (any number of x), `a~b` (a but not b) and `a^b`
+            // are patterns too: `-delete~zzz` and `-delet#e` expand to a file named `-delete`.
+            "find . -delete~zzz",
+            "find . -delet#e",
+            "find . x^y",
+            "sort -t~ in",
         ] {
             assert!(!passes(line), "{line}");
         }
+        // A tilde at the start is the home directory.
+        assert_eq!(check("find ~/logs -name '*.log'"), Ok(()));
+        assert_eq!(check("find ~ -name 'a~b#c'"), Ok(()));
         // Quoted, a glob is text; programs that only read may still get one.
         assert_eq!(check("find . -name '*.log'"), Ok(()));
         assert_eq!(check("uniq -c 'a*.log'"), Ok(()));
         assert_eq!(check("grep -c error *.log"), Ok(()));
         assert_eq!(check("ls -la /var/log/*.gz"), Ok(()));
+    }
+
+    #[test]
+    fn paths_that_may_name_a_device_are_refused() {
+        // Opening some devices changes the system (`/dev/watchdog` arms the watchdog, a tape
+        // rewinds, a serial port drops DTR).
+        for line in [
+            "cat /dev/watchdog",
+            "head -c 10 /dev/st0",
+            "cat ../dev/ttyS0",
+            "cat ../../dev/x",
+            "cat dev/watchdog",
+            "grep -f /dev/watchdog app.log",
+            "wc --files0-from=/dev/watchdog",
+            "ls -l /dev/",
+            "cat ~/dev/notes.txt",
+            // Globs that could reach one.
+            "cat /d*/watchdog",
+            "cat /?ev/x",
+            "cat /[d]ev/x",
+            "cat */watchdog",
+            "head ../*/st0",
+            "cat /var/*/x.log",
+        ] {
+            assert_eq!(check(line), Err(Refusal::Device), "{line}");
+        }
+        for line in [
+            "grep dev app.log",
+            "cat /var/log/devices.log",
+            "cat /srv/development/x",
+            "grep -c error *.log",
+            "ls -la /var/log/*.gz",
+            "ls *",
+        ] {
+            assert_eq!(check(line), Ok(()), "{line}");
+        }
+        // With the working directory under /dev, no operand at all.
+        assert_eq!(check_in("cat watchdog", true), Err(Refusal::Device));
+        assert_eq!(check_in("ls -l", true), Err(Refusal::Device));
+        assert_eq!(check_in("uptime", true), Ok(()));
+        assert_eq!(check_in("cat x", false), Ok(()));
+        assert_eq!(check_in("rm x", true), Err(Refusal::NotListed("rm".into())));
     }
 
     #[test]

@@ -607,6 +607,21 @@ impl Policy {
         self.automatic
     }
 
+    /// The AI agent's rights levels that may not be chosen: `[ai] agent_forbid`, and "Allow
+    /// list" and "Autonomous" while no command may run without asking (`allow_automatic`).
+    pub fn agent_forbidden(&self) -> Vec<crate::ai::rights::Rights> {
+        use crate::ai::rights::Rights;
+        let mut forbidden = self.ai.agent_forbid.clone();
+        if !self.automatic {
+            for rights in [Rights::AllowList, Rights::Autonomous] {
+                if !forbidden.contains(&rights) {
+                    forbidden.push(rights);
+                }
+            }
+        }
+        forbidden
+    }
+
     /// The most a plugin's key-value store may hold, in bytes (0: plugins have no store).
     pub fn plugin_store_limit(&self) -> usize {
         self.plugin_store
@@ -833,8 +848,9 @@ impl Policy {
             tr("AI agent mode").to_owned(),
             allowed(self.ai_agent_allowed()),
         ));
-        if !self.ai.agent_forbid.is_empty() {
-            let names: Vec<&str> = self.ai.agent_forbid.iter().map(|r| r.label()).collect();
+        let forbidden = self.agent_forbidden();
+        if !forbidden.is_empty() {
+            let names: Vec<&str> = forbidden.iter().map(|r| r.label()).collect();
             rows.push((tr("Forbidden agent rights").to_owned(), names.join(", ")));
         }
         // Classification levels
@@ -3839,6 +3855,25 @@ mod tests {
         assert!(strict.ai_agent_allowed());
         assert_eq!(Policy::strictest().ai.agent_forbid, Rights::ALL[1..]);
         assert!(Policy::unrestricted().ai.agent_forbid.is_empty());
+        // Without automatic rule runs nothing runs alone for the agent either.
+        let held = policy_of("[rules]\nallow_automatic = false\n");
+        assert_eq!(
+            held.agent_forbidden(),
+            [Rights::AllowList, Rights::Autonomous]
+        );
+        assert!(held
+            .summary()
+            .iter()
+            .any(|(key, value)| key == "Forbidden agent rights"
+                && value.contains("Allow list")
+                && value.contains("Autonomous")));
+        let both =
+            policy_of("[rules]\nallow_automatic = false\n[ai]\nagent_forbid = [\"autonomous\"]\n");
+        assert_eq!(
+            both.agent_forbidden(),
+            [Rights::Autonomous, Rights::AllowList]
+        );
+        assert!(Policy::unrestricted().agent_forbidden().is_empty());
     }
 
     #[test]

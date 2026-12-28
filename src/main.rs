@@ -8315,6 +8315,17 @@ impl App {
         let mut reached = Vec::new();
         // A key the classic bytes read as another (see `kitty_app::remapped`).
         let remapped = stroke.is_some_and(kitty_app::remapped);
+        // Text a rule, runbook, snippet or plugin sends that runs (Enter, or a line break in
+        // it) into a shell without bracketed paste: a tab would complete and join words (it
+        // goes as a space, as "Run again" does), and a line editor in a C locale may read
+        // bytes above 127 as Meta keys that edit the line (nothing goes; `held_back`).
+        let runs_unseen = match origin {
+            Origin::Snippet(_, enter) | Origin::Plugin(_, enter) => {
+                enter || bytes.contains(&b'\n') || bytes.contains(&b'\r')
+            }
+            _ => false,
+        };
+        let mut held_back = false;
         for id in targets {
             let Some(pane) = self
                 .any_pane_mut(*id)
@@ -8322,6 +8333,15 @@ impl App {
             else {
                 continue;
             };
+            let unbracketed = runs_unseen
+                && !pane
+                    .session
+                    .mode()
+                    .contains(alacritty_terminal::term::TermMode::BRACKETED_PASTE);
+            if unbracketed && !bytes.is_ascii() {
+                held_back = true;
+                continue;
+            }
             let kitty = match (origin, stroke) {
                 (Origin::Typed(_), Some(stroke)) => {
                     match kitty_keys::encode(stroke, pane.session.mode()) {
@@ -8350,8 +8370,11 @@ impl App {
                 }
                 // The text is pasted (bracketed if the program asked for it); Enter follows outside of it.
                 Origin::Snippet(_, enter) | Origin::Plugin(_, enter) => {
-                    let mut data =
-                        keys::prepare_paste(&String::from_utf8_lossy(bytes), pane.session.mode());
+                    let mut text = String::from_utf8_lossy(bytes);
+                    if unbracketed {
+                        text = text.replace('\t', " ").into();
+                    }
+                    let mut data = keys::prepare_paste(&text, pane.session.mode());
                     if enter {
                         data.push(b'\r');
                     }
@@ -8390,6 +8413,12 @@ impl App {
             pane.session.scroll_to_bottom();
             pane.session.write(kitty.unwrap_or(data));
             pane.cache.clear();
+        }
+        if held_back {
+            self.show_toast(
+                tr("Not sent: the text holds letters beyond ASCII, and the shell does not take pasted text as it is (no bracketed paste), so it might read them as editing keys.")
+                    .to_owned(),
+            );
         }
         // The input line's commands go into the broadcast history once they really went out.
         if input_line && !secret {

@@ -23,6 +23,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::present_view::{text, text_input};
+use iced::keyboard::key::Named;
+use iced::keyboard::{Key, Modifiers};
 use iced::widget::{column, container, pick_list, row, scrollable};
 use iced::{Element, Length, Task};
 
@@ -127,6 +129,43 @@ impl App {
         iced::widget::operation::focus(iced::widget::Id::from(INPUT_FIELD))
     }
 
+    /// A key while the panel has the keyboard: with "Chosen panes" before a run, the arrow keys
+    /// move through the list of panes (the text fields give up the keys) and Space or Enter
+    /// ticks the pane; Escape leaves the list (and the sidebar, as in every panel).
+    pub(crate) fn agent_key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
+        let state = &self.w.agent;
+        let starting = state
+            .run
+            .as_ref()
+            .is_none_or(|run| run.phase == Phase::Stopped);
+        if !starting || state.reach != Reach::Several || modifiers.control() || modifiers.alt() {
+            self.w.agent.choice_cursor = None;
+            return None;
+        }
+        let rows: Vec<PaneId> = self.agent_window_panes().collect();
+        let last = rows.len().checked_sub(1)?;
+        let cursor = state.choice_cursor.map(|at| at.min(last));
+        match key {
+            Key::Named(Named::ArrowDown) => {
+                self.w.agent.choice_cursor = Some(cursor.map_or(0, |at| (at + 1).min(last)));
+            }
+            Key::Named(Named::ArrowUp) => {
+                self.w.agent.choice_cursor = Some(cursor.map_or(last, |at| at.saturating_sub(1)));
+            }
+            Key::Named(Named::Space | Named::Enter) => {
+                let pane = rows[cursor?];
+                let on = !self.w.agent.chosen.contains(&pane);
+                return Some(self.agent_message(Msg::Choose(pane, on)));
+            }
+            Key::Named(Named::Escape) => {
+                self.w.agent.choice_cursor = None;
+                return None;
+            }
+            _ => return None,
+        }
+        Some(focus::release_text())
+    }
+
     /// Shows the panel (without closing it when it is open); the folder field starts with the
     /// focused pane's directory when the pane is on this computer.
     fn agent_show(&mut self) -> Task<Message> {
@@ -148,7 +187,19 @@ impl App {
 
     pub(crate) fn agent_message(&mut self, message: Msg) -> Task<Message> {
         match message {
-            Msg::Open => return self.agent_show(),
+            Msg::Open => {
+                // Only the context menu names a pane; opened otherwise, "This pane" is the
+                // focused one again (no pane of an earlier context menu).
+                let state = &mut self.w.agent;
+                if state
+                    .run
+                    .as_ref()
+                    .is_none_or(|run| run.phase == Phase::Stopped)
+                {
+                    state.target = None;
+                }
+                return self.agent_show();
+            }
             Msg::OpenFor(pane) => {
                 let state = &mut self.w.agent;
                 if state
@@ -174,8 +225,7 @@ impl App {
             Msg::Autonomous(on) => {
                 let state = &mut self.w.agent;
                 let allowed = !crate::policy::current()
-                    .ai
-                    .agent_forbid
+                    .agent_forbidden()
                     .contains(&Rights::Autonomous);
                 if on && state.confirm_autonomous && allowed {
                     state.rights = Rights::Autonomous;
@@ -377,7 +427,7 @@ impl App {
     pub(crate) fn agent_rights(&self) -> Rights {
         self.w
             .agent
-            .rights_now(&crate::policy::current().ai.agent_forbid, Instant::now())
+            .rights_now(&crate::policy::current().agent_forbidden(), Instant::now())
     }
 
     /// Runs blocking folder work on a thread; the message it makes comes back to the window.
@@ -428,7 +478,7 @@ impl App {
                 cut: listing.cut,
             });
         }
-        let rights = state.rights_now(&crate::policy::current().ai.agent_forbid, Instant::now());
+        let rights = state.rights_now(&crate::policy::current().agent_forbidden(), Instant::now());
         let Some(run) = state.run.as_mut() else {
             return Task::none();
         };
@@ -450,7 +500,8 @@ impl App {
     /// Sends the run's conversation as the next request (through the gate).
     fn agent_send(&mut self) -> Task<Message> {
         let key = self.w.key;
-        let Some(run) = self.w.agent.run.as_mut() else {
+        let state = &mut self.w.agent;
+        let Some(run) = state.run.as_mut() else {
             return Task::none();
         };
         if run.rounds >= MAX_ROUNDS {
@@ -459,6 +510,7 @@ impl App {
                 &[("count", &MAX_ROUNDS.to_string())],
             )));
             run.phase = Phase::Stopped;
+            state.end_autonomous();
             return Task::none();
         }
         let bytes = context::size(&run.messages);
@@ -467,6 +519,7 @@ impl App {
                 tr("The conversation is too long; start a new run.").to_owned(),
             ));
             run.phase = Phase::Stopped;
+            state.end_autonomous();
             return Task::none();
         }
         let messages = run.messages.clone();
@@ -597,7 +650,8 @@ impl App {
             ));
         }
         let found = proposals(&answer, run.targets.len());
-        let read_only = state.rights_now(&crate::policy::current().ai.agent_forbid, Instant::now())
+        let read_only = state
+            .rights_now(&crate::policy::current().agent_forbidden(), Instant::now())
             == Rights::Read;
         let Some(run) = state.run.as_mut() else {
             return Task::none();
@@ -709,13 +763,7 @@ impl App {
     /// the agent, and the agent's command that still runs in the pane ([`App::agent_end`]).
     fn agent_stop(&mut self) -> Task<Message> {
         let state = &mut self.w.agent;
-        // Stop also ends autonomous mode: a new run starts with the dialog again.
-        if state.rights == Rights::Autonomous {
-            state.rights = Rights::Confirm;
-        }
-        state.autonomous_until = None;
-        state.autonomous_since = None;
-        state.confirm_autonomous = false;
+        state.end_autonomous();
         if let Some(cancel) = state.cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
@@ -910,6 +958,21 @@ impl App {
             }
             return None;
         };
+        if let Err(refusal) = readonly::check_in(&command, in_dev(pane)) {
+            if let Some(proposal) = self.agent_proposal_mut(step) {
+                proposal.state = ProposalState::NotSent(refusal.message());
+            }
+            return None;
+        }
+        if !pasted_as_is(pane, &command) {
+            if let Some(proposal) = self.agent_proposal_mut(step) {
+                proposal.state = ProposalState::NotSent(
+                    tr("The command holds letters beyond ASCII, and the shell in this pane does not take pasted text as it is (no bracketed paste): it might read them as editing keys. Nothing was sent.")
+                        .to_owned(),
+                );
+            }
+            return None;
+        }
         let pane_id = pane.id;
         let pane_label = Self::pane_label(pane);
         let ask = Ask {
@@ -1094,7 +1157,12 @@ impl App {
             let Some(target) = run.target_of(proposal) else {
                 return false;
             };
-            proposal.state == ProposalState::Asked
+            let pasted = self.any_pane(target.pane).is_some_and(|pane| {
+                pasted_as_is(pane, &proposal.command)
+                    && readonly::check_in(&proposal.command, in_dev(pane)).is_ok()
+            });
+            pasted
+                && proposal.state == ProposalState::Asked
                 && proposal.verdict.is_ok()
                 && readonly::check(&proposal.command).is_ok()
                 && pending.bytes == proposal.command.as_bytes()
@@ -1166,7 +1234,9 @@ impl App {
             let newest = run.steps.iter_mut().rev().find_map(|step| match step {
                 Step::Proposal(proposal)
                     if Some(proposal.target) == target
-                        && proposal.state == (ProposalState::Ran { output: None }) =>
+                        && proposal.state == (ProposalState::Ran { output: None })
+                        // With marks only its own block's end counts (not another command's).
+                        && proposal.block.is_none_or(|block| block == info.block.id) =>
                 {
                     Some(proposal)
                 }
@@ -1308,7 +1378,7 @@ impl App {
             top.push(autonomous_warning());
             return column(top).spacing(dim::space_s()).into();
         }
-        let forbidden = &crate::policy::current().ai.agent_forbid;
+        let forbidden = &crate::policy::current().agent_forbidden();
         let now = Instant::now();
         let choices: Vec<Rights> = Rights::ALL
             .into_iter()
@@ -1373,7 +1443,10 @@ impl App {
                 .into(),
             );
             if state.reach == Reach::Several {
-                bottom.push(agent_pane_choice(win));
+                bottom.push(agent_pane_choice(win, self.w.sidebar.focused));
+            }
+            if let Some(note) = reach_note(win) {
+                bottom.push(overlay::hint(note));
             }
             bottom.push(
                 text_input(tr("Folder the agent may read (optional)"), &state.folder)
@@ -1718,12 +1791,14 @@ fn run_header<'a>(run: &'a Run) -> Element<'a, Message> {
 }
 
 /// The panes of the window to tick for [`Reach::Several`].
-fn agent_pane_choice<'a>(win: &'a Win) -> Element<'a, Message> {
+fn agent_pane_choice<'a>(win: &'a Win, keyboard: bool) -> Element<'a, Message> {
+    let cursor = win.agent.choice_cursor.filter(|_| keyboard);
     let rows = win
         .tabs
         .iter()
         .flat_map(|tab| tab.panes.iter().map(|(_, pane)| pane))
-        .map(|pane| {
+        .enumerate()
+        .map(|(index, pane)| {
             let on = win.agent.chosen.contains(&pane.id);
             let line = row![
                 overlay::checkbox_mark(on),
@@ -1731,14 +1806,34 @@ fn agent_pane_choice<'a>(win: &'a Win) -> Element<'a, Message> {
             ]
             .spacing(dim::space_xs())
             .align_y(iced::Alignment::Center);
-            iced::widget::button(line)
+            let button = iced::widget::button(line)
                 .padding([dim::space_xxs(), dim::space_xs()])
                 .width(Length::Fill)
                 .on_press(panel_message(Msg::Choose(pane.id, !on)))
-                .style(theme::button_style(ButtonKind::Ghost))
-                .into()
+                .style(theme::button_style(ButtonKind::Ghost));
+            focus::ring(button, cursor == Some(index), dim::radius_button())
         });
     column(rows).spacing(dim::space_xxs()).into()
+}
+
+/// Why the run will not work in every pane the reach names: more than [`MAX_PANES`] in the
+/// window ("All panes"), or as many ticked as can be ("Chosen panes").
+fn reach_note(win: &Win) -> Option<String> {
+    let max = MAX_PANES.to_string();
+    match win.agent.reach {
+        Reach::All => {
+            let count: usize = win.tabs.iter().map(|tab| tab.panes.iter().count()).sum();
+            (count > MAX_PANES).then(|| {
+                fill(
+                    tr("The window has {count} panes; the agent works in the first {max}, the focused one first."),
+                    &[("count", &count.to_string()), ("max", &max)],
+                )
+            })
+        }
+        Reach::Several => (win.agent.chosen.len() >= MAX_PANES)
+            .then(|| fill(tr("At most {max} panes can be chosen."), &[("max", &max)])),
+        Reach::One => None,
+    }
 }
 
 /// What the run does, its requests of the most, and about how many tokens went both ways.
@@ -1795,6 +1890,29 @@ fn injection_note(what: &str) -> String {
         tr("{what}: this text may contain instructions to the AI (possible prompt injection). It was sent as data; from now on every command of this run needs your approval."),
         &[("what", &shown_short(what))],
     )
+}
+
+/// Whether `command` reaches the shell of `pane` as it is: ASCII, or the shell takes pasted
+/// text literally (bracketed paste). Else readline with `convert-meta` (on in a C locale in
+/// older versions) reads each byte above 127 as a Meta key: `Ȉ` is `M-H` `M-C-h`, and
+/// `M-C-h` kills the word before it, so `-x` + `Ȉ` + `delete` becomes `-delete`.
+fn pasted_as_is(pane: &crate::Pane, command: &str) -> bool {
+    command.is_ascii()
+        || pane
+            .session
+            .mode()
+            .contains(alacritty_terminal::term::TermMode::BRACKETED_PASTE)
+}
+
+/// Whether the working directory of `pane`'s shell is known to be under `/dev` (a pane on this
+/// computer: the kernel knows it; on another host it is not known).
+fn in_dev(pane: &crate::Pane) -> bool {
+    pane.host.is_none()
+        && pane.foreground_connection().is_none()
+        && pane
+            .session
+            .working_directory()
+            .is_some_and(|dir| dir.starts_with("/dev"))
 }
 
 /// `value` masked (presentation mode) before it is cut to one line.

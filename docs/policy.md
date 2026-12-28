@@ -153,7 +153,9 @@ mode = "auto"               # "auto", "notice" (shown; the administrator install
 ```
 
 - `allow_automatic = false` holds every rule run behind its question, whatever
-  the user chose ([Rules](rules.md)).
+  the user chose ([Rules](rules.md)). The [AI agent](ai-agent.md#rights) then
+  does not offer its rights levels "Allow list" and "Autonomous" either: no command
+  runs without asking.
 - `mode = "notice"` shows new versions but Patina installs nothing; `"off"`
   does not check at all ([Updates](updates.md)).
 - A value that is not understood counts as `false` (rules) or `"off"`

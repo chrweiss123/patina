@@ -59,7 +59,8 @@ trusted_sources = true
 # store_mib = 16
 
 [rules]
-# false: rules never run a command without asking, whatever the user chooses.
+# false: rules never run a command without asking, whatever the user chooses; the AI
+# agent's rights levels "Allow list" and "Autonomous" are not offered either.
 allow_automatic = true
 
 # false: plugins cannot suggest rules, and rules that came from a plugin do not run.

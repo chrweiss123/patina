@@ -256,7 +256,7 @@ impl App {
             Panel::Hosts => self.cockpit_key(key, modifiers),
             Panel::Files => self.files_key(key, modifiers),
             Panel::Ai => self.ai_key(key, modifiers),
-            Panel::Agent => None,
+            Panel::Agent => self.agent_key(key, modifiers),
             Panel::Search => self.semsearch_key(key, modifiers),
             Panel::Plugin => self.plugin_panel_key(key, modifiers),
             Panel::Remote => None,

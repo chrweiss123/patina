@@ -316,6 +316,8 @@ pub struct State {
     pub reach: Reach,
     /// The panes ticked for [`Reach::Several`].
     pub chosen: Vec<PaneId>,
+    /// The row of the pane list that has the keyboard (arrow keys, Space ticks it).
+    pub choice_cursor: Option<usize>,
     /// The pane whose context menu opened the agent ("AI assistance for this pane").
     pub target: Option<PaneId>,
     pub folder: String,
@@ -337,6 +339,17 @@ impl State {
         self.run
             .as_ref()
             .is_some_and(|run| run.works_in(pane) && run.phase != Phase::Stopped)
+    }
+
+    /// Ends autonomous mode (Stop, or a run that stopped by itself): a new run starts with the
+    /// dialog again.
+    pub fn end_autonomous(&mut self) {
+        if self.rights == Rights::Autonomous {
+            self.rights = Rights::Confirm;
+        }
+        self.autonomous_until = None;
+        self.autonomous_since = None;
+        self.confirm_autonomous = false;
     }
 
     /// The rights in force at `now`: the chosen ones as far as the policy allows

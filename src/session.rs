@@ -1018,9 +1018,15 @@ impl Session {
     }
 
     /// Whether the shell can take a command now as far as the screen shows: `None` while a
-    /// full-screen program has it, else whether a prompt the shell integration marked waits.
+    /// full-screen program has it, else whether a prompt the shell integration marked waits
+    /// with the cursor on its line (not below it, at a continuation prompt such as PS2 after
+    /// an open quote, which the integration does not mark).
     pub fn marked_prompt_waits(&self) -> Option<bool> {
-        self.with_main_blocks(|term, blocks| blocks.open_prompt(term).is_some())
+        self.with_main_blocks(|term, blocks| {
+            blocks
+                .open_prompt(term)
+                .is_some_and(|open| open.last == term.grid().cursor.point.line.0)
+        })
     }
 
     /// What the input editor's gate reads from the screen (see `editor_app.rs`), in one look and

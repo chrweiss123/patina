@@ -367,7 +367,7 @@ impl App {
 
     /// How long autonomous mode still lasts for an AI agent run that works in `pane`.
     pub(crate) fn ai_autonomous_left(&self, pane: PaneId) -> Option<std::time::Duration> {
-        let forbidden = &crate::policy::current().ai.agent_forbid;
+        let forbidden = &crate::policy::current().agent_forbidden();
         let now = std::time::Instant::now();
         self.windows().find_map(|win| {
             win.agent
