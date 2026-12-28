@@ -12,7 +12,7 @@ Patina is a private project. This roadmap shows direction, not dates.
 - [x] Compatibility, robustness and performance
 - [x] 1.0 polish (stable config formats, user docs, tidy context menu)
 
-## 2.0 (scope frozen)
+## 2.0 (released 2026-12-28)
 
 Networking and SSH
 - [x] VPN per pane: WireGuard profiles (import, keyring, export without keys), tunnel in a user and network namespace without root, no leak, own DNS, pane header status, policy, AppArmor profile for Ubuntu

@@ -171,3 +171,38 @@ user_repos = true
 # Redaction before sending held on (true) or off (false), and what it replaces.
 # redact = true
 # redact_categories = ["ip", "host", "user", "secret", "email", "custom"]
+
+# ---- Remote access (Patina 2.0) ----
+# [remote]
+# false: no remote access at all (no relay, no direct path).
+# enabled = true
+#
+# Relays every user gets (at most 16, name= and an invitation line without the code); only
+# relays with these fingerprints or hosts; never these.
+# preset_relays = ["office=patina-relay://relay.corp.example:7443?mode=tls&fp=ab12…"]
+# relays = ["ab12…", "relay.corp.example"]
+# forbidden_relays = ["relay.other.example"]
+#
+# false: no direct path in the LAN or WireGuard and no pairing directly.
+# direct_path = true
+#
+# The highest trust level a device counts as (own, trusted, guest or none), and the longest
+# guest access in minutes (0: no guests, at most 10080).
+# max_trust_level = "own"
+# max_guest_minutes = 10080
+#
+# true: only devices with a security key (YubiKey or another FIDO key) connect, either way.
+# require_security_key = false
+#
+# false: no pane can be shared; no one-time codes for guests; panes on flagged hosts or
+# with a VPN cannot be shared.
+# sharing = true
+# guest_sharing = true
+# share_flagged = true
+
+# ---- Team libraries (Patina 2.0) ----
+# [library]
+# false: no team library at all.
+# enabled = true
+# Only these git URLs (compared exactly); the settings page offers each with one click.
+# urls = ["https://git.corp.example/ops/library.git"]

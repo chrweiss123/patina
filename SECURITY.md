@@ -12,17 +12,17 @@ or built.
 
 ## Supported versions
 
-| Version       | Supported |
-|---------------|-----------|
-| 2.0.0-beta.2  | beta for testing (not signed with the release key, not in the package repositories; reports welcome, fixes go into the next beta) |
-| 2.0.0-alpha.N | no        |
-| 1.0.x         | yes       |
-| < 1.0         | no        |
+| Version                          | Supported |
+|----------------------------------|-----------|
+| 2.0.x                            | yes       |
+| 2.0.0-alpha.N, 2.0.0-beta.N      | no        |
+| 1.0.x                            | no (the update check offers 2.0; it reads the files of 1.x unchanged) |
+| < 1.0                            | no        |
 
 Only the latest release gets fixes. Please update before reporting. Alpha,
 beta and release candidate versions (`X.Y.Z-alpha.N`, `-beta.N`, `-rc.N`) are
-not releases: they are for testing, and the release candidates of 1.0
-(`1.0.0-rc.N`) count as `< 1.0`: update to 1.0.x.
+not releases: they are for testing. An installed pre-release of 2.0 is
+offered 2.0.0 by the update check: update to 2.0.x.
 
 ## Reporting a vulnerability
 
