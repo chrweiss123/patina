@@ -13,8 +13,9 @@
 #
 # If Patina cannot read the file or understand a line, it uses its strictest settings
 # (no plugins, no automatic rules, no rules from plugins, no update checks, no SSH tunnels,
-# no evidence logs, no input history) until the file is fixed. A value it does not understand makes that one
-# setting as strict as possible.
+# no input history, no evidence logs, no kept shells, no shared ssh connections, no tmux,
+# no AI assistant, no pane VPN, no remote access or sharing, no team libraries) until the
+# file is fixed. A value it does not understand makes that one setting as strict as possible.
 # Settings it does not know (from a newer Patina) are ignored.
 #
 # The policy can only take things away, never switch anything on.
@@ -29,7 +30,7 @@ enabled = true
 # Rights no plugin gets, whatever the user allows. Known rights:
 #   palette, status, hosts, snippets, screen.read, pane.send, network,
 #   channel.publish, channel.read, rule.events, rule.suggest, pane.git,
-#   notify, panel (plugin API 3: desktop notifications, sidebars)
+#   notify, panel (plugin API 3: desktop notifications, sidebars), files, programs
 # Example: deny_rights = ["screen.read", "network"]
 deny_rights = []
 
@@ -161,6 +162,9 @@ user_repos = true
 # false: the AI assistant sends no request at all.
 # enabled = true
 #
+# false: no agent mode (the chat stays).
+# agent = true
+#
 # Requests go only to providers at these hosts (name, name:port, *.suffix, an IP address).
 # providers = ["ai.example.org", "localhost:11434"]
 #
@@ -171,3 +175,39 @@ user_repos = true
 # Redaction before sending held on (true) or off (false), and what it replaces.
 # redact = true
 # redact_categories = ["ip", "host", "user", "secret", "email", "custom"]
+
+# ---- Remote access and live sharing (Patina 2.0) ----
+[remote]
+# false: no remote access at all (no relay, no direct path, no sharing).
+enabled = true
+# Relays every user gets: name=, then the invitation line without its code (at most 16).
+# Each user still needs an access key (an invitation) for them.
+# preset_relays = ["office=patina-relay://relay.corp.example:7443?mode=tls&fp=ab12..."]
+# Only relays with these fingerprints or hosts (preset relays are always allowed).
+# Without this line: any relay; an empty list: only the preset ones.
+# relays = ["ab12...", "relay.corp.example"]
+# Relays that are never contacted, preset relays included.
+# forbidden_relays = ["relay.other.example"]
+# false: no direct path (LAN, WireGuard) and no pairing directly.
+direct_path = true
+# The highest trust level of a paired device: "own", "trusted", "guest" or "none" (no device
+# is let in). A device above it counts as a device of this level.
+max_trust_level = "own"
+# A guest's access ends after this many minutes at the latest (0: no guests; at most 10080).
+max_guest_minutes = 10080
+# true: only devices with a security key (YubiKey or another FIDO key) connect, either way.
+require_security_key = false
+# false: no pane can be shared, offers from others are declined.
+sharing = true
+# false: no one-time codes for guests.
+guest_sharing = true
+# false: panes on hosts of the hint patterns or with a VPN cannot be shared.
+share_flagged = true
+
+# ---- Team libraries (Patina 2.0) ----
+[library]
+# false: no team library at all (items already taken stay as the user's own).
+enabled = true
+# Only these URLs (compared exactly); the settings page offers each with one click.
+# Without this line: any URL.
+# urls = ["https://git.corp.example/ops/library.git"]
