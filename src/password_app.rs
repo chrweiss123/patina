@@ -171,6 +171,7 @@ fn read_secret(serial: u64, send: bool, store: &dyn PasswordStore, id: &str) -> 
 /// Whether telnet shows the pane's lines: Patina opened it as a telnet connection, or telnet
 /// runs in its foreground. telnet sets echo off and line editing on when its server asks for it
 /// (`WILL ECHO` without `SGA`), so a prompt of the server looks like one of this machine.
+/// Any program named like telnet counts (`inetutils-telnet`, `telnet-ssl`, `telnet.netkit`).
 fn runs_telnet(pane: &crate::Pane) -> bool {
     pane.launch
         .as_ref()
@@ -178,7 +179,7 @@ fn runs_telnet(pane: &crate::Pane) -> bool {
         || pane.session.foreground_command().is_some_and(|argv| {
             argv.first()
                 .and_then(|program| std::path::Path::new(program).file_name())
-                .is_some_and(|name| name == "telnet")
+                .is_some_and(|name| name.to_string_lossy().contains("telnet"))
         })
 }
 
@@ -1002,6 +1003,16 @@ mod tests {
         );
         look(&mut app, &store);
         assert_eq!(phase(&app), None, "no offer inside a telnet run in a shell");
+        answer_it(&mut app);
+        // Also under another name of its package (Debian's `inetutils-telnet`).
+        let fake = dir.join("inetutils-telnet");
+        std::fs::copy(dir.join("telnet"), &fake).unwrap();
+        claim(
+            &mut app,
+            &format!("\"{}\" --norc -c \"{CLAIM}\"", fake.display()),
+        );
+        look(&mut app, &store);
+        assert_eq!(phase(&app), None, "no offer inside inetutils-telnet");
         answer_it(&mut app);
         assert_eq!(store.secrets_read.load(Ordering::SeqCst), 0);
     }
