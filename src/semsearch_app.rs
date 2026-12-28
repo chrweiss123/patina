@@ -21,7 +21,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::present_view::{text, text_input};
-use alacritty_terminal::term::TermMode;
 use iced::widget::{button, column, container, row, scrollable};
 use iced::{Element, Length, Task};
 
@@ -742,25 +741,7 @@ impl App {
             return Task::none();
         };
         match hit.target.clone() {
-            Target::History(command) => {
-                // Lines a shell without bracketed paste would run one by one never go there.
-                let safe = !command.contains('\n')
-                    || self.active_editor().is_some()
-                    || self
-                        .focused()
-                        .session
-                        .mode()
-                        .contains(TermMode::BRACKETED_PASTE);
-                if !safe {
-                    self.show_toast(
-                        tr("This command has several lines and the shell would run them at once; turn on the input editor first.")
-                            .to_owned(),
-                    );
-                    return Task::none();
-                }
-                self.w.sidebar.focused = false;
-                self.snippet_send(command, false, None)
-            }
+            Target::History(command) => self.ai_into_input(command),
             Target::Evidence { path, record } => self.search_work(
                 move || {
                     let name = path

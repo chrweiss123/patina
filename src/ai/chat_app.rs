@@ -740,7 +740,12 @@ impl App {
         else {
             return Task::none();
         };
-        // Lines that a shell without bracketed paste would run one by one never go there.
+        self.ai_into_input(text)
+    }
+
+    /// `text` into the focused pane's input, never with Enter. Lines that a shell without
+    /// bracketed paste would run one by one never go there.
+    pub(crate) fn ai_into_input(&mut self, text: String) -> Task<Message> {
         let safe = !text.contains('\n')
             || self.active_editor().is_some()
             || self
