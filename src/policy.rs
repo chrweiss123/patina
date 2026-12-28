@@ -564,12 +564,12 @@ impl Policy {
         self.automatic
     }
 
-    /// Plugins may suggest rules, and rules that came from a plugin run.
     /// The most a plugin's key-value store may hold, in bytes (0: plugins have no store).
     pub fn plugin_store_limit(&self) -> usize {
         self.plugin_store
     }
 
+    /// Plugins may suggest rules, and rules that came from a plugin run.
     pub fn plugin_rules_allowed(&self) -> bool {
         self.plugin_rules
     }
