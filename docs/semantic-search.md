@@ -52,7 +52,7 @@ Every request is a line in the [AI request log](ai-assistant.md#request-log) (pu
 
 | Source | One piece is |
 |--------|--------------|
-| Input history | one command (per host) |
+| Input history | one command (per host); only while the history is kept on disk |
 | Evidence log | one command with the first 40 lines of its output, or 40 lines of output without a command |
 | Case file | one entry: its title (command, note) and its text |
 

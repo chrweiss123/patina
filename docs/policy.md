@@ -168,7 +168,8 @@ history = "file"      # "file", "memory" (this session only) or "off"
 - `history` is the most the [input editor](input-editor.md)'s history may
   keep. `"memory"` keeps it off the disk (the user can still choose "off"),
   `"off"` keeps nothing. Patina then neither reads nor writes
-  `input-history.json`; a file left from before stays until the user also
+  `input-history.json`, and the [semantic search](semantic-search.md) index
+  leaves the history out; a file left from before stays until the user also
   picks "this session only" or off (or deletes the whole history).
 - A value that is not understood means `"off"`.
 - The input editor itself stays available; its text goes the same way as
