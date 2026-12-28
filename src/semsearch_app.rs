@@ -806,7 +806,7 @@ impl App {
                 }
             }
             Err(reason) => self.add_notice(fill(
-                tr("Could not read the log: {reason}."),
+                tr("Could not read the log: {reason}"),
                 &[("reason", &reason)],
             )),
         }

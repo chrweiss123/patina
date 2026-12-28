@@ -48,19 +48,19 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{count} entries added to case {id}.",
         "{count} Einträge zum Fall {id} hinzugefügt.",
     ),
-    ("Not added to the case: {reason}.", "Nicht zum Fall hinzugefügt: {reason}."),
+    ("Not added to the case: {reason}", "Nicht zum Fall hinzugefügt: {reason}"),
     ("Case exported: {path}", "Fall exportiert: {path}"),
     (
-        "Could not create the case: {reason}.",
-        "Der Fall konnte nicht angelegt werden: {reason}.",
+        "Could not create the case: {reason}",
+        "Der Fall konnte nicht angelegt werden: {reason}",
     ),
     (
-        "Could not export the case: {reason}.",
-        "Der Fall konnte nicht exportiert werden: {reason}.",
+        "Could not export the case: {reason}",
+        "Der Fall konnte nicht exportiert werden: {reason}",
     ),
     (
-        "Could not read the case file: {reason}.",
-        "Die Fallakte konnte nicht gelesen werden: {reason}.",
+        "Could not read the case file: {reason}",
+        "Die Fallakte konnte nicht gelesen werden: {reason}",
     ),
     (
         "the case file was changed: entry {entry}, {reason}",

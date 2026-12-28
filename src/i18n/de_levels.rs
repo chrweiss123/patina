@@ -22,8 +22,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "ai-levels.toml ist zu groß und wurde nicht gelesen.",
     ),
     (
-        "ai-levels.toml could not be read ({error}).",
-        "ai-levels.toml konnte nicht gelesen werden ({error}).",
+        "ai-levels.toml could not be read: {error}",
+        "ai-levels.toml konnte nicht gelesen werden: {error}",
     ),
     (
         "The classification levels could not be saved: {error}",

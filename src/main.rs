@@ -19858,7 +19858,7 @@ mod tests {
         assert!(!app.focused().session.is_recording());
         assert!(
             app.notices.iter().any(|notice| notice
-                == "Could not start the evidence log: the recording folder is a symbolic link."),
+                == "Could not start the evidence log: the recording folder is a symbolic link"),
             "{:?}",
             app.notices
         );

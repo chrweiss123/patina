@@ -128,7 +128,7 @@ fn fill_up(h: &mut Harness, soft: u64) -> Result<(), String> {
             h.app.notices
         ));
     }
-    let failed = tr("A new shell could not be started ({reason}).")
+    let failed = tr("A new shell could not be started: {reason}")
         .split("{reason}")
         .next()
         .unwrap_or_default()
