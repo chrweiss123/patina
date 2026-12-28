@@ -882,6 +882,7 @@ fn redaction_replaces_before_sending_and_the_chat_counts_it() {
         &dir.join("state"),
     );
     app.ai.levels.redact = true;
+    app.ai.levels.categories = crate::evidence::redact::Category::ALL.to_vec();
     crate::blocks::tests::feed_session(
         &app.focused().session,
         "ping 10.20.30.40 failed for ops@example.org\r\n",

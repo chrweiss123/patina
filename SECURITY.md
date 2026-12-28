@@ -994,10 +994,11 @@ every key.
   provider without a level as the lowest, and a renamed level as unclassified.
   The check runs in one place, before any connection; refusals are logged with
   the level and never with content. Redaction replaces what the evidence
-  redaction finds in every text of a request before it leaves. A system policy
-  can limit providers to listed hosts and hold levels and redaction on. Levels
-  and redaction protect only what Patina sends: they do not classify what
-  programs in the panes do.
+  redaction finds in every text of a request before it leaves; it is on by
+  default for tokens and passwords (the user can switch it off or choose more
+  categories). A system policy can limit providers to listed hosts and hold
+  levels and redaction on. Levels and redaction protect only what Patina sends:
+  they do not classify what programs in the panes do.
 - **Semantic search.** Off by default. Pieces of the input history, evidence
   logs and case files are sent for embedding only to an approved Ollama provider
   whose URL is on this computer (`localhost`, `127.0.0.1`, `::1`). The AI

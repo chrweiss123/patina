@@ -12,9 +12,10 @@
 //! connection. A level name that is no longer one of the names counts as unclassified (data) or
 //! as the lowest (provider): renaming never lets data out.
 //!
-//! **Redaction** (off by default) replaces what the evidence redaction finds (the categories
-//! chosen: IP addresses, host names, user names, tokens and passwords, e-mail addresses, own
-//! patterns) in every text a request sends, with placeholders such as `[IP-1]`.
+//! **Redaction** replaces what the evidence redaction finds (the categories chosen: IP addresses,
+//! host names, user names, tokens and passwords, e-mail addresses, own patterns) in every text a
+//! request sends, with placeholders such as `[IP-1]`. It is on by default for tokens and
+//! passwords only; the user can switch it off or choose more.
 //!
 //! The settings are kept in `ai-levels.toml` beside `config.toml` (mode 600, written atomically).
 //! The assignments of hosts, groups and workspaces are kept here by name, not in the files of
@@ -138,7 +139,7 @@ pub struct Settings {
     pub names: Vec<String>,
     /// (kind, thing, level name), at most [`MAX_ENTRIES`] of each kind, each thing once.
     pub assigned: Vec<(Kind, String, String)>,
-    /// Redaction on (off by default).
+    /// Redaction on (on by default, of tokens and passwords only).
     pub redact: bool,
     pub categories: Vec<Category>,
 }
@@ -149,8 +150,9 @@ impl Default for Settings {
             on: false,
             names: DEFAULT_NAMES.map(str::to_owned).to_vec(),
             assigned: Vec::new(),
-            redact: false,
-            categories: Category::ALL.to_vec(),
+            // Secrets never need to reach a provider; what else to replace is the user's choice.
+            redact: true,
+            categories: vec![Category::Secret],
         }
     }
 }
@@ -475,7 +477,7 @@ pub fn serialize(settings: &Settings) -> String {
     out
 }
 
-/// Reads `path` (missing: the defaults, levels and redaction off).
+/// Reads `path` (missing: the defaults, levels off, redaction of secrets on).
 pub fn load(path: &Path) -> (Settings, Vec<String>) {
     match crate::config::read_capped_to(path, MAX_FILE) {
         Ok(bytes) if bytes.len() as u64 > MAX_FILE => (
@@ -650,9 +652,10 @@ mod tests {
             [(Kind::Group, "g".to_owned(), "x".to_owned())]
         );
         assert_eq!(notices.len(), 6, "{notices:?}");
-        // Off by default.
+        // Levels off by default; redaction on, of tokens and passwords only.
         assert_eq!(parse(""), (Settings::default(), Vec::new()));
-        assert!(!Settings::default().on && !Settings::default().redact);
+        assert!(!Settings::default().on && Settings::default().redact);
+        assert_eq!(Settings::default().categories, [Category::Secret]);
     }
 
     #[test]

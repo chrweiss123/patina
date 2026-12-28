@@ -306,8 +306,8 @@ The [classification levels and redaction](ai-assistant.md#classification-levels)
 ```toml
 levels = false             # classification levels; default off
 names = ["public", "internal", "confidential", "secret"]   # lowest first, 2 to 8
-redact = false             # redaction before sending; default off
-redact_categories = ["ip", "host", "user", "secret", "email", "custom"]
+redact = true              # redaction before sending; default on
+redact_categories = ["secret"]   # default: tokens and passwords; also "ip", "host", "user", "email", "custom"
 
 [[provider]]
 id = "p1"                  # the provider's id in ai.toml
