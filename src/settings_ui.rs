@@ -1087,8 +1087,7 @@ impl State {
                     match drag.from {
                         None => drag.from = Some(at),
                         Some(from) => {
-                            let start = panel_rect(window, drag.start);
-                            self.place = Some(dragged(drag.kind, start, at - from, window));
+                            self.place = Some(dragged(drag.kind, drag.start, at - from, window));
                         }
                     }
                 }
@@ -1897,9 +1896,12 @@ fn percent_of(offset: f32, free: f32) -> u32 {
     }
 }
 
-/// The place after a drag of `kind` by `delta` from a panel at `start`, in a window of size
-/// `window`: moved, or resized at its right and/or bottom edge with its top left corner kept.
-fn dragged(kind: Drag, start: Rectangle, delta: iced::Vector, window: Size) -> DialogPlace {
+/// The place after a drag of `kind` by `delta` from a panel placed at `place`, in a window of
+/// size `window`: moved, or resized at its right and/or bottom edge with its top left corner
+/// kept. A side the drag does not change keeps its stored size (0, the preferred one, follows
+/// the interface size and the window).
+fn dragged(kind: Drag, place: DialogPlace, delta: iced::Vector, window: Size) -> DialogPlace {
+    let start = panel_rect(window, place);
     let margin = dim::scaled(PANEL_MARGIN);
     let room = room(window);
     let (left, top) = (start.x - margin, start.y - margin);
@@ -1927,9 +1929,21 @@ fn dragged(kind: Drag, start: Rectangle, delta: iced::Vector, window: Size) -> D
             )
         }
     };
+    let (right, bottom) = match kind {
+        Drag::Move => (false, false),
+        Drag::Resize { right, bottom } => (right, bottom),
+    };
     DialogPlace {
-        width: width.round() as u32,
-        height: height.round() as u32,
+        width: if right {
+            width.round() as u32
+        } else {
+            place.width
+        },
+        height: if bottom {
+            height.round() as u32
+        } else {
+            place.height
+        },
         x: percent_of(left, room.width - width),
         y: percent_of(top, room.height - height),
     }
@@ -3035,6 +3049,8 @@ mod tests {
         );
         let moved = state.place.expect("moved");
         assert_eq!((moved.x, moved.y), (0, 0), "to the top left, not beyond");
+        // A move keeps the preferred size (it follows the interface size and the window).
+        assert_eq!((moved.width, moved.height), (0, 0));
         let Outcome::Apply(saved) = state.update(Message::DragEnd, &settings, &keymap) else {
             panic!("the end saves the place");
         };
@@ -3070,6 +3086,18 @@ mod tests {
             panic!("a double click applies");
         };
         assert_eq!(back.general.settings_dialog, DialogPlace::default());
+        // The right edge changes the width only: the height stays the preferred one.
+        let wider = dragged(
+            Drag::Resize {
+                right: true,
+                bottom: false,
+            },
+            DialogPlace::default(),
+            iced::Vector::new(10.0, 30.0),
+            window,
+        );
+        assert_eq!(wider.height, 0, "the bottom edge was not dragged");
+        assert_eq!(wider.width as f32, (preferred_size().width + 10.0).round());
     }
 
     #[test]
