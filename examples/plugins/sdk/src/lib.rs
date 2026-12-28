@@ -1005,7 +1005,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(menu.call(), Call::Menu("look-up"));
-        assert_eq!((menu.on.as_deref(), menu.selection()), (Some("selection"), Some("err 42")));
+        assert_eq!(
+            (menu.on.as_deref(), menu.selection()),
+            (Some("selection"), Some("err 42"))
+        );
         let hover: Request =
             serde_json::from_str(r#"{"api":4,"call":"hover","host":"web01","lang":"en"}"#).unwrap();
         assert_eq!(hover.call(), Call::Hover("web01"));
