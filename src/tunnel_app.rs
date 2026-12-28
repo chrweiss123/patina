@@ -1385,11 +1385,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_texts_are_translated() {
-        crate::i18n::tests::assert_translated(include_str!("tunnel_app.rs"));
-    }
-
     // The tunnels that run, with a fake ssh (never the real one, never the network).
 
     use std::net::TcpListener;

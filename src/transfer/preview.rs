@@ -1123,16 +1123,4 @@ mod tests {
         assert_eq!(snippets.more, 52);
         assert!(snippets.summary().contains("150"));
     }
-
-    #[test]
-    fn every_text_is_translated() {
-        use crate::i18n::tests::assert_translated;
-        for source in [
-            include_str!("preview.rs"),
-            include_str!("merge.rs"),
-            include_str!("imported.rs"),
-        ] {
-            assert_translated(source);
-        }
-    }
 }

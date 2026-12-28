@@ -836,24 +836,4 @@ mod tests {
             .iter()
             .any(|row| row.label == "Recent commands"));
     }
-
-    #[test]
-    fn its_texts_have_german_translations() {
-        for source in [
-            include_str!("broadcast_menu.rs"),
-            include_str!("broadcast_app.rs"),
-            include_str!("broadcast_pick.rs"),
-            include_str!("broadcast_filter.rs"),
-            include_str!("broadcast_saved.rs"),
-            include_str!("broadcast_save.rs"),
-            include_str!("settings_selections.rs"),
-            include_str!("broadcast_history.rs"),
-            include_str!("broadcast.rs"),
-            include_str!("compare_app.rs"),
-            include_str!("compare_card.rs"),
-            include_str!("compare.rs"),
-        ] {
-            crate::i18n::tests::assert_translated(source);
-        }
-    }
 }

@@ -1104,17 +1104,6 @@ mod tests {
     }
 
     #[test]
-    fn every_text_is_translated() {
-        use crate::i18n::tests::assert_translated;
-        for source in [
-            include_str!("settings_meter.rs"),
-            include_str!("meter/vpn.rs"),
-        ] {
-            assert_translated(source);
-        }
-    }
-
-    #[test]
     fn the_dialog_wires_the_page_in() {
         let mut ui = UiState::with_hosts(crate::settings_hosts::State::with_paths(None, None));
         let settings = Settings::default();

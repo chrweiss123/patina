@@ -391,7 +391,7 @@ impl App {
         log::warn!("could not start a recording: {}", err.kind());
         let reason = reason_text(&recorder::reason_of(err));
         self.add_notice(i18n::fill(
-            tr("Could not start the evidence log: {reason}."),
+            tr("Could not start the evidence log: {reason}"),
             &[("reason", &reason)],
         ));
     }
@@ -682,7 +682,7 @@ impl App {
                     card.listing = match result {
                         Ok(logs) => Listing::Ready(logs),
                         Err(reason) => Listing::Failed(fill(
-                            tr("Could not read the folder: {reason}."),
+                            tr("Could not read the folder: {reason}"),
                             &[("reason", &reason)],
                         )),
                     };
@@ -752,7 +752,7 @@ impl App {
                     self.add_notice(fill(tr("Evidence saved: {path}"), &[("path", &shown)]));
                 }
                 Err(reason) => self.add_notice(fill(
-                    tr("Could not save the evidence: {reason}."),
+                    tr("Could not save the evidence: {reason}"),
                     &[("reason", &reason)],
                 )),
             },
@@ -774,7 +774,7 @@ impl App {
                     return close;
                 }
                 Err(reason) => self.add_notice(fill(
-                    tr("Could not read the log: {reason}."),
+                    tr("Could not read the log: {reason}"),
                     &[("reason", &reason)],
                 )),
             },
@@ -1087,7 +1087,7 @@ impl App {
             Err(err) => {
                 if let Some(err) = err {
                     self.add_notice(fill(
-                        tr("Could not save the evidence: {reason}."),
+                        tr("Could not save the evidence: {reason}"),
                         &[("reason", &io_reason(&err))],
                     ));
                 }
@@ -2005,14 +2005,14 @@ mod tests {
         assert!(app
             .notices
             .iter()
-            .any(|notice| notice == "Could not save the evidence: the disk is full."));
+            .any(|notice| notice == "Could not save the evidence: the disk is full"));
         let _ = app.update(Message::Evidence(Event::Viewed(Err(
             "permission denied".into()
         ))));
         assert!(app
             .notices
             .iter()
-            .any(|notice| notice == "Could not read the log: permission denied."));
+            .any(|notice| notice == "Could not read the log: permission denied"));
         // A copied block says how much was redacted; a too large one is not copied.
         let mut counts = std::collections::BTreeMap::new();
         counts.insert(Category::Secret, 2);

@@ -785,15 +785,7 @@ mod tests {
 
     #[test]
     fn group_texts_have_german_translations() {
-        use crate::i18n::tests::{assert_translated, has_german};
-        for source in [
-            include_str!("group.rs"),
-            include_str!("group_app.rs"),
-            include_str!("failures.rs"),
-            include_str!("tabmenu.rs"),
-        ] {
-            assert_translated(source);
-        }
+        use crate::i18n::tests::has_german;
         for key in [
             "Reconnect all",
             "Reconnect ended connections",

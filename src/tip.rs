@@ -86,29 +86,21 @@ mod tests {
         assert_eq!(fixed, "Vorheriger Treffer (Umschalt+Eingabe)");
     }
 
-    /// Every help text in the files that use `tip` has a German entry: the literals passed to
-    /// `tr()` (all of them, not only help texts), `tip::for_action()` and `tip::with_key()`.
+    /// Every help text passed to `tip::for_action()` or `tip::with_key()` as a literal has a
+    /// German entry (the literals passed to `tr()` are checked for the whole tree in `i18n`).
     #[test]
     fn every_help_text_has_a_german_translation() {
-        let sources = [
-            include_str!("titlebar.rs"),
-            include_str!("search.rs"),
-            include_str!("settings_ui.rs"),
-            include_str!("settings_pages.rs"),
-            include_str!("hostdialog.rs"),
-            include_str!("tabmenu.rs"),
-        ];
         let mut helpers = 0;
-        for source in sources {
-            let source = crate::i18n::tests::join_call_lines(source);
-            for call in ["tr(\"", "tip::for_action(\"", "tip::with_key(\""] {
+        for (_, source) in crate::i18n::tests::tree() {
+            let source = crate::i18n::tests::join_call_lines(&source);
+            for call in ["tip::for_action(\"", "tip::with_key(\""] {
                 for part in source.split(call).skip(1) {
                     let key = &part[..part.find('"').expect("closing quote")];
                     assert!(
                         crate::i18n::tests::has_german(key),
                         "missing German help text: {key}"
                     );
-                    helpers += usize::from(call != "tr(\"");
+                    helpers += 1;
                 }
             }
         }

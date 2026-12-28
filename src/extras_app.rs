@@ -587,7 +587,7 @@ mod tests {
                 "Copy block as evidence",
                 "Add to case",
                 "Select output",
-                "Save output to file",
+                "Save output to a file",
                 "Create rule from this block"
             ]
         );

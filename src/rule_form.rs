@@ -1164,9 +1164,4 @@ mod tests {
         assert_eq!(f.name, "New rule");
         assert_eq!(f.command_match, "");
     }
-
-    #[test]
-    fn the_texts_are_translated() {
-        crate::i18n::tests::assert_translated(include_str!("rule_form.rs"));
-    }
 }

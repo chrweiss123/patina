@@ -494,7 +494,7 @@ pub fn load(path: &Path) -> (Settings, Vec<String>) {
         Err(error) => (
             Settings::default(),
             vec![fill(
-                tr("ai-levels.toml could not be read ({error})."),
+                tr("ai-levels.toml could not be read: {error}"),
                 &[("error", &error.to_string())],
             )],
         ),

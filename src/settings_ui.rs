@@ -3066,6 +3066,28 @@ mod tests {
         focus::clear(Scope::Settings);
     }
 
+    /// Row labels and headings read alike on every page: a capital first letter, no final
+    /// period or colon (hints carry the sentences).
+    #[test]
+    fn the_labels_of_the_pages_share_one_form() {
+        use settings_pages::RecordKind;
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        let dir = crate::test_dir::TempDir::new();
+        for category in Category::ALL {
+            for seen in every_row_of(category, &dir) {
+                if matches!(seen.kind, RecordKind::Row | RecordKind::Section) {
+                    let label = &seen.label;
+                    assert!(
+                        label.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit())
+                            && !label.ends_with(['.', ':']),
+                        "{category:?}: “{label}”"
+                    );
+                }
+            }
+        }
+        focus::clear(Scope::Settings);
+    }
+
     #[test]
     fn a_search_hit_opens_its_page_and_block_and_highlights_the_row() {
         use settings_pages::RecordKind;

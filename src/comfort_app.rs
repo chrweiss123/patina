@@ -349,9 +349,9 @@ impl App {
     fn scrollback_failed_because(&mut self, reason: &str, save: bool) {
         let reason = reason_text(reason);
         let template = if save {
-            tr("Could not save the scrollback: {reason}.")
+            tr("Could not save the scrollback: {reason}")
         } else {
-            tr("Could not open the scrollback: {reason}.")
+            tr("Could not open the scrollback: {reason}")
         };
         self.add_notice(fill(template, &[("reason", &reason)]));
     }
@@ -546,7 +546,7 @@ impl App {
             Viewed::Log => {
                 log::warn!("could not open an evidence log: {}", err.kind());
                 self.add_notice(fill(
-                    tr("Could not read the log: {reason}."),
+                    tr("Could not read the log: {reason}"),
                     &[("reason", &reason_text(&recorder::reason_of(err)))],
                 ));
             }
@@ -956,7 +956,7 @@ mod tests {
         app.scrollback_saved(Err("the disk is full".to_owned()), false);
         assert_eq!(
             app.notices.last().map(String::as_str),
-            Some("Could not save the scrollback: the disk is full.")
+            Some("Could not save the scrollback: the disk is full")
         );
         // A full-screen program has the screen: a notice, no file.
         crate::blocks::tests::feed_session(&app.focused().session, "\x1b[?1049h");

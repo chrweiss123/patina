@@ -30,7 +30,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("estimated", "geschätzt"),
     ("More…", "Mehr …"),
     // Paket 12: block actions
-    ("Save output to file", "Ausgabe in Datei speichern"),
+    ("Save output to a file", "Ausgabe in Datei speichern"),
     ("Run again", "Erneut ausführen"),
     ("Output saved: {path}", "Ausgabe gespeichert: {path}"),
     (
@@ -59,7 +59,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Command block: copy command", "Befehlsblock: Befehl kopieren"),
     ("Command block: copy as Markdown", "Befehlsblock: als Markdown kopieren"),
     (
-        "Command block: save output to file",
+        "Command block: save output to a file",
         "Befehlsblock: Ausgabe in Datei speichern",
     ),
     ("Command block: select output", "Befehlsblock: Ausgabe auswählen"),

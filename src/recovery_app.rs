@@ -389,7 +389,7 @@ impl App {
     pub(crate) fn shell_start_failed(&mut self, err: &std::io::Error) {
         log::warn!("a new shell could not be started ({:?})", err.kind());
         self.add_notice(fill(
-            tr("A new shell could not be started ({reason})."),
+            tr("A new shell could not be started: {reason}"),
             &[("reason", &err.to_string())],
         ));
     }
@@ -746,6 +746,6 @@ mod tests {
         assert!(app
             .notices
             .iter()
-            .any(|notice| notice.starts_with("A new shell could not be started (")));
+            .any(|notice| notice.starts_with("A new shell could not be started: ")));
     }
 }

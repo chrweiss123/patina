@@ -435,9 +435,4 @@ mod tests {
         assert_eq!(log.entries().count(), 1, "kept in memory");
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "");
     }
-
-    #[test]
-    fn the_texts_are_translated() {
-        crate::i18n::tests::assert_translated(include_str!("rulelog.rs"));
-    }
 }

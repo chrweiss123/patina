@@ -18,8 +18,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Nachweis-Protokoll beendet: {reason}. Bis hierhin gespeichert: {path}",
     ),
     (
-        "Could not start the evidence log: {reason}.",
-        "Das Nachweis-Protokoll konnte nicht gestartet werden: {reason}.",
+        "Could not start the evidence log: {reason}",
+        "Das Nachweis-Protokoll konnte nicht gestartet werden: {reason}",
     ),
     (
         "Evidence log started automatically for {host}.",
@@ -80,9 +80,9 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Copied as evidence.", "Als Nachweis kopiert."),
     ("Copy block as evidence", "Block als Nachweis kopieren"),
     ("Copy to clipboard", "In die Zwischenablage kopieren"),
-    ("Could not read the folder: {reason}.", "Der Ordner konnte nicht gelesen werden: {reason}."),
-    ("Could not read the log: {reason}.", "Das Protokoll konnte nicht gelesen werden: {reason}."),
-    ("Could not save the evidence: {reason}.", "Der Nachweis konnte nicht gespeichert werden: {reason}."),
+    ("Could not read the folder: {reason}", "Der Ordner konnte nicht gelesen werden: {reason}"),
+    ("Could not read the log: {reason}", "Das Protokoll konnte nicht gelesen werden: {reason}"),
+    ("Could not save the evidence: {reason}", "Der Nachweis konnte nicht gespeichert werden: {reason}"),
     ("Evidence", "Nachweis"),
     ("Evidence logs…", "Nachweis-Protokolle …"),
     ("Evidence saved: {path}", "Nachweis gespeichert: {path}"),

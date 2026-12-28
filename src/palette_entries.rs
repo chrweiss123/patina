@@ -764,7 +764,7 @@ fn block_entries(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         ),
         (
             "save_output",
-            "Command block: save output to file",
+            "Command block: save output to a file",
             BlockOp::SaveOutput,
             true,
         ),
@@ -2060,7 +2060,7 @@ mod tests {
             "Command block: copy output",
             "Command block: copy command",
             "Command block: copy as Markdown",
-            "Command block: save output to file",
+            "Command block: save output to a file",
             "Command block: select output",
             "Command block: run again",
             "Command block: create rule",

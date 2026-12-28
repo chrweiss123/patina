@@ -659,8 +659,7 @@ mod tests {
 
     #[test]
     fn job_texts_have_german_translations() {
-        use crate::i18n::tests::{assert_translated, has_german};
-        assert_translated(include_str!("jobs.rs"));
+        use crate::i18n::tests::has_german;
         for key in [
             "Job overview",
             "1 second",

@@ -30,8 +30,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Es sind schon {count} Panes offen, mehr sind hier nicht möglich.",
     ),
     (
-        "A new shell could not be started ({reason}).",
-        "Eine neue Shell konnte nicht gestartet werden ({reason}).",
+        "A new shell could not be started: {reason}",
+        "Eine neue Shell konnte nicht gestartet werden: {reason}",
     ),
     (
         "Not every pane of the last session could start; the session file was copied to {path} first.",

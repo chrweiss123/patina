@@ -1433,7 +1433,7 @@ enum Message {
         block: blocks::BlockId,
         op: block_header::Op,
     },
-    /// "Save output to file" wrote the file (its path), or why not; whether the text was cut
+    /// "Save output to a file" wrote the file (its path), or why not; whether the text was cut
     /// to the first 10 MB.
     BlockSaved(Result<PathBuf, String>, bool),
     /// "Save scrollback" wrote the file (its path), or why not; whether the text was cut to
@@ -19823,7 +19823,7 @@ mod tests {
         assert!(!app.focused().session.is_recording());
         assert!(
             app.notices.iter().any(|notice| notice
-                == "Could not start the evidence log: the recording folder is a symbolic link."),
+                == "Could not start the evidence log: the recording folder is a symbolic link"),
             "{:?}",
             app.notices
         );

@@ -359,7 +359,7 @@ impl App {
                     card.listing = match result {
                         Ok(cases) => Listing::Ready(cases),
                         Err(reason) => Listing::Failed(fill(
-                            tr("Could not read the folder: {reason}."),
+                            tr("Could not read the folder: {reason}"),
                             &[("reason", &reason)],
                         )),
                     };
@@ -391,7 +391,7 @@ impl App {
                         card.comparing = None;
                     }
                     self.case_notice(fill(
-                        tr("Could not read the case file: {reason}."),
+                        tr("Could not read the case file: {reason}"),
                         &[("reason", &reason)],
                     ))
                 }
@@ -406,7 +406,7 @@ impl App {
                     return self.case_mode(Mode::Case);
                 }
                 Err(reason) => self.case_notice(fill(
-                    tr("Could not create the case: {reason}."),
+                    tr("Could not create the case: {reason}"),
                     &[("reason", &reason)],
                 )),
             },
@@ -441,7 +441,7 @@ impl App {
                 }
                 if let Some(reason) = error {
                     self.case_notice(fill(
-                        tr("Not added to the case: {reason}."),
+                        tr("Not added to the case: {reason}"),
                         &[("reason", &reason)],
                     ));
                 }
@@ -456,7 +456,7 @@ impl App {
                     self.add_notice(fill(tr("Case exported: {path}"), &[("path", &shown)]));
                 }
                 Err(reason) => self.case_notice(fill(
-                    tr("Could not export the case: {reason}."),
+                    tr("Could not export the case: {reason}"),
                     &[("reason", &reason)],
                 )),
             },
@@ -501,7 +501,7 @@ impl App {
                     Err(err) => {
                         if let Some(err) = err {
                             self.case_notice(fill(
-                                tr("Could not create the case: {reason}."),
+                                tr("Could not create the case: {reason}"),
                                 &[("reason", &io_reason(&err))],
                             ));
                         }
@@ -599,7 +599,7 @@ impl App {
             Err(err) => {
                 if let Some(err) = err {
                     self.case_notice(fill(
-                        tr("Could not export the case: {reason}."),
+                        tr("Could not export the case: {reason}"),
                         &[("reason", &io_reason(&err))],
                     ));
                 }

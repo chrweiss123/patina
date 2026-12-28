@@ -2040,9 +2040,4 @@ mod tests {
         state.update(Msg::Review("tips".into(), "disk".into()), &settings);
         assert!(state.editor.is_none());
     }
-
-    #[test]
-    fn the_texts_are_translated() {
-        crate::i18n::tests::assert_translated(include_str!("settings_rules.rs"));
-    }
 }

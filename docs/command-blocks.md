@@ -31,7 +31,7 @@ entries as "Command block: …". It offers:
   [Evidence log](evidence-log.md#copy-block-as-evidence)) and **Add to case**
   (see [Case files](case-file.md)),
 - **Select output**,
-- **Save output to file** (`<pane>-output-<date-time>.txt`, mode 600, in the
+- **Save output to a file** (`<pane>-output-<date-time>.txt`, mode 600, in the
   evidence log folder),
 - **Open as table** (when the output is CSV or JSON, see
   [Table view](table-view.md)),

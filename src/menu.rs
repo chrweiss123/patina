@@ -562,7 +562,7 @@ pub const ENTRIES: &[EntryDef] = &[
     ),
     def(
         "block.save_output",
-        "Save output to file",
+        "Save output to a file",
         Place::Block,
         Elsewhere::Palette("block:save_output"),
         None,
@@ -728,7 +728,7 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 state.block_output,
             ),
             (
-                "Save output to file",
+                "Save output to a file",
                 Glyph::Disk,
                 BlockOp::SaveOutput,
                 state.block_output,
@@ -1545,7 +1545,7 @@ mod tests {
                 "Copy block as evidence",
                 "Add to case",
                 "Select output",
-                "Save output to file",
+                "Save output to a file",
                 "Create rule from this block",
                 "Exclude from broadcast"
             ]
@@ -1598,7 +1598,7 @@ mod tests {
                 "Copy block as evidence",
                 "Add to case",
                 "Select output",
-                "Save output to file",
+                "Save output to a file",
                 "Create rule from this block"
             ]
         );
@@ -1810,6 +1810,11 @@ mod tests {
             if entry.id.starts_with("block.") {
                 assert_eq!(entry.place, Place::Block, "{}", entry.id);
             }
+        }
+        // The list of hideable ids in the documentation names every one.
+        let docs = include_str!("../docs/configuration.md");
+        for entry in ENTRIES.iter().filter(|entry| entry.hideable) {
+            assert!(docs.contains(&format!("| `{}` ", entry.id)), "{}", entry.id);
         }
         // Every regular entry has its line, under its action's id.
         for item in items(true, &Keymap::default()) {

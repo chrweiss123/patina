@@ -58,12 +58,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Nur die neuesten 64 MB des Verlaufs wurden gespeichert.",
     ),
     (
-        "Could not save the scrollback: {reason}.",
-        "Der Verlauf konnte nicht gespeichert werden: {reason}.",
+        "Could not save the scrollback: {reason}",
+        "Der Verlauf konnte nicht gespeichert werden: {reason}",
     ),
     (
-        "Could not open the scrollback: {reason}.",
-        "Der Verlauf konnte nicht geöffnet werden: {reason}.",
+        "Could not open the scrollback: {reason}",
+        "Der Verlauf konnte nicht geöffnet werden: {reason}",
     ),
     (
         "A full-screen program is open; leave it to save or open the scrollback.",

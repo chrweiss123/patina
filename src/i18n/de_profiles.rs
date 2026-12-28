@@ -126,9 +126,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Dieses Verzeichnis gibt es nicht: stattdessen gilt das übliche Verzeichnis.",
     ),
     ("Global", "Global"),
-    ("Dark", "Dunkel"),
-    ("Light", "Hell"),
-    ("System", "System"),
     (
         "Colors of the terminal text area of its panes. Global: the scheme from Appearance.",
         "Farben der Terminal-Textfläche seiner Panes. Global: das Schema aus „Darstellung“.",
