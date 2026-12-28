@@ -45,11 +45,17 @@ fn app_with_shell(server: &Server, state: &std::path::Path, shell: crate::sessio
     app
 }
 
-/// A command `command` with `output` ended in the focused pane, and a new prompt waits.
+/// A command `command` with `output` ended in the focused pane (in the block of the prompt that
+/// waits, as a shell marks the command typed there), and a new prompt waits.
 fn prompt(app: &mut App, command: &str, output: &str) {
     let pane = app.focused().id;
     let session = &app.focused().session;
-    feed_session(session, &command_output(command, output, 0));
+    let ran = if session.open_prompt_block().is_some() {
+        format!("{command}\r\n\x1b]133;C\x07{output}\x1b]133;D;0\x07")
+    } else {
+        command_output(command, output, 0)
+    };
+    feed_session(session, &ran);
     feed_session(session, "\x1b]133;A\x07$ \x1b]133;B\x07");
     let finished = app.focused().session.take_finished();
     for info in finished {
@@ -1336,4 +1342,36 @@ fn in_a_pane_whose_shell_is_in_dev_no_command_with_an_operand_goes() {
     // Without an operand it may run.
     ui(&mut app, Msg::Review(found[1]));
     assert!(app.w.pending_run.is_some());
+}
+
+#[test]
+fn only_the_end_of_its_own_block_gives_a_command_its_output() {
+    let server = Server::start();
+    server.set_reply("```sh\nuptime\n```\n");
+    let dir = TempDir::new();
+    let mut app = app_with(&server, &dir.join("state"));
+    let pane = app.focused().id;
+    start(&mut app, "load?");
+    run_once(&mut app);
+    let uptime = proposal_steps(&app)[0];
+    ui(&mut app, Msg::Review(uptime));
+    key(&mut app, Named::Enter, Modifiers::CTRL);
+    assert!(wait_for(&app, "uptime"));
+    let block = run(&app).proposal(uptime).unwrap().block.expect("marked");
+    // Another block ends in the pane (a command of its own block): not the agent's output.
+    let finished = |text: &str| {
+        let session = &app.any_pane(pane).unwrap().session;
+        feed_session(session, text);
+        session.take_finished()
+    };
+    let other = finished(&command_output("cat secret.txt", "hunter2\r\n", 0));
+    let other: Vec<_> = other
+        .into_iter()
+        .filter(|info| info.block.id != block)
+        .collect();
+    assert!(!other.is_empty());
+    for info in other {
+        let _ = app.update(Message::CommandFinished { pane, info });
+    }
+    assert_eq!(state_of(&app, uptime), ProposalState::Ran { output: None });
 }

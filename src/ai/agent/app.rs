@@ -1234,7 +1234,9 @@ impl App {
             let newest = run.steps.iter_mut().rev().find_map(|step| match step {
                 Step::Proposal(proposal)
                     if Some(proposal.target) == target
-                        && proposal.state == (ProposalState::Ran { output: None }) =>
+                        && proposal.state == (ProposalState::Ran { output: None })
+                        // With marks only its own block's end counts (not another command's).
+                        && proposal.block.is_none_or(|block| block == info.block.id) =>
                 {
                     Some(proposal)
                 }
