@@ -138,10 +138,6 @@ impl State {
     }
 }
 
-fn unix_now() -> u64 {
-    crate::clock::now_millis() / 1000
-}
-
 fn share_msg(msg: Msg) -> Message {
     Message::Share(msg)
 }
@@ -156,7 +152,7 @@ impl App {
             links: &mut *state.links,
             devices: &mut *state.devices,
             policy: &policy.sharing,
-            now: unix_now(),
+            now: crate::clock::now_secs(),
             effects: Vec::new(),
         };
         let out = f(&mut state.hub, &mut env);
@@ -720,7 +716,7 @@ impl App {
         if !hub.shares.is_empty() {
             rows.push(overlay::section_label(tr("Shared panes")));
         }
-        let now = unix_now();
+        let now = crate::clock::now_secs();
         for share in &hub.shares {
             rows.push(
                 row![
@@ -958,7 +954,7 @@ impl App {
         rows.push(overlay::hint(tr(
             "Viewers see what this pane shows (masked in presentation mode). Nobody may type until you allow it.",
         )));
-        let now = unix_now();
+        let now = crate::clock::now_secs();
         let devices: Vec<Device> = self
             .share
             .devices

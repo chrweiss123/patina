@@ -134,6 +134,7 @@ impl Brake {
     }
 
     /// How many sources are remembered (tests: the memory bound).
+    #[cfg(test)]
     pub fn remembered(&self) -> usize {
         self.sources.len()
     }

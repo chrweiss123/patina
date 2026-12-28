@@ -28,6 +28,7 @@ use std::sync::Arc;
 
 use aws_lc_rs::hkdf;
 use patina_link::{AddressKey, Fingerprint, PairSecret};
+use patina_relay::codes::hex;
 use zeroize::Zeroizing;
 
 use super::relays::{Addr, Paths, Relay, RelayFingerprint};
@@ -60,20 +61,12 @@ pub fn days_held(unix: u64) -> Vec<u64> {
     days
 }
 
-fn unix_now() -> u64 {
-    crate::clock::now_millis() / 1000
-}
-
 /// The contact address keys this device registers at a relay.
 pub type Contacts = Arc<dyn Fn(&Relay) -> Vec<AddressKey> + Send + Sync>;
 
 /// No contact addresses (tests, the pairing).
 pub fn none() -> Contacts {
     Arc::new(|_| Vec::new())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 struct Len32;
@@ -108,7 +101,7 @@ pub fn contact_address(
     relay: &RelayFingerprint,
     responder: &Fingerprint,
 ) -> Addr {
-    contact_key(secret, relay, responder, day_of(unix_now()))
+    contact_key(secret, relay, responder, day_of(crate::clock::now_secs()))
         .address()
         .0
 }
@@ -135,7 +128,7 @@ pub fn of_registry(registry: Registry, paths: Paths) -> Contacts {
             .collect();
         // Today's addresses of all devices first, then the neighbouring day's.
         let mut keys = Vec::new();
-        for day in days_held(unix_now()) {
+        for day in days_held(crate::clock::now_secs()) {
             for secret in &secrets {
                 if keys.len() < MAX_CONTACTS {
                     keys.push(contact_key(secret, &relay.fingerprint, &me, day));
@@ -163,7 +156,7 @@ mod tests {
         let a = RelayFingerprint::parse(&format!("{:064x}", 1)).unwrap();
         let b = RelayFingerprint::parse(&format!("{:064x}", 2)).unwrap();
         let here = contact_address(&secret, &a, &pc);
-        let today = day_of(unix_now());
+        let today = day_of(crate::clock::now_secs());
         assert_eq!(here, contact_key(&secret, &a, &pc, today).address().0);
         assert_ne!(
             contact_key(&secret, &a, &pc, today).address().0,
@@ -194,7 +187,7 @@ mod tests {
         r.fingerprint = RelayFingerprint::parse(&format!("{:064x}", 7)).unwrap();
         let contacts = of_registry(registry.clone(), Paths::default());
         let keys = contacts(&r);
-        assert_eq!(keys.len(), days_held(unix_now()).len());
+        assert_eq!(keys.len(), days_held(crate::clock::now_secs()).len());
         let secret = PairSecret::from_bytes(&[1; 32]);
         assert_eq!(
             keys[0].address().0,

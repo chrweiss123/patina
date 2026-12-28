@@ -4,7 +4,7 @@
 //! [`ConnectionControl`] through which it tells the sharing about connections it ended.
 //!
 //! Connection ids are the registry's: the connection layer hands the sharing the registry's
-//! [`ConnectionId`] of every connection ([`Registry::outgoing`], [`AccessGate::admit`]).
+//! [`ConnectionId`] of every connection ([`Registry::outgoing_as`], [`AccessGate::admit`]).
 //!
 //! [`AccessGate::admit`]: crate::remote::devices::access::AccessGate::admit
 
@@ -341,7 +341,7 @@ mod tests {
         // Every frame asks the registry: an outgoing connection to the own device.
         let identity = registry.peer(&own).unwrap().identity;
         let conn = registry
-            .outgoing(&identity, "direct", Rights::VIEW, None)
+            .outgoing_as(None, &identity, "direct", Rights::VIEW, None)
             .unwrap();
         assert!(devices.allows(conn.0, &own, Rights::TYPE, 0));
         assert!(!devices.allows(conn.0, &guest, Rights::VIEW, 0));

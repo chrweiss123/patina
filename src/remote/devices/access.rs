@@ -39,6 +39,7 @@ use super::evidence::{self, Event, Side, Who};
 use super::fido::{self, KeyError, SecurityKey, TOUCH_TIMEOUT};
 use super::keys::{self, Vault};
 use super::policy::DeviceRules;
+use crate::clock::now_secs;
 use crate::i18n::{fill, tr};
 use crate::plugin::secret::SecretError;
 
@@ -149,6 +150,7 @@ pub struct Ticket {
 
 impl Ticket {
     /// Waits for the user's answer, at most `timeout`; `None`: refused or no answer.
+    #[cfg(test)]
     pub fn wait(&self, timeout: Duration) -> Option<Connection> {
         self.answer.recv_timeout(timeout).ok().flatten()
     }
@@ -206,6 +208,20 @@ struct Live {
     side: Side,
 }
 
+impl Live {
+    /// The evidence log's entry for its end.
+    fn ended(&self, why: &'static str) -> Event {
+        Event::Ended {
+            who: Who {
+                name: self.connection.name.clone(),
+                fingerprint: self.connection.fingerprint,
+            },
+            side: self.side,
+            why,
+        }
+    }
+}
+
 struct Inner {
     book: Book,
     path: Option<PathBuf>,
@@ -245,10 +261,6 @@ enum Action {
 #[derive(Clone)]
 pub struct Registry {
     inner: Arc<Mutex<Inner>>,
-}
-
-fn now_unix() -> u64 {
-    crate::clock::now_secs()
 }
 
 fn who(device: &Device) -> Who {
@@ -296,14 +308,7 @@ impl Inner {
         let mut ended = Vec::new();
         let mut keep = Vec::new();
         let mut end = |live: &Live, why: Ending, actions: &mut Vec<Action>| {
-            ended.push(Event::Ended {
-                who: Who {
-                    name: live.connection.name.clone(),
-                    fingerprint: live.connection.fingerprint,
-                },
-                side: live.side,
-                why: why.text(),
-            });
+            ended.push(live.ended(why.text()));
             actions.push(Action::End(live.connection.id, why));
         };
         for mut live in std::mem::take(&mut self.live) {
@@ -524,11 +529,12 @@ impl Registry {
     }
 
     /// The new policy rules (the policy is read once at start; tests change it).
+    #[cfg(test)]
     pub fn set_rules(&self, rules: DeviceRules) {
         let actions = {
             let mut inner = self.lock();
             inner.rules = rules;
-            inner.reconcile(now_unix())
+            inner.reconcile(now_secs())
         };
         self.run(actions);
     }
@@ -625,7 +631,7 @@ impl Registry {
         let mut renewed =
             DeviceIdentity::from_parts(&current.secret_bytes(), current.public().clone())
                 .map_err(failed)?;
-        renewed.rotate_device_key(now_unix()).map_err(failed)?;
+        renewed.rotate_device_key(now_secs()).map_err(failed)?;
         self.install_identity(renewed)
     }
 
@@ -636,7 +642,7 @@ impl Registry {
     /// The devices for the management page.
     pub fn list(&self) -> Vec<Listed> {
         let inner = self.lock();
-        let now = now_unix();
+        let now = now_secs();
         inner
             .book
             .devices
@@ -700,7 +706,7 @@ impl Registry {
             {
                 return Err(crate::i18n::tr("Too many paired devices.").to_owned());
             }
-            let now = now_unix();
+            let now = now_secs();
             let device = Device {
                 name,
                 grant: Grant {
@@ -755,7 +761,7 @@ impl Registry {
                 inner.log.record(&event);
             }
             inner.save();
-            inner.reconcile(now_unix())
+            inner.reconcile(now_secs())
         };
         self.run(actions);
     }
@@ -777,7 +783,7 @@ impl Registry {
                 return None;
             }
             device.grant = grant;
-            device.granted = now_unix();
+            device.granted = now_secs();
             Some(Event::RightsChanged {
                 who: who(device),
                 side: Side::Incoming,
@@ -821,7 +827,7 @@ impl Registry {
                 .retain(|known| !known.fingerprint().ct_eq(fingerprint));
             inner.secrets.remove(&fingerprint.0);
             inner.save();
-            inner.reconcile(now_unix())
+            inner.reconcile(now_secs())
         };
         self.run(actions);
         let vault = self.lock().vault.clone();
@@ -838,7 +844,7 @@ impl Registry {
     /// removed, or its time is up. Ask for every frame that acts.
     pub fn rights(&self, id: ConnectionId) -> Rights {
         let inner = self.lock();
-        let now = now_unix();
+        let now = now_secs();
         inner
             .live
             .iter()
@@ -855,31 +861,6 @@ impl Registry {
                         grant.rights.intersection(live.connection.rights)
                     })
             })
-    }
-
-    /// Whether the connection may use `right` in a session; `shared`: the session is shared
-    /// with it (live sharing). Trusted devices and guests reach only shared sessions; an own
-    /// device reaches other existing sessions only with the right to do so.
-    pub fn allows(&self, id: ConnectionId, right: Rights, shared: bool) -> bool {
-        let rights = self.rights(id);
-        if !rights.contains(right) || right.is_empty() {
-            return false;
-        }
-        let level = self
-            .lock()
-            .live
-            .iter()
-            .find(|live| live.connection.id == id)
-            .map(|live| live.connection.level);
-        match level {
-            Some(TrustLevel::Own) => {
-                shared
-                    || !(right.contains(Rights::VIEW) || right.contains(Rights::TYPE))
-                    || rights.contains(Rights::EXISTING_SESSIONS)
-            }
-            Some(_) => shared,
-            None => false,
-        }
     }
 
     /// Whether the device on connection `id` may use `right` in a pane this device shares with
@@ -906,7 +887,7 @@ impl Registry {
         let granted = inner
             .book
             .find(peer)
-            .and_then(|device| inner.effective(device, now_unix()))
+            .and_then(|device| inner.effective(device, now_secs()))
             .is_some_and(|grant| grant.rights.contains(right));
         granted
             && live.is_none_or(|live| {
@@ -927,15 +908,7 @@ impl Registry {
     pub fn closed(&self, id: ConnectionId, why: &'static str) {
         let mut inner = self.lock();
         if let Some(index) = inner.live.iter().position(|live| live.connection.id == id) {
-            let live = inner.live.remove(index);
-            let event = Event::Ended {
-                who: Who {
-                    name: live.connection.name.clone(),
-                    fingerprint: live.connection.fingerprint,
-                },
-                side: live.side,
-                why,
-            };
+            let event = inner.live.remove(index).ended(why);
             inner.log.record(&event);
         }
     }
@@ -958,14 +931,7 @@ impl Registry {
             }
             gone.iter()
                 .map(|live| {
-                    inner.log.record(&Event::Ended {
-                        who: Who {
-                            name: live.connection.name.clone(),
-                            fingerprint: live.connection.fingerprint,
-                        },
-                        side: live.side,
-                        why: Ending::Stopped.text(),
-                    });
+                    inner.log.record(&live.ended(Ending::Stopped.text()));
                     Action::End(live.connection.id, Ending::Stopped)
                 })
                 .collect()
@@ -976,7 +942,7 @@ impl Registry {
     /// Ends what ran out of time and refuses questions nobody answered (the application's
     /// timer, about once a second).
     pub fn sweep(&self) {
-        let actions = self.lock().reconcile(now_unix());
+        let actions = self.lock().reconcile(now_secs());
         self.run(actions);
     }
 
@@ -1242,18 +1208,8 @@ impl Registry {
     }
 
     /// An outgoing connection was established and the other device decided: logged, and
-    /// a rotated identity of the target pinned. Returns its id (for [`Registry::closed`]).
-    pub fn outgoing(
-        &self,
-        target: &PublicIdentity,
-        route: &str,
-        granted: Rights,
-        expires_at: Option<u64>,
-    ) -> Option<ConnectionId> {
-        self.outgoing_as(None, target, route, granted, expires_at)
-    }
-
-    /// [`Registry::outgoing`] under an id from [`Registry::reserve_id`] (`None`: a new one).
+    /// a rotated identity of the target pinned, under an id from [`Registry::reserve_id`]
+    /// (`None`: a new one). Returns its id (for [`Registry::closed`]).
     pub fn outgoing_as(
         &self,
         reserved: Option<ConnectionId>,
@@ -1279,7 +1235,7 @@ impl Registry {
         if device.identity.check_update(target).ok()? {
             device.identity = target.clone();
         }
-        device.last_contact = Some(now_unix());
+        device.last_contact = Some(now_secs());
         let who = who(device);
         let name = device.name.clone();
         let level = device.grant.level;
@@ -1352,7 +1308,7 @@ impl AccessGate for Registry {
     fn lookup(&self, fingerprint: &Fingerprint) -> Option<KnownPeer> {
         let inner = self.lock();
         let device = inner.book.find(fingerprint)?;
-        inner.effective(device, now_unix())?;
+        inner.effective(device, now_secs())?;
         Some(KnownPeer {
             identity: device.identity.clone(),
             secret: inner.secrets.get(&fingerprint.0)?.clone(),
@@ -1386,7 +1342,7 @@ impl AccessGate for Registry {
     }
 
     fn admit(&self, source: &[u8], admitted: Admitted) -> Admission {
-        let now = now_unix();
+        let now = now_secs();
         let mut inner = self.lock();
         let fingerprint = admitted.peer.fingerprint();
         let Some(device) = inner.book.find(&fingerprint) else {
@@ -1552,7 +1508,7 @@ pub(crate) mod tests {
             secret: PairSecret::from_bytes(&[index as u8; 32]),
             sas: sas(),
         };
-        let expires_at = (level == TrustLevel::Guest).then(|| now_unix() + 3600);
+        let expires_at = (level == TrustLevel::Guest).then(|| now_secs() + 3600);
         registry
             .store_pairing(
                 &record,
@@ -1622,9 +1578,8 @@ pub(crate) mod tests {
             panic!("an own device needs no confirmation");
         };
         assert_eq!(connection.rights, Rights::VIEW.union(Rights::FILES));
-        assert!(registry.allows(connection.id, Rights::FILES, false));
         assert!(
-            !registry.allows(connection.id, Rights::TYPE, true),
+            !registry.rights(connection.id).contains(Rights::TYPE),
             "not asked for"
         );
         // A replayed message 1 is refused when it is accepted, before any answer; a newer one
@@ -1648,9 +1603,7 @@ pub(crate) mod tests {
         registry.answer(question.id, Some(Rights::VIEW));
         let connection = ticket.wait(Duration::from_secs(1)).unwrap();
         assert_eq!(connection.rights, Rights::VIEW);
-        assert!(registry.allows(connection.id, Rights::VIEW, true));
-        assert!(!registry.allows(connection.id, Rights::VIEW, false));
-        assert!(!registry.allows(connection.id, Rights::TYPE, true));
+        assert_eq!(registry.rights(connection.id), Rights::VIEW);
         // Declined: refused.
         let Admission::Ask(ticket) = registry.admit(b"b", admitted(2, 6, Rights::VIEW)) else {
             panic!("asks again");
@@ -1847,7 +1800,7 @@ pub(crate) mod tests {
         let registry = registry();
         let guest = pair(&registry, 2, TrustLevel::Guest);
         // Granted two hours ago for three hours; the policy allows guests one hour at most.
-        registry.lock().book.devices[0].granted = now_unix() - 7200;
+        registry.lock().book.devices[0].granted = now_secs() - 7200;
         registry.set_rules(DeviceRules {
             max_level: Some(TrustLevel::Own),
             max_guest_minutes: 60,
@@ -1881,7 +1834,7 @@ pub(crate) mod tests {
                 Grant {
                     level: TrustLevel::Guest,
                     rights: Rights::VIEW,
-                    expires_at: Some(now_unix() - 1),
+                    expires_at: Some(now_secs() - 1),
                 },
             )
             .unwrap();
@@ -1931,7 +1884,7 @@ pub(crate) mod tests {
         assert_eq!(known.secret.as_bytes(), &[1; 32]);
         let peer = identities()[1].public().clone();
         let id = registry
-            .outgoing(&peer, "direct", Rights::VIEW, Some(now_unix() + 60))
+            .outgoing_as(None, &peer, "direct", Rights::VIEW, Some(now_secs() + 60))
             .unwrap();
         registry.outgoing_changed(id, Rights::NONE, None);
         registry.closed(id, "closed by the other device");
@@ -1942,7 +1895,7 @@ pub(crate) mod tests {
             "outgoing: nothing to grant here"
         );
         assert!(registry
-            .outgoing(&peer, "direct", Rights::NONE, None)
+            .outgoing_as(None, &peer, "direct", Rights::NONE, None)
             .is_none());
         let log = registry.written().join("\n");
         for part in [
@@ -1970,7 +1923,7 @@ pub(crate) mod tests {
         let own = pair(&registry, 1, TrustLevel::Own);
         let identity = registry.peer(&own).unwrap().identity;
         let id = registry
-            .outgoing(&identity, "direct", Rights::VIEW, None)
+            .outgoing_as(None, &identity, "direct", Rights::VIEW, None)
             .unwrap();
         registry.set_blocked(&own, true);
         assert!(registry.connections().is_empty(), "blocked: it ends");
@@ -1985,7 +1938,7 @@ pub(crate) mod tests {
             .is_none());
         registry.set_blocked(&own, false);
         let id = registry
-            .outgoing(&identity, "direct", Rights::VIEW, None)
+            .outgoing_as(None, &identity, "direct", Rights::VIEW, None)
             .unwrap();
         registry.remove(&own).unwrap();
         assert!(registry.connections().is_empty(), "removed: it ends");
@@ -2010,7 +1963,7 @@ pub(crate) mod tests {
         // An outgoing connection: this device's grant for the other one decides.
         let identity = registry.peer(&own).unwrap().identity;
         let outgoing = registry
-            .outgoing(&identity, "direct", Rights::VIEW, None)
+            .outgoing_as(None, &identity, "direct", Rights::VIEW, None)
             .unwrap();
         assert!(registry.sharing_allows(outgoing, &own, Rights::TYPE));
         registry.set_blocked(&own, true);

@@ -35,6 +35,8 @@ use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use patina_relay::codes::hex;
+
 use crate::config::{self, Line, Value};
 use crate::formats::{self, Check, Kind as Format};
 use crate::vpn::conf::domain_ok;
@@ -227,10 +229,6 @@ pub fn listen_ok(addr: &SocketAddr) -> bool {
 /// The form a device fingerprint is kept in: 64 lowercase hex digits.
 pub fn device_key(text: &str) -> Option<String> {
     patina_link::Fingerprint::parse(text).map(|f| hex(&f.0))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// `relays.toml` next to the config file (`$XDG_CONFIG_HOME/patina/`).

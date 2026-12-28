@@ -13,6 +13,8 @@
 use std::collections::HashMap;
 
 use patina_link::{Fingerprint, PairSecret};
+#[cfg(not(fuzzing))]
+use patina_relay::codes::hex;
 use zeroize::Zeroizing;
 
 use crate::i18n::tr;
@@ -26,12 +28,6 @@ const IDENTITY_SCHEMA: &str = "io.github.chrweiss123.Patina.RemoteIdentity";
 const PAIR_SCHEMA: &str = "io.github.chrweiss123.Patina.RemotePairSecret";
 #[cfg(not(fuzzing))]
 const CONTENT_TYPE: &str = "application/octet-stream";
-
-/// The attribute value of a device: its full fingerprint in hex.
-#[cfg(not(fuzzing))]
-fn hex(fingerprint: &Fingerprint) -> String {
-    fingerprint.0.iter().map(|b| format!("{b:02x}")).collect()
-}
 
 /// Where the secrets of the remote access are kept (tests: in memory).
 pub trait Vault: Send + Sync {
@@ -66,8 +62,9 @@ pub fn message(error: &SecretError) -> String {
 
 #[cfg(not(fuzzing))]
 impl Keyring {
-    /// The one item with `attributes` (unlocking it first when `ask`), its secret.
-    fn read_item(
+    /// The one item with `attributes` (unlocking it first when `ask`), its secret (also for
+    /// the relay credentials, `remote/paths/access.rs`).
+    pub(crate) fn read_item(
         &self,
         attributes: HashMap<&str, &str>,
         ask: bool,
@@ -90,17 +87,18 @@ impl Keyring {
     }
 
     /// Saves one item with `attributes` (replacing every other with them).
-    fn write_item(
+    pub(crate) fn write_item(
         &self,
         label: &str,
         attributes: HashMap<&str, &str>,
         secret: &[u8],
+        content_type: &str,
     ) -> Result<(), SecretError> {
         let service = self.connect()?;
         let collection = service.get_default_collection().map_err(store_error)?;
         collection.unlock().map_err(store_error)?;
         let created = collection
-            .create_item(label, attributes.clone(), secret, true, CONTENT_TYPE)
+            .create_item(label, attributes.clone(), secret, true, content_type)
             .map_err(store_error)?;
         // A keyring that does not replace items keeps the old one too: remove it.
         let found = service.search_items(attributes).map_err(store_error)?;
@@ -112,7 +110,7 @@ impl Keyring {
         Ok(())
     }
 
-    fn delete_items(&self, attributes: HashMap<&str, &str>) -> Result<(), SecretError> {
+    pub(crate) fn delete_items(&self, attributes: HashMap<&str, &str>) -> Result<(), SecretError> {
         let service = self.connect()?;
         let found = service.search_items(attributes).map_err(store_error)?;
         if !found.locked.is_empty() {
@@ -163,6 +161,7 @@ impl Vault for Keyring {
             "Patina remote access: this device's keys",
             identity_attributes(),
             secret,
+            CONTENT_TYPE,
         )
     }
 
@@ -171,7 +170,7 @@ impl Vault for Keyring {
         fingerprint: &Fingerprint,
         ask: bool,
     ) -> Result<Option<PairSecret>, SecretError> {
-        let hex = hex(fingerprint);
+        let hex = hex(&fingerprint.0);
         self.read_item(pair_attributes(&hex), ask)?
             .map(|bytes| pair_secret_of(&bytes))
             .transpose()
@@ -183,15 +182,31 @@ impl Vault for Keyring {
         name: &str,
         secret: &PairSecret,
     ) -> Result<(), SecretError> {
-        let hex = hex(fingerprint);
+        let hex = hex(&fingerprint.0);
         let label = format!("Patina remote access: paired device “{name}”");
-        self.write_item(&label, pair_attributes(&hex), secret.as_bytes())
+        self.write_item(
+            &label,
+            pair_attributes(&hex),
+            secret.as_bytes(),
+            CONTENT_TYPE,
+        )
     }
 
     fn delete_pair_secret(&self, fingerprint: &Fingerprint) -> Result<(), SecretError> {
-        let hex = hex(fingerprint);
+        let hex = hex(&fingerprint.0);
         self.delete_items(pair_attributes(&hex))
     }
+}
+
+/// The keyring of the session (tests: one in memory).
+#[cfg(not(any(test, fuzzing)))]
+pub fn session_vault() -> std::sync::Arc<dyn Vault> {
+    std::sync::Arc::new(Keyring::session())
+}
+
+#[cfg(test)]
+pub fn session_vault() -> std::sync::Arc<dyn Vault> {
+    std::sync::Arc::new(MemoryVault::default())
 }
 
 /// Tests: secrets in memory.

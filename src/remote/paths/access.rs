@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use patina_link::AddressKey;
 use zeroize::Zeroizing;
 
-use crate::keyring::{store_error, Keyring};
+use crate::keyring::Keyring;
 use crate::plugin::secret::SecretError;
 
 use super::relays::RelayFingerprint;
@@ -110,21 +110,9 @@ pub trait AccessStore: Send + Sync {
 
 impl AccessStore for Keyring {
     fn get(&self, relay: &RelayFingerprint, ask: bool) -> Result<Option<Credentials>, SecretError> {
-        let service = self.connect()?;
-        let found = service
-            .search_items(attributes(relay))
-            .map_err(store_error)?;
-        if found.unlocked.is_empty() && !found.locked.is_empty() {
-            if !ask {
-                return Err(SecretError::Locked);
-            }
-            let items: Vec<_> = found.locked.iter().collect();
-            service.unlock_all(&items).map_err(store_error)?;
-        }
-        let Some(item) = found.unlocked.first().or(found.locked.first()) else {
+        let Some(secret) = self.read_item(attributes(relay), ask)? else {
             return Ok(None);
         };
-        let secret = Zeroizing::new(item.get_secret().map_err(store_error)?);
         std::str::from_utf8(&secret)
             .ok()
             .and_then(Credentials::from_text)
@@ -137,46 +125,25 @@ impl AccessStore for Keyring {
     }
 
     fn set(&self, relay: &RelayFingerprint, credentials: &Credentials) -> Result<(), SecretError> {
-        let service = self.connect()?;
-        let collection = service.get_default_collection().map_err(store_error)?;
-        collection.unlock().map_err(store_error)?;
         let text = credentials.to_text();
         let label = format!("Patina relay {}: access key", relay.short());
-        let created = collection
-            .create_item(
-                &label,
-                attributes(relay),
-                text.as_bytes(),
-                true,
-                "text/plain",
-            )
-            .map_err(store_error)?;
-        // A keyring that does not replace items keeps the old one too: remove it.
-        let found = service
-            .search_items(attributes(relay))
-            .map_err(store_error)?;
-        for item in found.unlocked.iter().chain(&found.locked) {
-            if item.item_path != created.item_path {
-                item.delete().map_err(store_error)?;
-            }
-        }
-        Ok(())
+        self.write_item(&label, attributes(relay), text.as_bytes(), "text/plain")
     }
 
     fn delete(&self, relay: &RelayFingerprint) -> Result<(), SecretError> {
-        let service = self.connect()?;
-        let found = service
-            .search_items(attributes(relay))
-            .map_err(store_error)?;
-        if !found.locked.is_empty() {
-            let items: Vec<_> = found.locked.iter().collect();
-            service.unlock_all(&items).map_err(store_error)?;
-        }
-        for item in found.unlocked.iter().chain(&found.locked) {
-            item.delete().map_err(store_error)?;
-        }
-        Ok(())
+        self.delete_items(attributes(relay))
     }
+}
+
+/// The keyring of the session (tests: one in memory).
+#[cfg(not(test))]
+pub fn session_store() -> std::sync::Arc<dyn AccessStore> {
+    std::sync::Arc::new(Keyring::session())
+}
+
+#[cfg(test)]
+pub fn session_store() -> std::sync::Arc<dyn AccessStore> {
+    std::sync::Arc::new(MemoryStore::default())
 }
 
 /// Tests: credentials in memory.
@@ -218,10 +185,6 @@ mod tests {
     use super::*;
     use crate::remote::paths::relays::tests::FP;
 
-    fn hex(a: &super::super::relays::Addr) -> String {
-        a.iter().map(|b| format!("{b:02x}")).collect()
-    }
-
     #[test]
     fn credentials_round_trip_and_addresses_are_fresh() {
         let mut c = Credentials::new(Zeroizing::new("prk1-00ff".into()));
@@ -233,7 +196,10 @@ mod tests {
         let old = c.address();
         c.new_address();
         assert_ne!(old, c.address());
-        assert!(!text.contains(&hex(&old)), "the address itself is not kept");
+        assert!(
+            !text.contains(&patina_relay::codes::hex(&old)),
+            "the address itself is not kept"
+        );
         assert!(Credentials::from_text("key=a\nother=b\n").is_none());
         assert!(Credentials::from_text("key=a\n").is_none());
         assert_eq!(format!("{c:?}"), "Credentials { .. }");

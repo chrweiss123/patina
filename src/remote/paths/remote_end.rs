@@ -295,7 +295,7 @@ fn start_closed(paths: &Paths, socket: &Path) -> Result<RemoteEnd, NotStarted> {
     let mut notices = Vec::new();
     let registry = Registry::open(
         crate::remote::devices::book::default_path(),
-        vault(),
+        crate::remote::devices::keys::session_vault(),
         policy.remote_devices.clone(),
         closed_log_folder(settings.as_ref(), &recording_env()),
         &mut notices,
@@ -312,7 +312,7 @@ fn start_closed(paths: &Paths, socket: &Path) -> Result<RemoteEnd, NotStarted> {
         Box::new(super::shells::ShellService::new(socket.to_owned())),
         false,
         Arc::new(super::relay::RelayConnector),
-        keyring(),
+        crate::remote::paths::access::session_store(),
     )
 }
 
@@ -335,26 +335,6 @@ fn recording_env() -> crate::recorder::Env {
 #[cfg(test)]
 fn recording_env() -> crate::recorder::Env {
     crate::recorder::Env::default()
-}
-
-#[cfg(not(test))]
-fn keyring() -> Arc<dyn AccessStore> {
-    Arc::new(crate::keyring::Keyring::session())
-}
-
-#[cfg(test)]
-fn keyring() -> Arc<dyn AccessStore> {
-    Arc::new(super::access::MemoryStore::default())
-}
-
-#[cfg(not(test))]
-fn vault() -> Arc<dyn crate::remote::devices::keys::Vault> {
-    Arc::new(crate::keyring::Keyring::session())
-}
-
-#[cfg(test)]
-fn vault() -> Arc<dyn crate::remote::devices::keys::Vault> {
-    Arc::new(crate::remote::devices::keys::MemoryVault::default())
 }
 
 #[cfg(test)]
@@ -415,7 +395,7 @@ mod tests {
                 Box::new(ShellService::new(PathBuf::from("/nonexistent"))),
                 false,
                 Arc::new(super::super::relay::RelayConnector),
-                keyring(),
+                crate::remote::paths::access::session_store(),
             )
             .err()
         };
@@ -443,7 +423,7 @@ mod tests {
             Box::new(ShellService::new(PathBuf::from("/nonexistent"))),
             false,
             Arc::new(super::super::relay::RelayConnector),
-            keyring(),
+            crate::remote::paths::access::session_store(),
         );
         assert_eq!(none.err(), Some(NotStarted::NoIdentity));
     }
@@ -548,7 +528,7 @@ mod tests {
             Box::new(ShellService::new(socket)),
             false,
             Arc::new(super::super::relay::RelayConnector),
-            keyring(),
+            crate::remote::paths::access::session_store(),
         )
         .unwrap();
         assert!(end.direct_failed.is_empty());

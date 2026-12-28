@@ -20,6 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use patina_link::frame::FrameHeader;
 use patina_link::{Control, Fingerprint, FrameKind, Incoming, Initiator, Rights, Session};
+use patina_relay::codes::hex;
 use zeroize::Zeroizing;
 
 use super::contact::contact_address;
@@ -106,10 +107,6 @@ fn timestamp() -> u64 {
             Err(seen) => last = seen,
         }
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 impl Dialer {

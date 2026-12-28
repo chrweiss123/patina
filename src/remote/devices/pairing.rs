@@ -349,13 +349,14 @@ pub(crate) mod memory {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::memory::{Meeting, Shared};
     use super::*;
     use crate::remote::devices::book::tests::identities;
 
-    fn until_settled(job: &Job) -> Phase {
-        let until = Instant::now() + Duration::from_secs(20);
+    /// Waits until the job is no longer waiting (at most 30 s).
+    pub(crate) fn settled(job: &Job) -> Phase {
+        let until = Instant::now() + Duration::from_secs(30);
         loop {
             let phase = job.phase();
             if phase != Phase::Waiting || Instant::now() > until {
@@ -366,7 +367,7 @@ mod tests {
     }
 
     /// The identities of the tests behind an `Arc` (rebuilt from their parts, cheap).
-    fn me(index: usize) -> Arc<DeviceIdentity> {
+    pub(crate) fn me(index: usize) -> Arc<DeviceIdentity> {
         let id = &identities()[index];
         Arc::new(DeviceIdentity::from_parts(&id.secret_bytes(), id.public().clone()).unwrap())
     }
@@ -385,7 +386,7 @@ mod tests {
                 shown.qr.clone().unwrap()
             };
             let enterer = Job::enter(me(1), rendezvous, &code).unwrap();
-            let (a, b) = (until_settled(&shower), until_settled(&enterer));
+            let (a, b) = (settled(&shower), settled(&enterer));
             assert!(matches!(a, Phase::Compare(_)), "{a:?}");
             assert_eq!(a, b, "the same digits on both screens");
             let at_shower = shower.confirm().unwrap();
@@ -435,15 +436,15 @@ mod tests {
         wrong[last] = if wrong[last] == 'A' { 'B' } else { 'A' };
         let wrong: String = wrong.into_iter().collect();
         let enterer = Job::enter(me(1), rendezvous.clone(), &wrong).unwrap();
-        assert!(matches!(until_settled(&shower), Phase::Failed(_)));
-        assert!(matches!(until_settled(&enterer), Phase::Failed(_)));
+        assert!(matches!(settled(&shower), Phase::Failed(_)));
+        assert!(matches!(settled(&enterer), Phase::Failed(_)));
 
         // The digits differ (the user says so): nothing to store.
         let shower = Job::show(me(0), rendezvous.clone(), false).unwrap();
         let code = shower.shown.clone().unwrap().qr.unwrap();
         let enterer = Job::enter(me(1), rendezvous, &code).unwrap();
-        assert!(matches!(until_settled(&shower), Phase::Compare(_)));
-        assert!(matches!(until_settled(&enterer), Phase::Compare(_)));
+        assert!(matches!(settled(&shower), Phase::Compare(_)));
+        assert!(matches!(settled(&enterer), Phase::Compare(_)));
         shower.abort();
         assert!(shower.confirm().is_none());
         assert!(Job::enter(me(1), Arc::new(Shared(Arc::default())), "no code").is_err());
