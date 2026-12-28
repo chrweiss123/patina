@@ -6980,8 +6980,8 @@ impl App {
         if self.compare.run.is_some() {
             subscriptions.push(Subscription::run(compare_app::ticks));
         }
-        // Watch mode looks at its panes only while there is a watch.
-        if !self.watches.is_empty() {
+        // Watch mode looks at its panes only while a watch runs (or one's pane is gone).
+        if self.watch_ticking() {
             subscriptions.push(Subscription::run(watch_app::ticks));
         }
         // A starting or stopping tunnel is looked at until it is up or gone.

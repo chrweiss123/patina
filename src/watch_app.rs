@@ -13,7 +13,7 @@
 //! A run is only sent while the shell waits at a marked prompt with an empty command line and
 //! no question about the pane is open; otherwise it waits (it is never queued twice). The next
 //! run is due one interval after the last was sent, once that one ended. Ticks only run while
-//! there is a watch.
+//! a watch runs (a stopped one keeps its bar and history without them).
 //!
 //! Safety: nothing runs before the user presses "Start watch"; on a live host that needs the
 //! form's confirmation first, and a pane that turns live later stops a watch that was not
@@ -345,6 +345,14 @@ impl App {
             return None;
         }
         pane.session.open_prompt_block()
+    }
+
+    /// Whether the watches need ticks: one runs, or the pane of a stopped one is gone (the
+    /// tick takes it away). A stopped watch alone changes nothing over time.
+    pub(crate) fn watch_ticking(&self) -> bool {
+        self.watches
+            .iter()
+            .any(|(id, watch)| watch.is_active() || self.any_pane(*id).is_none())
     }
 
     /// One look at every watch at `now`: a closed pane takes its watch along, an ended run is
@@ -721,6 +729,8 @@ mod tests {
         app.watch_tick(start + Duration::from_secs(30));
         assert_eq!(app.watches[&pane].runs, 2);
         assert_eq!(app.watches[&pane].stopped, Some(Stop::User));
+        // A stopped watch alone needs no ticks.
+        assert!(!app.watch_ticking());
     }
 
     #[test]
@@ -846,12 +856,16 @@ mod tests {
             app.w.watch_card.as_ref().map(|card| &card.mode),
             Some(Mode::Runs { shown: None })
         ));
-        // Closing the pane ends the watch and its card.
+        assert!(app.watch_ticking());
+        // Closing the pane ends the watch and its card (a stopped one too).
+        let _ = app.update(Message::Watch(Msg::Stop(pane)));
         let handle = app.w.locate(pane).expect("pane").1;
         let _ = app.close_pane(handle);
+        assert!(app.watch_ticking(), "the tick takes the watch away");
         app.watch_tick(Instant::now());
         assert!(app.watches.is_empty());
         assert!(app.w.watch_card.is_none());
+        assert!(!app.watch_ticking());
     }
 
     #[test]
