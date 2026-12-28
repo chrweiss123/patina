@@ -1,0 +1,98 @@
+---
+import Base from '../../layouts/Base.astro';
+import Intro from '../../components/Intro.astro';
+import Shot from '../../components/Shot.astro';
+import ArchFigure from '../../components/ArchFigure.astro';
+import { paths, useLang } from '../../lib/i18n.js';
+import { docs, HANDBOOK } from '../../lib/repo.js';
+
+export const getStaticPaths = paths;
+const { lang, t } = useLang(Astro.params.lang);
+
+// Each entry: [title, text, documentation file]
+const areas = [
+  { id: 'panes', title: t('Tabs, panes and windows', 'Tabs, Panes und Fenster'),
+    lead: t('A window holds tabs, a tab holds panes, each pane runs its own shell or ssh connection.', 'Ein Fenster hält Tabs, ein Tab hält Panes, jedes Pane führt seine eigene Shell oder ssh-Verbindung.'),
+    shot: t('Window with two panes and command blocks', 'Fenster mit zwei Panes und Befehlsblöcken'),
+    items: [
+      [t('Splits and layouts', 'Splits und Layouts'), t('Split right or below, move and maximise panes, several windows, a dropdown window, saved layouts and the session restored at start.', 'Rechts oder unten teilen, Panes verschieben und maximieren, mehrere Fenster, ein Dropdown-Fenster, gespeicherte Layouts und die Sitzung beim Start wiederhergestellt.'), 'panes-and-tabs.md'],
+      [t('Workspaces', 'Arbeitsbereiche'), t('A workspace bundles a layout, hosts, snippets and environment variables for one piece of work.', 'Ein Arbeitsbereich bündelt Layout, Hosts, Snippets und Umgebungsvariablen für eine Aufgabe.'), 'workspaces.md'],
+      [t('Command palette', 'Befehlspalette'), t('Ctrl+Shift+P reaches everything Patina can do; F1 lists all shortcuts. All of them can be changed.', 'Strg+Umschalt+P erreicht alles, was Patina kann; F1 listet alle Kürzel. Jedes lässt sich ändern.'), 'command-palette.md'],
+    ] },
+  { id: 'fleets', title: t('Hosts and broadcast', 'Hosts und Broadcast'),
+    lead: t('Built for working on many hosts at once, with a safety net.', 'Für die Arbeit an vielen Hosts zugleich, mit Sicherheitsnetz.'),
+    shot: t('Broadcast to four hosts with one differing answer marked', 'Broadcast an vier Hosts, die abweichende Antwort markiert'),
+    items: [
+      [t('Quick picker and host groups', 'Schnellauswahl und Host-Gruppen'), t('Picks from ~/.ssh/config, your host lists, the history and Teleport. A group opens one pane per host; ended connections stay open with Reconnect.', 'Wählt aus ~/.ssh/config, eigenen Hostlisten, Verlauf und Teleport. Eine Gruppe öffnet ein Pane pro Host; beendete Verbindungen bleiben mit „Neu verbinden“ offen.'), 'hosts.md'],
+      ['Broadcast', t('Type into chosen panes across tabs and windows, save selections and compare what the hosts answer.', 'In ausgewählte Panes über Tabs und Fenster hinweg tippen, Auswahlen speichern und die Antworten der Hosts vergleichen.'), 'broadcast.md'],
+      [t('Live hosts', 'Live-Hosts'), t('Hosts matching your pattern carry a red LIVE mark, and dangerous commands ask before they reach them.', 'Hosts, die zu deinem Muster passen, tragen eine rote LIVE-Marke, und gefährliche Befehle fragen vorher nach.'), 'live-hosts.md'],
+      [t('Host cockpit', 'Host-Cockpit'), t('All hosts in a sidebar with tags, search, a reachability check and Connect.', 'Alle Hosts in einer Seitenleiste mit Tags, Suche, Erreichbarkeitsprüfung und Verbinden.'), 'host-cockpit.md'],
+    ] },
+  { id: 'connections', title: t('Connections', 'Verbindungen'),
+    lead: t('SSH and everything around it.', 'SSH und alles drumherum.'),
+    items: [
+      [t('SSH tunnels', 'SSH-Tunnel'), t('Local (-L), SOCKS (-D) and remote (-R) forwards with jump hosts. Started by click, never automatically.', 'Lokale (-L), SOCKS- (-D) und Remote-Weiterleitungen (-R) mit Jump-Hosts. Per Klick gestartet, nie automatisch.'), 'tunnels.md'],
+      [t('Persistent sessions', 'Persistente Sitzungen'), t('Shells and ssh connections keep running when Patina closes or crashes. Off by default.', 'Shells und ssh-Verbindungen laufen weiter, wenn Patina schließt oder abstürzt. Standardmäßig aus.'), 'persistent-sessions.md'],
+      [t('Shared ssh connections', 'Geteilte ssh-Verbindungen'), t('One login per host for all its panes, using OpenSSH ControlMaster.', 'Ein Login pro Host für alle seine Panes, über OpenSSH ControlMaster.'), 'ssh-sharing.md'],
+      ['tmux', t('Control mode: the tmux windows of a host become tabs, its panes become panes.', 'Control-Modus: Die tmux-Fenster eines Hosts werden Tabs, seine Panes werden Panes.'), 'tmux.md'],
+      [t('VPN for one pane', 'VPN für ein Pane'), t('A WireGuard tunnel for a single pane, without root: its own namespace, its own DNS, no way out while it is down.', 'Ein WireGuard-Tunnel für genau ein Pane, ohne Root: eigener Namespace, eigenes DNS, kein Weg nach außen, solange er unten ist.'), 'vpn.md'],
+      [t('Serial, Mosh, Telnet', 'Seriell, Mosh, Telnet'), t('Serial consoles, Mosh and Telnet next to ssh.', 'Serielle Konsolen, Mosh und Telnet neben ssh.'), 'connection-types.md'],
+      [t('Files', 'Dateien'), t('A file browser for local and ssh folders, and drag and drop into ssh panes (SFTP upload).', 'Ein Dateibrowser für lokale und ssh-Ordner und Drag-and-drop in ssh-Panes (SFTP-Upload).'), 'file-browser.md'],
+      [t('Password filler', 'Passwort-Ausfüller'), t('Offers the matching keyring entry at a sudo or ssh prompt. Nothing is typed by itself.', 'Bietet an einer sudo- oder ssh-Abfrage den passenden Schlüsselbund-Eintrag an. Nichts wird von selbst getippt.'), 'password-filler.md'],
+    ] },
+  { id: 'commands', title: t('Commands and automation', 'Befehle und Automatisierung'),
+    lead: t('The command line, with structure.', 'Die Kommandozeile, mit Struktur.'),
+    items: [
+      [t('Command blocks', 'Befehlsblöcke'), t('With shell integration for bash, zsh and fish every command is a block with output, start time, duration and exit code.', 'Mit der Shell-Integration für bash, zsh und fish ist jeder Befehl ein Block mit Ausgabe, Startzeit, Dauer und Exit-Code.'), 'command-blocks.md'],
+      [t('Input editor', 'Eingabe-Editor'), t('A text field for the command line: mouse, several lines, suggestions and a history per host.', 'Ein Textfeld für die Kommandozeile: Maus, mehrere Zeilen, Vorschläge und ein Verlauf pro Host.'), 'input-editor.md'],
+      ['Snippets', t('Named pieces of text with placeholders that are asked for before inserting.', 'Benannte Textbausteine mit Platzhaltern, die vor dem Einfügen abgefragt werden.'), 'snippets.md'],
+      ['Runbooks', t('Markdown files with the steps of a task in the sidebar. You run each step yourself, and every step asks first.', 'Markdown-Dateien mit den Schritten einer Aufgabe in der Seitenleiste. Jeden Schritt startest du selbst, jeder fragt vorher.'), 'runbooks.md'],
+      [t('Rules', 'Regeln'), t('One trigger, one action: react to output, command ends and connections. Only allow-listed commands run by themselves.', 'Ein Auslöser, eine Aktion: auf Ausgaben, Befehlsende und Verbindungen reagieren. Nur Befehle der Erlaubnisliste laufen von selbst.'), 'rules.md'],
+    ] },
+  { id: 'evidence', title: t('Analysis and evidence', 'Analyse und Nachweise'),
+    lead: t('For incidents, changes and audits.', 'Für Vorfälle, Änderungen und Audits.'),
+    shot: t('Case file with timeline', 'Fallakte mit Zeitleiste'),
+    items: [
+      ['Evidence-Log', t('Commands, exit codes, output, host and user of one pane, each line with UTC time. Written locally only, never keystrokes.', 'Befehle, Exit-Codes, Ausgaben, Host und Benutzer eines Panes, jede Zeile mit UTC-Zeit. Nur lokal geschrieben, nie Tastenanschläge.'), 'evidence-log.md'],
+      [t('Case files', 'Fallakten'), t('Panes, command blocks, notes and bookmarks of one incident, append-only with a SHA-256 hash chain, so later changes show up.', 'Panes, Befehlsblöcke, Notizen und Lesezeichen eines Vorfalls, nur anfügbar, mit SHA-256-Hash-Kette, sodass spätere Änderungen auffallen.'), 'case-file.md'],
+      [t('Watch mode', 'Watch-Modus'), t('Run one command again and again and see what changed, also over ssh.', 'Einen Befehl immer wieder ausführen und sehen, was sich geändert hat, auch über ssh.'), 'watch-mode.md'],
+      [t('Log highlighting', 'Log-Hervorhebung'), t('IP addresses, hashes, URLs, timestamps, error words and the entries of your IOC lists.', 'IP-Adressen, Hashes, URLs, Zeitstempel, Fehlerwörter und die Einträge deiner IOC-Listen.'), 'log-highlighting.md'],
+      [t('Tables', 'Tabellen'), t('Open CSV and JSON output as a table or tree to filter, sort and copy.', 'CSV- und JSON-Ausgaben als Tabelle oder Baum öffnen, filtern, sortieren, kopieren.'), 'table-view.md'],
+    ] },
+  { id: 'teams', title: t('Teams and companies', 'Teams und Unternehmen'),
+    lead: t('Share what the team knows, limit what must be limited.', 'Teilen, was das Team weiß, begrenzen, was begrenzt sein muss.'),
+    items: [
+      [t('Team library', 'Team-Bibliothek'), t('Snippets, runbooks, host lists and rules through a git repository. Fetched and published on click, every change reviewed before it applies.', 'Snippets, Runbooks, Hostlisten und Regeln über ein Git-Repository. Holen und Veröffentlichen per Klick, jede Änderung wird vor dem Übernehmen geprüft.'), 'team-library.md'],
+      [t('Presentation mode', 'Präsentationsmodus'), t('Masks addresses, host names, users, secrets and your own patterns on screen and in what you copy. It is not access control.', 'Maskiert Adressen, Hostnamen, Benutzer, Geheimnisse und eigene Muster auf dem Bildschirm und in Kopien. Es ist keine Zugriffskontrolle.'), 'presentation-mode.md'],
+      [t('System policy', 'Systemrichtlinie'), t('/etc/patina/policy.toml limits plugins, rules, updates, tunnels, AI, VPN, remote access and team libraries for every user.', '/etc/patina/policy.toml begrenzt Plugins, Regeln, Updates, Tunnel, KI, VPN, Fernzugriff und Team-Bibliotheken für alle Benutzer.'), 'policy.md'],
+      [t('No account, no telemetry', 'Kein Konto, keine Telemetrie'), t('Nothing to sign up for, nothing sent home. English and German interface.', 'Keine Anmeldung, nichts wird nach Hause gesendet. Oberfläche auf Deutsch und Englisch.'), 'security.md'],
+    ] },
+];
+---
+<Base lang={lang} title={t('Features – Patina', 'Funktionen – Patina')} description={t('Panes, broadcast, SSH tunnels, persistent sessions, command blocks, runbooks, evidence log, case files and team tools in Patina.', 'Panes, Broadcast, SSH-Tunnel, persistente Sitzungen, Befehlsblöcke, Runbooks, Evidence-Log, Fallakten und Team-Werkzeuge in Patina.')}>
+  <section class="block wrap split">
+    <div>
+      <Intro level="h1" eyebrow={t('Features', 'Funktionen')} title={t('What Patina does, area by area.', 'Was Patina kann, Bereich für Bereich.')}>
+        {t('A Linux terminal in Rust, native on Wayland with X11 as a fallback.', 'Ein Linux-Terminal in Rust, nativ unter Wayland, X11 als Rückfall.')}
+        <a href={HANDBOOK}>{t('The handbook has every detail.', 'Alle Details stehen im Handbuch (Englisch).')}</a>
+      </Intro>
+      <ul class="bullets">{areas.map((a) => <li><a href={`#${a.id}`}>{a.title}</a></li>)}</ul>
+    </div>
+    <ArchFigure lang={lang} />
+  </section>
+  {areas.map((a) => (
+    <section class="block wrap" id={a.id}>
+      <Intro eyebrow={t('Area', 'Bereich')} title={a.title}>{a.lead}</Intro>
+      <div class="grid">
+        {a.items.map(([title, text, file]) => (
+          <div class="card rv"><h3>{title}</h3><p>{text}</p><a class="more" href={docs(file)} aria-label={`${t('Documentation', 'Dokumentation')}: ${title}`}>{t('Documentation', 'Dokumentation')} →</a></div>
+        ))}
+      </div>
+      {a.shot && <div class="shotwrap rv"><Shot lang={lang} what={a.shot} /></div>}
+    </section>
+  ))}
+</Base>
+
+<style>
+  .shotwrap { max-width: 860px; margin: 24px auto 0; }
+</style>

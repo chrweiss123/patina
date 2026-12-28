@@ -1,0 +1,72 @@
+---
+import Base from '../../layouts/Base.astro';
+import Intro from '../../components/Intro.astro';
+import SandboxFigure from '../../components/SandboxFigure.astro';
+import Shot from '../../components/Shot.astro';
+import { paths, useLang } from '../../lib/i18n.js';
+import { REPO, PLUGIN_BOOK, docs } from '../../lib/repo.js';
+
+export const getStaticPaths = paths;
+const { lang, t } = useLang(Astro.params.lang);
+
+const rights = [
+  ['palette', t('commands in the command palette', 'Befehle in der Befehlspalette')],
+  ['status', t('a short hint or own element in the header', 'kurzer Hinweis oder eigenes Element in der Kopfzeile')],
+  ['hosts', t('hosts for quick connect', 'Hosts für die Schnellverbindung')],
+  ['snippets', t('snippets, never pressing Enter by themselves', 'Snippets, drücken nie selbst Enter')],
+  ['screen.read', t('read the active pane when you run one of its commands', 'das aktive Pane lesen, wenn du einen seiner Befehle startest')],
+  ['pane.send', t('type text into the active or next pane', 'Text in das aktive oder nächste Pane tippen')],
+  ['network', t('HTTPS requests to servers you approved', 'HTTPS-Anfragen an von dir genehmigte Server')],
+  ['channel.publish', t('publish small data in its own channels', 'kleine Daten in eigenen Kanälen veröffentlichen')],
+  ['channel.read', t('read channels of other plugins you approved', 'von dir genehmigte Kanäle anderer Plugins lesen')],
+  ['rule.events', t('receive events of your rules', 'Ereignisse deiner Regeln empfangen')],
+  ['rule.suggest', t('suggest rules, accepted one by one', 'Regeln vorschlagen, einzeln anzunehmen')],
+  ['pane.git', t('Git branch and remote of the active pane', 'Git-Branch und Remote des aktiven Panes')],
+  ['notify', t('desktop notifications', 'Desktop-Benachrichtigungen')],
+  ['panel', t('sidebars of its own', 'eigene Seitenleisten')],
+];
+const cards = [
+  [t('Channels', 'Kanäle'), t('A source plugin publishes small JSON values under its own name; consumers read them after you approve. So a consumer never needs its own credentials. Channels live in memory only.', 'Ein Quell-Plugin veröffentlicht kleine JSON-Werte unter eigenem Namen; Abnehmer lesen sie nach deiner Freigabe. So braucht ein Abnehmer keine eigenen Zugangsdaten. Kanäle liegen nur im Speicher.')],
+  [t('Tokens', 'Tokens'), t('You type an API token on the plugin’s page; it goes to the keyring. Patina adds it to requests to the approved servers. The plugin never sees it.', 'Ein API-Token gibst du auf der Plugin-Seite ein; er landet im Schlüsselbund. Patina hängt ihn an Anfragen an die genehmigten Server an. Das Plugin sieht ihn nie.')],
+  [t('Signatures and repositories', 'Signaturen und Repositories'), t('Unsigned plugins get a strong warning, a changed key is called out. Repositories are signed, pinned and contacted only when you ask.', 'Unsignierte Plugins bekommen eine deutliche Warnung, ein geänderter Schlüssel wird gemeldet. Repositories sind signiert, gepinnt und werden nur auf deinen Wunsch kontaktiert.')],
+  [t('Limits', 'Grenzen'), t('A fresh instance per call, a memory limit, a CPU budget and a time limit of 2 seconds. A plugin that keeps failing is stopped.', 'Pro Aufruf eine frische Instanz, Speichergrenze, CPU-Budget und Zeitlimit von 2 Sekunden. Ein dauerhaft fehlschlagendes Plugin wird angehalten.')],
+  ['SDK', t('A small Rust SDK; any language that compiles to WebAssembly without imports works. SDK and examples are MIT OR Apache-2.0, so your plugin can use any licence.', 'Ein kleines Rust-SDK; jede Sprache, die ohne Imports nach WebAssembly übersetzt, funktioniert. SDK und Beispiele stehen unter MIT OR Apache-2.0, dein Plugin darf jede Lizenz haben.')],
+  [t('Examples', 'Beispiele'), t('Six example plugins: hosts-list, send-selection, alarm-feed, alarm-hint, alarm-list and github.', 'Sechs Beispiel-Plugins: hosts-list, send-selection, alarm-feed, alarm-hint, alarm-list und github.')],
+];
+---
+<Base lang={lang} title={t('Plugins – Patina', 'Plugins – Patina')} description={t('Patina plugins are WebAssembly modules in a sandbox with explicit rights, channels, signed repositories and a Rust SDK.', 'Patina-Plugins sind WebAssembly-Module in einer Sandbox mit ausdrücklichen Rechten, Kanälen, signierten Repositories und einem Rust-SDK.')}>
+  <section class="block wrap split">
+    <div>
+      <Intro level="h1" eyebrow="Plugins" title={t('Extend it with WebAssembly.', 'Erweitere es mit WebAssembly.')}>
+        {t('No files, no network, no programs: a plugin only gets what you confirm once at install, and you can take it back any time.', 'Keine Dateien, kein Netz, keine Programme: Ein Plugin bekommt nur, was du einmal bei der Installation bestätigst, und du kannst es jederzeit entziehen.')}
+      </Intro>
+      <p><a class="btn primary" href={PLUGIN_BOOK}>{t('Write a plugin', 'Ein Plugin schreiben')}</a></p>
+    </div>
+    <SandboxFigure lang={lang} />
+  </section>
+  <section class="block wrap">
+    <Intro eyebrow={t('Rights', 'Rechte')} title={t('A list you confirm.', 'Eine Liste, die du bestätigst.')}>
+      {t('Plugins that combine reading the screen with typing, network or publishing are marked as powerful. Text typed into a live or several panes always needs your confirmation.', 'Plugins, die Bildschirmlesen mit Tippen, Netz oder Veröffentlichen verbinden, sind als mächtig markiert. Text in Live- oder mehrere Panes braucht immer deine Bestätigung.')}
+    </Intro>
+    <div class="scroll" tabindex="0">
+      <table>
+        <tr><th>{t('Right', 'Recht')}</th><th>{t('What it allows', 'Was es erlaubt')}</th></tr>
+        {rights.map(([id, text]) => <tr><td><code>{id}</code></td><td>{text}</td></tr>)}
+      </table>
+    </div>
+  </section>
+  <section class="block wrap">
+    <Intro eyebrow={t('How they work', 'So funktionieren sie')} title={t('Data in, data out, nothing else.', 'Daten rein, Daten raus, sonst nichts.')} />
+    <div class="grid">
+      {cards.map(([title, text]) => <div class="card rv"><h3>{title}</h3><p>{text}</p></div>)}
+    </div>
+    <div class="shotwrap rv"><Shot lang={lang} what={t('Settings, Plugins: installed plugins as tiles with their rights', 'Einstellungen, Plugins: installierte Plugins als Kacheln mit ihren Rechten')} /></div>
+    <a class="more" href={docs('plugins.md')}>{t('Using plugins', 'Plugins benutzen')} →</a><br />
+    <a class="more" href={PLUGIN_BOOK}>{t('Plugin documentation', 'Plugin-Dokumentation (Englisch)')} →</a><br />
+    <a class="more" href={`${REPO}/tree/main/examples/plugins`}>{t('SDK and examples', 'SDK und Beispiele')} →</a>
+  </section>
+</Base>
+
+<style>
+  .shotwrap { max-width: 860px; margin: 24px auto 0; }
+</style>

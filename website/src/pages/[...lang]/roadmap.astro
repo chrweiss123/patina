@@ -1,0 +1,22 @@
+---
+import Base from '../../layouts/Base.astro';
+import Intro from '../../components/Intro.astro';
+import Teaser from '../../components/Teaser.astro';
+import { paths, useLang } from '../../lib/i18n.js';
+import { repoLinks } from '../../lib/repo.js';
+import { compiledContent } from '../../../../ROADMAP.md';
+
+export const getStaticPaths = paths;
+const { lang, t } = useLang(Astro.params.lang);
+// Task list boxes become plain marks: disabled checkboxes without a label fail accessibility checks.
+const html = repoLinks(await compiledContent()).replace(/<input[^>]*checked[^>]*>/g, '✓').replace(/<input[^>]*>/g, '○');
+---
+<Base lang={lang} title="Roadmap – Patina" description={t('Where Patina is heading.', 'Wohin Patina geht.')}>
+  <section class="block wrap">
+    <Intro level="h1" eyebrow="Roadmap" title={t('Where Patina is heading.', 'Wohin Patina geht.')}>
+      {t('Direction, not dates. Taken from ROADMAP.md in the repository.', 'Richtung, keine Termine. Unten steht die ROADMAP.md aus dem Repository im englischen Original.')}
+    </Intro>
+    <Teaser lang={lang} />
+    <div class="prose" lang="en" set:html={html} />
+  </section>
+</Base>

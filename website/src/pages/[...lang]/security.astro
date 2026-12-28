@@ -1,0 +1,114 @@
+---
+import Base from '../../layouts/Base.astro';
+import Intro from '../../components/Intro.astro';
+import Kems from '../../components/Kems.astro';
+import RelayFigure from '../../components/RelayFigure.astro';
+import Shot from '../../components/Shot.astro';
+import { paths, useLang } from '../../lib/i18n.js';
+import { REPO, docs, pubkey } from '../../lib/repo.js';
+
+export const getStaticPaths = paths;
+const { lang, t } = useLang(Astro.params.lang);
+
+const algorithms = [
+  [t('Key exchange', 'Schlüsselaustausch'), 'ML-KEM-1024 + FrodoKEM-1344-SHAKE + X25519', t('all three in every exchange', 'alle drei in jedem Austausch')],
+  [t('Device signatures', 'Gerätesignaturen'), 'Ed25519 + ML-DSA-87', t('both must verify', 'beide müssen gültig sein')],
+  [t('Root signatures', 'Wurzelsignaturen'), 'SLH-DSA-SHA2-256s', t('hash-based, signs certificates only', 'hashbasiert, signiert nur Zertifikate')],
+  [t('Encryption', 'Verschlüsselung'), 'ChaCha20-Poly1305', t('256-bit keys', '256-Bit-Schlüssel')],
+  [t('Hash and key derivation', 'Hash und Schlüsselableitung'), 'SHA-512, HKDF-SHA-512, SHA3-256, SHAKE256', ''],
+  [t('Pairing', 'Kopplung'), 'CPace (ristretto255)', t('only confirms the code; confidentiality also rests on the hybrid KEM', 'bestätigt nur den Code; die Vertraulichkeit ruht zusätzlich auf dem Hybrid-KEM')],
+];
+const levels = [
+  [t('Own device', 'Eigenes Gerät'), t('none', 'keine'), t('view, type, existing sessions, new sessions, files – as ticked', 'ansehen, tippen, bestehende Sitzungen, neue Sitzungen, Dateien – wie angehakt')],
+  [t('Trusted', 'Vertraut'), t('every connection', 'jede Verbindung'), t('view and type, only in sessions you share', 'ansehen und tippen, nur in geteilten Sitzungen')],
+  [t('Guest', 'Gast'), t('every connection', 'jede Verbindung'), t('view; type only where you allow it in a shared pane, always with an end time', 'ansehen; tippen nur, wo du es in einem geteilten Pane erlaubst, immer befristet')],
+];
+const principles = [
+  [t('Untrusted by default', 'Misstrauen als Grundsatz'), t('Program output, files from others and the network count as untrusted. Pasted text loses control characters; programs cannot access the clipboard (OSC 52 is off).', 'Programmausgaben, fremde Dateien und das Netz gelten als nicht vertrauenswürdig. Eingefügter Text verliert Steuerzeichen; Programme kommen nicht an die Zwischenablage (OSC 52 ist aus).')],
+  [t('Secrets in the keyring', 'Geheimnisse im Schlüsselbund'), t('Keys and tokens live only in the system keyring, never in files, logs or exports. Config and history files have mode 600.', 'Schlüssel und Tokens liegen nur im System-Schlüsselbund, nie in Dateien, Logs oder Exporten. Konfiguration und Verlauf haben Modus 600.')],
+  [t('No telemetry', 'Keine Telemetrie'), t('Patina goes on the network only for the update check and for what you start or set up yourself.', 'Patina geht nur für die Update-Prüfung ins Netz und für das, was du selbst startest oder einrichtest.')],
+  [t('Post-quantum TLS first', 'Post-Quanten-TLS zuerst'), t('All HTTPS uses rustls with AWS-LC and offers hybrid post-quantum groups first. Relays get only those.', 'Alles HTTPS nutzt rustls mit AWS-LC und bietet hybride Post-Quanten-Gruppen zuerst an. Relays bekommen nur diese.')],
+];
+---
+<Base lang={lang} title={t('Security – Patina', 'Sicherheit – Patina')} description={t('Relay, post-quantum cryptography (X25519, ML-KEM-1024, FrodoKEM-1344), signatures, trust levels and signed packages in Patina.', 'Relay, Post-Quanten-Kryptografie (X25519, ML-KEM-1024, FrodoKEM-1344), Signaturen, Vertrauensstufen und signierte Pakete in Patina.')}>
+  <section class="block wrap">
+    <Intro level="h1" eyebrow={t('Security', 'Sicherheit')} title={t('Built to distrust the network.', 'Gebaut, um dem Netz zu misstrauen.')}>
+      {t('Patina is a hobby project without any warranty. These measures lower the risk; they do not rule out bugs.', 'Patina ist ein Hobbyprojekt ohne jede Gewährleistung. Diese Maßnahmen senken das Risiko; Fehler schließen sie nicht aus.')}
+    </Intro>
+    <div class="grid">
+      {principles.map(([title, text]) => <div class="card rv"><h3>{title}</h3><p>{text}</p></div>)}
+    </div>
+  </section>
+
+  <section class="block wrap" id="relay">
+    <Intro copper eyebrow="Relay" title={t('Your own relay, or none at all.', 'Dein eigenes Relay, oder gar keins.')}>
+      {t('Paired devices reach each other through patina-relay, which you run yourself, or directly in your LAN or WireGuard network. Patina has no preset relay.', 'Gekoppelte Geräte erreichen sich über patina-relay, das du selbst betreibst, oder direkt im LAN oder WireGuard-Netz. Patina hat kein voreingestelltes Relay.')}
+    </Intro>
+    <div class="split">
+      <RelayFigure lang={lang} />
+      <div class="scroll" tabindex="0">
+        <table>
+          <tr><th>{t('The relay operator sees', 'Der Relay-Betreiber sieht')}</th><th>{t('and does not see', 'und sieht nicht')}</th></tr>
+          <tr><td>{t('that a connection with an access key exists, how long, how many bytes', 'dass eine Verbindung mit einem Zugangsschlüssel besteht, wie lange, wie viele Bytes')}</td><td>{t('what is typed or shown: every frame is sealed end to end', 'was getippt oder angezeigt wird: jeder Frame ist Ende-zu-Ende versiegelt')}</td></tr>
+          <tr><td>{t('the IP address while connected (for limits, never logged)', 'die IP-Adresse während der Verbindung (für Limits, nie protokolliert)')}</td><td>{t('which device it is: no device keys, names or fingerprints', 'welches Gerät es ist: keine Geräteschlüssel, Namen oder Fingerabdrücke')}</td></tr>
+          <tr><td>{t('random 16-byte addresses and which of them exchange frames', 'zufällige 16-Byte-Adressen und welche davon Frames austauschen')}</td><td>{t('which address belongs to which device on another relay', 'welche Adresse auf einem anderen Relay zu welchem Gerät gehört')}</td></tr>
+        </table>
+      </div>
+    </div>
+    <div class="grid modes">
+      <div class="card"><h3>{t('Own port', 'Eigener Port')}</h3><p>{t('Recommended. TLS 1.3 with a hybrid post-quantum key exchange and an ML-DSA-87 certificate made fresh at every start; Patina pins the relay identity.', 'Empfohlen. TLS 1.3 mit hybridem Post-Quanten-Schlüsselaustausch und bei jedem Start neuem ML-DSA-87-Zertifikat; Patina pinnt die Relay-Identität.')}</p></div>
+      <div class="card"><h3>{t('Behind a reverse proxy', 'Hinter einem Reverse Proxy')}</h3><p>{t('WebSocket on port 443 with the proxy’s certificate. A proxy without a post-quantum key exchange is refused.', 'WebSocket auf Port 443 mit dem Zertifikat des Proxys. Ein Proxy ohne Post-Quanten-Schlüsselaustausch wird abgelehnt.')}</p></div>
+      <div class="card"><h3>{t('Only inside WireGuard', 'Nur im WireGuard-Netz')}</h3><p>{t('The relay listens on the WireGuard address only, so nobody outside reaches the port.', 'Das Relay lauscht nur auf der WireGuard-Adresse, von außen ist der Port nicht erreichbar.')}</p></div>
+    </div>
+    <a class="more" href={docs('relay.md')}>{t('Relay documentation', 'Relay-Dokumentation')} →</a>
+  </section>
+
+  <section class="block wrap" id="crypto">
+    <Intro eyebrow={t('Cryptography', 'Kryptografie')} title={t('Three key exchanges, two signatures.', 'Drei Schlüsselaustausche, zwei Signaturen.')}>
+      {t('Against attackers who record today and break later with a quantum computer.', 'Gegen Angreifer, die heute mitschneiden und später mit einem Quantencomputer entschlüsseln.')}
+    </Intro>
+    <Kems lang={lang} />
+    <div class="scroll" tabindex="0">
+      <table>
+        <tr><th>{t('Purpose', 'Zweck')}</th><th>{t('Algorithms', 'Verfahren')}</th><th>{t('Note', 'Hinweis')}</th></tr>
+        {algorithms.map(([a, b, c]) => <tr><td>{a}</td><td class="mono">{b}</td><td>{c}</td></tr>)}
+      </table>
+    </div>
+    <p class="note">{t('Many primitives come from the formally verified libcrux; FrodoKEM and SLH-DSA have no verified implementation yet and are checked against official test vectors.', 'Viele Bausteine stammen aus dem formal verifizierten libcrux; für FrodoKEM und SLH-DSA gibt es noch keine verifizierte Implementierung, sie werden gegen offizielle Testvektoren geprüft.')}</p>
+    <a class="more" href={docs('protocol.md')}>{t('Protocol and threat model', 'Protokoll und Bedrohungsmodell')} →</a>
+  </section>
+
+  <section class="block wrap" id="trust">
+    <Intro eyebrow={t('Trust levels', 'Vertrauensstufen')} title={t('Only the target device decides.', 'Nur das Zielgerät entscheidet.')}>
+      {t('Devices are paired once, by QR code or typed code, and both screens must show the same 8 digits. Each side chooses the level of the other.', 'Geräte werden einmal gekoppelt, per QR-Code oder getipptem Code, und beide Bildschirme müssen dieselben 8 Ziffern zeigen. Jede Seite wählt die Stufe der anderen.')}
+    </Intro>
+    <div class="scroll" tabindex="0">
+      <table>
+        <tr><th>{t('Level', 'Stufe')}</th><th>{t('Confirmation', 'Bestätigung')}</th><th>{t('At most', 'Höchstens')}</th></tr>
+        {levels.map(([a, b, c]) => <tr><td>{a}</td><td>{b}</td><td>{c}</td></tr>)}
+      </table>
+    </div>
+    <div class="grid modes">
+      <div class="card"><h3>{t('Security key', 'Sicherheitsschlüssel')}</h3><p>{t('A device can also require the touch of a YubiKey or another FIDO key before every connection.', 'Ein Gerät kann zusätzlich vor jeder Verbindung die Berührung eines YubiKey oder anderen FIDO-Schlüssels verlangen.')}</p></div>
+      <div class="card"><h3>{t('Block and emergency stop', 'Sperren und Not-Aus')}</h3><p>{t('Blocking a device ends its connections at once. The emergency stop ends every remote connection and share.', 'Ein gesperrtes Gerät verliert sofort alle Verbindungen. Der Not-Aus beendet jede Fernverbindung und Freigabe.')}</p></div>
+      <div class="card"><h3>{t('Everything is recorded', 'Alles wird protokolliert')}</h3><p>{t('Pairings, connections, decisions and rights changes go into the evidence log on both sides.', 'Kopplungen, Verbindungen, Entscheidungen und Rechteänderungen landen auf beiden Seiten im Evidence-Log.')}</p></div>
+    </div>
+    <div class="shotwrap"><Shot lang={lang} what={t('Connection request card with fingerprint and “Deny” as default', 'Anfragekarte mit Fingerabdruck und „Ablehnen“ als Vorgabe')} /></div>
+    <a class="more" href={docs('remote-devices.md')}>{t('Pairing and devices', 'Kopplung und Geräte')} →</a>
+  </section>
+
+  <section class="block wrap" id="signatures">
+    <Intro eyebrow={t('Signatures', 'Signaturen')} title={t('Nothing installs unsigned.', 'Nichts wird unsigniert installiert.')}>
+      {t('Every release file carries a minisign signature, the package repositories are signed, and the updater installs nothing without a valid signature.', 'Jede Release-Datei trägt eine minisign-Signatur, die Paket-Repositories sind signiert, und der Updater installiert nichts ohne gültige Signatur.')}
+    </Intro>
+    <pre tabindex="0"><code>minisign -Vm &lt;file&gt; -P {pubkey}</code></pre>
+    <p class="note">{t('Report a vulnerability privately through the Security tab on GitHub.', 'Sicherheitslücken meldest du vertraulich über den Security-Tab auf GitHub.')}</p>
+    <a class="more" href={`${REPO}/blob/main/SECURITY.md`}>SECURITY.md →</a>
+  </section>
+</Base>
+
+<style>
+  .modes, .shotwrap { margin-top: 24px; }
+  .shotwrap { max-width: 720px; }
+  table { margin-top: 20px; min-width: 460px; }
+</style>

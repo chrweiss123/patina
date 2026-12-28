@@ -1,0 +1,59 @@
+---
+import Base from '../../layouts/Base.astro';
+import Intro from '../../components/Intro.astro';
+import Shot from '../../components/Shot.astro';
+import { paths, useLang } from '../../lib/i18n.js';
+import { docs } from '../../lib/repo.js';
+
+export const getStaticPaths = paths;
+const { lang, t } = useLang(Astro.params.lang);
+
+const providers = [
+  [t('On this computer', 'Auf diesem Rechner'), t('Ollama, for example at http://localhost:11434. Plain http is allowed only to your own computer.', 'Ollama, zum Beispiel unter http://localhost:11434. Unverschlüsseltes http geht nur zum eigenen Rechner.')],
+  [t('Your company’s endpoint', 'Endpunkt deiner Firma'), t('Any OpenAI-compatible API you host yourself, over https.', 'Jede selbst betriebene OpenAI-kompatible API, über https.')],
+  [t('A hosted provider', 'Gehosteter Anbieter'), t('OpenAI or another OpenAI-compatible service. The API key is kept in the system keyring.', 'OpenAI oder ein anderer OpenAI-kompatibler Dienst. Der API-Schlüssel liegt im System-Schlüsselbund.')],
+];
+const stages = [
+  ['1', t('Off', 'Aus'), t('The default. No request is made until you switch the assistant on and approve a provider’s URL.', 'Die Vorgabe. Es gibt keine Anfrage, bis du den Assistenten einschaltest und die URL eines Anbieters freigibst.')],
+  ['2', 'Chat', t('Answers about what you attach: the last 100 lines, a command block or a selection. A command in an answer can be put into the input line, never with Enter.', 'Antwortet zu dem, was du anhängst: die letzten 100 Zeilen, einen Befehlsblock oder eine Auswahl. Ein Befehl aus der Antwort kann in die Eingabezeile, nie mit Enter.')],
+  ['3', 'Agent', t('Works on a task in steps: reads files of one folder you choose and proposes read-only commands. Each runs only after you approve it, and output goes back only on your click.', 'Arbeitet eine Aufgabe in Schritten ab: liest Dateien eines gewählten Ordners und schlägt nur lesende Befehle vor. Jeder läuft erst nach deiner Freigabe, Ausgaben gehen nur per Klick zurück.')],
+];
+const rails = [
+  [t('Classification levels', 'Klassifizierungsstufen'), t('Optional. Data only goes to a provider whose level is at least the data’s level; unclassified data counts as the highest.', 'Optional. Daten gehen nur an Anbieter, deren Stufe mindestens so hoch ist; nicht eingestufte Daten gelten als höchste Stufe.')],
+  [t('Redaction', 'Schwärzung'), t('Replaces IP addresses, host names, users, tokens, passwords and your own patterns before sending. On by default for tokens and passwords.', 'Ersetzt IP-Adressen, Hostnamen, Benutzer, Tokens, Passwörter und eigene Muster vor dem Senden. Für Tokens und Passwörter standardmäßig an.')],
+  [t('Visible indicator', 'Sichtbare Anzeige'), t('A pane that is part of a conversation shows “AI mode” in its corner.', 'Ein Pane, das zu einem Gespräch gehört, zeigt „AI mode“ in seiner Ecke.')],
+  [t('Request log', 'Anfrageprotokoll'), t('Time, provider, model, level, size and result of every request, also refused ones. Never the content.', 'Zeit, Anbieter, Modell, Stufe, Größe und Ergebnis jeder Anfrage, auch abgelehnter. Nie der Inhalt.')],
+  [t('Policy', 'Richtlinie'), t('Administrators can forbid the assistant or agent mode, limit providers and force levels and redaction.', 'Administratoren können Assistent oder Agent verbieten, Anbieter begrenzen und Stufen und Schwärzung erzwingen.')],
+];
+---
+<Base lang={lang} title={t('AI assistant – Patina', 'KI-Assistent – Patina')} description={t('Local first AI assistant in the terminal: Ollama or an OpenAI-compatible API, chat and agent mode, classification levels and redaction.', 'KI-Assistent im Terminal, zuerst lokal: Ollama oder eine OpenAI-kompatible API, Chat und Agent, Klassifizierungsstufen und Schwärzung.')}>
+  <section class="block wrap">
+    <Intro level="h1" eyebrow={t('AI assistant', 'KI-Assistent')} title={t('Local first. You decide what it sees.', 'Zuerst lokal. Du entscheidest, was er sieht.')}>
+      {t('It never runs anything on its own, and it sends only what you attach by hand.', 'Er führt nie etwas von selbst aus und sendet nur, was du selbst anhängst.')}
+    </Intro>
+    <div class="grid wide">
+      {providers.map(([title, text]) => <div class="card rv"><h2>{title}</h2><p>{text}</p></div>)}
+    </div>
+  </section>
+  <section class="block wrap">
+    <Intro eyebrow={t('Stages', 'Stufen')} title={t('As much as you allow.', 'So viel, wie du erlaubst.')} />
+    <div class="grid wide">
+      {stages.map(([n, title, text]) => <div class="card rv"><p class="eyebrow">{n}</p><h3>{title}</h3><p>{text}</p></div>)}
+    </div>
+    <div class="shotwrap rv"><Shot lang={lang} what={t('Agent run with approval dialog', 'Agent-Lauf mit Freigabedialog')} /></div>
+  </section>
+  <section class="block wrap">
+    <Intro eyebrow={t('Guard rails', 'Leitplanken')} title={t('Optional, never forced on you.', 'Optional, ohne Zwang.')}>
+      {t('Levels and redaction protect what Patina sends. They cannot check what you type into the question beyond the redaction patterns.', 'Stufen und Schwärzung schützen, was Patina sendet. Was du selbst in die Frage tippst, prüfen sie nur anhand der Schwärzungsmuster.')}
+    </Intro>
+    <div class="grid">
+      {rails.map(([title, text]) => <div class="card rv"><h3>{title}</h3><p>{text}</p></div>)}
+    </div>
+    <a class="more" href={docs('ai-assistant.md')}>{t('Assistant documentation', 'Dokumentation des Assistenten')} →</a><br />
+    <a class="more" href={docs('ai-agent.md')}>{t('Agent documentation', 'Dokumentation des Agenten')} →</a>
+  </section>
+</Base>
+
+<style>
+  .shotwrap { max-width: 860px; margin: 24px auto 0; }
+</style>

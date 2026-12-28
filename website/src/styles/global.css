@@ -110,7 +110,6 @@ td { color: var(--muted); }
 .prose li + li { margin-top: 6px; }
 .prose ul { padding-left: 20px; }
 .prose strong { color: var(--text); }
-.prose input[type='checkbox'] { accent-color: var(--teal); margin-right: 6px; }
 
 /* Figures */
 figure { margin: 0; }

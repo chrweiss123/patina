@@ -1,0 +1,65 @@
+---
+import Base from '../../layouts/Base.astro';
+import Intro from '../../components/Intro.astro';
+import Install from '../../components/Install.astro';
+import { paths, useLang } from '../../lib/i18n.js';
+import { REPO, docs, pubkey, fingerprint, version } from '../../lib/repo.js';
+
+export const getStaticPaths = paths;
+const { lang, t } = useLang(Astro.params.lang);
+
+const files = [
+  ['Ubuntu, Debian', `sudo apt install ./patina_${version}_amd64.deb`],
+  ['Fedora, AlmaLinux, RHEL', `sudo dnf install ./patina-${version}-1.x86_64.rpm`],
+  ['Arch, CachyOS', `sudo pacman -U ./patina-${version}-1-x86_64.pkg.tar.zst`],
+  ['Arch, CachyOS (AUR)', 'yay -S patina-bin'],
+  ['AppImage', `chmod +x Patina-${version}-x86_64.AppImage`],
+];
+const updates = [
+  [t('Package repository or AUR', 'Paket-Repository oder AUR'), t('Patina only shows a notice; your package manager updates it.', 'Patina zeigt nur einen Hinweis; deine Paketverwaltung aktualisiert.')],
+  ['.deb, .rpm, .pkg.tar.zst', t('Installed with your system password after Patina has checked signature, release and format again as root.', 'Installation mit Systempasswort, nachdem Patina Signatur, Release und Format als Root erneut geprüft hat.')],
+  ['AppImage', t('The file is replaced.', 'Die Datei wird ersetzt.')],
+];
+---
+<Base lang={lang} title={t('Install – Patina', 'Installation – Patina')} description={t('Install Patina from the signed apt, dnf and pacman repositories, a package or the AppImage, and verify the minisign signature.', 'Patina aus den signierten apt-, dnf- und pacman-Repositories, als Paket oder AppImage installieren und die minisign-Signatur prüfen.')}>
+  <section class="block wrap">
+    <Intro level="h1" center eyebrow={t('Install', 'Installation')} title={t('Pick your system.', 'Wähle dein System.')}>
+      {t('x86_64. Ubuntu 22.04+, Debian 12+, current Fedora, AlmaLinux 9+, Arch and CachyOS. A graphics driver (Vulkan or OpenGL) and Wayland or X11 are needed.', 'x86_64. Ubuntu 22.04+, Debian 12+, aktuelles Fedora, AlmaLinux 9+, Arch und CachyOS. Nötig sind ein Grafiktreiber (Vulkan oder OpenGL) und Wayland oder X11.')}
+    </Intro>
+    <Install lang={lang} />
+  </section>
+  <section class="block wrap">
+    <Intro eyebrow={t('Single package', 'Einzelpaket')} title={t('Or take a file from the release.', 'Oder nimm eine Datei aus dem Release.')}>
+      {t('Current release:', 'Aktuelles Release:')} <a href={`${REPO}/releases/tag/v${version}`}>{version}</a>
+    </Intro>
+    <div class="scroll" tabindex="0">
+      <table>
+        <tr><th>{t('System', 'System')}</th><th>{t('Command', 'Befehl')}</th></tr>
+        {files.map(([s, c]) => <tr><td>{s}</td><td><code>{c}</code></td></tr>)}
+      </table>
+    </div>
+  </section>
+  <section class="block wrap" id="verify">
+    <Intro eyebrow={t('Verify', 'Prüfen')} title={t('Check the signature first.', 'Erst die Signatur prüfen.')}>
+      {lang === 'de'
+        ? <>Lade zu jeder Datei die passende <code>.minisig</code> und prüfe mit <a href="https://jedisct1.github.io/minisign/">minisign</a>. „Signature and comment signature verified“ muss erscheinen.</>
+        : <>Download the matching <code>.minisig</code> with every file and check it with <a href="https://jedisct1.github.io/minisign/">minisign</a>. It must say “Signature and comment signature verified”.</>}
+    </Intro>
+    <pre tabindex="0"><code>minisign -Vm &lt;file&gt; -P {pubkey}</code></pre>
+    <p class="note">{t('The package repositories are signed with their own key, fingerprint:', 'Die Paket-Repositories sind mit einem eigenen Schlüssel signiert, Fingerabdruck:')} <code>{fingerprint}</code></p>
+  </section>
+  <section class="block wrap" id="updates">
+    <Intro eyebrow={t('Updates', 'Updates')} title={t('Signed, and only when you click.', 'Signiert und nur auf deinen Klick.')}>
+      {t('On start and every 24 hours Patina asks GitHub for a newer version and shows a notice. Nothing is downloaded until you click “Update now”. You can switch the check off.', 'Beim Start und alle 24 Stunden fragt Patina bei GitHub nach einer neueren Version und zeigt einen Hinweis. Geladen wird erst, wenn du auf „Jetzt aktualisieren“ klickst. Die Prüfung lässt sich abschalten.')}
+    </Intro>
+    <div class="grid wide">
+      {updates.map(([title, text]) => <div class="card rv"><h3>{title}</h3><p>{text}</p></div>)}
+    </div>
+    <a class="more" href={docs('install.md')}>{t('Installation documentation', 'Installationsdoku')} →</a><br />
+    <a class="more" href={docs('building.md')}>{t('Build from source', 'Aus dem Quellcode bauen')} →</a>
+  </section>
+</Base>
+
+<style>
+  table { min-width: 460px; }
+</style>

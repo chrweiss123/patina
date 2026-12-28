@@ -1,0 +1,19 @@
+---
+import Base from '../../layouts/Base.astro';
+import Intro from '../../components/Intro.astro';
+import { paths, useLang } from '../../lib/i18n.js';
+import { repoLinks } from '../../lib/repo.js';
+import { compiledContent } from '../../../../CHANGELOG.md';
+
+export const getStaticPaths = paths;
+const { lang, t } = useLang(Astro.params.lang);
+const html = repoLinks(await compiledContent());
+---
+<Base lang={lang} title="Changelog – Patina" description={t('All notable changes to Patina, newest first.', 'Alle wichtigen Änderungen an Patina, neueste zuerst.')}>
+  <section class="block wrap">
+    <Intro level="h1" eyebrow="Changelog" title={t('What changed.', 'Was sich geändert hat.')}>
+      {t('Taken from CHANGELOG.md in the repository at build time.', 'Beim Bauen aus der CHANGELOG.md des Repositories übernommen, im englischen Original.')}
+    </Intro>
+    <div class="prose" lang="en" set:html={html} />
+  </section>
+</Base>
