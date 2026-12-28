@@ -167,7 +167,8 @@ A short tour: [First steps](docs/getting-started.md). More in
   – [Windows](docs/windows.md), [Saved layouts](docs/layouts.md),
   [Session](docs/session.md)
 - **Hosts:** quick picker, host lists pasted from anywhere, host notes –
-  [Hosts](docs/hosts.md)
+  [Hosts](docs/hosts.md); host info (2.1) with Markdown notes, levels and
+  documentation links per host, pattern or group – [Host info](docs/host-info.md)
 - **Broadcast:** to chosen panes across tabs and windows, saved selections,
   output comparison, group actions – [Groups and broadcast](docs/broadcast.md),
   [Live hosts](docs/live-hosts.md)
@@ -191,7 +192,7 @@ A short tour: [First steps](docs/getting-started.md). More in
   [file browser](docs/file-browser.md) over SFTP and a [host cockpit](docs/host-cockpit.md)
 - **Clipboard history** (2.1): Patina's own recent copies, in memory only,
   without secrets – [Clipboard history](docs/clipboard-history.md)
-- **Team library** (2.0): snippets, runbooks, host lists and rules shared
+- **Team library** (2.0): snippets, runbooks, host lists, rules and host info shared
   with your team through a git repository, fetched and published only on your
   click, every change reviewed before it applies – [Team library](docs/team-library.md)
 - **AI assistant** (2.0, off by default): [chat](docs/ai-assistant.md)

@@ -83,6 +83,8 @@ pub struct Row {
     pub sources: String,
     /// Its subtitle and badge (from the first of its sources that gave some; plugin API 3).
     pub extra: Option<hosts::extra::Extra>,
+    /// The host info that fits it (see `host_info_app.rs`).
+    pub info: Vec<crate::host_info::Entry>,
 }
 
 /// The panel's state in one window.
@@ -170,6 +172,7 @@ fn rows_of(hosts: Vec<Host>, extras: &hosts::extra::Extras) -> Vec<Row> {
                     sources: label,
                     extra: extra.cloned(),
                     host,
+                    info: Vec::new(),
                 });
             }
         }
@@ -262,6 +265,8 @@ impl App {
                 state.errors.push(error);
             }
         }
+        self.cockpit_info_refresh();
+        let state = &mut self.w.cockpit;
         state.refilter();
         state.selected = highlighted
             .and_then(|host| {
@@ -276,6 +281,27 @@ impl App {
         }
         let first = self.w.cockpit.shown.len().min(AUTO_CHECKS);
         Task::batch((0..first).map(|index| self.cockpit_check(index, false)))
+    }
+
+    /// The host info of every row of the panel in every window, after the hosts or the host
+    /// info changed.
+    pub(crate) fn cockpit_info_refresh(&mut self) {
+        use crate::host_info;
+        let lists = if host_info::needs_lists(&self.host_info) {
+            hosts::lists::saved()
+        } else {
+            Vec::new()
+        };
+        let entries = std::sync::Arc::clone(&self.host_info);
+        for win in self.windows_mut() {
+            for row in &mut win.cockpit.rows {
+                let target = crate::host_info_app::host_target(&row.host.name);
+                row.info = host_info::matching(&entries, &target, &lists)
+                    .into_iter()
+                    .cloned()
+                    .collect();
+            }
+        }
     }
 
     /// Starts the check of the shown row `index` on a background thread; with `ssh_g` the
@@ -544,6 +570,14 @@ fn host_row<'a>(state: &'a State, index: usize, item: &'a Row) -> Element<'a, Me
     {
         top = top.push(overlay::tag(badge, crate::picker::severity_kind(severity)));
     }
+    if let Some(first) = item.info.first() {
+        top = top.push(match first.level {
+            crate::host_info::Level::Info => overlay::tag(tr("Info"), theme::PillKind::Info),
+            crate::host_info::Level::Warning => {
+                overlay::tag(tr("Warning"), theme::PillKind::Copper)
+            }
+        });
+    }
     let mut label = column![
         top.push(text(status).size(dim::font_small()).color(color)),
         text(detail)
@@ -588,6 +622,10 @@ fn host_row<'a>(state: &'a State, index: usize, item: &'a Row) -> Element<'a, Me
             ));
         }
         _ => {}
+    }
+    // The host card: its notes and documentation links.
+    if !item.info.is_empty() {
+        parts.push(crate::host_info_app::entries_view(&item.info));
     }
     parts.push(
         row![

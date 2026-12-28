@@ -1,0 +1,23 @@
+version = 1
+
+[[info]]
+name = "Web servers"
+hosts = ["web-*", "web01"]
+lists = ["Production"]
+level = "warning"
+text = '''
+# Maintenance
+Tuesdays **6:00**, ask `#ops` *first*.
+- [Restart](https://wiki.example.org/web/restart)
+2. Check the [bad](file:///etc/passwd) one
+
+```
+systemctl status nginx
+```
+'''
+links = ["Wiki https://wiki.example.org/web", "https://docs.example.org/web"]
+
+[[info]]
+name = "DB"
+lists = ["Databases"]
+text = "Backups at 3:00\nsecond line"

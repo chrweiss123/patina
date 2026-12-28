@@ -68,6 +68,7 @@ mod patina {
     pub mod graphics;
     pub mod group;
     pub mod guard;
+    pub mod host_info;
     pub mod hostcopy;
     pub mod hostdialog;
     pub mod hostedit;
@@ -279,7 +280,7 @@ pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
 pub use ioc_lists::ioc_list;
 pub use keyboard::kitty_keys;
-pub use library_files::{library_conflict, library_manifest};
+pub use library_files::{host_info, library_conflict, library_manifest};
 pub use link::{link_handshake, link_pairing, link_protocol};
 pub use plugin_files::{
     plugin_archive, plugin_fetch, plugin_index, plugin_manifest, plugin_output, plugin_settings,

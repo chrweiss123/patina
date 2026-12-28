@@ -312,6 +312,11 @@ fn plugin_store() {
 }
 
 #[test]
+fn host_info() {
+    run("host_info", patina_fuzz::host_info);
+}
+
+#[test]
 fn library_manifest() {
     run("library_manifest", patina_fuzz::library_manifest);
 }

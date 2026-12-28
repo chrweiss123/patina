@@ -70,6 +70,8 @@ pub enum Message {
     AiLevel(PaneId),
     /// "Share pane…" (or the pane's share, while it is shared) in the remote access panel.
     Share(PaneId),
+    /// "Open documentation": the documentation links of the pane's host info.
+    Docs(PaneId),
 }
 
 /// The entries for a pane's scrollback (saving, opening, bookmarks); only while no full-screen
@@ -205,6 +207,8 @@ pub struct State {
     pub vpn: Option<(PaneId, bool)>,
     /// The clicked pane and whether it is shared, while sharing is allowed ("Share pane…").
     pub share: Option<(PaneId, bool)>,
+    /// The clicked pane, when its host info has documentation links ("Open documentation").
+    pub docs: Option<PaneId>,
     /// What is set up, for the entries left out without it.
     pub setup: Setup,
     /// The entries the user hid (Settings → Extras → Context menu).
@@ -234,6 +238,7 @@ impl State {
             watch: None,
             vpn: None,
             share: None,
+            docs: None,
             setup: Setup::default(),
             hidden: Hidden::NONE,
         }
@@ -512,6 +517,13 @@ pub const ENTRIES: &[EntryDef] = &[
         Some("Only while the system policy allows sharing"),
     ),
     def(
+        "docs",
+        "Open documentation",
+        Place::Pane,
+        Elsewhere::Palette("host:docs"),
+        Some("Only when the host info of the pane has links"),
+    ),
+    def(
         "block.copy_command",
         "Copy command",
         Place::Block,
@@ -667,6 +679,7 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::AiLevel(_) => Some("ai_level"),
         Message::Vpn(_) => Some("vpn"),
         Message::Share(_) => Some("share"),
+        Message::Docs(_) => Some("docs"),
     }
 }
 
@@ -903,6 +916,13 @@ pub fn extras(state: &State) -> Vec<Extra> {
             },
             glyph: Glyph::Broadcast,
             message: Message::Share(pane),
+        });
+    }
+    if let (Some(pane), false) = (state.docs, state.block_only) {
+        extras.push(Extra {
+            label: "Open documentation",
+            glyph: Glyph::List,
+            message: Message::Docs(pane),
         });
     }
     if state.setup.plugin_commands && !state.block_only {
