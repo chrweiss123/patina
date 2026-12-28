@@ -266,7 +266,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
     if let Some(review) = &state.review {
         sections.push(section(
             Some(tr("Changes from the library")),
-            review_rows(review),
+            review_rows(review, state.busy.is_none()),
         ));
     }
     if let Some(outgoing) = &state.outgoing {
@@ -375,6 +375,8 @@ fn library_row<'a>(state: &'a State, library: &'a Row, usable: bool) -> Element<
 }
 
 fn items_rows<'a>(state: &'a State, library: &'a Row) -> Element<'a, Message> {
+    // A job may change the library's items: nothing is added or copied meanwhile.
+    let idle = state.busy.is_none();
     let mut rows = column![].spacing(dim::space_xs());
     if library.items.is_empty() {
         rows = rows.push(muted(tr("No items from this library here yet.").to_owned()));
@@ -390,7 +392,7 @@ fn items_rows<'a>(state: &'a State, library: &'a Row) -> Element<'a, Message> {
                 button_of(
                     tr("Make a local copy"),
                     ButtonKind::Secondary,
-                    Some(act(Request::Copy(library.id.clone(), item.path.clone()))),
+                    idle.then(|| act(Request::Copy(library.id.clone(), item.path.clone()))),
                 ),
             ]
             .spacing(dim::space_m())
@@ -411,14 +413,18 @@ fn items_rows<'a>(state: &'a State, library: &'a Row) -> Element<'a, Message> {
             .enumerate()
             .map(|(index, candidate)| (index, candidate.label()))
             .collect();
-        let chosen = state.candidates.get(state.pick).map(|candidate| {
-            act(Request::Share(
-                library.id.clone(),
-                candidate.kind,
-                candidate.name.clone(),
-                candidate.plugin.clone(),
-            ))
-        });
+        let chosen = state
+            .candidates
+            .get(state.pick)
+            .filter(|_| idle)
+            .map(|candidate| {
+                act(Request::Share(
+                    library.id.clone(),
+                    candidate.kind,
+                    candidate.name.clone(),
+                    candidate.plugin.clone(),
+                ))
+            });
         rows = rows.push(row_label(tr("Add to this library")));
         rows = rows.push(
             row![
@@ -432,7 +438,8 @@ fn items_rows<'a>(state: &'a State, library: &'a Row) -> Element<'a, Message> {
     rows.into()
 }
 
-fn review_rows(review: &ReviewView) -> Vec<Element<'_, Message>> {
+/// `idle`: no job runs (while one does, the review cannot be changed).
+fn review_rows(review: &ReviewView, idle: bool) -> Vec<Element<'_, Message>> {
     let mut rows: Vec<Element<'_, Message>> = vec![muted(fill(
         tr("From “{name}”. Nothing changes here until you apply it."),
         &[("name", &review.library)],
@@ -461,7 +468,8 @@ fn review_rows(review: &ReviewView) -> Vec<Element<'_, Message>> {
                 ButtonKind::Secondary
             }
         };
-        let choose = |choice: Choice| Some(act(Request::Choose(conflict.path.clone(), choice)));
+        let choose =
+            |choice: Choice| idle.then(|| act(Request::Choose(conflict.path.clone(), choice)));
         rows.push(
             column![
                 text(format!(
@@ -503,12 +511,12 @@ fn review_rows(review: &ReviewView) -> Vec<Element<'_, Message>> {
             button_of(
                 tr("Discard"),
                 ButtonKind::Secondary,
-                Some(act(Request::Discard))
+                idle.then(|| act(Request::Discard))
             ),
             button_of(
                 tr("Apply"),
                 ButtonKind::Primary,
-                ready.then(|| act(Request::Apply))
+                (ready && idle).then(|| act(Request::Apply))
             ),
         ]
         .spacing(dim::space_m())

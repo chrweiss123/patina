@@ -950,3 +950,143 @@ fn the_page_reads_the_own_items_off_the_window_thread() {
         page(&a).candidates
     );
 }
+
+/// A library "ops" and what its fetch found: the snippet "Disk" (`df -h`).
+fn fetched_disk() -> (Library, Fetched, String) {
+    let library = Library {
+        version: store::VERSION,
+        id: "ops".into(),
+        name: "Ops".into(),
+        ..Library::default()
+    };
+    let path = layout::free_path(Kind::Snippet, "Disk", None, |_| false).unwrap();
+    let text = items::render(&Item::Snippet(snippet("Disk", "df -h")));
+    let files = Files {
+        files: [(path.clone(), text.into_bytes())].into(),
+        skipped: 0,
+        paths: [path.clone()].into(),
+    };
+    let fetched = Fetched {
+        commit: Some("c1".into()),
+        files,
+    };
+    (library, fetched, path)
+}
+
+#[test]
+fn compare_and_apply_work_on_data_alone() {
+    let (library, fetched, path) = fetched_disk();
+    let tracked = BTreeSet::new();
+    let local =
+        |snippets: Vec<Snippet>| Local::read(Snippets { list: snippets }, vec![], None, None, None);
+    // Nothing here yet: the snippet comes in.
+    let review = compare("ops", &library, &tracked, &fetched, &local(vec![])).unwrap();
+    assert_eq!(review.plan.incoming.len(), 1);
+    assert!(review.needs_manifest);
+    let Applied::Done(done) = apply(review, &library, &tracked, local(vec![]), false) else {
+        panic!("applied");
+    };
+    let snippets = done.written.snippets.expect("handed on");
+    assert_eq!(snippets.get("Disk").unwrap().text, "df -h");
+    assert_eq!(done.items[&path].local, "Disk");
+    assert_eq!(done.review.commit.as_deref(), Some("c1"));
+    // An own "Disk" of another text is a conflict: nothing applies without a choice, "Keep
+    // mine" leaves it as it is.
+    let own = || local(vec![snippet("Disk", "df -i")]);
+    let mut review = compare("ops", &library, &tracked, &fetched, &own()).unwrap();
+    assert_eq!(review.plan.conflicts.len(), 1);
+    assert!(matches!(
+        apply(review.clone(), &library, &tracked, own(), false),
+        Applied::Unresolved
+    ));
+    review.choices.insert(path.clone(), Choice::Mine);
+    let Applied::Done(done) = apply(review, &library, &tracked, own(), false) else {
+        panic!("applied");
+    };
+    assert!(done.written.snippets.is_none());
+    // An own edit after the compare: compared again, the user checks once more.
+    let review = compare("ops", &library, &tracked, &fetched, &local(vec![])).unwrap();
+    let edited = local(vec![snippet("Disk", "df -hT")]);
+    let Applied::Changed(again) = apply(review, &library, &tracked, edited, false) else {
+        panic!("compared again");
+    };
+    assert_eq!(again.plan.conflicts.len(), 1);
+}
+
+#[test]
+fn an_apply_runs_once_off_the_window_thread_and_never_overwrites_newer_items() {
+    if no_git() {
+        return;
+    }
+    let dir = TempDir::new();
+    let mut a = app(&dir, "a");
+    a.library.run_now = false;
+    let (library, fetched, _) = fetched_disk();
+    a.library.libraries.push(library.clone());
+    let tracked = BTreeSet::new();
+    let compared = Compared {
+        review: compare("ops", &library, &tracked, &fetched, &a.library_local()),
+        unreadable: 0,
+    };
+    // The fetch comes back: the compare runs off the window's thread.
+    a.library.busy = Some("ops".into());
+    let _ = a.library_message(Msg::Fetched {
+        id: "ops".into(),
+        purpose: Purpose::Fetch,
+        result: Arc::new(Ok(fetched)),
+    });
+    assert_eq!(a.library.busy.as_deref(), Some("ops"));
+    assert!(a.library.review.is_none());
+    assert_eq!(status(&a, "ops"), "Comparing…");
+    let _ = a.library_message(Msg::Compared {
+        id: "ops".into(),
+        purpose: Purpose::Fetch,
+        result: Arc::new(Ok(compared)),
+    });
+    assert_eq!(a.library.busy, None);
+    let review = a.library.review.clone().expect("the review is shown");
+    let _ = a.library_request(Request::Apply);
+    // What the job reads at its start.
+    let local = a.library_local();
+    assert_eq!(a.library.busy.as_deref(), Some("ops"));
+    let page = |a: &App| a.settings_dialog.as_ref().unwrap().library.clone();
+    assert_eq!(
+        page(&a).busy.as_deref(),
+        Some("ops"),
+        "the page shows it works"
+    );
+    // While it runs nothing starts twice and the review stays as it is.
+    let _ = a.library_request(Request::Apply);
+    let _ = a.library_request(Request::Discard);
+    let _ = a.library_request(Request::Fetch("ops".into()));
+    assert!(a.library.review.is_some());
+    assert_eq!(status(&a, "ops"), "Applying…");
+    // The user adds a snippet meanwhile.
+    a.settings.snippets.list.push(snippet("Uptime", "uptime"));
+    let mine = a.settings.snippets.clone();
+    let result = Arc::new(Ok(apply(review, &library, &tracked, local, false)));
+    let applied = |id: &str| Msg::Applied {
+        id: id.into(),
+        auto: None,
+        result: result.clone(),
+    };
+    // A result for another library waits for nothing.
+    let _ = a.library_message(applied("other"));
+    assert_eq!(a.library.busy.as_deref(), Some("ops"));
+    // The result arrives: the newer snippets stay, the library's comes with the next fetch.
+    let _ = a.library_message(applied("ops"));
+    assert_eq!(a.library.busy, None);
+    assert!(a.library.review.is_none());
+    assert_eq!(a.settings.snippets, mine);
+    assert!(a.library.libraries[0].items.is_empty());
+    assert_eq!(a.library.libraries[0].commit.as_deref(), Some("c1"));
+    assert!(
+        status(&a, "ops").contains("fetch again"),
+        "{}",
+        status(&a, "ops")
+    );
+    // Delivered once more, it is stale and changes nothing.
+    a.settings.snippets.list.clear();
+    let _ = a.library_message(applied("ops"));
+    assert!(a.settings.snippets.list.is_empty());
+}

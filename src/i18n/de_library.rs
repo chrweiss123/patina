@@ -107,6 +107,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Check what will be published.", "Prüfe, was veröffentlicht wird."),
     ("Up to date.", "Auf dem neuesten Stand."),
     ("Publishing…", "Veröffentliche …"),
+    ("Comparing…", "Vergleiche …"),
+    ("Applying…", "Übernehme …"),
+    (
+        "Some of your items changed meanwhile and stay as they are: fetch again.",
+        "Einige deiner Einträge haben sich inzwischen geändert und bleiben, wie sie sind: Rufe erneut ab.",
+    ),
     ("Nothing was changed.", "Es wurde nichts geändert."),
     ("Nothing was published.", "Es wurde nichts veröffentlicht."),
     (

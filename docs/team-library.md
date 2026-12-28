@@ -51,6 +51,10 @@ with the name of one of your own items. For each conflict choose:
 
 "Apply" is only possible once every conflict has a choice. "Discard" changes nothing.
 
+Patina stays usable while it fetches, compares and applies; the library's buttons wait
+until it is done. A snippet, rule or host list you change here while an apply runs keeps
+your change: the library's version comes again with the next fetch.
+
 ## Publishing
 
 First add your own items: "Items" on a library, then "Add to this library". They go
