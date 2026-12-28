@@ -17,6 +17,7 @@ pub mod endpoint;
 pub mod links;
 pub mod outgoing;
 pub mod page;
+pub mod pair_direct;
 pub mod policy;
 pub mod pool;
 pub mod relay;

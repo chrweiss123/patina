@@ -208,4 +208,42 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Longest guest access", "Längster Gastzugang"),
     ("No guests", "Keine Gäste"),
     ("{minutes} min", "{minutes} Min."),
+    // Pairing directly (LAN, WireGuard)
+    ("Pair directly", "Direkt koppeln"),
+    (
+        "Without a relay, on the LAN or WireGuard: this device shows a code and listens on the approved addresses of the direct path until the pairing ends.",
+        "Ohne Relay, im LAN oder über WireGuard: Dieses Gerät zeigt einen Code und lauscht auf den freigegebenen Adressen des Direktwegs, bis die Kopplung endet.",
+    ),
+    (
+        "Without a relay, on the LAN or WireGuard: add an address to listen on under “Direct path” first.",
+        "Ohne Relay, im LAN oder über WireGuard: Trage zuerst unter „Direktweg“ eine Adresse zum Lauschen ein.",
+    ),
+    (
+        "Address of the other device, only to pair directly (192.168.1.20:7450)",
+        "Adresse des anderen Geräts, nur zum direkten Koppeln (192.168.1.20:7450)",
+    ),
+    (
+        "Enter the address with its port, such as 192.168.1.20:7450 or [fd00::2]:7450.",
+        "Gib die Adresse mit Port ein, etwa 192.168.1.20:7450 oder [fd00::2]:7450.",
+    ),
+    (
+        "… and one of these addresses as the other device's address:",
+        "… und eine dieser Adressen als Adresse des anderen Geräts:",
+    ),
+    (
+        "Too many direct pairings failed. Wait a few minutes or pair through a relay.",
+        "Zu viele direkte Kopplungen sind fehlgeschlagen. Warte einige Minuten oder kopple über ein Relay.",
+    ),
+    (
+        "The direct pairing could not listen on any approved address of the direct path.",
+        "Die direkte Kopplung konnte auf keiner freigegebenen Adresse des Direktwegs lauschen.",
+    ),
+    (
+        "This is not an address of a single device with a port.",
+        "Das ist keine Adresse eines einzelnen Geräts mit Port.",
+    ),
+    (
+        "The other device could not be reached on the direct path.",
+        "Das andere Gerät war über den Direktweg nicht erreichbar.",
+    ),
 ];

@@ -1264,7 +1264,11 @@ the network.
   string on both screens. The digits use commit-then-reveal (Vaudenay's
   SAS-MCA, as in ZRTP): a man in the middle who knows the code gets both
   screens to match only with a chance of 10⁻⁸ per attempt. Pairing meets on a
-  relay both devices registered; the direct path is not used for it.
+  relay both devices registered, or, when the user starts it, directly: the
+  showing device listens on its approved direct addresses (the same checks as
+  the direct path) for one connection, at most 10 minutes, and the other
+  device connects to the address the user typed. A silent connection ends the
+  attempt after 30 seconds; 3 failures within 10 minutes stop new listeners.
 - **Relays.** A relay is untrusted for content (see above). Patina contacts
   only the relays the user registered or the system policy presets, never one
   on its own. The relay's hybrid identity is pinned from the invitation link,
