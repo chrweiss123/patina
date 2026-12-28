@@ -1190,6 +1190,19 @@ impl State {
         self.reveal.take()
     }
 
+    /// A drag of the panel ends without being saved (the dialog moved to another window, whose
+    /// pointer positions would move it from the old one's).
+    pub fn stop_drag(&mut self) {
+        self.dragging = None;
+        self.place = None;
+    }
+
+    /// A drag of the panel is in progress.
+    #[cfg(test)]
+    pub fn dragging(&self) -> bool {
+        self.dragging.is_some()
+    }
+
     /// Whether `feature` is set up, so its options show.
     pub fn ready(&self, feature: settings_index::Feature) -> bool {
         match feature {

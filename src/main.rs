@@ -4660,6 +4660,9 @@ impl App {
         if self.settings_window != Some(self.w.key) {
             focus::clear(focus::Scope::Settings);
             self.settings_window = Some(self.w.key);
+            if let Some(dialog) = &mut self.settings_dialog {
+                dialog.stop_drag();
+            }
         }
         if self.settings_dialog.is_none() {
             focus::clear(focus::Scope::Settings);
@@ -12833,6 +12836,21 @@ mod tests {
 
     fn escape(app: &mut App) {
         let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
+    }
+
+    #[test]
+    fn a_drag_of_the_settings_dialog_ends_when_it_moves_to_another_window() {
+        let mut app = app();
+        app.open_settings();
+        let _ = app.settings_message(settings_ui::Message::DragStart(settings_ui::Drag::Move));
+        assert!(app.settings_dialog.as_ref().unwrap().dragging());
+        // Opened again in the same window: the drag goes on.
+        app.open_settings();
+        assert!(app.settings_dialog.as_ref().unwrap().dragging());
+        // Opened from another window: the dialog moves there without the drag.
+        app.settings_window = Some(WinKey(app.w.key.0 + 1));
+        app.open_settings();
+        assert!(!app.settings_dialog.as_ref().unwrap().dragging());
     }
 
     #[test]
