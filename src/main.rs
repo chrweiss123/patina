@@ -1106,6 +1106,9 @@ struct App {
     compare: compare_app::Compare,
     /// The watches of watch mode, by pane (see `watch_app.rs`).
     watches: watch_app::Watches,
+    /// The Git info's timer is wanted: something happened since its last look found nothing
+    /// to do (see `git_app.rs`).
+    git_look: bool,
     /// The password filler's offer and keyring (see `password_app.rs`).
     passwords: password_app::Passwords,
     /// Opens a web address; the real one starts the browser, tests put a fake in its place.
@@ -1922,6 +1925,7 @@ impl App {
             editor_history,
             compare: compare_app::Compare::default(),
             watches: watch_app::Watches::new(),
+            git_look: true,
             passwords: password_app::Passwords::default(),
             link_opener: links::open,
             palette_mru: palette::Mru::default(),
@@ -3115,6 +3119,7 @@ impl App {
         };
         self.make_acting(target);
         focus::set_window(self.w.key.0);
+        self.git_note(&message);
         let acting = self.w.key;
         self.sync_header_pills();
         // What the work started now answers belongs to this window, whichever is current then.

@@ -4,8 +4,9 @@
 //!
 //! The folder is the shell's working directory as the kernel knows it (`/proc/<pid>/cwd`, as for
 //! new panes): it is right also without a prompt that reports it (OSC 7, which Patina does not
-//! read). A timer looks at the panes of the visible tabs every [`TICK`]: a pane whose folder
-//! changed, or in which a command ended since the last look, is read again on a background
+//! read). A timer looks at the panes of the visible tabs every [`TICK`], but only while something
+//! happened since a look found nothing to do (an idle window wakes up for nothing): a pane whose
+//! folder changed, or in which a command ended since the last look, is read again on a background
 //! thread (`git_info::read`, read-only commands only), at most once per [`MIN_GAP`] and never
 //! twice at the same time. Host panes, tmux panes, tunnel consoles and panes with ssh or tsh in
 //! the foreground (or a prompt of another host) are never looked at: their folder is not the
@@ -93,12 +94,32 @@ impl Pane {
 }
 
 impl App {
-    /// The timer of the Git info: only while it is switched on and git is there.
+    /// Whether the Git info needs its timer: it is switched on and something happened since the
+    /// last look found nothing to do. A folder only changes when the shell does something, and
+    /// that always brings a message (output, a key, a command's end, a tab switch).
+    pub(crate) fn git_ticking(&self) -> bool {
+        self.settings.terminal.git_info && self.git_look
+    }
+
+    /// The timer of the Git info: only while it is wanted and git is there.
     pub(crate) fn git_subscription(&self) -> Subscription<Message> {
-        if self.settings.terminal.git_info && git_info::git_program().is_some() {
+        if self.git_ticking() && git_info::git_program().is_some() {
             Subscription::run(ticks)
         } else {
             Subscription::none()
+        }
+    }
+
+    /// Every message but the idle timers' may have changed what the next look finds.
+    pub(crate) fn git_note(&mut self, message: &Message) {
+        if !matches!(
+            message,
+            Message::Git(Msg::Tick)
+                | Message::Housekeeping
+                | Message::SchemeTick
+                | Message::BlinkTick
+        ) {
+            self.git_look = true;
         }
     }
 
@@ -145,6 +166,7 @@ impl App {
         }
         let metrics = self.metrics;
         let mut reads = Vec::new();
+        let mut pending = false;
         for win in self.windows_mut() {
             let Some(tab) = win.tabs.get_mut(win.active) else {
                 continue;
@@ -166,10 +188,13 @@ impl App {
                     pane.git.due = false;
                     pane.git.running = true;
                     pane.git.last = Some(now);
-                    reads.push((pane.id, cwd));
+                    reads.push((pane.id, cwd.clone()));
                 }
+                // A read runs or had to wait for the gap: the next look is needed.
+                pending |= pane.git.running || pane.git.due || pane.git.cwd.as_ref() != Some(&cwd);
             }
         }
+        self.git_look = pending;
         Task::batch(reads.into_iter().map(|(pane, cwd)| {
             let dir = cwd.clone();
             Task::perform(
@@ -400,6 +425,38 @@ mod tests {
         app.settings.terminal.git_info = false;
         app.sync_git_info();
         assert!(app.focused().git_info().is_none());
+    }
+
+    #[test]
+    fn the_timer_runs_only_after_something_happened() {
+        let mut app = crate::test_env::app();
+        let id = app.focused().id;
+        assert!(app.git_ticking(), "the first look");
+        // A look that finds nothing to do ends the timer; the idle timers do not bring it back.
+        app.focused_mut().host = Some("web-1.example.org".into());
+        let _ = app.git_tick(Instant::now());
+        assert!(!app.git_ticking());
+        for idle in [
+            Message::Git(Msg::Tick),
+            Message::Housekeeping,
+            Message::SchemeTick,
+            Message::BlinkTick,
+        ] {
+            app.git_note(&idle);
+        }
+        assert!(!app.git_ticking());
+        // Output in a pane does.
+        let _ = app.update(Message::Term(id, crate::TermEvent::Wakeup));
+        assert!(app.git_ticking());
+        // A read that runs keeps it (its answer is a message too).
+        app.focused_mut().host = None;
+        app.focused_mut().git.running = true;
+        app.focused_mut().git.cwd = app.focused().session.working_directory();
+        let _ = app.git_tick(Instant::now());
+        assert!(app.git_ticking());
+        // Switched off: no timer.
+        app.settings.terminal.git_info = false;
+        assert!(!app.git_ticking());
     }
 
     #[test]
