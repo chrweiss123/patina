@@ -43,6 +43,11 @@ nothing is fetched from the network.
 - In presentation mode a host card masks the plugin's title too.
 - Hiding a plugin's header bar entries could silently fail once many removed plugins had been hidden.
 - After output or scrolling moved a host name away from a resting pointer, a right click no longer hands the old host to a plugin's menu entry, and its card disappears.
+- Plugin sidebars: typing in one form is no longer lost when another form changes within the pause.
+- Plugin sidebars: choosing a row below unfolded rows scrolls it into view; a row with nothing left to unfold no longer shifts the table; in tables whose rows unfold, the columns stay below their titles.
+- Plugin page: a sidebar's `open_settings` keeps unsaved edits on that page; why a plugin does not run (load failure, stopped after errors, blocked by policy) shows above its tabs.
+- Header: plugin elements with counters get the room they take, so the tabs are no longer squeezed.
+- Plugin forms: segment dots have the same colours as those names in sidebars (purple is no longer blue).
 
 ### Security
 
@@ -52,6 +57,7 @@ nothing is fetched from the network.
 - Plugins with `hover.host` got host names under the pointer in an SSH tunnel's console; tunnel consoles hand nothing to plugins.
 - A plugin's default shortcut must use Ctrl together with Shift or Alt. Alt+letter, F-keys and Ctrl+arrows stay with terminal programs unless you assign them in Settings → Keyboard.
 - Plugins that combine `menu.selection` or `hover.host` with network, `pane.send` or `channel.publish` are marked powerful, like those with `screen.read`.
+- A plugin sidebar may copy to the clipboard only after a click in it (a button, tile or badge, a row action, a submit), as the right's consent text says; copying in the answer to opening the sidebar or to typing is refused and logged.
 
 ## [2.1.0] - 2026-12-28
 
