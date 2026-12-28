@@ -1073,8 +1073,12 @@ impl App {
         self.plugins.problems.clone_from(&startup.problems);
         for problem in &startup.problems {
             log::warn!("plugins: {problem}");
-            // Not only on the plugins page: a plugin left out must not go unnoticed.
-            self.add_notice(fill(tr("Plugins: {problem}"), &[("problem", problem)]));
+            // Not only on the plugins page (shown as there): a plugin left out must not go
+            // unnoticed.
+            self.add_notice(fill(
+                tr("Plugins: {problem}"),
+                &[("problem", &plugin::shown(problem, 300))],
+            ));
         }
         let now = Instant::now();
         self.plugins.list = startup

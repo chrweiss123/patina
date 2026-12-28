@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! `patina --check-config`: reads the user's settings, lists, colour schemes and plugins as a
-//! start does and prints the notices a start would show. Writes nothing (no migration, no
-//! backup); for checks after an upgrade and for bug reports.
+//! start does and prints the notices a start would show. Changes none of the user's files (no
+//! migration, no backup); for checks after an upgrade and for bug reports.
 
 use std::path::Path;
 
@@ -56,6 +56,26 @@ pub fn notices(config: &Path, data: Option<&Path>) -> Vec<String> {
     notices
 }
 
+/// The report printed for `notices` (one line each: a notice may quote the files, and the
+/// terminal must not take an escape sequence from them).
+fn report(folder: &Path, notices: &[String]) -> String {
+    let mut out = fill(
+        tr("Config folder: {path}"),
+        &[(
+            "path",
+            &crate::cleantext::one_line(&folder.display().to_string()),
+        )],
+    ) + "\n";
+    if notices.is_empty() {
+        return out + tr("No problems found.") + "\n";
+    }
+    out = out + tr("Problems:") + "\n";
+    for notice in notices {
+        out += &format!("  {}\n", crate::cleantext::one_line(notice));
+    }
+    out
+}
+
 /// Runs the check; the exit code: 0 without a notice, 1 with notices, 2 without a config folder.
 pub fn run() -> i32 {
     let Some(config) = crate::config::config_path() else {
@@ -68,25 +88,8 @@ pub fn run() -> i32 {
     // In the language of the settings, as a start would show them.
     crate::apply_language(crate::config::load_from(&config).settings.general.language);
     let notices = notices(&config, crate::plugin::data_dir().as_deref());
-    println!(
-        "{}",
-        fill(
-            tr("Config folder: {path}"),
-            &[(
-                "path",
-                &config.parent().unwrap_or(&config).display().to_string()
-            )]
-        )
-    );
-    if notices.is_empty() {
-        println!("{}", tr("No problems found."));
-        return 0;
-    }
-    println!("{}", tr("Problems:"));
-    for notice in &notices {
-        println!("  {notice}");
-    }
-    1
+    print!("{}", report(config.parent().unwrap_or(&config), &notices));
+    i32::from(!notices.is_empty())
 }
 
 #[cfg(test)]
@@ -95,6 +98,15 @@ mod tests {
 
     use super::notices;
     use crate::test_dir::TempDir;
+
+    #[test]
+    fn the_report_has_one_line_per_notice_without_control_characters() {
+        let folder = std::path::Path::new("/home/u/.config/patina");
+        assert!(super::report(folder, &[]).ends_with("No problems found.\n"));
+        let text = super::report(folder, &["a\x1b]52;c;eA==\x07\nb".to_owned()]);
+        assert!(!text.contains('\x1b') && !text.contains('\x07'), "{text:?}");
+        assert!(text.ends_with("Problems:\n  a]52;c;eA== b\n"), "{text:?}");
+    }
 
     #[test]
     fn a_clean_folder_has_no_notices_and_problems_are_listed_without_writing() {
