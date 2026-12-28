@@ -67,8 +67,9 @@ is German and falls back to the English ones.
 | `[[panel]]` | at most 8 | 3 | a sidebar: `id` (like a name), `title` (at most 60), `title_de`; needs the right `panel`, and the right needs a sidebar ([Sidebars](panels.md)) |
 | `[[menu]]` | at most 8 | 4 | a context menu entry: `id` (like a name), `title` (at most 60), `title_de`, `on` (`pane`, `selection` or `host`); needs the right of its kind, and the right needs an entry ([Menu entries](extensions.md)) |
 
-API 4 adds `shortcut` to a `[[command]]`: its default shortcut (`ctrl+alt+j`), with the right
-`shortcut`, and the right needs a command with one ([Shortcuts](extensions.md#shortcuts)).
+API 4 adds `shortcut` to a `[[command]]`: its default shortcut (`ctrl+alt+j`; Ctrl with Shift
+or Alt), with the right `shortcut`, and the right needs a command with one
+([Shortcuts](extensions.md#shortcuts)).
 
 A command:
 

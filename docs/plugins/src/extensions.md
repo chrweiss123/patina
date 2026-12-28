@@ -103,9 +103,10 @@ Performance meter. Entries are not clickable.
 ## Shortcuts
 
 With `shortcut`, a `[[command]]` may name a default shortcut in the syntax of Patina's keyboard
-settings (`ctrl+alt+j`; reserved keys such as `ctrl+c` are refused). It runs the command as the
-palette does, so it also needs `palette`. The user changes or removes it in Settings → Keyboard
-shortcuts. Patina's own shortcuts always win; of two plugin commands with the same shortcut the
+settings (`ctrl+alt+j`). It needs Ctrl together with Shift or Alt: Alt+letter, F-keys and
+Ctrl+arrows belong to terminal programs, and reserved keys such as `ctrl+c` are refused too.
+The user may still give the command any free chord. It runs the command as the palette does,
+so it also needs `palette`. The user changes or removes it in Settings → Keyboard shortcuts. Patina's own shortcuts always win; of two plugin commands with the same shortcut the
 first keeps it, and the list says which one took it. A sidebar has no shortcut.
 
 ## Command palette and header element
