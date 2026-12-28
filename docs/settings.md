@@ -51,11 +51,11 @@ the rows near the visible part, so thousands of entries stay smooth.
 | Appearance | Font | bundled JetBrains Mono, DejaVu Sans Mono or an installed monospace font; size 14 (8 to 32); ligatures off / on (see [Font](fonts.md)) |
 | Appearance | Interface size | 100 % (70 to 200 %): bars, buttons, dialogs; the terminal text keeps its own size. − and + step by 10 |
 | Appearance | Transparency | background opacity 100 % (30 to 100 %); blur behind the terminal off / on (see [Transparency](colour-schemes.md#transparency)) |
-| Appearance › Performance meter | values, order, clock, thresholds, interval, sources, VPN names | off (see [Performance meter](performance-meter.md)) |
+| Appearance › Performance meter | values, order, clock, more time zones, thresholds, interval, sources, VPN names | off (see [Performance meter](performance-meter.md)) |
 | Terminal | Cursor | Block, Beam, Underline; blink off / on |
-| Terminal | Scrollback and selection | 10000 lines (0 to 100000); copy on select off / on (the primary selection is always set) |
+| Terminal | Scrollback and selection | 10000 lines (0 to 100000); copy on select off / on (the primary selection is always set); clipboard history 15 min (off, 5, 15, 60; see [Clipboard history](clipboard-history.md)) |
 | Terminal | Images | on / off; also in ssh panes off / on (see [Images](images.md)) |
-| Terminal | Log highlighting | off / on (see [Log highlighting](log-highlighting.md)) |
+| Terminal | Log highlighting | off / on (see [Log highlighting](log-highlighting.md)); timestamps in UTC and local time on hover on / off (see [Time zones](time-zones.md)) |
 | Terminal | Notifications | notify when long commands finish on / off, only for commands that ran at least 10 s (1 to 3600); also as a desktop notification off / on (see [Notifications](notifications.md)) |
 | Terminal | Input editor | off / on; suggestions on / off; input history: Kept on disk, This session only, Off; commands kept per host 1000 (10 to 10000); delete a host's history (see [Input editor](input-editor.md)) |
 | Terminal | Evidence log | start automatically for hosts, "Show evidence logs…", redact by default, own patterns, folder, delete after (see [Evidence log](evidence-log.md#settings-and-config)) |
