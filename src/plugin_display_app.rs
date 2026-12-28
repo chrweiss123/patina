@@ -24,7 +24,6 @@ use crate::plugin::actlog::Outcome;
 use crate::plugin::display::{Click, Desktop, Header, Level, Notice};
 use crate::plugin::limits::RateLimit;
 use crate::plugin::Right;
-use crate::plugin_app::State;
 use crate::plugin_display::{self, HeaderItem, Msg, ToastNotice};
 use crate::toast::Toast;
 use crate::{App, Message};
@@ -63,11 +62,7 @@ impl App {
     /// Shows a notice of plugin `name` (API 3) at the bottom of the window.
     pub(crate) fn plugin_notice(&mut self, name: &str, notice: Notice) {
         let now = Instant::now();
-        let Some(plugin) = self
-            .plugins
-            .find_mut(name)
-            .filter(|plugin| plugin.state == State::Running)
-        else {
+        let Some(plugin) = self.plugins.find_running_mut(name) else {
             return;
         };
         if !plugin.display.notices.allow(now) {

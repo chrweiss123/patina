@@ -545,6 +545,18 @@ impl Plugins {
         self.list.iter_mut().find(|plugin| plugin.name() == name)
     }
 
+    /// Plugin `name` if it runs.
+    pub(crate) fn find_running(&self, name: &str) -> Option<&Plugin> {
+        self.find(name)
+            .filter(|plugin| plugin.state == State::Running)
+    }
+
+    /// [`Plugins::find_running`], to change.
+    pub(crate) fn find_running_mut(&mut self, name: &str) -> Option<&mut Plugin> {
+        self.find_mut(name)
+            .filter(|plugin| plugin.state == State::Running)
+    }
+
     /// Whether the runtime thread runs.
     #[cfg(test)]
     pub(crate) fn running(&self) -> bool {
@@ -803,20 +815,12 @@ impl App {
         for (name, outcome) in outcomes {
             match outcome {
                 None => {
-                    if let Some(plugin) = self
-                        .plugins
-                        .find_mut(&name)
-                        .filter(|plugin| plugin.state == State::Running)
-                    {
+                    if let Some(plugin) = self.plugins.find_running_mut(&name) {
                         plugin.failures.record(false);
                     }
                 }
                 Some((message, failure)) => {
-                    let failure = failure
-                        && self
-                            .plugins
-                            .find(&name)
-                            .is_some_and(|plugin| plugin.state == State::Running);
+                    let failure = failure && self.plugins.find_running(&name).is_some();
                     let _ = self.plugin_failed(&name, Kind::Hosts, None, &message, failure);
                 }
             }
@@ -1141,7 +1145,7 @@ impl App {
         }
         // The snippets and the rule suggestions are asked for once now.
         let mut calls: Vec<(String, Call)> = Vec::new();
-        for plugin in &self.plugins.list {
+        for plugin in &mut self.plugins.list {
             if plugin.may(Right::Snippets) {
                 calls.push((plugin.name().to_owned(), Call::Snippets));
             }
@@ -1150,13 +1154,7 @@ impl App {
             }
             if plugin.state == State::Running && plugin.installed.manifest.api >= 3 {
                 calls.push((plugin.name().to_owned(), Call::Start));
-            }
-        }
-        for (name, call) in &calls {
-            if *call == Call::Start {
-                if let Some(plugin) = self.plugins.find_mut(name) {
-                    plugin.timer_busy = true;
-                }
+                plugin.timer_busy = true;
             }
         }
         Task::batch(
