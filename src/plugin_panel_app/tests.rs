@@ -1280,6 +1280,71 @@ fn api_4_a_chosen_row_below_unfolded_rows_is_scrolled_into_view() {
     }
 }
 
+/// The texts of a laid-out window with their left edges.
+#[derive(Default)]
+struct Placed(Vec<(String, f32)>);
+
+impl iced::advanced::widget::Operation for Placed {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+        operate(self);
+    }
+
+    fn text(
+        &mut self,
+        _: Option<&iced::advanced::widget::Id>,
+        bounds: iced::Rectangle,
+        text: &str,
+    ) {
+        self.0.push((text.to_owned(), bounds.x));
+    }
+}
+
+#[test]
+fn api_4_columns_stand_below_their_titles_in_rows_that_unfold_and_rows_that_do_not() {
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    // The first row unfolds (▸), the second has nothing to unfold.
+    answer(
+        &mut app,
+        &json!({"panel": [{"type": "table", "id": "t", "expandable": true,
+        "columns": [{"id": "host", "title": "Host", "width": 3}, {"id": "state", "title": "State"}],
+        "rows": [
+            {"key": "a", "cells": ["db-1", {"text": "open", "badge": true}], "detail": [{"label": "Rack", "value": "4"}]},
+            {"key": "b", "cells": ["db-2", {"text": "done", "badge": true}]},
+        ]}]}),
+    );
+    let renderer = renderer();
+    let mut element = app.view();
+    let mut widgets = WidgetTree::new(&element);
+    let limits = Limits::new(Size::ZERO, Size::new(1400.0, 900.0));
+    let node = element
+        .as_widget_mut()
+        .layout(&mut widgets, &renderer, &limits);
+    let mut placed = Placed::default();
+    element.as_widget_mut().operate(
+        &mut widgets,
+        iced::advanced::Layout::new(&node),
+        &renderer,
+        &mut placed,
+    );
+    let x = |wanted: &str| {
+        placed
+            .0
+            .iter()
+            .find(|(text, _)| text == wanted)
+            .map(|(_, x)| *x)
+            .unwrap_or_else(|| panic!("{wanted} in {:?}", placed.0))
+    };
+    let dim = crate::theme::dim::scaled;
+    assert!((x("open") - x("done")).abs() < 0.5, "the rows agree");
+    let title = x("State") - crate::theme::dim::space_xs();
+    let badge = x("open") - dim(super::BADGE_PADDING);
+    assert!(
+        (title - badge).abs() < 0.5,
+        "title at {title}, cells at {badge}"
+    );
+}
+
 #[test]
 fn api_4_a_row_with_nothing_to_unfold_any_more_takes_no_room_for_it() {
     let mut app = app_with(MANIFEST_4);
@@ -1409,7 +1474,11 @@ fn api_4_typing_in_one_form_is_not_lost_to_a_change_in_another() {
     // Typing in one form, then a switch in the other before the pause is over.
     edit(&mut app, "f", FormMsg::Edit(vec![0], "db-".into()));
     edit(&mut app, "g", FormMsg::Switch(vec![0], true));
-    assert_eq!(changes(&app, "f"), [json!({"q": "db-"})], "the typing still goes out");
+    assert_eq!(
+        changes(&app, "f"),
+        [json!({"q": "db-"})],
+        "the typing still goes out"
+    );
     assert_eq!(changes(&app, "g"), [json!({"on": true, "name": ""})]);
     // Typing in one form, then in the other: each form's last typing reaches the plugin.
     edit(&mut app, "f", FormMsg::Edit(vec![0], "db-1".into()));

@@ -1514,10 +1514,14 @@ fn table_view<'a>(open: &'a Open, table: &'a ui::Table, top: bool) -> Element<'a
             );
         head.into()
     });
-    // Room for the colour mark of the rows, so the titles stand above their cells.
-    let header = row(std::iter::once(Space::new().width(dim::scaled(MARK)).into()).chain(header))
-        .spacing(dim::space_xs())
-        .padding([0.0, dim::space_s()]);
+    // Room for the colour mark of the rows (and their ▸), so the titles stand above their cells.
+    let mut header =
+        row(std::iter::once(Space::new().width(dim::scaled(MARK)).into()).chain(header))
+            .spacing(dim::space_xs())
+            .padding([0.0, dim::space_s()]);
+    if table.expandable {
+        header = header.push(Space::new().width(dim::scaled(UNFOLD)));
+    }
     parts.push(header.into());
     let total = state.lines.len();
     if table.rows.is_empty() {
@@ -1583,6 +1587,8 @@ fn table_view<'a>(open: &'a Open, table: &'a ui::Table, top: bool) -> Element<'a
 
 /// The width of the colour mark at the start of a row (unscaled pixels).
 const MARK: f32 = 3.0;
+/// The width of the ▸ at the end of a row that unfolds (unscaled pixels).
+const UNFOLD: f32 = 20.0;
 
 /// The widths of a table's columns in pixels, and the column that takes the rest of the room.
 #[derive(Debug)]
@@ -1658,12 +1664,18 @@ fn column_widths(table: &ui::Table, widest: &[(f32, f32)]) -> Widths {
     let text: Vec<bool> = (0..table.columns.len())
         .map(|index| widest.get(index).is_some_and(|(plain, _)| *plain > 0.0))
         .collect();
-    // The sidebar without its padding, the padding and mark of a row and the gaps beside the
-    // mark and between the cells.
+    // The sidebar without its padding, the padding and mark of a row, the gaps beside the
+    // mark and between the cells, and the room of the ▸ of rows that unfold.
+    let unfold = if table.expandable {
+        dim::scaled(UNFOLD) + dim::space_xs()
+    } else {
+        0.0
+    };
     let room = dim::scaled(sidebar::WIDTH)
         - 2.0 * (dim::space_l() + dim::space_s())
         - dim::scaled(MARK)
-        - dim::space_xs() * table.columns.len() as f32;
+        - dim::space_xs() * table.columns.len() as f32
+        - unfold;
     widths_in(
         &table.columns,
         &natural,
@@ -1911,6 +1923,7 @@ fn line_view<'a>(
                             .color(t.text_tertiary),
                     )
                     .padding([0.0, dim::space_xs()])
+                    .width(dim::scaled(UNFOLD))
                     .on_press(panel_message(Msg::Expand(
                         table.id.clone(),
                         item.key.clone(),
@@ -1920,6 +1933,9 @@ fn line_view<'a>(
                         dim::radius_small(),
                     )),
                 );
+            } else if table.expandable {
+                // The same room as the ▸ of other rows, so the columns stay below their titles.
+                line = line.push(Space::new().width(dim::scaled(UNFOLD)));
             }
             let body = button(line)
                 .on_press(choose.clone())
