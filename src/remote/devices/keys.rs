@@ -62,8 +62,9 @@ pub fn message(error: &SecretError) -> String {
 
 #[cfg(not(fuzzing))]
 impl Keyring {
-    /// The one item with `attributes` (unlocking it first when `ask`), its secret.
-    fn read_item(
+    /// The one item with `attributes` (unlocking it first when `ask`), its secret (also for
+    /// the relay credentials, `remote/paths/access.rs`).
+    pub(crate) fn read_item(
         &self,
         attributes: HashMap<&str, &str>,
         ask: bool,
@@ -86,17 +87,18 @@ impl Keyring {
     }
 
     /// Saves one item with `attributes` (replacing every other with them).
-    fn write_item(
+    pub(crate) fn write_item(
         &self,
         label: &str,
         attributes: HashMap<&str, &str>,
         secret: &[u8],
+        content_type: &str,
     ) -> Result<(), SecretError> {
         let service = self.connect()?;
         let collection = service.get_default_collection().map_err(store_error)?;
         collection.unlock().map_err(store_error)?;
         let created = collection
-            .create_item(label, attributes.clone(), secret, true, CONTENT_TYPE)
+            .create_item(label, attributes.clone(), secret, true, content_type)
             .map_err(store_error)?;
         // A keyring that does not replace items keeps the old one too: remove it.
         let found = service.search_items(attributes).map_err(store_error)?;
@@ -108,7 +110,7 @@ impl Keyring {
         Ok(())
     }
 
-    fn delete_items(&self, attributes: HashMap<&str, &str>) -> Result<(), SecretError> {
+    pub(crate) fn delete_items(&self, attributes: HashMap<&str, &str>) -> Result<(), SecretError> {
         let service = self.connect()?;
         let found = service.search_items(attributes).map_err(store_error)?;
         if !found.locked.is_empty() {
@@ -159,6 +161,7 @@ impl Vault for Keyring {
             "Patina remote access: this device's keys",
             identity_attributes(),
             secret,
+            CONTENT_TYPE,
         )
     }
 
@@ -181,7 +184,12 @@ impl Vault for Keyring {
     ) -> Result<(), SecretError> {
         let hex = hex(&fingerprint.0);
         let label = format!("Patina remote access: paired device “{name}”");
-        self.write_item(&label, pair_attributes(&hex), secret.as_bytes())
+        self.write_item(
+            &label,
+            pair_attributes(&hex),
+            secret.as_bytes(),
+            CONTENT_TYPE,
+        )
     }
 
     fn delete_pair_secret(&self, fingerprint: &Fingerprint) -> Result<(), SecretError> {
