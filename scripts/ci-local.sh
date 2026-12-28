@@ -35,14 +35,15 @@ fuzz_seeds=(--config 'build.rustflags=["--cfg","fuzzing"]' test --manifest-path 
 tmp=()
 cleanup() { if [ "${#tmp[@]}" -gt 0 ]; then rm -rf "${tmp[@]}"; fi; }
 trap cleanup EXIT
-newtmp() { local dir; dir=$(mktemp -d); tmp+=("$dir"); printf '%s' "$dir"; }
+# A new folder in $newtmp_dir, removed at the end. Not in a command substitution: the list
+# would grow in that subshell only, and the folder would stay behind.
+newtmp() { newtmp_dir=$(mktemp -d); tmp+=("$newtmp_dir"); }
 
 # The tests with a fresh HOME (the XDG folders fall back into it); cargo and rustup stay.
 run_tests() {
-  local home
-  home=$(newtmp)
+  newtmp
   env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME \
-    HOME="$home" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
+    HOME="$newtmp_dir" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
     RUSTFLAGS='-D warnings' "$@"
 }
 
@@ -85,7 +86,8 @@ if $full || [ -n "$changed" ]; then
   python3 -I -B ci/check_md_links.py README.md SECURITY.md RELEASING.md ROADMAP.md \
     examples/plugins/README.md fuzz/README.md docs/*.md
   python3 -I -B ci/check_book.py docs
-  site=$(newtmp)
+  newtmp
+  site=$newtmp_dir
   for book in docs docs/plugins; do
     mdbook build "$book" --dest-dir "$site/$book" 2>&1 | tee "$site/log"
     if grep -q ' WARN ' "$site/log"; then echo "mdBook warned about $book (above)" >&2; exit 1; fi

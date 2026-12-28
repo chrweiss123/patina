@@ -7,7 +7,9 @@ need. python3 -I -m unittest discover -s ci (standard library only)."""
 import glob
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import unittest
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -235,6 +237,28 @@ class Workflows(unittest.TestCase):
         self.assertTrue(glob_regex("*.md").fullmatch("README.md"))
         self.assertFalse(glob_regex("*.md").fullmatch("docs/a.md"))
         self.assertTrue(glob_regex("docs/**").fullmatch("docs/plugins/x.toml"))
+
+
+class CiLocal(unittest.TestCase):
+    def test_its_temporary_folders_are_removed(self):
+        with open(os.path.join(ROOT, "scripts", "ci-local.sh"), encoding="utf-8") as file:
+            script = file.read()
+        self.assertNotIn("$(newtmp)", script)
+        start = script.index("tmp=()")
+        end = script.index("\n", script.index("newtmp() {"))
+        base = tempfile.mkdtemp()
+        try:
+            run = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c",
+                 script[start:end] + '\nnewtmp; echo "$newtmp_dir"; newtmp; echo "$newtmp_dir"'],
+                env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "TMPDIR": base},
+                capture_output=True, text=True, check=True)
+            made = run.stdout.split()
+            self.assertEqual(len(set(made)), 2)
+            self.assertTrue(all(path.startswith(base) for path in made), made)
+            self.assertEqual(os.listdir(base), [])
+        finally:
+            shutil.rmtree(base)
 
 
 if __name__ == "__main__":
