@@ -61,7 +61,7 @@ const IN_LIMIT: usize = 1 << 20;
 /// Most bytes read from a PTY in one pass.
 const READ_PASS: usize = 1 << 20;
 /// A killed shell gets SIGKILL after this long.
-const KILL_GRACE: Duration = Duration::from_secs(5);
+pub(crate) const KILL_GRACE: Duration = Duration::from_secs(5);
 /// Pumps get this long to end when the service stops.
 const STOP_WAIT: Duration = Duration::from_secs(2);
 /// A shell gets SIGKILL this long after the SIGHUP of a stopping service (within `STOP_WAIT`).

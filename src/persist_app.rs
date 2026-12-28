@@ -671,7 +671,9 @@ pub(crate) mod tests {
     }
 
     fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-        let end = Instant::now() + Duration::from_secs(5);
+        // Beyond the service's SIGKILL: a shell that misses the SIGHUP (still starting) only
+        // ends with it.
+        let end = Instant::now() + crate::persist_daemon::KILL_GRACE + Duration::from_secs(15);
         while !done() {
             assert!(Instant::now() < end, "timed out: {what}");
             std::thread::sleep(Duration::from_millis(20));
