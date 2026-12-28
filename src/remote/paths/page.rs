@@ -15,7 +15,7 @@ use super::relays::Mode;
 use crate::i18n::{fill, tr};
 use crate::settings_pages::{
     button_of, confirm_row, error_hint, field, field_button, locked_switch, muted, note_hint,
-    path_row, section, segmented_of, setting, switch_with,
+    path_row, secret_field, secret_row, section, segmented_of, setting, switch_with,
 };
 use crate::settings_ui::Message;
 use crate::theme::{dim, ButtonKind};
@@ -399,10 +399,12 @@ fn relays(state: &State) -> Element<'_, Message> {
         Some(tr("Paste the line patina-relay invite printed (it begins with patina-relay://). The relay's fingerprint in it is pinned.").to_owned()),
         row![].into(),
     ));
-    rows.push(path_row(
+    // The line holds the relay's one-time code, which the masking cannot recognise.
+    rows.push(secret_row(
         INVITE_FIELD,
         "patina-relay://…",
         &state.invite,
+        crate::present_view::active(),
         |t| msg(Msg::Invite(t)),
         can.then_some(msg(Msg::AddInvite)),
         field_button(
@@ -471,7 +473,7 @@ fn hand(state: &State, can: bool) -> Element<'_, Message> {
             Length::Fill,
         ));
     }
-    col = col.push(field(
+    col = col.push(secret_field(
         CODE_FIELD,
         tr("One-time code from patina-relay invite"),
         &h.code,
@@ -714,5 +716,26 @@ mod tests {
         );
         state.update(Msg::HandMode(Mode::Proxy));
         assert_eq!(state.hand.port, "443");
+    }
+
+    #[test]
+    fn relay_codes_are_not_shown_in_presentation_mode() {
+        let masker = crate::present::Masker::new(&[], &[], vec![], vec![]);
+        let mut state = State {
+            invite: "patina-relay://myrelay.de:7443?mode=tls&code=wxyz-efgh".into(),
+            hand_open: true,
+            ..State::default()
+        };
+        state.hand.code = "wxyz-efgh".into();
+        let shown = |state: &State| {
+            crate::present_view::start_recording();
+            let _ = sections(state);
+            crate::present_view::take_shown()
+        };
+        crate::present_view::set(Some(std::rc::Rc::new(masker)));
+        let presenting = shown(&state);
+        crate::present_view::set(None);
+        assert!(!presenting.iter().any(|t| t.contains("wxyz")), "{presenting:?}");
+        assert!(shown(&state).iter().any(|t| t.contains("wxyz")));
     }
 }
