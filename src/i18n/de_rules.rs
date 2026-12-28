@@ -167,8 +167,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Der Platzhalter {{{name}}} muss außerhalb von Anführungszeichen stehen: Patina maskiert seinen Wert selbst.",
     ),
     (
-        "The placeholder {{{name}}} must not stand in arithmetic, [[ ]], ${ }, a subscript, after case, among the arguments of let, declare, read, unset and the like or in the value of PS1, PROMPT_COMMAND and the like: the shell would evaluate its value.",
-        "Der Platzhalter {{{name}}} darf nicht in Arithmetik, [[ ]], ${ }, einem Index, nach case, unter den Argumenten von let, declare, read, unset und ähnlichen oder im Wert von PS1, PROMPT_COMMAND und ähnlichen stehen: Die Shell würde seinen Wert auswerten.",
+        "The placeholder {{{name}}} must not stand in arithmetic, [[ ]], ${ }, a subscript, after case, among the arguments of let, declare, read, unset, trap, eval, alias, source, watch and the like, after sh -c or in the value of PS1, PROMPT_COMMAND and the like: the shell would evaluate its value.",
+        "Der Platzhalter {{{name}}} darf nicht in Arithmetik, [[ ]], ${ }, einem Index, nach case, unter den Argumenten von let, declare, read, unset, trap, eval, alias, source, watch und ähnlichen, nach sh -c oder im Wert von PS1, PROMPT_COMMAND und ähnlichen stehen: Die Shell würde seinen Wert auswerten.",
     ),
     (
         "The placeholder {{{name}}} must not come after $( ), backticks or ${ } inside double quotes: Patina cannot tell how the shell reads it there.",
@@ -405,15 +405,19 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     // A value fish could read differently, or one a command would take as an option
     (
-        "Rule “{rule}”: a value holds a backslash or a single quote, or starts with a dash, so no command was built.",
-        "Regel „{rule}“: Ein Wert enthält einen Backslash oder ein einfaches Anführungszeichen oder beginnt mit einem Bindestrich, darum wurde kein Befehl gebaut.",
+        "Rule “{rule}”: a value holds a backslash, a single quote, a backtick, $( or ${, or starts with a dash, so no command was built.",
+        "Regel „{rule}“: Ein Wert enthält einen Backslash, ein einfaches Anführungszeichen, einen Backtick, $( oder ${ oder beginnt mit einem Bindestrich, darum wurde kein Befehl gebaut.",
+    ),
+    (
+        "The system policy does not allow rules from plugins: this rule does not run.",
+        "Die Systemrichtlinie erlaubt keine Regeln aus Plugins: Diese Regel läuft nicht.",
     ),
     (
         "The pattern took too long on this output and was stopped.",
         "Das Muster hat für diese Ausgabe zu lange gebraucht und wurde abgebrochen.",
     ),
     (
-        "A value holds a backslash or a single quote, or starts with a dash: no command would be built.",
-        "Ein Wert enthält einen Backslash oder ein einfaches Anführungszeichen oder beginnt mit einem Bindestrich: Es würde kein Befehl gebaut.",
+        "A value holds a backslash, a single quote, a backtick, $( or ${, or starts with a dash: no command would be built.",
+        "Ein Wert enthält einen Backslash, ein einfaches Anführungszeichen, einen Backtick, $( oder ${ oder beginnt mit einem Bindestrich: Es würde kein Befehl gebaut.",
     ),
 ];

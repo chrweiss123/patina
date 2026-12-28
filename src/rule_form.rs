@@ -399,6 +399,8 @@ pub struct DryEnv {
     pub automatic: bool,
     pub paused: bool,
     pub policy_allows: bool,
+    /// The system policy forbids rules from plugins (the engine leaves them out).
+    pub plugin_rules_forbidden: bool,
     pub allow: Vec<String>,
     /// The snippets a "suggest" rule may name.
     pub snippets: crate::snippets::Snippets,
@@ -442,6 +444,12 @@ pub fn dry_run(spec: &Spec, block: &BlockInfo, env: &DryEnv) -> DryRun {
         Ok(rule) => rule,
         Err(problem) => return DryRun::verdict(problem.message()),
     };
+    if env.plugin_rules_forbidden && matches!(spec.origin, Origin::Plugin(_)) {
+        return DryRun::verdict(
+            tr("The system policy does not allow rules from plugins: this rule does not run.")
+                .to_owned(),
+        );
+    }
     if matches!(
         rule.trigger,
         Trigger::Connection { .. } | Trigger::Channel { .. }
@@ -519,7 +527,7 @@ pub fn dry_run(spec: &Spec, block: &BlockInfo, env: &DryEnv) -> DryRun {
         Ok(rendered) => rendered,
         Err(template::RenderError::Value) => {
             out.notes.push(
-                tr("A value holds a backslash or a single quote, or starts with a dash: no command would be built.")
+                tr("A value holds a backslash, a single quote, a backtick, $( or ${, or starts with a dash: no command would be built.")
                     .to_owned(),
             );
             return out;
@@ -917,6 +925,7 @@ mod tests {
             automatic: true,
             paused: false,
             policy_allows: true,
+            plugin_rules_forbidden: false,
             allow: vec!["systemctl restart nginx".into()],
             snippets: crate::snippets::Snippets::default(),
         }
@@ -957,7 +966,7 @@ mod tests {
         assert!(quote.fires && quote.command.is_empty());
         assert_eq!(
             quote.notes,
-            ["A value holds a backslash or a single quote, or starts with a dash: no command would be built."]
+            ["A value holds a backslash, a single quote, a backtick, $( or ${, or starts with a dash: no command would be built."]
         );
         // Neither does a value that starts with a dash (it would be an option).
         let dash = dry_run(&spec, &block("x\nunit --now failed\n"), &env());
@@ -1113,6 +1122,33 @@ mod tests {
         assert!(block("x")
             .label()
             .starts_with("“systemctl status nginx” · exit 3 · web-1"));
+    }
+
+    #[test]
+    fn the_dry_run_says_a_plugin_rule_is_skipped_under_the_policy() {
+        let mut spec = form(|_| {}).validate(&[], None).unwrap();
+        spec.origin = Origin::Plugin("disk".into());
+        let output = block("No space left on device");
+        assert!(dry_run(&spec, &output, &env()).fires);
+        let forbidden = DryEnv {
+            plugin_rules_forbidden: true,
+            ..env()
+        };
+        let dry = dry_run(&spec, &output, &forbidden);
+        assert!(!dry.fires);
+        assert_eq!(
+            dry.verdict,
+            "The system policy does not allow rules from plugins: this rule does not run."
+        );
+        // The user's own rules are not affected.
+        assert!(
+            dry_run(
+                &form(|_| {}).validate(&[], None).unwrap(),
+                &output,
+                &forbidden
+            )
+            .fires
+        );
     }
 
     #[test]

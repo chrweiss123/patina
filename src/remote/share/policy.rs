@@ -65,6 +65,8 @@ impl SharePolicy {
     pub(crate) fn make_strictest(&mut self, key: &str) -> bool {
         let strict = Self::strictest();
         match key {
+            // Ignored whatever it says: nothing to make stricter.
+            "outer_pq_only" => {}
             "sharing" => self.sharing = strict.sharing,
             "guest_sharing" => self.guest_sharing = strict.guest_sharing,
             "share_flagged" => self.share_flagged = strict.share_flagged,
@@ -122,5 +124,14 @@ mod tests {
                 crate::policy::parse("").policy.sharing
             );
         }
+        // Twice: reported as a repeated key, not as one Patina does not know.
+        let twice = parse("[remote]\nouter_pq_only = true\nouter_pq_only = false\n");
+        assert_eq!(
+            twice.problems,
+            [crate::policy::Problem::Twice {
+                line: 3,
+                key: "outer_pq_only".into()
+            }]
+        );
     }
 }

@@ -22,7 +22,7 @@ pub struct Ask {
     pub parts: Vec<Part>,
     /// A value was cleaned or cut.
     pub changed: bool,
-    /// A value holds `\` or `!`.
+    /// A value holds `!` (csh reads it inside single quotes).
     pub unusual: bool,
     /// How many rule commands led to the event (loop protection).
     pub depth: u8,

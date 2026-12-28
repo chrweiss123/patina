@@ -392,6 +392,7 @@ impl State {
             automatic: settings.rules.automatic.enabled,
             paused: self.data.paused,
             policy_allows: !self.data.automatic_locked,
+            plugin_rules_forbidden: self.data.plugin_rules_locked,
             allow: settings.rules.automatic.allow.clone(),
             snippets: settings.snippets.clone(),
         }

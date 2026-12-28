@@ -46,18 +46,25 @@ control characters, at most 256 characters, highlighted in the question. A
 placeholder must stand as a plain word: not inside quotes, arithmetic
 (`$(( ))`, `(( ))`, `$[ ]`), `[[ ]]`, `${ }` or array subscripts, not in the
 arguments of `let`, `declare`, `read`, `unset` and the like, not after
-`test -v`, `printf -v`, `wait -p` or `case`, not among the arguments of
-`trap`, not in the value of a variable
-the shell runs as code later (`PS0`, `PS1`, `PS2`, `PS4`, `PROMPT_COMMAND`,
-`BASH_ENV`, `ENV`), and not after `$( )`, backticks or `${ }` inside double
-quotes; such a rule is refused with the reason. A value with a
+`test -v`, `printf -v`, `wait -p` or `case`, not among the arguments of a
+command that runs one as code, now or later (`trap`, `eval`, `source`, `.`,
+`alias`, `bind`, `compgen`, `complete`, `emulate`, `fc`, `sched`, `zstyle`,
+`watch`), not after the `-c` of a command that names a shell (`sh -c`,
+`sudo bash -lc`, also `su -c`, `flock -c`, `script -c`), not in the value of
+a variable the shell runs as code later (`PS0`, `PS1`, `PS2`, `PS4`,
+`PROMPT_COMMAND`, `BASH_ENV`, `ENV`, zsh's `precmd_functions` and the other
+hook arrays), and not after `$( )`, backticks or `${ }` inside double quotes;
+such a rule is refused with the reason. A value with a
 backslash or a single quote builds no command at all (fish reads those
-differently), and neither does a value that starts with a dash (the command
-would take it as an option, quotes or not): nothing is suggested or asked, a
-notice says why. Commands that run their argument as code (`eval`, `sh -c`)
-and the remote command of ssh (`ssh host cmd {{g1}}`: the remote shell parses
-the string again, so the quotes do not hold there) are up to you as the
-author of the rule.
+differently), and neither does a value with a backtick, `$(` or `${` (zsh
+evaluates numeric arguments such as those of `printf %d`, `shift` or `exit` as
+arithmetic and runs a substitution in an array subscript there, quotes or not)
+or one that starts with a dash (the command would take it as an option, quotes
+or not): nothing is suggested or asked, a notice says why. The remote command
+of ssh (`ssh host cmd {{g1}}`: the remote shell parses the string again, so
+the quotes do not hold there), other programs that hand a string to a shell
+(`tmux new-window`, `xargs`) and your own aliases and functions that wrap
+such commands are up to you as the author of the rule.
 
 **Automatic runs.** A rule runs its command without asking only if all of
 these hold:
