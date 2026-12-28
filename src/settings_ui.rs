@@ -1115,9 +1115,11 @@ impl State {
             Message::Reset(key) => {
                 let base = self.flush_pending(current);
                 let reset = settings_index::reset(base.as_ref().unwrap_or(current), key);
-                if reset.is_some() {
-                    // The typed numbers would show the old value.
+                if let Some(reset) = &reset {
+                    // The typed numbers and texts would show the old value.
                     self.clear_edits();
+                    self.hosts.settings_reloaded(reset);
+                    self.meter.settings_reloaded(reset);
                 }
                 reset.or(base).map_or(Outcome::Nothing, Outcome::Apply)
             }
@@ -2529,6 +2531,49 @@ mod tests {
             applied.recording.redact_patterns,
             ["ticket-[0-9]+", "customer [0-9]{6}"]
         );
+    }
+
+    #[test]
+    fn reset_shows_the_default_in_the_text_field_of_the_row() {
+        crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
+        let keymap = Keymap::default();
+        let settings = Settings::default();
+        let mut state = State::with_hosts(settings_hosts::State::with_paths(None, None));
+        let _ = state.update(Message::Select(Category::Hosts), &settings, &keymap);
+        let _ = state.update(
+            Message::Hosts(settings_hosts::Msg::PatternInput("prod-*".into())),
+            &settings,
+            &keymap,
+        );
+        let _ = state.update(
+            Message::Hosts(settings_hosts::Msg::ShareExceptInput("db-*".into())),
+            &settings,
+            &keymap,
+        );
+        let Outcome::Apply(typed) =
+            state.update(Message::Select(Category::Hosts), &settings, &keymap)
+        else {
+            panic!("the typed patterns are applied");
+        };
+        assert_eq!(typed.broadcast.live_pattern, "prod-*");
+        assert_eq!(typed.hosts.share_except, "db-*");
+        for key in ["broadcast.live_pattern", "hosts.share_except"] {
+            let Outcome::Apply(reset) = state.update(Message::Reset(key), &typed, &keymap) else {
+                panic!("{key} resets");
+            };
+            // The fields show what is stored now, not the text typed before.
+            assert_eq!(state.hosts.pattern, reset.broadcast.live_pattern, "{key}");
+            assert_eq!(
+                state
+                    .hosts
+                    .share_except
+                    .as_deref()
+                    .unwrap_or(&reset.hosts.share_except),
+                reset.hosts.share_except,
+                "{key}"
+            );
+        }
+        focus::clear(Scope::Settings);
     }
 
     #[test]
