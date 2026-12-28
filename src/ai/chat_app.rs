@@ -110,7 +110,11 @@ pub type Reply = crate::files_app::Reply<PageEvent>;
 
 /// What the work for the settings page answers.
 pub enum PageEvent {
-    KeyStates(Vec<(String, Result<TokenState, SecretError>)>),
+    /// What the keyring said, read after `changes` key changes were asked for.
+    KeyStates {
+        changes: u64,
+        states: Vec<(String, Result<TokenState, SecretError>)>,
+    },
     /// A key was saved or removed.
     KeyChanged {
         provider: String,
@@ -1085,24 +1089,34 @@ impl App {
             return Task::none();
         }
         let store = self.ai.store();
+        let changes = self.ai.key_changes;
+        let ticket = self.ai.key_queue.ticket();
         self.ai_job(Box::new(move |emit| {
-            let states = ids
-                .into_iter()
-                .map(|(id, url)| {
-                    let state = keys::state(store.as_ref(), &id, &url);
-                    (id, state)
-                })
-                .collect();
-            emit(panel_message(Msg::Page(Reply::new(PageEvent::KeyStates(
+            let states = ticket.run(|| {
+                ids.into_iter()
+                    .map(|(id, url)| {
+                        let state = keys::state(store.as_ref(), &id, &url);
+                        (id, state)
+                    })
+                    .collect()
+            });
+            emit(panel_message(Msg::Page(Reply::new(PageEvent::KeyStates {
+                changes,
                 states,
-            )))));
+            }))));
         }))
     }
 
     fn ai_page_event(&mut self, event: PageEvent) {
         match event {
-            PageEvent::KeyStates(states) => {
-                self.ai.key_states = states.into_iter().collect();
+            PageEvent::KeyStates { changes, states } => {
+                // A key changed since the reading started: the page keeps what it knows.
+                let changed = &self.ai.key_changed;
+                for (id, state) in states {
+                    if changed.get(&id).is_none_or(|at| *at <= changes) {
+                        self.ai.key_states.insert(id, state);
+                    }
+                }
             }
             PageEvent::KeyChanged { provider, result } => {
                 if let Err(error) = &result {
@@ -1227,8 +1241,11 @@ impl App {
         change: impl FnOnce(&dyn SecretStore, &str) -> Result<(), SecretError> + Send + 'static,
     ) -> Task<Message> {
         let store = self.ai.store();
+        self.ai.key_changes += 1;
+        self.ai.key_changed.insert(id.clone(), self.ai.key_changes);
+        let ticket = self.ai.key_queue.ticket();
         self.ai_job(Box::new(move |emit| {
-            let result = change(store.as_ref(), &id);
+            let result = ticket.run(|| change(store.as_ref(), &id));
             emit(panel_message(Msg::Page(Reply::new(
                 PageEvent::KeyChanged {
                     provider: id,
