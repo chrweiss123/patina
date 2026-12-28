@@ -144,27 +144,40 @@ pub struct Card {
     gen: u64,
 }
 
-#[cfg(test)]
 impl Card {
-    /// Tests (presentation mode coverage): a card in `stage`, not connected.
-    pub(crate) fn sample(pane: PaneId, launch: Launch, items: Vec<Item>, stage: Stage) -> Card {
+    /// A card that starts connecting.
+    fn new(pane: PaneId, launch: Launch, live: bool, items: Vec<Item>, gen: u64) -> Card {
         Card {
             pane,
             launch,
-            live: true,
+            live,
             items,
             folder: String::new(),
             typed: false,
             home: String::new(),
             target: String::new(),
             session: None,
-            stage,
+            stage: Stage::Connecting,
             error: None,
+            uploaded: 0,
+            done: 0,
+            total: 0,
+            stop: Arc::default(),
+            gen,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Card {
+    /// Tests (presentation mode coverage): a card in `stage`, not connected.
+    pub(crate) fn sample(pane: PaneId, launch: Launch, items: Vec<Item>, stage: Stage) -> Card {
+        Card {
+            stage,
             uploaded: 1,
             done: 10,
             total: 40,
-            stop: Arc::default(),
-            gen: 0,
+            ..Card::new(pane, launch, true, items, 0)
         }
     }
 }
@@ -482,24 +495,7 @@ impl App {
         state.gen += 1;
         let gen = state.gen;
         let fake = state.fake_root.clone();
-        state.card = Some(Card {
-            pane,
-            launch: launch.clone(),
-            live,
-            items,
-            folder: String::new(),
-            typed: false,
-            home: String::new(),
-            target: String::new(),
-            session: None,
-            stage: Stage::Connecting,
-            error: None,
-            uploaded: 0,
-            done: 0,
-            total: 0,
-            stop: Arc::default(),
-            gen,
-        });
+        state.card = Some(Card::new(pane, launch.clone(), live, items, gen));
         let argv = files::argv(&launch, &self.files_sharing(&launch));
         let connect = self.dnd_job(Box::new(move |_| {
             let result = argv
