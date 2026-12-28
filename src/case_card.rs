@@ -134,6 +134,8 @@ pub struct State {
     pub focus: focus::Ring,
     /// The entry (its `seq`) a search result opened the card at: marked and scrolled to.
     pub focus_entry: Option<u64>,
+    /// The case file being opened (read and checked in the background).
+    pub opening: Option<PathBuf>,
 }
 
 pub fn id_field() -> Id {
@@ -169,6 +171,7 @@ impl State {
             scroll_id: Id::unique(),
             focus: focus::Ring::default(),
             focus_entry: None,
+            opening: None,
         }
     }
 

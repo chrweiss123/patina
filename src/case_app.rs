@@ -365,37 +365,19 @@ impl App {
                     };
                 }
             }
-            Event::Loaded(path, result) => match result {
-                Ok(case) => {
-                    let opening = self.case.as_ref().is_none_or(|open| open.path != path);
-                    let check = export::check_text(&case);
-                    log::info!("case file read (intact: {})", case.intact());
-                    if let Some(card) = self.w.case_card.as_mut() {
-                        card.notice = None;
-                        card.compared = match card.comparing.take() {
-                            Some(noted) if !opening => Some(case_card::compare_text(
-                                &case,
-                                case::compare_head(&case, &noted),
-                            )),
-                            _ => None,
-                        };
-                    }
-                    self.take_case(&path, case);
-                    if opening && self.w.case_card.is_some() {
-                        return self.case_mode(Mode::Case);
-                    }
-                    self.add_notice(check);
+            Event::Loaded(path, result) => {
+                let opening = self
+                    .w
+                    .case_card
+                    .as_mut()
+                    .and_then(|card| card.opening.take_if(|opening| *opening == path))
+                    .is_some();
+                // A late answer for a case that was closed or left meanwhile changes nothing.
+                if !opening && self.case.as_ref().is_none_or(|open| open.path != path) {
+                    return Task::none();
                 }
-                Err(reason) => {
-                    if let Some(card) = self.w.case_card.as_mut() {
-                        card.comparing = None;
-                    }
-                    self.case_notice(fill(
-                        tr("Could not read the case file: {reason}"),
-                        &[("reason", &reason)],
-                    ))
-                }
-            },
+                return self.case_loaded(path, result, opening);
+            }
             Event::Created(result) => match result {
                 Ok((path, case)) => {
                     log::info!("case file created");
@@ -465,6 +447,46 @@ impl App {
         Task::none()
     }
 
+    /// A case file read for opening (`opening`) or for a check of the open case.
+    fn case_loaded(
+        &mut self,
+        path: PathBuf,
+        result: Result<Arc<Case>, String>,
+        opening: bool,
+    ) -> Task<Message> {
+        match result {
+            Ok(case) => {
+                let check = export::check_text(&case);
+                log::info!("case file read (intact: {})", case.intact());
+                if let Some(card) = self.w.case_card.as_mut() {
+                    card.notice = None;
+                    card.compared = match card.comparing.take() {
+                        Some(noted) if !opening => Some(case_card::compare_text(
+                            &case,
+                            case::compare_head(&case, &noted),
+                        )),
+                        _ => None,
+                    };
+                }
+                self.take_case(&path, case);
+                if opening && self.w.case_card.is_some() {
+                    return self.case_mode(Mode::Case);
+                }
+                self.add_notice(check);
+            }
+            Err(reason) => {
+                if let Some(card) = self.w.case_card.as_mut() {
+                    card.comparing = None;
+                }
+                self.case_notice(fill(
+                    tr("Could not read the case file: {reason}"),
+                    &[("reason", &reason)],
+                ))
+            }
+        }
+        Task::none()
+    }
+
     fn case_ui(&mut self, msg: Msg) -> Task<Message> {
         let Some(card) = self.w.case_card.as_mut() else {
             return Task::none();
@@ -519,6 +541,7 @@ impl App {
             Msg::Open(path) => {
                 // Shown as soon as it is read and checked.
                 self.case = None;
+                card.opening = Some(path.clone());
                 return self.case_check(path);
             }
             Msg::AddNote => {
@@ -697,6 +720,45 @@ mod tests {
         ui(&mut app, Msg::CloseCase);
         assert!(app.case.is_none());
         assert!(path.exists());
+    }
+
+    /// A check or an opening that finishes after the case was closed or another one was
+    /// opened does not bring the case back: entries would then go to a case the user left.
+    #[test]
+    fn a_late_answer_does_not_reopen_a_closed_case() {
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = app();
+        app.settings.recording.folder = dir.path().display().to_string();
+        let _ = app.open_case_card(None);
+        let folder = store::folder(dir.path());
+        let (first, _) = store::create(&folder, "INC-1", "One", 1_798_192_800_000).expect("one");
+        let (second, _) = store::create(&folder, "INC-2", "Two", 1_798_192_800_000).expect("two");
+        let loaded = |path: &PathBuf| {
+            Event::Loaded(
+                path.clone(),
+                store::load(path)
+                    .map(Arc::new)
+                    .map_err(|err| io_reason(&err)),
+            )
+        };
+        ui(&mut app, Msg::Open(first.clone()));
+        settle(&mut app, loaded(&first));
+        assert_eq!(
+            app.case.as_ref().map(|o| o.path.clone()),
+            Some(first.clone())
+        );
+        // Checked, then closed before the check came back.
+        ui(&mut app, Msg::Check);
+        ui(&mut app, Msg::CloseCase);
+        settle(&mut app, loaded(&first));
+        assert!(app.case.is_none(), "the closed case stays closed");
+        // Two openings: the first answer comes last.
+        ui(&mut app, Msg::Open(first.clone()));
+        ui(&mut app, Msg::Open(second.clone()));
+        settle(&mut app, loaded(&second));
+        settle(&mut app, loaded(&first));
+        assert_eq!(app.case.as_ref().map(|o| o.path.clone()), Some(second));
     }
 
     #[test]
