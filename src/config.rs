@@ -3239,6 +3239,30 @@ pub(crate) fn float(value: f32) -> String {
     }
 }
 
+/// A key as written: bare when it can be, else quoted.
+pub(crate) fn key_text(key: &str) -> String {
+    let bare = !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if bare {
+        key.to_owned()
+    } else {
+        quote(key)
+    }
+}
+
+/// A value as written (read back as the same value).
+pub(crate) fn value_text(value: &Value) -> String {
+    match value {
+        Value::Str(text) => quote(text),
+        Value::Bool(flag) => flag.to_string(),
+        Value::Int(number) => number.to_string(),
+        Value::Float(number) => float(*number),
+        Value::Array(items) => array(items),
+    }
+}
+
 /// A basic TOML string (for config.toml, snippets.toml and hosts.toml).
 pub(crate) fn quote(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);

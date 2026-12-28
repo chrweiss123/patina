@@ -369,33 +369,13 @@ fn rule_text(spec: &Spec) -> String {
         put(key, value, default);
     }
     for (key, value) in &spec.extra {
-        entry += &format!("{} = {}\n", key_text(key), value_text(value));
+        entry += &format!(
+            "{} = {}\n",
+            config::key_text(key),
+            config::value_text(value)
+        );
     }
     entry
-}
-
-/// A key as written: bare when it can be, else quoted.
-fn key_text(key: &str) -> String {
-    let bare = !key.is_empty()
-        && key
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    if bare {
-        key.to_owned()
-    } else {
-        config::quote(key)
-    }
-}
-
-/// A value as written (read back as the same value).
-fn value_text(value: &Value) -> String {
-    match value {
-        Value::Str(text) => config::quote(text),
-        Value::Bool(flag) => flag.to_string(),
-        Value::Int(number) => number.to_string(),
-        Value::Float(number) => config::float(*number),
-        Value::Array(items) => config::array(items),
-    }
 }
 
 /// Outcome of reading the file while the program runs.
