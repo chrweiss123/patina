@@ -119,6 +119,8 @@ impl App {
     pub(crate) fn run_clip_command(&mut self, command: Command) -> Task<Message> {
         match command {
             Command::PickClip(id) => {
+                // The list may have been open since before the entry expired.
+                self.clip_expire();
                 let text = self.clips.borrow().get(id).map(str::to_owned);
                 match text {
                     Some(text) => self.copy_to_clipboard(text),
@@ -241,6 +243,19 @@ mod tests {
         let shown = crate::present_view::shown(title.as_str()).into_owned();
         crate::present_view::set(None);
         assert!(!shown.contains("10.20"), "{shown}");
+    }
+
+    #[test]
+    fn an_entry_that_expired_while_the_list_was_open_is_not_copied_again() {
+        let mut app = crate::test_env::app();
+        let wall = crate::clock::now_secs() - 16 * 60;
+        app.clips
+            .borrow_mut()
+            .push("uname -a", std::time::Instant::now(), wall);
+        let id = app.clips.borrow().entries().next().unwrap().id;
+        let _ = app.run_command(Command::PickClip(id));
+        assert!(app.present.copies.borrow().is_empty());
+        assert!(app.clips.borrow().is_empty());
     }
 
     #[test]
