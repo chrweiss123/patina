@@ -27,7 +27,7 @@ jobs:
   deploy:
     name: Build and deploy
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04 # OpenSSH >= 9.9 for the post-quantum key exchange below
     environment: website
     defaults:
       run:
@@ -44,6 +44,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
       - run: npm run check
+      - run: ssh -V
       - name: Deploy
         env:
           SSH_KEY: ${{ secrets.WEBSITE_SSH_KEY }}
@@ -61,6 +62,8 @@ jobs:
           printf '%s\n' "$SSH_KEY" > "$dir/key"
           printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
           # The host key is pinned by the secret; an unknown or changed one stops here.
-          rsync -rlt --delete --delay-updates --chmod=D755,F644 \
-            -e "ssh -i $dir/key -p $SSH_PORT -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$dir/known_hosts" \
+          # One key exchange only, post-quantum: a server without it fails, nothing falls back.
+          # D0755,F0644: the web server reads as "other", whatever the server's umask is.
+          rsync -rlt --delete --delay-updates --chmod=D0755,F0644 \
+            -e "ssh -i $dir/key -p $SSH_PORT -o KexAlgorithms=mlkem768x25519-sha256 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$dir/known_hosts" \
             dist/ "patina-deploy@$SSH_HOST:./"
