@@ -67,7 +67,8 @@ pane while the pointer stays on that name, with the plugin's title in front.
 
 ## Badges in pane headers
 
-With `pane.badge`, any answer of the plugin may name badges for hosts:
+With `pane.badge`, the answer to a command, a menu entry or a background call (not a sidebar's
+or a card's) may name badges for hosts:
 
 ```json
 {"pane_badges":[{"host":"web01.example.org","text":"2 alarms","level":"error"}]}
@@ -80,8 +81,9 @@ at most two changes a second. A broken badge refuses the whole answer.
 
 ## Entries in the header bar
 
-With `status.bar`, any answer of the plugin may carry up to two short entries for Patina's
-header bar. They show beside the meter, also while the meter itself is off:
+With `status.bar`, the answer to a command, a menu entry or a background call (not a sidebar's
+or a card's) may carry up to two short entries for Patina's header bar. They show beside the
+meter, also while the meter itself is off:
 
 ```json
 {"status_bar":[{"text":"3 open","level":"warning","tip":"Open alarms"},{"text":"night shift"}]}
