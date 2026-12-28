@@ -25,6 +25,9 @@ pub const MAX_DEPTH: usize = 16;
 pub const MAX_LEAVES: usize = 64;
 /// Largest width, height or position.
 pub const MAX_SIDE: u16 = 10_000;
+/// Most cells of a whole layout: its panes become terminals of their size, so a layout of
+/// tmux's largest sides (10,000 × 10,000) would cost gigabytes.
+pub const MAX_CELLS: u32 = 1 << 21;
 
 /// A rectangle of a layout (in cells) and what fills it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,7 +52,8 @@ pub enum Node {
 /// Reads a layout string; `None` unless every check holds: the checksum matches, sizes are
 /// 1..=MAX_SIDE, children lie inside their parent, one after the other along its axis
 /// without overlapping, pane ids are unique, the nesting is at most `MAX_DEPTH` deep, there
-/// are at most `MAX_LEAVES` panes and the text is at most `MAX_LAYOUT` bytes. A row or
+/// are at most `MAX_LEAVES` panes, at most `MAX_CELLS` cells in all and the text is at most
+/// `MAX_LAYOUT` bytes. A row or
 /// column with one child is that child.
 pub fn parse(text: &str) -> Option<Cell> {
     if text.len() > MAX_LAYOUT {
@@ -69,7 +73,9 @@ pub fn parse(text: &str) -> Option<Cell> {
         ids: HashSet::new(),
     };
     let cell = reader.cell(0)?;
-    (reader.at == reader.text.len()).then_some(cell)
+    // The panes lie inside the root without overlapping: its area bounds theirs.
+    let fits = u32::from(cell.width) * u32::from(cell.height) <= MAX_CELLS;
+    (reader.at == reader.text.len() && fits).then_some(cell)
 }
 
 struct Reader<'a> {
@@ -607,6 +613,8 @@ mod tests {
             layout("100x30,0,0{50x30,0,0,1,49x30,51,0,2]"),
             layout("0x30,0,0,1"),
             layout("10001x30,0,0,1"),
+            // Within tmux's sides, but a terminal of 100 million cells (gigabytes).
+            layout("10000x10000,0,0,1"),
             layout("100x30,0,0,1234567890"),
             layout(""),
             String::new(),
@@ -636,6 +644,11 @@ mod tests {
         assert_eq!(parse(&row(64)).map(|c| c.panes().len()), Some(64));
         assert_eq!(parse(&row(65)), None);
         assert_eq!(parse(&"a".repeat(MAX_LAYOUT + 1)), None);
+    }
+
+    #[test]
+    fn a_large_but_real_window_parses() {
+        assert!(parse(&layout("2000x1000,0,0,1")).is_some());
     }
 
     #[test]

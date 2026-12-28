@@ -64,6 +64,8 @@ const READ_PASS: usize = 1 << 20;
 const KILL_GRACE: Duration = Duration::from_secs(5);
 /// Pumps get this long to end when the service stops.
 const STOP_WAIT: Duration = Duration::from_secs(2);
+/// A shell gets SIGKILL this long after the SIGHUP of a stopping service (within `STOP_WAIT`).
+const END_GRACE: Duration = Duration::from_secs(1);
 /// How long a blocking send to a pane may take (the last frames before an exit).
 const SEND_WAIT: Duration = Duration::from_secs(1);
 /// The policy is read again every this many ticks of the real service (5 s).
@@ -1232,6 +1234,21 @@ impl Pump {
         self.kill_at.get_or_insert(Instant::now() + KILL_GRACE);
     }
 
+    /// Ends the shell at once (the service stops): SIGHUP, then SIGKILL to its group if it is
+    /// still there after [`END_GRACE`]. Dropping the PTY waits for the shell, so one that
+    /// ignores SIGHUP would otherwise outlive the service and keep this thread forever.
+    fn end_now(&mut self) {
+        self.signal_group(libc::SIGHUP);
+        let until = Instant::now() + END_GRACE;
+        while Instant::now() < until {
+            if matches!(self.pty.next_child_event(), Some(ChildEvent::Exited(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.signal_group(libc::SIGKILL);
+    }
+
     /// Takes what the pane sent.
     fn read_client(&mut self) {
         for _ in 0..64 {
@@ -1348,12 +1365,12 @@ impl Pump {
             if let Err(err) = self.poller.wait(&mut events, Some(timeout)) {
                 if err.kind() != io::ErrorKind::Interrupted {
                     log::warn!("session service: polling failed ({:?})", err.kind());
-                    self.signal_group(libc::SIGHUP);
+                    self.end_now();
                     return;
                 }
             }
             if self.shared.stopped() {
-                self.signal_group(libc::SIGHUP);
+                self.end_now();
                 return;
             }
             let mut child = false;
@@ -1378,7 +1395,7 @@ impl Pump {
                     }
                     KEY_WAKE => {
                         if !self.commands() {
-                            self.signal_group(libc::SIGHUP);
+                            self.end_now();
                             return;
                         }
                     }
@@ -1814,6 +1831,17 @@ mod tests {
         let mut client = Client::connect(&dir, Role::Pane);
         assert_eq!(client.recv(), Some(FromDaemon::Refused(Refusal::Policy)));
         assert!(handle.wait(Duration::from_secs(5)), "the service ended");
+    }
+
+    #[test]
+    fn a_shell_that_ignores_the_hang_up_still_ends_with_the_service() {
+        let (_tmp, dir) = runtime();
+        let handle = serve(config(&dir)).unwrap();
+        let (mut client, _, pid) = spawn(&dir, "trap '' HUP; echo ready; sleep 600; :");
+        assert!(client.output_until("ready").contains("ready"));
+        handle.shutdown();
+        assert!(handle.wait(Duration::from_secs(5)), "the service ended");
+        assert!(wait_until(Duration::from_secs(3), || !alive(pid)));
     }
 
     #[test]

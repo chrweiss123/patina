@@ -1968,8 +1968,12 @@ mod tests {
         !stat.is_empty() && state != Some("Z")
     }
 
-    fn eventually(mut check: impl FnMut() -> bool) -> bool {
-        let end = Instant::now() + Duration::from_secs(5);
+    fn eventually(check: impl FnMut() -> bool) -> bool {
+        eventually_within(Duration::from_secs(5), check)
+    }
+
+    fn eventually_within(limit: Duration, mut check: impl FnMut() -> bool) -> bool {
+        let end = Instant::now() + limit;
         while Instant::now() < end {
             if check() {
                 return true;
@@ -2058,7 +2062,11 @@ mod tests {
         let pid = session.child_pid().unwrap();
         assert!(process_alive(pid));
         drop(session);
-        assert!(eventually(|| !process_alive(pid)));
+        // SIGHUP at once; a shell that misses it (busy machine, its start-up) gets SIGKILL after
+        // the service's grace time of 5 s.
+        assert!(eventually_within(Duration::from_secs(15), || {
+            !process_alive(pid)
+        }));
         assert!(eventually(|| link.list().unwrap().is_empty()));
     }
 
@@ -3062,6 +3070,42 @@ mod tests {
     }
 
     #[test]
+    fn closing_a_pane_ends_a_program_that_ignores_the_hang_up() {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let program = Shell::new(
+            crate::test_env::sh(),
+            vec![
+                "-c".to_owned(),
+                "trap '' HUP; echo ignoring-$((6*7)); sleep 600; :".to_owned(),
+            ],
+        );
+        let size = GridSize {
+            columns: 40,
+            lines: 5,
+        };
+        let session = Session::new(
+            9,
+            Some(program),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .unwrap();
+        assert!(
+            wait_for(&session, "ignoring-42"),
+            "{}",
+            session.visible_text()
+        );
+        let pid = session.child_pid().unwrap();
+        drop(session);
+        assert!(eventually_within(Duration::from_secs(15), || {
+            !process_alive(pid)
+        }));
+    }
+
+    #[test]
     fn exit_code_of_the_child_is_kept() {
         let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
         let size = GridSize {
@@ -3391,7 +3435,8 @@ mod foreground_tests {
         let mut seen = None;
         while Instant::now() < end {
             seen = session.foreground_job();
-            if seen.is_some() {
+            // Between fork and exec the job still carries the shell's name.
+            if seen.as_deref() == Some("sleep") {
                 break;
             }
             std::thread::sleep(Duration::from_millis(50));
