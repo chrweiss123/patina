@@ -1231,6 +1231,51 @@ mod tests {
     }
 
     #[test]
+    fn a_panicking_host_function_ends_the_call_and_does_not_abort() {
+        // Without native unwind info the panic cannot unwind through wasm frames: Wasmtime
+        // catches it at the host function and resumes it once the wasm frames are gone, where
+        // the worker's `catch_unwind` turns it into `Crashed` for that call.
+        let engine = engine().unwrap();
+        let mut linker: Linker<()> = Linker::new(&engine);
+        linker
+            .func_wrap("patina", "boom", || -> i32 {
+                panic!("test panic in a host function")
+            })
+            .unwrap();
+        let wasm = wat::parse_str(
+            r#"(module
+                (import "patina" "boom" (func $boom (result i32)))
+                (func (export "run") (result i32) (i32.add (call $boom) (i32.const 1))))"#,
+        )
+        .unwrap();
+        let module = Module::new(&engine, wasm).unwrap();
+        let mut store = Store::new(&engine, ());
+        store.set_fuel(1_000_000).unwrap();
+        store.set_epoch_deadline(1_000);
+        let instance = linker.instantiate(&mut store, &module).unwrap();
+        let run = instance
+            .get_typed_func::<(), i32>(&mut store, "run")
+            .unwrap();
+        let outcome = catch_unwind(AssertUnwindSafe(|| run.call(&mut store, ())));
+        assert!(outcome.is_err(), "the panic reaches the host side");
+        // The engine goes on: another store runs a module.
+        let mut store = Store::new(&engine, ());
+        store.set_fuel(1_000_000).unwrap();
+        store.set_epoch_deadline(1_000);
+        let plain = Module::new(
+            &engine,
+            wat::parse_str(r#"(module (func (export "one") (result i32) (i32.const 1)))"#).unwrap(),
+        )
+        .unwrap();
+        let one = Linker::new(&engine)
+            .instantiate(&mut store, &plain)
+            .unwrap()
+            .get_typed_func::<(), i32>(&mut store, "one")
+            .unwrap();
+        assert_eq!(one.call(&mut store, ()).unwrap(), 1);
+    }
+
+    #[test]
     fn a_dropped_runtime_leaves_no_busy_worker_behind() {
         let runtime = loaded(memset_wasm());
         let alive = runtime.alive.clone();
