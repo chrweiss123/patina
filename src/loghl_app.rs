@@ -8,7 +8,7 @@
 //! changed. The clipboard is written only on that click, never through OSC 52; nothing
 //! reaches the pane.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use iced::Task;
@@ -31,11 +31,13 @@ pub struct State {
     applied: Option<Switches>,
 }
 
-fn stamp(paths: &[String]) -> Stamp {
+/// The time and size of each file of `paths` (`~/` is the home folder `home`, as when read).
+fn stamp(paths: &[String], home: Option<&Path>) -> Stamp {
     paths
         .iter()
         .map(|path| {
-            let meta = std::fs::metadata(path.trim()).ok();
+            let meta = crate::profiles::expand_home(path.trim(), home)
+                .and_then(|path| std::fs::metadata(path).ok());
             (
                 path.clone(),
                 meta.as_ref().and_then(|meta| meta.modified().ok()),
@@ -72,11 +74,11 @@ impl App {
         );
         let used = switches.0 || switches.1.contains(&Some(true));
         let files = &self.settings.terminal.ioc_files;
-        let stamp = (used && !files.is_empty()).then(|| stamp(files));
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let stamp = (used && !files.is_empty()).then(|| stamp(files, home.as_deref()));
         let mut changed = self.loghl.applied.as_ref() != Some(&switches);
         if stamp != self.loghl.stamp {
             let iocs = if stamp.is_some() {
-                let home = std::env::var_os("HOME").map(PathBuf::from);
                 // shortcut: read in the update (bounded: 16 files of 4 MiB at most); move to
                 // a background task if slow file systems make it stall.
                 let (iocs, notices) = ioc::load(files, home.as_deref());
@@ -164,6 +166,18 @@ mod tests {
         app.settings.terminal.log_highlight = false;
         app.apply_log_highlight();
         assert!(app.loghl.highlighter.iocs().is_empty());
+    }
+
+    #[test]
+    fn a_change_to_a_list_below_the_home_folder_is_seen() {
+        let dir = crate::test_dir::TempDir::new();
+        let list = dir.0.join("iocs.txt");
+        std::fs::write(&list, "evil.com\n").unwrap();
+        let paths = vec!["~/iocs.txt".to_owned()];
+        let before = stamp(&paths, Some(&dir.0));
+        assert!(before[0].2.is_some(), "the file is found: {before:?}");
+        std::fs::write(&list, "evil.com\nbad.example\n").unwrap();
+        assert_ne!(stamp(&paths, Some(&dir.0)), before);
     }
 
     #[test]
