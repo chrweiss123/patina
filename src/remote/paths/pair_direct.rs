@@ -342,26 +342,10 @@ impl Rendezvous for DirectRendezvous {
 mod tests {
     use super::*;
     use crate::remote::devices::book::tests::identities;
+    use crate::remote::devices::pairing::tests::{me, settled};
     use crate::remote::devices::pairing::{Job, Phase};
-    use patina_link::DeviceIdentity;
 
     const LOOPBACK: &str = "127.0.0.1:0";
-
-    fn me(index: usize) -> Arc<DeviceIdentity> {
-        let id = &identities()[index];
-        Arc::new(DeviceIdentity::from_parts(&id.secret_bytes(), id.public().clone()).unwrap())
-    }
-
-    fn settled(job: &Job) -> Phase {
-        let until = Instant::now() + Duration::from_secs(30);
-        loop {
-            let phase = job.phase();
-            if phase != Phase::Waiting || Instant::now() > until {
-                return phase;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
 
     /// A device that shows a code and listens on loopback: the job and its address.
     fn shower(brake: &DirectBrake, window: Duration) -> (Job, SocketAddr) {
