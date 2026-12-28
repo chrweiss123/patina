@@ -37,10 +37,12 @@ nothing is fetched from the network.
 
 ### Security
 
+- Settings: the Terminal page showed the evidence log's own redaction patterns empty until the Hosts page had been opened, and typing there replaced the stored patterns, so what they hid showed again in exported logs (since 2.0.0).
+- Switching presentation mode on closes an open command palette, whose titles were cut before they were masked.
 - "Reset" is never offered for a value the system policy holds, and the dialog refuses it as well.
-- Host info texts and links are hidden in presentation mode. Links open only on a click, only http(s), never through a shell. A host-info.toml with entries Patina cannot read is never rewritten.
+- Host info texts and links are hidden in presentation mode. Links open only on a click, only http(s), never through a shell; a link whose label names another host, with user information or with an international (look-alike) host asks first, as in the terminal. A host-info.toml with entries Patina cannot read is never rewritten, and a team library keeps a copy (`host-info.toml.bak`) of your own comments.
 - In presentation mode, timestamps inside masked text show no conversion, so hidden digits cannot be read back. The zone database is read only by checked names, with no network.
-- The clipboard history is kept in memory only and wiped on drop. It never takes copies with a detected secret, one-time codes, or copies made in presentation mode, and plugins cannot read it.
+- The clipboard history is kept in memory only and wiped on drop. It never takes copies with a detected secret (or a line too long to search for one in time), one-time codes, or copies made in presentation mode, and plugins cannot read it.
 
 ## [2.0.0] - 2026-12-28
 
