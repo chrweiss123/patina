@@ -37,7 +37,7 @@ pub const BIND_CONTEXT: &[u8] = b"patina-team-bind-v1";
 /// The label of [`storage_key_hash`].
 const STORAGE_KEY_LABEL: &[u8] = b"patina-team-storage-key-v1";
 
-/// The hash of a storage key that bindings and vouches name.
+/// The hash of a storage key that bindings name.
 pub fn storage_key_hash(key: &KemPublicKey) -> Hash {
     let mut m = Vec::with_capacity(STORAGE_KEY_LABEL.len() + key.as_bytes().len());
     m.extend_from_slice(STORAGE_KEY_LABEL);

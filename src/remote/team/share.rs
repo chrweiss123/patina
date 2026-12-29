@@ -117,10 +117,10 @@ pub enum ShareError {
     NoSharing,
     /// The object changed meanwhile (a delete of an older version).
     Changed,
-    /// "Confirm device" for a member this device does not trust end to end.
+    /// "Confirm device" for a member this device did not check end to end itself.
     Unconfirmed,
-    /// The folder's current epoch was started by a member outside the trust set and this
-    /// device does not manage the folder.
+    /// This device's key of the folder's current epoch comes from a member it did not check
+    /// (or it has none while it held an older one), and it does not manage the folder.
     UntrustedEpoch,
 }
 
@@ -172,7 +172,8 @@ pub enum SyncStatus {
     Conflict,
     /// This device may read but holds no key of the current epoch yet.
     WaitingForKey,
-    /// The current epoch was started by a member outside the trust set: not used.
+    /// The key of the current epoch was wrapped by a member this device did not check: not
+    /// used.
     UntrustedKey,
     NoAccess,
 }
@@ -487,12 +488,11 @@ impl Run<'_, '_> {
     }
 
     /// Whether `member` is confirmed for `folder` since its last loss of access there
-    /// (`patina_link::team::trust::confirmed_in`): it holds or held a key of the folder that a
-    /// trusted member wrapped, for an epoch a trusted member started, later in the log than
-    /// the last time it lost READ there. Only such members get keys without a new "Confirm
-    /// device" (rekeys, re-wraps) – being checked (paired) is
-    /// not enough on its own, and access given back by anyone (an Unblock, rights) does not
-    /// restore it.
+    /// (`patina_link::team::trust::confirmed_in`): it got a key of the folder wrapped by this
+    /// device or a member it checked, later in the log than the last time it lost READ there.
+    /// Only such members get keys without a new "Confirm device" (rekeys, re-wraps) – being
+    /// checked (paired) is not enough on its own, and access given back by anyone (an
+    /// Unblock, rights) does not restore it.
     fn confirmed_here(&mut self, folder: &FolderId, member: &MemberId) -> bool {
         let trust = self.trust();
         self.slot.ledger.as_ref().is_some_and(|l| {
@@ -767,10 +767,15 @@ impl Run<'_, '_> {
                     .effective_rights(&me, &folder)
                     .contains(Rights::MANAGE)
                 {
-                    return Err(if state.needs_rekey(&folder) {
-                        ShareError::NeedsManager
-                    } else {
-                        ShareError::UntrustedEpoch
+                    if state.needs_rekey(&folder) {
+                        return Err(ShareError::NeedsManager);
+                    }
+                    // No usable key of the current epoch: one from an unchecked device, or
+                    // none yet (a member who checked this device hands it on).
+                    let epoch = state.current_epoch(&folder).ok_or(ShareError::NoKey)?;
+                    return Err(match self.checked_key(&folder, epoch) {
+                        Err(ShareError::UntrustedEpoch) => ShareError::UntrustedEpoch,
+                        _ => ShareError::NoKey,
                     });
                 }
                 self.rekey(folder, None)?;

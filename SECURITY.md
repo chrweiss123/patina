@@ -1568,42 +1568,40 @@ relay and every Patina client check with the same rules.
 **The trust anchor.** Roles at the relay decide who may use the relay and
 who may manage it. They never decide who gets or hands out folder keys,
 because the relay, and whoever holds its admin code, can make any device a
-member or an Admin. For keys only an end-to-end check between the devices
-counts. Each Patina client keeps its own **trust set**:
+member or an Admin. There is no global "trusted" mark: a folder key goes
+only to a device that the sender itself checked end to end. Each Patina
+client's **checked set** is:
 
 - itself;
 - every member that is bound to a device it paired with (the 8-digit
-  comparison) and gave the level **Own device** or **Trusted**: the member
-  publishes a binding, a signature by its device key over the relay, its
-  member id and its storage key, and only a peer that pinned that device key
-  at pairing can check it;
-- every member that a member already in the set vouched for, for the
-  storage key it has now. A client vouches by itself for the members bound
-  to its own paired Own or Trusted devices (the pairing was the check), and
-  "Confirm device" vouches too. A client's own vouches never count for
-  itself: its own trust comes from its paired devices only.
+  comparison) at the level **Own device** or **Trusted** now (not a guest,
+  not blocked, not after the end of a time-limited pairing, with a security
+  key if the policy asks for one): the member publishes a binding, a
+  signature by its device key over the relay, its member id and its storage
+  key, and only a peer that pinned that device key at pairing can check it.
 
-A client wraps folder keys only for members in its trust set, and only after
-a person clicked "Confirm device" for that member in that folder; nothing is
-handed out on its own. It accepts a key only if a member of its set wrapped
-it and, for a new epoch, started it. Objects whose writer is not in the set
-are shown as unverified and not opened.
+Nobody confirms devices for others. A client wraps folder keys only for
+members of its checked set that may read the folder, and for a new recipient
+only after a person clicked "Confirm device" for it in that folder; nothing
+is handed out on its own. It accepts a key only if itself or a member of its
+set wrapped it and the key matches its commitment, and it hands on only keys
+it accepted. Objects whose writer is not in the set are shown as unverified
+and not opened. Whoever creates a folder makes its key.
 
 **The first admin**, made with the admin code, is an Admin like any other at
-the relay, and that alone gives it no keys and no say over keys. A client
-trusts this admin once one of its paired Own or Trusted devices is the
-admin's device (binding), or once a member it trusts vouched for the admin:
-a paired own device of the admin that the client trusts does that by
-itself. In practice the admin pairs their own other devices and their
-colleagues' devices under Remote access → Devices, confirms them in the
-folders (that hands over the keys), and they pair with and confirm others. The steps are in [Sharing over a relay](docs/relay-sharing.md#first-steps).
+the relay, and that alone gives it no keys and no say over keys. It can
+create folders of its own; it gets into other members' folders only when a
+member that paired with it confirms it there. Pairing two of your own
+devices gives the second one your folders (after your click), not other
+people's. The steps are in
+[Sharing over a relay](docs/relay-sharing.md#first-steps).
 
 ### Threat model of the team
 
 - **The relay operator sees metadata:** folder ids and the shape of the
   folder tree, member verifiers (hashes of access keys), the display names of
   approved devices and of invitations, roles, rights, features and settings,
-  who confirmed whom (the confirmations are entries in the log), object ids,
+  who handed keys to whom (the wraps are entries in the log), object ids,
   versions, padded sizes and times of every change, traffic volume and timing,
   and IP addresses while devices are connected. **It does not see** folder or
   object names, contents, folder keys, storage keys, device keys or any
@@ -1617,15 +1615,15 @@ folders (that hands over the keys), and they pair with and confirm others. The s
   shows such an admin as `admin-by-code`), and it can add access keys to the
   relay's configuration. Such a device can then do what its role allows at
   the relay: approve devices, change rights, block or remove members, force
-  a new key epoch. **Without an end-to-end confirmation it gets no folder
-  key and reads no content:** no client trusts it, so no client wraps a key
-  for it, uses a key or an epoch it made, or opens what it writes. What it
-  can do with its role is disturb: block or remove members, or start an
-  epoch that honest clients refuse to use, so that nobody writes to that
-  folder until a trusted manager renews the key.
+  a new key epoch. **Without an end-to-end check by the sender it gets no
+  folder key and reads no content:** no client checked it, so no client
+  wraps a key for it, accepts a key it wrapped, or opens what it writes.
+  What it can do with its role is disturb: block or remove members, or start
+  an epoch that honest clients refuse to use, until an honest manager's next
+  write renews the key.
 - **The operator cannot** forge a member's action or a binding, read shared
-  content, get a folder key unless a member who trusts its device wraps one
-  for it, or change the history a client has seen without that client
+  content, get a folder key unless a member who paired with its device wraps
+  one for it, or change the history a client has seen without that client
   noticing. It can show a client that has never connected another branch of
   the log (trust on first use); a client that knows the log refuses a
   rollback or a fork, because it pins the first entry and the newest head it
@@ -1635,21 +1633,18 @@ folders (that hands over the keys), and they pair with and confirm others. The s
   entry that breaks them is refused on both sides. Nobody grants more than
   they hold, the last Admin cannot be demoted, blocked or removed, and only
   Admins change the rights of someone who already manages that folder
-  (co-managers of a subfolder included). A trusted member can confirm
-  devices, and everyone who trusts it then trusts them too (see "Accepted
-  limits of the team").
+  (co-managers of a subfolder included). A member can hand the keys it holds
+  to the devices it checked itself (see "Accepted limits of the team").
 - **A removed or blocked member** is refused by the relay at once (open
-  connections end within two seconds), drops out of every trust set (and so
-  do the members only it confirmed) and gets no key of a later epoch. A
-  block voids its binding and every confirmation for it or by it, so an
-  Unblock (any Admin can append one, also an admin by code) puts it back
-  into no trust set until it binds again and is confirmed again.
+  connections end within two seconds), drops out of every checked set and
+  gets no key of a later epoch.
 - **A loss of access is final for the keys.** When a member loses read
   access to a folder (rights taken or inherited away, demoted, blocked,
   removed), its confirmation in that folder is void, whoever gives the
-  access back: it gets the folder's keys again only after a new "Confirm
-  device" by a member of the client's trust set. Objects it wrote under a
-  key it got before the loss stay unverified.
+  access back (an Unblock, which any Admin can append, also an admin by
+  code; rights; an epoch the operator starts for it): it gets the folder's
+  keys again only after a new "Confirm device" by a device that checked it.
+  Objects it wrote under a key it got before the loss stay unverified.
 
 ### How the team is protected
 
@@ -1669,14 +1664,11 @@ folders (that hands over the keys), and they pair with and confirm others. The s
   device key of the device's identity (the key that paired devices pin), with
   its own context, over the relay's fingerprint, the member id and the hash
   of the member's storage key; it cannot be moved to another member, relay or
-  storage key. A confirmation names a member and the hash of its storage key:
-  a new storage key needs a new binding or confirmation. Only paired devices
+  storage key; a new storage key needs a new binding. Only paired devices
   with the level Own device or Trusted count (not guests, not blocked
   devices, not after the end of a time-limited pairing, and the system
   policy's level cap applies). Unpairing or blocking a device, or the end of
-  its pairing, takes its members out of the client's own trust set at once,
-  and its next sharing job withdraws its confirmation of them (an `Unvouch`
-  entry), so clients that trust it through that client drop them too.
+  its pairing, takes its member out of the client's checked set at once.
 - **Folder keys.** 32 random bytes per folder and epoch, wrapped for each
   reader's storage key (a fresh key per relay, its secret in the device's
   keyring) with the hybrid KEM (ML-KEM-1024 + FrodoKEM-1344 + X25519) and
@@ -1690,20 +1682,21 @@ folders (that hands over the keys), and they pair with and confirm others. The s
   for others. So neither a co-manager nor the relay, by ordering entries,
   can hand a reader a different key under an existing epoch.
 - **Keys only after a confirmation.** Wrapping a key for a new recipient,
-  also for a paired or vouched-for one, needs "Confirm device" in that
-  folder. Only members confirmed in a folder (they hold or held a key of it
-  from a trusted member, for an epoch a trusted member started, wrapped
-  after the last time they lost read access to it) and reading it now get
-  its keys without a click: in a rekey, and again after a new storage key,
-  then only the current epoch; older keys only on "Confirm device". Who held
-  the previous epoch does not count: anyone with MANAGE, an admin by code
-  too, can start an epoch for anyone.
+  also for a paired one, needs "Confirm device" in that folder. Only members
+  of the client's checked set that read the folder now and were confirmed in
+  it (they got a key of it wrapped by the client or a member of its set,
+  after the last time they lost read access to it) get its keys without a
+  click: in a rekey, and on a sync when they lack the current key (after a
+  new storage key, or after another manager's rekey that left them out
+  because it did not check them); older keys only on "Confirm device". Who
+  held the previous epoch does not count: anyone with MANAGE, an admin by
+  code too, can start an epoch for anyone.
 - **Objects and names.** XChaCha20-Poly1305 with a random 192-bit nonce per
   encryption and per-folder keys from HKDF-SHA-512; the associated data binds
   folder, object, version, epoch and writer, and the writer signs the whole
   envelope with its access key. Folder names are padded to 64 bytes and
   contents to multiples of 256 bytes. Clients open an object only if its
-  writer is in their trust set, is Active with write access now and held that
+  writer is in their checked set, is Active with write access now and held that
   epoch's key through a wrap after its last loss of read access to the
   folder. Names of devices, invitations, folders and objects refuse
   control and Unicode format characters (bidi controls, zero-width
@@ -1711,8 +1704,8 @@ folders (that hands over the keys), and they pair with and confirm others. The s
 - **Epochs and rekey.** When a member who held a folder's key loses read
   access (removed, blocked, demoted, rights changed), the relay refuses writes
   to that folder until a manager hands a new random key (the next epoch) to
-  the remaining readers. Clients write only to an epoch started by a member
-  they trust.
+  the remaining readers. Clients write only with a key wrapped for them by
+  a member they checked; a manager without one renews the key first.
 - **Admin code.** 25 Crockford base32 characters (125 random bits), shown
   once, used once (only by an entry the relay wrote), valid for 24 hours
   (`[admin] code_valid_secs`); the relay stores only its SHA-384 hash and
@@ -1743,14 +1736,11 @@ folders (that hands over the keys), and they pair with and confirm others. The s
 - **What a member already had stays with it.** A removed or blocked member
   keeps the old local copies it downloaded or decrypted and the keys of old
   epochs; a rekey protects only what is written afterwards.
-- **Confirming is transitive.** A member you trust vouches for the devices
-  it paired with as Own or Trusted and for those it confirms, and your
-  client then trusts those too, and whom they vouch for. Confirm only
-  devices you checked (paired with the 8 digits, or the fingerprint compared
-  with its owner outside the relay), and pair with the level Own device or
-  Trusted only where you mean it: on a device that is a relay member, such a
-  pairing counts as a confirmation for everyone who trusts it. The folder page names,
-  for each member, who confirmed it.
+- **A key holder decides for its keys.** A member that holds a folder's key
+  can hand it to any device it checked itself (paired as Own device or
+  Trusted) that may read the folder; you cannot stop a colleague from
+  sharing what you shared with them. Pair with the level Own device or
+  Trusted only where you mean it, and confirm only devices you expect.
 - **Withholding delays a removal.** The relay can withhold entries or
   objects and serve an older version of a single object; clients see the
   versions, not what is missing. A relay that withholds a Remove, a Block or
@@ -1759,7 +1749,7 @@ folders (that hands over the keys), and they pair with and confirm others. The s
   different branches without the clients noticing (they do not compare
   heads with each other).
 - **Metadata stays visible.** The operator sees the folder tree, who is a
-  member with which rights, who confirmed whom, sizes and times (see above).
+  member with which rights, who handed keys to whom, sizes and times (see above).
   The display names of approved devices and of invitations are in the log in
   clear text: choose names that reveal nothing you want to hide from the
   operator. Names refuse control and Unicode format characters, so one
@@ -1767,7 +1757,7 @@ folders (that hands over the keys), and they pair with and confirm others. The s
   name all the same.
 - **Smuggled devices can disturb.** A device the operator made Admin cannot
   read, but it can block or remove members, change rights and force new
-  epochs, which costs the team time until a trusted Admin undoes it.
+  epochs, which costs the team time until an honest Admin undoes it.
 - **Remote access or live sharing.** Both are end to end, so the relay cannot
   tell them apart: it lets a member forward with either feature, and Patina
   clients keep the two apart.
@@ -2004,10 +1994,10 @@ See also the [Security](docs/security.md) page of the documentation.
   live sharing (frames are not padded); a relay can drop frames. Register
   several relays to route around one.
 - In a relay team, a removed member keeps what it already downloaded,
-  confirming devices is transitive, and the operator sees device names, the
-  folder tree and who confirmed whom; a device it smuggles in reads nothing
-  without an end-to-end confirmation, but can disturb (see "Accepted limits
-  of the team").
+  a key holder can hand its keys to the devices it checked, and the operator
+  sees device names, the folder tree and who handed keys to whom; a device it
+  smuggles in reads nothing without an end-to-end check by the sender, but
+  can disturb (see "Accepted limits of the team").
 - GitHub turns off the nightly CI run after 60 days without activity
   in the repository; new advisories then only show up with the next change.
 

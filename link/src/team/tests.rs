@@ -2048,7 +2048,7 @@ fn a_loss_of_access_voids_confirmations_until_a_trusted_wrap_after_it() {
     t.act(&op, fkey(ROOT, 1, &c)).unwrap();
     let with_op = [&a, &b, &c];
     assert!(!confirmed(&t, ROOT, &c, &with_op));
-    // A trusted member's new epoch with a wrap for c (the "Confirm device" click) does.
+    // A checked member's new epoch with a wrap for c (the "Confirm device" click) does.
     t.act(&a, fkey_new(ROOT, 2, &a)).unwrap();
     t.act(&a, fkey(ROOT, 2, &b)).unwrap();
     assert!(!confirmed(&t, ROOT, &c, &trusted));
