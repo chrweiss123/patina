@@ -731,8 +731,17 @@ fn folders_and_rights_inherit_and_override() {
     );
     t.act(&a, folder(SUB, Some(ROOT))).unwrap();
     t.act(&a, rights(ROOT, &b, Some(Rights::MANAGE))).unwrap();
-    // b manages ROOT, so SUB too; it can make subfolders below SUB.
+    // b manages ROOT, so SUB too; once a confirmed it in SUB (it counts there), it can make
+    // subfolders below SUB.
     assert_eq!(t.state.effective_rights(&id(&b), &SUB), Rights::MANAGE);
+    assert_eq!(
+        t.act(&b, folder(SUBSUB, Some(SUB))),
+        Err(TeamError::NotAuthorized)
+    );
+    for k in [&a, &b] {
+        t.act(k, skey()).unwrap();
+        t.act(&a, fkey(SUB, 0, k)).unwrap();
+    }
     t.act(&b, folder(SUBSUB, Some(SUB))).unwrap();
     // An override on SUB limits b there and below.
     t.act(&a, rights(SUB, &b, Some(Rights::READ))).unwrap();
@@ -2127,6 +2136,8 @@ fn only_wraps_by_counting_members_of_counting_epochs_make_a_member_count() {
     t.act(&a, fkey(ROOT, 0, &a)).unwrap();
     t.act(&a, rights(ROOT, &b, Some(Rights::MANAGE))).unwrap();
     t.act(&a, rights(ROOT, &c, Some(Rights::WRITE))).unwrap();
+    // A subfolder needs a creator that counts in the parent: a confirms b in ROOT first.
+    t.act(&a, fkey(ROOT, 0, &b)).unwrap();
     t.act(&b, folder(SUB, Some(ROOT))).unwrap();
     t.act(&b, fkey(SUB, 0, &b)).unwrap();
     let counts = |t: &Team, m: &AccessKey| t.state.counts(&SUB, &id(m));
@@ -2183,4 +2194,45 @@ fn only_wraps_by_counting_members_of_counting_epochs_make_a_member_count() {
     t.act(&b, fkey_new(SUB, 6, &b)).unwrap();
     t.act(&b, fkey(SUB, 6, &c)).unwrap();
     assert!(counts(&t, &c) && object_counts(&t, SUB, 6, &c));
+}
+
+/// Review P29-5, finding 2: a subfolder is part of its parent for the parent's readers, so
+/// only a creator that counts in the parent makes one (the relay runs the same rule). A
+/// manager nobody confirmed in the parent – the admin by code, or a member with MANAGE only
+/// – would otherwise hold the key of a folder inside someone else's. A top-level folder's
+/// creator counts as before.
+#[test]
+fn only_a_creator_that_counts_in_the_parent_makes_a_subfolder() {
+    let (mut t, a, b, _c) = team3();
+    let op = key();
+    t.run(&op, Action::AdminByCode, true).unwrap();
+    for k in [&a, &b, &op] {
+        t.act(k, skey()).unwrap();
+    }
+    t.act(&a, folder(ROOT, None)).unwrap();
+    t.act(&a, fkey(ROOT, 0, &a)).unwrap();
+    t.act(&a, rights(ROOT, &b, Some(Rights::MANAGE))).unwrap();
+    // Both manage ROOT (the operator as an Admin) and neither counts there.
+    for k in [&op, &b] {
+        assert_eq!(
+            t.act(k, folder(SUB, Some(ROOT))),
+            Err(TeamError::NotAuthorized)
+        );
+    }
+    assert!(t.state.folder(&SUB).is_none());
+    // An epoch or a wrap of its own in ROOT does not make the operator count there either.
+    t.act(&op, fkey_new(ROOT, 1, &op)).unwrap();
+    assert_eq!(
+        t.act(&op, folder(SUB, Some(ROOT))),
+        Err(TeamError::NotAuthorized)
+    );
+    // Its own top-level folder: it counts there and makes subfolders in it.
+    t.act(&op, folder(SUBSUB, None)).unwrap();
+    assert!(t.state.counts(&SUBSUB, &id(&op)));
+    // Once a (counting) confirms b in ROOT, b makes the subfolder and counts in it.
+    t.act(&a, fkey_new(ROOT, 2, &a)).unwrap();
+    t.act(&a, fkey(ROOT, 2, &b)).unwrap();
+    t.act(&b, folder(SUB, Some(ROOT))).unwrap();
+    assert!(t.state.counts(&SUB, &id(&b)));
+    assert!(!t.state.counts(&SUB, &id(&a)) && !t.state.counts(&SUB, &id(&op)));
 }

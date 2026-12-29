@@ -590,7 +590,13 @@ impl State {
                         if !self.folders.contains_key(p) {
                             return Err(UnknownFolder);
                         }
-                        if !self.effective_rights(actor, p).contains(Rights::MANAGE) {
+                        // A subfolder is part of its parent for the parent's readers: only a
+                        // creator that counts in the parent (a counting member confirmed it
+                        // there) makes one. Otherwise a manager nobody confirmed there (an
+                        // admin by code) would hold the key of a folder inside someone else's.
+                        if !self.effective_rights(actor, p).contains(Rights::MANAGE)
+                            || !self.counts(p, actor)
+                        {
                             return Err(NotAuthorized);
                         }
                         if self.depth(p) >= MAX_DEPTH {

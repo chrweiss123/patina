@@ -315,6 +315,46 @@ struct Run<'a, 'b> {
     anchors: Arc<Anchors>,
     /// The trust set of the state with this head (computed again when the log moved).
     trust: Option<(patina_link::team::Hash, TrustSet)>,
+    /// The log position of the state the page showed when this job was asked for (the
+    /// verified state before this job's sync): a member a click confirms must have lost no
+    /// access at or after it.
+    base: u64,
+}
+
+/// Whom a wrap goes to, checked again on every state it is signed on (also after a `Stale`
+/// answer: the log may have moved between the decision and the entry).
+#[derive(Clone, Copy, Debug)]
+enum To {
+    /// This device itself.
+    Me,
+    /// A member a click on "Confirm device" names. `since`: the log position the click was
+    /// based on.
+    Confirmed { since: u64 },
+    /// A member that gets keys without a click (rekey, re-wrap): it must still count in the
+    /// folder. `since`: the log position the recipient list was made on.
+    Counting { since: u64 },
+}
+
+/// Whether `member` may still get a key of `folder` under `to` on the state `s`: Active,
+/// READ there now, no loss of READ there at or after `since`, checked by this device
+/// (`trust`) and, for [`To::Counting`], still counting there. A revoked member whose access
+/// came back meanwhile fails: it needs a new "Confirm device".
+fn may_still_get(
+    s: &State,
+    trust: &TrustSet,
+    folder: &FolderId,
+    member: &MemberId,
+    to: To,
+) -> bool {
+    let since = match to {
+        To::Me => return true,
+        To::Confirmed { since } | To::Counting { since } => since,
+    };
+    s.may_read(member, folder).is_ok()
+        && s.folder(folder)
+            .is_some_and(|f| f.lost.get(member).is_none_or(|l| *l < since))
+        && trust.contains(member)
+        && (matches!(to, To::Confirmed { .. }) || s.counts(folder, member))
 }
 
 fn me(ctx: &Context) -> MemberId {
@@ -342,11 +382,16 @@ impl Run<'_, '_> {
     /// Appends `action` only while `still` holds for the verified state it is signed on (a
     /// `Stale` answer means: sync, look again, sign again); `Ok(false)` when it no longer
     /// holds — somebody else got there first.
-    fn act_if(&mut self, action: Action, still: impl Fn(&State) -> bool) -> Result<bool> {
+    fn act_if(
+        &mut self,
+        action: Action,
+        still: impl Fn(&State, &TrustSet) -> bool,
+    ) -> Result<bool> {
         for _ in 0..ledger::MAX_TRIES {
             ledger::refresh(self.slot, self.link, self.ctx)?;
+            let trust = self.trust();
             let state = self.state()?;
-            if !still(state) {
+            if !still(state, &trust) {
                 return Ok(false);
             }
             let proposal = Proposal::sign_as_actor(
@@ -461,21 +506,27 @@ impl Run<'_, '_> {
     }
 
     /// Wraps the key of `epoch` for `member` and appends it.
-    fn give(&mut self, folder: FolderId, epoch: u32, member: MemberId) -> Result<()> {
+    fn give(&mut self, folder: FolderId, epoch: u32, member: MemberId, to: To) -> Result<()> {
         let key = self.checked_key(&folder, epoch)?;
-        self.give_key(&key, folder, epoch, member)
+        self.give_key(&key, folder, epoch, member, to)
     }
 
+    /// Appends the wrap of `key` for `member` while `member` still may get it
+    /// ([`may_still_get`]) on the state it is signed on; otherwise nothing is appended.
     fn give_key(
         &mut self,
         key: &FolderKey,
         folder: FolderId,
         epoch: u32,
         member: MemberId,
+        to: To,
     ) -> Result<()> {
         let action = self.wrap(key, folder, epoch, member)?;
         // Another manager may have handed it over meanwhile: then nothing is left to do.
-        self.act_if(action, |s| s.wrapped_key(&folder, epoch, &member).is_none())?;
+        self.act_if(action, |s, trust| {
+            s.wrapped_key(&folder, epoch, &member).is_none()
+                && may_still_get(s, trust, &folder, &member, to)
+        })?;
         Ok(())
     }
 
@@ -505,7 +556,7 @@ impl Run<'_, '_> {
     }
 
     /// Hands the current key (and the older ones this device can use) to `member`.
-    fn give_all(&mut self, folder: FolderId, member: MemberId) -> Result<()> {
+    fn give_all(&mut self, folder: FolderId, member: MemberId, to: To) -> Result<()> {
         let state = self.state()?;
         let current = state.current_epoch(&folder).ok_or(ShareError::NoKey)?;
         let mine = state.epochs_of(&folder, &self.me());
@@ -521,7 +572,7 @@ impl Run<'_, '_> {
             if epoch != current && self.key(&folder, epoch).is_none() {
                 continue;
             }
-            self.give(folder, epoch, member)?;
+            self.give(folder, epoch, member, to)?;
         }
         Ok(())
     }
@@ -559,6 +610,7 @@ impl Run<'_, '_> {
         let Some(epoch) = state.current_epoch(&folder) else {
             return Ok(());
         };
+        let since = state.next_seq();
         let again: Vec<MemberId> = state
             .readers_of(&folder)
             .into_iter()
@@ -578,26 +630,35 @@ impl Run<'_, '_> {
             return Ok(());
         }
         for member in again {
-            self.give(folder, epoch, member)?;
+            self.give(folder, epoch, member, To::Counting { since })?;
         }
         Ok(())
     }
 
     /// A new key (epoch + 1): for this device first, then for the trusted readers confirmed
     /// for this folder since their last loss of access ([`Self::confirmed_here`]), and
-    /// `extra`, a member just confirmed – nobody else: a new recipient needs "Confirm
-    /// device", whatever its role, and also when it is trusted already. Who held the previous
+    /// `extra`, a member just confirmed (with the log position its click was based on) –
+    /// nobody else: a new recipient needs "Confirm device", whatever its role, and also when
+    /// it is trusted already. Every recipient is checked again when its wrap is signed
+    /// ([`may_still_get`]). Who held the previous
     /// epoch does not count (anyone with MANAGE, also the relay's admin code, can start one
     /// for anyone). Only a device that counts in the folder starts one ([`ShareError::NoKey`]
     /// otherwise: its epoch would not count), and it keeps the new key only once the log
     /// carries this key's commitment for the new epoch.
-    fn rekey(&mut self, folder: FolderId, extra: Option<MemberId>) -> Result<()> {
+    fn rekey(&mut self, folder: FolderId, extra: Option<(MemberId, u64)>) -> Result<()> {
         let trust = self.trust();
         let state = self.state()?;
         let me = self.me();
         if !state.counts(&folder, &me) {
             return Err(ShareError::NoKey);
         }
+        let since = state.next_seq();
+        let to = |m: &MemberId| match extra {
+            Some((e, base)) if e == *m => To::Confirmed { since: base },
+            _ if *m == me => To::Me,
+            _ => To::Counting { since },
+        };
+        let extra = extra.map(|(m, _)| m);
         let old = state.current_epoch(&folder).ok_or(ShareError::NoKey)?;
         let new = old + 1;
         let relay_fp = *state.relay_fp();
@@ -630,12 +691,12 @@ impl Run<'_, '_> {
         if let Action::FolderKey { commit, .. } = &mut start {
             *commit = Some(crypto::key_commitment(&key, &relay_fp, &folder, new));
         }
-        if !self.act_if(start, |s| s.current_epoch(&folder) == Some(old))? {
+        if !self.act_if(start, |s, _| s.current_epoch(&folder) == Some(old))? {
             return Ok(());
         }
         self.cache_own(&key, folder, new)?;
         for member in readers {
-            self.give_key(&key, folder, new, member)?;
+            self.give_key(&key, folder, new, member, to(&member))?;
         }
         Ok(())
     }
@@ -741,10 +802,13 @@ impl Run<'_, '_> {
             if !renew && self.key(&f, epoch).is_none() {
                 continue;
             }
+            // The click was based on the state the page showed (`base`): a member that lost
+            // access after it is not confirmed by it.
+            let to = To::Confirmed { since: self.base };
             if renew || foreign {
-                self.rekey(f, Some(member))?;
+                self.rekey(f, Some((member, self.base)))?;
             } else if missing {
-                self.give_all(f, member)?;
+                self.give_all(f, member, to)?;
             }
         }
         Ok(())
@@ -793,7 +857,7 @@ impl Run<'_, '_> {
             commit: Some(commit),
         })?;
         let me = self.me();
-        self.give_key(&key, id, 0, me)?;
+        self.give_key(&key, id, 0, me, To::Me)?;
         self.cache_own(&key, id, 0)?;
         Ok(id)
     }
@@ -1188,6 +1252,8 @@ pub fn run(
         keys: work.keys.clone(),
         ..Done::default()
     };
+    // The state the page showed (the last verified one), before this job looks again.
+    let shown = slot.ledger.as_ref().map(|l| l.state().next_seq());
     let synced = ledger::sync(slot, link, ctx);
     if let Err(e) = synced {
         done.notice = Some((e.message(), true));
@@ -1221,6 +1287,11 @@ pub fn run(
         storage,
         anchors: work.anchors,
         trust: None,
+        base: 0,
+    };
+    run.base = match shown {
+        Some(seq) => seq,
+        None => run.state().map(|s| s.next_seq()).unwrap_or(0),
     };
     // This device's binding first, so its paired devices recognise it.
     if let Err(e) = run.bind() {

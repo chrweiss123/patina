@@ -526,7 +526,8 @@ what the rules forbid):
   unblock plain Members. Members: approve only with the setting `members_can_approve`. The last
   Active Admin cannot be demoted, blocked or removed.
 - Folders: root folders by Admins, subfolders and renames with `MANAGE` on the parent / the
-  folder; at most 4096 folders, depth 32. Effective rights: Admin all; not Active none; else the
+  folder; a subfolder also needs its creator to count in the parent (see Counting; else
+  `NotAuthorized`); at most 4096 folders, depth 32. Effective rights: Admin all; not Active none; else the
   explicit entry of the nearest folder on the way up. A `Rights` change needs `MANAGE` on the
   folder, and on every folder below, whatever the member gains must be held by the actor there;
   only Admins change the rights of someone else who manages that folder already (effective
@@ -579,6 +580,12 @@ the set and counts in the folder. A client
   wraps the current key for the readers of its set confirmed in the folder that hold no wrap of
   it (after a new storage key, or after another manager's rekey that left them out because it
   did not check them), so a new epoch reaches every confirmed reader along the pairings;
+- checks each recipient again on every state a wrap is signed on (also after `Stale`): Active,
+  `READ` there now, in its set, no loss of `READ` there at or after the log position the
+  recipient list was made on (for "Confirm device": the state the page showed, the verified
+  state before the job's sync) and, in a rekey or re-wrap, still counting; otherwise it appends
+  nothing for that recipient. (The log cannot check this: an entry is always signed on the head
+  it follows, so it carries no trace of when the client decided.);
 - accepts a key only if itself or a member of its set wrapped it, that wrap counts (so the
   wrapper counted at the wrap and the epoch's starter when it started it) and the key matches
   its epoch's commitment (a refused key is never kept); it keeps the wrapper with a cached key
