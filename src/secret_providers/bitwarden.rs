@@ -1,0 +1,698 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Bitwarden and Vaultwarden through the official `bw` program, when it is installed (Patina
+//! never installs it; without it the provider is missing and says so). Read only.
+//!
+//! * Unlocking runs `bw unlock --passwordenv PATINA_BW_PASSWORD --raw`: the master password
+//!   goes into that variable of that one child only, never into an argument (visible to every
+//!   user in `ps`) or a file.
+//! * The session key it prints is kept in memory only (a wiped buffer) and handed to later
+//!   children as `BW_SESSION` in their environment only. It never goes into an argument, a
+//!   file, a log or an error text. Every child gets the variable removed first, so a
+//!   `BW_SESSION` from Patina's own environment is never passed on.
+//! * Every run has a time limit and a cap on its output (the list of items includes the
+//!   passwords: it is read into a wiped buffer and only names, users and URLs are kept).
+//! * Locking forgets the session key and runs `bw lock`.
+//!
+//! Limits: `std::process::Command` keeps its own copy of the environment it is given (not
+//! wiped), the child's environment is readable by processes of the same user (as with every
+//! use of `BW_SESSION`), and `bw` itself may contact the user's server.
+
+use std::ffi::OsStr;
+use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{mpsc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use zeroize::Zeroizing;
+
+use super::{
+    read_wiped, EntryRef, Listing, ProviderEntry, ProviderError, ProviderState, Secret,
+    SecretProvider, MAX_ENTRIES,
+};
+
+/// The variable that carries the master password to `bw unlock`.
+const PASSWORD_VAR: &str = "PATINA_BW_PASSWORD";
+/// The variable `bw` reads the session key from.
+const SESSION_VAR: &str = "BW_SESSION";
+
+const SHORT: Duration = Duration::from_secs(20);
+const LONG: Duration = Duration::from_secs(90);
+
+const MAX_STATUS: usize = 64 * 1024;
+const MAX_SESSION: usize = 4096;
+const MAX_LIST: usize = 32 << 20;
+const MAX_PASSWORD: usize = 64 * 1024;
+const MAX_STDERR: u64 = 4096;
+
+const NOT_INSTALLED: &str = NOT_INSTALLED_TEXT;
+pub(super) const NOT_INSTALLED_TEXT: &str =
+    "The Bitwarden program bw is not installed. Patina never installs it; install the Bitwarden CLI yourself to use it.";
+
+/// What `bw status` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    /// Not logged in: `bw login` first (in a terminal).
+    Unauthenticated,
+    Locked,
+    Unlocked,
+}
+
+/// The Bitwarden provider.
+pub struct BitwardenProvider {
+    program: Option<PathBuf>,
+    session: Mutex<Option<Zeroizing<String>>>,
+}
+
+/// How a run of `bw` ended.
+struct Output {
+    success: bool,
+    stdout: Zeroizing<Vec<u8>>,
+    stderr: String,
+}
+
+/// The command line of a run: `bw --nointeraction <args>`, the session and password
+/// variables removed from the inherited environment, then `env` added (and only that).
+fn command(program: &Path, args: &[&str], env: &[(&str, &[u8])]) -> Command {
+    let mut command = Command::new(program);
+    command
+        .arg("--nointeraction")
+        .args(args)
+        .env_remove(SESSION_VAR)
+        .env_remove(PASSWORD_VAR);
+    for (name, value) in env {
+        command.env(name, OsStr::from_bytes(value));
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+/// The first executable file `name` in the absolute folders of `path` (`$PATH`).
+fn find_in(path: &OsStr, name: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(name))
+        .find(|candidate| {
+            std::fs::metadata(candidate)
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        })
+}
+
+/// A Bitwarden item id: a GUID (8-4-4-4-12 hex digits). Nothing else ever goes into an
+/// argument of `bw`.
+fn valid_id(id: &str) -> bool {
+    let groups: Vec<&str> = id.split('-').collect();
+    groups.len() == 5
+        && groups
+            .iter()
+            .zip([8, 4, 4, 4, 12])
+            .all(|(group, len)| group.len() == len && group.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// A session key as `bw unlock --raw` prints it: base64, one line.
+fn valid_session(key: &str) -> bool {
+    (16..=1024).contains(&key.len())
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+}
+
+/// What a failed run means, from `bw`'s message (it never holds a secret; only matched here,
+/// never shown).
+fn failure(stderr: &str) -> ProviderError {
+    let lower = stderr.to_lowercase();
+    if lower.contains("invalid master password") {
+        ProviderError::WrongKey
+    } else if lower.contains("not logged in") || lower.contains("unauthenticated") {
+        ProviderError::Unavailable("Log in to Bitwarden first: run bw login in a terminal.")
+    } else if lower.contains("locked") {
+        ProviderError::Locked
+    } else if lower.contains("not found") {
+        ProviderError::NotFound
+    } else {
+        ProviderError::Failed("bw failed".to_owned())
+    }
+}
+
+#[derive(Deserialize)]
+struct StatusJson {
+    status: String,
+}
+
+#[derive(Deserialize)]
+struct ItemJson {
+    id: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(rename = "type", default)]
+    kind: u32,
+    #[serde(default)]
+    login: Option<LoginJson>,
+}
+
+#[derive(Deserialize)]
+struct LoginJson {
+    #[serde(default)]
+    username: Option<String>,
+    #[serde(default)]
+    uris: Option<Vec<UriJson>>,
+}
+
+#[derive(Deserialize)]
+struct UriJson {
+    #[serde(default)]
+    uri: Option<String>,
+}
+
+/// Reads at most [`MAX_STDERR`] bytes of `reader` and drains the rest.
+fn read_stderr(mut reader: impl Read) -> String {
+    let mut bytes = Vec::new();
+    let _ = (&mut reader).take(MAX_STDERR).read_to_end(&mut bytes);
+    let _ = std::io::copy(&mut reader, &mut std::io::sink());
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+impl BitwardenProvider {
+    /// `bw` from `$PATH` (missing when it is not there).
+    pub fn find() -> Self {
+        let program = std::env::var_os("PATH").and_then(|path| find_in(&path, "bw"));
+        Self::with_program(program)
+    }
+
+    /// A given program (tests: a fake `bw`).
+    pub fn with_program(program: Option<PathBuf>) -> Self {
+        BitwardenProvider {
+            program,
+            session: Mutex::new(None),
+        }
+    }
+
+    pub fn program(&self) -> Option<&Path> {
+        self.program.as_deref()
+    }
+
+    fn session(&self) -> std::sync::MutexGuard<'_, Option<Zeroizing<String>>> {
+        self.session
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Runs `bw --nointeraction <args>` with `env` added to a cleaned environment.
+    fn run(
+        &self,
+        args: &[&str],
+        env: &[(&str, &[u8])],
+        timeout: Duration,
+        max: usize,
+    ) -> Result<Output, ProviderError> {
+        let program = self
+            .program
+            .as_ref()
+            .ok_or(ProviderError::Unavailable(NOT_INSTALLED))?;
+        let mut command = command(program, args, env);
+        let mut child = crate::subprocess::retry_busy(|| command.spawn())
+            .map_err(|_| ProviderError::Unavailable(NOT_INSTALLED))?;
+        drop(command);
+        let deadline = Instant::now() + timeout;
+        let (Some(mut stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(ProviderError::Failed("bw failed".to_owned()));
+        };
+        let (out_tx, out_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = out_tx.send(read_wiped(&mut stdout, max, "output of bw"));
+        });
+        let (err_tx, err_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = err_tx.send(read_stderr(stderr));
+        });
+        let stop = |child: &mut std::process::Child| {
+            let _ = child.kill();
+            let _ = child.wait();
+        };
+        let left = || deadline.saturating_duration_since(Instant::now());
+        let stdout = match out_rx.recv_timeout(left()) {
+            Ok(Ok(stdout)) => stdout,
+            Ok(Err(error)) => {
+                stop(&mut child);
+                return Err(error);
+            }
+            Err(_) => {
+                stop(&mut child);
+                return Err(ProviderError::Failed("bw took too long".to_owned()));
+            }
+        };
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
+                _ => {
+                    stop(&mut child);
+                    return Err(ProviderError::Failed("bw took too long".to_owned()));
+                }
+            }
+        };
+        let stderr = err_rx
+            .recv_timeout(left().max(Duration::from_millis(200)))
+            .unwrap_or_default();
+        Ok(Output {
+            success: status.success(),
+            stdout,
+            stderr,
+        })
+    }
+
+    /// The session key as environment for a child, or [`ProviderError::Locked`].
+    fn with_session<T>(
+        &self,
+        run: impl FnOnce(&[(&str, &[u8])]) -> Result<T, ProviderError>,
+    ) -> Result<T, ProviderError> {
+        let session = self.session();
+        let key = session.as_ref().ok_or(ProviderError::Locked)?;
+        run(&[(SESSION_VAR, key.as_bytes())])
+    }
+
+    /// What `bw status` says (with the session key when Patina holds one).
+    pub fn status(&self) -> Result<Status, ProviderError> {
+        let session = self.session();
+        let env: Vec<(&str, &[u8])> = session
+            .as_ref()
+            .map(|key| vec![(SESSION_VAR, key.as_bytes())])
+            .unwrap_or_default();
+        let output = self.run(&["status"], &env, SHORT, MAX_STATUS)?;
+        drop(session);
+        if !output.success {
+            return Err(failure(&output.stderr));
+        }
+        let parsed: StatusJson = serde_json::from_slice(&output.stdout)
+            .map_err(|_| ProviderError::Corrupt("output of bw"))?;
+        match parsed.status.as_str() {
+            "unauthenticated" => Ok(Status::Unauthenticated),
+            "locked" => Ok(Status::Locked),
+            "unlocked" => Ok(Status::Unlocked),
+            _ => Err(ProviderError::Corrupt("output of bw")),
+        }
+    }
+
+    /// Unlocks the vault with the master password (`bw unlock`); the session key is kept in
+    /// memory. A wrong password is [`ProviderError::WrongKey`].
+    pub fn unlock(&self, master_password: &[u8]) -> Result<(), ProviderError> {
+        if master_password.is_empty() {
+            return Err(ProviderError::WrongKey);
+        }
+        let output = self.run(
+            &["unlock", "--passwordenv", PASSWORD_VAR, "--raw"],
+            &[(PASSWORD_VAR, master_password)],
+            LONG,
+            MAX_SESSION,
+        )?;
+        if !output.success {
+            return Err(failure(&output.stderr));
+        }
+        let text = std::str::from_utf8(&output.stdout)
+            .map_err(|_| ProviderError::Corrupt("output of bw"))?;
+        let key = text.trim();
+        if !valid_session(key) {
+            return Err(ProviderError::Corrupt("output of bw"));
+        }
+        let mut session = Zeroizing::new(String::new());
+        session.reserve_exact(key.len());
+        session.push_str(key);
+        *self.session() = Some(session);
+        Ok(())
+    }
+}
+
+impl SecretProvider for BitwardenProvider {
+    fn id(&self) -> String {
+        "bitwarden".to_owned()
+    }
+
+    fn label(&self) -> String {
+        crate::i18n::tr("Bitwarden (bw)").to_owned()
+    }
+
+    fn state(&self) -> ProviderState {
+        if self.program.is_none() {
+            return ProviderState::Missing;
+        }
+        if self.session().is_none() {
+            return ProviderState::Locked;
+        }
+        match self.status() {
+            Ok(Status::Unlocked) => ProviderState::Unlocked,
+            Ok(_) => ProviderState::Locked,
+            Err(_) => ProviderState::Missing,
+        }
+    }
+
+    fn list(&self) -> Result<Listing, ProviderError> {
+        let output = self.with_session(|env| self.run(&["list", "items"], env, LONG, MAX_LIST))?;
+        if !output.success {
+            return Err(failure(&output.stderr));
+        }
+        // Only the fields named in the types are kept; passwords and notes are passed over.
+        let items: Vec<ItemJson> = serde_json::from_slice(&output.stdout)
+            .map_err(|_| ProviderError::Corrupt("output of bw"))?;
+        drop(output);
+        let mut listing = Listing::default();
+        for item in items {
+            // Logins only (type 1): notes, cards and identities have no password.
+            if item.kind != 1 || !valid_id(&item.id) {
+                continue;
+            }
+            if listing.entries.len() >= MAX_ENTRIES {
+                return Err(ProviderError::TooLarge("number of entries"));
+            }
+            let login = item.login.as_ref();
+            let user = login.and_then(|l| l.username.as_deref()).unwrap_or("");
+            let url = login
+                .and_then(|l| l.uris.as_ref())
+                .and_then(|uris| uris.iter().find_map(|u| u.uri.as_deref()))
+                .unwrap_or("");
+            listing.entries.push(ProviderEntry::shown(
+                EntryRef::new(item.id.to_ascii_lowercase()),
+                item.name.as_deref().unwrap_or(""),
+                user,
+                url,
+                "",
+            ));
+        }
+        Ok(listing)
+    }
+
+    fn value(&self, entry: &EntryRef) -> Result<Secret, ProviderError> {
+        if !valid_id(entry.as_str()) {
+            return Err(ProviderError::NotFound);
+        }
+        let output = self.with_session(|env| {
+            self.run(
+                &["get", "password", entry.as_str()],
+                env,
+                SHORT,
+                MAX_PASSWORD,
+            )
+        })?;
+        if !output.success {
+            return Err(failure(&output.stderr));
+        }
+        let mut stdout = output.stdout;
+        if stdout.is_empty() {
+            return Err(ProviderError::NoValue);
+        }
+        Ok(Secret::new(std::mem::take(&mut *stdout)))
+    }
+
+    /// Forgets the session key, then runs `bw lock` (without the key).
+    fn lock(&self) -> Result<(), ProviderError> {
+        *self.session() = None;
+        if self.program.is_none() {
+            return Ok(());
+        }
+        let output = self.run(&["lock"], &[], SHORT, MAX_STATUS)?;
+        if output.success {
+            Ok(())
+        } else {
+            Err(failure(&output.stderr))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_dir::TempDir;
+    use std::os::unix::fs::PermissionsExt;
+
+    const MASTER: &str = "ops-day master pass";
+    const SESSION: &str = "c2Vzc2lvbi1rZXktb2YtdGhlLXRlc3Qtb3BzLWRheQ==";
+    const ID_WEB: &str = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
+    const ID_NOTE: &str = "11111111-2222-3333-4444-555555555555";
+
+    /// A fake `bw` in a folder of the test: logs its arguments and whether it saw the
+    /// password variable or a session; answers like `bw` does.
+    fn fake(dir: &Path) -> PathBuf {
+        let log = dir.join("calls.log");
+        let script = format!(
+            r#"#!/bin/sh
+log='{log}'
+printf 'ARGS' >> "$log"; for a in "$@"; do printf ' [%s]' "$a" >> "$log"; done; echo >> "$log"
+[ -n "${{{pw}+x}}" ] && echo 'PASSWORD-VAR-SET' >> "$log"
+[ "$BW_SESSION" = '{session}' ] && echo 'SESSION-OK' >> "$log"
+[ "$1" = "--nointeraction" ] || exit 9
+shift
+case "$1" in
+status)
+  if [ "$BW_SESSION" = '{session}' ]; then echo '{{"serverUrl":null,"status":"unlocked"}}'; else echo '{{"serverUrl":null,"status":"locked"}}'; fi ;;
+unlock)
+  [ "$2" = "--passwordenv" ] && [ "$3" = "{pw}" ] && [ "$4" = "--raw" ] || exit 8
+  if [ "${pw}" = '{master}' ]; then printf '%s' '{session}'; else echo 'Invalid master password.' >&2; exit 1; fi ;;
+list)
+  [ "$BW_SESSION" = '{session}' ] || {{ echo 'Vault is locked.' >&2; exit 1; }}
+  cat <<'EOF'
+[{{"object":"item","id":"{web}","type":1,"name":"web01 \u202e admin","notes":"secret note","login":{{"uris":[{{"match":null,"uri":"ssh://web01.example.com"}}],"username":"root","password":"W3b-pw-in-list","totp":null}}}},
+ {{"object":"item","id":"{note}","type":2,"name":"a secure note","notes":"note text"}},
+ {{"object":"item","id":"--evil","type":1,"name":"bad id","login":{{"password":"x"}}}}]
+EOF
+  ;;
+get)
+  [ "$BW_SESSION" = '{session}' ] || {{ echo 'Vault is locked.' >&2; exit 1; }}
+  [ "$2" = "password" ] || exit 7
+  if [ "$3" = '{web}' ]; then printf 'W3b-pw'; else echo 'Not found.' >&2; exit 1; fi ;;
+lock)
+  echo 'Your vault is locked.' ;;
+hang)
+  exec sleep 30 ;;
+*) exit 6 ;;
+esac
+"#,
+            log = log.display(),
+            pw = PASSWORD_VAR,
+            session = SESSION,
+            master = MASTER,
+            web = ID_WEB,
+            note = ID_NOTE,
+        );
+        let path = dir.join("bw");
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    fn calls(dir: &Path) -> String {
+        std::fs::read_to_string(dir.join("calls.log")).unwrap_or_default()
+    }
+
+    /// No file in the folder holds the session key or the master password.
+    fn assert_nothing_written(dir: &Path) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.file_name() == Some(OsStr::new("bw")) {
+                continue;
+            }
+            let content = std::fs::read(&path).unwrap();
+            let text = String::from_utf8_lossy(&content);
+            assert!(
+                !text.contains(SESSION),
+                "{} holds the session",
+                path.display()
+            );
+            assert!(
+                !text.contains(MASTER),
+                "{} holds the password",
+                path.display()
+            );
+        }
+    }
+
+    #[test]
+    fn unlock_list_get_and_lock_through_bw() {
+        let dir = TempDir::for_programs();
+        let provider = BitwardenProvider::with_program(Some(fake(&dir.0)));
+        assert_eq!(provider.state(), ProviderState::Locked);
+        assert_eq!(provider.list().err(), Some(ProviderError::Locked));
+        assert_eq!(provider.status(), Ok(Status::Locked));
+        assert_eq!(provider.unlock(b"wrong"), Err(ProviderError::WrongKey));
+        provider.unlock(MASTER.as_bytes()).unwrap();
+        assert_eq!(provider.status(), Ok(Status::Unlocked));
+        assert_eq!(provider.state(), ProviderState::Unlocked);
+        let listing = provider.list().unwrap();
+        assert_eq!(
+            listing.entries,
+            [ProviderEntry::shown(
+                EntryRef::new(ID_WEB),
+                "web01 admin",
+                "root",
+                "ssh://web01.example.com",
+                ""
+            )]
+        );
+        assert_eq!(
+            provider.value(&EntryRef::new(ID_WEB)).unwrap().expose(),
+            b"W3b-pw"
+        );
+        assert_eq!(
+            provider.value(&EntryRef::new(ID_NOTE)).err(),
+            Some(ProviderError::NotFound)
+        );
+        provider.lock().unwrap();
+        assert_eq!(provider.state(), ProviderState::Locked);
+        assert_eq!(provider.list().err(), Some(ProviderError::Locked));
+        let log = calls(&dir.0);
+        // The password variable reached only the two unlock runs; the session only the runs
+        // after the unlock that needed it (never `lock`); neither ever in an argument.
+        assert_eq!(log.matches("PASSWORD-VAR-SET").count(), 2, "{log}");
+        assert!(!log.contains(SESSION));
+        assert!(!log.contains(MASTER));
+        assert!(log.contains(
+            "ARGS [--nointeraction] [unlock] [--passwordenv] [PATINA_BW_PASSWORD] [--raw]"
+        ));
+        let lines: Vec<&str> = log.lines().collect();
+        let lock_line = lines.iter().rposition(|l| l.contains("[lock]")).unwrap();
+        assert!(!lines
+            .get(lock_line + 1)
+            .copied()
+            .unwrap_or("")
+            .contains("SESSION-OK"));
+        assert_nothing_written(&dir.0);
+    }
+
+    #[test]
+    fn ids_never_reach_bw_unless_they_are_guids() {
+        let dir = TempDir::for_programs();
+        let provider = BitwardenProvider::with_program(Some(fake(&dir.0)));
+        provider.unlock(MASTER.as_bytes()).unwrap();
+        for bad in [
+            "",
+            "--evil",
+            "web01",
+            "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f",
+            "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0 --raw",
+            "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1fg",
+            "0f1e2d3c4b5a-6978-8796-a5b4-c3d2e1f0",
+        ] {
+            assert_eq!(
+                provider.value(&EntryRef::new(bad)).err(),
+                Some(ProviderError::NotFound),
+                "{bad:?}"
+            );
+        }
+        assert!(!calls(&dir.0).contains("[get]"));
+    }
+
+    #[test]
+    fn a_session_or_password_from_patina_s_environment_is_never_passed_on() {
+        let envs = |command: &Command| -> Vec<(String, Option<String>)> {
+            command
+                .get_envs()
+                .map(|(k, v)| {
+                    (
+                        k.to_string_lossy().into_owned(),
+                        v.map(|v| v.to_string_lossy().into_owned()),
+                    )
+                })
+                .collect()
+        };
+        // Without a session: both variables removed, nothing added.
+        let plain = command(Path::new("/bin/bw"), &["status"], &[]);
+        let mut seen = envs(&plain);
+        seen.sort();
+        assert_eq!(
+            seen,
+            [
+                ("BW_SESSION".to_owned(), None),
+                ("PATINA_BW_PASSWORD".to_owned(), None)
+            ]
+        );
+        let args: Vec<_> = plain.get_args().collect();
+        assert_eq!(args, ["--nointeraction", "status"]);
+        // With the session: only it, as a variable.
+        let with = command(
+            Path::new("/bin/bw"),
+            &["list", "items"],
+            &[(SESSION_VAR, SESSION.as_bytes())],
+        );
+        assert!(envs(&with).contains(&("BW_SESSION".to_owned(), Some(SESSION.to_owned()))));
+        assert!(with.get_args().all(|a| a.to_string_lossy() != SESSION));
+    }
+
+    #[test]
+    fn a_missing_program_is_missing_with_a_hint() {
+        let provider = BitwardenProvider::with_program(None);
+        assert_eq!(provider.state(), ProviderState::Missing);
+        assert_eq!(
+            provider.unlock(b"x"),
+            Err(ProviderError::Unavailable(NOT_INSTALLED))
+        );
+        let dir = TempDir::new();
+        assert_eq!(find_in(dir.0.as_os_str(), "bw"), None);
+        assert_eq!(find_in(OsStr::new("relative/dir:"), "bw"), None);
+        let gone = BitwardenProvider::with_program(Some(dir.0.join("bw")));
+        assert_eq!(
+            gone.unlock(b"x"),
+            Err(ProviderError::Unavailable(NOT_INSTALLED))
+        );
+    }
+
+    #[test]
+    fn hanging_or_flooding_programs_are_stopped() {
+        let dir = TempDir::for_programs();
+        let provider = BitwardenProvider::with_program(Some(fake(&dir.0)));
+        let started = Instant::now();
+        let result = provider.run(&["hang"], &[], Duration::from_millis(300), 1024);
+        assert_eq!(
+            result.err(),
+            Some(ProviderError::Failed("bw took too long".into()))
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // Output over the cap.
+        let flood = dir.0.join("flood");
+        std::fs::write(&flood, "#!/bin/sh\nexec yes\n").unwrap();
+        std::fs::set_permissions(&flood, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let provider = BitwardenProvider::with_program(Some(flood));
+        let result = provider.run(&["status"], &[], Duration::from_secs(10), 4096);
+        assert_eq!(result.err(), Some(ProviderError::TooLarge("output of bw")));
+    }
+
+    #[test]
+    fn garbage_answers_are_refused() {
+        let dir = TempDir::for_programs();
+        let liar = dir.0.join("bw");
+        std::fs::write(
+            &liar,
+            "#!/bin/sh\ncase \"$2\" in unlock) printf 'not a key; rm -rf /' ;; status) echo '[1,2' ;; *) echo '{}' ;; esac\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&liar, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let provider = BitwardenProvider::with_program(Some(liar));
+        assert_eq!(
+            provider.unlock(b"x"),
+            Err(ProviderError::Corrupt("output of bw"))
+        );
+        assert_eq!(
+            provider.status(),
+            Err(ProviderError::Corrupt("output of bw"))
+        );
+        assert_eq!(provider.state(), ProviderState::Locked);
+    }
+
+    #[test]
+    fn ids_and_session_keys_are_checked() {
+        assert!(valid_id(ID_WEB));
+        assert!(valid_id(&ID_WEB.to_uppercase()));
+        assert!(!valid_id("0f1e2d3c-4b5a-6978-8796"));
+        assert!(valid_session(SESSION));
+        assert!(!valid_session("short"));
+        assert!(!valid_session("has space in it and is long enough"));
+        assert!(!valid_session(&"a".repeat(2000)));
+    }
+}

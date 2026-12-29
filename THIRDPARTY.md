@@ -31,6 +31,7 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | allocator-api2 | 0.2.22 | MIT OR Apache-2.0 |
 | anyhow | 1.0.105 | MIT OR Apache-2.0 |
 | arbitrary | 1.5.0 | MIT OR Apache-2.0 |
+| argon2 | 0.5.3 | MIT OR Apache-2.0 |
 | arrayref | 0.3.9 | BSD-2-Clause |
 | arrayvec | 0.7.9 | MIT OR Apache-2.0 |
 | as-raw-xcb-connection | 1.0.1 | MIT OR Apache-2.0 |
@@ -253,6 +254,7 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | owned_ttf_parser | 0.25.3 | Apache-2.0 |
 | parking_lot | 0.12.5 | MIT OR Apache-2.0 |
 | parking_lot_core | 0.9.12 | MIT OR Apache-2.0 |
+| password-hash | 0.5.0 | MIT OR Apache-2.0 |
 | patina-link | 2.2.0 | GPL-3.0-or-later |
 | patina-relay | 2.2.0 | GPL-3.0-or-later |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 |

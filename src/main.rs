@@ -186,6 +186,7 @@ mod schemes;
 mod scrollback_io;
 mod search;
 mod search_index;
+mod secret_providers;
 mod selection_text;
 mod semsearch;
 mod semsearch_app;
