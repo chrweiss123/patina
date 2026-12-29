@@ -479,9 +479,18 @@ impl App {
         self.show_plugin_panel(plugin, panel, false)
     }
 
-    /// [`App::open_plugin_panel`]; `redirect`: an `open_panel` in an answer asks for it (the
-    /// answer to its `open` may not send the user on once more).
-    fn show_plugin_panel(&mut self, plugin: &str, panel: &str, redirect: bool) -> Task<Message> {
+    /// Shows sidebar `panel` of `plugin` because an answer of the plugin asks for it
+    /// (`open_panel` from a command, menu entry, shortcut, card button or another sidebar). The
+    /// user did not ask for it: the answer to its `open` only shows the view (no command, host,
+    /// input, file dialog, settings, clipboard or further sidebar), so a plugin's answers never
+    /// call each other without end. A view shown already somewhere is brought up, not read.
+    pub(crate) fn open_plugin_panel_unasked(&mut self, plugin: &str, panel: &str) -> Task<Message> {
+        self.show_plugin_panel(plugin, panel, true)
+    }
+
+    /// [`App::open_plugin_panel`]; `unasked`: a plugin's answer asks for it (see
+    /// [`App::open_plugin_panel_unasked`]).
+    fn show_plugin_panel(&mut self, plugin: &str, panel: &str, unasked: bool) -> Task<Message> {
         if self.plugins.find(plugin).is_none() {
             self.show_toast(tr("This plugin is not installed.").to_owned());
             return Task::none();
@@ -491,6 +500,9 @@ impl App {
                 .record(plugin, Right::Panel, None, Outcome::Refused);
             self.show_toast(why);
             return Task::none();
+        }
+        if unasked && self.plugin_view_open_anywhere(plugin, panel) {
+            return self.plugin_view_bring(plugin, panel);
         }
         self.focus_sidebar(Panel::Plugin);
         if !self
@@ -504,9 +516,15 @@ impl App {
             self.w.plugin_panel.open =
                 Some(self.plugin_view_instance(plugin, panel, String::new()));
         }
-        self.plugin_channels.entry(plugin, panel).redirected = redirect;
         self.w.plugin_panel.last = Some((plugin.to_owned(), panel.to_owned()));
-        let call = self.plugin_panel_event(Event::Open);
+        let call = if unasked {
+            self.plugin_channels
+                .entry(plugin, panel)
+                .push_unasked(Event::Open);
+            self.plugin_panel_next(plugin, panel)
+        } else {
+            self.plugin_panel_event(Event::Open)
+        };
         Task::batch([crate::focus::release_text(), call])
     }
 
@@ -598,16 +616,16 @@ impl App {
         }
         let number = self.plugin_channels.number();
         let channel = self.plugin_channels.entry(plugin, panel);
-        let Some(event) = channel.queue.pop_front() else {
+        let Some(queued) = channel.queue.pop_front() else {
             return Task::none();
         };
         #[cfg(test)]
-        channel.sent.push(event.clone());
+        channel.sent.push(queued.event.clone());
         channel.calling = Some(number);
-        channel.calling_user = event.user_started();
-        channel.calling_click = event.clicked();
-        channel.calling_redirect =
-            matches!(event, Event::Open) && std::mem::take(&mut channel.redirected);
+        channel.calling_user = queued.user_started();
+        channel.calling_click = queued.clicked();
+        channel.calling_redirect = !queued.by_user && matches!(queued.event, Event::Open);
+        let event = queued.event;
         let call = Call::Panel {
             panel: panel.to_owned(),
             event,
@@ -855,7 +873,7 @@ impl App {
                         .record(plugin, Right::Panel, None, Outcome::Refused);
                     Task::none()
                 }
-                PanelAction::OpenPanel(id) if user => self.show_plugin_panel(plugin, &id, true),
+                PanelAction::OpenPanel(id) if user => self.open_plugin_panel_unasked(plugin, &id),
                 // Its `open` would count as the user's.
                 PanelAction::OpenPanel(_) => {
                     self.plugins

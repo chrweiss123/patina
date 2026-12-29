@@ -1754,11 +1754,11 @@ impl App {
                         Action::Header(header) => self.plugin_header(name, header),
                         Action::Notify(desktop) => self.plugin_notify(name, desktop),
                         // API 5: `parse_output` lets it only into answers the user started, and
-                        // `plugin_reply` refused a sidebar the manifest does not declare. Opened
-                        // like from the palette: the answer to its `open` may send the user on
-                        // once more, not twice.
+                        // `plugin_reply` refused a sidebar the manifest does not declare. The
+                        // user did not ask for the sidebar itself: the answer to its `open` only
+                        // shows it (a command and a sidebar never call each other without end).
                         Action::OpenPanel { id } => {
-                            tasks.push(self.open_plugin_panel(name, &id));
+                            tasks.push(self.open_plugin_panel_unasked(name, &id));
                         }
                         Action::SettingsFooter(footer) => {
                             self.plugin_settings_footer(name, footer);

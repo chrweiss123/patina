@@ -1974,3 +1974,110 @@ fn unfolded_rows_put_labels_above_values_that_wrap_and_actions_wrap() {
     );
     assert!((size.height - narrow).abs() < 0.5, "{size:?} {narrow}");
 }
+
+/// The answer of a command, menu entry, shortcut or card button with `actions`.
+fn command_answer(app: &mut App, actions: &Value) {
+    let pane = Some(app.focused().id);
+    let _ = app.update(crate::Message::Plugin(crate::plugin_app::Msg::Reply {
+        plugin: "alarms".into(),
+        load: app.plugins.generation,
+        kind: crate::plugin_app::Kind::Command,
+        pane,
+        result: Ok(serde_json::to_vec(actions).unwrap()),
+    }));
+}
+
+fn busy(app: &App) -> bool {
+    app.plugins.find("alarms").is_some_and(|plugin| plugin.busy)
+}
+
+/// Review regression (P30 F1): a command's `open_panel` opened the sidebar with an `open` that
+/// counted as the user's; its answer ran the command again, whose answer opened the sidebar
+/// again, without end after one click.
+#[test]
+fn a_command_and_a_sidebar_never_call_each_other_without_the_user() {
+    let refused = |app: &App, right: Right| {
+        app.plugin_log()
+            .iter()
+            .filter(|entry| entry.right == right && entry.outcome == Outcome::Refused)
+            .count()
+    };
+    let mut app = app_with(&MANIFEST.replace("api = 3", "api = 5"));
+    let pane = app.focused().id;
+    // The user runs the command once; its answer opens the sidebar.
+    let _ = app.run_plugin_command("alarms", "sync");
+    assert!(busy(&app));
+    command_answer(
+        &mut app,
+        &json!({"actions": [{"open_panel": {"id": "list"}}]}),
+    );
+    assert!(!busy(&app));
+    assert_eq!(open(&app).panel, "list");
+    assert_eq!(sent(&app), [Event::Open]);
+    // Its `open` answers with a command, a line for the editor and another sidebar: none of it
+    // is the user's, so nothing runs. Its tree shows.
+    let (palette, panel) = (refused(&app, Right::Palette), refused(&app, Right::Panel));
+    let mut run = tree(2);
+    run["actions"] = json!([{"command": {"id": "sync"}}, {"input": {"text": "uptime"}},
+        {"open_panel": {"id": "filters"}}]);
+    answer(&mut app, &run);
+    assert!(!busy(&app), "no command ran");
+    assert_eq!(refused(&app, Right::Palette), palette + 1);
+    assert_eq!(refused(&app, Right::Panel), panel + 2);
+    assert!(app.pane_by_id(pane).unwrap().editor.is_none());
+    assert_eq!(open(&app).panel, "list");
+    assert!(open(&app).tree.is_some());
+    assert_eq!(calling(&app), None);
+    // The same loop as the review's probe, five rounds: at most the one open the plugin caused.
+    for _ in 0..5 {
+        let _ = app.run_plugin_command("alarms", "sync");
+        command_answer(
+            &mut app,
+            &json!({"actions": [{"open_panel": {"id": "list"}}]}),
+        );
+        // Shown already: brought up, not read again.
+        assert_eq!(calling(&app), None);
+    }
+    let opens = sent(&app)
+        .iter()
+        .filter(|event| **event == Event::Open)
+        .count();
+    assert_eq!(opens, 1);
+    // The sidebar the user opens (or reads again) keeps every right.
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(&mut app, &json!({"actions": [{"command": {"id": "sync"}}]}));
+    assert!(busy(&app), "the user's own open may run the command");
+}
+
+/// A view a plugin opens that shows already (here in a pane) is brought up where it is, never
+/// read again for the plugin.
+#[test]
+fn a_view_open_elsewhere_is_brought_up_not_read_again() {
+    let channel = |app: &App| {
+        let channel = app.plugin_channels.get("alarms", "filters").unwrap();
+        (channel.calling, channel.sent.len(), channel.queue.len())
+    };
+    let mut app = app_with(&MANIFEST.replace("api = 3", "api = 5"));
+    let _ = app.open_plugin_view("alarms", "filters", false);
+    let view = app.focused().id;
+    let (call, sent, _) = channel(&app);
+    let _ = app.update(panel_message(Msg::Answer {
+        call: call.expect("the pane's open runs"),
+        plugin: "alarms".into(),
+        panel: "filters".into(),
+        load: app.plugins.generation,
+        result: Arc::new(Ok(serde_json::to_vec(&tree(1)).unwrap())),
+    }));
+    assert_eq!(sent, 1);
+    // The keyboard goes back to the terminal; a command's answer names the pane's view.
+    assert!(app.plugin_view_to_terminal());
+    assert_ne!(app.focused().id, view);
+    let _ = app.run_plugin_command("alarms", "sync");
+    command_answer(
+        &mut app,
+        &json!({"actions": [{"open_panel": {"id": "filters"}}]}),
+    );
+    assert_eq!(app.focused().id, view, "the pane has the keyboard");
+    assert!(app.w.plugin_panel.open.is_none(), "no sidebar for it");
+    assert_eq!(channel(&app), (None, 1, 0), "not read again");
+}

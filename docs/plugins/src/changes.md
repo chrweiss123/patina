@@ -39,6 +39,11 @@ over: [Migration from API 4 to API 5](migration-v5.md).
   has `list` and `key` (a `match` on `Click { id }` needs `..` now), and `PanelEvent::Remove`,
   `Change`, `Toggle` are new.
 
+For every API: the answer to the `open` of a sidebar that an `open_panel` showed (or that Patina
+reads by itself, such as a pane restored with the session) only shows it; `command`,
+`open_host`, `input`, `copy`, `open_settings`, file dialogs and `open_panel` in it are refused.
+Before, only a further `open_panel` was. [Sidebars](panels.md#actions)
+
 ## Patina 2.2: API 4
 
 A plugin asks for it with `api = 4`. Plugins of API 1 to 3 run unchanged: everything below
