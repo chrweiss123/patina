@@ -24,6 +24,8 @@ mod case;
 mod case_app;
 mod case_card;
 mod changelog;
+mod check_profiles;
+mod checks;
 mod cleantext;
 mod cliphistory;
 mod cliphistory_app;
