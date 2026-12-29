@@ -214,6 +214,8 @@ impl App {
         let pane = self
             .pane_by_id(target.pane)
             .filter(|pane| pane.status.is_running());
+        let context = pane.map(evidence_app::pane_context).unwrap_or_default();
+        let host = context.host.clone().unwrap_or_default();
         let problem = match (&refused, pane) {
             (Some((number, refusal)), _) => Some(fill(
                 tr("Not started: command {number}: {reason}"),
@@ -224,9 +226,13 @@ impl App {
                 tr("Not started: Patina sees no prompt in this pane, so it cannot tell when a command ends (shell integration or a user@host prompt is needed).")
                     .to_owned(),
             ),
+            // The card showed another host: the user approved the set for that one.
+            (None, Some(_)) if host != target.host => Some(fill(
+                tr("Not started: the pane is on {host} now, not on the host the card showed. Open the card again."),
+                &[("host", &crate::cleantext::one_line_max(&host, 80))],
+            )),
             (None, Some(_)) => None,
         };
-        let context = pane.map(evidence_app::pane_context).unwrap_or_default();
         let Some(card) = self.w.triage.as_mut() else {
             return Task::none();
         };
@@ -305,12 +311,30 @@ impl App {
             return Task::none();
         };
         let (pane_id, sudo, timeout) = (current.target.pane, current.set.sudo, current.set.timeout);
+        let approved_host = current.target.host.clone();
         let set = current.set.clone();
         let total = set.commands.len();
         let prompt = self
             .any_pane(pane_id)
             .filter(|pane| pane.status.is_running())
             .map(|pane| pane.session.open_prompt_block());
+        // A dropped connection leaves the pane at the prompt of another host: the set was
+        // approved for the first one only.
+        let host = self
+            .any_pane(pane_id)
+            .and_then(|pane| evidence_app::pane_context(pane).host)
+            .unwrap_or_default();
+        if matches!(prompt, Some(Some(_))) && host != approved_host {
+            self.triage_end(
+                Status::Skipped,
+                fill(
+                    tr("The pane is on {host} now: the set stopped."),
+                    &[("host", &crate::cleantext::one_line_max(&host, 80))],
+                ),
+                false,
+            );
+            return Task::none();
+        }
         let block = match prompt {
             None => {
                 self.triage_end(Status::Stopped, tr("The pane is gone.").to_owned(), false);

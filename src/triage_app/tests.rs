@@ -201,6 +201,50 @@ fn escape_stops_a_running_set() {
 }
 
 #[test]
+fn a_set_stops_when_the_pane_is_on_another_host() {
+    let mut app = app();
+    let pane = opened(&mut app);
+    feed(&app, pane, PROMPT);
+    ui(&mut app, Msg::Approve);
+    ui(&mut app, Msg::Run);
+    assert_eq!(sent(&app, pane), "who\r");
+    // As if the connection had dropped back to another host's prompt.
+    app.w
+        .triage
+        .as_mut()
+        .expect("card")
+        .run
+        .as_mut()
+        .expect("run")
+        .target
+        .host = "web-1.example.com".to_owned();
+    finish(&mut app, pane, "who", "ops pts/0", 0);
+    let _ = app.triage_event(Event::Next(run(&app).id, 1));
+    assert_eq!(sent(&app, pane), "");
+    assert_eq!(run(&app).steps[1], Status::Skipped);
+    assert_eq!(card(&app).stage, Stage::Done);
+}
+
+#[test]
+fn a_set_does_not_start_when_the_host_changed_since_the_card_opened() {
+    crate::i18n::set_language(crate::i18n::Lang::En);
+    let mut app = app();
+    let pane = opened(&mut app);
+    feed(&app, pane, PROMPT);
+    ui(&mut app, Msg::Approve);
+    let state = app.w.triage.as_mut().expect("card");
+    let chosen = state.target;
+    state.targets[chosen].host = "web-1.example.com".to_owned();
+    ui(&mut app, Msg::Run);
+    assert_eq!(sent(&app, pane), "");
+    assert_eq!(card(&app).stage, Stage::Approve);
+    assert!(card(&app)
+        .notice
+        .as_deref()
+        .is_some_and(|notice| notice.contains("not on the host the card showed")));
+}
+
+#[test]
 fn without_a_prompt_nothing_starts() {
     crate::i18n::set_language(crate::i18n::Lang::En);
     let mut app = app();

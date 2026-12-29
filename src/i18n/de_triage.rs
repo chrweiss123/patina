@@ -3,6 +3,14 @@
 //! `tr()`.
 
 pub const ENTRIES: &[(&str, &str)] = &[
+    (
+        "Not started: the pane is on {host} now, not on the host the card showed. Open the card again.",
+        "Nicht gestartet: Das Pane ist jetzt auf {host}, nicht auf dem Host, den die Karte gezeigt hat. Öffne die Karte erneut.",
+    ),
+    (
+        "The pane is on {host} now: the set stopped.",
+        "Das Pane ist jetzt auf {host}: Das Set wurde angehalten.",
+    ),
     ("Run a triage set…", "Triage-Set ausführen …"),
     ("the command is empty", "der Befehl ist leer"),
     ("the command is too long", "der Befehl ist zu lang"),

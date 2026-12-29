@@ -48,6 +48,8 @@ Nothing runs before **Run** (Ctrl+Enter). Then:
 - with an open case file each command goes into it with its output (cut at the set's limit);
 - a command that takes longer than the set's timeout gets Ctrl+C and the set ends; **Stop**
   (or Escape) does the same at once.
+- if the pane's prompt shows another host than the card did (a dropped connection, say),
+  the set stops before the next command.
 
 The pane needs a prompt Patina can see (shell integration or a `user@host` prompt): without
 one Patina cannot tell when a command ends, and the set does not start.
@@ -67,7 +69,8 @@ commands = [
 ```
 
 Every command must be read-only: printable ASCII, no `; & | < > $ ( ) { } \ ! #` or quotes,
-no `VAR=value` in front, no program that runs other programs or reaches the network (shells,
+no `VAR=value` in front, file patterns (`*`, `?`, `[`) only in paths that start with `/` or
+`~/`, no program that runs other programs or reaches the network (shells,
 interpreters, `env`, `xargs`, `ssh`, `curl` …) or changes the system (`rm`, `kill`, package
 managers, editors …), only the reading forms of tools such as `systemctl status`,
 `crontab -l` or `find` without `-exec`/`-delete`, `sudo` only where the set allows it and
