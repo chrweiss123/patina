@@ -30,12 +30,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     // Job limits, log quota, forwarding off, removing a member
     (
-        "The relay did not finish in time, so Patina stopped. Nothing unverified was used; try again later.",
-        "Das Relay ist nicht rechtzeitig fertig geworden, deshalb hat Patina abgebrochen. Nichts Ungeprüftes wurde übernommen; bitte später noch einmal versuchen.",
+        "The relay did not finish in time, so Patina stopped. Nothing unverified was used, and what verified is kept: the next sync continues there.",
+        "Das Relay ist nicht rechtzeitig fertig geworden, deshalb hat Patina abgebrochen. Nichts Ungeprüftes wurde übernommen, und das Geprüfte bleibt erhalten: Die nächste Synchronisierung macht dort weiter.",
     ),
     (
-        "The relay sent more than {mib} MiB of management log at once, so Patina stopped. Nothing of it was used; try again later or ask the relay's operator.",
-        "Das Relay hat auf einmal mehr als {mib} MiB Verwaltungsprotokoll geschickt, deshalb hat Patina abgebrochen. Nichts davon wurde übernommen; bitte später noch einmal versuchen oder den Betreiber des Relays fragen.",
+        "The relay sent more than {mib} MiB of management log at once, so Patina stopped. Nothing unverified was used, and what verified is kept: the next sync continues there.",
+        "Das Relay hat auf einmal mehr als {mib} MiB Verwaltungsprotokoll geschickt, deshalb hat Patina abgebrochen. Nichts Ungeprüftes wurde übernommen, und das Geprüfte bleibt erhalten: Die nächste Synchronisierung macht dort weiter.",
     ),
     (
         "The relay accepts no more changes from this device for now: its daily budget for log entries is used up, or the log is nearly full and only admins can still block, remove or change roles and features. Patina does not try again on its own; try tomorrow or ask an admin.",
@@ -68,6 +68,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Der letzte Admin kann nicht herabgestuft, gesperrt oder entfernt werden.",
     ),
     ("That changes nothing.", "Das ändert nichts."),
+    (
+        "A limit of the team is reached (members, folders, folder depth), or this device changed its storage key less than a day ago.",
+        "Ein Limit des Teams ist erreicht (Mitglieder, Ordner, Ordnertiefe), oder dieses Gerät hat seinen Speicherschlüssel vor weniger als einem Tag gewechselt.",
+    ),
     (
         "The relay refused the values. If this device's clock is off by more than 10 minutes, set it right and try again.",
         "Das Relay hat die Werte abgelehnt. Geht die Uhr dieses Geräts um mehr als 10 Minuten falsch, stell sie richtig und versuch es noch einmal.",

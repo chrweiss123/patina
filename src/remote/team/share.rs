@@ -92,6 +92,9 @@ pub enum ShareError {
     Team(Problem),
     /// This device holds no key for the folder (yet).
     NoKey,
+    /// The key wrapped for this device does not match its epoch's commitment in the log: it
+    /// is not used (a manager or the relay handed over a different key).
+    BadKey,
     /// The folder waits for a new key and this device does not manage it.
     NeedsManager,
     /// Encrypting failed (no randomness, a name or body over the limits).
@@ -128,9 +131,10 @@ impl ShareError {
             }
             ShareError::Team(p) => p.message(),
             ShareError::NoKey => tr("This device has no key for this folder yet: somebody who manages the folder has to sync once to hand it over.").to_owned(),
+            ShareError::BadKey => tr("The folder key handed to this device does not match the key recorded in the log, so it was not used. To fix it, somebody who manages the folder takes this device's access away and grants it again (that renews the key).").to_owned(),
             ShareError::NeedsManager => tr("A member lost access to this folder: somebody who manages it has to renew its key before anything can be written.").to_owned(),
             ShareError::Crypto => tr("Encrypting failed (too large?).").to_owned(),
-            ShareError::BadName => tr("A name has 1 to 64 characters and no control characters.").to_owned(),
+            ShareError::BadName => tr("A name has 1 to 64 characters and no control or invisible formatting characters.").to_owned(),
             ShareError::NoSharing => tr("This device is no active member with sharing at this relay.").to_owned(),
             ShareError::Changed => tr("It was changed by somebody else meanwhile and was not deleted; look at the new version first.").to_owned(),
         }
@@ -332,22 +336,35 @@ impl Run<'_, '_> {
 
     /// The folder key of `epoch`, unwrapped once and then kept in memory.
     fn key(&mut self, folder: &FolderId, epoch: u32) -> Option<FolderKey> {
+        self.checked_key(folder, epoch).ok()
+    }
+
+    /// [`Self::key`], saying why there is none: [`ShareError::BadKey`] when the unwrapped key
+    /// does not match the commitment the entry that started its epoch put in the log (such a
+    /// key is never used or kept).
+    fn checked_key(&mut self, folder: &FolderId, epoch: u32) -> Result<FolderKey> {
         if let Some(k) = self.keys.get(&(*folder, epoch)) {
-            return Some(k.clone());
+            return Ok(k.clone());
         }
-        let state = self.slot.ledger.as_ref()?.state();
+        let state = self.slot.ledger.as_ref().ok_or(ShareError::NoKey)?.state();
         let me = me(self.ctx);
-        let wrapped = state.wrapped_key(folder, epoch, &me)?;
+        let wrapped = state
+            .wrapped_key(folder, epoch, &me)
+            .ok_or(ShareError::NoKey)?;
         let key =
             crypto::unwrap_folder_key(wrapped, &self.storage, state.relay_fp(), folder, epoch, &me)
-                .ok()?;
+                .map_err(|_| ShareError::NoKey)?;
+        match state.key_commit(folder, epoch) {
+            Some(c) if crypto::key_matches(&key, c, state.relay_fp(), folder, epoch) => {}
+            _ => return Err(ShareError::BadKey),
+        }
         self.keys.insert((*folder, epoch), key.clone());
-        Some(key)
+        Ok(key)
     }
 
     /// Wraps the key of `epoch` for `member` and appends it.
     fn give(&mut self, folder: FolderId, epoch: u32, member: MemberId) -> Result<()> {
-        let key = self.key(&folder, epoch).ok_or(ShareError::NoKey)?;
+        let key = self.checked_key(&folder, epoch)?;
         self.give_key(&key, folder, epoch, member)
     }
 
@@ -385,16 +402,30 @@ impl Run<'_, '_> {
             epoch,
             recipient: member,
             wrapped,
+            commit: None,
         })
     }
 
-    /// Hands the current key (and the older ones this device holds) to `member`.
-    fn give_all(&mut self, folder: FolderId, member: MemberId) -> Result<()> {
+    /// Hands the current key (and the older ones this device holds) to `member`. Without
+    /// `rewrap_history`, older epochs the member held before (it replaced its storage key
+    /// since) are left out: automatic re-wraps cover only the current epoch, so storage-key
+    /// rotations cannot make managers fill the log; "Give folder key" hands over the rest.
+    fn give_all(&mut self, folder: FolderId, member: MemberId, rewrap_history: bool) -> Result<()> {
         let state = self.state()?;
         let current = state.current_epoch(&folder).ok_or(ShareError::NoKey)?;
         let mine = state.epochs_of(&folder, &self.me());
         let theirs = state.epochs_of(&folder, &member);
-        let mut epochs: Vec<u32> = mine.difference(&theirs).copied().collect();
+        let held_before = |e: &u32| {
+            state
+                .folder(&folder)
+                .and_then(|f| f.held.get(e))
+                .is_some_and(|h| h.contains(&member))
+        };
+        let mut epochs: Vec<u32> = mine
+            .difference(&theirs)
+            .filter(|e| rewrap_history || **e == current || !held_before(e))
+            .copied()
+            .collect();
         // The current epoch first: that is the one that counts.
         epochs.sort_by_key(|e| (*e != current, std::cmp::Reverse(*e)));
         for epoch in epochs {
@@ -423,7 +454,7 @@ impl Run<'_, '_> {
         }
         let missing = state.missing_keys(&folder);
         for member in missing {
-            self.give_all(folder, member)?;
+            self.give_all(folder, member, false)?;
         }
         Ok(())
     }
@@ -454,7 +485,10 @@ impl Run<'_, '_> {
         // The entry that starts the epoch goes in only on a log still at the old epoch: when
         // another manager rekeyed meanwhile, theirs counts (two keys for one epoch would
         // split the folder). The key is kept only once its epoch is in the log.
-        let start = self.wrap(&key, folder, new, first)?;
+        let mut start = self.wrap(&key, folder, new, first)?;
+        if let Action::FolderKey { commit, .. } = &mut start {
+            *commit = Some(crypto::key_commitment(&key, state.relay_fp(), &folder, new));
+        }
         if !self.act_if(start, |s| s.current_epoch(&folder) == Some(old))? {
             return Ok(());
         }
@@ -493,11 +527,13 @@ impl Run<'_, '_> {
         let id = *patina_relay::codes::random::<16>();
         let key = FolderKey::generate().map_err(|_| ShareError::Crypto)?;
         let name_sealed = crypto::seal_name(&key, &id, 0, name).map_err(|_| ShareError::Crypto)?;
+        let commit = crypto::key_commitment(&key, self.state()?.relay_fp(), &id, 0);
         self.act(Action::Folder {
             id,
             parent,
             epoch: 0,
             name_sealed,
+            commit: Some(commit),
         })?;
         self.keys.insert((id, 0), key);
         let me = self.me();
@@ -556,7 +592,7 @@ impl Run<'_, '_> {
                 .may_write(&me, &folder, epoch)
                 .map_err(|e| ShareError::Team(Problem::Rule(e)))?;
             let relay_fp = *state.relay_fp();
-            let key = self.key(&folder, epoch).ok_or(ShareError::NoKey)?;
+            let key = self.checked_key(&folder, epoch)?;
             let (object, base_version) = match base {
                 Some(b) => b,
                 None => (*patina_relay::codes::random::<16>(), 0),
@@ -819,7 +855,7 @@ impl Run<'_, '_> {
                             .current_epoch(&f)
                             .is_some_and(|e| state.wrapped_key(&f, e, &member).is_none())
                     {
-                        self.give_all(f, member)?;
+                        self.give_all(f, member, true)?;
                     }
                 }
                 done(tr("The folder key was handed over.").to_owned())

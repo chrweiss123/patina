@@ -7,8 +7,8 @@ use std::fmt;
 
 use super::entry::{genesis_prev, relay_fingerprint, Entry, Proposal};
 use super::types::{
-    valid_name, Action, Features, FolderId, Hash, InviteId, MemberId, Rights, Role, Settings,
-    Status, MAX_DEPTH, MAX_FOLDERS, MAX_MEMBERS, SEALED_NAME_LEN, WRAPPED_KEY_LEN,
+    valid_name, Action, Features, FolderId, Hash, InviteId, KeyCommit, MemberId, Rights, Role,
+    Settings, Status, MAX_DEPTH, MAX_FOLDERS, MAX_MEMBERS, SEALED_NAME_LEN, WRAPPED_KEY_LEN,
 };
 use crate::kem::KemPublicKey;
 use crate::sign::{SigningKey, VerifyingKey};
@@ -157,6 +157,9 @@ pub struct Member {
     pub storage_key: Option<KemPublicKey>,
     /// seq of the entry that made it a member.
     pub since: u64,
+    /// Entry time of its last `StorageKey` (a member replaces its storage key at most once per
+    /// [`STORAGE_KEY_INTERVAL`]).
+    pub storage_key_time: Option<u64>,
     /// seq of its last `AdminByCode`: an Admin made by whoever holds the relay's admin code
     /// (possibly the operator). [`State::missing_keys`] leaves such members out, so no client
     /// hands them folder keys without a person deciding to (see the module docs).
@@ -180,9 +183,13 @@ pub struct Folder {
     pub needs_rekey: bool,
     /// Wrapped keys per epoch and recipient (for the recipient's current storage key).
     pub keys: BTreeMap<u32, BTreeMap<MemberId, Vec<u8>>>,
-    /// Everybody who ever received the key of an epoch (also for a replaced storage key):
-    /// the rekey rule looks here.
+    /// Everybody who ever received the key of an epoch (also for a replaced storage key), and
+    /// whoever made it (the folder's creator for epoch 0, the member that started a later
+    /// epoch): the rekey rule looks here, and only holders may wrap an epoch's key.
     pub held: BTreeMap<u32, BTreeSet<MemberId>>,
+    /// The key commitment of every epoch (`crypto::key_commitment`), from the entry that
+    /// started it. Clients refuse an unwrapped key that does not match.
+    pub commits: BTreeMap<u32, KeyCommit>,
 }
 
 /// An invitation as the log knows it.
@@ -197,6 +204,11 @@ pub struct Invite {
     /// Withdrawn by an Admin.
     pub withdrawn: bool,
 }
+
+/// How often a member may replace its storage key (seconds of entry time): once a day. The
+/// first publication is free. Every replacement makes managers wrap the current keys again, so
+/// unlimited rotations would let one member fill the log.
+pub const STORAGE_KEY_INTERVAL: u64 = 24 * 60 * 60;
 
 /// The fold of the log.
 #[derive(Clone, Debug)]
@@ -284,7 +296,7 @@ impl State {
         }
         p.verify_actor(&self.relay_fp)
             .map_err(|_| TeamError::BadSignature)?;
-        self.authorize(&p.actor_id(), &p.action, ctx)
+        self.authorize(&p.actor_id(), &p.action, p.time, ctx)
     }
 
     /// Applies a countersigned entry: relay signature, [`State::check`], then the change.
@@ -316,7 +328,7 @@ impl State {
 
     fn commit(&mut self, e: &Entry) {
         let actor = e.actor_id();
-        self.mutate(&actor, &e.actor, &e.action, e.seq);
+        self.mutate(&actor, &e.actor, &e.action, e.seq, e.time);
         if let Some(m) = self.members.get_mut(&actor) {
             m.public.get_or_insert_with(|| e.actor.clone());
         }
@@ -355,7 +367,13 @@ impl State {
     }
 
     /// The pure authorization of `action` by `actor` (nothing changes).
-    fn authorize(&self, actor: &MemberId, action: &Action, ctx: ApplyContext) -> TeamResult<()> {
+    fn authorize(
+        &self,
+        actor: &MemberId,
+        action: &Action,
+        time: u64,
+        ctx: ApplyContext,
+    ) -> TeamResult<()> {
         use TeamError::*;
         let first = self.next_seq == 0;
         match action {
@@ -477,6 +495,14 @@ impl State {
                 if me.storage_key.as_ref() == Some(kem_public) {
                     return Err(NoChange);
                 }
+                // A replacement at most once a day (by entry time; the first one is free).
+                if me.storage_key.is_some()
+                    && me
+                        .storage_key_time
+                        .is_some_and(|t| time < t.saturating_add(STORAGE_KEY_INTERVAL))
+                {
+                    return Err(Limit);
+                }
                 Ok(())
             }
             Action::Folder {
@@ -484,15 +510,20 @@ impl State {
                 parent,
                 epoch,
                 name_sealed,
+                commit,
             } => {
                 if name_sealed.len() != SEALED_NAME_LEN {
                     return Err(Invalid);
                 }
                 if let Some(existing) = self.folders.get(id) {
                     // Rename: same parent, MANAGE on the folder, sealed with the current key
-                    // (never with one a former reader still holds).
+                    // (never with one a former reader still holds), and no key commitment
+                    // (epoch 0's is in the log).
                     if existing.parent != *parent {
                         return Err(FolderExists);
+                    }
+                    if commit.is_some() {
+                        return Err(Invalid);
                     }
                     if !self.effective_rights(actor, id).contains(Rights::MANAGE) {
                         return Err(NotAuthorized);
@@ -507,6 +538,10 @@ impl State {
                 }
                 if *epoch != 0 {
                     return Err(BadEpoch);
+                }
+                // The creation commits to the key of epoch 0.
+                if commit.is_none() {
+                    return Err(Invalid);
                 }
                 if self.folders.len() >= MAX_FOLDERS {
                     return Err(Limit);
@@ -543,15 +578,15 @@ impl State {
                 if f.rights.get(member).copied() == *rights {
                     return Err(NoChange);
                 }
-                // Nobody but an Admin changes the rights of someone who manages this level
-                // already (MANAGE on the parent, or on a root folder itself): no locking out
-                // of peers or superiors. Lowering one's own rights is always allowed.
+                // Nobody but an Admin changes the rights of someone who manages this folder
+                // already (effective MANAGE on the folder itself, explicit or inherited): no
+                // locking out of peers (co-managers of the same folder) or superiors.
+                // Lowering one's own rights is always allowed.
                 if !admin && member != actor {
-                    let level = f.parent.as_ref().unwrap_or(folder);
                     let held = if t.role == Role::Admin {
                         Rights::MANAGE
                     } else {
-                        self.path_rights(member, level, None)
+                        self.path_rights(member, folder, None)
                     };
                     if held.contains(Rights::MANAGE) {
                         return Err(NotAuthorized);
@@ -576,6 +611,7 @@ impl State {
                 epoch,
                 recipient,
                 wrapped,
+                commit,
             } => {
                 if wrapped.len() != WRAPPED_KEY_LEN {
                     return Err(Invalid);
@@ -589,6 +625,21 @@ impl State {
                 }
                 if *epoch > f.epoch.saturating_add(1) {
                     return Err(BadEpoch);
+                }
+                // The entry that starts an epoch commits to its key; every other wrap does not
+                // (the epoch's commitment is in the log), and only a holder of the epoch's key
+                // wraps it (it cannot hand out what it does not hold).
+                if *epoch > f.epoch {
+                    if commit.is_none() {
+                        return Err(Invalid);
+                    }
+                } else {
+                    if commit.is_some() {
+                        return Err(Invalid);
+                    }
+                    if !f.held.get(epoch).is_some_and(|h| h.contains(actor)) {
+                        return Err(NotAuthorized);
+                    }
                 }
                 if f.keys.get(epoch).is_some_and(|k| k.contains_key(recipient)) {
                     return Err(NoChange);
@@ -608,7 +659,14 @@ impl State {
     }
 
     /// The change of an authorized action (cannot fail).
-    fn mutate(&mut self, actor: &MemberId, actor_key: &VerifyingKey, action: &Action, seq: u64) {
+    fn mutate(
+        &mut self,
+        actor: &MemberId,
+        actor_key: &VerifyingKey,
+        action: &Action,
+        seq: u64,
+        time: u64,
+    ) {
         let new_member = |role, name: &str| Member {
             role,
             status: Status::Active,
@@ -616,6 +674,7 @@ impl State {
             features: None,
             public: None,
             storage_key: None,
+            storage_key_time: None,
             since: seq,
             admin_by_code: None,
         };
@@ -698,6 +757,7 @@ impl State {
             Action::StorageKey { kem_public } => {
                 if let Some(m) = self.members.get_mut(actor) {
                     m.storage_key = Some(kem_public.clone());
+                    m.storage_key_time = Some(time);
                     m.public = Some(actor_key.clone());
                 }
                 // Keys wrapped for the previous storage key are of no use any more: the member
@@ -713,6 +773,7 @@ impl State {
                 parent,
                 epoch,
                 name_sealed,
+                commit,
             } => match self.folders.get_mut(id) {
                 Some(f) => {
                     f.name_sealed = name_sealed.clone();
@@ -729,7 +790,9 @@ impl State {
                             rights: BTreeMap::new(),
                             needs_rekey: false,
                             keys: BTreeMap::new(),
-                            held: BTreeMap::new(),
+                            // The creator made the key of epoch 0.
+                            held: BTreeMap::from([(*epoch, BTreeSet::from([*actor]))]),
+                            commits: commit.iter().map(|c| (*epoch, *c)).collect(),
                         },
                     );
                 }
@@ -752,11 +815,17 @@ impl State {
                 epoch,
                 recipient,
                 wrapped,
+                commit,
             } => {
                 if let Some(f) = self.folders.get_mut(folder) {
                     if *epoch > f.epoch {
                         f.epoch = *epoch;
                         f.needs_rekey = false;
+                        // Whoever starts an epoch made its key.
+                        f.held.entry(*epoch).or_default().insert(*actor);
+                        if let Some(c) = commit {
+                            f.commits.insert(*epoch, *c);
+                        }
                     }
                     f.keys
                         .entry(*epoch)
@@ -1030,6 +1099,11 @@ impl State {
             .get(&epoch)?
             .get(member)
             .map(Vec::as_slice)
+    }
+
+    /// The key commitment of a folder's epoch (from the entry that started it).
+    pub fn key_commit(&self, folder: &FolderId, epoch: u32) -> Option<&KeyCommit> {
+        self.folders.get(folder)?.commits.get(&epoch)
     }
 
     /// The epochs of a folder for which `member` holds a key.

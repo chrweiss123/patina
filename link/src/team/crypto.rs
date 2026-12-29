@@ -18,11 +18,13 @@
 use zeroize::Zeroizing;
 
 use super::entry::sign_with_access;
-use super::types::{FolderId, Hash, MemberId, ObjectId, MAX_NAME_LEN, SEALED_NAME_LEN};
+use super::types::{
+    is_format_char, FolderId, Hash, KeyCommit, MemberId, ObjectId, MAX_NAME_LEN, SEALED_NAME_LEN,
+};
 use crate::error::{Error, Result};
 use crate::kem::{KemCiphertext, KemPublicKey, KemSecretKey, KEM_CIPHERTEXT_LEN};
 use crate::primitives::{
-    hkdf_extract, hkdf_key, random_array, xopen, xseal, Key, TAG_LEN, XNONCE_LEN,
+    ct_eq, hkdf_extract, hkdf_key, random_array, sha3_256, xopen, xseal, Key, TAG_LEN, XNONCE_LEN,
 };
 use crate::relay::AccessKey;
 use crate::sign::{Signature, VerifyingKey, HYBRID_SIG_LEN};
@@ -31,6 +33,7 @@ use crate::wire::{Reader, Writer};
 const WRAP_LABEL: &[u8] = b"patina-team-wrap-v1";
 const OBJECT_LABEL: &[u8] = b"patina-team-object-v1";
 const NAME_LABEL: &[u8] = b"patina-team-name-v1";
+const COMMIT_LABEL: &[u8] = b"patina-team-key-commit-v1";
 pub(crate) const ENVELOPE_CONTEXT: &[u8] = b"patina-team-envelope-v1";
 
 /// Largest sealed object (nonce, ciphertext and tag) the protocol carries: 100 KiB, so an
@@ -78,6 +81,46 @@ impl FolderKey {
 fn kdf(ikm: &[u8], info: &[u8]) -> Key {
     let prk = hkdf_extract(&[], ikm);
     hkdf_key(prk.as_ref(), info)
+}
+
+/// The commitment to the folder key of `epoch`:
+/// `SHA3-256("patina-team-key-commit-v1" || relay_fp || folder || u32 epoch || key)` (all
+/// fields of fixed length). The entry that starts an epoch carries it (`Action::Folder` for
+/// epoch 0, the first `Action::FolderKey` of a later epoch); clients refuse an unwrapped key
+/// that does not match, so a manager (or the operator's admin) cannot hand a new reader a
+/// different key under the same epoch.
+pub fn key_commitment(
+    key: &FolderKey,
+    relay_fp: &Hash,
+    folder: &FolderId,
+    epoch: u32,
+) -> KeyCommit {
+    let mut w = Writer::new();
+    w.raw(COMMIT_LABEL)
+        .raw(relay_fp)
+        .raw(folder)
+        .u32(epoch)
+        .raw(key.as_bytes());
+    let data = Zeroizing::new(w.finish());
+    sha3_256(&data)
+}
+
+/// Whether `key` matches the commitment `commit` of its epoch (constant time).
+pub fn key_matches(
+    key: &FolderKey,
+    commit: &KeyCommit,
+    relay_fp: &Hash,
+    folder: &FolderId,
+    epoch: u32,
+) -> bool {
+    ct_eq(&key_commitment(key, relay_fp, folder, epoch), commit)
+}
+
+/// Whether `name` is a valid object name: 1..=256 bytes without control or format characters.
+fn valid_object_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_OBJECT_NAME_LEN
+        && !name.chars().any(|c| c.is_control() || is_format_char(c))
 }
 
 fn wrap_info(relay_fp: &Hash, folder: &FolderId, epoch: u32, recipient: &MemberId) -> Vec<u8> {
@@ -209,10 +252,7 @@ fn padded_len(len: usize) -> usize {
 impl Plaintext {
     /// The canonical encoding: kind, name, body, then zeros up to a multiple of [`PAD`].
     pub fn encode(&self) -> Result<Zeroizing<Vec<u8>>> {
-        if self.name.is_empty()
-            || self.name.len() > MAX_OBJECT_NAME_LEN
-            || self.name.chars().any(char::is_control)
-        {
+        if !valid_object_name(&self.name) {
             return Err(Error::Malformed("object name"));
         }
         let mut w = Writer::with_capacity(self.body.len() + self.name.len() + PAD + 9);
@@ -239,7 +279,7 @@ impl Plaintext {
             _ => return Err(Error::Malformed("kind")),
         };
         let name = r.str(MAX_OBJECT_NAME_LEN, "object name")?;
-        if name.is_empty() || name.chars().any(char::is_control) {
+        if !valid_object_name(name) {
             return Err(Error::Malformed("object name"));
         }
         let body = r.bytes(MAX_PLAINTEXT_LEN, "body")?;

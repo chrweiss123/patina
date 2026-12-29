@@ -108,9 +108,9 @@ impl Problem {
             Problem::Rule(e) => rule(*e),
             Problem::Stale => tr("The log kept changing while signing; try again.").to_owned(),
             Problem::BadCodeFormat => tr("This is not an admin code: 25 letters and digits, as patina-relay printed it.").to_owned(),
-            Problem::Limit(Limit::Deadline) => tr("The relay did not finish in time, so Patina stopped. Nothing unverified was used; try again later.").to_owned(),
+            Problem::Limit(Limit::Deadline) => tr("The relay did not finish in time, so Patina stopped. Nothing unverified was used, and what verified is kept: the next sync continues there.").to_owned(),
             Problem::Limit(Limit::LogBytes) => fill(
-                tr("The relay sent more than {mib} MiB of management log at once, so Patina stopped. Nothing of it was used; try again later or ask the relay's operator."),
+                tr("The relay sent more than {mib} MiB of management log at once, so Patina stopped. Nothing unverified was used, and what verified is kept: the next sync continues there."),
                 &[("mib", &(JOB_LOG_BYTES / (1024 * 1024)).to_string())],
             ),
             Problem::LogQuota => tr("The relay accepts no more changes from this device for now: its daily budget for log entries is used up, or the log is nearly full and only admins can still block, remove or change roles and features. Patina does not try again on its own; try tomorrow or ask an admin.").to_owned(),
@@ -126,6 +126,7 @@ fn rule(e: TeamError) -> String {
             tr("The last admin cannot be demoted, blocked or removed.").to_owned()
         }
         TeamError::NoChange => tr("That changes nothing.").to_owned(),
+        TeamError::Limit => tr("A limit of the team is reached (members, folders, folder depth), or this device changed its storage key less than a day ago.").to_owned(),
         e => fill(
             tr("Refused by the rules: {error}"),
             &[("error", &e.to_string())],
@@ -351,6 +352,14 @@ pub fn refresh(slot: &mut Slot, link: &mut dyn Transport, ctx: &Context) -> Resu
 }
 
 /// The log part of [`refresh`]: on success `ledger` is at the relay's head.
+///
+/// Progress is kept: every entry is verified (both signatures, the chain, every rule, the
+/// pins) before it joins `ledger`, and what verified is written to the cache (and the head pin
+/// moved forward) every [`SAVE_PAGES`] pages and when the job ends, also when it ends early at
+/// its byte or time limit. The next job continues there, so the per-job limits only slow a
+/// first sync of a big log down, they never block it. An entry that does not verify, a fork or
+/// another genesis is a hard error: then nothing of this job is kept, and after a fork or
+/// another genesis a cache that had not reached the pinned head yet is dropped as well.
 fn fetch(
     ledger: &mut Ledger,
     link: &mut dyn Transport,
@@ -372,14 +381,57 @@ fn fetch(
     if status.next_seq < local {
         return Err(Problem::Rollback);
     }
-    let mut state = ledger.state.clone();
-    let mut new = Vec::new();
-    for _ in 0..MAX_PAGES {
-        if state.next_seq() >= status.next_seq {
+    // What we start from must pass the pinned head if it reaches it already.
+    if let Some(pin) = item.head {
+        if local >= pin.0 && !ledger.passes(pin) {
+            return Err(Problem::Rollback);
+        }
+    }
+    let mut saved = local;
+    let before = ledger.state.clone();
+    let result = fetch_pages(ledger, link, ctx, &status, &item, &mut saved);
+    match result {
+        Err(Problem::Rollback | Problem::GenesisChanged | Problem::Verify(_)) => {
+            // Nothing of this job stays; after a fork or another genesis neither does a cache
+            // short of the pinned head (it may hold the forked part).
+            let forked = !matches!(result, Err(Problem::Verify(_)));
+            if forked && item.head.is_some_and(|pin| local < pin.0) {
+                *ledger = Ledger::new(ledger.relay_key());
+                if let Some(dir) = ctx.cache {
+                    let _ = std::fs::remove_file(cache_path(dir, ctx.relay));
+                }
+            } else {
+                ledger.entries.truncate(local as usize);
+                ledger.state = before;
+            }
+            result.map(|()| status)
+        }
+        other => {
+            // Keep the verified progress, also when the job stopped at a limit.
+            persist(ledger, ctx, &item, &mut saved)?;
+            other.map(|()| status)
+        }
+    }
+}
+
+/// How many log pages are fetched between two saves of the cache (about 64 MiB).
+const SAVE_PAGES: usize = 640;
+
+/// The page loop of [`fetch`]: appends every verified entry to `ledger` right away.
+fn fetch_pages(
+    ledger: &mut Ledger,
+    link: &mut dyn Transport,
+    ctx: &Context,
+    status: &StatusReply,
+    item: &TeamItem,
+    saved: &mut u64,
+) -> Result<(), Problem> {
+    for page in 1..=MAX_PAGES {
+        if ledger.state.next_seq() >= status.next_seq {
             break;
         }
         let (entries, more) = match link.request(&Request::GetLog {
-            from_seq: state.next_seq(),
+            from_seq: ledger.state.next_seq(),
             max_bytes: PAGE_BYTES,
         })? {
             Reply::LogPage { entries, more } => (entries, more),
@@ -390,58 +442,79 @@ fn fetch(
             return Err(Problem::Protocol);
         }
         for e in entries {
-            state
+            let next = ledger.state.next_seq();
+            // The pins are checked before an entry joins: another genesis, or another entry
+            // at the pinned head's place (a fork), never gets in.
+            if next == 0 && item.genesis.is_some_and(|g| g != e.hash()) {
+                return Err(Problem::GenesisChanged);
+            }
+            if item
+                .head
+                .is_some_and(|pin| pin.0 == next + 1 && pin.1 != e.hash())
+            {
+                return Err(Problem::Rollback);
+            }
+            ledger
+                .state
                 .apply(&e, ApplyContext::CLIENT)
                 .map_err(Problem::Verify)?;
-            new.push(e);
+            ledger.entries.push(e);
+        }
+        if page % SAVE_PAGES == 0 {
+            persist(ledger, ctx, item, saved)?;
         }
         if !more {
             break;
         }
     }
-    if state.next_seq() < status.next_seq {
+    if ledger.state.next_seq() < status.next_seq {
         return Err(Problem::Protocol);
     }
-    // A relay that shows another head at the same length forked the log.
-    if state.next_seq() == status.next_seq && state.head() != status.head {
+    // The whole log is shorter than the pinned head: a rollback (checked after the pages, so
+    // that another genesis is told as such).
+    if item.head.is_some_and(|pin| ledger.state.next_seq() < pin.0) {
         return Err(Problem::Rollback);
     }
-    let genesis = state.genesis_hash().ok_or(Problem::Protocol)?;
-    match item.genesis {
-        Some(pinned) if pinned != genesis => return Err(Problem::GenesisChanged),
-        _ => {}
+    // A relay that shows another head at the same length forked the log.
+    if ledger.state.next_seq() == status.next_seq && ledger.state.head() != status.head {
+        return Err(Problem::Rollback);
     }
-    let mut candidate = Ledger {
-        entries: std::mem::take(&mut ledger.entries),
-        state,
-    };
-    candidate.entries.extend(new);
-    if let Some(pin) = item.head {
-        if !candidate.passes(pin) {
-            ledger.entries = std::mem::take(&mut candidate.entries);
-            ledger.entries.truncate(local as usize);
-            return Err(Problem::Rollback);
-        }
+    if ledger.state.genesis_hash().is_none() {
+        return Err(Problem::Protocol);
     }
-    let head = (candidate.state.next_seq(), candidate.state.head());
-    let changed = candidate.state.next_seq() != local;
-    *ledger = candidate;
-    if changed {
+    Ok(())
+}
+
+/// Writes the verified log to the cache (when it grew since `saved`) and moves the pins: the
+/// genesis on first sight, the head only forward and only once the log passed the old pin.
+fn persist(
+    ledger: &Ledger,
+    ctx: &Context,
+    item: &TeamItem,
+    saved: &mut u64,
+) -> Result<(), Problem> {
+    let head = (ledger.state.next_seq(), ledger.state.head());
+    if head.0 != *saved {
         if let Some(dir) = ctx.cache {
             save_cache(dir, ctx.relay, ledger);
         }
+        *saved = head.0;
     }
-    if item.genesis != Some(genesis) || item.head.is_none_or(|h| h.0 < head.0) {
+    let Some(genesis) = ledger.state.genesis_hash() else {
+        return Ok(());
+    };
+    let past_pin = item.head.is_none_or(|pin| head.0 >= pin.0);
+    if item.genesis != Some(genesis) || (past_pin && item.head.is_none_or(|h| h.0 < head.0)) {
         // Read again right before writing (another window may have changed the item, e.g.
         // made the storage key): only the pins change, and the head only forward.
         let mut fresh = ctx.item()?;
         fresh.genesis = Some(genesis);
-        if fresh.head.is_none_or(|h| h.0 < head.0) {
+        if past_pin && fresh.head.is_none_or(|h| h.0 < head.0) {
             fresh.head = Some(head);
         }
         ctx.set_item(&fresh)?;
     }
-    Ok(status)
+    Ok(())
 }
 
 /// [`refresh`], then publishes this device's storage key once it is an Active member without
