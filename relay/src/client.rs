@@ -490,7 +490,7 @@ impl Client {
     /// [`RelayFrame::TeamReply`] with the same `id`, at most the connection's timeout in all.
     /// Replies to other ids (late answers to requests that timed out) are skipped, pings are
     /// answered; other frames are dropped, so use a connection without registered addresses
-    /// for team requests (or one whose deliveries may wait).
+    /// for team requests. Leaves the read timeout at [`Options::timeout`].
     pub fn team_request(&mut self, id: u32, body: &[u8]) -> Result<Vec<u8>, Error> {
         if body.len() > MAX_TEAM_BODY_LEN {
             return Err(Error::Io(io::Error::new(
@@ -503,27 +503,33 @@ impl Client {
             body: body.to_vec(),
         })?;
         let deadline = std::time::Instant::now() + self.timeout;
-        loop {
+        let reply = loop {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             if left.is_zero() {
-                return Err(Error::Io(io::ErrorKind::TimedOut.into()));
+                break Err(Error::Io(io::ErrorKind::TimedOut.into()));
             }
-            self.tcp.set_read_timeout(Some(left))?;
+            if let Err(e) = self.tcp.set_read_timeout(Some(left)) {
+                break Err(e.into());
+            }
             match self.recv() {
-                Ok(RelayFrame::TeamReply { id: got, body }) if got == id => {
-                    self.tcp.set_read_timeout(Some(self.timeout))?;
-                    return Ok(body);
+                Ok(RelayFrame::TeamReply { id: got, body }) if got == id => break Ok(body),
+                Ok(RelayFrame::Ping(n)) => {
+                    if let Err(e) = self.send_frame(&RelayFrame::Pong(n)) {
+                        break Err(e);
+                    }
                 }
-                Ok(RelayFrame::Ping(n)) => self.send_frame(&RelayFrame::Pong(n))?,
                 Ok(_) => {}
                 Err(Error::Io(e))
                     if matches!(
                         e.kind(),
                         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                     ) => {}
-                Err(e) => return Err(e),
+                Err(e) => break Err(e),
             }
-        }
+        };
+        // Back to the connection's timeout, whatever came.
+        self.tcp.set_read_timeout(Some(self.timeout))?;
+        reply
     }
 
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
