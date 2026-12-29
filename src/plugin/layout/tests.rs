@@ -522,7 +522,7 @@ fn every_rule_refuses_with_its_place() {
             "the element needs an id (at layout.id)",
         ),
         (
-            json!({"type": "icon", "name": "refresh"}),
+            json!({"type": "icon", "name": "user"}),
             "an icon Patina does not have (at layout.name)",
         ),
         (
@@ -691,13 +691,22 @@ fn icons_are_patinas_own() {
     for name in super::super::display::ICONS {
         assert!(ICONS.contains(&name), "{name}");
     }
-    for name in ["close", "plus", "chevron-down", "copy", "terminal"] {
+    // The extras of the contract that Patina draws; the others are refused, never drawn as a
+    // box.
+    for name in [
+        "refresh",
+        "close",
+        "plus",
+        "chevron-down",
+        "terminal",
+        "copy",
+    ] {
         assert!(ICONS.contains(&name), "{name}");
     }
-    // Patina has no glyph for these (yet): refused, never drawn as a box.
-    for name in ["refresh", "filter", "chevron-right", "link", "user"] {
+    for name in ["filter", "chevron-right", "link", "user"] {
         assert!(!ICONS.contains(&name), "{name}");
     }
+    assert_eq!(ICONS.len(), super::super::display::ICONS.len() + 6);
 }
 
 // ---------------------------------------------------------------------------
@@ -1410,4 +1419,34 @@ fn the_fuzz_seeds_are_good_answers() {
         parse_answer(&seed[..at], 5).map_err(detail).unwrap().layout,
         Some(Change::Full(_))
     ));
+}
+
+/// A table or form node's id is the table's or form's own (the view finds them by it).
+#[test]
+fn tables_and_forms_go_by_the_node_id() {
+    let tree = layout(column(vec![
+        json!({"type": "table", "id": "t", "columns": [{"id": "c"}]}),
+        json!({"type": "form", "id": "f", "fields": []}),
+    ]));
+    let children = children_of(&tree.root);
+    assert!(
+        matches!(&children[0].kind, Kind::Table(t) if children[0].id.as_deref() == Some(t.id.as_str()))
+    );
+    assert!(
+        matches!(&children[1].kind, Kind::Form(f) if children[1].id.as_deref() == Some(f.id.as_str()))
+    );
+    // A node built by hand with another id is refused when the tree is checked.
+    let mut tree = layout(json!({"type": "column", "id": "root"}));
+    let Kind::Table(table) = children[0].kind.clone() else {
+        panic!()
+    };
+    let wrong = Node {
+        id: Some("root".into()),
+        size: Size::default(),
+        kind: Kind::Table(table),
+    };
+    assert_eq!(
+        apply(&mut tree, vec![Patch::Replace(wrong)]),
+        Err("the element needs an id (at update)".into())
+    );
 }

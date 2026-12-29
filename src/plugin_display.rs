@@ -86,8 +86,7 @@ pub struct ToastNotice {
     pub action: Option<(String, Click)>,
 }
 
-/// The glyph of an icon name of [`crate::plugin::display::ICONS`] or of the layout icons of
-/// API 5 ([`crate::plugin::layout::ICONS`]: a few more for toolbars and rows).
+/// The glyph of an icon name of [`crate::plugin::display::ICONS`].
 pub fn glyph(name: &str) -> Option<Glyph> {
     Some(match name {
         "alert" => Glyph::Warning,
@@ -97,10 +96,7 @@ pub fn glyph(name: &str) -> Option<Glyph> {
         "bell" => Glyph::Bell,
         "bolt" => Glyph::Bolt,
         "check" => Glyph::Check,
-        "chevron-down" => Glyph::ChevronDown,
         "clock" => Glyph::Clock,
-        "close" => Glyph::Close,
-        "copy" => Glyph::Copy,
         "cpu" => Glyph::Cpu,
         "disk" => Glyph::Disk,
         "eye" => Glyph::Eye,
@@ -114,7 +110,6 @@ pub fn glyph(name: &str) -> Option<Glyph> {
         "memory" => Glyph::Memory,
         "pencil" => Glyph::Pencil,
         "pin" => Glyph::Pin,
-        "plus" => Glyph::Plus,
         "prompt" => Glyph::Prompt,
         "rule" => Glyph::Rule,
         "search" => Glyph::Search,
@@ -122,7 +117,6 @@ pub fn glyph(name: &str) -> Option<Glyph> {
         "shield" => Glyph::Shield,
         "sparkle" => Glyph::Sparkle,
         "swap" => Glyph::Swap,
-        "terminal" => Glyph::Prompt,
         "thermometer" => Glyph::Thermometer,
         "tunnel" => Glyph::Tunnel,
         _ => return None,
@@ -283,9 +277,6 @@ mod tests {
     #[test]
     fn every_icon_name_has_a_glyph() {
         for name in ICONS {
-            assert!(glyph(name).is_some(), "{name}");
-        }
-        for name in crate::plugin::layout::ICONS {
             assert!(glyph(name).is_some(), "{name}");
         }
         assert_eq!(glyph("nope"), None);

@@ -64,8 +64,9 @@ pub const DEFAULT_ITEM_HEIGHT: f32 = 56.0;
 /// The pause after typing unless the input sets one, in milliseconds.
 pub const DEFAULT_DEBOUNCE_MS: u32 = 300;
 
-/// The icons a layout may name: the header icons ([`super::display::ICONS`]) plus a few for
-/// toolbars and rows, each one Patina draws (`plugin_display::glyph`). Sorted.
+/// The icons a layout may name: the header icons ([`super::display::ICONS`]) plus those of the
+/// contract's extras that Patina has a glyph for (`plugin_display::glyph`; `filter`,
+/// `chevron-right`, `link` and `user` it cannot draw, so they are refused). Sorted.
 pub const ICONS: &[&str] = &[
     "alert",
     "arrow-down",
@@ -93,6 +94,7 @@ pub const ICONS: &[&str] = &[
     "pin",
     "plus",
     "prompt",
+    "refresh",
     "rule",
     "search",
     "server",
@@ -738,6 +740,7 @@ fn node(
         });
     }
     if kind == "form" {
+        // The node's id is the form's: `form::parse` reads the same key.
         let id = ui::unique_id(map, at, &mut reader.v4)?;
         let form = form::parse(value, 4).map_err(|error| fail(at, &error))?;
         return Ok(Node {
@@ -1489,6 +1492,15 @@ fn census_of<'a>(
                 None => tr("two elements have the same id"),
             });
         }
+    }
+    // A table or form goes by its own id (its events name it): the node's id is the same.
+    let own = match &node.kind {
+        Kind::Table(table) => Some(table.id.as_str()),
+        Kind::Form(form) => Some(form.id.as_str()),
+        _ => None,
+    };
+    if own.is_some() && own != node.id.as_deref() {
+        return Err(tr("the element needs an id"));
     }
     if item.is_some() && matches!(node.kind, Kind::List(_) | Kind::Table(_) | Kind::Form(_)) {
         return Err(tr("no list, table or form inside a list item"));
