@@ -880,19 +880,27 @@ fn losing_read_flags_a_rekey_and_a_new_epoch_clears_it() {
         },
     )
     .unwrap();
-    t.state.may_write(&id(&b), &SUB).unwrap();
+    t.state
+        .may_write(&id(&b), &SUB, t.state.current_epoch(&SUB).unwrap())
+        .unwrap();
     // c loses READ on SUB only: SUB needs a rekey, ROOT does not.
     t.act(&a, rights(SUB, &c, Some(Rights::NONE))).unwrap();
     assert!(t.state.needs_rekey(&SUB));
     assert!(!t.state.needs_rekey(&ROOT));
-    assert_eq!(t.state.may_write(&id(&b), &SUB), Err(TeamError::NeedsRekey));
+    assert_eq!(
+        t.state
+            .may_write(&id(&b), &SUB, t.state.current_epoch(&SUB).unwrap()),
+        Err(TeamError::NeedsRekey)
+    );
     // The rekey: epoch 1 for the remaining readers; c gets nothing.
     t.act(&a, fkey(SUB, 1, &a)).unwrap();
     assert!(!t.state.needs_rekey(&SUB));
     assert_eq!(t.state.current_epoch(&SUB), Some(1));
     assert_eq!(t.act(&a, fkey(SUB, 1, &c)), Err(TeamError::BadRecipient));
     t.act(&a, fkey(SUB, 1, &b)).unwrap();
-    t.state.may_write(&id(&b), &SUB).unwrap();
+    t.state
+        .may_write(&id(&b), &SUB, t.state.current_epoch(&SUB).unwrap())
+        .unwrap();
     // Removing c flags ROOT (it held ROOT's current key).
     t.act(&a, Action::Remove { member: id(&c) }).unwrap();
     assert!(t.state.needs_rekey(&ROOT));
@@ -916,8 +924,21 @@ fn losing_read_flags_a_rekey_and_a_new_epoch_clears_it() {
     )
     .unwrap();
     assert!(t.state.needs_rekey(&ROOT));
-    // History keys (an older epoch) may still be handed to a reader.
-    t.act(&a, fkey(ROOT, 0, &b)).unwrap();
+    // History keys (an older epoch) may still be handed to a new reader; twice is no change.
+    let e = key();
+    t.act(
+        &a,
+        Action::Approve {
+            member: id(&e),
+            name: "erin".into(),
+        },
+    )
+    .unwrap();
+    t.act(&e, skey()).unwrap();
+    t.act(&a, rights(ROOT, &e, Some(Rights::READ))).unwrap();
+    t.act(&a, fkey(ROOT, 0, &e)).unwrap();
+    assert_eq!(t.act(&a, fkey(ROOT, 0, &e)), Err(TeamError::NoChange));
+    assert_eq!(t.state.epochs_of(&ROOT, &id(&e)).len(), 1);
     assert_eq!(t.state.epochs_of(&ROOT, &id(&b)).len(), 2);
     // The whole history verifies on a client.
     let s = verify_chain(&t.relay_public(), &t.log).unwrap();
@@ -930,7 +951,8 @@ fn write_and_read_checks() {
     t.act(&a, folder(ROOT, None)).unwrap();
     t.act(&a, rights(ROOT, &b, Some(Rights::WRITE))).unwrap();
     assert_eq!(
-        t.state.may_write(&id(&b), &ROOT),
+        t.state
+            .may_write(&id(&b), &ROOT, t.state.current_epoch(&ROOT).unwrap()),
         Err(TeamError::NotAuthorized),
         "no SHARE_STORAGE"
     );
@@ -942,7 +964,9 @@ fn write_and_read_checks() {
         },
     )
     .unwrap();
-    t.state.may_write(&id(&b), &ROOT).unwrap();
+    t.state
+        .may_write(&id(&b), &ROOT, t.state.current_epoch(&ROOT).unwrap())
+        .unwrap();
     t.state.may_read(&id(&b), &ROOT).unwrap();
     assert_eq!(
         t.state.may_read(&id(&c), &ROOT),
@@ -1270,7 +1294,7 @@ fn wire_bodies_round_trip_and_refuse_damage() {
         Request::decode(&vec![1; MAX_BODY_LEN + 1]),
         Err(Error::TooLarge)
     );
-    for code in 1..=18 {
+    for code in 1..=19 {
         assert_eq!(TeamError::from_code(code).map(TeamError::code), Some(code));
     }
     assert_eq!(TeamError::from_code(0), None);
@@ -1380,7 +1404,9 @@ fn a_removed_member_cannot_read_new_objects() {
         },
     )
     .unwrap();
-    t.state.may_write(&id(&b), &ROOT).unwrap();
+    t.state
+        .may_write(&id(&b), &ROOT, t.state.current_epoch(&ROOT).unwrap())
+        .unwrap();
     let kb = unwrap_folder_key(
         t.state.wrapped_key(&ROOT, 1, &id(&b)).unwrap(),
         &secrets[1],
@@ -1410,7 +1436,7 @@ fn a_removed_member_cannot_read_new_objects() {
 
 #[test]
 fn errors_have_stable_codes_and_texts() {
-    for code in 1..=18u8 {
+    for code in 1..=19u8 {
         let e = TeamError::from_code(code).unwrap();
         assert!(!e.to_string().is_empty());
         assert!(matches!(
@@ -1459,4 +1485,163 @@ fn status_and_stale_replies_come_from_the_state() {
     );
     let empty = State::new(&t.relay_public());
     assert!(!StatusReply::of(&empty, &id(&a), false, 0).team);
+}
+
+#[test]
+fn pinned_verification_refuses_rollback_and_forks() {
+    let (mut t, a, b, _c) = team3();
+    t.act(&a, folder(ROOT, None)).unwrap();
+    let relay = t.relay_public();
+    let genesis = (1, t.state.genesis_hash().unwrap());
+    let s = verify_chain_pinned(&relay, &t.log, genesis).unwrap();
+    let pin = (s.next_seq(), s.head());
+    assert!(s.is_at(pin));
+    t.act(&b, skey()).unwrap();
+    // The log extends the pin: fine. A log cut before the pin: rollback.
+    verify_chain_pinned(&relay, &t.log, pin).unwrap();
+    assert_eq!(
+        verify_chain_pinned(&relay, &t.log[..2], pin).err(),
+        Some(TeamError::Rollback)
+    );
+    // A fork of the same length that differs from the pinned history.
+    let mut fork = Team {
+        relay: t.relay.clone(),
+        state: verify_chain(&relay, &t.log[..3]).unwrap(),
+        log: t.log[..3].to_vec(),
+        now: t.now,
+    };
+    fork.act(&a, folder(SUB, None)).unwrap();
+    assert_eq!(
+        verify_chain_pinned(&relay, &fork.log, pin).err(),
+        Some(TeamError::Rollback)
+    );
+    // Pin (0, genesis link) accepts any valid log, also the empty one.
+    let empty: Vec<Entry> = Vec::new();
+    verify_chain_pinned(&relay, &empty, (0, genesis_prev(&relay))).unwrap();
+}
+
+#[test]
+fn admins_by_code_get_no_keys_automatically() {
+    let (mut t, a, ..) = team3();
+    t.act(&a, folder(ROOT, None)).unwrap();
+    let op = key();
+    t.run(&op, Action::AdminByCode, true).unwrap();
+    t.act(&op, skey()).unwrap();
+    assert!(t.state.member(&id(&op)).unwrap().admin_by_code.is_some());
+    assert!(t.state.readers_of(&ROOT).contains(&id(&op)));
+    assert!(!t.state.missing_keys(&ROOT).contains(&id(&op)));
+    // A person may still decide to hand one over explicitly.
+    t.act(&a, fkey(ROOT, 0, &op)).unwrap();
+}
+
+#[test]
+fn storage_keys_and_lengths() {
+    let (mut t, a, b, _c) = team3();
+    t.act(&a, folder(ROOT, None)).unwrap();
+    t.act(&a, rights(ROOT, &b, Some(Rights::READ))).unwrap();
+    t.act(&b, skey()).unwrap();
+    assert_eq!(t.act(&b, skey()), Err(TeamError::NoChange));
+    t.act(&a, fkey(ROOT, 0, &b)).unwrap();
+    assert!(
+        t.state.missing_keys(&ROOT).is_empty() || !t.state.missing_keys(&ROOT).contains(&id(&b))
+    );
+    // A new storage key: the old wrapping is gone, b waits for a key again, but it still
+    // counts as a holder for the rekey rule.
+    t.act(
+        &b,
+        Action::StorageKey {
+            kem_public: KemSecretKey::from_seed(&[44; 32]).public_key(),
+        },
+    )
+    .unwrap();
+    assert!(t.state.wrapped_key(&ROOT, 0, &id(&b)).is_none());
+    assert!(t.state.missing_keys(&ROOT).contains(&id(&b)));
+    t.act(&a, Action::Remove { member: id(&b) }).unwrap();
+    assert!(t.state.needs_rekey(&ROOT));
+    // Wrong field lengths never get into the log (they would not decode).
+    let short = Action::Folder {
+        id: SUB,
+        parent: None,
+        epoch: 0,
+        name_sealed: vec![0; SEALED_NAME_LEN - 1],
+    };
+    assert_eq!(t.act(&a, short), Err(TeamError::Invalid));
+    let long = Action::FolderKey {
+        folder: ROOT,
+        epoch: 1,
+        recipient: id(&a),
+        wrapped: vec![0; WRAPPED_KEY_LEN + 1],
+    };
+    assert_eq!(t.act(&a, long), Err(TeamError::Invalid));
+}
+
+#[test]
+fn writes_need_the_current_epoch_and_envelopes_a_current_writer() {
+    let (mut t, a, b, c) = team3();
+    t.act(&a, folder(ROOT, None)).unwrap();
+    for k in [&a, &b, &c] {
+        t.act(k, skey()).unwrap();
+    }
+    t.act(&a, rights(ROOT, &b, Some(Rights::WRITE))).unwrap();
+    t.act(&a, rights(ROOT, &c, Some(Rights::WRITE))).unwrap();
+    for k in [&a, &b, &c] {
+        t.act(&a, fkey(ROOT, 0, k)).unwrap();
+    }
+    t.act(
+        &a,
+        Action::SetFeatures {
+            member: None,
+            features: Some(Features::SHARE_STORAGE),
+        },
+    )
+    .unwrap();
+    t.state.may_write(&id(&b), &ROOT, 0).unwrap();
+    assert_eq!(
+        t.state.may_write(&id(&b), &ROOT, 1),
+        Err(TeamError::BadEpoch)
+    );
+    let fp = *t.state.relay_fp();
+    let k0 = FolderKey::from_bytes(&[3; 32]);
+    let p = Plaintext {
+        kind: Kind::Snippet,
+        name: "s".into(),
+        body: b"b".to_vec().into(),
+    };
+    let by_c = Envelope::seal(&c, &k0, &fp, ROOT, [1; 16], 1, 0, &p).unwrap();
+    let wk = t.state.check_envelope(&by_c).unwrap().clone();
+    assert_eq!(by_c.open(&k0, &wk, &fp).unwrap(), p);
+    // c is removed, the folder rekeyed: a stale writer at epoch 0 is refused, and c's
+    // envelopes (even under the old epoch) no longer pass the client's check.
+    t.act(&a, Action::Remove { member: id(&c) }).unwrap();
+    t.act(&a, fkey(ROOT, 1, &a)).unwrap();
+    t.act(&a, fkey(ROOT, 1, &b)).unwrap();
+    assert_eq!(
+        t.state.may_write(&id(&b), &ROOT, 0),
+        Err(TeamError::BadEpoch)
+    );
+    t.state.may_write(&id(&b), &ROOT, 1).unwrap();
+    assert_eq!(
+        t.state.check_envelope(&by_c).err(),
+        Some(TeamError::NotActive)
+    );
+    let mut future = Envelope::seal(&b, &k0, &fp, ROOT, [2; 16], 1, 2, &p).unwrap();
+    assert_eq!(
+        t.state.check_envelope(&future).err(),
+        Some(TeamError::BadEpoch)
+    );
+    future.folder = [9; 16];
+    assert_eq!(
+        t.state.check_envelope(&future).err(),
+        Some(TeamError::UnknownFolder)
+    );
+}
+
+#[test]
+fn admin_code_equality_is_by_value() {
+    let c = AdminCode::parse("00000-11111-22222-33333-44444").unwrap();
+    assert_eq!(
+        Some(c.clone()),
+        AdminCode::parse("0000011111222223333344444")
+    );
+    assert_ne!(Some(c), AdminCode::parse("00000-11111-22222-33333-44445"));
 }
