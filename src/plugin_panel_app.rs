@@ -166,7 +166,7 @@ impl Open {
     /// Shows the layout tree of `change` (API 5): a new tree, or updates to the one shown (all
     /// or nothing), keeping what the user did by id and key. Returns the lists whose scroll
     /// position is to be restored; an error leaves everything as it was.
-    fn adopt_layout(
+    pub(crate) fn adopt_layout(
         &mut self,
         change: plugin_layout::Change,
     ) -> Result<Vec<(String, f32)>, String> {

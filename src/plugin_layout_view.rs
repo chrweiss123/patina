@@ -2264,4 +2264,4 @@ fn item_view<'a, M: Clone + 'a, H: Host<'a, M>>(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

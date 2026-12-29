@@ -602,8 +602,9 @@ fn the_window_holds_the_visible_items_and_the_overscan() {
     // An open item is taller: the items after it move down.
     let extent = |index: usize| if index == 0 { 250.0 } else { 50.0 };
     let (first, _, above, _) = window(1000, &extent, 0.0, 1_000.0, 100.0, 0);
-    assert_eq!(first, 15);
-    assert_eq!(above, 250.0 + 14.0 * 50.0);
+    // Item 16 is the first below 1000: 250 + 15 × 50 above it.
+    assert_eq!(first, 16);
+    assert_eq!(above, 250.0 + 15.0 * 50.0);
 }
 
 #[test]
@@ -1033,4 +1034,332 @@ fn tab_steps_through_the_inputs_outside_lists() {
     ]));
     let ids = input_ids(&layout);
     assert_eq!(ids, [input_id(&slot("q")), input_id(&slot("r"))]);
+}
+
+// ---- In the sidebar ----
+
+/// A plugin of API 5 with one sidebar.
+const MANIFEST_5: &str = "api = 5\nname = \"alarms\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"Alarms.\"\nrights = [\"panel\"]\n\n[[panel]]\nid = \"list\"\ntitle = \"Alarms\"\n";
+
+/// Never answers by itself: the tests hand the answers in.
+struct Silent;
+
+impl crate::plugin::Caller for Silent {
+    fn call(&self, _: &str, _: Vec<u8>, _: Duration) -> Result<Vec<u8>, crate::plugin::CallError> {
+        Err(crate::plugin::CallError::Busy)
+    }
+}
+
+fn panel(message: crate::plugin_panel_app::Msg) -> crate::Message {
+    crate::Message::Sidebar(crate::sidebar::Msg::PluginPanel(message))
+}
+
+fn open(app: &crate::App) -> &crate::plugin_panel_app::Open {
+    app.w.plugin_panel.open.as_ref().expect("a sidebar is open")
+}
+
+fn open_mut(app: &mut crate::App) -> &mut crate::plugin_panel_app::Open {
+    app.w.plugin_panel.open.as_mut().expect("a sidebar is open")
+}
+
+/// Answers the call that runs with `answer`.
+fn answer(app: &mut crate::App, answer: &serde_json::Value) {
+    let open = open(app);
+    let message = crate::plugin_panel_app::Msg::Answer {
+        call: open.calling.expect("a call runs"),
+        plugin: open.plugin.clone(),
+        panel: open.panel.clone(),
+        load: app.plugins.generation,
+        result: std::sync::Arc::new(Ok(serde_json::to_vec(answer).unwrap())),
+    };
+    let _ = app.update(panel(message));
+}
+
+/// An app with the sidebar of an API 5 plugin open and showing `layout` (no call running).
+fn app_showing(layout: Layout) -> crate::App {
+    let mut app = crate::test_env::app();
+    app.plugins = crate::plugin_app::Plugins::with(
+        vec![crate::plugin::fixtures::installed_from(MANIFEST_5)],
+        std::sync::Arc::new(Silent),
+    );
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &json!({}));
+    open_mut(&mut app)
+        .adopt_layout(layout::Change::Full(Box::new(layout)))
+        .expect("a new tree is always taken");
+    app
+}
+
+fn layout_msg(message: LayoutMsg) -> crate::Message {
+    panel(crate::plugin_panel_app::Msg::Layout(message))
+}
+
+/// A v4 table of the sidebars, for a layout.
+fn v4_table(id: &str) -> ui::Table {
+    let panel = json!([{"type": "table", "id": id, "search": true,
+        "columns": [{"id": "h", "title": "Host"}],
+        "rows": [{"key": "k1", "cells": ["web-1.example.com"]}, {"key": "k2", "cells": ["db-2.example.com"]}]}]);
+    let tree = ui::parse_tree(&panel, 4).expect("a table");
+    match tree.elements.into_iter().next() {
+        Some(ui::Element::Table(table)) => *table,
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn clicks_in_a_layout_reach_the_plugin_as_layout_events() {
+    let mut app = app_showing(tree(col(vec![
+        with_id(
+            "go",
+            Kind::Button {
+                label: Some("Go".to_owned()),
+                icon: Some("refresh"),
+                style: ButtonStyle::Primary,
+                look: ui::Look::default(),
+            },
+        ),
+        input("q", "", 300),
+    ])));
+    assert!(open(&app).calling.is_none());
+    let _ = app.update(layout_msg(LayoutMsg::Click(slot("go"))));
+    let sent = &open(&app).sent;
+    assert_eq!(
+        sent.last(),
+        Some(&ui::Event::Layout(LayoutEvent::Click {
+            id: "go".to_owned(),
+            item: None
+        }))
+    );
+    answer(&mut app, &json!({}));
+    // Typing goes out after the pause, the last edit only.
+    let before = open(&app).sent.len();
+    let _ = app.update(layout_msg(LayoutMsg::Input(slot("q"), "web".to_owned())));
+    let _ = app.update(layout_msg(LayoutMsg::Input(slot("q"), "web-1".to_owned())));
+    assert_eq!(open(&app).sent.len(), before);
+    let _ = app.update(layout_msg(LayoutMsg::InputDue(slot("q"), 1)));
+    assert_eq!(open(&app).sent.len(), before);
+    let _ = app.update(layout_msg(LayoutMsg::InputDue(slot("q"), 2)));
+    assert_eq!(
+        open(&app).sent.last(),
+        Some(&ui::Event::Layout(LayoutEvent::Change {
+            id: "q".to_owned(),
+            item: None,
+            value: json!("web-1")
+        }))
+    );
+    // A click on something that is not in the tree is dropped.
+    let count = open(&app).sent.len() + open(&app).queue.len();
+    let _ = app.update(layout_msg(LayoutMsg::Click(slot("nothing"))));
+    assert_eq!(open(&app).sent.len() + open(&app).queue.len(), count);
+}
+
+#[test]
+fn a_panel_tree_and_a_layout_replace_each_other() {
+    let mut app = app_showing(tree(col(vec![section("more", true, false)])));
+    let _ = app.update(layout_msg(LayoutMsg::Section(slot("more"))));
+    let _ = app.update(panel(crate::plugin_panel_app::Msg::Reload));
+    answer(
+        &mut app,
+        &json!({"panel": [{"type": "text", "text": "v4"}]}),
+    );
+    assert!(open(&app).layout.is_none());
+    assert!(open(&app).tree.is_some());
+    // The state of the layout went with it.
+    let restore = open_mut(&mut app)
+        .adopt_layout(layout::Change::Full(Box::new(tree(col(vec![section(
+            "more", true, false,
+        )])))))
+        .expect("a new tree");
+    assert!(restore.is_empty());
+    assert!(open(&app).tree.is_none());
+    assert!(open(&app).layout_state.section_open(&slot("more"), true));
+}
+
+#[test]
+fn an_update_without_a_layout_is_refused() {
+    let mut app = crate::test_env::app();
+    app.plugins = crate::plugin_app::Plugins::with(
+        vec![crate::plugin::fixtures::installed_from(MANIFEST_5)],
+        std::sync::Arc::new(Silent),
+    );
+    let _ = app.open_plugin_panel("alarms", "list");
+    let refused = open_mut(&mut app).adopt_layout(layout::Change::Update(Vec::new()));
+    assert_eq!(refused, Err("update without a layout".to_owned()));
+    assert!(open(&app).layout.is_none());
+}
+
+#[test]
+fn tables_of_a_layout_keep_their_state_and_filter() {
+    let layout = || {
+        tree(col(vec![
+            label("Hosts"),
+            node(Kind::Table(Box::new(v4_table("hosts")))),
+        ]))
+    };
+    let mut app = app_showing(layout());
+    assert_eq!(open(&app).tables["hosts"].lines.len(), 2);
+    let _ = app.update(panel(crate::plugin_panel_app::Msg::Filter(
+        "hosts".to_owned(),
+        "db".to_owned(),
+    )));
+    assert_eq!(open(&app).tables["hosts"].lines.len(), 1);
+    // A new tree with the same table: the filter stays.
+    open_mut(&mut app)
+        .adopt_layout(layout::Change::Full(Box::new(layout())))
+        .expect("a new tree");
+    assert_eq!(open(&app).tables["hosts"].filter, "db");
+    assert_eq!(open(&app).tables["hosts"].lines.len(), 1);
+    // The sidebar draws it (the table through the sidebar's own view).
+    let renderer = ready(<iced::Renderer as Headless>::new(
+        crate::fonts::UI_FONT,
+        Pixels(14.0),
+        Some("tiny-skia"),
+    ))
+    .expect("the software renderer");
+    let mut element = app.view();
+    let mut tree = Tree::new(&element);
+    let _ = element.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &Limits::new(IcedSize::ZERO, IcedSize::new(1400.0, 900.0)),
+    );
+}
+
+#[test]
+fn tab_is_taken_by_a_layout_sidebar() {
+    let mut app = app_showing(tree(col(vec![input("q", "", 300)])));
+    let handled = app.plugin_panel_key(
+        &iced::keyboard::Key::Named(iced::keyboard::key::Named::Tab),
+        iced::keyboard::Modifiers::default(),
+    );
+    assert!(handled.is_some());
+}
+
+/// The sidebar of an API 5 plugin showing `sample` in every kind of node (presentation mode).
+pub(crate) fn show_sample(app: &mut crate::App, sample: &str) {
+    let words: Vec<&str> = sample.split(' ').collect();
+    // The sample cut across span borders, every second span bold.
+    let cut: Vec<Span> = sample
+        .as_bytes()
+        .chunks(3)
+        .enumerate()
+        .map(|(n, chunk)| {
+            styled(
+                std::str::from_utf8(chunk).unwrap_or_default(),
+                Style {
+                    bold: n % 2 == 0,
+                    ..Style::default()
+                },
+            )
+        })
+        .collect();
+    let options: Vec<Choice> = words
+        .iter()
+        .map(|word| Choice {
+            value: (*word).to_owned(),
+            label: (*word).to_owned(),
+            color: Some(Color::Danger),
+        })
+        .collect();
+    let mut row_item = item(
+        "k",
+        Some(col(vec![label(sample), spans(cut.clone(), Wrap::Ellipsis)])),
+    );
+    row_item.node = line(
+        vec![
+            node(Kind::Badge {
+                text: sample.to_owned(),
+                color: Color::Purple,
+            }),
+            spans(cut.clone(), Wrap::Ellipsis),
+        ],
+        false,
+    );
+    row_item.open = Some(true);
+    let mut head = section("s", true, false);
+    if let Kind::Section {
+        title, children, ..
+    } = &mut head.kind
+    {
+        *title = Some(sample.to_owned());
+        children.push(node(Kind::Since {
+            at: 1_700_000_000,
+            prefix: Some(sample.to_owned()),
+            style: Style::default(),
+        }));
+    }
+    let layout = tree(col(vec![
+        spans(cut, Wrap::Word),
+        with_id(
+            "t",
+            Kind::Tile {
+                label: sample.to_owned(),
+                value: sample.to_owned(),
+                color: Color::Info,
+                active: true,
+                dim: false,
+            },
+        ),
+        with_id(
+            "c",
+            Kind::Chip {
+                label: sample.to_owned(),
+                color: Color::Accent,
+                active: true,
+                dashed: false,
+                removable: true,
+            },
+        ),
+        with_id(
+            "b",
+            Kind::Button {
+                label: Some(sample.to_owned()),
+                icon: Some("terminal"),
+                style: ButtonStyle::Primary,
+                look: ui::Look::default(),
+            },
+        ),
+        with_id(
+            "q",
+            Kind::Input {
+                value: sample.to_owned(),
+                placeholder: Some(sample.to_owned()),
+                icon: Some("search"),
+                debounce_ms: 300,
+            },
+        ),
+        with_id(
+            "sel",
+            Kind::Select {
+                options: options.clone(),
+                value: Some(words[0].to_owned()),
+                placeholder: Some(sample.to_owned()),
+            },
+        ),
+        with_id(
+            "m",
+            Kind::Multi {
+                options: options.clone(),
+                value: MultiValue::Set(vec![words[1].to_owned()]),
+            },
+        ),
+        with_id(
+            "seg",
+            Kind::Segment {
+                options: options[..2].to_vec(),
+                value: None,
+            },
+        ),
+        head,
+        list_of("l", vec![row_item], false),
+    ]));
+    app.plugins = crate::plugin_app::Plugins::with(
+        vec![crate::plugin::fixtures::installed_from(MANIFEST_5)],
+        std::sync::Arc::new(Silent),
+    );
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(app, &json!({}));
+    open_mut(app)
+        .adopt_layout(layout::Change::Full(Box::new(layout)))
+        .expect("a new tree is always taken");
 }
