@@ -131,7 +131,7 @@ impl ShareError {
             }
             ShareError::Team(p) => p.message(),
             ShareError::NoKey => tr("This device has no key for this folder yet: somebody who manages the folder has to sync once to hand it over.").to_owned(),
-            ShareError::BadKey => tr("The folder key handed to this device does not match the key recorded in the log for it, so it was not used. Somebody who manages the folder has to renew its key.").to_owned(),
+            ShareError::BadKey => tr("The folder key handed to this device does not match the key recorded in the log, so it was not used. To fix it, somebody who manages the folder takes this device's access away and grants it again (that renews the key).").to_owned(),
             ShareError::NeedsManager => tr("A member lost access to this folder: somebody who manages it has to renew its key before anything can be written.").to_owned(),
             ShareError::Crypto => tr("Encrypting failed (too large?).").to_owned(),
             ShareError::BadName => tr("A name has 1 to 64 characters and no control or invisible formatting characters.").to_owned(),

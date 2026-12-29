@@ -69,6 +69,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("That changes nothing.", "Das ändert nichts."),
     (
+        "A limit of the team is reached (members, folders, folder depth), or this device changed its storage key less than a day ago.",
+        "Ein Limit des Teams ist erreicht (Mitglieder, Ordner, Ordnertiefe), oder dieses Gerät hat seinen Speicherschlüssel vor weniger als einem Tag gewechselt.",
+    ),
+    (
         "The relay refused the values. If this device's clock is off by more than 10 minutes, set it right and try again.",
         "Das Relay hat die Werte abgelehnt. Geht die Uhr dieses Geräts um mehr als 10 Minuten falsch, stell sie richtig und versuch es noch einmal.",
     ),

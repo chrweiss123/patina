@@ -516,14 +516,14 @@ impl State {
                     return Err(Invalid);
                 }
                 if let Some(existing) = self.folders.get(id) {
-                    // A rename carries no key commitment (epoch 0's is in the log).
-                    if commit.is_some() {
-                        return Err(Invalid);
-                    }
                     // Rename: same parent, MANAGE on the folder, sealed with the current key
-                    // (never with one a former reader still holds).
+                    // (never with one a former reader still holds), and no key commitment
+                    // (epoch 0's is in the log).
                     if existing.parent != *parent {
                         return Err(FolderExists);
+                    }
+                    if commit.is_some() {
+                        return Err(Invalid);
                     }
                     if !self.effective_rights(actor, id).contains(Rights::MANAGE) {
                         return Err(NotAuthorized);
