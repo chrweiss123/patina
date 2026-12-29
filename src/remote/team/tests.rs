@@ -1089,7 +1089,10 @@ fn a_relay_added_again_while_its_old_job_runs_waits_and_starts_clean() {
     let (old, _) = manager
         .start(entry.clone(), Arc::clone(&store), Job::Sync)
         .unwrap();
-    manager.forget(&entry)();
+    let (cleanup, removal) = manager.forget(&entry);
+    cleanup();
+    // The removal's own deletion is done (it holds the relay until then as well).
+    manager.cleaned(removal);
     // The old job still writes the removed relay's pins meanwhile.
     let pins = super::keys::TeamItem {
         genesis: Some([7; 48]),
@@ -1104,7 +1107,8 @@ fn a_relay_added_again_while_its_old_job_runs_waits_and_starts_clean() {
             .start(again.clone(), Arc::clone(&store), Job::Sync)
             .is_none());
     }
-    assert!(manager.snapshot("home").busy && manager.busy("home"));
+    assert!(manager.snapshot("home").busy);
+    assert!(manager.busy(&entry) && manager.busy(&renamed));
     let (name, returned) = old();
     let Finished::Removed { token, fingerprint } = manager.finished(&name, &returned) else {
         panic!("not removed");
@@ -1120,7 +1124,7 @@ fn a_relay_added_again_while_its_old_job_runs_waits_and_starts_clean() {
     manager.cleanup(fingerprint)();
     assert!(keys.get(&entry.fingerprint, false).unwrap() == Default::default());
     manager.cleaned(token);
-    assert!(!manager.busy("home"));
+    assert!(!manager.busy(&entry) && !manager.busy(&renamed));
     let (work, _) = manager
         .start(entry.clone(), Arc::clone(&store), Job::Sync)
         .expect("starts after the deletion");
@@ -1136,15 +1140,79 @@ fn a_relay_added_again_while_its_old_job_runs_waits_and_starts_clean() {
         .start(entry.clone(), Arc::clone(&store), Job::Sync)
         .unwrap();
     assert_eq!(manager.finished(&lost.0, &lost.1), Finished::Done);
-    assert!(!manager.busy("home"));
+    assert!(!manager.busy(&entry));
+    assert_eq!(
+        manager.snapshot("home").error,
+        None,
+        "no older job's problem"
+    );
     let (work, _) = manager
         .start(entry.clone(), Arc::clone(&store), Job::Sync)
         .unwrap();
     assert_eq!(manager.finished(&lost.0, &lost.1), Finished::Unknown);
-    assert!(manager.busy("home"), "a stale token ends nothing");
+    assert!(manager.busy(&entry), "a stale token ends nothing");
     let (name, returned) = work();
     assert_eq!(manager.finished(&name, &returned), Finished::Done);
-    assert!(!manager.busy("home"));
+    assert!(!manager.busy(&entry));
+}
+
+/// The window's wiring of the above: removing a relay while its job runs drops its library
+/// state at once; the relay added again stays held until the old job is back and both
+/// deletions (the removal's and the one after the old job) reported done; then it starts.
+#[test]
+fn removing_a_relay_in_the_window_holds_it_until_every_deletion_is_done() {
+    use super::app::Job;
+    use crate::remote::paths::app::Msg as PathsMsg;
+    use crate::remote::paths::page::Request as PathsRequest;
+    use std::sync::Arc;
+    let dir = crate::test_dir::TempDir::new();
+    let home = dir.path().join("a");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut app = crate::test_env::app_with_config(&home);
+    app.open_settings();
+    // Nothing of this test touches files of the team cache.
+    app.remote_paths.team.cache = None;
+    let entry = crate::remote::paths::relays::tests::relay("home");
+    app.remote_paths.paths.relays.push(entry.clone());
+    app.library
+        .relay
+        .set_library("home", super::share::Library::default());
+    let store = Arc::clone(&app.remote_paths.store);
+    let (old, _) = app
+        .remote_paths
+        .team
+        .start(entry.clone(), Arc::clone(&store), Job::Sync)
+        .unwrap();
+    let _ = app.remote_paths_request(PathsRequest::Remove("home".into()));
+    assert!(
+        !app.library.relay.knows("home"),
+        "its library state is gone"
+    );
+    let removal = app.remote_paths.team.cleaning_tokens();
+    assert_eq!(removal.len(), 1);
+    // Added again at once: held.
+    app.remote_paths.paths.relays.push(entry.clone());
+    let start = |app: &mut crate::App| {
+        app.remote_paths
+            .team
+            .start(entry.clone(), Arc::clone(&store), Job::Sync)
+            .is_some()
+    };
+    assert!(!start(&mut app));
+    assert!(app.remote_paths.team.busy(&entry));
+    // The old job comes back: nothing of it lands anywhere; its deletion starts.
+    let _ = app.remote_paths_message(PathsMsg::Team(old()));
+    assert!(app.remote_paths.team.slot("home").is_none());
+    assert!(!app.library.relay.knows("home"));
+    let tokens = app.remote_paths.team.cleaning_tokens();
+    assert_eq!(tokens.len(), 2);
+    let after_job = *tokens.iter().find(|t| !removal.contains(t)).unwrap();
+    let _ = app.remote_paths_message(PathsMsg::TeamCleaned(after_job));
+    assert!(!start(&mut app), "the removal's deletion is not done yet");
+    let removed = PathsMsg::Removed(removal[0], Ok("removed".into()));
+    let _ = app.remote_paths_message(removed);
+    assert!(!app.remote_paths.team.busy(&entry));
+    assert!(start(&mut app));
 }
 
 /// A job that a limit cut short never ends `Ok`, also when the job itself went on and ended
@@ -1179,7 +1247,7 @@ fn a_relay_removed_while_its_job_runs_does_not_come_back() {
     assert!(manager
         .start(entry.clone(), Arc::clone(&store), super::app::Job::Sync)
         .is_none());
-    let _cleanup = manager.forget(&entry);
+    let (_cleanup, removal) = manager.forget(&entry);
     // No access key: the job ends at once, without any connection.
     let (name, returned) = work();
     let Finished::Removed { token, fingerprint } = manager.finished(&name, &returned) else {
@@ -1188,6 +1256,11 @@ fn a_relay_removed_while_its_job_runs_does_not_come_back() {
     assert_eq!(fingerprint, entry.fingerprint);
     assert!(manager.slot("home").is_none());
     manager.cleaned(token);
+    // Held until the removal's own deletion is done too.
+    assert!(manager
+        .start(entry.clone(), Arc::clone(&store), super::app::Job::Sync)
+        .is_none());
+    manager.cleaned(removal);
     // A job that comes back normally keeps its slot (and its problem).
     let (work, _) = manager
         .start(entry.clone(), store, super::app::Job::Sync)

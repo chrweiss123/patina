@@ -66,6 +66,12 @@ impl Shares {
         self.not_now.retain(|name| name != relay);
     }
 
+    /// Tests: whether anything of `relay` is kept (keys, library, notice, a job's result).
+    #[cfg(test)]
+    pub fn knows(&self, relay: &str) -> bool {
+        self.relays.contains_key(relay)
+    }
+
     /// Tests: whether "Not now" hid `member`'s banners on `relay`.
     #[cfg(test)]
     pub fn not_now_hidden(&self, relay: &str, member: &patina_link::team::MemberId) -> bool {
@@ -323,12 +329,10 @@ impl App {
 
     /// The "Relay library" sections show the relays as they are now.
     pub(crate) fn relay_library_refresh(&mut self) {
-        let names: Vec<String> = crate::policy::current()
+        let relays = crate::policy::current()
             .remote
-            .effective(&self.remote_paths.paths.relays)
-            .into_iter()
-            .map(|r| r.name)
-            .collect();
+            .effective(&self.remote_paths.paths.relays);
+        let names: Vec<String> = relays.iter().map(|r| r.name.clone()).collect();
         self.library
             .relay
             .relays
@@ -386,7 +390,9 @@ impl App {
                 trust: library.map(|l| l.trust.clone()).unwrap_or_default(),
                 new_devices,
                 first_steps: library.is_some_and(|l| l.pair_hint && l.admin),
-                busy: self.remote_paths.team.busy(&name),
+                busy: relays
+                    .iter()
+                    .any(|r| r.name == name && self.remote_paths.team.busy(r)),
                 access,
                 notice: share.and_then(|s| s.notice.clone()),
                 library: share.and_then(|s| s.library.clone()),

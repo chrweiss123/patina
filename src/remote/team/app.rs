@@ -124,10 +124,17 @@ impl Manager {
         snap
     }
 
-    /// Whether a job of `relay` runs (or it waits for a removed relay's job, see
-    /// [`Manager::start`]).
-    pub fn busy(&self, relay: &str) -> bool {
-        self.slots.get(relay).is_some_and(|s| s.busy) || self.held(relay, None)
+    /// Whether a job of `relay` runs, or it waits until a removed relay's job or data
+    /// deletion with its name or fingerprint is done (see [`Manager::start`]).
+    pub fn busy(&self, relay: &Relay) -> bool {
+        self.slots.get(&relay.name).is_some_and(|s| s.busy)
+            || self.held(&relay.name, Some(&relay.fingerprint))
+    }
+
+    /// Tests: the tokens of the data deletions not done yet.
+    #[cfg(test)]
+    pub fn cleaning_tokens(&self) -> Vec<u64> {
+        self.cleaning.keys().copied().collect()
     }
 
     /// Whether a job of a removed relay with this name (or fingerprint) still runs, or its data
@@ -219,10 +226,12 @@ impl Manager {
             Some(slot) => {
                 self.slots.insert(relay.to_owned(), slot);
             }
-            // The job died: the slot is usable again, as it was.
+            // The job died: the slot is usable again, as it was, without an older job's
+            // problem (which would read as this job's).
             None => {
                 if let Some(slot) = self.slots.get_mut(relay) {
                     slot.busy = false;
+                    slot.problem = None;
                 }
             }
         }
@@ -234,14 +243,23 @@ impl Manager {
         self.cleaning.remove(&token);
     }
 
-    /// Forgets a removed relay; returns the work that deletes its keyring item and cache.
-    pub fn forget(&mut self, relay: &Relay) -> impl FnOnce() + Send + 'static {
+    /// Forgets a removed relay; returns the work that deletes its keyring item and cache, and
+    /// the token to give [`Manager::cleaned`] once that work (and the rest of the removal) is
+    /// done. Until then a relay added again with that name or fingerprint starts no job, so
+    /// the deletion never hits data it wrote.
+    pub fn forget(&mut self, relay: &Relay) -> (impl FnOnce() + Send + 'static, u64) {
         self.slots.remove(&relay.name);
-        if let Some((token, fingerprint)) = self.running.remove(&relay.name) {
-            let name = relay.name.clone();
-            self.forgotten.insert(token, Owner { name, fingerprint });
+        let owner = || Owner {
+            name: relay.name.clone(),
+            fingerprint: relay.fingerprint.clone(),
+        };
+        if let Some((token, _)) = self.running.remove(&relay.name) {
+            self.forgotten.insert(token, owner());
         }
-        self.cleanup(relay.fingerprint.clone())
+        let token = self.next_token;
+        self.next_token += 1;
+        self.cleaning.insert(token, owner());
+        (self.cleanup(relay.fingerprint.clone()), token)
     }
 
     /// Deletes the management data of a relay: its keyring item (pins, storage key) and cache.
@@ -388,7 +406,8 @@ impl App {
         }
     }
 
-    /// The data a removed relay's job left is deleted: a relay added again may start jobs.
+    /// The data a removed relay (or its job) left is deleted: a relay added again may start
+    /// jobs once nothing else of it is pending.
     pub(crate) fn remote_team_cleaned(&mut self, token: u64) {
         self.remote_paths.team.cleaned(token);
         self.remote_team_refresh();
@@ -415,10 +434,16 @@ impl App {
             return;
         };
         let page = &mut dialog.remote_paths.team;
+        let relays = crate::policy::current()
+            .remote
+            .effective(&self.remote_paths.paths.relays);
+        let team = &self.remote_paths.team;
         page.snapshots = names
             .into_iter()
             .map(|n| {
-                let mut snap = self.remote_paths.team.snapshot(&n);
+                let mut snap = team.snapshot(&n);
+                // Also held while a removed relay with its fingerprint is not done yet.
+                snap.busy |= relays.iter().any(|r| r.name == n && team.busy(r));
                 snap.trust = trust.get(&n).cloned();
                 (n, snap)
             })
