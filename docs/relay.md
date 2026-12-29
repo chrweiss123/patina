@@ -225,9 +225,23 @@ no answer at all.
 Shared storage has its own limits in `[storage]`: `max_object_bytes` (one encrypted object,
 default 65536, at most 102400 because an object travels in one frame), `max_total_bytes` (all
 objects with their envelopes, default 256 MiB) and `max_objects_per_folder` (default 10000). A
-write beyond them is refused; nothing is dropped. Fixed limits of the team: each member may
-append 600 entries at once, then 10 per second; the team log holds at most 256 MiB, the approval
-queue 1000 keys.
+write beyond them is refused; nothing is dropped.
+
+The team log only grows, up to 256 MiB, so `[storage]` also keeps any one member from filling
+it:
+
+- `member_log_bytes_per_day` (default 4 MiB): what a member who is not an Admin may add to the
+  log in 24 hours. A storage key or a handed-on folder key takes about 35 KB, most other entries
+  about 12 KB. The relay counts it from the log itself, so a restart changes nothing.
+- `admin_log_reserve_bytes` (default 8 MiB): the end of the log is kept for Admins, and only
+  for the entries that take back control: Block, Remove, SetRole, SetFeatures and SetSettings
+  (and AdminByCode with a new admin code). With the defaults one member needs about two months
+  to reach the reserve, and Admins can still block it after that.
+
+Either case is refused with `QuotaExceeded` and a line in the relay's log. Raise the budget if
+members who manage big folders hand on many keys a day. Fixed limits: an Admin may append 600
+entries at once, then 10 per second; everybody else 120, then 2 per second. The approval queue
+holds 1000 keys.
 
 ## Backup and restore
 

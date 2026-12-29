@@ -4,7 +4,10 @@
 //! 25 characters of the Crockford base32 alphabet (125 bits from the operating system's random
 //! numbers) in five groups of five. Parsing ignores case, spaces and hyphens and reads `O` as 0
 //! and `I`/`L` as 1 (Crockford); anything else of the wrong length or alphabet is refused. The
-//! relay stores only [`AdminCode::hash`] and compares hashes in constant time.
+//! relay stores only a hash of the code and compares hashes in constant time; it hashes with its
+//! own label, `SHA-384("patina-relay admin code v1\0" || canonical code)` in
+//! `relay/src/codes.rs`, not with [`AdminCode::hash`]. The client sends the code itself (inside
+//! the encrypted relay connection) and never needs a hash.
 
 use zeroize::Zeroizing;
 
@@ -78,7 +81,8 @@ impl AdminCode {
         Zeroizing::new(crate::codec::group(&self.0, 5))
     }
 
-    /// What the relay stores: `SHA-384("patina-relay-admin-code-v1" || code)`.
+    /// `SHA-384("patina-relay-admin-code-v1" || code)`: a hash for local use. It is not the
+    /// relay's stored hash, which uses another label (see the module comment).
     pub fn hash(&self) -> Hash {
         let mut m = Zeroizing::new(HASH_LABEL.to_vec());
         m.extend_from_slice(self.0.as_bytes());
