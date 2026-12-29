@@ -18,7 +18,7 @@ fn a_failed_append_gives_the_admin_code_back() {
     let store = Store::open(&dir).unwrap();
     let identity = Identity::generate().unwrap();
     let relay = identity.key().verifying_key();
-    let team = Team::open(&dir, &relay).unwrap();
+    let team = Team::open(&dir, &relay, &|_| {}).unwrap();
     let code = store.new_admin_code().unwrap();
     let key = patina_link::AccessKey::generate().unwrap();
     let now = patina_relay::store::now();

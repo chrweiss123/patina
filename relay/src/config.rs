@@ -97,12 +97,16 @@ impl Default for Limits {
 /// The hard cap of [`Storage::max_object_bytes`]: an object travels in one relay frame
 /// (at most 128 KiB) with its envelope and the request around it.
 pub const MAX_OBJECT_BYTES_CAP: usize = 100 * 1024;
+/// The smallest [`Storage::max_object_bytes`]: the envelope alone (ids and the writer's
+/// signature) takes about 4.8 KB, so anything below would refuse every object.
+pub const MIN_OBJECT_BYTES: usize = 8 * 1024;
 
 /// Limits of the end-to-end encrypted team storage (`[storage]`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Storage {
-    /// Largest stored object (an encrypted envelope), bytes; at most 102400.
+    /// Largest stored object in bytes, counted as it is stored: the encrypted content with its
+    /// envelope (ids and the writer's signature, about 4.8 KB). 8192 to 102400.
     #[serde(default = "d_object")]
     pub max_object_bytes: usize,
     /// All objects together, bytes.
@@ -231,9 +235,10 @@ impl Config {
             ));
         }
         let s = &self.storage;
-        if s.max_object_bytes == 0 || s.max_object_bytes > MAX_OBJECT_BYTES_CAP {
+        if !(MIN_OBJECT_BYTES..=MAX_OBJECT_BYTES_CAP).contains(&s.max_object_bytes) {
             return Err(format!(
-                "storage.max_object_bytes must be between 1 and {MAX_OBJECT_BYTES_CAP}"
+                "storage.max_object_bytes must be between {MIN_OBJECT_BYTES} and \
+                 {MAX_OBJECT_BYTES_CAP} (an object counts with its envelope of about 4.8 KB)"
             ));
         }
         if s.max_total_bytes < s.max_object_bytes as u64 || s.max_objects_per_folder == 0 {
@@ -366,8 +371,10 @@ mod tests {
         assert!(parse("max_object_bytes = 102400\n").is_ok());
         assert!(parse("max_object_bytes = 102401\n").is_err());
         assert!(parse("max_object_bytes = 0\n").is_err());
-        assert!(parse("max_total_bytes = 1000\n").is_err());
-        assert!(parse("max_total_bytes = 1000\nmax_object_bytes = 1000\n").is_ok());
+        assert!(parse("max_object_bytes = 8191\n").is_err());
+        assert!(parse("max_object_bytes = 8192\n").is_ok());
+        assert!(parse("max_total_bytes = 9000\n").is_err());
+        assert!(parse("max_total_bytes = 9000\nmax_object_bytes = 9000\n").is_ok());
         assert!(parse("max_objects_per_folder = 0\n").is_err());
         assert!(parse("member_log_bytes_per_day = 98308\n").is_ok());
         assert!(parse("member_log_bytes_per_day = 98307\n").is_err());

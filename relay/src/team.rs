@@ -21,7 +21,7 @@ use crate::store::Store;
 use crate::teamstore::{PutError, TeamStore, MAX_LOG_BYTES};
 use patina_link::relay::{AccessVerifier, RelayError};
 use patina_link::sign::{SigningKey, VerifyingKey, HYBRID_SIG_LEN};
-use patina_link::team::crypto::{Envelope, MAX_OBJECT_BYTES};
+use patina_link::team::crypto::Envelope;
 use patina_link::team::wire::{
     InviteCode, ObjectInfo, PendingDevice, Reply, ReplyError, Request, StatusReply, MAX_BODY_LEN,
     MAX_LIST, MAX_PAGE_ENTRIES, MAX_PENDING,
@@ -49,6 +49,9 @@ const MEMBER_RATE: Rate = Rate {
 const BUDGET_WINDOW: u64 = 24 * 3600;
 /// Room for the encoding around the entries of a log page.
 const PAGE_OVERHEAD: usize = 64;
+/// How long a device stays in the approval queue without connecting (seconds): after that its
+/// entry goes, and it comes back when the device connects again.
+pub const PENDING_MAX_AGE: u64 = 30 * 24 * 3600;
 
 /// What a connection with an access key may do, by the team log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,9 +178,14 @@ fn rejected(e: TeamError) -> ReplyError {
 
 impl Team {
     /// Loads and verifies the team of the state folder `dir` (relay public key `relay`), and
-    /// indexes the stored objects. A log or object that fails is an error: the relay must not
-    /// start on it.
-    pub fn open(dir: &std::path::Path, relay: &VerifyingKey) -> Result<Self, String> {
+    /// indexes the stored objects. A log that fails is an error: the relay must not start on
+    /// it. An object file that cannot be read or decoded is left out of the index (clients do
+    /// not see it) and named through `warn`: one damaged file does not keep the relay down.
+    pub fn open(
+        dir: &std::path::Path,
+        relay: &VerifyingKey,
+        warn: &dyn Fn(&str),
+    ) -> Result<Self, String> {
         let files = TeamStore::open(dir)?;
         let raw = files.load()?;
         let (state, log) = verify_log(relay, &raw).map_err(|e| {
@@ -202,17 +210,31 @@ impl Team {
         let mut objects: HashMap<FolderId, BTreeMap<ObjectId, ObjectInfo>> = HashMap::new();
         for folder in files.folders()? {
             for (object, _) in files.list(&folder)? {
-                let bytes = files.get(&folder, &object)?.unwrap_or_default();
-                let env = Envelope::decode(&bytes)
-                    .ok()
-                    .filter(|e| e.folder == folder && e.object == object)
-                    .ok_or_else(|| {
-                        format!(
-                            "team object {}/{} is damaged",
-                            crate::teamstore::hex_id(&folder),
-                            crate::teamstore::hex_id(&object)
-                        )
-                    })?;
+                let name = format!(
+                    "team/objects/{}/{}",
+                    crate::teamstore::hex_id(&folder),
+                    crate::teamstore::hex_id(&object)
+                );
+                let env = match files.get(&folder, &object) {
+                    Ok(Some(bytes)) => Envelope::decode(&bytes)
+                        .ok()
+                        .filter(|e| e.folder == folder && e.object == object),
+                    // Gone since it was listed.
+                    Ok(None) => continue,
+                    Err(e) => {
+                        warn(&format!(
+                            "team object {name} skipped (clients do not see it): {e}"
+                        ));
+                        continue;
+                    }
+                };
+                let Some(env) = env else {
+                    warn(&format!(
+                        "team object {name} skipped (clients do not see it): damaged; remove \
+                         the file or restore a backup"
+                    ));
+                    continue;
+                };
                 objects
                     .entry(folder)
                     .or_default()
@@ -300,6 +322,35 @@ impl Team {
         })
     }
 
+    /// Drops the queue entries that wait for nothing any more: keys that are members now
+    /// (approved, blocked or removed), keys no longer valid at this relay (`valid`: revoked or
+    /// never redeemed) and entries older than [`PENDING_MAX_AGE`] of keys that are not
+    /// connected now (`connected`). How many went.
+    pub fn prune_pending(
+        &self,
+        valid: &HashSet<AccessVerifier>,
+        connected: &HashSet<AccessVerifier>,
+        now: u64,
+    ) -> Result<usize, String> {
+        let inner = self.inner.lock().unwrap();
+        let keep = |p: &crate::teamstore::PendingKey| {
+            crate::codes::parse_hex::<32>(&p.verifier).is_some_and(|key| {
+                inner.state.status_of(&MemberId(key)).is_none()
+                    && valid.contains(&key)
+                    && (connected.contains(&key) || p.since.saturating_add(PENDING_MAX_AGE) > now)
+            })
+        };
+        // Read first (from memory): written only when something goes.
+        if self.files.with_pending(|queue| queue.iter().all(keep))? {
+            return Ok(0);
+        }
+        self.files.update_pending(|queue| {
+            let before = queue.len();
+            queue.retain(keep);
+            before - queue.len()
+        })
+    }
+
     /// Every blocked or removed member (their connections are ended).
     pub fn refused(&self) -> HashSet<AccessVerifier> {
         let inner = self.inner.lock().unwrap();
@@ -371,34 +422,55 @@ impl Team {
         }
     }
 
+    /// The queue (kept in memory by [`TeamStore`], so a request never reads the file under
+    /// the team lock) without the keys that are members by now.
     fn queue(&self, state: &State) -> Vec<PendingDevice> {
-        let queue = self.files.pending().unwrap_or_default();
-        queue
-            .into_iter()
-            .filter_map(|p| {
-                let member = MemberId(crate::codes::parse_hex(&p.verifier)?);
-                (state.status_of(&member).is_none()).then(|| PendingDevice {
-                    member,
-                    name: if valid_name(&p.name) {
-                        p.name
-                    } else {
-                        "device".into()
-                    },
-                    since: p.since,
-                })
+        self.files
+            .with_pending(|queue| {
+                queue
+                    .iter()
+                    .filter_map(|p| {
+                        let member = MemberId(crate::codes::parse_hex(&p.verifier)?);
+                        (state.status_of(&member).is_none()).then(|| PendingDevice {
+                            member,
+                            name: if valid_name(&p.name) {
+                                p.name.clone()
+                            } else {
+                                "device".into()
+                            },
+                            since: p.since,
+                        })
+                    })
+                    .take(MAX_PENDING)
+                    .collect()
             })
-            .take(MAX_PENDING)
-            .collect()
+            .unwrap_or_default()
     }
 
     fn status(&self, state: &State, me: &MemberId) -> Reply {
-        let queue = if state.is_active() {
-            self.queue(state)
+        let (waiting, len) = if state.is_active() {
+            // Counted in place: no copy of the queue for a status.
+            self.files
+                .with_pending(|queue| {
+                    let mut waiting = false;
+                    let mut len = 0usize;
+                    for p in queue {
+                        let Some(key) = crate::codes::parse_hex::<32>(&p.verifier) else {
+                            continue;
+                        };
+                        let member = MemberId(key);
+                        if state.status_of(&member).is_none() {
+                            waiting |= member == *me;
+                            len += 1;
+                        }
+                    }
+                    (waiting, len.min(MAX_PENDING))
+                })
+                .unwrap_or_default()
         } else {
-            Vec::new()
+            (false, 0)
         };
-        let waiting = queue.iter().any(|p| p.member == *me);
-        let len = u32::try_from(queue.len()).unwrap_or(u32::MAX);
+        let len = u32::try_from(len).unwrap_or(u32::MAX);
         Reply::Status(StatusReply::of(state, me, waiting, len))
     }
 
@@ -659,7 +731,11 @@ impl Team {
         let writer_key = state.check_envelope(&env).map_err(rejected)?;
         env.verify(writer_key, state.relay_fp())
             .map_err(|_| rejected(TeamError::BadSignature))?;
-        if env.size() > ctx.limits.max_object_bytes.min(MAX_OBJECT_BYTES) {
+        // One size everywhere: the object as it is stored, the sealed bytes with the envelope
+        // around them (ids and the writer's signature, about 4.8 KB). Reads, the index at
+        // start, backups and restores cap that same size.
+        let bytes = env.encode();
+        if bytes.len() > ctx.limits.max_object_bytes {
             return Err(ReplyError::TooLarge);
         }
         let current = inner
@@ -679,13 +755,7 @@ impl Team {
         if Some(env.version) != base_version.checked_add(1) {
             return Err(rejected(TeamError::Invalid));
         }
-        let bytes = env.encode();
-        // The limit is on the sealed object; the envelope adds ids and the signature.
-        let limits = Storage {
-            max_object_bytes: bytes.len().max(ctx.limits.max_object_bytes),
-            ..ctx.limits.clone()
-        };
-        match self.files.put(&env.folder, &env.object, &bytes, &limits) {
+        match self.files.put(&env.folder, &env.object, &bytes, ctx.limits) {
             Ok(()) => {}
             Err(PutError::TooLarge) => return Err(ReplyError::TooLarge),
             Err(PutError::QuotaExceeded) => return Err(ReplyError::QuotaExceeded),
@@ -887,6 +957,111 @@ mod tests {
         assert!(!restores_control(&Action::Unblock { member: m }));
         assert!(!restores_control(&Action::AdminByCode));
         assert!(!restores_control(&Action::Withdraw { id: [0; 8] }));
+    }
+
+    #[test]
+    fn the_queue_drops_members_revoked_and_stale_keys() {
+        use crate::teamstore::PendingKey;
+        use patina_link::team::{genesis_prev, relay_fingerprint, Proposal, Settings};
+        let dir = std::env::temp_dir().join(format!(
+            "patina-relay-queue-{}-{}",
+            std::process::id(),
+            crate::codes::hex(crate::codes::random::<6>().as_ref())
+        ));
+        let store = Store::open(&dir).unwrap();
+        let identity = crate::identity::Identity::generate().unwrap();
+        let relay = identity.key().verifying_key();
+        let team = Team::open(&dir, &relay, &|_| {}).unwrap();
+        // A team with one Admin (by the admin code).
+        let admin = patina_link::AccessKey::generate().unwrap();
+        let now = crate::store::now();
+        let proposal = Proposal::sign_as_actor(
+            &admin,
+            &relay_fingerprint(&relay),
+            0,
+            genesis_prev(&relay),
+            now,
+            Action::Genesis {
+                settings: Settings::default(),
+            },
+        )
+        .unwrap();
+        let code = store.new_admin_code().unwrap();
+        let limits = Storage::default();
+        let known = |_: &AccessVerifier| true;
+        let log = |_: &str| {};
+        let ctx = Ctx {
+            identity: identity.key(),
+            store: &store,
+            limits: &limits,
+            known: &known,
+            now,
+            log: &log,
+        };
+        let body = Request::Append {
+            proposal,
+            admin_code: Some(patina_link::team::AdminCode::parse(&code).unwrap()),
+        }
+        .encode();
+        let reply = Reply::decode(&team.handle(&ctx, &admin.verifier(), &body).body).unwrap();
+        assert!(matches!(reply, Reply::Appended { .. }), "{reply:?}");
+        let old = now - PENDING_MAX_AGE;
+        let entry = |key: [u8; 32], since: u64| PendingKey {
+            verifier: crate::codes::hex(&key),
+            name: "device".into(),
+            since,
+        };
+        // The Admin (a member now, as after a failed queue write), a fresh key, a revoked
+        // one, an old one, an old one that is connected right now, and garbage.
+        team.files
+            .update_pending(|q| {
+                q.push(entry(admin.verifier(), now));
+                q.push(entry([1; 32], now));
+                q.push(entry([2; 32], now));
+                q.push(entry([3; 32], old));
+                q.push(entry([4; 32], old));
+                q.push(PendingKey {
+                    verifier: "zz".into(),
+                    name: "x".into(),
+                    since: now,
+                });
+            })
+            .unwrap();
+        let valid: HashSet<AccessVerifier> = [admin.verifier(), [1; 32], [3; 32], [4; 32]].into();
+        let connected: HashSet<AccessVerifier> = [[4; 32]].into();
+        assert_eq!(team.prune_pending(&valid, &connected, now).unwrap(), 4);
+        let left: Vec<String> = team
+            .files
+            .pending()
+            .unwrap()
+            .into_iter()
+            .map(|p| p.verifier)
+            .collect();
+        assert_eq!(
+            left,
+            vec![crate::codes::hex(&[1; 32]), crate::codes::hex(&[4; 32])]
+        );
+        // Nothing more to drop: nothing is written.
+        assert_eq!(team.prune_pending(&valid, &connected, now).unwrap(), 0);
+        // A status (from memory) counts only the waiting keys, for an approver; a waiting key
+        // sees that it waits.
+        let status = |key: &AccessVerifier| {
+            let body = team.handle(&ctx, key, &Request::Status.encode()).body;
+            match Reply::decode(&body).unwrap() {
+                Reply::Status(s) => s,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(status(&admin.verifier()).pending, 2);
+        assert_eq!(
+            status(&[1; 32]).membership,
+            patina_link::team::wire::Membership::Pending
+        );
+        assert_eq!(
+            status(&[2; 32]).membership,
+            patina_link::team::wire::Membership::None
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

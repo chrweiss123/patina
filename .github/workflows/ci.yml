@@ -323,6 +323,14 @@ jobs:
           docker logs patina-relay 2>&1 | tee "$RUNNER_TEMP/relay.log"
           grep -q "session key=ci " "$RUNNER_TEMP/relay.log"
           test "$(docker inspect -f '{{.State.Running}}' patina-relay)" = true
+          # Backup and restore under the same profile (hard links, folder removal): a backup
+          # while the relay runs, a restore into the stopped one, and the relay starts again.
+          docker exec patina-relay patina-relay backup /var/lib/patina-relay/ci.backup
+          docker stop patina-relay
+          docker run --rm "${opts[@]}" patina-relay restore /var/lib/patina-relay/ci.backup --force
+          docker start patina-relay
+          sleep 2
+          test "$(docker inspect -f '{{.State.Running}}' patina-relay)" = true
 
   docs:
     name: 2 · Docs

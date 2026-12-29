@@ -161,6 +161,63 @@ fn temp_name(dir: &Path, base: &str) -> PathBuf {
     ))
 }
 
+/// Whether `name` is one of [`temp_name`]'s names for `base`.
+fn is_temp_name(name: &str, base: &str) -> bool {
+    name.strip_prefix('.')
+        .and_then(|n| n.strip_prefix(base))
+        .and_then(|n| n.strip_prefix('.'))
+        .and_then(|n| n.strip_suffix(".tmp"))
+        .is_some_and(|hex| hex.len() == 12 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Marks a temporary folder or file of a running backup as in use for as long as the returned
+/// handle is open (an exclusive lock on it), so [`remove_stale`] leaves it alone.
+fn hold(path: &Path) -> Result<File, String> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    file.lock()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(file)
+}
+
+/// Removes what backups that were cut off (Ctrl-C, kill, a crash) left in `dir`: the
+/// temporary folders (`folders`) or files named for `base` that no running backup holds (see
+/// [`hold`]). A snapshot folder keeps old versions of objects alive on disk, outside the
+/// storage count. Best effort: what cannot be removed now is tried again the next time.
+fn remove_stale(dir: &Path, base: &str, folders: bool) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.to_str().is_some_and(|n| is_temp_name(n, base)) {
+            continue;
+        }
+        let path = dir.join(&name);
+        // Never through a link; only the kind of thing a backup leaves there.
+        let Ok(file) = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&path)
+        else {
+            continue;
+        };
+        let kind_fits = file
+            .metadata()
+            .is_ok_and(|m| if folders { m.is_dir() } else { m.is_file() });
+        if kind_fits && file.try_lock().is_ok() {
+            let _ = if folders {
+                fs::remove_dir_all(&path)
+            } else {
+                fs::remove_file(&path)
+            };
+        }
+    }
+}
+
 /// What a backup takes under the lock: the small files' bytes, the log's length then, and the
 /// log and the objects as hard links in a snapshot folder (no data is copied under the lock).
 struct Snapshot {
@@ -168,6 +225,8 @@ struct Snapshot {
     pending: Option<Vec<u8>>,
     log_len: Option<u64>,
     objects: Vec<(teamstore::Id, teamstore::Id)>,
+    /// Holds the snapshot folder while the backup runs (see [`hold`]).
+    _held: File,
 }
 
 /// The snapshot's name of an object.
@@ -179,10 +238,15 @@ fn snap_name(folder: &teamstore::Id, object: &teamstore::Id) -> String {
     )
 }
 
-/// Takes the snapshot into `snap` under the state folder's lock. Objects are only ever
-/// replaced by a rename and the log only grows, so the links keep exactly what was there.
+/// Takes the snapshot into the new folder `snap` under the state folder's lock. Objects are
+/// only ever replaced by a rename and the log only grows, so the links keep exactly what was
+/// there. Snapshot folders of cut-off backups are removed first.
 fn snapshot(store: &Store, team: &TeamStore, snap: &Path) -> Result<Snapshot, String> {
     let _lock = store.lock()?;
+    remove_stale(store.dir(), "backup", true);
+    // Created and held under the lock: a cleanup (which runs under it) never sees it free.
+    new_dir(snap)?;
+    let held = hold(snap)?;
     // Always a store.json, so a restore always sets one.
     let data = match store.raw_unlocked()? {
         Some(bytes) => bytes,
@@ -226,6 +290,7 @@ fn snapshot(store: &Store, team: &TeamStore, snap: &Path) -> Result<Snapshot, St
         pending,
         log_len,
         objects,
+        _held: held,
     })
 }
 
@@ -244,6 +309,8 @@ pub fn backup(state: &Path, target: &Path) -> Result<Summary, String> {
         .ok_or("backup: name a file")?
         .to_string_lossy()
         .into_owned();
+    // What a cut-off backup to the same file left next to it.
+    remove_stale(&parent, &name, false);
     let tmp = temp_name(&parent, &name);
     let file = OpenOptions::new()
         .create_new(true)
@@ -252,13 +319,17 @@ pub fn backup(state: &Path, target: &Path) -> Result<Summary, String> {
         .custom_flags(libc::O_NOFOLLOW)
         .open(&tmp)
         .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    if let Err(e) = file.lock() {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("{}: {e}", tmp.display()));
+    }
     let mut out = Out {
         file: BufWriter::new(file),
         hash: digest::Context::new(&digest::SHA384),
     };
     // In the state folder: hard links work only within one file system.
     let snap = temp_name(state, "backup");
-    let written = new_dir(&snap).and_then(|()| {
+    let written = (|| {
         let shot = snapshot(&store, &team, &snap)?;
         let mut summary = Summary::default();
         out.put(MAGIC)?;
@@ -296,7 +367,7 @@ pub fn backup(state: &Path, target: &Path) -> Result<Summary, String> {
             .and_then(|d| d.sync_all())
             .map_err(|e| format!("{}: {e}", parent.display()))?;
         Ok(summary)
-    });
+    })();
     let _ = fs::remove_dir_all(&snap);
     if written.is_err() {
         let _ = fs::remove_file(&tmp);
@@ -522,7 +593,8 @@ fn finish_unlocked(state: &Path) -> Result<(), String> {
             fs::rename(&staged, &live).map_err(|e| format!("{}: {e}", live.display()))?;
         }
         sync_dir(state)?;
-        fs::remove_dir(&new).map_err(|e| format!("{}: {e}", new.display()))?;
+        // Empty by now; removed with whatever might be left, so this step never sticks.
+        remove_any(&new)?;
         sync_dir(state)?;
     }
     for name in [TEAM_DIR, STORE_FILE] {
@@ -538,6 +610,8 @@ fn finish_unlocked(state: &Path) -> Result<(), String> {
             remove_any(&state.join(&*name))?;
         }
     }
+    // Snapshot folders of backups that were cut off (a running backup holds its own).
+    remove_stale(state, "backup", true);
     Ok(())
 }
 
@@ -611,7 +685,7 @@ pub fn restore(
         Ok(summary)
     })();
     let _ = fs::remove_dir_all(&stage);
-    team.forget_total();
+    team.forget_cached();
     result
 }
 
@@ -899,7 +973,6 @@ mod tests {
         let store = Store::open(&state).unwrap();
         let team = TeamStore::open(&state).unwrap();
         let snap = temp_name(&state, "backup");
-        new_dir(&snap).unwrap();
         let shot = snapshot(&store, &team, &snap).unwrap();
         // The lock is free again: the relay goes on while the file is written.
         let limits = Storage::default();
@@ -935,6 +1008,89 @@ mod tests {
             })
             .collect();
         assert!(left.is_empty());
+    }
+
+    #[test]
+    fn what_cut_off_backups_left_is_removed_but_not_what_a_running_one_holds() {
+        let root = temp("stale");
+        let state = filled(&root.0);
+        assert!(is_temp_name(".backup.0123456789ab.tmp", "backup"));
+        for name in [
+            ".backup.0123456789a.tmp",
+            ".backup.0123456789abc.tmp",
+            ".backup.0123456789ag.tmp",
+            "backup.0123456789ab.tmp",
+            ".backup.0123456789ab",
+            ".restore.0123456789ab.tmp",
+        ] {
+            assert!(!is_temp_name(name, "backup"), "{name}");
+        }
+        // A cut-off backup: its snapshot folder (with links) and the file next to the target.
+        let stale = temp_name(&state, "backup");
+        new_dir(&stale).unwrap();
+        fs::write(stale.join(LOG_FILE), b"old").unwrap();
+        let target = root.0.join("relay.backup");
+        let stale_file = temp_name(&root.0, "relay.backup");
+        fs::write(&stale_file, b"half").unwrap();
+        // A running backup holds its own; a folder of another name is never touched.
+        let running = temp_name(&state, "backup");
+        new_dir(&running).unwrap();
+        let held = hold(&running).unwrap();
+        let running_file = temp_name(&root.0, "relay.backup");
+        fs::write(&running_file, b"busy").unwrap();
+        let held_file = hold(&running_file).unwrap();
+        let other = root.0.join(".other.0123456789ab.tmp");
+        fs::write(&other, b"x").unwrap();
+        backup(&state, &target).unwrap();
+        assert!(!exists(&stale) && !exists(&stale_file));
+        assert!(exists(&running) && exists(&running_file) && exists(&other));
+        // Once it ended (or was killed), the next serve removes its folder.
+        drop((held, held_file));
+        finish_restore(&state).unwrap();
+        assert!(!exists(&running));
+    }
+
+    #[test]
+    fn the_container_profile_allows_what_backup_and_restore_need() {
+        let profile: serde_json::Value =
+            serde_json::from_str(include_str!("../seccomp.json")).unwrap();
+        let allowed: Vec<&str> = profile["syscalls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["action"] == "SCMP_ACT_ALLOW")
+            .flat_map(|s| s["names"].as_array().unwrap())
+            .map(|n| n.as_str().unwrap())
+            .collect();
+        // Hard links for the snapshot, folders removed (remove_dir_all uses unlinkat), the
+        // locks, renames and syncs.
+        for call in [
+            "link",
+            "linkat",
+            "rmdir",
+            "unlinkat",
+            "flock",
+            "rename",
+            "renameat",
+            "renameat2",
+            "fsync",
+            "mkdir",
+            "mkdirat",
+            "getdents64",
+        ] {
+            assert!(allowed.contains(&call), "{call}");
+        }
+        // A restore whose staging folder still holds something after the swap finishes all
+        // the same (it never sticks on one step, so `serve` cannot fail on it forever).
+        let root = temp("sticky");
+        let state = filled(&root.0);
+        let file = root.0.join("b");
+        backup(&state, &file).unwrap();
+        commit_only(&state, &file);
+        fs::write(state.join(RESTORE_NEW).join("leftover"), b"x").unwrap();
+        finish_restore(&state).unwrap();
+        assert!(!exists(&state.join(RESTORE_NEW)));
+        finish_restore(&state).unwrap();
     }
 
     #[test]

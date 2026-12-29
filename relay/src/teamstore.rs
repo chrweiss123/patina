@@ -7,7 +7,9 @@
 //!   the middle of an append) is reported as damage, never dropped silently.
 //! - `team/objects/<folder>/<object>` (32 hex digits each): one encrypted envelope per file,
 //!   written to a temporary file, synced and renamed into place.
-//! - `team/pending.json`: the queue of access keys that wait for approval.
+//! - `team/pending.json`: the queue of access keys that wait for approval. It is kept in
+//!   memory once read: while the relay runs it is the only one that changes the file (`restore`
+//!   refuses then, the CLI only reads it).
 //!
 //! The folders have mode 0700, the files 0600, like the rest of the state folder; changes
 //! happen under the state folder's lock (the one of `store.json`), so a backup taken by the
@@ -76,6 +78,9 @@ pub struct TeamStore {
     dir: PathBuf,
     /// Bytes of all objects, counted once and then kept up to date (`None` until counted).
     total: Mutex<Option<u64>>,
+    /// The queue of pending keys as last read or written (`None` until read). Locked before
+    /// the state folder's lock, never after it.
+    pending: Mutex<Option<Vec<PendingKey>>>,
 }
 
 fn io(what: &Path, e: std::io::Error) -> String {
@@ -206,6 +211,7 @@ impl TeamStore {
             state: state.to_path_buf(),
             dir,
             total: Mutex::new(None),
+            pending: Mutex::new(None),
         })
     }
 
@@ -417,8 +423,20 @@ impl TeamStore {
 
     /// The pending access keys, oldest first.
     pub fn pending(&self) -> Result<Vec<PendingKey>, String> {
-        let _lock = lock_dir(&self.state)?;
-        self.pending_unlocked()
+        self.with_pending(<[PendingKey]>::to_vec)
+    }
+
+    /// Looks at the queue without copying it; the file is read only the first time.
+    pub fn with_pending<T>(&self, look: impl FnOnce(&[PendingKey]) -> T) -> Result<T, String> {
+        let mut cache = self.pending.lock().unwrap();
+        let queue = match cache.take() {
+            Some(queue) => queue,
+            None => {
+                let _lock = lock_dir(&self.state)?;
+                self.pending_unlocked()?
+            }
+        };
+        Ok(look(cache.insert(queue)))
     }
 
     fn pending_unlocked(&self) -> Result<Vec<PendingKey>, String> {
@@ -434,17 +452,24 @@ impl TeamStore {
         &self,
         change: impl FnOnce(&mut Vec<PendingKey>) -> T,
     ) -> Result<T, String> {
+        let mut cache = self.pending.lock().unwrap();
         let _lock = lock_dir(&self.state)?;
-        let before = self.pending_unlocked()?;
+        // Until the change is written, the cache is empty (read again from the file next time).
+        let before = match cache.take() {
+            Some(queue) => queue,
+            None => self.pending_unlocked()?,
+        };
         let mut queue = before.clone();
         let out = change(&mut queue);
         if queue.len() > MAX_PENDING {
+            *cache = Some(before);
             return Err(format!("pending: more than {MAX_PENDING} access keys wait"));
         }
         if queue != before {
             let text = serde_json::to_vec_pretty(&queue).map_err(|e| format!("pending: {e}"))?;
             write_atomic(&self.dir.join(PENDING_FILE), &text)?;
         }
+        *cache = Some(queue);
         Ok(out)
     }
 
@@ -473,9 +498,10 @@ impl TeamStore {
         Ok(log == 0 && self.folders()?.is_empty() && self.pending_unlocked()?.is_empty())
     }
 
-    /// Forgets the counted total (after a restore changed the files).
-    pub(crate) fn forget_total(&self) {
+    /// Forgets the counted total and the queue in memory (after a restore changed the files).
+    pub(crate) fn forget_cached(&self) {
         *self.total.lock().unwrap() = None;
+        *self.pending.lock().unwrap() = None;
     }
 }
 
@@ -629,6 +655,40 @@ mod tests {
             .unwrap();
         assert_eq!(removed, 1);
         assert_eq!(team.pending().unwrap()[0].name, "phone");
+    }
+
+    #[test]
+    fn the_pending_queue_is_read_once_and_kept_in_memory() {
+        let (d, team) = temp();
+        team.add_pending(&[1; 32], "laptop").unwrap();
+        // Requests look at the copy in memory: the file is not read again (a damaged file
+        // shows only in a fresh view, e.g. after a restart).
+        let path = team.dir().join(PENDING_FILE);
+        fs::write(&path, b"not json").unwrap();
+        assert_eq!(team.with_pending(<[PendingKey]>::len).unwrap(), 1);
+        assert!(TeamStore::open(&d.0).unwrap().pending().is_err());
+        // A change is written through and kept.
+        team.add_pending(&[2; 32], "phone").unwrap();
+        let fresh = TeamStore::open(&d.0).unwrap();
+        assert_eq!(fresh.pending().unwrap(), team.pending().unwrap());
+        assert_eq!(fresh.pending().unwrap().len(), 2);
+        // After a restore the file counts again.
+        fs::write(&path, b"[]").unwrap();
+        assert_eq!(team.pending().unwrap().len(), 2);
+        team.forget_cached();
+        assert!(team.pending().unwrap().is_empty());
+        // A refused change leaves the queue as it was.
+        let err = team.update_pending(|q| {
+            for i in 0..=MAX_PENDING {
+                q.push(PendingKey {
+                    verifier: format!("{i}"),
+                    name: "x".into(),
+                    since: 0,
+                });
+            }
+        });
+        assert!(err.is_err());
+        assert!(team.pending().unwrap().is_empty());
     }
 
     #[test]
