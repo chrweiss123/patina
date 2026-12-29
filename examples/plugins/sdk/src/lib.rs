@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! A small SDK for Patina plugins (plugin API version 4; plugins of API 1 to 3 work as before).
+//! A small SDK for Patina plugins (plugin API version 5; plugins of API 1 to 4 work as before).
 //!
 //! A plugin is a WebAssembly module. Patina calls it with one JSON request and reads one JSON
 //! answer; this crate has the types for both and, with [`patina_plugin!`], the two exported
@@ -50,6 +50,12 @@
 //! menu entries ([`Call::Menu`]), cards on host names ([`Call::Hover`], [`Response::card`]),
 //! badges in pane headers ([`Response::pane_badges`]) and default shortcuts of commands.
 //!
+//! API 5 (Patina 2.3.1) adds the free layout of sidebars ([`layout`]): rows, columns, grids,
+//! texts in spans, badges, chips, tiles, buttons, inputs and keyed lists that Patina
+//! virtualises ([`Response::layout`]), updates of only what changed ([`Response::update`]) and
+//! their events (`Click` with the list item, `Remove`, `Change`, `Toggle` in
+//! [`panel::PanelEvent`]).
+//!
 //! The manifest's `api` decides what Patina sends and accepts, not this crate: a plugin built
 //! with this version may keep an older `api` (3, 2 or 1) in its manifest and simply not use what
 //! later versions added. Patina then sends requests of that version, and refuses (or ignores)
@@ -69,6 +75,7 @@ pub mod extend;
 mod file;
 pub mod form;
 mod hidden;
+pub mod layout;
 pub mod limits;
 pub mod panel;
 mod rules;
@@ -79,8 +86,8 @@ pub use limits::*;
 pub use rules::RuleSuggestion;
 
 /// The highest plugin API version this crate speaks (`api` in the manifest and in every request).
-/// Requests of API 1 to 3 are handled too.
-pub const API: u32 = 4;
+/// Requests of API 1 to 4 are handled too.
+pub const API: u32 = 5;
 
 /// What Patina asks for.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -727,6 +734,13 @@ pub struct Response {
     /// shows).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub panel: Option<Vec<panel::Element>>,
+    /// A layout tree for the sidebar (API 5; never together with `panel` or `update`): see
+    /// [`Response::layout`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<layout::Node>,
+    /// Updates to the layout tree the sidebar shows (API 5): see [`Response::update`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update: Option<Vec<layout::Update>>,
     /// A file to save or to open through Patina's dialog (API 3; see [`Response::save_text`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<FileRequest>,
@@ -862,6 +876,27 @@ impl Response {
     pub fn panel(elements: Vec<panel::Element>) -> Self {
         Self {
             panel: Some(elements),
+            ..Self::default()
+        }
+    }
+
+    /// What a sidebar shows as a layout tree (answer to a `panel` call, API 5); add actions
+    /// with [`Response::with_actions`].
+    pub fn layout(root: layout::Node) -> Self {
+        Self {
+            layout: Some(root),
+            ..Self::default()
+        }
+    }
+
+    /// Changes to the layout tree the sidebar shows (answer to a `panel` call, API 5): replaced
+    /// nodes and list items added, changed, removed or reordered, applied in order (at most
+    /// 1,000). If one fails, Patina refuses the whole answer and the tree stays as it was; an
+    /// update without a tree shown is refused too, so answer `open` with
+    /// [`Response::layout`].
+    pub fn update(ops: Vec<layout::Update>) -> Self {
+        Self {
+            update: Some(ops),
             ..Self::default()
         }
     }
@@ -1010,11 +1045,10 @@ mod tests {
             Call::Start => Response::empty().timer("poll", 30),
             Call::Timer(name) => Response::status(name, 5).timer(name, 0),
             Call::Panel(id) => match request.panel_event() {
-                Some(panel::PanelEvent::Click { id: button }) => {
-                    Response::empty().with_actions(vec![Action::Input {
+                Some(panel::PanelEvent::Click { id: button, .. }) => Response::empty()
+                    .with_actions(vec![Action::Input {
                         text: format!("echo {id} {button}"),
-                    }])
-                }
+                    }]),
                 _ => Response::panel(vec![panel::Element::title(id)]),
             },
             Call::Menu(id) => Response::status(id, 5),
@@ -1402,7 +1436,8 @@ mod tests {
     #[test]
     fn unreadable_requests_get_an_error_answer() {
         assert!(run("not json")["error"].is_string());
-        assert!(run(r#"{"api":5,"call":"hosts"}"#)["error"].is_string());
+        assert!(run(r#"{"api":6,"call":"hosts"}"#)["error"].is_string());
+        assert!(run(r#"{"api":5,"call":"hosts"}"#)["hosts"].is_array());
         assert!(run(r#"{"api":3,"call":"hosts"}"#)["hosts"].is_array());
         assert!(run(r#"{"api":0,"call":"hosts"}"#)["error"].is_string());
         assert!(run(r#"{"api":2,"call":"hosts"}"#)["hosts"].is_array());
