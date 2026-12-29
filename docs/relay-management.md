@@ -7,7 +7,8 @@ only).
 
 ## Activate
 
-1. `patina-relay init` printed a one-time **admin code** (see [Relay](relay.md#admin-code)).
+1. Get a one-time **admin code**: `patina-relay admin-code` as the relay's user (`init` on a
+   terminal printed one too). It works for 24 hours (see [Relay](relay.md#admin-code)).
 2. In Patina: **Settings → Remote access → Relays**, the relay's **Management** button, then
    **Activate management…**, enter the code (case, spaces and dashes do not matter) and
    **Activate**.

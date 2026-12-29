@@ -32,8 +32,9 @@ patina-relay --config /etc/patina-relay/relay.toml init
 patina-relay --config /etc/patina-relay/relay.toml serve
 ```
 
-`init` creates the identity key and prints its fingerprint and a one-time admin code. Patina pins
-this key: a relay with another key is refused before the access key leaves the device.
+`init` creates the identity key and prints its fingerprint; run on a terminal it also prints a
+one-time admin code (see below). Patina pins this key: a relay with another key is refused before
+the access key leaves the device.
 
 ## Access: invitations and access keys
 
@@ -72,13 +73,23 @@ hand needs `chmod 700`.
 ## Admin code
 
 `init` prints a one-time **admin code** (25 characters, `ABCDE-FGHJK-MNPQR-STVWX-YZ012`, 125
-random bits) once. Entered in Patina (Settings → Remote access → the relay → Activate
+random bits) once, but only when it runs on a terminal: under systemd (the unit's `ExecStartPre`)
+or in a container without `-t` its output lands in a log others may read, so it makes no code
+then. Get one when you activate management:
+
+```sh
+runuser -u patina-relay -- patina-relay --config /etc/patina-relay/relay.toml admin-code
+```
+
+A code works for 24 hours (`[admin] code_valid_secs`, at most 30 days); after that it is refused
+and `admin-code` must issue a new one. Entered in Patina (Settings → Remote access → the relay → Activate
 management), it makes that device the relay's first admin; the code is used up then. Case,
 spaces and dashes do not matter. The relay stores only a SHA-384 hash of it; wrong codes count
 as failed attempts for the brake.
 
 `patina-relay admin-code` issues a new code (an unused one stops working). It works while the
-relay runs. Whoever runs the relay can make themselves admin this way, but not secretly: the
+relay runs. A code is used up only by a team log entry the relay wrote; `restore` never brings
+a code back (it may have been used since the backup). Whoever runs the relay can make themselves admin this way, but not secretly: the
 team log shows every such admin as `admin-by-code`, and Patina gives them no folder keys unless
 a member decides to.
 
@@ -194,7 +205,8 @@ podman build -f relay/Containerfile -t patina-relay .
 opts="--read-only --cap-drop=all --security-opt=no-new-privileges \
   --security-opt seccomp=relay/seccomp.json \
   -v ./relay.toml:/etc/patina-relay/relay.toml:ro -v patina-relay-state:/var/lib/patina-relay"
-podman run --rm $opts patina-relay init          # once: identity key and admin code
+podman run --rm $opts patina-relay init          # once: identity key
+podman run --rm -t $opts patina-relay admin-code  # when you activate management
 podman run -d --name patina-relay $opts -p 7443:7443 patina-relay
 podman exec patina-relay patina-relay invite --name laptop
 ```
@@ -250,17 +262,23 @@ patina-relay backup /srv/backup/relay.backup     # while the relay runs
 patina-relay restore /srv/backup/relay.backup    # relay stopped; --force to replace data
 ```
 
-The backup is one file (mode 0600) with `store.json`, the team log, the approval queue and the
+`backup` holds the state folder's lock only for a moment: it hard-links the team log and the
+objects into a snapshot folder in the state folder (no data is copied), then writes the file
+without the lock, so the relay goes on meanwhile. The backup is one file (mode 0600) with `store.json`, the team log, the approval queue and the
 encrypted objects, plus a SHA-384 checksum against damage (not a signature: keep backups as safe
 as the state folder). It does **not** contain the identity key (`identity.key`): keep a copy of
 it separately and safely. Without it a restored relay has another fingerprint, every device has
 to pin it again, and its team log no longer verifies.
 
 `restore` checks the whole file (known paths only, sizes, the team log's chain and signatures
-against the identity key in the state folder) before it changes anything, then swaps the data in
-at once; the identity key stays as it is. It refuses a state folder that already holds
+against the identity key in the state folder, and the `[storage]` limits of the config) before it
+changes anything; the identity key stays as it is. It refuses a state folder that already holds
 invitations, access keys or team data unless `--force` is given, which replaces them (it never
-merges). It does not notice a running relay: stop it first. The file format is described in
+merges). It refuses while the relay runs (`serve` holds a lock for its whole run): stop it first.
+The data is unpacked into a folder in the state folder first; once that is complete, the old
+`team/` and `store.json` are moved aside as `team.bak` and `store.json.bak`, the new ones moved
+in, and the `.bak` ones removed. If that is cut off (a crash), the next `serve` or `restore`
+finishes it; before that point the old data stays untouched. The file format is described in
 `relay/src/backup.rs`.
 
 ## Protocol (outer layer)
