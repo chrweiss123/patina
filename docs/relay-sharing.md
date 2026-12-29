@@ -84,7 +84,7 @@ Admins create the top folders ("New folder"), whoever manages a folder creates s
 in it ("Subfolder"). For example:
 
 ```text
-TOOC
+Ops
 ├── SOD
 ├── NOC
 └── SOC

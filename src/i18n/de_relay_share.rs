@@ -74,7 +74,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Share here", "Hier teilen"),
     ("Subfolder", "Unterordner"),
     ("Name of the subfolder", "Name des Unterordners"),
-    ("Name of the folder, e.g. TOOC", "Name des Ordners, z. B. TOOC"),
+    ("Name of the folder, e.g. Ops", "Name des Ordners, z. B. Ops"),
     (
         "No own snippet or runbook to share.",
         "Kein eigenes Snippet und kein eigenes Runbook zum Teilen.",

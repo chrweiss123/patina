@@ -565,7 +565,7 @@ fn folder_form<'a>(
     let placeholder = if parent.is_some() {
         tr("Name of the subfolder")
     } else {
-        tr("Name of the folder, e.g. TOOC")
+        tr("Name of the folder, e.g. Ops")
     };
     let ok = !state.name.trim().is_empty() && !relay.busy;
     row![

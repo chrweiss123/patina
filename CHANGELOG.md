@@ -13,7 +13,7 @@ nothing is fetched from the network.
 ### Highlights
 
 - Relay management: a one-time admin code makes your device the relay's admin; roles, an approval queue, blocks, invitations from Patina, features per member and a signed, append-only log that every client checks.
-- Sharing over your relay: end-to-end encrypted folders (for example TOOC → SOD / NOC / SOC) with inherited rights per folder, a new key when someone loses access, conflict copies and a "Relay library" in the team library.
+- Sharing over your relay: end-to-end encrypted folders (for example Ops → SOD / NOC / SOC) with inherited rights per folder, a new key when someone loses access, conflict copies and a "Relay library" in the team library.
 - Relay protocol 2: update Patina and patina-relay together. Relays and clients of 2.0–2.2 are refused with a clear message.
 - Coding agents in panes (claude, codex, aider, gemini, opencode, goose, cursor-agent, qwen): a mark when one asks a question, a list in the palette, and the resume command after a restart on a click.
 - Compare outputs: two command blocks or selections side by side, with the changes highlighted.
