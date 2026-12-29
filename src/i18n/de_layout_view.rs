@@ -2,9 +2,7 @@
 //! German translations (plugin API 5: the layout tree in sidebars). Key = English text exactly
 //! as passed to `tr()`.
 
-pub const ENTRIES: &[(&str, &str)] = &[
-    (
-        "Tab next field · F5 read again · Esc terminal",
-        "Tab nächstes Feld · F5 neu lesen · Esc Terminal",
-    ),
-];
+pub const ENTRIES: &[(&str, &str)] = &[(
+    "Tab next field · F5 read again · Esc terminal",
+    "Tab nächstes Feld · F5 neu lesen · Esc Terminal",
+)];

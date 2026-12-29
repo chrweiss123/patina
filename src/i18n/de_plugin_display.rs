@@ -42,6 +42,19 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "a counter has a count and a colour",
         "ein Zähler hat eine Zahl und eine Farbe",
     ),
+    // API 5: more counters, the line at the foot of the settings page
+    (
+        "a header element has at most 8 counters",
+        "ein Kopfleisten-Element hat höchstens 8 Zähler",
+    ),
+    (
+        "the settings footer is longer than 200 characters",
+        "die Fußzeile der Einstellungen ist länger als 200 Zeichen",
+    ),
+    (
+        "an empty settings footer (null takes it away)",
+        "eine leere Fußzeile der Einstellungen (null entfernt sie)",
+    ),
 ];
 
 #[cfg(test)]

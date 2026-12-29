@@ -114,6 +114,40 @@ first keeps it, and the list says which one took it. A sidebar has no shortcut.
 Palette entries (`[[command]]`, right `palette`) and the plugin's clickable element in the
 header (right `status`, see [Notices, header element](display.md)) stay as in API 3.
 
+## API 5: colours and buttons
+
+A plugin of API 5 may give badges, header bar entries and cards a `color` of their own (a colour
+name as in [Sidebars](panels.md#elements), `yellow`, `orange` and `purple` included); it wins
+over `level` (keep `level` for the meaning). A card may also have up to 4 buttons:
+
+```json
+{"card":{"title":"web01","color":"orange","lines":["1 alarm (critical)"],
+  "actions":[{"id":"connect","label":"Connect","style":"primary"},
+             {"id":"ack","label":"Acknowledge","color":"danger","variant":"soft"}]}}
+```
+
+| Key of a button | Rules |
+|---|---|
+| `id` | 1 to 64 letters, digits and `-_.:`, unique in the card |
+| `label` | one line, at most 24 characters shown |
+| `style` | `secondary` (default), `primary`, `danger` |
+| `color`, `variant` | a colour of its own and `solid` (default), `soft` or `ghost`, as for sidebar buttons |
+
+While the pointer is on the card, the card stays where it is, so its buttons can be reached. A
+click calls the plugin:
+
+```json
+{"api":5,"call":"card_action","action":"connect","card":{"host":"web01"},"lang":"en"}
+```
+
+The answer is a command's that the user started: a send (with `pane.send`, a live pane asks
+first; it types into the pane of the card), notices, the header element, and
+[`open_panel`](panels.md#actions) for one of the plugin's own sidebars. A `card_action` call
+makes no requests and needs `hover.host` like the card. An API 4 plugin's card with `color` or
+`actions` (and a badge or entry with `color`) is refused, as before. SDK:
+`Card::new("web01").color(Color::Orange).action(CardButton::new("connect", "Connect"))`, and
+`Call::CardAction { action, host }`.
+
 ## API 3 plugins
 
 An `api = 3` manifest is read as before. It does not know the keys and rights above: a

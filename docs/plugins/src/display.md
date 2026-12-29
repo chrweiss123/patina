@@ -62,7 +62,7 @@ is up, the plugin stops or loses the right.
 | `tip` | no | the tooltip (at most 300 characters), below the plugin's name |
 | `click` | no | `{"command": "<id>"}` or `{"panel": "<id>"}`, as the button of a notice |
 | `secs` | no | 1 to 86400: the element goes after this long; without it, it stays |
-| `counters` | no | API 4: up to 4 numbers after the text, each in a colour of its own: `[{"count": 3, "color": "danger"}]` (colours as in [Sidebars](panels.md#elements)); enough without a text or icon |
+| `counters` | no | API 4: up to 4 numbers after the text, each in a colour of its own: `[{"count": 3, "color": "danger"}]` (colours as in [Sidebars](panels.md#elements)); enough without a text or icon. API 5: up to 8 |
 
 `{"header": null}` takes the element away. The element may change twice a second at most.
 Elements that do not fit into the header are left out (the tabs keep their room).
@@ -79,6 +79,35 @@ Response::header(Some(
     Header::new("3 alarms", Tone::Error).icon("bell").click(Click::Panel("alarms".into())),
 ))
 ```
+
+### API 5: more counters
+
+A plugin of API 5 may show up to 8 counters (`display::MAX_COUNTERS_V5`; SDK:
+`Header::counter_v5`). An API 4 plugin stays at 4: a fifth refuses the answer, as before. The
+header measures the element with all its counters; when there is no room for all of it, the
+element is left out whole, like one with a long text.
+
+## The line at the foot of the settings page (API 5)
+
+A plugin of API 5 may put one line at the foot of its page in Settings → Plugins, for example
+when it last fetched:
+
+```json
+{"actions":[{"settings_footer":{"text":"last fetch 12:00:03 · 34 alarms","color":"success"}}]}
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `text` | yes | one line of at most 200 characters (a longer one refuses the answer); hidden characters are removed, line breaks become spaces |
+| `color` | no | a colour dot before the text, a colour name as in [Sidebars](panels.md#elements) (`default`: no dot) |
+
+`{"settings_footer": null}` takes it away. It is allowed in every answer that may show a notice
+(commands, menu entries, card buttons, background calls and sidebars), needs no right (only the
+plugin's own page shows it) and is kept in memory until the plugin changes it or stops. In
+presentation mode its text is masked like every other. The page shows Patina's own part on the
+right ("Changed values are marked · Reset all") when there are values to reset. An older
+plugin's answer with it is refused as an unknown action, as before. SDK:
+`Action::SettingsFooter(Some(display::Footer::new("…").color(Color::Success)))`.
 
 ## Desktop notifications
 

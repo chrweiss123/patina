@@ -31,8 +31,11 @@ pub const MAX_HEADER_CHARS: usize = 120;
 pub const MAX_TIP_CHARS: usize = 300;
 /// How long a header element with `secs` stays (without: until the plugin changes it).
 pub const HEADER_SECS: RangeInclusive<u32> = 1..=86_400;
-/// Counters of one header element (API 4).
+/// Counters of one header element (API 4), and of a plugin of API 5.
 pub const MAX_COUNTERS: usize = 4;
+pub const MAX_COUNTERS_V5: usize = 8;
+/// Longest line at the foot of a plugin's settings page, in characters (API 5).
+pub const MAX_FOOTER_CHARS: usize = 200;
 /// Longest title and body of a desktop notification, in characters.
 pub const MAX_NOTIFY_TITLE: usize = 60;
 pub const MAX_NOTIFY_BODY: usize = 200;
@@ -187,6 +190,15 @@ struct RawCounter {
     color: Option<String>,
 }
 
+/// The line at the foot of a plugin's settings page (API 5 `settings_footer`).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RawFooter {
+    text: String,
+    #[serde(default)]
+    color: Option<String>,
+}
+
 #[derive(Deserialize)]
 pub(super) struct RawNotify {
     title: String,
@@ -235,20 +247,35 @@ pub(super) fn notice(raw: RawNotice) -> Result<Notice, &'static str> {
     })
 }
 
-/// The header element (`None` for `null`: the plugin takes its element away); `v4`: the
-/// plugin is of API 4 and may have counters (an older one's are not read, as before).
-pub(super) fn header(raw: Option<RawHeader>, v4: bool) -> Result<Option<Header>, &'static str> {
+/// The most counters a header element of a plugin of API `api` may have.
+pub fn max_counters(api: u32) -> usize {
+    if api >= 5 {
+        MAX_COUNTERS_V5
+    } else {
+        MAX_COUNTERS
+    }
+}
+
+/// The header element (`None` for `null`: the plugin takes its element away) of a plugin of API
+/// `api`: from API 4 on it may have counters (an older one's are not read, as before), up to
+/// [`max_counters`].
+pub(super) fn header(raw: Option<RawHeader>, api: u32) -> Result<Option<Header>, &'static str> {
     let Some(raw) = raw else {
         return Ok(None);
     };
+    let v4 = api >= 4;
     let raw_counters: Vec<RawCounter> = match raw.counters.filter(|_| v4) {
         None => Vec::new(),
         Some(value) => {
             serde_json::from_value(value).map_err(|_| "a counter has a count and a colour")?
         }
     };
-    if raw_counters.len() > MAX_COUNTERS {
-        return Err("a header element has at most 4 counters");
+    if raw_counters.len() > max_counters(api) {
+        return Err(if api >= 5 {
+            "a header element has at most 8 counters"
+        } else {
+            "a header element has at most 4 counters"
+        });
     }
     let mut counters = Vec::with_capacity(raw_counters.len());
     for counter in raw_counters {
@@ -290,6 +317,23 @@ pub(super) fn header(raw: Option<RawHeader>, v4: bool) -> Result<Option<Header>,
             .map(|secs| secs.clamp(*HEADER_SECS.start(), *HEADER_SECS.end())),
         counters,
     }))
+}
+
+/// The line at the foot of the settings page: one line of at most [`MAX_FOOTER_CHARS`]
+/// characters (hidden characters removed) and a colour of API 5 (`default` without one).
+pub(crate) fn footer(raw: RawFooter) -> Result<(String, super::ui::Color), &'static str> {
+    if raw.text.chars().count() > MAX_FOOTER_CHARS {
+        return Err("the settings footer is longer than 200 characters");
+    }
+    let text = super::shown(&raw.text, MAX_FOOTER_CHARS);
+    if text.is_empty() {
+        return Err("an empty settings footer (null takes it away)");
+    }
+    let color = match raw.color.as_deref() {
+        None => super::ui::Color::Default,
+        Some(name) => super::ui::Color::from_name(name, true).ok_or("an unknown colour")?,
+    };
+    Ok((text, color))
 }
 
 pub(super) fn desktop(raw: RawNotify) -> Result<Desktop, &'static str> {
@@ -352,23 +396,23 @@ mod tests {
 
     #[test]
     fn header_elements_need_a_text_or_a_known_icon() {
-        assert_eq!(header(None, false), Ok(None), "null takes it away");
+        assert_eq!(header(None, 3), Ok(None), "null takes it away");
         let h = header(Some(raw(
             r#"{"text":"2 alarms","icon":"bell","level":"error","tip":"Open alarms: 2","click":{"command":"show"},"secs":0}"#,
-        )), false)
+        )), 3)
         .unwrap()
         .unwrap();
         assert_eq!(h.icon, Some("bell"));
         assert_eq!(h.tone, Tone::Error);
         assert_eq!(h.click, Some(Click::Command("show".into())));
         assert_eq!(h.secs, Some(1), "at least a second");
-        let unknown = header(Some(raw(r#"{"text":"x","icon":"/etc/passwd"}"#)), false)
+        let unknown = header(Some(raw(r#"{"text":"x","icon":"/etc/passwd"}"#)), 3)
             .unwrap()
             .unwrap();
         assert_eq!(unknown.icon, None);
         assert_eq!(unknown.tone, Tone::Info);
         assert_eq!(unknown.secs, None, "stays");
-        let icon_only = header(Some(raw(r#"{"icon":"server","level":"ok"}"#)), false)
+        let icon_only = header(Some(raw(r#"{"icon":"server","level":"ok"}"#)), 3)
             .unwrap()
             .unwrap();
         assert!(icon_only.text.is_empty() && icon_only.tone == Tone::Ok);
@@ -378,13 +422,13 @@ mod tests {
             r#"{"text":"x","level":"red"}"#,
             r#"{"text":"x","click":{}}"#,
         ] {
-            assert!(header(Some(raw(bad)), false).is_err(), "{bad}");
+            assert!(header(Some(raw(bad)), 3).is_err(), "{bad}");
         }
         // API 4: counters in colours of their own, also without a text; an older plugin's are
         // not read.
         let counters = r#"{"counters":[{"count":3,"color":"purple"},{"count":0}]}"#;
-        assert!(header(Some(raw(counters)), false).is_err());
-        let h = header(Some(raw(counters)), true).unwrap().unwrap();
+        assert!(header(Some(raw(counters)), 3).is_err());
+        let h = header(Some(raw(counters)), 4).unwrap().unwrap();
         assert_eq!(
             h.counters,
             vec![
@@ -392,9 +436,9 @@ mod tests {
                 (0, super::super::ui::Color::Default)
             ]
         );
-        let old = header(Some(raw(r#"{"text":"x","counters":[{"count":1}]}"#)), false);
+        let old = header(Some(raw(r#"{"text":"x","counters":[{"count":1}]}"#)), 3);
         assert!(old.unwrap().unwrap().counters.is_empty());
-        let junk = header(Some(raw(r#"{"text":"x","counters":"junk"}"#)), false);
+        let junk = header(Some(raw(r#"{"text":"x","counters":"junk"}"#)), 3);
         assert!(
             junk.is_ok(),
             "an older plugin's are ignored, whatever they hold"
@@ -406,8 +450,19 @@ mod tests {
             r#"{"counters":[{"count":1,"tip":"x"}]}"#,
             r#"{"counters":[{"count":1},{"count":2},{"count":3},{"count":4},{"count":5}]}"#,
         ] {
-            assert!(header(Some(raw(bad)), true).is_err(), "{bad}");
+            assert!(header(Some(raw(bad)), 4).is_err(), "{bad}");
         }
+        // API 5: up to 8 counters; API 4 keeps its 4.
+        let eight = r#"{"counters":[{"count":1},{"count":2},{"count":3},{"count":4},{"count":5},{"count":6},{"count":7},{"count":8,"color":"orange"}]}"#;
+        assert_eq!(
+            header(Some(raw(eight)), 5).unwrap().unwrap().counters.len(),
+            8
+        );
+        assert!(header(Some(raw(eight)), 4).is_err(), "API 4 stays at 4");
+        let nine = eight.replace(r#"{"count":1},"#, r#"{"count":1},{"count":9},"#);
+        assert!(header(Some(raw(&nine)), 5).is_err());
+        assert_eq!(max_counters(4), MAX_COUNTERS);
+        assert_eq!(max_counters(5), MAX_COUNTERS_V5);
         let mut sorted = ICONS;
         sorted.sort_unstable();
         assert_eq!(sorted, ICONS, "sorted, without doubles");
@@ -420,5 +475,64 @@ mod tests {
         assert_eq!(d.title, "bAlarm/b");
         assert_eq!(d.body, "Rack 4 5 hot", "white space runs made one");
         assert!(desktop(raw(r#"{"title":"<>"}"#)).is_err());
+    }
+
+    #[test]
+    fn a_settings_footer_is_one_short_line_in_a_colour() {
+        let footer_of =
+            |json: &str| footer(serde_json::from_str::<RawFooter>(json).map_err(|_| "x")?);
+        assert_eq!(
+            footer_of(r#"{"text":"last fetch 12:00\u202e\nok","color":"success"}"#),
+            Ok((
+                "last fetch 12:00 ok".to_owned(),
+                super::super::ui::Color::Success
+            ))
+        );
+        assert_eq!(
+            footer_of(r#"{"text":"x"}"#),
+            Ok(("x".to_owned(), super::super::ui::Color::Default))
+        );
+        let long = format!(r#"{{"text":"{}"}}"#, "x".repeat(MAX_FOOTER_CHARS + 1));
+        assert!(footer_of(&long).is_err());
+        let fits = format!(r#"{{"text":"{}"}}"#, "x".repeat(MAX_FOOTER_CHARS));
+        assert!(footer_of(&fits).is_ok());
+        for bad in [
+            r#"{"text":"  "}"#,
+            r#"{"text":"x","color":"pink"}"#,
+            r#"{"text":"x","html":"<b>"}"#,
+        ] {
+            assert!(footer_of(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// A sidebar's answer (`ui::parse_answer`) carries the footer and up to 8 counters from
+    /// API 5 on; an API 4 one is refused or limited as before.
+    #[test]
+    fn sidebar_answers_carry_the_api5_display_actions() {
+        use super::super::ui::{parse_answer, PanelAction};
+        let footer = br#"{"actions":[{"settings_footer":{"text":"ok"}},{"settings_footer":null}]}"#;
+        let answer = parse_answer(footer, 5).unwrap();
+        assert!(matches!(
+            answer.actions.as_slice(),
+            [
+                PanelAction::SettingsFooter(Some(_)),
+                PanelAction::SettingsFooter(None)
+            ]
+        ));
+        assert!(parse_answer(footer, 4).is_err());
+        let long = format!(
+            r#"{{"actions":[{{"settings_footer":{{"text":"{}"}}}}]}}"#,
+            "x".repeat(MAX_FOOTER_CHARS + 1)
+        );
+        assert!(parse_answer(long.as_bytes(), 5).is_err());
+        let counters: Vec<String> = (0..MAX_COUNTERS_V5)
+            .map(|n| format!(r#"{{"count":{n}}}"#))
+            .collect();
+        let header = format!(
+            r#"{{"actions":[{{"header":{{"counters":[{}]}}}}]}}"#,
+            counters.join(",")
+        );
+        assert!(parse_answer(header.as_bytes(), 5).is_ok());
+        assert!(parse_answer(header.as_bytes(), 4).is_err());
     }
 }

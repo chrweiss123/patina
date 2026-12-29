@@ -513,6 +513,8 @@ pub enum PanelAction {
     /// Data in one of its channels (API 4, right `channel.publish`): a sidebar call never
     /// carries what a pane shows.
     Publish { channel: String, data: Value },
+    /// The line at the foot of its settings page, or `None` to take it away (API 5).
+    SettingsFooter(Option<(String, Color)>),
 }
 
 /// A checked panel answer.
@@ -643,7 +645,7 @@ pub fn parse_answer(bytes: &[u8], api: u32) -> Result<Answer, OutputError> {
             "update" if api >= 5 => {
                 change = Some(layout::Change::Update(layout::parse_update(&value)?))
             }
-            "actions" => actions = panel_actions(&value, api >= 4)?,
+            "actions" => actions = panel_actions(&value, api)?,
             // Anything else may be meant for a newer Patina.
             _ => {}
         }
@@ -1303,9 +1305,15 @@ enum RawAction {
     OpenSettings(RawEmpty),
     Copy(RawText),
     Publish(RawPublish),
+    // API 5:
+    SettingsFooter(Option<display::RawFooter>),
 }
 
 impl RawAction {
+    fn v5(&self) -> bool {
+        matches!(self, RawAction::SettingsFooter(_))
+    }
+
     fn v4(&self) -> bool {
         match self {
             RawAction::OpenSettings(_) | RawAction::Copy(_) | RawAction::Publish(_) => true,
@@ -1371,7 +1379,8 @@ pub fn copy_text_ok(text: &str) -> bool {
             .all(|c| matches!(c, '\n' | '\t') || !crate::cleantext::is_hidden(c))
 }
 
-fn panel_actions(value: &Value, v4: bool) -> Result<Vec<PanelAction>, OutputError> {
+fn panel_actions(value: &Value, api: u32) -> Result<Vec<PanelAction>, OutputError> {
+    let v4 = api >= 4;
     let root = At {
         parent: None,
         seg: Seg::Key("actions"),
@@ -1387,7 +1396,7 @@ fn panel_actions(value: &Value, v4: bool) -> Result<Vec<PanelAction>, OutputErro
         let at = root.index(index);
         let raw: RawAction = serde_json::from_value(item.clone())
             .ok()
-            .filter(|raw: &RawAction| v4 || !raw.v4())
+            .filter(|raw: &RawAction| (v4 || !raw.v4()) && (api >= 5 || !raw.v5()))
             .ok_or_else(|| bad(&at, "an unknown action or a field it does not know"))?;
         out.push(match raw {
             RawAction::OpenHost(host) => {
@@ -1463,8 +1472,13 @@ fn panel_actions(value: &Value, v4: bool) -> Result<Vec<PanelAction>, OutputErro
                 PanelAction::Notice(display::notice(raw).map_err(|what| bad(&at, what))?)
             }
             RawAction::Header(raw) => {
-                PanelAction::Header(display::header(raw, v4).map_err(|what| bad(&at, what))?)
+                PanelAction::Header(display::header(raw, api).map_err(|what| bad(&at, what))?)
             }
+            RawAction::SettingsFooter(raw) => PanelAction::SettingsFooter(
+                raw.map(display::footer)
+                    .transpose()
+                    .map_err(|what| bad(&at, what))?,
+            ),
             RawAction::Notify(raw) => {
                 PanelAction::Notify(display::desktop(raw).map_err(|what| bad(&at, what))?)
             }

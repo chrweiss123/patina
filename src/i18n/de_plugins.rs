@@ -383,7 +383,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Removing keeps its signing key remembered.",
         "Beim Entfernen bleibt sein Signaturschlüssel gemerkt.",
     ),
-    ("Plugin “{name}”", "Plugin „{name}“"),
     ("pane {id}", "Pane {id}"),
     ("{count}×", "{count}×"),
     (

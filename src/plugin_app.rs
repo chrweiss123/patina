@@ -99,6 +99,9 @@ pub(crate) enum Kind {
     Menu(crate::plugin::extend::On),
     /// A card for a host name under the pointer (API 4; its answers take their own way).
     Hover,
+    /// A click on a button of one of its cards (API 5, `plugin_extend_app.rs`): answered like a
+    /// command.
+    CardAction,
 }
 
 impl Kind {
@@ -112,7 +115,7 @@ impl Kind {
             Kind::Panel => Right::Panel,
             Kind::Hosts => Right::Hosts,
             Kind::Menu(on) => on.right(),
-            Kind::Hover => Right::HoverHost,
+            Kind::Hover | Kind::CardAction => Right::HoverHost,
         }
     }
 
@@ -142,6 +145,10 @@ impl Kind {
                 host: None,
             },
             Kind::Hover => Call::Hover {
+                host: String::new(),
+            },
+            Kind::CardAction => Call::CardAction {
+                action: String::new(),
                 host: String::new(),
             },
         }
@@ -1219,6 +1226,7 @@ impl App {
             Call::Panel { .. } => Kind::Panel,
             Call::Menu { on, .. } => Kind::Menu(*on),
             Call::Hover { .. } => Kind::Hover,
+            Call::CardAction { .. } => Kind::CardAction,
             // Hosts are asked for by the host source, and `fetched` by the exchange, never here.
             Call::Status | Call::Hosts | Call::Fetched { .. } => Kind::Status,
         };
@@ -1528,7 +1536,7 @@ impl App {
         };
         let declined = kind == Kind::Command && std::mem::take(&mut plugin.file_declined);
         match kind {
-            Kind::Command | Kind::Menu(_) => plugin.busy = false,
+            Kind::Command | Kind::Menu(_) | Kind::CardAction => plugin.busy = false,
             Kind::Status => plugin.status_busy = false,
             Kind::Refresh => plugin.refresh_busy = false,
             Kind::RuleEvent => plugin.rule_busy = false,
@@ -1544,6 +1552,13 @@ impl App {
         let plugin_api = plugin.installed.manifest.api;
         let min = plugin.installed.manifest.timer_min_interval;
         let screen = plugin.may(Right::ScreenRead);
+        let panels: Vec<String> = plugin
+            .installed
+            .manifest
+            .panels
+            .iter()
+            .map(|panel| panel.id.clone())
+            .collect();
         let answer = match result {
             Ok(bytes) => file::ask_of(plugin_api, kind, false, &bytes).and_then(|ask| {
                 if declined && ask.is_some() {
@@ -1554,6 +1569,19 @@ impl App {
                 }
                 let output =
                     api::parse_output_with(&kind.call(), &bytes, name, &title, plugin_api, screen)?;
+                // API 5: `open_panel` names one of its own sidebars, else the answer is refused.
+                if let Output::Actions(actions) = &output {
+                    let unknown = actions.iter().any(|action| {
+                        matches!(action, Action::OpenPanel { id }
+                            if !panels.iter().any(|panel| panel == id))
+                    });
+                    if unknown {
+                        return Err(OutputError::Invalid(
+                            tr("the answer opens a sidebar the manifest does not declare")
+                                .to_owned(),
+                        ));
+                    }
+                }
                 // API 3: the timers it starts, changes or stops (an answer that gets them wrong is
                 // refused whole, as any other).
                 if plugin_api >= 3 {
@@ -1566,8 +1594,8 @@ impl App {
                 // and its entries for the title bar.
                 let (badges, status_bar) = if plugin_api >= 4 {
                     (
-                        crate::plugin::extend::parse_badges(&bytes)?,
-                        crate::plugin::extend::parse_status_bar(&bytes)?,
+                        crate::plugin::extend::parse_badges(&bytes, plugin_api)?,
+                        crate::plugin::extend::parse_status_bar(&bytes, plugin_api)?,
                     )
                 } else {
                     (None, None)
@@ -1590,7 +1618,7 @@ impl App {
                 if let Some(plugin) = self.plugins.find_mut(name) {
                     plugin.failures.record(false);
                 }
-                self.plugin_output(name, kind, pane, output);
+                let shown = self.plugin_output(name, kind, pane, output);
                 if let Some(badges) = badges {
                     self.plugin_badges(name, badges);
                 }
@@ -1598,8 +1626,8 @@ impl App {
                     self.plugin_status_bar(name, entries);
                 }
                 match ask {
-                    Some(ask) => self.plugin_file_ask(name, pane, ask),
-                    None => Task::none(),
+                    Some(ask) => Task::batch([shown, self.plugin_file_ask(name, pane, ask)]),
+                    None => shown,
                 }
             }
             Err(error) => {
@@ -1643,6 +1671,7 @@ impl App {
             plugin.cancel_exchanges();
             plugin.snippets.clear();
             plugin.rule_suggestions.clear();
+            plugin.ext.settings_footer = None;
             if let Some(runtime) = &self.plugins.runtime {
                 runtime.unload(name);
             }
@@ -1653,7 +1682,7 @@ impl App {
                 tr("Plugin “{plugin}” was stopped after repeated errors: {error}"),
                 &[("plugin", &title), ("error", error)],
             ));
-        } else if matches!(kind, Kind::Command | Kind::Menu(_))
+        } else if matches!(kind, Kind::Command | Kind::Menu(_) | Kind::CardAction)
             && plugin.installed.manifest.api >= 3
         {
             // API 3 shows notices on their own: an error stays an error, marked as one.
@@ -1667,7 +1696,14 @@ impl App {
         Task::none()
     }
 
-    fn plugin_output(&mut self, name: &str, kind: Kind, pane: Option<PaneId>, output: Output) {
+    fn plugin_output(
+        &mut self,
+        name: &str,
+        kind: Kind,
+        pane: Option<PaneId>,
+        output: Output,
+    ) -> Task<Message> {
+        let mut tasks = Vec::new();
         match output {
             Output::Snippets { snippets, dropped } => {
                 let Some(plugin) = self
@@ -1677,7 +1713,7 @@ impl App {
                 else {
                     self.plugins
                         .record(name, Right::Snippets, None, Outcome::Refused);
-                    return;
+                    return Task::none();
                 };
                 let count = snippets.len();
                 plugin.snippets = snippets;
@@ -1700,7 +1736,7 @@ impl App {
             // Hosts are only asked for by the host source.
             Output::Hosts { .. } => {}
             Output::Actions(actions) => {
-                if matches!(kind, Kind::Command | Kind::Menu(_)) {
+                if matches!(kind, Kind::Command | Kind::Menu(_) | Kind::CardAction) {
                     self.plugins.record(name, kind.right(), pane, Outcome::Ok);
                 }
                 for action in actions {
@@ -1715,10 +1751,21 @@ impl App {
                         Action::Notice(notice) => self.plugin_notice(name, notice),
                         Action::Header(header) => self.plugin_header(name, header),
                         Action::Notify(desktop) => self.plugin_notify(name, desktop),
+                        // API 5: `parse_output` lets it only into answers the user started, and
+                        // `plugin_reply` refused a sidebar the manifest does not declare. Opened
+                        // like from the palette: the answer to its `open` may send the user on
+                        // once more, not twice.
+                        Action::OpenPanel { id } => {
+                            tasks.push(self.open_plugin_panel(name, &id));
+                        }
+                        Action::SettingsFooter(footer) => {
+                            self.plugin_settings_footer(name, footer);
+                        }
                     }
                 }
             }
         }
+        Task::batch(tasks)
     }
 
     /// Keeps the rules plugin `name` suggests. A channel rule is kept only for a channel the
@@ -2175,6 +2222,7 @@ impl App {
                 self.transfer_review_ended(None)
             }
             Request::SetEnabled(name, on) => self.plugin_set_enabled(&name, on),
+            Request::OpenPanel { name, panel } => self.plugin_page_open_panel(&name, &panel),
             Request::SetRight(name, right, on) => self.plugin_set_right(&name, right, on),
             Request::SetHost(name, host, on) => {
                 self.plugin_set_host(&name, &host, on);
@@ -2341,6 +2389,17 @@ impl App {
                     blocked: !crate::policy::current()
                         .plugin_allowed(plugin.name(), plugin.installed.key.as_deref()),
                     update: self.repo_update_of(&plugin.installed),
+                    panels: manifest
+                        .panels
+                        .iter()
+                        .map(|def| (def.id.clone(), def.title_in(lang).to_owned()))
+                        .collect(),
+                    // Kept while it runs (API 5 `settings_footer`).
+                    footer: plugin
+                        .ext
+                        .settings_footer
+                        .clone()
+                        .filter(|_| plugin.state == State::Running),
                 }
             })
             .collect();
@@ -2817,6 +2876,13 @@ impl App {
             .filter(|_| settings)
             .map(|home| fields::values_path(home, name));
         (if secrets { slots } else { Vec::new() }, values)
+    }
+
+    /// "Open sidebar" on the page of plugin `name`: the settings close and its sidebar `panel`
+    /// shows (with the checks of the palette entry: running, the right, a declared sidebar).
+    fn plugin_page_open_panel(&mut self, name: &str, panel: &str) -> Task<Message> {
+        let closed = self.close_settings();
+        Task::batch([closed, self.open_plugin_panel(name, panel)])
     }
 
     /// Switches plugin `name` on or off (saved in its folder); the plugins are loaded again.
@@ -3450,6 +3516,15 @@ fn setting_line(def: &fields::SettingDef) -> String {
         Kind::List { default, .. } => {
             let items: Vec<String> = default.iter().map(|item| quoted(item)).collect();
             format!("list, default [{}]", items.join(", "))
+        }
+        Kind::Multi { default, options } => {
+            let values: Vec<&str> = options.iter().map(|option| option.value.as_str()).collect();
+            let items: Vec<String> = default.iter().map(|item| quoted(item)).collect();
+            format!(
+                "multi of {}, default [{}]",
+                values.join("|"),
+                items.join(", ")
+            )
         }
         Kind::Secret(spec) => {
             let hosts: Vec<String> = spec.hosts.iter().map(HostEntry::id).collect();
