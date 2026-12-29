@@ -178,7 +178,11 @@ mod tests {
         let program = dir.join("hello");
         std::fs::write(&program, "#!/bin/sh\necho hello\n").unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let output = std::process::Command::new(&program).output().unwrap();
+        // Another test thread may fork while the file is still open for writing ("Text file
+        // busy" until that child's exec).
+        let output =
+            crate::subprocess::retry_busy(|| std::process::Command::new(&program).output())
+                .unwrap();
         assert_eq!(output.stdout, b"hello\n");
         let path = dir.path().to_owned();
         drop(dir);
