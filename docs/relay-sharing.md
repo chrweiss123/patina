@@ -88,8 +88,9 @@ Management devices list show the same trust state next to each member's short fi
 
 ## Folders
 
-Admins create the top folders ("New folder"), whoever manages a folder creates subfolders
-in it ("Subfolder"). For example:
+Admins create the top folders ("New folder"), whoever manages a folder and counts in it (see
+[Who gets keys](#who-gets-keys)) creates subfolders in it ("Subfolder"). A manager that nobody
+confirmed in a folder, an admin by code for example, cannot put a subfolder into it. For example:
 
 ```text
 Ops
@@ -141,7 +142,9 @@ does not get it, and nobody new does.
 **A loss of access needs a new confirmation:** a member whose read access to a folder was taken
 away (rights, block) gets its keys again only after a new **Confirm device** there by a member
 who checked it and counts, whoever gives the access back (possibly the relay's operator), and
-also when it starts a new key of its own. A folder whose current
+also when it starts a new key of its own. That holds also if the relay holds log entries back:
+before Patina hands over a key it checks the recipient again on the newest log, and a
+**Confirm device** click covers only losses that the page already showed. A folder whose current
 key comes from a device you did not check ("Key from an unconfirmed device") is not written
 to until somebody who manages it renews the key.
 
