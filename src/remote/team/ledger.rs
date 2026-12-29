@@ -380,6 +380,10 @@ fn fetch(
     if state.next_seq() < status.next_seq {
         return Err(Problem::Protocol);
     }
+    // A relay that shows another head at the same length forked the log.
+    if state.next_seq() == status.next_seq && state.head() != status.head {
+        return Err(Problem::Rollback);
+    }
     let genesis = state.genesis_hash().ok_or(Problem::Protocol)?;
     match item.genesis {
         Some(pinned) if pinned != genesis => return Err(Problem::GenesisChanged),
