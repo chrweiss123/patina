@@ -525,8 +525,9 @@ what the rules forbid):
   folder; at most 4096 folders, depth 32. Effective rights: Admin all; not Active none; else the
   explicit entry of the nearest folder on the way up. A `Rights` change needs `MANAGE` on the
   folder, and on every folder below, whatever the member gains must be held by the actor there;
-  only Admins lower the rights of someone who manages that folder already (effective `MANAGE`
-  on the folder itself, explicit or inherited); lowering one's own is always allowed. The
+  only Admins change the rights of someone else who manages that folder already (effective
+  `MANAGE` on the folder itself, explicit or inherited), so co-managers cannot lock each other
+  out. The
   `Folder` entry that creates a folder carries the key commitment of epoch 0; a rename carries
   none and seals the name with the current key.
 - `FolderKey` needs `MANAGE`; the recipient must be Active, have `READ` and a published
