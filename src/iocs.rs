@@ -196,6 +196,10 @@ const FANGS: &[(&str, &str)] = &[
     ("fxp", "ftp"),
 ];
 
+/// What follows a defanged scheme (`hxxps://`, `hxxp[://]`, `fxp[:]//`): a scheme word
+/// followed by anything else stays (`fxp[.]example[.]com` is the domain `fxp.example.com`).
+const SCHEME_ENDS: &[&str] = &["://", "[://]", "[:]//"];
+
 /// `text` with defanged forms made whole: `[.]`, `(.)`, `{.}`, `[dot]` to `.`, `[:]` to `:`,
 /// `[://]` to `://`, `[@]`, `[at]`, `(at)` to `@`, `hxxp(s)` to `http(s)` and `fxp` to `ftp`
 /// (the schemes only at a word start). Matched without case.
@@ -212,7 +216,7 @@ pub fn refang(text: &str) -> String {
                 && text[i..end].eq_ignore_ascii_case(fang)
                 && (!scheme
                     || ((i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
-                        && text[end..].starts_with(['[', ':'])))
+                        && SCHEME_ENDS.iter().any(|tail| text[end..].starts_with(tail))))
             {
                 out.push_str(whole);
                 i = end;
@@ -436,6 +440,14 @@ fn line_matches(chars: &[char]) -> Vec<(Range<usize>, Kind)> {
         .into_iter()
         .map(|(start, (end, kind))| (start..end, kind))
         .collect()
+}
+
+/// The IOCs to mark in one terminal row as it is shown (not refanged): ordered, without
+/// overlaps, values longer than [`MAX_VALUE`] left out.
+pub fn row_marks(chars: &[char]) -> Vec<(Range<usize>, Kind)> {
+    let mut marks = line_matches(chars);
+    marks.retain(|(range, _)| range.len() <= MAX_VALUE);
+    marks
 }
 
 /// The values of one line in order: each match, and after a URL its host.
@@ -754,6 +766,18 @@ mod tests {
         assert!(found.contains(&(Kind::Url, "http://example.org".into())));
         // A scheme word inside another word stays (`fxp` in `fxpanel`).
         assert_eq!(refang("fxpanel hxxpd"), "fxpanel hxxpd");
+        // A scheme word is refanged only before `://`, `[://]` or `[:]//`: the defanged forms
+        // of a domain or e-mail address that start with one read back as themselves.
+        assert_eq!(refang("hxxp[:]//a[.]example"), "http://a.example");
+        assert_eq!(refang("fxp[.]example[.]com"), "fxp.example.com");
+        assert_eq!(refang("hxxp[.]ops[@]example[.]com"), "hxxp.ops@example.com");
+        for (kind, value) in [
+            (Kind::Domain, "fxp.example.com"),
+            (Kind::Email, "hxxp.ops@example.com"),
+            (Kind::Url, "https://hxxp.example.net/fxp.txt"),
+        ] {
+            assert_eq!(refang(&defang(kind, value)), value);
+        }
         let sample = "https://evil.example.com/a.b?c=d http://192.0.2.5/x ftp://files.example.org \
                       192.0.2.77 2001:db8::99 sub.example.net ops@example.com \
                       d41d8cd98f00b204e9800998ecf8427e";

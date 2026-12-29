@@ -550,3 +550,17 @@ path = "fuzz_targets/tzif.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "decoder"
+path = "fuzz_targets/decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ioc_search"
+path = "fuzz_targets/ioc_search.rs"
+test = false
+doc = false
+bench = false
