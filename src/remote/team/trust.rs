@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The end-to-end trust anchor of relay sharing on Patina's side (the rules are
 //! `patina_link::team::trust`). Roles at the relay never count: this device hands folder keys
-//! only to, takes them only from, and trusts objects only of the members of its trust set –
-//! itself, members bound to its paired devices with the level Own or Trusted (pairing with the
-//! 8-digit comparison), and members confirmed by those.
+//! only to, takes them only from, and trusts objects only of the members it checked itself –
+//! itself and members bound to its paired devices with the level Own or Trusted now (pairing
+//! with the 8-digit comparison). Nobody confirms devices for others.
 //!
 //! - [`Anchors`]: this device's identity (to sign its own binding) and the paired devices that
 //!   count, taken from the device registry when a sharing job starts.
-//! - [`TrustSet`]: the set for one verified state, with the [`Trust`] of every member.
-//! - [`new_devices`]: per folder, the members with READ that this device does not trust yet, or
-//!   that it trusts but that hold no key of the folder's current epoch ("new device with
-//!   access"); keys go to them only after "Confirm device" (`share::Op::Confirm`).
+//! - [`TrustSet`]: the checked set for one verified state, with the [`Trust`] of every member.
+//! - [`new_devices`]: per folder, the members with READ that this device did not check, or
+//!   that it checked but that hold no key of the folder's current epoch ("new device with
+//!   access"); keys go to them only after "Confirm device" (`share::Op::Confirm`), which is
+//!   offered only for checked members.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -79,14 +80,7 @@ pub enum Trust {
         /// Its short fingerprint.
         fingerprint: String,
     },
-    /// Confirmed by a member this device trusts.
-    Vouched {
-        by: MemberId,
-        /// The voucher's display name in the log (may be empty: Admins by code).
-        by_name: String,
-    },
-    /// Not confirmed end to end: gets no keys from this device, its keys and objects are not
-    /// used.
+    /// Not checked by this device: gets no keys from it, its keys and objects are not used.
     Unconfirmed,
 }
 
@@ -101,15 +95,7 @@ impl Trust {
         match self {
             Trust::ThisDevice => tr("this device").to_owned(),
             Trust::Paired { name, .. } => fill(tr("paired device “{name}”"), &[("name", name)]),
-            Trust::Vouched { by, by_name } => {
-                let who = if by_name.is_empty() {
-                    by.short()
-                } else {
-                    by_name.clone()
-                };
-                fill(tr("confirmed by {who}"), &[("who", &who)])
-            }
-            Trust::Unconfirmed => tr("not confirmed").to_owned(),
+            Trust::Unconfirmed => tr("not checked by you").to_owned(),
         }
     }
 }
@@ -147,13 +133,6 @@ impl TrustSet {
                             fingerprint: a.fingerprint.short(),
                         }
                     }
-                    Why::Vouched(by) => Trust::Vouched {
-                        by,
-                        by_name: state
-                            .member(&by)
-                            .map(|m| m.name.clone())
-                            .unwrap_or_default(),
-                    },
                 };
                 (id, trust)
             })

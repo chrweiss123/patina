@@ -4,15 +4,14 @@
 
 pub const ENTRIES: &[(&str, &str)] = &[
     ("paired device “{name}”", "gekoppeltes Gerät „{name}“"),
-    ("confirmed by {who}", "bestätigt von {who}"),
-    ("not confirmed", "nicht bestätigt"),
+    ("not checked by you", "nicht von dir geprüft"),
     (
-        "This device is not confirmed end to end: pair with it (Remote access → Devices, with the 8-digit comparison) or ask a member who did to confirm it.",
-        "Dieses Gerät ist nicht Ende-zu-Ende bestätigt: Kopple es (Fernzugriff → Geräte, mit dem 8-stelligen Vergleich) oder bitte ein Mitglied, das es gekoppelt hat, es zu bestätigen.",
+        "You did not check this device: pair with it (Remote access → Devices, with the 8-digit comparison) to confirm it.",
+        "Du hast dieses Gerät nicht geprüft: Kopple es (Fernzugriff → Geräte, mit dem 8-stelligen Vergleich), um es zu bestätigen.",
     ),
     (
-        "The folder's current key comes from a device nobody here confirmed: it is not used. Somebody who manages the folder has to renew its key.",
-        "Der aktuelle Schlüssel des Ordners stammt von einem Gerät, das hier niemand bestätigt hat: Er wird nicht verwendet. Jemand, der den Ordner verwaltet, muss seinen Schlüssel erneuern.",
+        "The folder's current key comes from a device you did not check: it is not used. Somebody who manages the folder has to renew its key.",
+        "Der aktuelle Schlüssel des Ordners stammt von einem Gerät, das du nicht geprüft hast: Er wird nicht verwendet. Jemand, der den Ordner verwaltet, muss seinen Schlüssel erneuern.",
     ),
     ("Key from an unconfirmed device", "Schlüssel von einem unbestätigten Gerät"),
     (
@@ -20,7 +19,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Das Gerät wurde bestätigt und hat den Ordnerschlüssel erhalten.",
     ),
     ("bound itself to its paired device", "hat sich an sein gekoppeltes Gerät gebunden"),
-    ("confirmed the device {who}", "hat das Gerät {who} bestätigt"),
     (
         "New device with access: {who} ({trust})",
         "Neues Gerät mit Zugriff: {who} ({trust})",
@@ -42,8 +40,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Bestätige nur, wenn er übereinstimmt. Patina gibt diesem Gerät dann die Schlüssel dieses Ordners und seiner Unterordner, die es lesen darf und du verwaltest, und andere Mitglieder sehen, dass du es bestätigt hast.",
     ),
     (
-        "It gets no folder key from this device. Pair with it first (Remote access → Devices, 8-digit comparison), or ask a member who did to confirm it.",
-        "Es bekommt von diesem Gerät keinen Ordnerschlüssel. Kopple es zuerst (Fernzugriff → Geräte, 8-stelliger Vergleich) oder bitte ein Mitglied, das es gekoppelt hat, es zu bestätigen.",
+        "It gets no folder key from this device. Pair with it to confirm it (Remote access → Devices, 8-digit comparison).",
+        "Es bekommt von diesem Gerät keinen Ordnerschlüssel. Kopple es, um es zu bestätigen (Fernzugriff → Geräte, 8-stelliger Vergleich).",
     ),
     (
         "Confirm it to hand it the folder key. Keys never go out on their own.",

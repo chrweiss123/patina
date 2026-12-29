@@ -91,8 +91,8 @@ as failed attempts for the brake.
 relay runs. A code is used up only by a team log entry the relay wrote; `restore` never brings
 a code back (it may have been used since the backup). Whoever runs the relay can make themselves
 admin this way, but not secretly: the team log shows every such admin as `admin-by-code`. A role
-at the relay never brings folder keys: Patina hands keys only to devices checked end to end
-(paired with the 8-digit comparison, or confirmed by such a member; see
+at the relay never brings folder keys: Patina hands keys only to devices the sender itself
+checked end to end (paired with the 8-digit comparison, level Own device or Trusted; see
 [Sharing over a relay](relay-sharing.md#who-gets-keys)).
 
 Until a code is used, the relay works as before (no management, nothing in `team/`).

@@ -19,10 +19,11 @@ anything through the relay. The code is used up; `patina-relay admin-code` issue
 that enters a later code becomes admin too, and every member sees that in the log: the
 operator can always make itself admin, but never unnoticed.
 
-A role at the relay never brings folder keys, for the first admin neither: keys go only to
-devices checked end to end. To start sharing, create a folder, pair your own and your
-colleagues' devices under Remote access → Devices (8-digit comparison) and confirm them in the
-folder; confirmed members confirm others. The steps are in
+A role at the relay governs management only and never brings folder keys, for the first admin
+neither: a key goes only to a device the sender itself checked end to end. To start sharing,
+create a folder, pair your own and your colleagues' devices under Remote access → Devices
+(8-digit comparison) and confirm them in the folder. An admin reaches other members' folders
+only when a member that paired with it confirms it there. The steps are in
 [Sharing over a relay](relay-sharing.md#first-steps).
 
 ## Roles
@@ -44,7 +45,9 @@ confirms it (see [Who gets keys](relay-sharing.md#who-gets-keys)). A device is
 identified by a short fingerprint of its access key for this relay; your own is marked
 “this device”. A badge marks admins made with the relay's admin code.
 
-**Block** refuses a device at the relay until **Unblock**. **Remove…** (admins only, not for
+**Block** refuses a device at the relay until **Unblock**. An unblocked device gets no folder
+keys back on its own: it needs a new **Confirm device** in each folder
+([sharing](relay-sharing.md#new-device-with-access)). **Remove…** (admins only, not for
 the last admin) removes a device for good after a confirmation: it cannot be undone, and the
 device keeps whatever it already downloaded.
 

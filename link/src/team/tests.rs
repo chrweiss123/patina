@@ -234,10 +234,6 @@ fn every_action() -> Vec<Action> {
         Action::Bind {
             sig: crate::sign::Signature::from_bytes(&[7; crate::sign::HYBRID_SIG_LEN]).unwrap(),
         },
-        Action::Vouch {
-            member: m,
-            storage_key: [8; 48],
-        },
     ]
 }
 
@@ -1770,13 +1766,6 @@ fn binding(device: &SigningKey, t: &Team, member: &AccessKey) -> Action {
     }
 }
 
-fn vouch(t: &Team, member: &AccessKey) -> Action {
-    Action::Vouch {
-        member: id(member),
-        storage_key: trust::storage_key_hash(t.state.storage_key_of(&id(member)).unwrap()),
-    }
-}
-
 #[test]
 fn a_binding_names_the_paired_device_and_nothing_else() {
     let (mut t, a, b, c) = team3();
@@ -1848,51 +1837,37 @@ fn a_binding_names_the_paired_device_and_nothing_else() {
 }
 
 #[test]
-fn a_vouch_chain_works_and_breaks_with_its_voucher() {
+fn a_binding_counts_only_for_an_active_member_and_its_current_storage_key() {
     let (mut t, a, b, c) = team3();
     let device_b = SigningKey::generate().unwrap();
     for k in [&a, &b, &c] {
         t.act(k, skey()).unwrap();
     }
     t.act(&b, binding(&device_b, &t, &b)).unwrap();
-    // A vouch names the current storage key, and nobody vouches for itself.
-    assert_eq!(
-        t.act(
-            &b,
-            Action::Vouch {
-                member: id(&c),
-                storage_key: [0; 48]
-            }
-        ),
-        Err(TeamError::Invalid)
-    );
-    assert_eq!(t.act(&b, vouch(&t, &b)), Err(TeamError::Invalid));
-    t.act(&b, vouch(&t, &c)).unwrap();
-    assert_eq!(t.act(&b, vouch(&t, &c)), Err(TeamError::NoChange));
     let anchors = [device_b.verifying_key()];
     let set = trust::trusted(&t.state, &id(&a), &anchors);
-    assert_eq!(set.get(&id(&c)), Some(&trust::Why::Vouched(id(&b))));
-    // Without the anchor (b's device unpaired or blocked), c falls out with b.
-    assert!(!trust::trusted(&t.state, &id(&a), &[]).contains_key(&id(&c)));
-    // A blocked voucher takes c out; unblocked, back in; removed, out for good.
+    assert_eq!(set.get(&id(&b)), Some(&trust::Why::Paired(0)));
+    // Trust is direct: c is in nobody's set but its own, whatever b or a role says.
+    assert!(!set.contains_key(&id(&c)));
+    assert_eq!(trust::trusted(&t.state, &id(&c), &[]).len(), 1);
+    // Without the anchor (b's device unpaired, blocked or expired), b is out.
+    assert!(!trust::trusted(&t.state, &id(&a), &[]).contains_key(&id(&b)));
+    // Blocked at the relay: out; unblocked: its own paired device's binding counts again
+    // (an end-to-end check), but a loss of access still voids its confirmations (below).
     t.act(&a, Action::Block { member: id(&b) }).unwrap();
-    let set = trust::trusted(&t.state, &id(&a), &anchors);
-    assert!(!set.contains_key(&id(&b)) && !set.contains_key(&id(&c)));
+    assert!(!trust::trusted(&t.state, &id(&a), &anchors).contains_key(&id(&b)));
     t.act(&a, Action::Unblock { member: id(&b) }).unwrap();
-    assert!(trust::trusted(&t.state, &id(&a), &anchors).contains_key(&id(&c)));
-    // A vouch by a member outside the set counts for nothing; c's own view trusts c only.
-    let set = trust::trusted(&t.state, &id(&c), &[]);
-    assert_eq!(set.len(), 1);
-    // A new storage key needs a new vouch.
+    assert!(trust::trusted(&t.state, &id(&a), &anchors).contains_key(&id(&b)));
+    // A new storage key needs a new binding.
     let other = KemSecretKey::from_seed(&[43; 32]).public_key();
     t.now += STORAGE_KEY_INTERVAL;
-    t.act(&c, Action::StorageKey { kem_public: other }).unwrap();
-    assert!(!trust::trusted(&t.state, &id(&a), &anchors).contains_key(&id(&c)));
-    t.act(&b, vouch(&t, &c)).unwrap();
-    assert!(trust::trusted(&t.state, &id(&a), &anchors).contains_key(&id(&c)));
+    t.act(&b, Action::StorageKey { kem_public: other }).unwrap();
+    assert!(!trust::trusted(&t.state, &id(&a), &anchors).contains_key(&id(&b)));
+    t.act(&b, binding(&device_b, &t, &b)).unwrap();
+    assert!(trust::trusted(&t.state, &id(&a), &anchors).contains_key(&id(&b)));
+    // Removed: out for good.
     t.act(&a, Action::Remove { member: id(&b) }).unwrap();
-    let set = trust::trusted(&t.state, &id(&a), &anchors);
-    assert!(!set.contains_key(&id(&b)) && !set.contains_key(&id(&c)));
+    assert!(!trust::trusted(&t.state, &id(&a), &anchors).contains_key(&id(&b)));
 }
 
 #[test]
@@ -2027,4 +2002,99 @@ fn names_refuse_format_characters() {
     };
     assert!(Action::decode(&bad.encode()).is_err());
     assert_eq!(t.act(&a, bad), Err(TeamError::Invalid));
+}
+
+// ---- review P29-3: losses of access --------------------------------------------------------
+
+/// Whether `m` is confirmed in `f` for a client that trusts exactly `set`.
+fn confirmed(t: &Team, f: FolderId, m: &AccessKey, set: &[&AccessKey]) -> bool {
+    let set: Vec<MemberId> = set.iter().map(|k| id(k)).collect();
+    trust::confirmed_in(&t.state, &f, &id(m), |x| set.contains(x))
+}
+
+#[test]
+fn a_loss_of_access_voids_confirmations_until_a_trusted_wrap_after_it() {
+    let (mut t, a, b, c) = team3();
+    for k in [&a, &b, &c] {
+        t.act(k, skey()).unwrap();
+    }
+    let op = key();
+    t.run(&op, Action::AdminByCode, true).unwrap();
+    t.act(&op, skey()).unwrap();
+    t.act(&a, folder(ROOT, None)).unwrap();
+    t.act(&a, folder(SUB, Some(ROOT))).unwrap();
+    t.act(&a, fkey(ROOT, 0, &a)).unwrap();
+    t.act(&a, fkey(SUB, 0, &a)).unwrap();
+    t.act(&a, rights(ROOT, &b, Some(Rights::WRITE))).unwrap();
+    t.act(&a, rights(ROOT, &c, Some(Rights::READ))).unwrap();
+    for k in [&b, &c] {
+        t.act(&a, fkey(ROOT, 0, k)).unwrap();
+        t.act(&a, fkey(SUB, 0, k)).unwrap();
+    }
+    let trusted = [&a, &b, &c];
+    assert!(confirmed(&t, ROOT, &b, &trusted) && confirmed(&t, SUB, &c, &trusted));
+    // Only for members of the set, and only through a wrap by one.
+    assert!(!confirmed(&t, ROOT, &b, &[&a]) && !confirmed(&t, ROOT, &b, &[&b, &c]));
+
+    // Rights taken (inherited away in SUB too) and given back by the operator at once: the
+    // loss is on record in both folders and the regrant restores nothing.
+    t.act(&a, rights(ROOT, &c, None)).unwrap();
+    t.act(&op, rights(ROOT, &c, Some(Rights::READ))).unwrap();
+    assert!(t.state.folder(&SUB).unwrap().lost.contains_key(&id(&c)));
+    assert!(!confirmed(&t, ROOT, &c, &trusted) && !confirmed(&t, SUB, &c, &trusted));
+    assert!(confirmed(&t, ROOT, &b, &trusted), "nobody else is touched");
+    // The operator's own epoch and wraps after the loss do not confirm it either.
+    t.act(&op, fkey_new(ROOT, 1, &op)).unwrap();
+    t.act(&op, fkey(ROOT, 1, &c)).unwrap();
+    let with_op = [&a, &b, &c];
+    assert!(!confirmed(&t, ROOT, &c, &with_op));
+    // A checked member's new epoch with a wrap for c (the "Confirm device" click) does.
+    t.act(&a, fkey_new(ROOT, 2, &a)).unwrap();
+    t.act(&a, fkey(ROOT, 2, &b)).unwrap();
+    assert!(!confirmed(&t, ROOT, &c, &trusted));
+    t.act(&a, fkey(ROOT, 2, &c)).unwrap();
+    assert!(confirmed(&t, ROOT, &c, &trusted));
+
+    // A block undone by the operator's Unblock is a loss as well.
+    t.act(&a, Action::Block { member: id(&b) }).unwrap();
+    t.act(&op, Action::Unblock { member: id(&b) }).unwrap();
+    assert!(!confirmed(&t, ROOT, &b, &trusted) && !confirmed(&t, SUB, &b, &trusted));
+}
+
+#[test]
+fn objects_count_only_from_keys_wrapped_after_the_writers_last_loss() {
+    let (mut t, a, b, _) = team3();
+    t.act(&a, skey()).unwrap();
+    t.act(&b, skey()).unwrap();
+    t.act(&a, folder(ROOT, None)).unwrap();
+    t.act(&a, rights(ROOT, &b, Some(Rights::WRITE))).unwrap();
+    t.act(&a, fkey(ROOT, 0, &a)).unwrap();
+    t.act(&a, fkey(ROOT, 0, &b)).unwrap();
+    let op = key();
+    t.run(&op, Action::AdminByCode, true).unwrap();
+    let fp = *t.state.relay_fp();
+    let k0 = FolderKey::from_bytes(&[3; 32]);
+    let p = Plaintext {
+        kind: Kind::Snippet,
+        name: "s".into(),
+        body: b"b".to_vec().into(),
+    };
+    let by_b = Envelope::seal(&b, &k0, &fp, ROOT, [1; 16], 1, 0, &p).unwrap();
+    t.state.check_envelope(&by_b).unwrap();
+    // Blocked by the admin, unblocked by the operator: b is Active with WRITE again and held
+    // epoch 0, but its objects under that epoch (it could have written them while blocked,
+    // with a colluding relay) no longer pass.
+    t.act(&a, Action::Block { member: id(&b) }).unwrap();
+    t.act(&op, Action::Unblock { member: id(&b) }).unwrap();
+    assert_eq!(
+        t.state.check_envelope(&by_b).err(),
+        Some(TeamError::BadEpoch)
+    );
+    // A key of a new epoch wrapped for it after the loss: its objects there pass.
+    t.act(&a, fkey_new(ROOT, 1, &a)).unwrap();
+    t.act(&a, fkey(ROOT, 1, &b)).unwrap();
+    let k1 = FolderKey::from_bytes(&[4; 32]);
+    let new = Envelope::seal(&b, &k1, &fp, ROOT, [2; 16], 1, 1, &p).unwrap();
+    t.state.check_envelope(&new).unwrap();
+    assert!(t.state.check_envelope(&by_b).is_err());
 }

@@ -739,9 +739,18 @@ impl Registry {
     // -------------------------------------------------------------------------------------
 
     /// The anchors of relay sharing's trust set (`remote::team::trust`): name, fingerprint and
-    /// pinned device key of every paired device whose level counts as Own or Trusted (after
-    /// the policy) and that is not blocked. Guests never count.
+    /// pinned device key of every paired device whose level counts as Own or Trusted now
+    /// (after the policy) and that is not blocked and whose pairing has not expired (a
+    /// time-limited Trusted pairing stops anchoring at its end). Guests never count.
     pub fn team_anchors(&self) -> Vec<(String, Fingerprint, patina_link::sign::VerifyingKey)> {
+        self.team_anchors_at(now_secs())
+    }
+
+    /// [`Self::team_anchors`] at the unix time `now`.
+    pub(crate) fn team_anchors_at(
+        &self,
+        now: u64,
+    ) -> Vec<(String, Fingerprint, patina_link::sign::VerifyingKey)> {
         let inner = self.lock();
         inner
             .book
@@ -749,10 +758,13 @@ impl Registry {
             .iter()
             .filter(|device| !device.blocked && !inner.keyless(device))
             .filter(|device| {
-                matches!(
-                    inner.rules.level(device.grant.level),
-                    Some(TrustLevel::Own | TrustLevel::Trusted)
-                )
+                inner
+                    .rules
+                    .clamp(&device.grant, device.granted)
+                    .is_some_and(|grant| {
+                        matches!(grant.level, TrustLevel::Own | TrustLevel::Trusted)
+                            && grant.expires_at.is_none_or(|end| now < end)
+                    })
             })
             .map(|device| {
                 (
@@ -1805,6 +1817,24 @@ pub(crate) mod tests {
             .find(|(_, f, _)| *f == own)
             .unwrap();
         assert!(key == identities()[1].public().device.signing_key);
+        // A time-limited Trusted pairing anchors until its end, and no longer.
+        let end = now_secs() + 3600;
+        let limited = Grant {
+            level: TrustLevel::Trusted,
+            rights: TrustLevel::Trusted.max_rights(),
+            expires_at: Some(end),
+        };
+        registry.set_grant(&trusted, limited).unwrap();
+        let at = |now: u64| -> Vec<Fingerprint> {
+            registry
+                .team_anchors_at(now)
+                .into_iter()
+                .map(|(_, f, _)| f)
+                .collect()
+        };
+        assert!(at(end - 1).contains(&trusted));
+        assert!(!at(end).contains(&trusted) && at(end).contains(&own));
+        registry.set_grant(&trusted, back).unwrap();
         registry.set_blocked(&trusted, true);
         assert!(!fingerprints(&registry).contains(&trusted));
         registry.remove(&own).unwrap();

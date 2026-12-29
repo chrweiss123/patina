@@ -5,17 +5,21 @@
 //! - **Folders** are created with a fresh folder key (epoch 0) and their name sealed with it
 //!   (`seal_name`); the key is then wrapped for every current reader with a published storage
 //!   key (`FolderKey` entries), this device first.
-//! - **Trust, not roles** ([`super::trust`]): keys go only to, are taken only from, and objects
-//!   count only of members in this device's trust set (itself, members bound to its paired
-//!   Own/Trusted devices, members confirmed by those). The relay's roles never count.
+//! - **Checked, not roles** ([`super::trust`]): keys go only to, are taken only from, and
+//!   objects count only of members this device checked itself (itself and members bound to
+//!   its paired Own/Trusted devices). The relay's roles never count, and nobody checks devices
+//!   for others.
 //! - **New readers** get the key (and the older epochs' keys this device holds, so they can
 //!   read older objects) only after a person clicks "Confirm device" on the "new device with
-//!   access" notice ([`Op::Confirm`]): that appends a `Vouch` when needed, then the wraps.
-//!   Nothing is wrapped for a new recipient automatically.
+//!   access" notice ([`Op::Confirm`]), offered only for checked members. Nothing is wrapped
+//!   for a new recipient automatically.
 //! - **Rekey**: when a reader that held the key lost READ, the log marks the folder; a writer
-//!   who manages it makes a new key (epoch + 1) before it writes – for itself and the trusted
-//!   members that held the previous epoch, nobody new. An epoch started by a member outside
-//!   the trust set is never written with: a manager rekeys first, others get a clear problem.
+//!   who manages it makes a new key (epoch + 1) before it writes – for itself and the checked
+//!   readers confirmed in the folder since their last loss of access, nobody new. Readers this
+//!   device did not check get it from the members who checked them: their sync wraps the
+//!   current key for the readers they confirmed ([`Run::rewrap_holders`]). A manager whose
+//!   current key is missing or comes from a device it did not check, while it held an older
+//!   one, rekeys before it writes; others get a clear problem.
 //! - **Objects** are sealed with the current epoch's key (`Envelope::seal`); every received
 //!   envelope passes `State::check_envelope` before `Envelope::open`. A `Conflict` never
 //!   overwrites: this device's version is stored as a new object "<name> (conflict …)".
@@ -24,8 +28,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
-
-use patina_link::team::trust::storage_key_hash;
 
 use patina_link::kem::KemSecretKey;
 use patina_link::team::crypto::{self, Envelope, FolderKey, Kind, Plaintext};
@@ -39,7 +41,7 @@ use zeroize::Zeroizing;
 use super::cache::{self, Objects};
 use super::ledger::{self, Context, Problem, Slot};
 use super::transport::Transport;
-use super::trust::{new_devices, Anchors, NewDevice, Trust, TrustSet};
+use super::trust::{new_devices, Anchors, NewDevice, TrustSet};
 use crate::i18n::{fill, tr};
 use crate::remote::paths::client::LinkError;
 
@@ -75,9 +77,9 @@ pub enum Op {
         member: MemberId,
         rights: Option<Rights>,
     },
-    /// "Confirm device" on the "new device with access" notice: `member` (which must be in this
-    /// device's trust set) gets a `Vouch` when needed, then the current and older keys of
-    /// `folder` and of every subfolder where it reads and this device manages.
+    /// "Confirm device" on the "new device with access" notice: `member` (which this device
+    /// must have checked itself: a paired Own/Trusted device) gets the current and older keys
+    /// of `folder` and of every subfolder where it reads and this device manages.
     Confirm { folder: FolderId, member: MemberId },
     /// Stores an object: new (`base: None`) or a new version of `(object, version)`.
     Put {
@@ -115,10 +117,10 @@ pub enum ShareError {
     NoSharing,
     /// The object changed meanwhile (a delete of an older version).
     Changed,
-    /// "Confirm device" for a member this device does not trust end to end.
+    /// "Confirm device" for a member this device did not check end to end itself.
     Unconfirmed,
-    /// The folder's current epoch was started by a member outside the trust set and this
-    /// device does not manage the folder.
+    /// This device's key of the folder's current epoch comes from a member it did not check
+    /// (or it has none while it held an older one), and it does not manage the folder.
     UntrustedEpoch,
 }
 
@@ -152,8 +154,8 @@ impl ShareError {
             ShareError::BadName => tr("A name has 1 to 64 characters and no control or invisible formatting characters.").to_owned(),
             ShareError::NoSharing => tr("This device is no active member with sharing at this relay.").to_owned(),
             ShareError::Changed => tr("It was changed by somebody else meanwhile and was not deleted; look at the new version first.").to_owned(),
-            ShareError::Unconfirmed => tr("This device is not confirmed end to end: pair with it (Remote access → Devices, with the 8-digit comparison) or ask a member who did to confirm it.").to_owned(),
-            ShareError::UntrustedEpoch => tr("The folder's current key comes from a device nobody here confirmed: it is not used. Somebody who manages the folder has to renew its key.").to_owned(),
+            ShareError::Unconfirmed => tr("You did not check this device: pair with it (Remote access → Devices, with the 8-digit comparison) to confirm it.").to_owned(),
+            ShareError::UntrustedEpoch => tr("The folder's current key comes from a device you did not check: it is not used. Somebody who manages the folder has to renew its key.").to_owned(),
         }
     }
 }
@@ -170,7 +172,8 @@ pub enum SyncStatus {
     Conflict,
     /// This device may read but holds no key of the current epoch yet.
     WaitingForKey,
-    /// The current epoch was started by a member outside the trust set: not used.
+    /// The key of the current epoch was wrapped by a member this device did not check: not
+    /// used.
     UntrustedKey,
     NoAccess,
 }
@@ -381,41 +384,28 @@ impl Run<'_, '_> {
         set
     }
 
-    /// Whether the folder's `epoch` was started by a member of the trust set.
-    fn trusted_epoch(&mut self, folder: &FolderId, epoch: u32) -> bool {
-        let trust = self.trust();
-        self.slot.ledger.as_ref().is_some_and(|l| {
-            l.state()
-                .epoch_starter(folder, epoch)
-                .is_some_and(|s| trust.contains(s))
-        })
-    }
-
-    /// The folder key of `epoch`, unwrapped once and then kept in memory – only for an epoch
-    /// started by a trusted member, and unwrapped only when a trusted member wrapped it.
+    /// The folder key of `epoch`, unwrapped once and then kept in memory – only when this
+    /// device or a member it checked wrapped it, and only if it matches its commitment.
     fn key(&mut self, folder: &FolderId, epoch: u32) -> Option<FolderKey> {
         self.checked_key(folder, epoch).ok()
     }
 
-    /// [`Self::key`], saying why there is none: [`ShareError::UntrustedEpoch`] for an epoch
-    /// started outside the trust set, [`ShareError::NoKey`] without a wrap by a trusted member,
+    /// [`Self::key`], saying why there is none: [`ShareError::NoKey`] without a wrap for this
+    /// device, [`ShareError::UntrustedEpoch`] for a wrap by a member this device did not check,
     /// [`ShareError::BadKey`] when the unwrapped key does not match the commitment the entry
-    /// that started its epoch put in the log (such a key is never used or kept).
+    /// that started its epoch put in the log (such a key is never used or kept). Every honest
+    /// client hands on only keys it accepted under this rule.
     fn checked_key(&mut self, folder: &FolderId, epoch: u32) -> Result<FolderKey> {
-        if !self.trusted_epoch(folder, epoch) {
-            return Err(ShareError::UntrustedEpoch);
-        }
         if let Some(k) = self.keys.get(&(*folder, epoch)) {
             return Ok(k.clone());
         }
         let trust = self.trust();
         let state = self.slot.ledger.as_ref().ok_or(ShareError::NoKey)?.state();
         let me = me(self.ctx);
-        if !state
-            .wrapper_of(folder, epoch, &me)
-            .is_some_and(|w| trust.contains(w))
-        {
-            return Err(ShareError::NoKey);
+        match state.wrapper_of(folder, epoch, &me) {
+            None => return Err(ShareError::NoKey),
+            Some(w) if !trust.contains(w) => return Err(ShareError::UntrustedEpoch),
+            Some(_) => {}
         }
         let wrapped = state
             .wrapped_key(folder, epoch, &me)
@@ -497,30 +487,23 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    /// Whether `member` was confirmed for `folder` before: it holds or held a key of the folder
-    /// that a trusted member wrapped, for an epoch a trusted member started. Only such members
-    /// get keys without a new "Confirm device" (rekeys, re-wraps after a new storage key) –
-    /// being trusted (paired, vouched) is not enough on its own.
+    /// Whether `member` is confirmed for `folder` since its last loss of access there
+    /// (`patina_link::team::trust::confirmed_in`): it got a key of the folder wrapped by this
+    /// device or a member it checked, later in the log than the last time it lost READ there.
+    /// Only such members get keys without a new "Confirm device" (rekeys, re-wraps) – being
+    /// checked (paired) is not enough on its own, and access given back by anyone (an
+    /// Unblock, rights) does not restore it.
     fn confirmed_here(&mut self, folder: &FolderId, member: &MemberId) -> bool {
         let trust = self.trust();
-        let Some(f) = self
-            .slot
-            .ledger
-            .as_ref()
-            .and_then(|l| l.state().folder(folder))
-        else {
-            return false;
-        };
-        trust.contains(member)
-            && f.wrapped_by.iter().any(|((epoch, recipient), wrapper)| {
-                recipient == member
-                    && trust.contains(wrapper)
-                    && f.started_by.get(epoch).is_some_and(|s| trust.contains(s))
-            })
+        self.slot.ledger.as_ref().is_some_and(|l| {
+            patina_link::team::trust::confirmed_in(l.state(), folder, member, |m| trust.contains(m))
+        })
     }
 
-    /// Wraps the current key again for trusted members that held it already but published a
-    /// new storage key since (no new recipients), where this device manages.
+    /// Wraps the current key for the checked readers confirmed here since their last loss of
+    /// access that hold no wrap of it (no new recipients): after a new storage key, and when
+    /// another manager's rekey left them out because it did not check them. Where this device
+    /// manages and holds the current key.
     fn rewrap_holders(&mut self, folder: FolderId) -> Result<()> {
         let trust = self.trust();
         let state = self.state()?;
@@ -541,7 +524,6 @@ impl Run<'_, '_> {
             .filter(|m| {
                 *m != me
                     && trust.contains(m)
-                    && state.held(&folder, epoch, m)
                     && state.wrapped_key(&folder, epoch, m).is_none()
                     && state.storage_key_of(m).is_some()
                     && state.status_of(m) == Some(Status::Active)
@@ -560,10 +542,12 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    /// A new key (epoch + 1): for this device first, then for the trusted readers that held
-    /// the previous epoch and were confirmed for this folder before ([`Self::confirmed_here`]),
-    /// and `extra`, a member just confirmed – nobody else: a new recipient needs "Confirm
-    /// device", whatever its role, and also when it is trusted already.
+    /// A new key (epoch + 1): for this device first, then for the trusted readers confirmed
+    /// for this folder since their last loss of access ([`Self::confirmed_here`]), and
+    /// `extra`, a member just confirmed – nobody else: a new recipient needs "Confirm
+    /// device", whatever its role, and also when it is trusted already. Who held the previous
+    /// epoch does not count (anyone with MANAGE, also the relay's admin code, can start one
+    /// for anyone).
     fn rekey(&mut self, folder: FolderId, extra: Option<MemberId>) -> Result<()> {
         let trust = self.trust();
         let state = self.state()?;
@@ -577,9 +561,7 @@ impl Run<'_, '_> {
             .filter(|m| {
                 state.status_of(m) == Some(Status::Active)
                     && state.storage_key_of(m).is_some()
-                    && (*m == me
-                        || (trust.contains(m)
-                            && (state.held(&folder, old, m) || Some(*m) == extra)))
+                    && (*m == me || trust.contains(m))
             })
             .collect();
         let mut readers: Vec<MemberId> = readers
@@ -613,12 +595,24 @@ impl Run<'_, '_> {
     }
 
     /// Whether this device must renew the folder's key before writing: a reader lost access,
-    /// or the current epoch was started by a member outside the trust set.
+    /// or this device has no usable key of the current epoch (none, or one from a device it did
+    /// not check – an epoch the operator started) while it holds a usable older one.
     fn must_rekey(&mut self, folder: FolderId) -> Result<bool> {
+        let me = self.me();
         let state = self.state()?;
         let epoch = state.current_epoch(&folder).ok_or(ShareError::NoKey)?;
-        let flagged = state.needs_rekey(&folder);
-        Ok(flagged || !self.trusted_epoch(&folder, epoch))
+        if state.needs_rekey(&folder) {
+            return Ok(true);
+        }
+        let older: Vec<u32> = state
+            .epochs_of(&folder, &me)
+            .into_iter()
+            .filter(|e| *e < epoch)
+            .collect();
+        if self.key(&folder, epoch).is_some() {
+            return Ok(false);
+        }
+        Ok(older.into_iter().any(|e| self.key(&folder, e).is_some()))
     }
 
     /// Rekeys every folder of the subtree that waits for it and that this device manages.
@@ -639,31 +633,14 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    /// "Confirm device": a `Vouch` for `member` unless a trusted member vouched for its
-    /// current storage key already, then the keys of `folder` and its subfolders where it
-    /// reads and this device manages. A wrap somebody untrusted made for it first (it cannot
-    /// be replaced) is answered with a new epoch that includes it.
+    /// "Confirm device" for a member this device checked: the keys of `folder` and its
+    /// subfolders where it reads and this device manages. A wrap by a member this device did
+    /// not check (it cannot be replaced) is answered with a new epoch that includes it.
     fn confirm(&mut self, folder: FolderId, member: MemberId) -> Result<()> {
         let trust = self.trust();
         let me = self.me();
         if member == me || !trust.contains(&member) {
             return Err(ShareError::Unconfirmed);
-        }
-        let state = self.state()?;
-        let hash = storage_key_hash(
-            state
-                .storage_key_of(&member)
-                .ok_or(ShareError::Team(Problem::Rule(TeamError::BadRecipient)))?,
-        );
-        if !matches!(trust.of(&member), Trust::Vouched { .. }) {
-            let vouch = Action::Vouch {
-                member,
-                storage_key: hash,
-            };
-            self.act_if(vouch, |s| {
-                s.member(&member)
-                    .is_some_and(|m| m.vouches.get(&me) != Some(&hash))
-            })?;
         }
         let mut all = vec![folder];
         all.extend(
@@ -687,46 +664,17 @@ impl Run<'_, '_> {
                 .wrapper_of(&f, epoch, &member)
                 .is_some_and(|w| !trust.contains(w));
             let missing = state.wrapped_key(&f, epoch, &member).is_none();
-            if self.must_rekey(f)? || foreign {
+            let renew = self.must_rekey(f)?;
+            // A folder whose key this device does not hold (somebody else's) is not its to
+            // hand on.
+            if !renew && self.key(&f, epoch).is_none() {
+                continue;
+            }
+            if renew || foreign {
                 self.rekey(f, Some(member))?;
             } else if missing {
                 self.give_all(f, member)?;
             }
-        }
-        Ok(())
-    }
-
-    /// Vouches for the members recognised by their binding to one of this device's paired
-    /// devices (pairing with the 8-digit comparison is the end-to-end check), so members who
-    /// trust this device trust them too – the way the first Admin, made by code, becomes
-    /// trusted through its own paired devices. Nothing is wrapped here.
-    fn vouch_paired(&mut self) -> Result<()> {
-        let trust = self.trust();
-        let state = self.state()?;
-        let me = self.me();
-        let todo: Vec<(MemberId, patina_link::team::Hash)> = state
-            .members()
-            .iter()
-            .filter(|(id, _)| matches!(trust.of(id), Trust::Paired { .. }))
-            .filter_map(|(id, m)| {
-                let hash = storage_key_hash(m.storage_key.as_ref()?);
-                (m.vouches.get(&me) != Some(&hash)).then_some((*id, hash))
-            })
-            .collect();
-        for (member, hash) in todo {
-            self.act_if(
-                Action::Vouch {
-                    member,
-                    storage_key: hash,
-                },
-                |s| {
-                    s.member(&member).is_some_and(|m| {
-                        m.status == Status::Active
-                            && m.vouches.get(&me) != Some(&hash)
-                            && m.storage_key.as_ref().map(storage_key_hash) == Some(hash)
-                    })
-                },
-            )?;
         }
         Ok(())
     }
@@ -819,10 +767,15 @@ impl Run<'_, '_> {
                     .effective_rights(&me, &folder)
                     .contains(Rights::MANAGE)
                 {
-                    return Err(if state.needs_rekey(&folder) {
-                        ShareError::NeedsManager
-                    } else {
-                        ShareError::UntrustedEpoch
+                    if state.needs_rekey(&folder) {
+                        return Err(ShareError::NeedsManager);
+                    }
+                    // No usable key of the current epoch: one from an unchecked device, or
+                    // none yet (a member who checked this device hands it on).
+                    let epoch = state.current_epoch(&folder).ok_or(ShareError::NoKey)?;
+                    return Err(match self.checked_key(&folder, epoch) {
+                        Err(ShareError::UntrustedEpoch) => ShareError::UntrustedEpoch,
+                        _ => ShareError::NoKey,
                     });
                 }
                 self.rekey(folder, None)?;
@@ -1029,10 +982,12 @@ impl Run<'_, '_> {
                 let rights = state.effective_rights(me, &id);
                 let status = if state.may_read(me, &id).is_err() {
                     SyncStatus::NoAccess
-                } else if !self.trusted_epoch(&id, folder.epoch) {
-                    SyncStatus::UntrustedKey
-                } else if self.key(&id, folder.epoch).is_none() {
-                    SyncStatus::WaitingForKey
+                } else if let Err(e) = self.checked_key(&id, folder.epoch) {
+                    if e == ShareError::UntrustedEpoch {
+                        SyncStatus::UntrustedKey
+                    } else {
+                        SyncStatus::WaitingForKey
+                    }
                 } else {
                     match changes.get(&id).copied().unwrap_or(0) {
                         0 => SyncStatus::InSync,
@@ -1197,7 +1152,7 @@ pub fn run(
         trust: None,
     };
     // This device's binding first, so its paired devices recognise it.
-    if let Err(e) = run.bind().and_then(|()| run.vouch_paired()) {
+    if let Err(e) = run.bind() {
         done.notice = Some((e.message(), true));
     }
     match run.op(work.op) {

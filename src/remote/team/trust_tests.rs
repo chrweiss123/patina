@@ -144,12 +144,12 @@ fn the_banner_shows_only_for_new_devices_and_confirm_only_where_this_device_may_
         text.contains(&headline(
             "Laptop-of-Jo",
             "a1b2 c3d4 e5f6 0718",
-            tr("not confirmed")
+            tr("not checked by you")
         )),
         "{text}"
     );
     assert!(!text.contains(tr("Confirm device")), "{text}");
-    assert!(text.contains(tr("It gets no folder key from this device. Pair with it first (Remote access → Devices, 8-digit comparison), or ask a member who did to confirm it.")));
+    assert!(text.contains(tr("It gets no folder key from this device. Pair with it to confirm it (Remote access → Devices, 8-digit comparison).")));
     let mut asked = page(vec![unconfirmed(TOOC, LAPTOP)]);
     asked.update(Msg::AskConfirmDevice("home".into(), TOOC, LAPTOP));
     assert!(asked.confirm_device.is_none());
@@ -273,20 +273,15 @@ fn trust_labels_and_presentation_mode() {
         name: "Phone-of-Jo".into(),
         fingerprint: "1234".into(),
     };
-    let confirmed = Trust::Vouched {
-        by: PHONE,
-        by_name: "Desk-of-Kim".into(),
-    };
     assert_eq!(trust_page::label(&Trust::ThisDevice), tr("this device"));
     assert_eq!(
         trust_page::label(&paired),
         fill(tr("paired device “{name}”"), &[("name", "Phone-of-Jo")])
     );
     assert_eq!(
-        trust_page::label(&confirmed),
-        fill(tr("confirmed by {who}"), &[("who", "Desk-of-Kim")])
+        trust_page::label(&Trust::Unconfirmed),
+        tr("not checked by you")
     );
-    assert_eq!(trust_page::label(&Trust::Unconfirmed), tr("not confirmed"));
     // The rights editor shows the trust state next to the short fingerprint, and an admin
     // who trusts nobody yet gets the first steps.
     let mut state = page(vec![device(TOOC, LAPTOP)]);
@@ -297,7 +292,7 @@ fn trust_labels_and_presentation_mode() {
         kind: FormKind::Rights,
     });
     let plain = shown(&state);
-    assert!(plain.contains(tr("not confirmed")), "{plain}");
+    assert!(plain.contains(tr("not checked by you")), "{plain}");
     assert!(plain.contains("0505050505050505"), "{plain}");
     let hint = tr("To share with others, pair your other devices or your colleagues' devices (Remote access → Devices, 8-digit comparison), then confirm them here.");
     assert!(plain.contains(hint), "{plain}");
@@ -308,14 +303,13 @@ fn trust_labels_and_presentation_mode() {
     for secret in ["Laptop-of-Jo", "a1b2 c3d4 e5f6 0718", "Jo's laptop"] {
         assert!(plain.contains(secret), "{secret}: {plain}");
     }
-    // Presentation mode: names, fingerprints and the pairing's or confirming member's name
-    // are hidden.
+    // Presentation mode: names, fingerprints and the paired device's name are hidden.
     let masker = crate::present::Masker::new(&[], &[], vec![], vec![]);
     crate::present_view::set(Some(std::rc::Rc::new(masker)));
     let presenting = shown(&state);
     state.update(Msg::CancelConfirmDevice);
     let banner = shown(&state);
-    let labels = [trust_page::label(&paired), trust_page::label(&confirmed)];
+    let label = trust_page::label(&paired);
     let masked_device = fill(tr("Device {n}"), &[("n", "1")]);
     crate::present_view::set(None);
     for secret in [
@@ -327,7 +321,7 @@ fn trust_labels_and_presentation_mode() {
         assert!(!presenting.contains(secret), "{secret}: {presenting}");
         assert!(!banner.contains(secret), "{secret}: {banner}");
     }
-    assert!(!labels[0].contains("Phone-of-Jo") && !labels[1].contains("Desk-of-Kim"));
+    assert!(!label.contains("Phone-of-Jo"));
     let masked_paired = fill(tr("paired device “{name}”"), &[("name", "…")]);
     assert!(
         banner.contains(&headline(&masked_device, "••••••••", &masked_paired)),
@@ -382,7 +376,7 @@ fn the_management_devices_list_shows_the_trust_state_and_keeps_the_admin_code_ba
     };
     let plain = shown();
     for expected in [
-        tr("not confirmed").to_owned(),
+        tr("not checked by you").to_owned(),
         tr("Made admin with the relay's admin code: the relay's operator can do this.").to_owned(),
         LAPTOP.short(),
     ] {
@@ -402,13 +396,16 @@ fn the_management_devices_list_shows_the_trust_state_and_keeps_the_admin_code_ba
         assert!(!presenting.contains(secret), "{secret}: {presenting}");
     }
     assert!(!presenting.contains(&LAPTOP.short()), "{presenting}");
-    assert!(presenting.contains(tr("not confirmed")), "{presenting}");
+    assert!(
+        presenting.contains(tr("not checked by you")),
+        "{presenting}"
+    );
     // Before the trust set is known, no label is guessed.
     let mut state = state;
     if let Some(snap) = state.snapshots.get_mut("home") {
         snap.trust = None;
     }
-    assert!(!shown_of(&state).contains(tr("not confirmed")));
+    assert!(!shown_of(&state).contains(tr("not checked by you")));
 }
 
 fn shown_of(state: &super::page::State) -> String {

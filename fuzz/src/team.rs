@@ -70,7 +70,7 @@ fn settings(bits: u8) -> Settings {
 fn action(state: &State, op: u8, x: u8, y: u8) -> Action {
     let m = |i: u8| members()[usize::from(i) % 5].1;
     let f = |i: u8| FOLDERS[usize::from(i) % 4];
-    match op % 17 {
+    match op % 16 {
         0 => Action::Genesis {
             settings: settings(x),
         },
@@ -122,18 +122,10 @@ fn action(state: &State, op: u8, x: u8, y: u8) -> Action {
                 _ => Some(Rights::MANAGE),
             },
         },
-        // Bindings and vouches: the rules only check their form; trust is the client's.
+        // Bindings: the rules only check their form; trust is the client's.
         15 => Action::Bind {
             sig: patina_link::sign::Signature::from_bytes(&[x; patina_link::sign::HYBRID_SIG_LEN])
                 .expect("length"),
-        },
-        16 => Action::Vouch {
-            member: m(x),
-            storage_key: if y & 1 == 0 {
-                patina_link::team::trust::storage_key_hash(storage_key())
-            } else {
-                [y; 48]
-            },
         },
         _ => {
             let folder = f(x);
