@@ -8,6 +8,40 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [2.3.1] - 2026-12-29
+
+### Highlights
+
+- Plugin API 5: plugins lay out their sidebars freely with rows, columns, grids, texts in several styles, badges, chips, tiles, buttons, inputs and long keyed lists, and send only what changed.
+- Plugin sidebars get as wide as you drag them, remembered per plugin, and open as a pane or a tab of their own; every place shows the same content.
+- Plugin settings pages in two columns with a head that shows the plugin's state, colour dots on options, multi-select settings and a footer line.
+- The example plugin alarm-list is an alarm sidebar on API 5 (invented data), built with the new SDK 0.8.
+
+### Added
+
+- Plugin API 5 (Patina 2.3.1): a sidebar answer may carry a `layout` tree instead of the element list: rows (also wrapping), columns, grids, scroll areas, sections that fold, texts of spans (bold, dim, mono, small, large, colour; wrapped, cut or at most N lines), badges, chips with ✕, tiles, icons, buttons with icons, ages that Patina counts up (`since`), text inputs with a pause, selects, multi-selects (also with three states), segments with colour dots, keyed lists of many thousand items of which only those in view are built, and the tables and forms of API 4. Sizes fill, share, follow the content or are fixed, with minimum and maximum. An `update` replaces nodes by id and adds, changes, removes and reorders list items. Open sections and items, typed text and scroll positions stay Patina's. Events: `click`, `remove`, `change`, `toggle`. See the plugin book, "Layout" and "From API 4 to API 5".
+- Plugin sidebars can be made wider or narrower by dragging their left edge; Patina keeps the width per plugin and sidebar (`sidebar-widths.json` in the state folder), and a double click on the edge brings back the plugin's preferred width. A plugin of API 5 may set `min_width` and `preferred_width` per `[[panel]]`.
+- Plugin sidebars open as a pane or a tab of their own: "Open “…” as pane" / "… as tab" in the command palette and two buttons in the sidebar's title. The same sidebar may be open in several places at once: all show the same content, each keeps its own scroll position, selection and typed text. The session keeps these panes and tabs; Esc in such a pane goes back to the terminal, and only what you do in it (a click, typing, a choice) takes the keyboard from the terminal.
+- Plugin settings page: the section cards stand in two columns on wide windows; the head shows the plugin's icon, version and author, its state, its network hosts and the rights that show something, with "Open sidebar" and "Switch off/on"; changed values are marked and "Reset all" sits in the footer.
+- Plugin API 5, further: choice settings with colour dots, `multi` settings (several options as chips), a footer line on the settings page (`settings_footer`), up to 8 counters in a header element, a `color` of their own for pane badges, status bar entries and hover cards, up to four buttons in a hover card (they call the plugin with `card_action`), `open_panel` from command, menu, shortcut and card answers, and `refresh_panel` so a timer can have an open sidebar read again.
+- Plugin SDK 0.8: the module `layout` builds layouts and updates (`Response::layout`, `Response::update`), `PanelEvent` knows `Remove`, `Change`, `Toggle`, `Refresh` and the list item of a `Click`, and builders for everything else of API 5.
+- The example plugin alarm-list is an alarm sidebar on API 5 with invented data: tiles per severity, a search field and a filter set, filter chips, a list of alarms that unfold their fields and buttons, updated with only what changed.
+
+### Changed
+
+- Plugin tables: narrow columns (numbers, short badges) take less room, an unfolded row shows each label above its value and wraps long values, and row actions wrap when they do not fit.
+- A hover card of a plugin shows right below or above its host name and never covers it. A card button takes a click only after the pointer has moved onto the drawn card.
+
+### Fixed
+
+- In a plugin sidebar with a table and other parts taller than the window, the content no longer covers the key hint at the bottom.
+
+### Security
+
+- A sidebar that a plugin's own answer opens (`open_panel` from a command, menu, shortcut, card or another sidebar) or that Patina opens by itself (a restored pane) may only draw: its answer cannot run a command, open a host, type into a pane, ask for a file, copy or open further sidebars. So a plugin cannot loop between a command and a sidebar without the user.
+- Every layout tree and update is checked against limits before Patina keeps it (nodes, list items, nesting, spans, options, and a weight of texts, tables and forms that also holds after any number of updates), and an update costs about its own size on the GUI thread, never the size of the whole list.
+- Everything a layout shows goes through presentation mode, a text of several spans as one, so a host name split across spans is masked too.
+
 ## [2.3.0] - 2026-12-29
 
 ### Highlights
