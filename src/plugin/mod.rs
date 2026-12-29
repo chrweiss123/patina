@@ -21,6 +21,7 @@ pub mod extend;
 pub mod file;
 pub mod form;
 pub mod install;
+pub mod layout;
 pub mod limits;
 pub mod manifest;
 pub mod net;
