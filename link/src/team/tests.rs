@@ -731,8 +731,17 @@ fn folders_and_rights_inherit_and_override() {
     );
     t.act(&a, folder(SUB, Some(ROOT))).unwrap();
     t.act(&a, rights(ROOT, &b, Some(Rights::MANAGE))).unwrap();
-    // b manages ROOT, so SUB too; it can make subfolders below SUB.
+    // b manages ROOT, so SUB too; once a confirmed it in SUB (it counts there), it can make
+    // subfolders below SUB.
     assert_eq!(t.state.effective_rights(&id(&b), &SUB), Rights::MANAGE);
+    assert_eq!(
+        t.act(&b, folder(SUBSUB, Some(SUB))),
+        Err(TeamError::NotAuthorized)
+    );
+    for k in [&a, &b] {
+        t.act(k, skey()).unwrap();
+        t.act(&a, fkey(SUB, 0, k)).unwrap();
+    }
     t.act(&b, folder(SUBSUB, Some(SUB))).unwrap();
     // An override on SUB limits b there and below.
     t.act(&a, rights(SUB, &b, Some(Rights::READ))).unwrap();

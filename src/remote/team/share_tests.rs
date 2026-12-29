@@ -1952,7 +1952,7 @@ fn a_cached_key_is_dropped_once_its_wrapper_is_unpaired() {
     assert!(!laptop.keys.contains_key(&(ops_folder, 0)));
 }
 
-use super::transport::{Connector as _, Transport as _};
+use super::transport::Connector as _;
 
 /// A relay that holds the log back from one device at `cut` (seq of the next entry, head)
 /// until that device's first `Append`, which goes to the real relay (and gets `Stale` there:
@@ -2152,10 +2152,7 @@ fn a_manager_that_does_not_count_in_a_folder_makes_no_subfolder_in_it() {
         })
         .unwrap();
     assert!(
-        matches!(
-            reply,
-            Reply::Error(ReplyError::Rejected(TeamError::NotAuthorized))
-        ),
+        matches!(reply, Reply::Error(ReplyError::NotAuthorized)),
         "{reply:?}"
     );
     let done = kim.share(&entry, Op::Sync);
