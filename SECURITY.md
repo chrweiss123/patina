@@ -1925,7 +1925,8 @@ See also the [Security](docs/security.md) page of the documentation.
   (no file system access before the answer, no freeze on a dead mount). Any
   other scheme a program sends asks and shows the whole target;
   `javascript:`, `data:` and `vbscript:` never open. A link whose text pretends
-  another host, or whose text is too long or cut to be checked, asks first.
+  another host (an e-mail address in it counts with its domain), or whose text is
+  too long or cut to be checked, asks first.
   Clickable host names only fill in the quick connect.
 - **Signals.** SIGTERM and SIGHUP end Patina cleanly (session saved,
   evidence logs finished; with persistent sessions on, the shells keep running

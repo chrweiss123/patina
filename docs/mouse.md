@@ -67,7 +67,8 @@
   underlined; Ctrl+click opens it. Their targets go through the same check and rules as
   plain addresses. Patina also asks first ("Open anyway?", Cancel is the default) if anything in the link
   text (any word, such as "Log in at paypal.com", also with punctuation or symbols around
-  it or cut into several links, an IP address or an `[IPv6]` literal; text glued to the link
+  it or cut into several links, an e-mail address such as `support@paypal.com`, an IP
+  address or an `[IPv6]` literal; text glued to the link
   counts, hidden text and text in its own background colour do not) looks like an address
   of another host than the target,
   if the target host has non-ASCII characters (or `%` escapes), or if the target has a user

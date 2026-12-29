@@ -250,7 +250,7 @@ pub(crate) fn check_link(text: &str, uri: &str) {
                 urlhost::comparable_host(domain).expect("an opened domain")
             })
             .collect();
-        let claimed = hyperlinks::claimed_mail_hosts(text);
+        let claimed = hyperlinks::claimed_hosts(text);
         for host in &claimed {
             assert!(
                 domains.contains(host),
