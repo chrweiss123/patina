@@ -1466,17 +1466,17 @@ fn a_relay_of_another_protocol_version_is_named_as_such() {
 fn team_requests_are_answered_with_their_id() {
     let relay = start("tls", "", "");
     let (mut a, _) = relay.joined(tls());
+    let malformed =
+        patina_link::team::wire::Reply::Error(patina_link::team::wire::ReplyError::Malformed)
+            .encode();
     let reply = a.team_request(5, b"status").unwrap();
-    assert_eq!(reply, patina_relay::server::TEAM_NOT_AVAILABLE);
+    assert_eq!(reply, malformed);
     // A body beyond the cap never leaves the client.
     let big = vec![0; patina_link::relay::MAX_TEAM_BODY_LEN + 1];
     assert!(a.team_request(6, &big).is_err());
     // The largest body passes, and the connection still forwards frames afterwards.
     let max = vec![1; patina_link::relay::MAX_TEAM_BODY_LEN];
-    assert_eq!(
-        a.team_request(7, &max).unwrap(),
-        patina_relay::server::TEAM_NOT_AVAILABLE
-    );
+    assert_eq!(a.team_request(7, &max).unwrap(), malformed);
     let (mut b, _) = relay.joined(tls());
     let (addr_a, addr_b) = (fresh(&mut a).unwrap(), fresh(&mut b).unwrap());
     a.send(&addr_a, &addr_b, b"after team").unwrap();

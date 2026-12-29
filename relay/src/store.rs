@@ -27,6 +27,10 @@ pub struct Invite {
     pub uses_left: u32,
     /// The id the redeemed access keys get (with a number when used more than once).
     pub name: String,
+    /// The id (hex) of the team log's `Invite` entry when an Admin made it in Patina; `None`
+    /// for `patina-relay invite`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
 }
 
 impl Invite {
@@ -285,6 +289,7 @@ impl Store {
                 expires: now().saturating_add(valid_secs),
                 uses_left: uses,
                 name: name.to_string(),
+                team: None,
             })
         })?;
         Ok(code)
@@ -331,6 +336,49 @@ impl Store {
         self.update(|data| {
             let before = data.invites.len();
             data.invites.retain(|i| i.id() != id);
+            before != data.invites.len()
+        })
+    }
+
+    /// Adds an invitation that an Admin made in Patina (team log entry `team`, hex): the hash of
+    /// the code the Admin's device made. Refused when the code is malformed or the entry's
+    /// invitation exists.
+    pub fn team_invite(
+        &self,
+        code: &str,
+        name: &str,
+        expires: u64,
+        uses: u32,
+        team: &str,
+    ) -> Result<bool, String> {
+        let Some(hash) = codes::invite_hash(code) else {
+            return Ok(false);
+        };
+        let hex = codes::hex(&hash);
+        self.update(|data| {
+            if data
+                .invites
+                .iter()
+                .any(|i| i.sha384 == hex || i.team.as_deref() == Some(team))
+            {
+                return false;
+            }
+            data.invites.push(Invite {
+                sha384: hex,
+                expires,
+                uses_left: uses,
+                name: name.to_string(),
+                team: Some(team.to_string()),
+            });
+            true
+        })
+    }
+
+    /// Withdraws the invitation of team log entry `team` (hex); whether it was open.
+    pub fn team_withdraw(&self, team: &str) -> Result<bool, String> {
+        self.update(|data| {
+            let before = data.invites.len();
+            data.invites.retain(|i| i.team.as_deref() != Some(team));
             before != data.invites.len()
         })
     }

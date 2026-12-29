@@ -19,6 +19,8 @@ pub mod server;
 #[cfg(feature = "server")]
 pub mod store;
 #[cfg(feature = "server")]
+pub mod team;
+#[cfg(feature = "server")]
 pub mod teamstore;
 pub mod tls;
 #[cfg(feature = "server")]
