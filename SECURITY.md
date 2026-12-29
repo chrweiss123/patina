@@ -1618,8 +1618,13 @@ relay and every Patina client check with the same rules.
   constant time. Wrong codes go through the brake of failed attempts.
   Invitations made in Patina keep only the code's hash on the relay, like
   `patina-relay invite`.
-- **Limits.** Appends are rate limited per member (a burst of 600, then 10
-  per second), the log is capped at 256 MiB, the approval queue at 1000 keys,
+- **Limits.** Appends are rate limited per member (Admins a burst of 600,
+  then 10 per second; others 120, then 2 per second). The log is capped at
+  256 MiB; a member who is not an Admin may add at most
+  `member_log_bytes_per_day` (default 4 MiB) in 24 hours, and the last
+  `admin_log_reserve_bytes` (default 8 MiB) are kept for Admins' Block,
+  Remove, SetRole, SetFeatures and SetSettings. The approval queue holds at
+  most 1000 keys,
   and shared storage has quotas (`[storage]`: object size, total, objects per
   folder). Entries, requests and replies are decoded strictly with size caps
   and are fuzzed.
@@ -1645,9 +1650,11 @@ relay and every Patina client check with the same rules.
   clients keep the two apart.
 - **`approval_required = false`** is recorded in the log, but the relay still
   queues new devices: only a member can sign an approval.
-- **A full log.** An Active member can fill the 256 MiB log with valid
-  entries within some ten minutes despite the rate limit; then no change,
-  including a block, can be appended. The log never shrinks.
+- **A full log.** The log never shrinks. One member cannot fill it (its
+  daily budget), but many members, or one person with many approved
+  devices, together can reach the reserve sooner: then only Admins can
+  still append, and only to block, remove or change roles, features and
+  settings. Once the reserve is used up too, only a restore helps.
 - **Backups and restore.** A backup is checked against damage, not signed:
   `restore` verifies its team log against the identity key, but not
   `store.json` (invitations and access keys), so keep backups as safe as the

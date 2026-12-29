@@ -20,7 +20,7 @@ use super::transport::{Connector, RelayConnector};
 use super::view::Snapshot;
 use crate::remote::paths::access::AccessStore;
 use crate::remote::paths::client::LinkError;
-use crate::remote::paths::relays::Relay;
+use crate::remote::paths::relays::{Relay, RelayFingerprint};
 use crate::{App, Message};
 
 /// A slot travelling back from its job.
@@ -54,6 +54,9 @@ pub enum Job {
 /// The management of every registered relay.
 pub struct Manager {
     slots: BTreeMap<String, Slot>,
+    /// Relays removed while a job of theirs ran: what the job writes is deleted again when it
+    /// comes back.
+    forgotten: BTreeMap<String, RelayFingerprint>,
     pub(crate) connector: Arc<dyn Connector>,
     pub(crate) keys: Arc<dyn TeamKeys>,
     /// The folder of the cache files (`None`: no cache, e.g. in tests).
@@ -64,6 +67,7 @@ impl Default for Manager {
     fn default() -> Self {
         Self {
             slots: BTreeMap::new(),
+            forgotten: BTreeMap::new(),
             connector: Arc::new(RelayConnector),
             keys: super::keys::session_keys(),
             cache: crate::logging::state_dir().map(|d| d.join("team")),
@@ -109,9 +113,14 @@ impl Manager {
         })
     }
 
-    /// A job came back.
-    pub fn finished(&mut self, relay: &str, returned: &Returned) {
-        match returned.0.lock().ok().and_then(|mut s| s.take()) {
+    /// A job came back. `Some(fingerprint)`: its relay was removed meanwhile, so its keyring
+    /// item and cache are to be deleted (again) – see [`Manager::cleanup`].
+    pub fn finished(&mut self, relay: &str, returned: &Returned) -> Option<RelayFingerprint> {
+        let slot = returned.0.lock().ok().and_then(|mut s| s.take());
+        if let Some(fingerprint) = self.forgotten.remove(relay) {
+            return Some(fingerprint);
+        }
+        match slot {
             Some(slot) => {
                 self.slots.insert(relay.to_owned(), slot);
             }
@@ -122,11 +131,30 @@ impl Manager {
                 }
             }
         }
+        None
     }
 
-    /// Forgets a removed relay (its keyring item and cache are deleted by the caller).
-    pub fn forget(&mut self, relay: &str) {
-        self.slots.remove(relay);
+    /// Forgets a removed relay; returns the work that deletes its keyring item and cache.
+    pub fn forget(&mut self, relay: &Relay) -> impl FnOnce() + Send + 'static {
+        if self.slots.remove(&relay.name).is_some_and(|s| s.busy) {
+            self.forgotten
+                .insert(relay.name.clone(), relay.fingerprint.clone());
+        }
+        self.cleanup(relay.fingerprint.clone())
+    }
+
+    /// Deletes the management data of a relay: its keyring item (pins, storage key) and cache.
+    pub fn cleanup(&self, fingerprint: RelayFingerprint) -> impl FnOnce() + Send + 'static {
+        let keys = Arc::clone(&self.keys);
+        let cache = self.cache.clone();
+        move || {
+            let _ = keys.delete(&fingerprint);
+            if let Some(dir) = cache {
+                let _ = std::fs::remove_file(ledger::cache_path(&dir, &fingerprint));
+                // The relay library's cache of encrypted objects too.
+                let _ = std::fs::remove_file(super::cache::path(&dir, &fingerprint));
+            }
+        }
     }
 }
 
@@ -213,10 +241,19 @@ impl App {
     }
 
     /// A job came back.
-    pub(crate) fn remote_team_finished(&mut self, done: Msg) {
-        self.remote_paths.team.finished(&done.0, &done.1);
+    pub(crate) fn remote_team_finished(&mut self, done: Msg) -> Task<Message> {
+        let removed = self.remote_paths.team.finished(&done.0, &done.1);
         self.remote_team_refresh();
         self.relay_library_finished(&done.0);
+        match removed {
+            Some(fingerprint) => {
+                let cleanup = self.remote_paths.team.cleanup(fingerprint);
+                Task::perform(crate::updater::blocking(cleanup), |_| {
+                    Message::RemotePaths(crate::remote::paths::app::Msg::Tick)
+                })
+            }
+            None => Task::none(),
+        }
     }
 
     /// The page's snapshots.

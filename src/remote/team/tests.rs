@@ -785,3 +785,92 @@ fn management_works_against_the_real_relay() {
     let snap = run_job(&mut admin, &entry, &admin_store, Job::Sync);
     assert!(snap.invitation.is_none());
 }
+
+#[test]
+fn a_typed_admin_code_never_goes_to_another_relay() {
+    let mut page = page::State::default();
+    page.update(Msg::Open("a".into()));
+    page.update(Msg::ShowActivate(true));
+    page.update(Msg::Code(Zeroizing::new("x".repeat(25))));
+    page.update(Msg::Open("b".into()));
+    assert!(page.code.is_empty());
+    page.update(Msg::Code(Zeroizing::new("x".repeat(25))));
+    page.update(Msg::ShowActivate(false));
+    assert!(page.code.is_empty());
+}
+
+#[test]
+fn switching_a_feature_of_a_blocked_member_keeps_its_other_features() {
+    use super::view::MemberRow;
+    let id = MemberId([5; 32]);
+    let row = MemberRow {
+        id,
+        short: id.short(),
+        name: "Laptop".into(),
+        role: Role::Member,
+        status: patina_link::team::Status::Blocked,
+        features: Some(Features::REMOTE | Features::SHARE_STORAGE),
+        effective: Features::NONE,
+        me: false,
+        by_code: false,
+        storage_key: false,
+    };
+    let snap = Snapshot {
+        known: true,
+        team: true,
+        role: Some(Role::Admin),
+        membership: Some(Membership::Active),
+        members: vec![row],
+        ..Snapshot::default()
+    };
+    let mut page = page::State {
+        open: Some("home".into()),
+        snapshots: [("home".to_owned(), snap)].into(),
+        ..page::State::default()
+    };
+    assert_eq!(
+        page.update(Msg::Feature(Some(id), Features::SHARE_SESSION, true)),
+        Some(PageRequest::Act {
+            relay: "home".into(),
+            action: Action::SetFeatures {
+                member: Some(id),
+                features: Some(Features::ALL),
+            },
+        })
+    );
+}
+
+#[test]
+fn a_relay_removed_while_its_job_runs_does_not_come_back() {
+    use crate::remote::paths::access::MemoryStore;
+    use std::sync::Arc;
+    let mut manager = super::app::Manager::default();
+    let entry = crate::remote::paths::relays::tests::relay("home");
+    let store: Arc<dyn crate::remote::paths::access::AccessStore> =
+        Arc::new(MemoryStore::default());
+    let work = manager
+        .start(entry.clone(), Arc::clone(&store), super::app::Job::Sync)
+        .unwrap();
+    assert!(manager.snapshot("home").busy);
+    // A second click while it runs does nothing.
+    assert!(manager
+        .start(entry.clone(), Arc::clone(&store), super::app::Job::Sync)
+        .is_none());
+    let _cleanup = manager.forget(&entry);
+    // No access key: the job ends at once, without any connection.
+    let (name, returned) = work();
+    assert_eq!(
+        manager.finished(&name, &returned),
+        Some(entry.fingerprint.clone())
+    );
+    assert!(manager.slot("home").is_none());
+    // A job that comes back normally keeps its slot (and its problem).
+    let work = manager
+        .start(entry.clone(), store, super::app::Job::Sync)
+        .unwrap();
+    let (name, returned) = work();
+    assert_eq!(manager.finished(&name, &returned), None);
+    let snap = manager.snapshot("home");
+    assert!(!snap.busy);
+    assert_eq!(snap.error, Some(LinkError::NoAccessKey.message()));
+}

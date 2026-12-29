@@ -27,7 +27,7 @@ const RELAY_CONTEXT: &[u8] = b"patina-team-relay-v1";
 const GENESIS_LABEL: &[u8] = b"patina-team-genesis-v1";
 
 /// What identifies the relay inside signatures and key derivations: SHA-384 of its public
-/// identity key (the full hash; the fingerprint people compare is its first half).
+/// identity key (the full 48-byte hash; the fingerprint people compare is its first 32 bytes).
 pub fn relay_fingerprint(relay: &VerifyingKey) -> Hash {
     sha384(relay.as_bytes())
 }

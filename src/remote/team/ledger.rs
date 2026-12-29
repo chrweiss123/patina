@@ -339,7 +339,7 @@ fn fetch(
         Reply::Error(e) => return Err(Problem::Refused(e)),
         _ => return Err(Problem::Protocol),
     };
-    let mut item = ctx.item()?;
+    let item = ctx.item()?;
     let local = ledger.state.next_seq();
     if !status.team {
         if local > 0 || item.genesis.is_some() {
@@ -410,9 +410,14 @@ fn fetch(
         }
     }
     if item.genesis != Some(genesis) || item.head.is_none_or(|h| h.0 < head.0) {
-        item.genesis = Some(genesis);
-        item.head = Some(head);
-        ctx.set_item(&item)?;
+        // Read again right before writing (another window may have changed the item, e.g.
+        // made the storage key): only the pins change, and the head only forward.
+        let mut fresh = ctx.item()?;
+        fresh.genesis = Some(genesis);
+        if fresh.head.is_none_or(|h| h.0 < head.0) {
+            fresh.head = Some(head);
+        }
+        ctx.set_item(&fresh)?;
     }
     Ok(status)
 }
