@@ -17,7 +17,10 @@ the devices are and stores nothing about them. Patina has no preset relay: you r
 The log holds only time, access key id and data volume. On disk the relay keeps its config
 (read-only), its identity key, and in `store.json` the open invitations (SHA-384 of the code) and
 the verifiers of redeemed access keys (a hash of the key's public half; the secret stays on the
-device). Nothing else is written.
+device) and the hash of an unused admin code. With team management active it also keeps
+`team/`: the signed team log, end-to-end encrypted shared objects and the queue of keys that
+wait for approval (see [SECURITY.md](https://github.com/chrweiss123/patina/blob/main/SECURITY.md) for what that reveals). Nothing else is
+written.
 
 ## Quick start
 
@@ -28,8 +31,8 @@ patina-relay --config /etc/patina-relay/relay.toml init
 patina-relay --config /etc/patina-relay/relay.toml serve
 ```
 
-`init` creates the identity key and prints its fingerprint. Patina pins this key: a relay with
-another key is refused before the access key leaves the device.
+`init` creates the identity key and prints its fingerprint and a one-time admin code. Patina pins
+this key: a relay with another key is refused before the access key leaves the device.
 
 ## Access: invitations and access keys
 
@@ -64,6 +67,20 @@ relay creates a missing state folder with mode 0700 and never changes an existin
 a folder that belongs to someone else or that others may read (mode other than 0700). systemd's
 `StateDirectoryMode=0700` and the container image already set it up that way; a folder made by
 hand needs `chmod 700`.
+
+## Admin code
+
+`init` prints a one-time **admin code** (25 characters, `ABCDE-FGHJK-MNPQR-STVWX-YZ012`, 125
+random bits) once. Entered in Patina (Settings → Remote access → the relay → Activate
+management), it makes that device the relay's first admin; the code is used up then. Case,
+spaces and dashes do not matter. The relay stores only a SHA-384 hash of it; wrong codes count
+as failed attempts for the brake.
+
+`patina-relay admin-code` issues a new code (an unused one stops working). It works while the
+relay runs. Whoever runs the relay can make themselves admin this way; the team log shows every
+admin who joined by code, so the other members see it.
+
+Until a code is used, the relay works as before (no management, nothing in `team/`).
 
 ## Three ways to run it
 
@@ -136,7 +153,7 @@ podman build -f relay/Containerfile -t patina-relay .
 opts="--read-only --cap-drop=all --security-opt=no-new-privileges \
   --security-opt seccomp=relay/seccomp.json \
   -v ./relay.toml:/etc/patina-relay/relay.toml:ro -v patina-relay-state:/var/lib/patina-relay"
-podman run --rm $opts patina-relay init          # once: the identity key
+podman run --rm $opts patina-relay init          # once: identity key and admin code
 podman run -d --name patina-relay $opts -p 7443:7443 patina-relay
 podman exec patina-relay patina-relay invite --name laptop
 ```
@@ -164,6 +181,28 @@ key or invitation) brake the client address: the answer comes only after a wait 
 each failure (`brake_base_secs` up to `brake_max_secs`), and for as long again the address gets
 no answer at all.
 
+Shared storage has its own limits in `[storage]`: `max_object_bytes` (one encrypted object,
+default 65536, at most 102400 because an object travels in one frame), `max_total_bytes` (all
+objects, default 256 MiB) and `max_objects_per_folder` (default 10000). A write beyond them is
+refused; nothing is dropped.
+
+## Backup and restore
+
+```sh
+patina-relay backup /srv/backup/relay.backup     # while the relay runs
+patina-relay restore /srv/backup/relay.backup    # relay stopped; --force to replace data
+```
+
+The backup is one file (mode 0600) with `store.json`, the team log, the approval queue and the
+encrypted objects, plus a SHA-384 checksum against damage. It does **not** contain the identity
+key (`identity.key`): keep a copy of it separately and safely. Without it a restored relay has
+another fingerprint, every device has to pin it again, and its team log no longer verifies.
+
+`restore` checks the whole file (known paths only, sizes, the team log) before it changes
+anything, then swaps the data in at once; the identity key stays as it is. It refuses a state
+folder that already holds invitations, access keys or team data unless `--force` is given, which
+replaces them (it never merges). The file format is described in `relay/src/backup.rs`.
+
 ## Protocol (outer layer)
 
 Specified in [Protocol: addressing and the relay](protocol.md#addressing-and-the-relay),
@@ -173,9 +212,9 @@ the device proves its access key. Each address belongs to a key of the device, s
 claim an address without its key, and a held address is taken over only by the same device
 (back from sleep or with a new access key). Frames are at most 128 KiB plus the envelope.
 
-Update the relay together with Patina: a relay before 2.0.0-beta.2 refuses the registrations of
-newer Patina versions (*malformed*). A newer relay still serves older Patina versions, but never
-lets their addresses be taken over (they wait for the old connection to time out).
+Update the relay together with Patina: Patina 2.3 and patina-relay 2.3 speak relay protocol 2.
+Older relays and older Patina versions (protocol 1) are refused both ways with a clear message
+("This relay speaks an older or newer protocol: update Patina and patina-relay together").
 
 ## Limits of the relay
 
