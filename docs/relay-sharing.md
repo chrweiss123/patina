@@ -40,13 +40,36 @@ offered to members who manage the folder.
 ## Keys
 
 Every folder has its own random key. Patina wraps it for each reader's storage key (a
-post-quantum hybrid key, its secret part in your keyring). New readers get the key, and the
-older keys this device holds, when somebody who manages the folder syncs or changes rights.
+post-quantum hybrid key, its secret part in your keyring). A key goes to a new reader only
+after a checked member clicks **Confirm device**, never on its own. Roles at the relay do not
+count for this, so an Admin made with the relay's admin code (possibly the relay's operator)
+gets no key either until a checked member confirms the device.
 
-**Admins made with the relay's admin code** never get a folder key automatically: whoever
-holds that code (possibly the relay's operator) could otherwise read every folder. The
-rights editor shows them with a warning and a "Give folder key" button; click it only if you
-know who this is.
+## New devices and confirming them
+
+Patina checks devices end to end, not through the relay. A member counts as checked on your
+device when it is:
+
+- **this device**;
+- a **paired device**: bound to one of your devices in Remote access → Devices that you
+  paired with the 8-digit comparison and set to Own device or Trusted;
+- **confirmed by** a member you already trust.
+
+Every other member is **not confirmed**. The rights editor and the Management devices list
+show this state next to each member's short fingerprint.
+
+When a member that is not confirmed, or has no key yet, may read a folder, the folder shows
+**New device with access: name · fingerprint**:
+
+- **Confirm device** is offered when the device is checked, you manage the folder and you
+  hold its key. Compare the fingerprint with the device's owner by phone or in person first.
+  Confirming hands it the keys of the folders you manage, and other members see that you
+  confirmed it.
+- For a device that is not confirmed, pair with it first, or ask a member who did.
+- **Not now** hides the notice until Patina restarts.
+
+If you are the first Admin and trust nobody yet, the library says so: pair your other devices
+or your colleagues' devices, then confirm them in the library.
 
 When a member loses read access (removed, blocked, rights changed), the folder gets a new
 key before anything new is written to it; the member who lost access does not get it.
