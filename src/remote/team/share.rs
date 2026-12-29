@@ -373,6 +373,29 @@ fn me(ctx: &Context) -> MemberId {
     MemberId(ctx.access_key.verifier())
 }
 
+/// The `FolderKey` action of `key` for `member`, wrapped for the storage key `member` has in
+/// `state` (the state the action is signed on, see `Run::act_if`).
+fn wrap(
+    state: &State,
+    key: &FolderKey,
+    folder: FolderId,
+    epoch: u32,
+    member: MemberId,
+) -> Result<Action> {
+    let public = state
+        .storage_key_of(&member)
+        .ok_or(ShareError::Team(Problem::Rule(TeamError::BadRecipient)))?;
+    let wrapped = crypto::wrap_folder_key(key, public, state.relay_fp(), &folder, epoch, &member)
+        .map_err(|_| ShareError::Crypto)?;
+    Ok(Action::FolderKey {
+        folder,
+        epoch,
+        recipient: member,
+        wrapped,
+        commit: None,
+    })
+}
+
 impl Run<'_, '_> {
     fn state(&self) -> Result<&State> {
         self.slot
@@ -391,28 +414,30 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    /// Appends `action` only while `still` holds for the verified state it is signed on (a
-    /// `Stale` answer means: sync, look again, sign again); `Ok(false)` when it no longer
-    /// holds — somebody else got there first.
+    /// Appends the action `build` makes from the verified state it is signed on; `Ok(false)`
+    /// when `build` makes none (`Ok(None)`: it no longer applies — somebody else got there
+    /// first). A `Stale` answer means: sync, look again, build and sign again — so the action
+    /// is always made from the state it goes in on (a wrap is for the recipient's storage key
+    /// in that state, never for one replaced meanwhile), and the relay appends it only on
+    /// exactly that log head.
     fn act_if(
         &mut self,
-        action: Action,
-        still: impl Fn(&State, &TrustSet) -> bool,
+        mut build: impl FnMut(&State, &TrustSet) -> Result<Option<Action>>,
     ) -> Result<bool> {
         for _ in 0..ledger::MAX_TRIES {
             ledger::refresh(self.slot, self.link, self.ctx)?;
             let trust = self.trust();
             let state = self.state()?;
-            if !still(state, &trust) {
+            let Some(action) = build(state, &trust)? else {
                 return Ok(false);
-            }
+            };
             let proposal = Proposal::sign_as_actor(
                 self.ctx.access_key,
                 state.relay_fp(),
                 state.next_seq(),
                 state.head(),
                 self.ctx.now,
-                action.clone(),
+                action,
             )
             .map_err(|_| ShareError::Team(Problem::Protocol))?;
             state
@@ -524,7 +549,9 @@ impl Run<'_, '_> {
     }
 
     /// Appends the wrap of `key` for `member` while `member` still may get it
-    /// ([`may_still_get`]) on the state it is signed on; otherwise nothing is appended.
+    /// ([`may_still_get`]) on the state it is signed on; otherwise nothing is appended. The
+    /// wrap is made on that state too ([`Self::act_if`]): for the storage key `member` has
+    /// there.
     fn give_key(
         &mut self,
         key: &FolderKey,
@@ -533,38 +560,16 @@ impl Run<'_, '_> {
         member: MemberId,
         to: To,
     ) -> Result<()> {
-        let action = self.wrap(key, folder, epoch, member)?;
-        // Another manager may have handed it over meanwhile: then nothing is left to do.
-        self.act_if(action, |s, trust| {
-            s.wrapped_key(&folder, epoch, &member).is_none()
-                && may_still_get(s, trust, &folder, &member, to)
+        self.act_if(|s, trust| {
+            // Another manager may have handed it over meanwhile: then nothing is left to do.
+            if s.wrapped_key(&folder, epoch, &member).is_some()
+                || !may_still_get(s, trust, &folder, &member, to)
+            {
+                return Ok(None);
+            }
+            wrap(s, key, folder, epoch, member).map(Some)
         })?;
         Ok(())
-    }
-
-    /// The `FolderKey` action of `key` for `member`.
-    fn wrap(
-        &self,
-        key: &FolderKey,
-        folder: FolderId,
-        epoch: u32,
-        member: MemberId,
-    ) -> Result<Action> {
-        let state = self.state()?;
-        let public = state
-            .storage_key_of(&member)
-            .ok_or(ShareError::Team(Problem::Rule(TeamError::BadRecipient)))?
-            .clone();
-        let wrapped =
-            crypto::wrap_folder_key(key, &public, state.relay_fp(), &folder, epoch, &member)
-                .map_err(|_| ShareError::Crypto)?;
-        Ok(Action::FolderKey {
-            folder,
-            epoch,
-            recipient: member,
-            wrapped,
-            commit: None,
-        })
     }
 
     /// Hands the current key (and the older ones this device can use) to `member`.
@@ -699,11 +704,17 @@ impl Run<'_, '_> {
         // The entry that starts the epoch goes in only on a log still at the old epoch: when
         // another manager rekeyed meanwhile, theirs counts (two keys for one epoch would
         // split the folder). The key is kept only once its epoch is in the log.
-        let mut start = self.wrap(&key, folder, new, first)?;
-        if let Action::FolderKey { commit, .. } = &mut start {
-            *commit = Some(crypto::key_commitment(&key, &relay_fp, &folder, new));
-        }
-        if !self.act_if(start, |s, _| s.current_epoch(&folder) == Some(old))? {
+        let started = self.act_if(|s, _| {
+            if s.current_epoch(&folder) != Some(old) {
+                return Ok(None);
+            }
+            let mut start = wrap(s, &key, folder, new, first)?;
+            if let Action::FolderKey { commit, .. } = &mut start {
+                *commit = Some(crypto::key_commitment(&key, &relay_fp, &folder, new));
+            }
+            Ok(Some(start))
+        })?;
+        if !started {
             return Ok(());
         }
         self.cache_own(&key, folder, new)?;
@@ -862,12 +873,14 @@ impl Run<'_, '_> {
         }
         let id = *patina_relay::codes::random::<16>();
         let key = FolderKey::generate().map_err(|_| ShareError::Crypto)?;
-        let name_sealed = crypto::seal_name(&key, &id, 0, name).map_err(|_| ShareError::Crypto)?;
+        let name_sealed =
+            crypto::seal_name(&key, &id, 0, 0, name).map_err(|_| ShareError::Crypto)?;
         let commit = crypto::key_commitment(&key, self.state()?.relay_fp(), &id, 0);
         self.act(Action::Folder {
             id,
             parent,
             epoch: 0,
+            name_rev: 0,
             name_sealed,
             commit: Some(commit),
         })?;
@@ -886,7 +899,7 @@ impl Run<'_, '_> {
         plaintext: Plaintext,
     ) -> Result<(String, bool)> {
         match self.put_once(folder, base, &plaintext)? {
-            None => Ok((plaintext.name, false)),
+            None => Ok((plaintext.name.clone(), false)),
             Some(_) => {
                 let name = conflict_name(&plaintext.name, self.ctx.now);
                 let copy = Plaintext {
@@ -942,13 +955,18 @@ impl Run<'_, '_> {
                 Some(b) => b,
                 None => (*patina_relay::codes::random::<16>(), 0),
             };
+            // A version at the end of the range (only a writer could have stored it) has no
+            // successor: the relay would refuse any.
+            let version = base_version
+                .checked_add(1)
+                .ok_or(ShareError::Team(Problem::Protocol))?;
             let envelope = Envelope::seal(
                 self.ctx.access_key,
                 &key,
                 &relay_fp,
                 folder,
                 object,
-                base_version + 1,
+                version,
                 epoch,
                 plaintext,
             )
@@ -1128,7 +1146,14 @@ impl Run<'_, '_> {
             .filter_map(|id| {
                 let folder = state.folder(&id)?;
                 let name = self.key(&id, folder.name_epoch).and_then(|k| {
-                    crypto::open_name(&k, &id, folder.name_epoch, &folder.name_sealed).ok()
+                    crypto::open_name(
+                        &k,
+                        &id,
+                        folder.name_epoch,
+                        folder.name_rev,
+                        &folder.name_sealed,
+                    )
+                    .ok()
                 });
                 let rights = state.effective_rights(me, &id);
                 let status = if state.may_read(me, &id).is_err() {

@@ -504,8 +504,9 @@ action ‖ actor_sig[4691] ‖ relay_sig[4691]` (at most 96 KiB, strict decoding
   SHA-384 of the entry without `relay_sig`.
 - Actions (tag): `Genesis` 1 (seq 0 only), `AdminByCode` 2, `Approve` 3, `SetRole` 4, `Block`
   5, `Unblock` 6, `Remove` 7, `SetFeatures` 8, `SetSettings` 9, `Invite` 10, `Withdraw` 11,
-  `StorageKey` 12, `Folder` 13, `Rights` 14, `FolderKey` 15, `Bind` 16. `Folder`
-  and `FolderKey` end with an optional key commitment (`0`, or `1` and 32 bytes; see below).
+  `StorageKey` 12, `Folder` 13, `Rights` 14, `FolderKey` 15, `Bind` 16. `Folder` is `id ‖
+  parent ‖ epoch u32 ‖ name_rev u32 ‖ sealed name`. `Folder` and `FolderKey` end with an
+  optional key commitment (`0`, or `1` and 32 bytes; see below).
 - Names (device names at approval, invitation labels; folder and object names inside the
   encryption) are 1–64 bytes of UTF-8 (object names up to 256) without control characters
   (Cc), without Unicode format characters (Cf: bidi controls such as U+202E and U+2066–U+2069,
@@ -532,8 +533,12 @@ what the rules forbid):
   folder, and on every folder below, whatever the member gains must be held by the actor there;
   only Admins change the rights of someone else who manages that folder already (effective
   `MANAGE` on the folder itself, explicit or inherited; so co-managers of a subfolder cannot
-  lock each other out). Creating a folder carries the key commitment of epoch 0; renames carry
-  none and seal the name with the current key.
+  lock each other out). Creating a folder carries the key commitment of epoch 0 and
+  `name_rev` 0. A rename carries no commitment, seals the name with the current key for
+  `name_rev` = the folder's current one + 1, and needs its actor to count in the folder with a
+  counting key of the current epoch got after its last loss of `READ` there (else
+  `NotAuthorized`): an admin by code or another manager without a genuine key cannot put an
+  older sealed name back.
 - `FolderKey` needs `MANAGE`; the recipient must be Active, have `READ` and a published
   `StorageKey`. Its epoch is the current one (a new reader), current + 1 (a new key), or older
   (history for a new reader); each (epoch, recipient) once. The entry that starts a new epoch
@@ -616,8 +621,9 @@ key without a new binding takes a member out of the set at once.
   object ‖ version ‖ epoch ‖ writer`; the plaintext `kind ‖ name ‖ body` is padded with zeros to a
   multiple of 256 bytes. The writer signs the envelope (context `patina-team-envelope-v1`, over
   `relay_fp ‖ folder ‖ object ‖ version ‖ epoch ‖ writer ‖ sealed`) with its access key.
-- Folder name: key and `aad` from `"patina-team-name-v1" ‖ folder ‖ epoch`, the name padded to 64
-  bytes.
+- Folder name: key and `aad` from `"patina-team-name-v1" ‖ folder ‖ epoch ‖ name_rev`, the name
+  padded to 64 bytes. With the revision in it, a sealed name opens only at the place in the
+  folder's history it was made for; an older one put back does not open (shown as no name).
 - Binding: the device key's hybrid signature (Ed25519 + ML-DSA-87, the key paired devices pin),
   context `patina-team-bind-v1`, over `relay_fp ‖ member ‖ SHA-384("patina-team-storage-key-v1"
   ‖ storage key)`. The device key itself is never in the log, so the relay cannot link a member

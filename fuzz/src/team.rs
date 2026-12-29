@@ -107,6 +107,11 @@ fn action(state: &State, op: u8, x: u8, y: u8) -> Action {
             id: f(x),
             parent: (y % 5 != 4).then(|| f(y)),
             epoch: 0,
+            // A creation is revision 0, a rename the next one (mostly right, sometimes not).
+            name_rev: state
+                .folder(&f(x))
+                .map_or(0, |f| f.name_rev.wrapping_add(1))
+                .wrapping_add(u32::from(x & 0x40 != 0)),
             name_sealed: vec![0; SEALED_NAME_LEN],
             // A creation commits to its key, a rename does not (mostly right, sometimes not).
             commit: (state.folder(&f(x)).is_none() != (y & 0x80 != 0)).then_some([y; 32]),

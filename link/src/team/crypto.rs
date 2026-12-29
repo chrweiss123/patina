@@ -9,13 +9,18 @@
 //! - Object: `k = HKDF-SHA-512(salt = "", ikm = folder key, info = "patina-team-object-v1" ||
 //!   folder || object)`, random 192-bit nonce per encryption, `aad = folder || object ||
 //!   version || epoch || writer`; the writer signs the whole envelope with its access key.
-//! - Name: like an object with `info = aad = "patina-team-name-v1" || folder || epoch`, the
-//!   name padded to 64 bytes (the length does not show).
+//! - Name: like an object with `info = aad = "patina-team-name-v1" || folder || epoch ||
+//!   name_rev`, the name padded to 64 bytes (the length does not show). `name_rev` is the
+//!   name's revision in the log (0 at creation, + 1 per rename), so a sealed name opens only
+//!   at the place in the folder's history it was made for: an older name put in the log again
+//!   (by anyone who may rename, also without the key) does not open.
 //!
 //! Random 192-bit nonces never repeat in practice (XChaCha20's purpose), so no counter state
-//! is needed across devices. Every key and plaintext is wiped when dropped.
+//! is needed across devices. Every key and every plaintext (object bodies and names) is
+//! wiped when dropped; a folder name is wiped inside [`open_name`], the returned `String` is
+//! for display.
 
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::entry::sign_with_access;
 use super::types::{
@@ -174,31 +179,43 @@ pub fn unwrap_folder_key(
     Ok(FolderKey::from_bytes(bytes))
 }
 
-fn name_info(folder: &FolderId, epoch: u32) -> Vec<u8> {
+fn name_info(folder: &FolderId, epoch: u32, name_rev: u32) -> Vec<u8> {
     let mut w = Writer::new();
-    w.raw(NAME_LABEL).raw(folder).u32(epoch);
+    w.raw(NAME_LABEL).raw(folder).u32(epoch).u32(name_rev);
     w.finish()
 }
 
-/// Seals a folder name (at most 64 bytes) with the folder key of `epoch`: always
-/// [`SEALED_NAME_LEN`] bytes.
-pub fn seal_name(key: &FolderKey, folder: &FolderId, epoch: u32, name: &str) -> Result<Vec<u8>> {
+/// Seals a folder name (at most 64 bytes) with the folder key of `epoch` for the name's
+/// revision `name_rev` (`Action::Folder`): always [`SEALED_NAME_LEN`] bytes.
+pub fn seal_name(
+    key: &FolderKey,
+    folder: &FolderId,
+    epoch: u32,
+    name_rev: u32,
+    name: &str,
+) -> Result<Vec<u8>> {
     if !super::types::valid_name(name) {
         return Err(Error::Malformed("folder name"));
     }
     let mut padded = Zeroizing::new([0u8; 1 + MAX_NAME_LEN]);
     padded[0] = name.len() as u8;
     padded[1..=name.len()].copy_from_slice(name.as_bytes());
-    let info = name_info(folder, epoch);
+    let info = name_info(folder, epoch, name_rev);
     xseal(&key.derive(&info), &info, padded.as_ref())
 }
 
-/// Opens [`seal_name`].
-pub fn open_name(key: &FolderKey, folder: &FolderId, epoch: u32, sealed: &[u8]) -> Result<String> {
+/// Opens [`seal_name`]; fails on a name sealed for another folder, epoch or revision.
+pub fn open_name(
+    key: &FolderKey,
+    folder: &FolderId,
+    epoch: u32,
+    name_rev: u32,
+    sealed: &[u8],
+) -> Result<String> {
     if sealed.len() != SEALED_NAME_LEN {
         return Err(Error::Decrypt);
     }
-    let info = name_info(folder, epoch);
+    let info = name_info(folder, epoch, name_rev);
     let padded = xopen(&key.derive(&info), &info, sealed)?;
     let len = usize::from(padded[0]);
     if len > MAX_NAME_LEN || padded[1 + len..].iter().any(|&b| b != 0) {
@@ -224,7 +241,7 @@ pub enum Kind {
     Other = 3,
 }
 
-/// The plaintext of an object; the body is wiped when dropped.
+/// The plaintext of an object; the name and the body are wiped when dropped.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Plaintext {
     /// What it is.
@@ -233,6 +250,13 @@ pub struct Plaintext {
     pub name: String,
     /// The content.
     pub body: Zeroizing<Vec<u8>>,
+}
+
+impl Drop for Plaintext {
+    fn drop(&mut self) {
+        // The name is plaintext too (the body wipes itself).
+        self.name.zeroize();
+    }
 }
 
 impl std::fmt::Debug for Plaintext {

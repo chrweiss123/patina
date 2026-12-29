@@ -329,7 +329,8 @@ impl TestRelay {
                 id,
                 parent: None,
                 epoch: 0,
-                name_sealed: seal_name(&key, &id, 0, name).unwrap(),
+                name_rev: 0,
+                name_sealed: seal_name(&key, &id, 0, 0, name).unwrap(),
                 commit: Some(key_commitment(&key, &self.fp, &id, 0)),
             },
         );
@@ -674,7 +675,7 @@ fn shared_folders_with_rights_keys_conflicts_and_rekey() {
         unwrap_folder_key(wrapped, b.storage.as_ref().unwrap(), &relay.fp, &f, 0, &bid).unwrap();
     assert_eq!(kb.as_bytes(), k0.as_bytes());
     let name = &state.folder(&f).unwrap().name_sealed;
-    assert_eq!(open_name(&kb, &f, 0, name).unwrap(), "Runbooks");
+    assert_eq!(open_name(&kb, &f, 0, 0, name).unwrap(), "Runbooks");
     let o1: ObjectId = [5; 16];
     let env = relay.seal(&b, &kb, f, o1, 1, 0, b"kubectl rollout restart");
     assert_eq!(put(&mut b, env.clone(), 0), Reply::Stored { version: 1 });
@@ -805,7 +806,8 @@ fn shared_folders_with_rights_keys_conflicts_and_rekey() {
                 id: [3; 16],
                 parent: None,
                 epoch: 0,
-                name_sealed: seal_name(&kb, &[3; 16], 0, "mine").unwrap(),
+                name_rev: 0,
+                name_sealed: seal_name(&kb, &[3; 16], 0, 0, "mine").unwrap(),
                 commit: Some(key_commitment(&kb, &relay.fp, &[3; 16], 0)),
             }
         ),
@@ -1218,7 +1220,8 @@ fn managed_folders(relay: &TestRelay, admin: &mut Dev, managers: &[MemberId]) ->
                     id: f,
                     parent: None,
                     epoch: 0,
-                    name_sealed: seal_name(&key, &f, 0, "fill").unwrap(),
+                    name_rev: 0,
+                    name_sealed: seal_name(&key, &f, 0, 0, "fill").unwrap(),
                     commit: Some(key_commitment(&key, &relay.fp, &f, 0)),
                 },
             );

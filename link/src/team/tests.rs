@@ -124,6 +124,7 @@ fn folder(id: FolderId, parent: Option<FolderId>) -> Action {
         id,
         parent,
         epoch: 0,
+        name_rev: 0,
         name_sealed: vec![0; SEALED_NAME_LEN],
         commit: Some([0; 32]),
     }
@@ -719,12 +720,18 @@ fn folders_and_rights_inherit_and_override() {
     let (mut t, a, b, c) = team3();
     assert_eq!(t.act(&b, folder(ROOT, None)), Err(TeamError::NotAuthorized));
     t.act(&a, folder(ROOT, None)).unwrap();
-    // The same id again is a rename (MANAGE on it), without a key commitment.
+    // The same id again is a rename (MANAGE on it), without a key commitment, for the next
+    // revision of the name.
     let mut rename_root = folder(ROOT, None);
-    if let Action::Folder { commit, .. } = &mut rename_root {
+    if let Action::Folder {
+        commit, name_rev, ..
+    } = &mut rename_root
+    {
         *commit = None;
+        *name_rev = 1;
     }
     t.act(&a, rename_root).unwrap();
+    assert_eq!(t.state.folder(&ROOT).unwrap().name_rev, 1);
     assert_eq!(
         t.act(&a, folder(SUB, Some([9; 16]))),
         Err(TeamError::UnknownFolder)
@@ -756,17 +763,26 @@ fn folders_and_rights_inherit_and_override() {
     assert_eq!(t.state.effective_rights(&id(&b), &SUBSUB), Rights::MANAGE);
     assert_eq!(t.act(&a, rights(SUB, &b, None)), Err(TeamError::NoChange));
     // Renaming keeps the parent and uses the current epoch.
-    let rename = |epoch, commit| Action::Folder {
+    let rename = |epoch, name_rev, commit| Action::Folder {
         id: SUB,
         parent: Some(ROOT),
         epoch,
+        name_rev,
         name_sealed: vec![0; SEALED_NAME_LEN],
         commit,
     };
     // A rename carries no key commitment.
     assert_eq!(t.act(&b, folder(SUB, Some(ROOT))), Err(TeamError::Invalid));
-    t.act(&b, rename(0, None)).unwrap();
-    assert_eq!(t.act(&b, rename(1, None)), Err(TeamError::BadEpoch));
+    assert_eq!(
+        t.act(&b, rename(0, 1, Some([0; 32]))),
+        Err(TeamError::Invalid)
+    );
+    // ... and is for the next revision of the name, no other.
+    assert_eq!(t.act(&b, rename(0, 0, None)), Err(TeamError::Invalid));
+    assert_eq!(t.act(&b, rename(0, 2, None)), Err(TeamError::Invalid));
+    t.act(&b, rename(0, 1, None)).unwrap();
+    assert_eq!(t.act(&b, rename(0, 1, None)), Err(TeamError::Invalid));
+    assert_eq!(t.act(&b, rename(1, 2, None)), Err(TeamError::BadEpoch));
     assert_eq!(t.act(&b, folder(SUB, None)), Err(TeamError::FolderExists));
     // New folders start at epoch 0.
     assert_eq!(
@@ -776,6 +792,7 @@ fn folders_and_rights_inherit_and_override() {
                 id: [8; 16],
                 parent: None,
                 epoch: 1,
+                name_rev: 0,
                 name_sealed: vec![0; SEALED_NAME_LEN],
                 commit: Some([0; 32]),
             }
@@ -790,6 +807,7 @@ fn folders_and_rights_inherit_and_override() {
                 id: [8; 16],
                 parent: None,
                 epoch: 0,
+                name_rev: 0,
                 name_sealed: vec![0; SEALED_NAME_LEN],
                 commit: None,
             }
@@ -1193,16 +1211,102 @@ fn plaintexts_are_padded_and_strict() {
 #[test]
 fn folder_names_are_sealed_with_a_fixed_length() {
     let k = FolderKey::generate().unwrap();
-    let short = seal_name(&k, &ROOT, 0, "SOC").unwrap();
-    let long = seal_name(&k, &ROOT, 0, &"N".repeat(MAX_NAME_LEN)).unwrap();
+    let short = seal_name(&k, &ROOT, 0, 0, "SOC").unwrap();
+    let long = seal_name(&k, &ROOT, 0, 0, &"N".repeat(MAX_NAME_LEN)).unwrap();
     assert_eq!(short.len(), SEALED_NAME_LEN);
     assert_eq!(long.len(), SEALED_NAME_LEN);
-    assert_eq!(open_name(&k, &ROOT, 0, &short).unwrap(), "SOC");
-    assert!(open_name(&k, &ROOT, 1, &short).is_err());
-    assert!(open_name(&k, &SUB, 0, &short).is_err());
-    assert!(open_name(&FolderKey::generate().unwrap(), &ROOT, 0, &short).is_err());
-    assert!(seal_name(&k, &ROOT, 0, "").is_err());
-    assert!(seal_name(&k, &ROOT, 0, &"N".repeat(MAX_NAME_LEN + 1)).is_err());
+    assert_eq!(open_name(&k, &ROOT, 0, 0, &short).unwrap(), "SOC");
+    assert!(open_name(&k, &ROOT, 1, 0, &short).is_err());
+    assert!(open_name(&k, &ROOT, 0, 1, &short).is_err());
+    assert!(open_name(&k, &SUB, 0, 0, &short).is_err());
+    assert!(open_name(&FolderKey::generate().unwrap(), &ROOT, 0, 0, &short).is_err());
+    assert!(seal_name(&k, &ROOT, 0, 0, "").is_err());
+    assert!(seal_name(&k, &ROOT, 0, 0, &"N".repeat(MAX_NAME_LEN + 1)).is_err());
+}
+
+/// P29 bug hunt A, L1: an older sealed folder name cannot come back. The operator's admin by
+/// code (MANAGE everywhere, no key) and any manager nobody confirmed in the folder may not
+/// rename at all; whoever may and puts an older sealed name back gets one that does not open
+/// (the revision is part of the name's key and AAD), so it shows as invalid, never as the old
+/// name.
+#[test]
+fn an_old_sealed_folder_name_cannot_be_replayed() {
+    let (mut t, a, b, _c) = team3();
+    let fp = *t.state.relay_fp();
+    let k = FolderKey::generate().unwrap();
+    let created = seal_name(&k, &ROOT, 0, 0, "Old name").unwrap();
+    t.act(
+        &a,
+        Action::Folder {
+            id: ROOT,
+            parent: None,
+            epoch: 0,
+            name_rev: 0,
+            name_sealed: created.clone(),
+            commit: Some(key_commitment(&k, &fp, &ROOT, 0)),
+        },
+    )
+    .unwrap();
+    let rename = |name_rev, name_sealed| Action::Folder {
+        id: ROOT,
+        parent: None,
+        epoch: 0,
+        name_rev,
+        name_sealed,
+        commit: None,
+    };
+    let current = seal_name(&k, &ROOT, 0, 1, "Prod – current").unwrap();
+    t.act(&a, rename(1, current.clone())).unwrap();
+    let shown = |t: &Team| {
+        let f = t.state.folder(&ROOT).unwrap();
+        open_name(&k, &ROOT, f.name_epoch, f.name_rev, &f.name_sealed)
+    };
+    assert_eq!(shown(&t).unwrap(), "Prod – current");
+
+    // The operator's admin by code manages every folder but counts in none: no rename.
+    let op = key();
+    t.run(&op, Action::AdminByCode, true).unwrap();
+    assert!(t
+        .state
+        .effective_rights(&id(&op), &ROOT)
+        .contains(Rights::MANAGE));
+    for rev in [0, 1, 2] {
+        assert_eq!(
+            t.act(&op, rename(rev, created.clone())),
+            Err(TeamError::NotAuthorized)
+        );
+    }
+    // Neither a manager nobody confirmed here.
+    t.act(&a, rights(ROOT, &b, Some(Rights::MANAGE))).unwrap();
+    assert_eq!(
+        t.act(&b, rename(2, created.clone())),
+        Err(TeamError::NotAuthorized)
+    );
+    assert_eq!(shown(&t).unwrap(), "Prod – current");
+
+    // Whoever may rename and puts an older sealed name back – at the only revision the log
+    // takes – gets a name that does not open: shown as invalid, not as the old name.
+    t.act(&a, rename(2, created.clone())).unwrap();
+    assert!(shown(&t).is_err());
+    t.act(&a, rename(3, current)).unwrap();
+    assert!(shown(&t).is_err());
+
+    // A manager confirmed here (a counting wrap) renames; once it lost READ it no longer
+    // does, also with its rights given back.
+    t.act(&b, skey()).unwrap();
+    t.act(&a, fkey(ROOT, 0, &b)).unwrap();
+    t.act(&b, rename(4, seal_name(&k, &ROOT, 0, 4, "Prod").unwrap()))
+        .unwrap();
+    assert_eq!(shown(&t).unwrap(), "Prod");
+    t.act(&a, rights(ROOT, &b, Some(Rights::NONE))).unwrap();
+    t.act(&a, rights(ROOT, &b, Some(Rights::MANAGE))).unwrap();
+    assert_eq!(
+        t.act(&b, rename(5, seal_name(&k, &ROOT, 0, 5, "Mine").unwrap())),
+        Err(TeamError::NotAuthorized)
+    );
+    // The relay and every client fold the same.
+    let client = verify_chain(&t.relay_public(), &t.log).unwrap();
+    assert_eq!(client.folders(), t.state.folders());
 }
 
 // ---- admin code -------------------------------------------------------------------------
@@ -1429,7 +1533,8 @@ fn a_removed_member_cannot_read_new_objects() {
             id: ROOT,
             parent: None,
             epoch: 0,
-            name_sealed: seal_name(&k0, &ROOT, 0, "Ops").unwrap(),
+            name_rev: 0,
+            name_sealed: seal_name(&k0, &ROOT, 0, 0, "Ops").unwrap(),
             commit: Some(key_commitment(&k0, &fp, &ROOT, 0)),
         },
     )
@@ -1468,7 +1573,7 @@ fn a_removed_member_cannot_read_new_objects() {
         assert_eq!(got.as_bytes(), k0.as_bytes());
         let f = t.state.folder(&ROOT).unwrap();
         assert_eq!(
-            open_name(&got, &ROOT, f.name_epoch, &f.name_sealed).unwrap(),
+            open_name(&got, &ROOT, f.name_epoch, f.name_rev, &f.name_sealed).unwrap(),
             "Ops"
         );
     }
@@ -1674,6 +1779,7 @@ fn storage_keys_and_lengths() {
         id: SUB,
         parent: None,
         epoch: 0,
+        name_rev: 0,
         name_sealed: vec![0; SEALED_NAME_LEN - 1],
         commit: Some([0; 32]),
     };
