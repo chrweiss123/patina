@@ -28,9 +28,10 @@ keep answering with the element list of API 4. Move to API 5 when you want the l
    list item. Nothing else changes for a plugin that stays on API 4. The module `layout` has
    the builder: `Node::row([...])`, `Node::text("db-01").bold()`, `List::new("alarms")`,
    `Response::layout(tree)`, `Response::update(vec![...])`. [With the Rust SDK](layout.md#with-the-rust-sdk)
-7. **Check it:** `patina --check-plugin` checks the tree of your sidebar's `open` like Patina
-   does. A repository entry of an API 5 plugin gets `min_patina` 2.3.1, so older Patina
-   versions do not offer it.
+7. **Check it:** `patina --check-plugin` and `patina --plugin-tool pack`/`index`/`verify` know
+   API 5; test your trees with `cargo test` against the JSON (as the example does). A
+   repository entry of an API 5 plugin gets `min_patina` 2.3.1, so older Patina versions do
+   not offer it.
 
 ## What stays
 
