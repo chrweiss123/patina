@@ -153,4 +153,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Copied. The clipboard history does not keep values of the vault.",
         "Kopiert. Der Zwischenablage-Verlauf behält keine Werte aus dem Tresor.",
     ),
+    // The password filler (password.rs, password_app.rs)
+    ("Vault: {name}", "Tresor: {name}"),
+    (
+        "The vault no longer holds this entry.",
+        "Der Tresor enthält diesen Eintrag nicht mehr.",
+    ),
 ];

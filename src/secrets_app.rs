@@ -108,34 +108,6 @@ fn entry_again(entry: &secrets::Entry) -> NewEntry {
     }
 }
 
-/// The host of a "where used" reference, if it names one: `user@host`, `ssh://user@host:22`,
-/// `host`. Used for the password filler and presentation mode.
-pub(crate) fn reference_target(reference: &str) -> Option<(Option<&str>, &str)> {
-    let rest = reference.trim();
-    // A phrase ("backup job") names no host.
-    if rest.contains(char::is_whitespace) {
-        return None;
-    }
-    let rest = rest.split_once("://").map_or(rest, |(_, rest)| rest);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let (user, host) = match authority.rsplit_once('@') {
-        Some((user, host)) => (Some(user), host),
-        None => (None, authority),
-    };
-    let host = match host.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or(""),
-        None => host.rsplit_once(':').map_or(host, |(name, port)| {
-            if port.bytes().all(|b| b.is_ascii_digit()) {
-                name
-            } else {
-                host
-            }
-        }),
-    };
-    let user = user.filter(|user| crate::hosts::validate_user(user));
-    crate::hosts::validate_host(host).then_some((user, host))
-}
-
 impl App {
     /// What the "Secrets" page shows of the vault now.
     pub(crate) fn secrets_page_refresh(&mut self) {
@@ -474,7 +446,7 @@ impl App {
             for (_, entry) in vault.entries() {
                 users.extend(entry.user().map(str::to_owned));
                 for reference in entry.used_in() {
-                    if let Some((user, host)) = reference_target(reference) {
+                    if let Some((user, host)) = crate::password::reference_target(reference) {
                         hosts.push(host.to_owned());
                         users.extend(user.map(str::to_owned));
                     }
@@ -716,22 +688,6 @@ mod tests {
         assert!(!app.secrets.is_unlocked());
         unlock(&mut app, "new horse battery");
         assert!(app.secrets.is_unlocked());
-    }
-
-    #[test]
-    fn references_name_their_host() {
-        assert_eq!(
-            reference_target("admin@db.example.com"),
-            Some((Some("admin"), "db.example.com"))
-        );
-        assert_eq!(
-            reference_target("ssh://root@[2001:db8::1]:22/x"),
-            Some((Some("root"), "2001:db8::1"))
-        );
-        assert_eq!(reference_target("web01:2222"), Some((None, "web01")));
-        assert_eq!(reference_target("backup job"), None);
-        assert_eq!(reference_target(""), None);
-        assert_eq!(reference_target("bad;host"), None);
     }
 
     #[test]
