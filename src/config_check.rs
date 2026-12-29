@@ -167,4 +167,27 @@ mod tests {
             .collect();
         assert_eq!(names.len(), 2, "{names:?}");
     }
+
+    #[test]
+    fn the_settings_of_2_3_are_checked_too() {
+        let temp = TempDir::new();
+        let config = temp.0.join("patina/config.toml");
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        let good = "version = 1\n[terminal]\nlink_modifier = \"off\"\nfiles_follow = true\n\
+                    [notifications]\nagents = true\nagent_quiet_secs = 0\n";
+        fs::write(&config, good).unwrap();
+        assert_eq!(notices(&config, None), Vec::<String>::new());
+        let bad = "version = 1\n[terminal]\nlink_modifier = \"shift\"\n\
+                   [notifications]\nagent_quiet_secs = \"soon\"\n";
+        fs::write(&config, bad).unwrap();
+        let found = notices(&config, None);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found[0].contains("terminal.link_modifier"), "{found:?}");
+        assert!(
+            found[1].contains("notifications.agent_quiet_secs"),
+            "{found:?}"
+        );
+        // Still read only.
+        assert_eq!(fs::read_to_string(&config).unwrap(), bad);
+    }
 }

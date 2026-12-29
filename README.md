@@ -189,7 +189,8 @@ A short tour: [First steps](docs/getting-started.md). More in
 - **Comfort** (2.0): [workspaces](docs/workspaces.md),
   [presentation mode](docs/presentation-mode.md), a [job overview](docs/job-overview.md),
   [Git info](docs/git-info.md) with a GitHub plugin, a
-  [file browser](docs/file-browser.md) over SFTP and a [host cockpit](docs/host-cockpit.md)
+  [file browser](docs/file-browser.md) over SFTP that follows the pane's folder (2.3) and a
+  [host cockpit](docs/host-cockpit.md)
 - **Clipboard history** (2.1): Patina's own recent copies, in memory only,
   without secrets – [Clipboard history](docs/clipboard-history.md)
 - **Team library** (2.0): snippets, runbooks, host lists, rules and host info shared
@@ -213,6 +214,11 @@ A short tour: [First steps](docs/getting-started.md). More in
 - **Own relay** (2.0): `patina-relay` connects your devices across NAT on
   its own port with post-quantum TLS, behind a reverse proxy or only inside
   WireGuard; it forwards only ciphertext – [Relay](docs/relay.md)
+- **Relay management and sharing** (2.3): approve, block and invite devices
+  of your relay in Patina, with roles and a signed log every member checks;
+  share snippets and runbooks in end-to-end encrypted folders on the relay –
+  [Relay management](docs/relay-management.md),
+  [Sharing over a relay](docs/relay-sharing.md)
 - **Live sharing** (2.0): show a pane to your devices or a guest, view
   only unless you allow typing; the emergency stop ends all remote access at
   once – [Live sharing](docs/sharing.md)
@@ -220,8 +226,13 @@ A short tour: [First steps](docs/getting-started.md). More in
   [password filler](docs/password-filler.md), [drag and drop](docs/drag-and-drop.md),
   [serial consoles](docs/serial-console.md), [mosh and telnet](docs/connection-types.md)
 - **Commands:** command blocks, notifications for long commands, the prompt's
-  `user@host` highlighted – [Command blocks](docs/command-blocks.md),
+  `user@host` highlighted, two outputs compared side by side (2.3) –
+  [Command blocks](docs/command-blocks.md),
+  [Compare outputs](docs/command-blocks.md#compare-outputs),
   [Notifications](docs/notifications.md), [user@host](docs/user-host.md)
+- **Coding agents** (2.3): claude, codex, aider, gemini and others in a pane;
+  a mark when one waits for you, and after a restart its resume command on a
+  click – [Coding agents](docs/coding-agents.md)
 - **Input editor:** a text field for the command line with mouse, several
   lines, shell colours, suggestions and a history per host –
   [Input editor](docs/input-editor.md)
@@ -260,7 +271,9 @@ A short tour: [First steps](docs/getting-started.md). More in
   computer – [Settings](docs/settings.md),
   [Configuration file](docs/configuration.md),
   [Export and import](docs/export-import.md)
-- **Help:** [FAQ](docs/faq.md), [Troubleshooting](docs/troubleshooting.md), [Known limits](docs/known-limits.md)
+- **Help:** [FAQ](docs/faq.md), [Troubleshooting](docs/troubleshooting.md), [Known limits](docs/known-limits.md),
+  and a [tool check](docs/troubleshooting.md#a-feature-does-not-work-the-tool-check) (2.3)
+  that shows which programs Patina's features need
 
 All pages: the handbook in [docs/](docs/README.md), online at
 <https://chrweiss123.github.io/patina/docs/>.
@@ -273,8 +286,8 @@ requests to the servers you approved at install, for plugin repositories (the
 official one and those you or your administrator added: only when you press
 Fetch or Check, install or update from one, or turn on the daily check), for
 team libraries over git and wiki uploads (only on your click, only to the
-addresses you entered), for the AI providers you set up (off by default), for remote access and live sharing (only through the
-relays you registered or your administrator preset, and the direct path on
+addresses you entered), for the AI providers you set up (off by default), for remote access, live sharing,
+relay management and sharing over a relay (only through the relays you registered or your administrator preset, and the direct path on
 the addresses you approved; end to end encrypted), and for the connections and
 tunnels you start. Patina itself never sends screen contents anywhere, except
 a pane you share, to the devices you share it with. Clipboard
