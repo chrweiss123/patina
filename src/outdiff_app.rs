@@ -183,13 +183,15 @@ impl App {
     }
 
     pub(crate) fn outdiff_message(&mut self, message: Msg) -> Task<Message> {
+        // The copy is built from the sides masked as whole texts while presentation mode is on.
+        let masker = self.present_masker_shared();
         let Some(state) = self.w.outdiff.as_mut() else {
             return Task::none();
         };
         match message {
             Msg::Close => return self.close_outdiff(),
             Msg::CopyUnified => {
-                let text = state.unified();
+                let text = state.unified(masker.as_deref());
                 if text.is_empty() {
                     return Task::none();
                 }

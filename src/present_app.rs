@@ -106,6 +106,11 @@ impl App {
         self.present.masker.as_deref().filter(|_| self.present.on)
     }
 
+    /// [`App::present_masker`] as a shared handle, to keep while the window state is borrowed.
+    pub(crate) fn present_masker_shared(&self) -> Option<Rc<Masker>> {
+        self.present.masker.clone().filter(|_| self.present.on)
+    }
+
     /// Before a window's view is built: its widgets mask while the mode is on (see
     /// `present_view.rs`).
     pub(crate) fn present_view_begin(&self) {
