@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Relay management in the running window: one [`Slot`] per registered relay, the jobs that
+//! sync it or send a change (off the UI thread, each on its own short connection), and the
+//! snapshots for the settings page.
+//!
+//! A job takes the relay's slot out, works on it and hands it back with [`Msg`]; meanwhile the
+//! page keeps showing the last snapshot as busy and refuses a second click.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use iced::Task;
+use patina_link::AccessKey;
+
+use super::keys::TeamKeys;
+use super::ledger::{self, Context, Problem, Slot};
+use super::page::Request;
+use super::transport::{Connector, RelayConnector};
+use super::view::Snapshot;
+use crate::remote::paths::access::AccessStore;
+use crate::remote::paths::client::LinkError;
+use crate::remote::paths::relays::Relay;
+use crate::{App, Message};
+
+/// A slot travelling back from its job.
+#[derive(Clone)]
+pub struct Returned(Arc<Mutex<Option<Slot>>>);
+
+impl std::fmt::Debug for Returned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Returned(..)")
+    }
+}
+
+/// A finished job: the relay's name and its slot.
+pub type Msg = (String, Returned);
+
+/// What a job does.
+#[derive(Clone, Debug)]
+pub enum Job {
+    Sync,
+    Activate(zeroize::Zeroizing<String>),
+    Act(patina_link::team::Action),
+    Invite { name: String, uses: u32, days: u32 },
+}
+
+/// The management of every registered relay.
+pub struct Manager {
+    slots: BTreeMap<String, Slot>,
+    pub(crate) connector: Arc<dyn Connector>,
+    pub(crate) keys: Arc<dyn TeamKeys>,
+    /// The folder of the cache files (`None`: no cache, e.g. in tests).
+    pub(crate) cache: Option<PathBuf>,
+}
+
+impl Default for Manager {
+    fn default() -> Self {
+        Self {
+            slots: BTreeMap::new(),
+            connector: Arc::new(RelayConnector),
+            keys: super::keys::session_keys(),
+            cache: crate::logging::state_dir().map(|d| d.join("team")),
+        }
+    }
+}
+
+impl Manager {
+    /// The snapshot of a relay for the page.
+    pub fn snapshot(&self, relay: &str) -> Snapshot {
+        self.slots.get(relay).map(Snapshot::of).unwrap_or_default()
+    }
+
+    /// The slot of a relay (for other parts that use the verified state, e.g. the team
+    /// library).
+    #[allow(dead_code, reason = "the team library builds on it")]
+    pub fn slot(&self, relay: &str) -> Option<&Slot> {
+        self.slots.get(relay)
+    }
+
+    /// Starts `job` for `relay` unless one runs; `None` when busy.
+    pub fn start(
+        &mut self,
+        relay: Relay,
+        store: Arc<dyn AccessStore>,
+        job: Job,
+    ) -> Option<impl FnOnce() -> Msg + Send + 'static> {
+        let slot = self.slots.entry(relay.name.clone()).or_default();
+        if slot.busy {
+            return None;
+        }
+        slot.invitation = None;
+        let mut work = slot.clone();
+        slot.busy = true;
+        work.busy = false;
+        let connector = Arc::clone(&self.connector);
+        let keys = Arc::clone(&self.keys);
+        let cache = self.cache.clone();
+        Some(move || {
+            let result = run(&mut work, &relay, &*connector, &*store, &*keys, cache, job);
+            work.problem = result.err();
+            (relay.name, Returned(Arc::new(Mutex::new(Some(work)))))
+        })
+    }
+
+    /// A job came back.
+    pub fn finished(&mut self, relay: &str, returned: &Returned) {
+        match returned.0.lock().ok().and_then(|mut s| s.take()) {
+            Some(slot) => {
+                self.slots.insert(relay.to_owned(), slot);
+            }
+            // The job died: the slot is usable again, as it was.
+            None => {
+                if let Some(slot) = self.slots.get_mut(relay) {
+                    slot.busy = false;
+                }
+            }
+        }
+    }
+
+    /// Forgets a removed relay (its keyring item and cache are deleted by the caller).
+    pub fn forget(&mut self, relay: &str) {
+        self.slots.remove(relay);
+    }
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// The job itself (blocking: network and keyring).
+fn run(
+    slot: &mut Slot,
+    relay: &Relay,
+    connector: &dyn Connector,
+    store: &dyn AccessStore,
+    keys: &dyn TeamKeys,
+    cache: Option<PathBuf>,
+    job: Job,
+) -> Result<(), Problem> {
+    let credentials = store
+        .get(&relay.fingerprint, true)
+        .map_err(|e| Problem::Keyring(e.message()))?
+        .ok_or(Problem::Link(LinkError::NoAccessKey))?;
+    let access_key = AccessKey::from_code(&credentials.access_key)
+        .ok_or(Problem::Link(LinkError::NoAccessKey))?;
+    let mut link = connector.open(relay, &access_key)?;
+    let ctx = Context {
+        relay: &relay.fingerprint,
+        access_key: &access_key,
+        keys,
+        cache: cache.as_deref(),
+        now: now(),
+        ask: true,
+    };
+    match job {
+        Job::Sync => ledger::sync(slot, &mut *link, &ctx),
+        Job::Activate(code) => ledger::activate(slot, &mut *link, &ctx, &code),
+        Job::Act(action) => ledger::act(slot, &mut *link, &ctx, action, None),
+        Job::Invite { name, uses, days } => {
+            let valid = u64::from(days) * 86_400;
+            let code = ledger::invite(slot, &mut *link, &ctx, &name, uses, valid)?;
+            let line = super::view::invitation_line(relay, &code);
+            slot.invitation = Some(zeroize::Zeroizing::new(line));
+            Ok(())
+        }
+    }
+}
+
+impl App {
+    /// A request of the "Management" section.
+    pub(crate) fn remote_team_request(&mut self, request: Request) -> Task<Message> {
+        let (name, job) = match request {
+            Request::Sync(name) => (name, Job::Sync),
+            Request::Activate { relay, code } => (relay, Job::Activate(code)),
+            Request::Act { relay, action } => (relay, Job::Act(action)),
+            Request::Invite {
+                relay,
+                name,
+                uses,
+                days,
+            } => (relay, Job::Invite { name, uses, days }),
+        };
+        let rules = crate::policy::current().remote.clone();
+        let Some(relay) = rules
+            .effective(&self.remote_paths.paths.relays)
+            .into_iter()
+            .find(|r| r.name == name)
+        else {
+            return Task::none();
+        };
+        if rules.check_relay(&relay).is_err() {
+            return Task::none();
+        }
+        let store = Arc::clone(&self.remote_paths.store);
+        let Some(work) = self.remote_paths.team.start(relay, store, job) else {
+            return Task::none();
+        };
+        self.remote_team_refresh();
+        Task::perform(crate::updater::blocking(work), move |r| {
+            let done = r.unwrap_or_else(|_| (name, Returned(Arc::new(Mutex::new(None)))));
+            Message::RemotePaths(crate::remote::paths::app::Msg::Team(done))
+        })
+    }
+
+    /// A job came back.
+    pub(crate) fn remote_team_finished(&mut self, done: Msg) {
+        self.remote_paths.team.finished(&done.0, &done.1);
+        self.remote_team_refresh();
+    }
+
+    /// The page's snapshots.
+    pub(crate) fn remote_team_refresh(&mut self) {
+        let Some(dialog) = &mut self.settings_dialog else {
+            return;
+        };
+        let page = &mut dialog.remote_paths.team;
+        let names: Vec<String> = dialog
+            .remote_paths
+            .relays
+            .iter()
+            .map(|r| r.name.clone())
+            .collect();
+        page.snapshots = names
+            .into_iter()
+            .map(|n| {
+                let snap = self.remote_paths.team.snapshot(&n);
+                (n, snap)
+            })
+            .collect();
+        if page
+            .open
+            .as_ref()
+            .is_some_and(|o| !page.snapshots.contains_key(o))
+        {
+            page.open = None;
+        }
+    }
+}

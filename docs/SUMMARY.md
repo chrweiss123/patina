@@ -31,6 +31,7 @@
 - [Remote access: relays and the direct path](remote-paths.md)
 - [Live sharing, security status, emergency stop](sharing.md)
 - [Relay (patina-relay)](relay.md)
+- [Relay management](relay-management.md)
 - [Shared ssh connections](ssh-sharing.md)
 - [Password filler](password-filler.md)
 - [tmux](tmux.md)

@@ -45,6 +45,8 @@ pub(crate) enum Msg {
     /// The fingerprint of a relay added by hand.
     Probed(Result<(RelayFingerprint, OuterLayer), String>),
     Done(Result<String, String>),
+    /// A relay management job finished (`remote::team`).
+    Team(crate::remote::team::app::Msg),
 }
 
 pub(crate) struct State {
@@ -57,7 +59,9 @@ pub(crate) struct State {
     started: Option<(Paths, RemoteRules)>,
     lock: Option<WindowLock>,
     connector: Arc<dyn Connector>,
-    store: Arc<dyn AccessStore>,
+    pub(crate) store: Arc<dyn AccessStore>,
+    /// Relay management of the registered relays.
+    pub(crate) team: crate::remote::team::app::Manager,
     /// The relay added by hand and its code, while its fingerprint waits for the user.
     probing: Option<(Relay, Zeroizing<String>)>,
     status: Option<(String, bool)>,
@@ -119,6 +123,7 @@ impl State {
             lock: None,
             connector: Arc::new(RelayConnector),
             store: super::access::session_store(),
+            team: crate::remote::team::app::Manager::default(),
             probing: None,
             status: None,
             next_try: Instant::now(),
@@ -225,6 +230,10 @@ impl App {
     pub(crate) fn remote_paths_message(&mut self, msg: Msg) -> Task<Message> {
         match msg {
             Msg::Tick => return self.remote_paths_tick(),
+            Msg::Team(done) => {
+                self.remote_team_finished(done);
+                return Task::none();
+            }
             Msg::Added(Ok(relay)) => {
                 let state = &mut self.remote_paths;
                 let name = relay.name.clone();
@@ -456,10 +465,14 @@ impl App {
         page.off = !rules.enabled;
         page.only_preset = rules.relays.is_some();
         page.status = state.status.clone();
+        self.remote_team_refresh();
     }
 
     /// A request of the "Relays" sections.
     pub(crate) fn remote_paths_request(&mut self, request: Request) -> Task<Message> {
+        if let Request::Team(request) = request {
+            return self.remote_team_request(request);
+        }
         let rules = rules();
         let state = &mut self.remote_paths;
         let mut changed = false;
@@ -563,9 +576,20 @@ impl App {
                 };
                 state.paths.remove_relay(&name);
                 changed = true;
+                state.team.forget(&name);
                 let store = Arc::clone(&state.store);
+                let team_keys = Arc::clone(&state.team.keys);
+                let team_cache = state.team.cache.clone();
                 Task::perform(
                     crate::updater::blocking(move || {
+                        // The relay's management data goes with it (pins, storage key, cache).
+                        let _ = team_keys.delete(&relay.fingerprint);
+                        if let Some(dir) = team_cache {
+                            let _ = std::fs::remove_file(crate::remote::team::ledger::cache_path(
+                                &dir,
+                                &relay.fingerprint,
+                            ));
+                        }
                         store
                             .delete(&relay.fingerprint)
                             .map(|()| {
@@ -628,6 +652,7 @@ impl App {
                 changed = true;
                 Task::none()
             }
+            Request::Team(_) => Task::none(),
         };
         if changed {
             if let Err(why) = state.save() {
