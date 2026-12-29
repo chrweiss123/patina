@@ -454,7 +454,7 @@ fn queue<'a>(snap: &Snapshot, rows: &mut Vec<Element<'a, Message>>) {
     }
 }
 
-fn member_label(m: &MemberRow, i: usize) -> String {
+fn member_label(snap: &Snapshot, m: &MemberRow, i: usize) -> String {
     let mut parts = Vec::new();
     if m.me {
         parts.push(tr("this device").to_owned());
@@ -462,6 +462,10 @@ fn member_label(m: &MemberRow, i: usize) -> String {
         parts.push(shown_name(&m.name, i));
     }
     parts.push(shown_id(&m.short));
+    // The trust state ("this device" is said already).
+    if let Some(trust) = snap.trust.as_ref().filter(|_| !m.me) {
+        parts.push(super::trust_page::label(&trust.of(&m.id)));
+    }
     parts.push(role_name(m.role).to_owned());
     if m.status == Status::Blocked {
         parts.push(tr("blocked").to_owned());
@@ -475,7 +479,7 @@ fn members<'a>(state: &State, snap: &Snapshot, rows: &mut Vec<Element<'a, Messag
     let admin = snap.admin();
     let can = !snap.busy;
     for (i, m) in snap.members.iter().enumerate() {
-        let mut texts = column![muted(member_label(m, i))].width(Length::Fill);
+        let mut texts = column![muted(member_label(snap, m, i))].width(Length::Fill);
         if m.by_code {
             texts = texts.push(note_hint(
                 tr("Made admin with the relay's admin code: the relay's operator can do this.")

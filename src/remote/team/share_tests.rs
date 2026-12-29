@@ -1043,6 +1043,9 @@ fn taking_an_item_adds_an_own_snippet_or_runbook_and_the_page_renders() {
         library: Some(library),
         conflicts: [[1; 16]].into(),
         rights: Vec::new(),
+        trust: Default::default(),
+        new_devices: Vec::new(),
+        first_steps: false,
     }];
     page.form = Some(share_page::Form {
         relay: "home".into(),
@@ -1089,6 +1092,9 @@ fn folder_item_and_member_names_are_hidden_in_presentation_mode() {
                 effective: Rights::READ,
                 by_code_without_key: false,
             }],
+            trust: Default::default(),
+            new_devices: Vec::new(),
+            first_steps: false,
         }],
         form: Some(share_page::Form {
             relay: "home".into(),
@@ -1115,4 +1121,85 @@ fn folder_item_and_member_names_are_hidden_in_presentation_mode() {
         assert!(!presenting.contains(name), "{name}: {presenting}");
     }
     assert_eq!(notice, "Shared “…”.");
+}
+
+#[test]
+fn the_new_device_banner_shows_only_for_readers_this_device_does_not_trust() {
+    use super::share_page::{Access, RelayRow};
+    let (_relay, entry, mut admin, mut laptop) = team();
+    let laptop_id = laptop.id(&entry);
+    let done = admin.share(
+        &entry,
+        Op::CreateFolder {
+            parent: None,
+            name: "TOOC".into(),
+        },
+    );
+    let tooc = folder(&done, "TOOC").id;
+    // Nobody but this device reads TOOC: no banner, and the first steps for the admin.
+    let lib = done.library.clone().unwrap();
+    assert!(lib.new_devices.is_empty(), "{:?}", lib.new_devices);
+    assert!(lib.pair_hint);
+    // The laptop (approved, not paired with this device) gets READ.
+    admin.share(
+        &entry,
+        Op::Rights {
+            folder: tooc,
+            member: laptop_id,
+            rights: Some(Rights::READ),
+        },
+    );
+    let done = admin.share(&entry, Op::Sync);
+    let lib = done.library.clone().unwrap();
+    let new: Vec<_> = lib
+        .new_devices
+        .iter()
+        .map(|d| (d.folder, d.member))
+        .collect();
+    assert_eq!(new, vec![(tooc, laptop_id)]);
+    let device = &lib.new_devices[0];
+    assert_eq!(device.trust, super::trust::Trust::Unconfirmed);
+    assert!(!device.can_confirm, "never for a device nobody confirmed");
+    assert!(
+        admin
+            .state(&entry)
+            .wrapped_key(&tooc, 0, &laptop_id)
+            .is_none(),
+        "no key went out on its own"
+    );
+    // The page shows the banner with the fingerprint, without "Confirm device".
+    let state = share_page::State {
+        relays: vec![RelayRow {
+            name: "home".into(),
+            access: Access::Ready,
+            busy: false,
+            notice: None,
+            trust: lib.trust.clone(),
+            new_devices: lib.new_devices.clone(),
+            first_steps: lib.pair_hint,
+            library: Some(lib),
+            conflicts: Default::default(),
+            rights: Vec::new(),
+        }],
+        ..Default::default()
+    };
+    crate::present_view::start_recording();
+    let _ = share_page::sections(&state);
+    let shown = crate::present_view::take_shown().join("\n");
+    assert!(
+        shown.contains(&super::trust::short_fingerprint(&laptop_id)),
+        "{shown}"
+    );
+    assert!(
+        !shown.contains(crate::i18n::tr("Confirm device")),
+        "{shown}"
+    );
+    // A device never lists itself.
+    let done = laptop.share(&entry, Op::Sync);
+    assert!(done
+        .library
+        .unwrap()
+        .new_devices
+        .iter()
+        .all(|d| d.member != laptop_id));
 }

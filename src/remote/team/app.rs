@@ -286,20 +286,29 @@ impl App {
 
     /// The page's snapshots.
     pub(crate) fn remote_team_refresh(&mut self) {
-        let Some(dialog) = &mut self.settings_dialog else {
+        let Some(dialog) = &self.settings_dialog else {
             return;
         };
-        let page = &mut dialog.remote_paths.team;
         let names: Vec<String> = dialog
             .remote_paths
             .relays
             .iter()
             .map(|r| r.name.clone())
             .collect();
+        // How this device sees the members (the end-to-end trust anchor).
+        let trust: std::collections::BTreeMap<String, super::trust::TrustSet> = names
+            .iter()
+            .filter_map(|n| self.relay_trust(n).map(|t| (n.clone(), t)))
+            .collect();
+        let Some(dialog) = &mut self.settings_dialog else {
+            return;
+        };
+        let page = &mut dialog.remote_paths.team;
         page.snapshots = names
             .into_iter()
             .map(|n| {
-                let snap = self.remote_paths.team.snapshot(&n);
+                let mut snap = self.remote_paths.team.snapshot(&n);
+                snap.trust = trust.get(&n).cloned();
                 (n, snap)
             })
             .collect();

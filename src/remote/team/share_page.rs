@@ -14,7 +14,8 @@ use patina_link::team::crypto::Kind;
 use patina_link::team::{FolderId, MemberId, ObjectId, Rights, Role};
 
 use super::share::{rights_label, Content, FolderView, ItemView, Library, Op, RightsRow};
-use super::trust::NewDevice;
+use super::trust::{NewDevice, TrustSet};
+use super::trust_page;
 use crate::i18n::{count_text, fill, tr};
 use crate::present_view::text;
 use crate::settings_library::Msg as LibraryMsg;
@@ -51,6 +52,12 @@ pub struct RelayRow {
     pub conflicts: BTreeSet<FolderId>,
     /// The rights editor of the open folder (when one is open for this relay).
     pub rights: Vec<RightsRow>,
+    /// How this device sees each member (the end-to-end trust anchor).
+    pub trust: TrustSet,
+    /// Members not checked by this device that may read a folder (not hidden by "Not now").
+    pub new_devices: Vec<NewDevice>,
+    /// This device is an Admin and trusts no other member yet: the first-steps hint.
+    pub first_steps: bool,
 }
 
 /// Which form is open.
@@ -89,6 +96,8 @@ pub struct State {
     pub pick: usize,
     /// An object waiting for the confirmation of its delete.
     pub confirm: Option<(String, ObjectId)>,
+    /// A new device whose confirmation is open: relay, the folder of the banner, member.
+    pub confirm_device: Option<(String, FolderId, MemberId)>,
 }
 
 /// What the application has to do for the page.
@@ -109,6 +118,8 @@ pub enum Request {
     Take { relay: String, object: ObjectId },
     /// The own items are needed (the share form opened).
     Candidates,
+    /// Hide a new device's banners until Patina restarts.
+    NotNow { relay: String, member: MemberId },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,6 +132,10 @@ pub enum Msg {
     AskDelete(String, ObjectId),
     CancelDelete,
     ConfirmDelete,
+    /// Open the confirmation of a new device (from its banner in a folder).
+    AskConfirmDevice(String, FolderId, MemberId),
+    CancelConfirmDevice,
+    ConfirmDevice,
     Do(Request),
 }
 
@@ -177,9 +192,46 @@ impl State {
                     },
                 ));
             }
+            Msg::AskConfirmDevice(relay, folder, member) => {
+                if self.may_confirm_device(&relay, &folder, &member) {
+                    self.confirm_device = Some((relay, folder, member));
+                }
+            }
+            Msg::CancelConfirmDevice => self.confirm_device = None,
+            Msg::ConfirmDevice => {
+                let (relay, folder, member) = self.confirm_device.take()?;
+                if !self.may_confirm_device(&relay, &folder, &member) {
+                    return None;
+                }
+                return Some(Request::Op(relay, Op::Confirm { folder, member }));
+            }
+            Msg::Do(Request::NotNow { relay, member }) => {
+                if self
+                    .confirm_device
+                    .as_ref()
+                    .is_some_and(|(r, _, m)| *r == relay && *m == member)
+                {
+                    self.confirm_device = None;
+                }
+                return Some(Request::NotNow { relay, member });
+            }
             Msg::Do(request) => return Some(request),
         }
         None
+    }
+
+    /// Whether "Confirm device" is offered for `member` in `folder`: it is a new device there
+    /// that this device may confirm (trusted end to end, this device manages the folder and
+    /// holds its key) and no job runs.
+    pub fn may_confirm_device(&self, relay: &str, folder: &FolderId, member: &MemberId) -> bool {
+        self.relay(relay).is_some_and(|row| {
+            !row.busy
+                && row.access == Access::Ready
+                && row
+                    .new_devices
+                    .iter()
+                    .any(|d| d.folder == *folder && d.member == *member && d.can_confirm)
+        })
     }
 
     /// Keeps the page's own choices valid after the application's data changed.
@@ -191,6 +243,16 @@ impl State {
         }
         if self.confirm.as_ref().is_some_and(|(r, _)| !known(r)) {
             self.confirm = None;
+        }
+        if let Some((relay, folder, member)) = self.confirm_device.clone() {
+            let listed = self.relay(&relay).is_some_and(|r| {
+                r.new_devices
+                    .iter()
+                    .any(|d| d.folder == folder && d.member == member)
+            });
+            if !listed {
+                self.confirm_device = None;
+            }
         }
     }
 }
@@ -327,6 +389,9 @@ fn relay_rows<'a>(state: &'a State, relay: &'a RelayRow) -> Vec<Element<'a, Mess
     let Some(library) = library else {
         return rows;
     };
+    if relay.first_steps && library.admin {
+        rows.push(trust_page::first_steps());
+    }
     let open = |folder: Option<FolderId>, kind: FormKind| {
         state
             .form
@@ -343,14 +408,7 @@ fn relay_rows<'a>(state: &'a State, relay: &'a RelayRow) -> Vec<Element<'a, Mess
     }
     for (index, folder) in library.folders.iter().enumerate() {
         rows.push(folder_row(state, relay, library, folder, index, idle));
-        for (n, device) in library
-            .new_devices
-            .iter()
-            .filter(|d| d.folder == folder.id)
-            .enumerate()
-        {
-            rows.push(new_device_row(relay, folder, device, n, idle));
-        }
+        rows.extend(banners(state, relay, folder, idle));
         if open(Some(folder.id), FormKind::Folder) {
             rows.push(folder_form(state, relay, Some(folder.id)));
         }
@@ -377,6 +435,43 @@ fn relay_rows<'a>(state: &'a State, relay: &'a RelayRow) -> Vec<Element<'a, Mess
         }
     }
     rows
+}
+
+/// The "New device with access" banners of a folder (or the open confirmation).
+fn banners<'a>(
+    state: &'a State,
+    relay: &'a RelayRow,
+    folder: &'a FolderView,
+    idle: bool,
+) -> Vec<Element<'a, Message>> {
+    relay
+        .new_devices
+        .iter()
+        .filter(|d| d.folder == folder.id)
+        .map(|device| {
+            // The same number for the same device in every folder (presentation mode).
+            let index = relay
+                .new_devices
+                .iter()
+                .position(|d| d.member == device.member)
+                .unwrap_or_default();
+            let key = (relay.name.clone(), folder.id, device.member);
+            let asking = state.confirm_device.as_ref() == Some(&key);
+            let actions = trust_page::Actions {
+                ask: device
+                    .can_confirm
+                    .then(|| msg(Msg::AskConfirmDevice(key.0.clone(), key.1, key.2))),
+                not_now: act(Request::NotNow {
+                    relay: relay.name.clone(),
+                    member: device.member,
+                }),
+                cancel: msg(Msg::CancelConfirmDevice),
+                confirm: msg(Msg::ConfirmDevice),
+            };
+            let banner = trust_page::banner(device, index, asking, idle, actions);
+            row![indent(folder.depth + 1), banner].into()
+        })
+        .collect()
 }
 
 fn indent(depth: usize) -> Element<'static, Message> {
@@ -567,6 +662,10 @@ fn rights_form<'a>(relay: &'a RelayRow, folder: &'a FolderView) -> Element<'a, M
                 &[("rights", &rights_label(member.inherited))],
             ),
         };
+        let detail = format!(
+            "{detail} · {}",
+            trust_page::label(&relay.trust.of(&member.member))
+        );
         let mut line = row![column![text(shown).size(dim::font_ui()), muted(detail)]
             .spacing(dim::space_xxs())
             .width(Length::Fill)]
@@ -600,48 +699,6 @@ fn rights_form<'a>(relay: &'a RelayRow, folder: &'a FolderView) -> Element<'a, M
         }
     }
     row![indent(folder.depth + 1), rows].into()
-}
-
-/// "New device with access" in a folder: who, its fingerprint, how this device sees it, and
-/// "Confirm device" when this device may hand it the key (the only way a key goes out to a
-/// new recipient).
-fn new_device_row<'a>(
-    relay: &'a RelayRow,
-    folder: &'a FolderView,
-    device: &'a NewDevice,
-    index: usize,
-    idle: bool,
-) -> Element<'a, Message> {
-    let who = if crate::present_view::active() {
-        fill(tr("Device {n}"), &[("n", &(index + 1).to_string())])
-    } else if device.name.is_empty() {
-        device.fingerprint.clone()
-    } else {
-        format!("{} · {}", device.name, device.fingerprint)
-    };
-    let text = fill(
-        tr("New device with access: {who} ({trust})"),
-        &[("who", &who), ("trust", &device.trust.label())],
-    );
-    let mut line = row![note_hint(text)]
-        .spacing(dim::space_s())
-        .align_y(Alignment::Center);
-    if device.can_confirm {
-        line = line.push(space::horizontal()).push(button_of(
-            tr("Confirm device"),
-            ButtonKind::Secondary,
-            idle.then(|| {
-                act(Request::Op(
-                    relay.name.clone(),
-                    Op::Confirm {
-                        folder: folder.id,
-                        member: device.member,
-                    },
-                ))
-            }),
-        ));
-    }
-    row![indent(folder.depth + 1), line].into()
 }
 
 fn item_row<'a>(

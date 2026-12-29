@@ -35,9 +35,12 @@ pub mod share_app;
 pub mod share_page;
 pub mod transport;
 pub mod trust;
+pub mod trust_page;
 pub mod view;
 
 #[cfg(test)]
 mod share_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod trust_tests;

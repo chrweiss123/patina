@@ -77,6 +77,9 @@ Before you click, check:
 A device you do not know: do not confirm it, tell an admin, and block or remove it under
 Management.
 
+**Not now** hides a device's notices until Patina restarts. The rights editor and the
+Management devices list show the same trust state next to each member's short fingerprint.
+
 ## Folders
 
 Admins create the top folders ("New folder"), whoever manages a folder creates subfolders

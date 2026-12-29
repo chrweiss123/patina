@@ -124,6 +124,9 @@ pub struct Snapshot {
     pub busy: bool,
     /// The invitation line just made (shown once).
     pub invitation: Option<SecretLine>,
+    /// How this device sees each member (the end-to-end trust anchor).
+    /// (`None`: not known yet; then no labels are shown.)
+    pub trust: Option<super::trust::TrustSet>,
 }
 
 impl Snapshot {
