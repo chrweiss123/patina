@@ -171,6 +171,12 @@ thousand rows stay smooth.
 Plugins of API 4 get tiles, coloured and dimmed buttons, cell styles, rows that unfold and
 more actions: [Sidebar and form building blocks](blocks.md).
 
+## API 5
+
+Plugins of API 5 may answer with a free layout instead of the element list: rows, columns,
+grids, chips, inputs and keyed lists, and updates of only what changed. There a `remove` (the
+✕ of a chip) counts as started by the user like a `click`. [Layout](layout.md)
+
 ## Forms
 
 A `form` element is an editor; its fields, values and checks are described in

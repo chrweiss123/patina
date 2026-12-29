@@ -1,4 +1,4 @@
-# alarm-list: a template for a real plugin (API 4)
+# alarm-list: a template for a real plugin (API 5)
 
 `alarm-list` shows the open alarms of a monitoring server in a sidebar and lets the user filter
 them in a second sidebar. It is the example to copy when you write a plugin for your own system:
@@ -6,13 +6,14 @@ a large JSON answer from a server, a list with filters, background polling, and 
 user sets up kept across restarts. `alarms.example.com` stands for your server.
 
 **Shows:** a timer that polls, a request with a token, gzip and the manifest's larger limits,
-the key-value store, a header element with coloured counters, notices, a sidebar with tiles
-and a table (columns, sorting, a filter field, groups, badges and colours, rows that unfold
-their details and row actions), a second sidebar with a form
+the key-value store, a header element with coloured counters, notices, a sidebar in the
+[layout](../layout.md) of API 5 (a header with counts and an age that counts up, tiles, a
+search field, the filters as chips, a keyed list of alarms that unfold their fields and
+buttons in place, and answers that send only what changed), a second sidebar with a form
 (a filter editor with a list of rules, an eye and an invert toggle per rule), sidebar actions
-(`open_host`, `input`, `command`, `open_panel`), export and import through Patina's file
-dialog, and what API 4 adds to Patina's interface: an entry in the header bar, a card on host
-names and a context menu entry on host names.
+(`open_host`, `input`, `copy`, `open_settings`, `open_panel`), export and import through
+Patina's file dialog, and what API 4 adds to Patina's interface: an entry in the header bar, a
+card on host names and a context menu entry on host names.
 **Rights:** `network` (with its server), `panel`, `status`, `palette`, `status.bar`,
 `hover.host` (off until the user ticks it in the install review; with it and `network` the
 plugin is marked [powerful](../rights.md#powerful-plugins)), `menu.host`. API 3 and later
@@ -31,8 +32,8 @@ requests carry the time and the time zone, and the store needs no right.
 - `[secret]`: the API token, kept in the keyring and added by Patina; the plugin never sees it.
 - One `[[command]]` (`refresh`, "fetch now"), one `[[menu]]` on host names, two `[[panel]]`s
   and four settings fields: the
-  path of the list, the poll interval, the ssh user for "Open host" and the command template
-  for "Command to input".
+  path of the list, the poll interval, the ssh user for "Connect" and the command template
+  for "Command".
 
 ## The source files
 
@@ -40,8 +41,9 @@ requests carry the time and the time zone, and the store needs no right.
 |---|---|---|
 | `src/alarms.rs` | the server's answer (`Wire`, `Alarm`, `Severity`) and the cache kept in the store | the fields and levels of your system |
 | `src/filters.rs` | the filter set, its rules, the editor form, export and import | the fields a rule can look at |
-| `src/view.rs` | the tiles and the table, the filter sidebar, the header element, the header bar entry, the card, the notice | columns, colours, texts |
-| `src/lib.rs` | the flow: which call does what, the store keys | `SERVER`, `PATH` |
+| `src/sidebar.rs` | the layout of the sidebar `alarms`, its list items and the updates (what changed since the last answer) | what an item shows, the fields, the buttons |
+| `src/view.rs` | the filter sidebar, the header element, the header bar entry, the card, the notice, times | colours, texts |
+| `src/lib.rs` | the flow: which call does what, the events, the store keys | `SERVER`, `PATH` |
 | `src/tests.rs` | the handler as Patina calls it, with JSON | your own cases |
 
 ## Walk-through
@@ -74,30 +76,61 @@ so the sidebar and the header still show something. The ids of the open critical
 filters are kept under `filters`.
 
 **Header, header bar and notice.** The answer to `fetched` sets the plugin's element in the
-header (the critical and the major alarms the filters let through as counters in red and
-orange, the tooltip says which is which, a click opens the sidebar), its entry in the header
+header (the emergencies, the critical and the major alarms the filters let through as
+counters in purple, red and orange, the tooltip says which is which, a click opens the sidebar), its entry in the header
 bar (when the list was fetched, or that the fetch failed, with the reason in the tooltip) and
 shows a notice for new critical alarms with a button that opens the list. The header belongs
 to the right `status`, the header bar entry to `status.bar`, notices need no right.
 
-**The sidebar `alarms`** opens from the store, without asking the server. It is a table that
-Patina sorts (a click on a column title; severity and age sort by number through `Cell::sort`),
-filters (the field above it, while the user types), groups (one group per severity, in the
-order the rows come) and scrolls: only the rows in view are drawn, so thousands of rows are
-fine. Above it, a tile per severity counts the alarms the filters let through. The table is
-`expandable(2)`: a row unfolds in place, its `detail` in two columns and its actions below. The
-row actions:
+**The sidebar `alarms`** opens from the store, without asking the server. It is a layout tree
+(`sidebar.rs`), top to bottom:
 
-- **Open host** answers with `open_host`: Patina opens a pane the way of its host picker,
+```text
+column
+├─ column [head]    row: "Alarms" (bold), "34 of 1,840 · updated 12 s" (dim, the age counts up),
+│                   spacer, icon buttons refresh and settings; a line when the fetch failed
+├─ row [tiles]      five tiles, emergency to info, the last one dimmed
+├─ row [toolbar]    input [search] with a magnifier (fill), select [set] "Set: …" (content)
+├─ row [chips]      wrapping: the filters in force as chips with ✕, a dashed "+ Filter",
+│                   spacer, select [group] "Group: …"
+└─ list [alarms]    item: badge "4 · Critical" (fixed width, the severity's colour),
+                      host (bold), check (dim), "· state" (small, dim) / the message on one line,
+                      the age (right)
+                    unfolded: a grid of three columns (team, assignee, escalated to,
+                      monitoring, site, since), buttons Connect (primary), Insert host,
+                      Insert message, Command, All fields
+```
+
+Patina builds only the list items in view, so a long list scrolls smoothly; an item unfolds
+and folds on a click without asking the plugin. A list item is about 35 nodes, so the plugin
+lists the worst 2,000 alarms and says so when there are more (a tree may hold 100,000 nodes):
+the search and the filters find the rest.
+
+**Events.** A click on a button in an item names the item (`list`, `key`):
+
+- **Connect** answers with `open_host`: Patina opens a pane the way of its host picker,
   live-host protection included. Patina refuses a whole answer with an invalid host name, so
-  the plugin offers the action only for names it would accept (`view::host_ok`).
-- **Command to input** answers with `input`: the template from the settings with the alarm's
-  `{host}`, `{source}` and `{id}`, put into the input line of the focused pane. Enter is never
-  pressed. The values come from the server, so a value with anything but letters, digits and
-  `.-_@:` is not put into a command at all.
+  the plugin offers the button only for names it would accept (`view::host_ok`).
+- **Insert host** and **Insert message** answer with `input`: the text goes into the input line
+  of the focused pane; Enter is never pressed. **Command** puts the template from the settings
+  there, with the alarm's `{host}`, `{source}` and `{id}`; a value with anything but letters,
+  digits and `.-_@:` is not put into a command at all.
+- **All fields** answers with `copy`: every field of the alarm, one per line.
 
-"Fetch now" asks the server from the sidebar itself: the `fetched` call says `"for": "panel"`
-and its answer is a new table. A sidebar's answer carries only its tree and the four sidebar
+The ✕ of a chip (`remove`) turns that filter off and keeps it so; "+ Filter" opens the filter
+editor; the settings button answers with `open_settings`. Typing in the search field, the
+filter set and the grouping come as `change` events, kept in the store under `view`.
+
+**Only what changed.** After the tree of an `open`, the answers to these events and to
+"refresh" are updates: the header, the tiles and the chips replaced, and one list operation
+with the alarms that are new or changed (`upsert`), gone (`remove`) and, if needed, the new
+order. To know what the sidebar shows, the plugin keeps the keys it sent with a fingerprint of
+each item under `sent` in the store. When most of the list changed it sends the whole tree
+again, which is just as good. The search field is never sent back, so what the user types
+stays.
+
+"Refresh" asks the server from the sidebar itself: the `fetched` call says `"for": "panel"`
+and its answer is the update. A sidebar's answer carries only its tree and the sidebar
 actions, never a header or a notice; that is why the background path does those.
 
 **The sidebar `filters`** is a form. The rules are a list field with `toggle` (an eye per
@@ -127,13 +160,15 @@ before it reads the filters, and says why it refused one.
    `timeout` to what your largest answer needs.
 3. Change `Wire` and `Alarm` in `alarms.rs` to your server's fields, and `Severity` to its
    levels.
-4. Change the columns and details in `view.rs`, and the fields a filter rule can look at in
-   `filters.rs`.
+4. Change what an item shows and its fields in `sidebar.rs`, and the fields a filter rule can
+   look at in `filters.rs`.
 5. Run `cargo test` (the store works in memory there), build, pack and check the plugin.
 
 Test data: `examples/plugins/alarm-list/fixtures/alarms.json` is a small answer in the
 expected format. Patina's own test suite serves about a megabyte of such alarms with gzip from a
 local HTTPS server and runs the built plugin against it, through the store and the sidebar.
+The tests of the example build trees of 600 and more alarms (`view::tests::many`) and check the
+updates against them.
 
 ## The whole source
 
@@ -147,6 +182,10 @@ local HTTPS server and runs the built plugin against it, through the store and t
 
 ```rust
 {{#include ../../../../examples/plugins/alarm-list/src/filters.rs}}
+```
+
+```rust
+{{#include ../../../../examples/plugins/alarm-list/src/sidebar.rs}}
 ```
 
 ```rust

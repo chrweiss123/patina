@@ -1,6 +1,6 @@
 # API versions and changes
 
-The plugin API has a version (`api` in the manifest and in every request): 1, 2, 3 or 4. Patina
+The plugin API has a version (`api` in the manifest and in every request): 1, 2, 3, 4 or 5. Patina
 only raises it for changes a plugin could not ignore; additions that old plugins can safely ignore come
 without a new version. Patina runs plugins of every API version it knows.
 
@@ -12,6 +12,32 @@ without a new version. Patina runs plugins of every API version it knows.
 | 0.12.0 | 2 | 0.4 | settings fields (`[[setting]]`, `settings` in requests), secret settings fields (`"secret": "<key>"`), plugin repositories, `patina --plugin-tool` |
 | 2.0.0 | 3 | 0.6 | timers and the clock, a key-value store, larger network answers with gzip, notices, the header element, desktop notifications (`notify`), host extras, sidebars and forms (`panel`), save and open dialogs; for API 2 too: `pane.git`, the Git repository of the focused pane (`git` in `command`, `status` and `refresh` requests) |
 | 2.2.0 | 4 | 0.7 | context menu entries, host cards, pane badges, header bar entries (`status.bar`) and shortcuts; sidebar and form building blocks (tiles, coloured and dimmed buttons, cell styles, unfolding rows, multiple choice, segments, inline fields), settings sections and units, `open_settings`, `copy` (`clipboard`), host targets, publishing from sidebars and commands |
+| 2.3.1 | 5 | 0.8 | the free layout of sidebars: rows, columns, grids, texts in spans, badges, chips, tiles, buttons, inputs and keyed, virtualised lists (`layout`), updates of only what changed (`update`), the events `remove`, `change`, `toggle` and `click` in list items |
+
+## Patina 2.3.1: API 5
+
+A plugin asks for it with `api = 5`. Plugins of API 1 to 4 run unchanged: everything below
+applies only to an `api = 5` manifest (an older one's answers are read as before, the new keys
+ignored). A repository entry of an API 5 plugin gets `min_patina` 2.3.1. How to move a plugin
+over: [Migration from API 4 to API 5](migration-v5.md).
+
+- **Layout:** a sidebar answer may carry `"layout"` (a tree of nodes) instead of `"panel"`:
+  `row`, `column`, `grid`, `scroll`, `section`, `list`, `spacer`, `separator`, `text` (with
+  `spans`), `badge`, `chip`, `tile`, `icon`, `button`, `since`, `input`, `select`, `multi`,
+  `segment`, and the tables and forms of API 4; sizes (`fill`, shares, `content`, pixels,
+  min and max). [Layout](layout.md)
+- **Lists:** keyed and virtualised, up to 100,000 items; items unfold in place (`expand`) and
+  keep their open state, the scroll position and the focus by key. [Lists](layout.md#lists)
+- **Updates:** `"update"` replaces nodes by id and adds, changes, removes and reorders list
+  items, all or nothing. [Updates](layout.md#updates)
+- **Events:** `click` with `list` and `key` inside a list item, `remove` (the ✕ of a chip),
+  `change` (inputs, after a pause in typing) and `toggle`. [Events](layout.md#events)
+- **Icons** for layouts: `refresh`, `close`, `plus`, `filter`, `chevron-down`,
+  `chevron-right`, `link`, `user`, `terminal`, `copy`.
+- **SDK 0.8:** `API` = 5; the module `layout` (`Node`, `Span`, `Text`, `Choice`, `List`,
+  `Item`, `Width`, `Update`), `Response::layout`, `Response::update`; `PanelEvent::Click`
+  has `list` and `key` (a `match` on `Click { id }` needs `..` now), and `PanelEvent::Remove`,
+  `Change`, `Toggle` are new.
 
 ## Patina 2.2: API 4
 

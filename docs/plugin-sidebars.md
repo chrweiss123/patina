@@ -69,3 +69,5 @@ masked like the rest of the window: host names, users, addresses, tokens and you
 The plugin book describes the tree, the events and the actions: chapters
 [Sidebars](https://chrweiss123.github.io/patina/docs/plugins/panels.html) and
 [Forms](https://chrweiss123.github.io/patina/docs/plugins/forms.html).
+The free layout of plugin API 5 (rows, grids, chips, inputs, keyed lists, updates) is in
+[Layout](https://chrweiss123.github.io/patina/docs/plugins/layout.html).

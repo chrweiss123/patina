@@ -135,6 +135,25 @@ Details: [Network](network.md) and [Network in API 3](network-v3.md).
 | options of a select | 1,000 |
 | form label / value | 1,000 / 65,536 characters |
 
+## Layout (API 5)
+
+| What | Limit |
+|---|---|
+| answer of a `panel` call | 16 MiB |
+| nodes of a tree (list item nodes and spans included) | 100,000 |
+| list items of a tree (all lists together) | 100,000 |
+| nesting | 24 levels |
+| a text, label or value | 8,192 characters |
+| spans of a text | 64 |
+| options of a select or multi / of a segment | 1,000 / 2 to 12 |
+| operations of an update | 1,000 |
+| grid columns | 1 to 12 |
+| sizes / spacing and padding | 0 to 4,096 / 0 to 64 pixels |
+| id / list key | 64 / 512 bytes |
+| tables and forms in a tree | the limits above for sidebars and forms |
+
+More in [Layout](layout.md#limits).
+
 ## Files (API 3)
 
 | What | Limit |
