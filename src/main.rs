@@ -142,6 +142,7 @@ mod plugin_form_view;
 mod plugin_net;
 mod plugin_panel_app;
 mod plugin_rt;
+mod plugin_sidebar_width;
 mod plugin_tool;
 mod policy;
 mod portal;
@@ -1066,6 +1067,8 @@ struct App {
     meter: Option<meter::Meter>,
     /// The installed plugins and their runtime (see `plugin_app.rs`).
     plugins: plugin_app::Plugins,
+    /// The widths the user gave plugin sidebars (see `plugin_sidebar_width.rs`).
+    sidebar_widths: plugin_sidebar_width::Store,
     /// Last known keyboard modifier state.
     modifiers: Modifiers,
     /// File the layout is remembered in (`None`: do not remember).
@@ -1953,6 +1956,9 @@ impl App {
             logo: titlebar::Logo::new(),
             meter: None,
             plugins: plugin_app::Plugins::none(),
+            sidebar_widths: plugin_sidebar_width::Store::open(
+                plugin_sidebar_width::Store::default_path(),
+            ),
             modifiers: Modifiers::empty(),
             state_file,
             last_saved: None,
@@ -7116,6 +7122,7 @@ impl App {
         subscriptions.push(self.blink_subscription());
         subscriptions.push(self.meter_subscription());
         subscriptions.push(self.plugin_subscription());
+        subscriptions.push(self.plugin_sidebar_subscription());
         subscriptions.push(self.git_subscription());
         subscriptions.push(self.files_follow_subscription());
         subscriptions.push(self.vpn_subscription());
