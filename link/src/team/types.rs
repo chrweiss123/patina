@@ -197,8 +197,8 @@ impl Rights {
 /// The team settings (in the log; changed by Admins).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Settings {
-    /// New devices wait in the queue until approved (when false the relay may approve itself
-    /// – it still needs a member-signed `Approve`, so in practice an Admin approves).
+    /// New devices wait in the relay's queue for an `Approve` (the relay's policy; the log
+    /// only records the setting).
     pub approval_required: bool,
     /// Every Active member may approve devices.
     pub members_can_approve: bool,

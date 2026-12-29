@@ -474,6 +474,76 @@ paired device (`src/remote/paths/shell_proto.rs`): the list needs the right "exi
 sessions", attaching also "view", a new shell "new sessions" and "view", input "type"; the
 rights are checked anew for every message, and losing "view" detaches the shell.
 
+## Relay management and shared storage
+
+Relay protocol 2 adds a team to a relay (`patina_link::team`; pure code, the same on relay and
+client). Before the first entry a relay works as before.
+
+**Members.** A member is a device's access key at that relay: `MemberId` = its verifier (32
+bytes, above). Roles `Admin`, `Approver`, `Member`; status `Active`, `Blocked`, `Removed`
+(final). Features: `REMOTE` 1, `SHARE_SESSION` 2, `SHARE_STORAGE` 4 (Admins all; others an
+override or the default). Rights per folder: `READ` 1, `WRITE` 3, `MANAGE` 7 (only these four
+levels exist, with none = 0).
+
+**The log** is a hash chain of entries `seq u64 ‖ prev[48] ‖ time u64 ‖ actor[2624] ‖ u32 len ‖
+action ‖ actor_sig[4691] ‖ relay_sig[4691]` (at most 96 KiB, strict decoding).
+- `prev` of entry 0 is `SHA-384("patina-team-genesis-v1" ‖ relay public key)`, else the
+  SHA-384 of the previous entry's full encoding. Clients pin the hash of entry 0 per relay.
+- `actor_sig`: the access key's hybrid signature, context `patina-team-entry-v1`, over
+  `relay_fp ‖ seq ‖ prev ‖ time ‖ actor ‖ action` with `relay_fp` = SHA-384 of the relay's
+  identity key. The actor commits to the head it saw; on a newer head the relay answers
+  `Stale` and the client signs again. The relay accepts `time` within ±600 s.
+- `relay_sig`: the relay identity's hybrid signature, context `patina-team-relay-v1`, over
+  SHA-384 of the entry without `relay_sig`.
+- Actions (tag): `Genesis` 1 (seq 0 only), `AdminByCode` 2, `Approve` 3, `SetRole` 4, `Block`
+  5, `Unblock` 6, `Remove` 7, `SetFeatures` 8, `SetSettings` 9, `Invite` 10, `Withdraw` 11,
+  `StorageKey` 12, `Folder` 13, `Rights` 14, `FolderKey` 15.
+
+**Rules** (`State::apply`; a client verifies every entry with them, so a relay cannot slip in
+what the rules forbid):
+- `Genesis` and `AdminByCode` need the relay's authorization: the request carried the valid
+  one-time admin code (25 Crockford base32 characters, 125 bits; the relay keeps
+  `SHA-384("patina-relay-admin-code-v1" ‖ code)` and compares in constant time). Clients accept
+  them because the relay countersigned them: the operator can always make a device Admin, and
+  every member sees it in the log.
+- Every other action needs an Active actor. Admins: everything. Approvers: approve, block and
+  unblock plain Members. Members: approve only with the setting `members_can_approve`. The last
+  Active Admin cannot be demoted, blocked or removed.
+- Folders: root folders by Admins, subfolders and renames with `MANAGE` on the parent / the
+  folder; at most 4096 folders, depth 32. Effective rights: Admin all; not Active none; else the
+  explicit entry of the nearest folder on the way up. A `Rights` change needs `MANAGE` on the
+  folder, and on every folder below, whatever the member gains must be held by the actor there.
+- `FolderKey` needs `MANAGE`; the recipient must be Active, have `READ` and a published
+  `StorageKey`. Its epoch is the current one (a new reader), current + 1 (a new key), or older
+  (history for a new reader).
+- Rekey: when a member that holds a folder's current key loses `READ` (removed, blocked,
+  demoted, rights changed), the folder needs a new epoch; the relay refuses writes to it until a
+  manager hands out a new random key to the remaining readers.
+
+**Crypto of shared folders** (HKDF-SHA-512 with an empty salt; XChaCha20-Poly1305 with a random
+192-bit nonce per encryption, stored in front of the ciphertext):
+- Wrap: `(ct, ss) = Encaps(recipient storage key)` with the hybrid KEM;
+  `info = "patina-team-wrap-v1" ‖ relay_fp ‖ folder ‖ epoch ‖ recipient`;
+  `wrapped = ct ‖ AEAD(HKDF(ss, info), folder key, aad = info)` (23 368 bytes).
+- Object: key `HKDF(folder key, "patina-team-object-v1" ‖ folder ‖ object)`, `aad = folder ‖
+  object ‖ version ‖ epoch ‖ writer`; the plaintext `kind ‖ name ‖ body` is padded with zeros to a
+  multiple of 256 bytes. The writer signs the envelope (context `patina-team-envelope-v1`, over
+  `relay_fp ‖ folder ‖ object ‖ version ‖ epoch ‖ writer ‖ sealed`) with its access key.
+- Folder name: key and `aad` from `"patina-team-name-v1" ‖ folder ‖ epoch`, the name padded to 64
+  bytes.
+- The relay sees member verifiers, roles, rights, the display names of approved devices and
+  invitations, the folder tree, object ids, versions, padded sizes and times; never folder or
+  object names, contents or keys. A removed member keeps what it already had; it cannot read
+  what is written after the rekey.
+
+**Frames.** `Team { id, body }` and `TeamReply { id, body }`, bodies at most 120 KiB:
+requests `Status` 1, `GetLog` 2, `Append` 3, `Pending` 4, `List` 5 (paged), `Get` 6, `Put` 7,
+`Delete` 8; replies `Status` 1, `LogPage` 2, `Appended` 3, `PendingList` 4, `Objects` 5,
+`Object` 6, `Stored` 7, `Deleted` 8, `Error` 9 (typed: not authorized, stale, conflict, too
+large, quota, needs rekey, blocked, pending, not active, malformed, internal, not found,
+rejected by rule, bad code, throttled, no team). A `Put` must carry `version = base + 1`
+(`base` 0 = new); otherwise `Conflict`, and the client keeps its text as a conflict copy.
+
 ## Error handling
 
 - Anything that fails before a peer is authenticated – an unknown or blocked device, a message

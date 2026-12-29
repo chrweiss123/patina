@@ -1,6 +1,7 @@
 //! The bodies of the relay frames `Team { id, body }` (device → relay) and
 //! `TeamReply { id, body }` (relay → device): canonical encoding, strict decoding with caps.
 
+use super::code::{AdminCode, ADMIN_CODE_CHARS};
 use super::crypto::Envelope;
 use super::entry::{Entry, Proposal, MAX_ENTRY_LEN};
 use super::state::TeamError;
@@ -16,8 +17,6 @@ pub const MAX_PAGE_ENTRIES: usize = 256;
 pub const MAX_PENDING: usize = 1000;
 /// Most objects in one list page.
 pub const MAX_LIST: usize = 2048;
-/// Longest admin code as typed (spaces and dashes included).
-pub const MAX_CODE_LEN: usize = 64;
 
 /// A request of a device.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,8 +35,8 @@ pub enum Request {
     Append {
         /// The entry without the relay signature.
         proposal: Proposal,
-        /// The admin code as typed.
-        admin_code: Option<String>,
+        /// The one-time admin code (sent in its canonical form).
+        admin_code: Option<AdminCode>,
     },
     /// The queue of waiting devices (approvers only).
     Pending,
@@ -282,7 +281,7 @@ impl Request {
                         w.u8(0);
                     }
                     Some(c) => {
-                        w.u8(1).str(c);
+                        w.u8(1).str(c.as_str());
                     }
                 }
             }
@@ -335,7 +334,8 @@ impl Request {
             3 => Request::Append {
                 proposal: Proposal::decode(r.bytes(MAX_ENTRY_LEN, "proposal")?)?,
                 admin_code: read_opt(&mut r, "admin code", |r| {
-                    Ok(r.str(MAX_CODE_LEN, "admin code")?.to_string())
+                    AdminCode::from_canonical(r.str(ADMIN_CODE_CHARS, "admin code")?)
+                        .ok_or(Error::Malformed("admin code"))
                 })?,
             },
             4 => Request::Pending,

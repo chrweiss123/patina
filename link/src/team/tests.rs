@@ -1066,6 +1066,12 @@ fn admin_codes_parse_leniently_and_strictly() {
     );
     assert!(AdminCode::parse("UUUUU-00000-00000-00000-00000").is_none());
     assert!(AdminCode::parse("").is_none());
+    assert_eq!(AdminCode::from_canonical(c.as_str()), Some(c.clone()));
+    assert!(
+        AdminCode::from_canonical(&shown).is_none(),
+        "separators are not canonical"
+    );
+    assert!(AdminCode::from_canonical(&c.as_str().to_lowercase()).is_none());
     assert_ne!(c.hash(), AdminCode::generate().unwrap().hash());
 }
 
@@ -1093,7 +1099,7 @@ fn wire_bodies_round_trip_and_refuse_damage() {
         },
         Request::Append {
             proposal: t.log[1].proposal.clone(),
-            admin_code: Some("ABCDE-FGHJK".into()),
+            admin_code: AdminCode::parse("abcde-fghjk-mnpqr-stvwx-yz012"),
         },
         Request::Append {
             proposal: t.log[1].proposal.clone(),
@@ -1218,4 +1224,151 @@ fn wire_bodies_round_trip_and_refuse_damage() {
         assert_eq!(TeamError::from_code(code).map(TeamError::code), Some(code));
     }
     assert_eq!(TeamError::from_code(0), None);
+}
+
+// ---- end to end -------------------------------------------------------------------------
+
+/// Real keys through the log: the admin shares a folder with b and c, c is removed, the folder
+/// is rekeyed, and c can neither unwrap the new key nor open what is written afterwards.
+#[test]
+fn a_removed_member_cannot_read_new_objects() {
+    let (mut t, a, b, c) = team3();
+    let secrets: Vec<KemSecretKey> = (0..3u8)
+        .map(|i| KemSecretKey::from_seed(&[100 + i; 32]))
+        .collect();
+    let keys = [&a, &b, &c];
+    for (k, s) in keys.iter().zip(&secrets) {
+        t.act(
+            k,
+            Action::StorageKey {
+                kem_public: s.public_key(),
+            },
+        )
+        .unwrap();
+    }
+    let fp = *t.state.relay_fp();
+    let k0 = FolderKey::generate().unwrap();
+    t.act(
+        &a,
+        Action::Folder {
+            id: ROOT,
+            parent: None,
+            epoch: 0,
+            name_sealed: seal_name(&k0, &ROOT, 0, "TOOC").unwrap(),
+        },
+    )
+    .unwrap();
+    t.act(&a, rights(ROOT, &b, Some(Rights::WRITE))).unwrap();
+    t.act(&a, rights(ROOT, &c, Some(Rights::READ))).unwrap();
+    let share = |t: &mut Team, key: &FolderKey, epoch: u32| {
+        for m in t.state.missing_keys(&ROOT) {
+            let wrapped = wrap_folder_key(
+                key,
+                t.state.storage_key_of(&m).unwrap(),
+                &fp,
+                &ROOT,
+                epoch,
+                &m,
+            )
+            .unwrap();
+            t.act(
+                &a,
+                Action::FolderKey {
+                    folder: ROOT,
+                    epoch,
+                    recipient: m,
+                    wrapped,
+                },
+            )
+            .unwrap();
+        }
+    };
+    share(&mut t, &k0, 0);
+    // Everybody unwraps epoch 0 and reads the name.
+    for (k, s) in keys.iter().zip(&secrets) {
+        let w = t.state.wrapped_key(&ROOT, 0, &id(k)).unwrap();
+        let got = unwrap_folder_key(w, s, &fp, &ROOT, 0, &id(k)).unwrap();
+        assert_eq!(got.as_bytes(), k0.as_bytes());
+        let f = t.state.folder(&ROOT).unwrap();
+        assert_eq!(
+            open_name(&got, &ROOT, f.name_epoch, &f.name_sealed).unwrap(),
+            "TOOC"
+        );
+    }
+    // c is removed: rekey with a new random key for the remaining readers.
+    t.act(&a, Action::Remove { member: id(&c) }).unwrap();
+    assert!(t.state.needs_rekey(&ROOT));
+    let k1 = FolderKey::generate().unwrap();
+    let first = wrap_folder_key(
+        &k1,
+        t.state.storage_key_of(&id(&a)).unwrap(),
+        &fp,
+        &ROOT,
+        1,
+        &id(&a),
+    )
+    .unwrap();
+    t.act(
+        &a,
+        Action::FolderKey {
+            folder: ROOT,
+            epoch: 1,
+            recipient: id(&a),
+            wrapped: first,
+        },
+    )
+    .unwrap();
+    share(&mut t, &k1, 1);
+    assert!(t.state.wrapped_key(&ROOT, 1, &id(&b)).is_some());
+    assert!(t.state.wrapped_key(&ROOT, 1, &id(&c)).is_none());
+    // b writes at epoch 1.
+    t.act(
+        &a,
+        Action::SetFeatures {
+            member: None,
+            features: Some(Features::SHARE_STORAGE),
+        },
+    )
+    .unwrap();
+    t.state.may_write(&id(&b), &ROOT).unwrap();
+    let kb = unwrap_folder_key(
+        t.state.wrapped_key(&ROOT, 1, &id(&b)).unwrap(),
+        &secrets[1],
+        &fp,
+        &ROOT,
+        1,
+        &id(&b),
+    )
+    .unwrap();
+    let p = Plaintext {
+        kind: Kind::Snippet,
+        name: "new".into(),
+        body: b"secret after removal".to_vec().into(),
+    };
+    let env = Envelope::seal(&b, &kb, &fp, ROOT, [5; 16], 1, 1, &p).unwrap();
+    let bk = t.state.member_key(&id(&b)).unwrap().clone();
+    assert_eq!(env.open(&k1, &bk, &fp).unwrap(), p);
+    // c still has its old key and its storage key: neither opens the new object.
+    assert_eq!(env.open(&k0, &bk, &fp), Err(Error::Decrypt));
+    let w = t.state.wrapped_key(&ROOT, 1, &id(&a)).unwrap();
+    assert!(unwrap_folder_key(w, &secrets[2], &fp, &ROOT, 1, &id(&c)).is_err());
+    // And the client view of the same log agrees.
+    let client = verify_chain(&t.relay_public(), &t.log).unwrap();
+    assert_eq!(client.head(), t.state.head());
+    assert_eq!(client.folders(), t.state.folders());
+}
+
+#[test]
+fn errors_have_stable_codes_and_texts() {
+    for code in 1..=18u8 {
+        let e = TeamError::from_code(code).unwrap();
+        assert!(!e.to_string().is_empty());
+        assert!(matches!(
+            ReplyError::from(e),
+            ReplyError::Rejected(_)
+                | ReplyError::NotAuthorized
+                | ReplyError::NotActive
+                | ReplyError::NeedsRekey
+        ));
+    }
 }

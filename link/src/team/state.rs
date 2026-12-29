@@ -770,15 +770,28 @@ impl State {
             .collect()
     }
 
-    /// The folder and every folder below it.
+    /// The folder and every folder below it (the folder first, then in id order).
     pub fn subtree(&self, folder: &FolderId) -> Vec<FolderId> {
-        let mut out = vec![*folder];
-        let mut i = 0;
-        while i < out.len() {
-            let at = out[i];
-            out.extend(self.children(Some(&at)));
-            i += 1;
+        if !self.folders.contains_key(folder) {
+            return Vec::new();
         }
+        let below = |mut at: Option<FolderId>| {
+            for _ in 0..=MAX_DEPTH {
+                match at {
+                    Some(id) if id == *folder => return true,
+                    Some(id) => at = self.folders.get(&id).and_then(|f| f.parent),
+                    None => return false,
+                }
+            }
+            false
+        };
+        let mut out = vec![*folder];
+        out.extend(
+            self.folders
+                .iter()
+                .filter(|(id, f)| *id != folder && below(f.parent))
+                .map(|(id, _)| *id),
+        );
         out
     }
 

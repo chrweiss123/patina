@@ -53,6 +53,18 @@ impl AdminCode {
         (s.len() == ADMIN_CODE_CHARS).then_some(Self(s))
     }
 
+    /// The canonical form only (25 upper-case characters of the alphabet, no separators):
+    /// what travels in `wire::Request::Append`.
+    pub fn from_canonical(text: &str) -> Option<Self> {
+        let ok = text.len() == ADMIN_CODE_CHARS && text.bytes().all(|b| ALPHABET.contains(&b));
+        ok.then(|| Self(Zeroizing::new(text.to_string())))
+    }
+
+    /// The canonical form.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
     /// The display form: five groups of five, separated by hyphens.
     pub fn display(&self) -> Zeroizing<String> {
         Zeroizing::new(crate::codec::group(&self.0, 5))
