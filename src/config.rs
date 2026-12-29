@@ -61,6 +61,11 @@ pub const MAX_FINISHED_AFTER_SECS: u32 = 3600;
 /// Most days old recordings can be kept before the clean-up deletes them (0: never deleted).
 pub const MAX_RECORDING_KEEP_DAYS: u32 = 3650;
 pub const DEFAULT_FINISHED_AFTER_SECS: u32 = 10;
+/// Seconds of silence after which a coding agent counts as waiting even without a question on
+/// its screen (`notifications.agent_quiet_secs`; 0: silence never counts, see `agents.rs`).
+pub const MIN_AGENT_QUIET_SECS: u32 = 10;
+pub const MAX_AGENT_QUIET_SECS: u32 = 3600;
+pub const DEFAULT_AGENT_QUIET_SECS: u32 = 60;
 pub const DEFAULT_LIVE_PATTERN: &str = "-live-";
 /// Most entries kept from `broadcast.confirm_commands`.
 pub const MAX_CONFIRM_COMMANDS: usize = 100;
@@ -530,6 +535,15 @@ pub(crate) fn vpn_pattern_ok(pattern: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-' | b'*' | b'?'))
 }
 
+/// `notifications.agent_quiet_secs` within its limits: 0 (silence never counts) stays 0.
+pub(crate) fn clamp_agent_quiet_secs(secs: u32) -> u32 {
+    if secs == 0 {
+        0
+    } else {
+        secs.clamp(MIN_AGENT_QUIET_SECS, MAX_AGENT_QUIET_SECS)
+    }
+}
+
 /// A display name the meter can show: 1 to [`MAX_VPN_NAME_CHARS`] characters after trimming,
 /// none that is a control character or hides or reorders text.
 pub(crate) fn vpn_name_ok(name: &str) -> bool {
@@ -554,6 +568,14 @@ pub struct Notifications {
     /// A command counts as long when it ran at least this many seconds
     /// (`MIN_FINISHED_AFTER_SECS..=MAX_FINISHED_AFTER_SECS`).
     pub finished_after_secs: u32,
+    /// Watch coding-agent CLIs in panes (`claude`, `codex`, ...): a mark and a notice when one
+    /// waits for input, and the offer to resume it after a restart (see `agents.rs`). On by
+    /// default; independent of `enabled`.
+    pub agents: bool,
+    /// Silence alone makes an agent count as waiting after this many seconds (a question on its
+    /// screen is the main signal); 0: never, otherwise
+    /// `MIN_AGENT_QUIET_SECS..=MAX_AGENT_QUIET_SECS`.
+    pub agent_quiet_secs: u32,
 }
 
 impl Default for Notifications {
@@ -562,6 +584,8 @@ impl Default for Notifications {
             enabled: true,
             desktop: false,
             finished_after_secs: DEFAULT_FINISHED_AFTER_SECS,
+            agents: true,
+            agent_quiet_secs: DEFAULT_AGENT_QUIET_SECS,
         }
     }
 }
@@ -660,6 +684,8 @@ pub struct Terminal {
     pub scrollback_lines: u32,
     /// Also copy to the clipboard when selecting (the primary selection is always set).
     pub copy_on_select: bool,
+    /// The keys held for clicking a link (see `links.rs`), or off.
+    pub link_modifier: LinkModifier,
     /// Minutes Patina keeps its copies in the clipboard history (0: no history, see
     /// `cliphistory.rs`). Clamped to `0..=MAX_CLIPBOARD_HISTORY_MINUTES`.
     pub clipboard_history_minutes: u32,
@@ -681,6 +707,9 @@ pub struct Terminal {
     /// Branch, changes and last commit of a local pane's folder in its header row (read-only git
     /// commands, see `git_info.rs`).
     pub git_info: bool,
+    /// The file browser shows the folder of the focused pane when it changes (OSC 7 or the
+    /// kernel's view of a local shell, see `files_follow.rs`).
+    pub files_follow: bool,
     /// The CSV copy of the table view puts a `'` before cells a spreadsheet would run as a
     /// formula (`table::formula_guard`).
     pub csv_formula_guard: bool,
@@ -864,6 +893,27 @@ impl SchemeSetting {
     }
 }
 
+/// What opens a link in the terminal with a click: Ctrl+click (the default), Ctrl+Shift+click,
+/// or nothing (links are then plain text; the context menu still offers them).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LinkModifier {
+    #[default]
+    Ctrl,
+    CtrlShift,
+    Off,
+}
+
+impl LinkModifier {
+    /// Are the link keys held, given the state of Ctrl and Shift?
+    pub fn held(self, ctrl: bool, shift: bool) -> bool {
+        match self {
+            LinkModifier::Ctrl => ctrl,
+            LinkModifier::CtrlShift => ctrl && shift,
+            LinkModifier::Off => false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CursorShapeSetting {
     #[default]
@@ -910,6 +960,7 @@ impl Default for Terminal {
             cursor_blink: false,
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             copy_on_select: false,
+            link_modifier: LinkModifier::Ctrl,
             clipboard_history_minutes: 15,
             highlight_user_host: true,
             log_highlight: false,
@@ -918,6 +969,7 @@ impl Default for Terminal {
             images_ssh: false,
             kitty_keyboard: true,
             git_info: true,
+            files_follow: true,
             csv_formula_guard: true,
             time_hover: true,
         }
@@ -1009,6 +1061,8 @@ impl Settings {
             .notifications
             .finished_after_secs
             .clamp(MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS);
+        self.notifications.agent_quiet_secs =
+            clamp_agent_quiet_secs(self.notifications.agent_quiet_secs);
         self.recording.keep_days = self.recording.keep_days.min(MAX_RECORDING_KEEP_DAYS);
         self.extras.dim_strength = self
             .extras
@@ -1076,6 +1130,7 @@ macro_rules! id_enum {
 id_enum!(LanguageSetting { Auto => "auto", English => "en", German => "de" });
 id_enum!(LogLevelSetting { Error => "error", Warn => "warn", Info => "info", Debug => "debug", Trace => "trace" });
 id_enum!(CursorShapeSetting { Block => "block", Beam => "beam", Underline => "underline" });
+id_enum!(LinkModifier { Ctrl => "ctrl", CtrlShift => "ctrl_shift", Off => "off" });
 id_enum!(GroupLayout { Distributed => "distributed", SingleTab => "single_tab" });
 id_enum!(OnStart { Session => "session", Layout => "layout", Both => "both" });
 
@@ -1923,6 +1978,15 @@ impl Reader<'_> {
                     self.boolean(&name, &value, base.terminal.copy_on_select);
                 true
             }
+            ("terminal", "link_modifier") => {
+                self.out.terminal.link_modifier = self.choice(
+                    &name,
+                    &value,
+                    LinkModifier::from_id,
+                    base.terminal.link_modifier,
+                );
+                true
+            }
             ("terminal", "clipboard_history_minutes") => {
                 self.out.terminal.clipboard_history_minutes = self.int_in(
                     &name,
@@ -1948,6 +2012,11 @@ impl Reader<'_> {
             }
             ("terminal", "git_info") => {
                 self.out.terminal.git_info = self.boolean(&name, &value, base.terminal.git_info);
+                true
+            }
+            ("terminal", "files_follow") => {
+                self.out.terminal.files_follow =
+                    self.boolean(&name, &value, base.terminal.files_follow);
                 true
             }
             ("terminal", "csv_formula_guard") => {
@@ -2001,6 +2070,23 @@ impl Reader<'_> {
             ("notifications", "desktop") => {
                 self.out.notifications.desktop =
                     self.boolean(&name, &value, base.notifications.desktop);
+                true
+            }
+            ("notifications", "agents") => {
+                self.out.notifications.agents =
+                    self.boolean(&name, &value, base.notifications.agents);
+                true
+            }
+            ("notifications", "agent_quiet_secs") => {
+                self.out.notifications.agent_quiet_secs = match value {
+                    Value::Int(0) => 0,
+                    _ => self.int_in(
+                        &name,
+                        &value,
+                        (MIN_AGENT_QUIET_SECS, MAX_AGENT_QUIET_SECS),
+                        base.notifications.agent_quiet_secs,
+                    ),
+                };
                 true
             }
             ("notifications", "finished_after_secs") => {
@@ -3042,6 +3128,10 @@ pub fn serialize(settings: &Settings) -> String {
         settings.terminal.copy_on_select
     ));
     out.push_str(&format!(
+        "link_modifier = {}\n",
+        quote(settings.terminal.link_modifier.id())
+    ));
+    out.push_str(&format!(
         "clipboard_history_minutes = {}\n",
         settings
             .terminal
@@ -3068,6 +3158,10 @@ pub fn serialize(settings: &Settings) -> String {
     ));
     out.push_str(&format!("git_info = {}\n", settings.terminal.git_info));
     out.push_str(&format!(
+        "files_follow = {}\n",
+        settings.terminal.files_follow
+    ));
+    out.push_str(&format!(
         "csv_formula_guard = {}\n",
         settings.terminal.csv_formula_guard
     ));
@@ -3084,10 +3178,15 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!("enabled = {}\n", notifications.enabled));
     out.push_str(&format!("desktop = {}\n", notifications.desktop));
     out.push_str(&format!(
-        "finished_after_secs = {}\n\n",
+        "finished_after_secs = {}\n",
         notifications
             .finished_after_secs
             .clamp(MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS)
+    ));
+    out.push_str(&format!("agents = {}\n", notifications.agents));
+    out.push_str(&format!(
+        "agent_quiet_secs = {}\n\n",
+        clamp_agent_quiet_secs(notifications.agent_quiet_secs)
     ));
 
     out.push_str("[recording]\n");
@@ -4222,6 +4321,7 @@ mod tests {
         settings.terminal.cursor_blink = true;
         settings.terminal.scrollback_lines = 123;
         settings.terminal.git_info = false;
+        settings.terminal.files_follow = false;
         settings.terminal.csv_formula_guard = false;
         settings.terminal.time_hover = false;
         settings.terminal.copy_on_select = true;
@@ -4236,6 +4336,8 @@ mod tests {
             enabled: false,
             desktop: true,
             finished_after_secs: 75,
+            agents: false,
+            agent_quiet_secs: 0,
         };
         settings.recording.folder = "/home/me/Logs \"term\"".to_owned();
         settings
@@ -5395,6 +5497,8 @@ mod tests {
                 enabled: false,
                 desktop: true,
                 finished_after_secs: 90,
+                agents: true,
+                agent_quiet_secs: 120,
             },
             ..Settings::default()
         };
@@ -5409,6 +5513,89 @@ mod tests {
         settings.notifications.finished_after_secs = 0;
         assert!(serialize(&settings).contains("finished_after_secs = 1\n"));
         assert_eq!(settings.clamped().notifications.finished_after_secs, 1);
+    }
+
+    #[test]
+    fn agent_quiet_secs_is_zero_or_within_its_limits() {
+        assert_eq!(
+            Settings::default().notifications.agent_quiet_secs,
+            DEFAULT_AGENT_QUIET_SECS
+        );
+        let report = parse("[notifications]\nagent_quiet_secs = 0\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert_eq!(report.settings.notifications.agent_quiet_secs, 0);
+        let report = parse("[notifications]\nagent_quiet_secs = 300\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert_eq!(report.settings.notifications.agent_quiet_secs, 300);
+        // Too short or too long: limited, with a notice.
+        let report = parse("[notifications]\nagent_quiet_secs = 2\n");
+        assert_eq!(
+            report.settings.notifications.agent_quiet_secs,
+            MIN_AGENT_QUIET_SECS
+        );
+        assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+        assert!(report.notices[0].contains("notifications.agent_quiet_secs"));
+        let report = parse("[notifications]\nagent_quiet_secs = -5\n");
+        assert_eq!(
+            report.settings.notifications.agent_quiet_secs,
+            MIN_AGENT_QUIET_SECS
+        );
+        let report = parse("[notifications]\nagent_quiet_secs = 99999\n");
+        assert_eq!(
+            report.settings.notifications.agent_quiet_secs,
+            MAX_AGENT_QUIET_SECS
+        );
+        // A wrong type: the default.
+        let report = parse("[notifications]\nagent_quiet_secs = \"soon\"\n");
+        assert_eq!(
+            report.settings.notifications.agent_quiet_secs,
+            DEFAULT_AGENT_QUIET_SECS
+        );
+        assert_eq!(report.notices.len(), 1);
+        // Written and clamped values keep 0 and stay in range.
+        let mut settings = Settings::default();
+        settings.notifications.agent_quiet_secs = 0;
+        assert!(serialize(&settings).contains("agents = true\nagent_quiet_secs = 0\n"));
+        assert_eq!(settings.clone().clamped().notifications.agent_quiet_secs, 0);
+        settings.notifications.agent_quiet_secs = 3;
+        assert!(serialize(&settings).contains("agent_quiet_secs = 10\n"));
+        assert_eq!(
+            settings.clone().clamped().notifications.agent_quiet_secs,
+            10
+        );
+        settings.notifications.agent_quiet_secs = u32::MAX;
+        assert_eq!(settings.clamped().notifications.agent_quiet_secs, 3600);
+    }
+
+    #[test]
+    fn the_keys_of_2_3_are_known_and_invalid_values_get_one_notice_each() {
+        // Valid values: read without a notice (no "unknown key"), and written back.
+        let text = "[terminal]\nlink_modifier = \"ctrl_shift\"\nfiles_follow = false\n\
+                    [notifications]\nagents = false\nagent_quiet_secs = 120\n";
+        let report = parse(text);
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        let s = &report.settings;
+        assert_eq!(s.terminal.link_modifier, LinkModifier::CtrlShift);
+        assert!(!s.terminal.files_follow && !s.notifications.agents);
+        assert_eq!(s.notifications.agent_quiet_secs, 120);
+        assert_eq!(parse(&serialize(s)).settings, report.settings);
+        // Invalid values: the default and one notice naming the key (what --check-config prints).
+        let text = "[terminal]\nlink_modifier = \"alt\"\nfiles_follow = \"yes\"\n\
+                    [notifications]\nagents = 1\n";
+        let report = parse(text);
+        assert_eq!(report.settings, Settings::default());
+        assert_eq!(report.notices.len(), 3, "{:?}", report.notices);
+        for key in [
+            "terminal.link_modifier",
+            "terminal.files_follow",
+            "notifications.agents",
+        ] {
+            assert!(
+                report.notices.iter().any(|n| n.contains(key)),
+                "{key}: {:?}",
+                report.notices
+            );
+        }
     }
 
     #[test]
@@ -6701,6 +6888,20 @@ mod tests {
         for scheme in SchemeSetting::built_in() {
             assert_eq!(SchemeSetting::from_id(scheme.id()), Some(scheme));
         }
+        for modifier in LinkModifier::ALL {
+            assert_eq!(LinkModifier::from_id(modifier.id()), Some(*modifier));
+        }
+        // Which key states make links clickable.
+        let held = |m: LinkModifier| {
+            [(false, false), (true, false), (false, true), (true, true)].map(|(c, s)| m.held(c, s))
+        };
+        assert_eq!(held(LinkModifier::Ctrl), [false, true, false, true]);
+        assert_eq!(held(LinkModifier::CtrlShift), [false, false, false, true]);
+        assert_eq!(held(LinkModifier::Off), [false; 4]);
+        assert_eq!(
+            Settings::default().terminal.link_modifier,
+            LinkModifier::Ctrl
+        );
         for shape in CursorShapeSetting::ALL {
             assert_eq!(CursorShapeSetting::from_id(shape.id()), Some(*shape));
         }

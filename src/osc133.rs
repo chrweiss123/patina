@@ -24,7 +24,8 @@
 //!
 //! On the side it notes the progress programs report (`OSC 9 ; 4 ; …`, see `progress.rs`):
 //! that is no cut, since it needs no position in the terminal; [`Scanner::take_progress`]
-//! hands out the last one.
+//! hands out the last one. Likewise the folder a shell reports (`OSC 7 ; file://host/path`, see
+//! `osc7.rs`): [`Scanner::take_cwd`] hands out the last one.
 
 /// Longest sequence body (after `ESC ] 133 ;`) that is looked at; longer ones are ignored.
 pub const MAX_BODY: usize = 96;
@@ -65,8 +66,8 @@ enum State {
     Ground,
     /// After ESC.
     Esc,
-    /// After `ESC ]`: this many bytes of `133;` (or, with `progress`, of `9;4;`) matched.
-    Prefix { matched: u8, progress: bool },
+    /// After `ESC ]`: this many bytes of the prefix of `kind` matched.
+    Prefix { matched: u8, kind: Kind },
     /// Inside the body of an OSC 133 sequence.
     Body,
     /// After an ESC inside the body (a string terminator `ESC \` may follow).
@@ -89,6 +90,31 @@ enum State {
     /// After an ESC inside it.
     SixelEsc,
 }
+
+/// Which OSC sequence is being read: the sequences the scanner looks at begin differently.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// A mark (`133;`).
+    Mark,
+    /// A progress report (`9;4;`).
+    Progress,
+    /// A reported folder (`7;`).
+    Cwd,
+}
+
+impl Kind {
+    /// The bytes after `ESC ]` that make the sequence.
+    fn prefix(self) -> &'static [u8] {
+        match self {
+            Kind::Mark => PREFIX,
+            Kind::Progress => PROGRESS_PREFIX,
+            Kind::Cwd => CWD_PREFIX,
+        }
+    }
+}
+
+/// The bytes after `ESC ]` that make a reported folder.
+const CWD_PREFIX: &[u8; 2] = b"7;";
 
 /// The bytes after `ESC ]` that make an OSC 133 sequence.
 const PREFIX: &[u8; 4] = b"133;";
@@ -213,10 +239,12 @@ pub struct Scanner {
     sync: bool,
     /// A `CSI ? 2026 h` was scanned since `take_sync_begun` was last called.
     sync_begun: bool,
-    /// The body being read is a progress report, not a mark.
-    body_progress: bool,
+    /// What the body being read is.
+    body_kind: Kind,
     /// The last progress report since `take_progress` was called.
     progress: Option<crate::progress::Update>,
+    /// The last folder reported since `take_cwd` was called.
+    cwd: Option<crate::osc7::Cwd>,
     /// The image command found by the last `scan_found` was a Sixel image ended by a bare
     /// ESC (not `ESC \`): its cut lies after that ESC, which already began the next escape
     /// sequence.
@@ -233,8 +261,9 @@ impl Default for Scanner {
             images: crate::graphics::Receiver::new(None),
             sync: false,
             sync_begun: false,
-            body_progress: false,
+            body_kind: Kind::Mark,
             progress: None,
+            cwd: None,
             cut_after_esc: false,
             dropped: Vec::new(),
         }
@@ -278,10 +307,10 @@ impl Scanner {
 
     /// The longest body of the sequence being read.
     fn body_limit(&self) -> usize {
-        if self.body_progress {
-            crate::progress::MAX_BODY
-        } else {
-            MAX_BODY
+        match self.body_kind {
+            Kind::Mark => MAX_BODY,
+            Kind::Progress => crate::progress::MAX_BODY,
+            Kind::Cwd => crate::osc7::MAX_BODY,
         }
     }
 
@@ -304,16 +333,29 @@ impl Scanner {
         self.progress.take()
     }
 
-    /// The body of a sequence has ended: the mark it is, if any. A progress report is noted
-    /// on the side.
+    /// The last folder a shell reported since the last call (see `osc7.rs`).
+    pub fn take_cwd(&mut self) -> Option<crate::osc7::Cwd> {
+        self.cwd.take()
+    }
+
+    /// The body of a sequence has ended: the mark it is, if any. A progress report or a
+    /// folder is noted on the side.
     fn end_body(&mut self) -> Option<Mark> {
-        if self.body_progress {
-            if let Some(update) = crate::progress::parse(&self.body) {
-                self.progress = Some(update);
+        match self.body_kind {
+            Kind::Mark => parse(&self.body),
+            Kind::Progress => {
+                if let Some(update) = crate::progress::parse(&self.body) {
+                    self.progress = Some(update);
+                }
+                None
             }
-            return None;
+            Kind::Cwd => {
+                if let Some(cwd) = crate::osc7::parse(&self.body) {
+                    self.cwd = Some(cwd);
+                }
+                None
+            }
         }
-        parse(&self.body)
     }
 
     /// Scans `bytes` (the next piece of the stream) up to the end of the first
@@ -439,7 +481,7 @@ impl Scanner {
                     self.state = match byte {
                         b']' => State::Prefix {
                             matched: 0,
-                            progress: false,
+                            kind: Kind::Mark,
                         },
                         b'[' => State::Csi(Csi::new()),
                         b'_' => State::ApcFirst,
@@ -523,23 +565,28 @@ impl Scanner {
                         }
                     }
                 }
-                State::Prefix { matched, progress } => {
-                    let pattern = if progress { PROGRESS_PREFIX } else { PREFIX };
+                State::Prefix { matched, kind } => {
+                    let pattern = kind.prefix();
                     self.state = if byte == pattern[usize::from(matched)] {
                         if usize::from(matched) + 1 == pattern.len() {
                             self.body.clear();
-                            self.body_progress = progress;
+                            self.body_kind = kind;
                             State::Body
                         } else {
                             State::Prefix {
                                 matched: matched + 1,
-                                progress,
+                                kind,
                             }
                         }
-                    } else if !progress && matched == 0 && byte == PROGRESS_PREFIX[0] {
+                    } else if kind == Kind::Mark && matched == 0 && byte == PROGRESS_PREFIX[0] {
                         State::Prefix {
                             matched: 1,
-                            progress: true,
+                            kind: Kind::Progress,
+                        }
+                    } else if kind == Kind::Mark && matched == 0 && byte == CWD_PREFIX[0] {
+                        State::Prefix {
+                            matched: 1,
+                            kind: Kind::Cwd,
                         }
                     } else {
                         other_osc(byte, usize::from(matched) + 1)
@@ -555,7 +602,17 @@ impl Scanner {
                     0x1b => self.state = State::BodyEsc,
                     // Printable ASCII only; anything else (or too much) is no mark.
                     0x20..=0x7e if self.body.len() < self.body_limit() => self.body.push(byte),
-                    _ => self.state = other_osc(byte, PREFIX.len() + self.body.len() + 1),
+                    // A folder may come as UTF-8 that is not percent-encoded; `osc7::parse`
+                    // checks it (the core keeps these bytes in the string as well).
+                    0x80..=0xff
+                        if self.body_kind == Kind::Cwd && self.body.len() < self.body_limit() =>
+                    {
+                        self.body.push(byte)
+                    }
+                    _ => {
+                        let len = self.body_kind.prefix().len() + self.body.len() + 1;
+                        self.state = other_osc(byte, len);
+                    }
                 },
                 State::BodyEsc => {
                     if byte == b'\\' {
@@ -728,6 +785,69 @@ mod tests {
         }
         // `9` does not start a mark (`ESC ] 1 9 …` is no progress either).
         assert_eq!(marks(b"\x1b]19;4;1;5\x07\x1b]133;B\x07"), [Mark::PromptEnd]);
+    }
+
+    /// The marks of `stream` fed in two pieces, and the last folder reported.
+    fn marks_and_cwd(stream: &[u8], split: usize) -> (Vec<Mark>, Option<crate::osc7::Cwd>) {
+        let mut scanner = Scanner::new();
+        let (mut found, mut cwd) = (Vec::new(), None);
+        for piece in [&stream[..split], &stream[split..]] {
+            let mut rest = piece;
+            while let Some((end, mark)) = scanner.scan(rest) {
+                found.push(mark);
+                rest = &rest[end..];
+                cwd = scanner.take_cwd().or(cwd);
+            }
+            cwd = scanner.take_cwd().or(cwd);
+        }
+        (found, cwd)
+    }
+
+    #[test]
+    fn reported_folders_are_noted_on_the_side_in_any_two_pieces() {
+        let at = |host: &str, path: &str| {
+            Some(crate::osc7::Cwd {
+                host: host.to_owned(),
+                path: path.to_owned(),
+            })
+        };
+        let stream: &[u8] =
+            b"\x1b]133;A\x07\x1b]7;file://box/home/ann/My%20Files\x07$ \x1b]133;B\x07";
+        for split in 0..=stream.len() {
+            let (found, cwd) = marks_and_cwd(stream, split);
+            assert_eq!(found, [Mark::PromptStart, Mark::PromptEnd], "split {split}");
+            assert_eq!(cwd, at("box", "/home/ann/My Files"), "split {split}");
+        }
+        // With ST, raw UTF-8, and the last one counts.
+        let stream = "\x1b]7;file:///tmp\x1b\\\x1b]7;file://box/tmp/ä\x07".as_bytes();
+        for split in 0..=stream.len() {
+            assert_eq!(marks_and_cwd(stream, split).1, at("box", "/tmp/ä"));
+        }
+        // Broken, hostile and oversized ones are ignored; marks after them are still found.
+        let mut oversized = b"\x1b]7;file://box/".to_vec();
+        oversized.resize(crate::osc7::MAX_BODY + 20, b'a');
+        oversized.push(0x07);
+        for other in [
+            &b"\x1b]7;http://box/tmp\x07"[..],
+            b"\x1b]7;file://box/a%1b[2J\x07",
+            b"\x1b]7;file://box/a\x01b\x07",
+            b"\x1b]7;file://box/a\x18",
+            b"\x1b]77;file://box/tmp\x07",
+            b"\x1b]7\x07",
+            &oversized,
+        ] {
+            let mut stream = other.to_vec();
+            stream.extend_from_slice(b"\x1b]133;A\x07");
+            let (found, cwd) = marks_and_cwd(&stream, 0);
+            assert_eq!(found, [Mark::PromptStart], "{other:?}");
+            assert_eq!(cwd, None, "{other:?}");
+        }
+        // `7` does not start a mark, and a title (`OSC 0`) or `OSC 133` is no folder.
+        assert_eq!(
+            marks(b"\x1b]7;file:///x\x07\x1b]133;C\x07"),
+            [Mark::OutputStart]
+        );
+        assert_eq!(marks_and_cwd(b"\x1b]0;file:///x\x07", 0).1, None);
     }
 
     #[test]

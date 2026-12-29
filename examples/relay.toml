@@ -2,7 +2,8 @@
 # on a read-only file system. Start with `patina-relay --config relay.toml init`.
 
 # The writable state folder: identity key, open invitations and redeemed access keys (hashes
-# only). Relative paths start at this file's folder.
+# only), the admin code's hash and the team data (team/). Relative paths start at this file's
+# folder.
 state_dir = "/var/lib/patina-relay"
 
 # Host name or address (with port) clients use; only printed into invitation links. Behind a
@@ -42,6 +43,28 @@ idle_timeout_secs = 300
 # Brake on failed attempts: first wait, doubled on every further failure, at most brake_max_secs.
 brake_base_secs = 1
 brake_max_secs = 300
+
+[storage]
+# Limits of the end-to-end encrypted team storage (the relay sees only ciphertext). A write
+# beyond them is refused; nothing is dropped.
+# Largest object in bytes, counted as it is stored: the encrypted content with its envelope
+# (ids and the writer's signature, about 4.8 KB). The relay counts this one size everywhere:
+# when it stores, serves, starts, backs up and restores. 8192 to 102400 (an object travels in
+# one frame); the default leaves about 60 KB for the content.
+max_object_bytes = 65536
+# All stored objects together, in bytes (256 MiB), each counted the same way.
+max_total_bytes = 268435456
+max_objects_per_folder = 10000
+# Team log bytes a member who is not an Admin may add in 24 hours (4 MiB, at least 98308).
+member_log_bytes_per_day = 4194304
+# The end of the 256 MiB team log kept for Admins taking back control: Block, Remove, SetRole,
+# SetFeatures, SetSettings (8 MiB, at least 98308).
+admin_log_reserve_bytes = 8388608
+
+[admin]
+# How long an admin code from `patina-relay admin-code` works, in seconds (24 hours; at most
+# 30 days). After that it is refused and a new one must be issued.
+code_valid_secs = 86400
 
 # Access keys listed by hand; `patina-relay key new <id>` prints a key for the device and its
 # entry here. The verifier is a hash of the key's public half, not a secret: this file grants

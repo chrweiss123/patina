@@ -738,6 +738,44 @@ impl Registry {
     // Paired devices
     // -------------------------------------------------------------------------------------
 
+    /// The anchors of relay sharing's trust set (`remote::team::trust`): name, fingerprint and
+    /// pinned device key of every paired device whose level counts as Own or Trusted now
+    /// (after the policy) and that is not blocked and whose pairing has not expired (a
+    /// time-limited Trusted pairing stops anchoring at its end). Guests never count.
+    pub fn team_anchors(&self) -> Vec<(String, Fingerprint, patina_link::sign::VerifyingKey)> {
+        self.team_anchors_at(now_secs())
+    }
+
+    /// [`Self::team_anchors`] at the unix time `now`.
+    pub(crate) fn team_anchors_at(
+        &self,
+        now: u64,
+    ) -> Vec<(String, Fingerprint, patina_link::sign::VerifyingKey)> {
+        let inner = self.lock();
+        inner
+            .book
+            .devices
+            .iter()
+            .filter(|device| !device.blocked && !inner.keyless(device))
+            .filter(|device| {
+                inner
+                    .rules
+                    .clamp(&device.grant, device.granted)
+                    .is_some_and(|grant| {
+                        matches!(grant.level, TrustLevel::Own | TrustLevel::Trusted)
+                            && grant.expires_at.is_none_or(|end| now < end)
+                    })
+            })
+            .map(|device| {
+                (
+                    device.name.clone(),
+                    device.fingerprint(),
+                    device.identity.device.signing_key.clone(),
+                )
+            })
+            .collect()
+    }
+
     /// The devices for the management page.
     pub fn list(&self) -> Vec<Listed> {
         let inner = self.lock();
@@ -1745,6 +1783,62 @@ pub(crate) mod tests {
             .written()
             .iter()
             .all(|line| !line.contains("Device 2")));
+    }
+
+    #[test]
+    fn only_own_and_trusted_devices_that_are_not_blocked_anchor_relay_trust() {
+        let registry = registry();
+        let own = pair(&registry, 1, TrustLevel::Own);
+        let trusted = pair(&registry, 2, TrustLevel::Trusted);
+        let fingerprints = |r: &Registry| -> Vec<Fingerprint> {
+            r.team_anchors().into_iter().map(|(_, f, _)| f).collect()
+        };
+        let anchors = fingerprints(&registry);
+        assert!(anchors.contains(&own) && anchors.contains(&trusted));
+        // A Guest never counts.
+        let guest = Grant {
+            level: TrustLevel::Guest,
+            rights: TrustLevel::Guest.max_rights(),
+            expires_at: Some(now_secs() + 3600),
+        };
+        registry.set_grant(&trusted, guest).unwrap();
+        assert!(!fingerprints(&registry).contains(&trusted));
+        let back = Grant {
+            level: TrustLevel::Trusted,
+            rights: TrustLevel::Trusted.max_rights(),
+            expires_at: None,
+        };
+        registry.set_grant(&trusted, back).unwrap();
+        assert!(fingerprints(&registry).contains(&trusted));
+        // The key is the pinned device key of the identity.
+        let (_, _, key) = registry
+            .team_anchors()
+            .into_iter()
+            .find(|(_, f, _)| *f == own)
+            .unwrap();
+        assert!(key == identities()[1].public().device.signing_key);
+        // A time-limited Trusted pairing anchors until its end, and no longer.
+        let end = now_secs() + 3600;
+        let limited = Grant {
+            level: TrustLevel::Trusted,
+            rights: TrustLevel::Trusted.max_rights(),
+            expires_at: Some(end),
+        };
+        registry.set_grant(&trusted, limited).unwrap();
+        let at = |now: u64| -> Vec<Fingerprint> {
+            registry
+                .team_anchors_at(now)
+                .into_iter()
+                .map(|(_, f, _)| f)
+                .collect()
+        };
+        assert!(at(end - 1).contains(&trusted));
+        assert!(!at(end).contains(&trusted) && at(end).contains(&own));
+        registry.set_grant(&trusted, back).unwrap();
+        registry.set_blocked(&trusted, true);
+        assert!(!fingerprints(&registry).contains(&trusted));
+        registry.remove(&own).unwrap();
+        assert!(fingerprints(&registry).is_empty());
     }
 
     #[test]

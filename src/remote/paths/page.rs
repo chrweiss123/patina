@@ -88,6 +88,8 @@ pub enum Request {
         relays: Vec<String>,
         direct: Option<std::net::SocketAddr>,
     },
+    /// Relay management (`remote::team`).
+    Team(crate::remote::team::page::Request),
 }
 
 /// A relay as the page shows it.
@@ -148,6 +150,8 @@ pub struct State {
     pub confirm_remove: Option<String>,
     /// The outcome of the last action; `true`: an error.
     pub result: Option<(String, bool)>,
+    /// Relay management.
+    pub team: crate::remote::team::page::State,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -174,6 +178,7 @@ pub enum Msg {
     DeviceRelays(usize, String),
     DeviceDirect(usize, String),
     SaveDevice(usize),
+    Team(crate::remote::team::page::Msg),
 }
 
 /// Comma- or space-separated socket addresses; `Err` names the first that is not one.
@@ -258,6 +263,7 @@ impl State {
                     d.direct = text;
                 }
             }
+            Msg::Team(m) => return self.team.update(m).map(Request::Team),
             Msg::SaveDevice(i) => {
                 let d = self.devices.get(i)?;
                 let relays: Vec<String> = d
@@ -379,6 +385,7 @@ fn relays(state: &State) -> Element<'_, Message> {
                 Some(msg(Msg::Up(relay.name.clone()))),
             ));
         }
+        line = line.push(crate::remote::team::page::button(&state.team, &relay.name));
         if !relay.preset {
             line = line.push(button_of(
                 tr("Remove"),
@@ -659,7 +666,10 @@ fn text_field<'a>(
 
 /// The page's sections after the devices' ones.
 pub fn sections(state: &State) -> Vec<Element<'_, Message>> {
-    vec![relays(state), reachability(state), routes(state)]
+    let mut all = vec![relays(state)];
+    all.extend(crate::remote::team::page::section_of(&state.team));
+    all.extend([reachability(state), routes(state)]);
+    all
 }
 
 #[cfg(test)]

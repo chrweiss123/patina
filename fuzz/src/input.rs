@@ -152,7 +152,14 @@ fn check_replace(list: &hosts::ParsedList, replace: &hostedit::Replace) {
 
 fn is_web(uri: &str) -> bool {
     let lower = uri.get(..8).unwrap_or(uri).to_ascii_lowercase();
-    lower.starts_with("http://") || lower.starts_with("https://")
+    lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("ftp://")
+}
+
+fn is_never(uri: &str) -> bool {
+    let lower = uri.get(..11).unwrap_or(uri).to_ascii_lowercase();
+    ["javascript:", "data:", "vbscript:"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
 }
 
 /// The guard's promises for a link whose cells show `text` and whose target is `uri`.
@@ -160,11 +167,46 @@ pub(crate) fn check_link(text: &str, uri: &str) {
     let verdict = hyperlinks::decide(text, uri);
     let accepted = hyperlinks::accept(uri);
     if verdict != Verdict::Ignore || accepted {
-        assert!(is_web(uri), "a non-web target is usable: {uri:?}");
+        assert!(!is_never(uri), "a forbidden scheme is usable: {uri:?}");
+        let kind = links::classify(uri);
         assert!(
-            links::validate_link(uri).is_ok(),
+            kind.is_ok(),
             "a target that fails the link check is usable: {uri:?}"
         );
+        if matches!(kind, Ok(links::Kind::File | links::Kind::Other)) {
+            assert!(
+                verdict != Verdict::Open,
+                "a file or other-scheme target opens without asking: {uri:?}"
+            );
+        }
+        if kind == Ok(links::Kind::Mail) {
+            let addresses = uri["mailto:".len()..].split('?').next().unwrap_or("");
+            assert!(
+                !addresses.contains('%'),
+                "an escaped mail address is usable: {uri:?}"
+            );
+        }
+        if kind == Ok(links::Kind::File) {
+            // What is checked is what every opener opens: no raw query or fragment.
+            let path = &uri["file://".len()..];
+            assert!(
+                !path.contains(['?', '#']),
+                "a file link with a raw ? or # is usable: {uri:?}"
+            );
+            // What the check at the click (by name) refuses, the check after the answer
+            // refuses as well (without looking at the file system then).
+            if !links::file_type_may_open(uri) {
+                assert!(!links::file_may_open(uri), "{uri:?}");
+            }
+        }
+        if kind == Ok(links::Kind::Other) {
+            let rest = uri.split_once(':').map_or("", |(_, rest)| rest);
+            let body = rest.strip_prefix("//").unwrap_or(rest);
+            assert!(
+                !body.starts_with('-') && !body.to_ascii_lowercase().starts_with("%2d"),
+                "an option-like other-scheme target is usable: {uri:?}"
+            );
+        }
         assert!(
             uri.len() <= hyperlinks::MAX_URI_BYTES,
             "an oversized target is usable"
@@ -177,7 +219,7 @@ pub(crate) fn check_link(text: &str, uri: &str) {
     if links::validate_link(uri).is_ok() {
         assert!(
             is_web(uri),
-            "the link check let a non-web URL through: {uri:?}"
+            "the web link check let a non-web URL through: {uri:?}"
         );
         // What the opener gets is still a valid link to the same host.
         let escaped = links::for_opener(uri);
@@ -192,7 +234,38 @@ pub(crate) fn check_link(text: &str, uri: &str) {
         );
     }
     let host = urlhost::split(uri).host;
-    if verdict == Verdict::Open {
+    if verdict == Verdict::Open && links::classify(uri) == Ok(links::Kind::Mail) {
+        // A mail link opened without asking: no internationalised domain, every host the
+        // text claims (e-mail addresses included) is one of the domains, and if the text
+        // claims any, every domain is claimed.
+        let addresses = uri["mailto:".len()..].split('?').next().unwrap_or("");
+        let domains: Vec<String> = addresses
+            .split(',')
+            .map(|address| {
+                let domain = address.rsplit_once('@').expect("an address").1;
+                assert!(
+                    !urlhost::is_idn(domain),
+                    "internationalised mail domain opened without asking: {uri:?}"
+                );
+                urlhost::comparable_host(domain).expect("an opened domain")
+            })
+            .collect();
+        let claimed = hyperlinks::claimed_hosts(text);
+        for host in &claimed {
+            assert!(
+                domains.contains(host),
+                "the text shows another mail domain than the target: {text:?} -> {uri:?}"
+            );
+        }
+        if !claimed.is_empty() {
+            for domain in &domains {
+                assert!(
+                    claimed.contains(domain),
+                    "a recipient the text does not show opened without asking: {text:?} -> {uri:?}"
+                );
+            }
+        }
+    } else if verdict == Verdict::Open {
         // Opened without asking: no user information, no internationalised host, and
         // every host the text claims is the target's.
         assert!(
@@ -213,8 +286,18 @@ pub(crate) fn check_link(text: &str, uri: &str) {
     }
 
     // What the hover pill and the question show is printable; shortening keeps its limit.
+    if links::classify(uri) == Ok(links::Kind::Mail) {
+        // Mail domains are shown in their ASCII form, as web hosts are.
+        let shown = hyperlinks::target_shown(uri);
+        let shown_addresses = shown["mailto:".len()..].split('?').next().unwrap_or("");
+        assert!(
+            shown_addresses.is_ascii(),
+            "a mail domain is shown in Unicode: {uri:?} -> {shown:?}"
+        );
+    }
     for shown in [
         hyperlinks::pill_text(uri, 60),
+        hyperlinks::target_shown(uri),
         urlhost::printable(text),
         urlhost::printable(uri),
     ] {

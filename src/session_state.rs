@@ -294,6 +294,15 @@ pub enum Layout {
             deserialize_with = "lenient"
         )]
         profile: Option<String>,
+        /// The coding agent (`agents::AGENTS`, by program name) that ran in the foreground of a
+        /// local shell when it was saved (`None`: files of older versions, none ran). Only the
+        /// name: the command that resumes it comes from Patina's own table.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "lenient"
+        )]
+        agent: Option<String>,
     },
 }
 
@@ -308,6 +317,8 @@ pub struct PaneSnap {
     pub excluded: bool,
     /// The profile the shell was started with, by name.
     pub profile: Option<String>,
+    /// The coding agent in the foreground of a local shell, by program name (see `agents.rs`).
+    pub agent: Option<String>,
 }
 
 impl PaneSnap {
@@ -490,6 +501,7 @@ impl From<PaneSnap> for Layout {
             launch,
             excluded,
             profile,
+            agent,
         } = pane;
         Self::Pane {
             cwd,
@@ -497,6 +509,7 @@ impl From<PaneSnap> for Layout {
             launch,
             excluded,
             profile,
+            agent,
         }
     }
 }
@@ -570,12 +583,14 @@ impl Layout {
                 launch,
                 excluded,
                 profile,
+                agent,
             } => PaneSnap {
                 cwd: cwd.clone(),
                 name: name.clone(),
                 launch: launch.clone(),
                 excluded: *excluded,
                 profile: profile.clone(),
+                agent: agent.clone(),
             },
             Self::Split { .. } => PaneSnap::default(),
         }
@@ -881,6 +896,11 @@ fn sanitize_layout(
 /// The data of a pane as it may be restored: a directory, names and a connection that would
 /// not pass the checks are left out (also the check of `layouts.rs`).
 pub(crate) fn clean_pane(pane: PaneSnap) -> PaneSnap {
+    // Only a known agent of a local pane: the name picks a command of Patina's own table.
+    let agent = pane
+        .agent
+        .filter(|_| pane.launch.is_none())
+        .filter(|agent| crate::agents::by_program(agent).is_some());
     PaneSnap {
         cwd: pane.cwd.and_then(valid_cwd),
         name: pane
@@ -893,6 +913,7 @@ pub(crate) fn clean_pane(pane: PaneSnap) -> PaneSnap {
             .profile
             .as_deref()
             .and_then(crate::profiles::sanitize_name),
+        agent,
     }
 }
 
@@ -1240,6 +1261,7 @@ mod tests {
             launch: None,
             excluded: false,
             profile: None,
+            agent: None,
         }
     }
 
@@ -1704,7 +1726,8 @@ mod tests {
                 name: Some("[31mred".to_owned()),
                 launch: None,
                 excluded: false,
-                profile: None
+                profile: None,
+                agent: None,
             }
         );
         assert_eq!(
@@ -1714,7 +1737,8 @@ mod tests {
                 name: None,
                 launch: None,
                 excluded: false,
-                profile: None
+                profile: None,
+                agent: None,
             }
         );
         let Layout::Pane { cwd, name, .. } = &**b else {
@@ -1870,7 +1894,8 @@ mod tests {
                 name: None,
                 launch: None,
                 excluded: false,
-                profile: None
+                profile: None,
+                agent: None,
             }
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -1883,6 +1908,7 @@ mod tests {
             launch: LaunchSnap::new(host, user, connect),
             excluded,
             profile: None,
+            agent: None,
         }
     }
 
@@ -1952,7 +1978,8 @@ mod tests {
                     name: None,
                     launch: None,
                     excluded: false,
-                    profile: None
+                    profile: None,
+                    agent: None,
                 },
                 pane("/tmp", Some("build"))
             )
@@ -2064,6 +2091,7 @@ mod tests {
                 launch: None,
                 excluded: true,
                 profile: None,
+                agent: None,
             },
             pane("/", None),
         );
@@ -2112,7 +2140,8 @@ mod tests {
                 name: Some("web01".into()),
                 launch: None,
                 excluded: true,
-                profile: None
+                profile: None,
+                agent: None,
             }
         );
         assert_eq!(
@@ -2346,6 +2375,7 @@ mod tests {
             launch: None,
             excluded: false,
             profile: Some("Work".into()),
+            agent: None,
         };
         let snapshot = Snapshot::new(
             0,
@@ -2390,6 +2420,86 @@ mod tests {
                 panic!()
             };
             assert_eq!(profile.as_deref(), expected, "{text}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_coding_agent_round_trips_and_old_or_odd_files_still_load() {
+        let dir = temp_dir("agent");
+        let file = dir.join("session.json");
+        let with = Layout::Pane {
+            cwd: Some("/tmp".into()),
+            name: None,
+            launch: None,
+            excluded: false,
+            profile: None,
+            agent: Some("claude".into()),
+        };
+        let snapshot = Snapshot::new(
+            0,
+            vec![TabSnap {
+                options: TabOptions::default(),
+                title: None,
+                group: None,
+                focus: 0,
+                layout: with.clone(),
+            }],
+        );
+        save(&file, &snapshot).unwrap();
+        assert!(std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("\"agent\": \"claude\""));
+        assert_eq!(load(&file).unwrap(), snapshot);
+        let mut seen = Vec::new();
+        with.to_configuration(&mut |leaf| {
+            seen.push(leaf.agent);
+            Some(())
+        });
+        assert_eq!(seen, [Some("claude".to_owned())]);
+        // Without an agent the field is not written: the file stays as older versions wrote it.
+        let without = Snapshot::new(
+            0,
+            vec![TabSnap {
+                layout: Layout::Pane {
+                    cwd: Some("/tmp".into()),
+                    name: None,
+                    launch: None,
+                    excluded: false,
+                    profile: None,
+                    agent: None,
+                },
+                ..snapshot.tabs[0].clone()
+            }],
+        );
+        save(&file, &without).unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("agent"));
+
+        // Files of older versions, a wrong type, an unknown program, a host pane.
+        for (text, expected) in [
+            (r#"{"type":"pane","cwd":"/tmp","name":null}"#, None),
+            (r#"{"type":"pane","agent":null}"#, None),
+            (r#"{"type":"pane","agent":42}"#, None),
+            (r#"{"type":"pane","agent":["claude"]}"#, None),
+            (
+                r#"{"type":"pane","agent":"claude --continue; rm -rf ~"}"#,
+                None,
+            ),
+            (r#"{"type":"pane","agent":"vim"}"#, None),
+            (
+                r#"{"type":"pane","name":"web","launch":{"host":"web01","connect":"ssh"},"agent":"claude"}"#,
+                None,
+            ),
+            (r#"{"type":"pane","agent":"codex"}"#, Some("codex")),
+        ] {
+            let json =
+                format!(r#"{{"version":1,"active":0,"tabs":[{{"focus":0,"layout":{text}}}]}}"#);
+            std::fs::write(&file, json).unwrap();
+            let loaded = load(&file).unwrap_or_else(|| panic!("{text} should load"));
+            let Layout::Pane { agent, .. } = &loaded.tabs[0].layout else {
+                panic!()
+            };
+            assert_eq!(agent.as_deref(), expected, "{text}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -38,11 +38,17 @@ struct TempDir(PathBuf);
 
 impl TempDir {
     fn new() -> Self {
+        // Tests run in parallel in one process: a counter keeps two folders made in the same
+        // clock tick apart.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        let path =
-            std::env::temp_dir().join(format!("patina-sessions-{}-{nanos}", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "patina-sessions-{}-{nanos}-{n}",
+            std::process::id()
+        ));
         std::fs::DirBuilder::new()
             .mode(0o700)
             .create(&path)

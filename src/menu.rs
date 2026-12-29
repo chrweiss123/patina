@@ -74,6 +74,10 @@ pub enum Message {
     Share(PaneId),
     /// "Open documentation": the documentation links of the pane's host info.
     Docs(PaneId),
+    /// "Open link": the link under the right click (see `linkmenu.rs`), as a Ctrl+click.
+    OpenLink(PaneId),
+    /// "Copy link": the target of the link under the right click into the clipboard.
+    CopyLink(PaneId),
     /// A plugin's entry (API 4): an index into the entries the app keeps for the open menu
     /// (`App::finish_menu`).
     Plugin(u8),
@@ -113,6 +117,10 @@ pub enum BlockOp {
     CreateRule,
     /// The output as a table or tree (see `table_app.rs`).
     OpenTable,
+    /// The output kept for "Compare outputs" (see `outdiff_app.rs`).
+    MarkCompare,
+    /// The output side by side with the marked one.
+    CompareMarked,
     /// The AI chat with the block attached (see `ai/chat_app.rs`).
     AskAi,
     /// The card that writes documentation from the pane's blocks (see `ai/docs_app.rs`).
@@ -134,6 +142,8 @@ impl BlockOp {
             BlockOp::RunAgain => "block.run_again",
             BlockOp::CreateRule => "block.create_rule",
             BlockOp::OpenTable => "block.open_table",
+            BlockOp::MarkCompare => "block.mark_compare",
+            BlockOp::CompareMarked => "block.compare",
             BlockOp::AskAi => "block.ask_ai",
             BlockOp::Docs => "block.docs",
         }
@@ -196,6 +206,8 @@ pub struct State {
     pub block_output: bool,
     /// The block's output reads as a table or tree ("Open as table").
     pub block_table: bool,
+    /// Another output is marked for comparison ("Compare with marked output").
+    pub block_compare: bool,
     /// The scrollback entries of the clicked pane (see [`Scrollback`]); left out over a block.
     pub scrollback: Option<Scrollback>,
     /// The clicked pane, while SSH tunnels are set up and allowed ("SSH tunnels…").
@@ -214,6 +226,9 @@ pub struct State {
     pub share: Option<(PaneId, bool)>,
     /// The clicked pane, when its host info has documentation links ("Open documentation").
     pub docs: Option<PaneId>,
+    /// The clicked pane, when the right click was on a link ("Open link", "Copy link"; the
+    /// link itself waits in the app, see `linkmenu.rs`).
+    pub link: Option<PaneId>,
     /// What is set up, for the entries left out without it.
     pub setup: Setup,
     /// The entries the user hid (Settings → Extras → Context menu).
@@ -238,6 +253,7 @@ impl State {
             rerun: false,
             block_output: false,
             block_table: false,
+            block_compare: false,
             scrollback: None,
             tunnels: None,
             shared: None,
@@ -246,6 +262,7 @@ impl State {
             vpn: None,
             share: None,
             docs: None,
+            link: None,
             setup: Setup::default(),
             hidden: Hidden::NONE,
             plugin_entries: 0,
@@ -283,6 +300,8 @@ pub enum Place {
 pub enum Elsewhere {
     /// Its keymap action: the shortcut (and the palette, where the palette offers it).
     Shortcut(Action),
+    /// A click with the link keys on the thing itself (Ctrl+click on a link).
+    Click,
     /// A palette entry with this id, or every id starting with it when it ends in ':'.
     Palette(&'static str),
 }
@@ -539,6 +558,20 @@ pub const ENTRIES: &[EntryDef] = &[
         Some("Only when the host info of the pane has links"),
     ),
     def(
+        "open_link",
+        "Open link",
+        Place::Pane,
+        Elsewhere::Click,
+        Some("Only on a link"),
+    ),
+    def(
+        "copy_link",
+        "Copy link",
+        Place::Pane,
+        Elsewhere::Click,
+        Some("Only on a link"),
+    ),
+    def(
         "block.copy_command",
         "Copy command",
         Place::Block,
@@ -600,6 +633,20 @@ pub const ENTRIES: &[EntryDef] = &[
         Place::Block,
         Elsewhere::Palette("block:open_table"),
         Some("Only when the output is CSV or JSON"),
+    ),
+    def(
+        "block.mark_compare",
+        "Mark for comparison",
+        Place::Block,
+        Elsewhere::Palette("block:mark_compare"),
+        None,
+    ),
+    def(
+        "block.compare",
+        "Compare with marked output",
+        Place::Block,
+        Elsewhere::Palette("block:compare_marked"),
+        Some("Only when another output is marked"),
     ),
     def(
         "block.run_again",
@@ -696,6 +743,8 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::Vpn(_) => Some("vpn"),
         Message::Share(_) => Some("share"),
         Message::Docs(_) => Some("docs"),
+        Message::OpenLink(_) => Some("open_link"),
+        Message::CopyLink(_) => Some("copy_link"),
         Message::Plugin(_) => None,
     }
 }
@@ -728,6 +777,19 @@ pub struct Extra {
 pub fn extras(state: &State) -> Vec<Extra> {
     let mut extras = Vec::new();
     let copy = state.copy_extras.map(|(_, copy)| copy).unwrap_or_default();
+    // The link under the pointer comes first: it is what was clicked.
+    if let (Some(pane), false) = (state.link, state.block_only) {
+        extras.push(Extra {
+            label: "Open link",
+            glyph: Glyph::ArrowUp,
+            message: Message::OpenLink(pane),
+        });
+        extras.push(Extra {
+            label: "Copy link",
+            glyph: Glyph::Copy,
+            message: Message::CopyLink(pane),
+        });
+    }
     if let Some(block) = state.block {
         for (label, glyph, op, shown) in [
             ("Copy command", Glyph::Copy, BlockOp::CopyCommand, true),
@@ -768,6 +830,18 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 Glyph::List,
                 BlockOp::OpenTable,
                 state.block_table,
+            ),
+            (
+                "Mark for comparison",
+                Glyph::Copy,
+                BlockOp::MarkCompare,
+                state.block_output,
+            ),
+            (
+                "Compare with marked output",
+                Glyph::List,
+                BlockOp::CompareMarked,
+                state.block_output && state.block_compare,
             ),
             ("Run again", Glyph::Prompt, BlockOp::RunAgain, state.rerun),
             (
@@ -1618,6 +1692,7 @@ mod tests {
                 "Add to case",
                 "Select output",
                 "Save output to a file",
+                "Mark for comparison",
                 "Create rule from this block",
                 "Exclude from broadcast"
             ]
@@ -1671,11 +1746,12 @@ mod tests {
                 "Add to case",
                 "Select output",
                 "Save output to a file",
+                "Mark for comparison",
                 "Create rule from this block"
             ]
         );
         // No separator without entries before it.
-        assert_eq!(extras_height(&extras(&state), false), 8.0 * item_height());
+        assert_eq!(extras_height(&extras(&state), false), 9.0 * item_height());
         // "Run again" while the block's pane can take the command.
         let rerun = extras(&State {
             rerun: true,
@@ -1913,6 +1989,8 @@ mod tests {
             BlockOp::RunAgain,
             BlockOp::CreateRule,
             BlockOp::OpenTable,
+            BlockOp::MarkCompare,
+            BlockOp::CompareMarked,
         ];
         let mut messages: Vec<Message> = ops.iter().map(|op| Message::Block(*op, block)).collect();
         messages.extend([
@@ -1926,6 +2004,8 @@ mod tests {
             Message::DisconnectShared(1),
             Message::PluginCommands,
             Message::Vpn(1),
+            Message::OpenLink(1),
+            Message::CopyLink(1),
         ]);
         for message in messages {
             let id = extra_id(&message).expect("an id");

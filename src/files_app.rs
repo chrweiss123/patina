@@ -13,6 +13,8 @@
 //! home folder at first); the panel names both. One host is connected at a time: opening
 //! another one ends the connection to the first. The work runs on a thread each
 //! ([`App::files_job`]); its answer comes back to the window as [`Msg::Done`].
+//!
+//! While it is open, the panel follows the folder of the focused pane (see `files_follow.rs`).
 
 use crate::present_view::{text, text_input};
 use std::path::PathBuf;
@@ -68,6 +70,8 @@ pub enum Msg {
     Cancel,
     /// The work on a thread answered.
     Done(Reply),
+    /// The timer of following the focused pane's folder (see `files_follow.rs`).
+    FollowTick,
 }
 
 /// An answer of the work on a thread, taken once by the panel (also by a drop's upload,
@@ -114,6 +118,8 @@ pub enum Event {
     Listed {
         gen: u64,
         dir: String,
+        /// Who asked for the listing.
+        origin: Origin,
         result: Result<Listing, String>,
     },
     Previewed {
@@ -129,6 +135,18 @@ pub enum Event {
     },
     /// A rename or delete ended.
     Changed(Result<(), String>),
+}
+
+/// Who asked for a listing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// The user, moving around in the panel: a local folder becomes where downloads go.
+    User,
+    /// Following the focused pane (see `files_follow.rs`), to the place `launch` (`None`: this
+    /// computer). The place and folder shown change only once the folder could be listed (a
+    /// failure leaves the panel as it was, without a message), and where downloads go never
+    /// changes.
+    Follow(Option<Launch>),
 }
 
 /// A copy between the host `host` and this computer.
@@ -241,6 +259,8 @@ pub struct State {
     /// The local folder opened last: where downloads go.
     pub local_dir: Option<String>,
     remote: Option<Remote>,
+    /// The folder followed last (see `files_follow.rs`).
+    pub(crate) follow: crate::files_follow::Follow,
     /// Tests: the folder of the fake SFTP server reached instead of ssh (never set otherwise).
     pub(crate) fake_root: Option<PathBuf>,
     /// Tests: the work that would run on threads, run by the test.
@@ -248,8 +268,36 @@ pub struct State {
     pub(crate) jobs: Vec<Job>,
 }
 
+impl State {
+    /// Whether the user is in the middle of something in the panel (a question, a new name, a
+    /// copy, a preview, a connection or listing under way): following waits.
+    pub(crate) fn follow_busy(&self) -> bool {
+        self.ask.is_some()
+            || self.rename.is_some()
+            || self.transfer.is_some()
+            || self.preview.is_some()
+            || self.busy
+    }
+
+    /// Whether the panel is connected to `launch`'s host (and the connection still works).
+    pub(crate) fn connected_to(&self, launch: &Launch) -> bool {
+        self.remote
+            .as_ref()
+            .is_some_and(|remote| same_host(&remote.launch, launch) && !remote.session.broken())
+    }
+}
+
 fn same_host(a: &Launch, b: &Launch) -> bool {
     hosts::host_key(&a.host) == hosts::host_key(&b.host) && a.user == b.user
+}
+
+/// Whether two places (`None`: this computer) are the same.
+fn same_place(a: &Option<Launch>, b: &Option<Launch>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => same_host(a, b),
+        _ => false,
+    }
 }
 
 /// Starts the connection: `ssh … sftp`.
@@ -355,6 +403,7 @@ impl App {
             gen,
             result: fs.list(&dir),
             dir,
+            origin: Origin::User,
         }))
     }
 
@@ -415,6 +464,44 @@ impl App {
                 result,
             }
         }))
+    }
+
+    /// Shows the folder `dir` of this computer (`launch` `None`) or of the connected host
+    /// (following the focused pane, see `files_follow.rs`). For a local folder the shell
+    /// reported, `kernel` is the shell's folder as the kernel knows it: listed instead unless
+    /// `dir` is the same folder (checked with the listing, off the UI thread). The panel moves
+    /// there only once the listing is in (see [`Origin::Follow`]).
+    pub(crate) fn files_show(
+        &mut self,
+        launch: Option<Launch>,
+        dir: String,
+        kernel: Option<String>,
+    ) -> Task<Message> {
+        let state = &mut self.w.files;
+        let (launch, fs) = match launch {
+            None => (None, Fs::Local),
+            Some(launch) => match &state.remote {
+                Some(remote) if same_host(&remote.launch, &launch) => (
+                    Some(remote.launch.clone()),
+                    Fs::Remote(remote.session.clone()),
+                ),
+                _ => return Task::none(),
+            },
+        };
+        let kernel = kernel.filter(|_| launch.is_none());
+        state.gen += 1;
+        state.busy = true;
+        let gen = state.gen;
+        let list = self.files_job(Box::new(move |_| {
+            let dir = crate::files_follow::checked_dir(dir, kernel);
+            Event::Listed {
+                gen,
+                result: fs.list(&dir),
+                dir,
+                origin: Origin::Follow(launch),
+            }
+        }));
+        Task::batch([list, self.files_scroll()])
     }
 
     pub(crate) fn files_message(&mut self, message: Msg) -> Task<Message> {
@@ -524,6 +611,7 @@ impl App {
                 self.w.files.rename = None;
                 return Task::none();
             }
+            Msg::FollowTick => return self.files_follow_tick(),
             // Answers never move the list (a copy's progress would pull it back all the time).
             Msg::Done(reply) => {
                 return match reply.take() {
@@ -715,6 +803,12 @@ impl App {
 
     /// An error of the work: shown; a broken connection is dropped (the next try connects anew).
     fn files_failed(&mut self, error: String) {
+        self.files_drop_broken();
+        self.w.files.error = Some(error);
+    }
+
+    /// Forgets the connection to the host if it broke.
+    fn files_drop_broken(&mut self) {
         let state = &mut self.w.files;
         if state
             .remote
@@ -723,7 +817,6 @@ impl App {
         {
             state.remote = None;
         }
-        state.error = Some(error);
     }
 
     fn files_event(&mut self, event: Event) -> Task<Message> {
@@ -750,12 +843,27 @@ impl App {
             Event::Listed {
                 gen: answered,
                 dir,
+                origin,
                 result,
             } if answered == gen => {
                 let state = &mut self.w.files;
                 state.busy = false;
                 match result {
                     Ok(listing) => {
+                        if let Origin::Follow(launch) = &origin {
+                            if !state
+                                .at
+                                .as_ref()
+                                .is_some_and(|at| same_place(&at.launch, launch))
+                            {
+                                state.listing = Listing::default();
+                                state.selected = 0;
+                                state.at = Some(At {
+                                    launch: launch.clone(),
+                                    dir: String::new(),
+                                });
+                            }
+                        }
                         let Some(at) = &mut state.at else {
                             return Task::none();
                         };
@@ -771,7 +879,9 @@ impl App {
                         }
                         at.dir = dir.clone();
                         match &at.launch {
-                            None => state.local_dir = Some(dir),
+                            // Downloads go where the user went, never where following went.
+                            None if origin == Origin::User => state.local_dir = Some(dir),
+                            None => {}
                             Some(_) => {
                                 if let Some(remote) = &mut state.remote {
                                     remote.dir = dir;
@@ -783,7 +893,9 @@ impl App {
                         state.listing = listing;
                         state.error = None;
                     }
-                    Err(error) => self.files_failed(error),
+                    Err(error) if origin == Origin::User => self.files_failed(error),
+                    // Following a folder that cannot be listed: the panel stays where it was.
+                    Err(_) => self.files_drop_broken(),
                 }
             }
             Event::Previewed {
@@ -1377,6 +1489,161 @@ mod tests {
     fn select(app: &mut App, name: &str) {
         let index = names(app).iter().position(|n| n == name).expect(name);
         app.w.files.selected = index;
+    }
+
+    #[test]
+    fn the_file_browser_follows_the_folder_a_host_pane_reports() {
+        let host = TempDir::sub("files-follow-host");
+        let local = TempDir::sub("files-follow-local");
+        for dir in ["logs", "etc", "other"] {
+            std::fs::create_dir(host.join(dir)).unwrap();
+        }
+        std::fs::write(host.join("logs/today.log"), b"x").unwrap();
+        let mut app = app_with_host(host.path(), local.path());
+        let report = |app: &mut App, host: &str, path: &str| {
+            app.focused().session.report_cwd_for_test(
+                crate::osc7::Cwd {
+                    host: host.into(),
+                    path: path.into(),
+                },
+                true,
+            );
+            ui(app, Msg::FollowTick);
+            run_jobs(app);
+        };
+        let dir = |app: &App| app.w.files.at.as_ref().map(|at| at.dir.clone());
+        // Before the panel is connected to the host, nothing is followed (and nothing connects).
+        shortcut(&mut app);
+        report(&mut app, "web01", "/logs");
+        assert!(app.w.files.at.is_none());
+        assert!(app.w.files.jobs.is_empty());
+        key(&mut app, Named::ArrowDown, Modifiers::empty());
+        key(&mut app, Named::Enter, Modifiers::empty());
+        run_jobs(&mut app);
+        assert_eq!(dir(&app).as_deref(), Some("/"));
+        // Connected: the report is followed at the next look.
+        ui(&mut app, Msg::FollowTick);
+        run_jobs(&mut app);
+        assert_eq!(dir(&app).as_deref(), Some("/logs"));
+        assert_eq!(names(&app), ["today.log"]);
+        // A folder moved to by hand stays until the pane's folder changes.
+        ui(&mut app, Msg::Up);
+        run_jobs(&mut app);
+        ui(&mut app, Msg::FollowTick);
+        run_jobs(&mut app);
+        assert_eq!(dir(&app).as_deref(), Some("/"));
+        // Another host in the report (a hop from the pane): ignored.
+        report(&mut app, "db1", "/etc");
+        assert_eq!(dir(&app).as_deref(), Some("/"));
+        // While a question is open the change waits, then it is taken.
+        select(&mut app, "other");
+        let other = app.w.files.selected;
+        ui(&mut app, Msg::Delete(other));
+        report(&mut app, "web01.example.org", "/etc");
+        assert_eq!(dir(&app).as_deref(), Some("/"));
+        assert!(app.w.files.ask.is_some());
+        ui(&mut app, Msg::Cancel);
+        ui(&mut app, Msg::FollowTick);
+        run_jobs(&mut app);
+        assert_eq!(dir(&app).as_deref(), Some("/etc"));
+        // Switched off: nothing follows.
+        app.settings.terminal.files_follow = false;
+        report(&mut app, "web01", "/other");
+        assert_eq!(dir(&app).as_deref(), Some("/etc"));
+        assert!(host.join("other").exists());
+    }
+
+    /// An app whose focused pane is a local shell that shows its folder (waited for), with the
+    /// panel open; downloads go to `downloads`.
+    fn app_with_local_shell(downloads: &Path) -> App {
+        let mut app = crate::test_env::app();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !app.focused().shows_local_folder() && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(app.focused().shows_local_folder());
+        app.w.files.local_dir = Some(downloads.display().to_string());
+        shortcut(&mut app);
+        app
+    }
+
+    fn report_local(app: &mut App, path: &Path, from_shell: bool) {
+        app.focused().session.report_cwd_for_test(
+            crate::osc7::Cwd {
+                host: String::new(),
+                path: path.display().to_string(),
+            },
+            from_shell,
+        );
+        ui(app, Msg::FollowTick);
+        run_jobs(app);
+    }
+
+    #[test]
+    fn a_folder_an_ssh_session_reported_is_not_followed_as_local() {
+        let downloads = TempDir::sub("files-follow-downloads");
+        let spoofed = TempDir::sub("files-follow-spoofed");
+        std::fs::write(spoofed.join("id_ed25519"), b"x").unwrap();
+        let mut app = app_with_local_shell(downloads.path());
+        let kernel = app
+            .focused()
+            .session
+            .working_directory()
+            .expect("the shell's folder")
+            .display()
+            .to_string();
+        let dir = |app: &App| app.w.files.at.as_ref().map(|at| at.dir.clone());
+        // Reported while ssh was in front (the session has ended since): the shell's own
+        // folder is shown, not the report.
+        report_local(&mut app, spoofed.path(), false);
+        assert_eq!(dir(&app), Some(kernel.clone()));
+        // Reported "by the shell" but not the shell's folder (output read late): the same.
+        report_local(&mut app, spoofed.path(), true);
+        assert_eq!(dir(&app), Some(kernel.clone()));
+        assert!(!names(&app).contains(&"id_ed25519".to_owned()));
+        // Following never moved where downloads go.
+        assert_eq!(app.files_download_dir(), downloads.path().to_path_buf());
+    }
+
+    #[test]
+    fn following_changes_the_folder_shown_but_not_where_downloads_go() {
+        let downloads = TempDir::sub("files-follow-dl");
+        let elsewhere = TempDir::sub("files-follow-elsewhere");
+        std::fs::write(elsewhere.join("seen.txt"), b"x").unwrap();
+        let mut app = app_with_local_shell(downloads.path());
+        let shown = elsewhere.display().to_string();
+        let _ = app.files_show(None, shown.clone(), None);
+        run_jobs(&mut app);
+        let at = app.w.files.at.as_ref().expect("a place is open");
+        assert!(at.launch.is_none());
+        assert_eq!(at.dir, shown);
+        assert_eq!(names(&app), ["seen.txt"]);
+        assert_eq!(app.w.files.local_dir, Some(downloads.display().to_string()));
+        assert_eq!(app.files_download_dir(), downloads.path().to_path_buf());
+        // A folder opened by hand is where downloads go from then on.
+        ui(&mut app, Msg::Up);
+        run_jobs(&mut app);
+        let parent = elsewhere.path().parent().unwrap().display().to_string();
+        assert_eq!(app.w.files.local_dir, Some(parent));
+    }
+
+    #[test]
+    fn a_followed_folder_that_cannot_be_listed_keeps_the_panel_where_it_was() {
+        let downloads = TempDir::sub("files-follow-keep-dl");
+        let here = TempDir::sub("files-follow-keep");
+        std::fs::write(here.join("kept.txt"), b"x").unwrap();
+        let mut app = app_with_local_shell(downloads.path());
+        let _ = app.files_show(None, here.display().to_string(), None);
+        run_jobs(&mut app);
+        assert_eq!(names(&app), ["kept.txt"]);
+        let gone = here.join("gone").display().to_string();
+        let _ = app.files_show(None, gone, None);
+        run_jobs(&mut app);
+        let at = app.w.files.at.as_ref().expect("a place is open");
+        assert_eq!(at.dir, here.display().to_string());
+        assert_eq!(names(&app), ["kept.txt"]);
+        assert_eq!(app.w.files.error, None);
+        assert!(!app.w.files.busy);
     }
 
     #[test]

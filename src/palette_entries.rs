@@ -73,6 +73,8 @@ pub enum Kind {
     Shortcut,
     /// A copy of the clipboard history; only listed there (see `cliphistory_app.rs`).
     Clipboard,
+    /// A coding agent running in a pane (see `agents_app.rs`).
+    Agent,
 }
 
 impl Kind {
@@ -92,6 +94,7 @@ impl Kind {
             Kind::Bookmark => Some(tr("Bookmark")),
             Kind::Settings => Some(tr("Settings")),
             Kind::HostList => Some(tr("Host list")),
+            Kind::Agent => Some(tr("Coding agent")),
             Kind::Info | Kind::Shortcut | Kind::Clipboard => None,
         }
     }
@@ -112,6 +115,7 @@ impl Kind {
             Kind::Bookmark => Some("Bookmark"),
             Kind::Settings => Some("Settings"),
             Kind::HostList => Some("Host list"),
+            Kind::Agent => Some("Coding agent"),
             Kind::Info | Kind::Shortcut | Kind::Clipboard => None,
         }
     }
@@ -150,6 +154,8 @@ pub enum Command {
     OpenHostList(String),
     /// Show a tab.
     SwitchTab(TabId),
+    /// Show a pane wherever it is (a running coding agent, see `agents_app.rs`).
+    ShowPane(PaneId),
     /// The "What's new" card (the latest releases).
     WhatsNew,
     /// The overview of failed host connections (all of them).
@@ -218,6 +224,9 @@ pub enum Command {
     TabChoice(Choice),
     /// The focused pane's selection as a Markdown code block ("Copy as Markdown").
     CopyAsMarkdown,
+    /// The focused pane's selection marked for "Compare outputs" (`true`), or compared with
+    /// the marked output (`false`); see `outdiff_app.rs`.
+    SelectionCompare(bool),
     /// Something to do with the focused pane's selected block, else its newest finished one
     /// (the same as in the block's menu).
     Block(crate::menu::BlockOp),
@@ -412,6 +421,8 @@ pub struct Snapshot<'a> {
     /// Reopen closed, scrollback and bookmarks (see `ComfortInfo`).
     pub comfort: ComfortInfo,
     pub tabs: Vec<TabInfo>,
+    /// The coding agents running in panes, those that wait first.
+    pub agents: Vec<crate::agents::AgentInfo>,
     pub lists: Vec<ListInfo>,
     /// The focused pane has command marks to jump between.
     pub can_jump_prompts: bool,
@@ -641,6 +652,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     let mut entries = Vec::new();
     actions(snapshot, &mut entries);
     copy_markdown(snapshot, &mut entries);
+    selection_compare(snapshot, &mut entries);
     block_entries(snapshot, &mut entries);
     reset_pane_zoom(snapshot, &mut entries);
     tab_choices(snapshot, &mut entries);
@@ -701,6 +713,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     vpn(snapshot, &mut entries);
     tmux(snapshot, &mut entries);
     tabs(snapshot, &mut entries);
+    crate::agents::palette_entries(&snapshot.agents, &mut entries);
     reopen(snapshot, &mut entries);
     bookmarks(snapshot, &mut entries);
     editor_history(snapshot, &mut entries);
@@ -743,6 +756,26 @@ fn copy_markdown(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         None,
         Command::CopyAsMarkdown,
     ));
+}
+
+/// "Compare outputs" with the selection, while something is selected.
+fn selection_compare(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    if !snapshot.has_selection {
+        return;
+    }
+    for (id, english, mark) in [
+        ("mark", "Mark selection for comparison", true),
+        ("compare", "Compare selection with marked output", false),
+    ] {
+        out.push(bilingual_entry(
+            format!("selection-compare:{id}"),
+            Kind::Action,
+            english,
+            None,
+            None,
+            Command::SelectionCompare(mark),
+        ));
+    }
 }
 
 /// The entries for the focused pane's selected (else newest finished) command block.
@@ -805,6 +838,18 @@ fn block_entries(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             "Command block: open as table",
             BlockOp::OpenTable,
             snapshot.block_table,
+        ),
+        (
+            "mark_compare",
+            "Command block: mark for comparison",
+            BlockOp::MarkCompare,
+            true,
+        ),
+        (
+            "compare_marked",
+            "Command block: compare with marked output",
+            BlockOp::CompareMarked,
+            true,
         ),
         (
             "run_again",
@@ -1635,7 +1680,7 @@ fn schemes(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     }
 }
 
-/// "What's new" and the failed connections: always offered.
+/// "What's new", the failed connections and the tool check: always offered.
 fn info(out: &mut Vec<PaletteEntry>) {
     out.push(bilingual_entry(
         "info:whats_new".to_owned(),
@@ -1652,6 +1697,15 @@ fn info(out: &mut Vec<PaletteEntry>) {
         None,
         None,
         Command::Failures,
+    ));
+    // The tool check is a section of the System page; choosing the page checks again.
+    out.push(bilingual_entry(
+        "info:tool_check".to_owned(),
+        Kind::Info,
+        "Tool check",
+        None,
+        None,
+        Command::SettingsPage(Category::System),
     ));
 }
 
@@ -1852,6 +1906,7 @@ mod tests {
     fn snapshot(keymap: &Keymap) -> Snapshot<'_> {
         Snapshot {
             keymap,
+            agents: Vec::new(),
             comfort: ComfortInfo {
                 closed: vec![ClosedInfo {
                     seq: 1,
@@ -2046,6 +2101,26 @@ mod tests {
     }
 
     #[test]
+    fn the_selection_can_be_compared() {
+        let keymap = Keymap::default();
+        let mut state = snapshot(&keymap);
+        state.has_selection = false;
+        let ids = |state: &Snapshot<'_>| -> Vec<String> {
+            build(state)
+                .into_iter()
+                .filter(|entry| entry.id.starts_with("selection-compare:"))
+                .map(|entry| entry.id)
+                .collect()
+        };
+        assert!(ids(&state).is_empty());
+        state.has_selection = true;
+        assert_eq!(
+            ids(&state),
+            ["selection-compare:mark", "selection-compare:compare"]
+        );
+    }
+
+    #[test]
     fn block_entries_follow_the_focused_panes_block() {
         use crate::menu::BlockOp;
         let keymap = Keymap::default();
@@ -2070,6 +2145,8 @@ mod tests {
                 "block:add_to_case",
                 "block:save_output",
                 "block:select_output",
+                "block:mark_compare",
+                "block:compare_marked",
                 "block:create_rule",
                 "block:ask_ai"
             ]
@@ -3138,6 +3215,8 @@ mod tests {
                         entry.id
                     );
                 }
+                // The link itself, with the link keys.
+                Elsewhere::Click => {}
                 Elsewhere::Palette(id) if id.ends_with(':') => {
                     assert!(
                         ids.iter().any(|found| found.starts_with(id)),

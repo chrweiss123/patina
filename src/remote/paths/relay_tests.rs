@@ -89,7 +89,16 @@ impl TestRelay {
         }
     }
 
-    fn invite(&self) -> String {
+    /// A fresh one-time admin code of the relay (as `patina-relay admin-code` prints it).
+    pub(crate) fn admin_code(&self) -> String {
+        Store::open(&self.state)
+            .unwrap()
+            .new_admin_code()
+            .unwrap()
+            .to_string()
+    }
+
+    pub(crate) fn invite(&self) -> String {
         Store::open(&self.state)
             .unwrap()
             .invite("dev", 3600, 1)
@@ -362,4 +371,28 @@ fn a_relay_or_proxy_without_a_hybrid_group_is_refused_in_every_mode() {
             "{mode:?}"
         );
     }
+}
+
+#[test]
+fn a_relay_of_another_protocol_version_is_named_as_such() {
+    // Refused by a newer relay, or an older relay's hello: the same clear text, no retry.
+    for e in [
+        Error::Version,
+        Error::Refused(RelayError::UnsupportedVersion),
+    ] {
+        let mapped = error(e);
+        assert_eq!(mapped, LinkError::Version);
+        assert!(!mapped.retry());
+        assert!(mapped
+            .message()
+            .contains("update Patina and patina-relay together"));
+    }
+    crate::i18n::set_language(crate::i18n::Lang::De);
+    assert!(LinkError::Version
+        .message()
+        .contains("Patina und patina-relay gemeinsam aktualisieren"));
+    assert!(error(Error::Refused(RelayError::Blocked))
+        .message()
+        .contains("gesperrt"));
+    crate::i18n::set_language(crate::i18n::Lang::En);
 }

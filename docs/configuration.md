@@ -42,6 +42,7 @@ cursor_shape = "block"     # "block", "beam", "underline"
 cursor_blink = false
 scrollback_lines = 10000   # 0 to 100000
 copy_on_select = false
+link_modifier = "ctrl"     # click on a link opens it with: "ctrl", "ctrl_shift", "off" (see Mouse)
 clipboard_history_minutes = 15 # clipboard history, 0 (off) to 120
 highlight_user_host = true # prompt's user@host in bold colour, label in the pane header
 images = true              # kitty graphics and Sixel images (see Images)
@@ -50,6 +51,7 @@ kitty_keyboard = true      # programs may ask for the kitty keyboard protocol; f
 log_highlight = false      # colour IPs, hashes, URLs, timestamps, error words (see Log highlighting)
 ioc_files = []             # IOC lists (.txt / .csv, absolute or ~/), at most 16; never exported
 git_info = true            # branch, changes, ahead/behind, last commit in local panes' header (read-only git)
+files_follow = true        # the open file browser shows the focused pane's folder (see File browser)
 csv_formula_guard = true   # table view's CSV copy: ' before cells starting with = + - @ tab CR (spreadsheet formulas)
 time_hover = true          # pointer over a timestamp: it in UTC and local time (see Time zones)
 
@@ -71,6 +73,8 @@ integration = true         # command blocks via OSC 133, for plain bash/zsh/fish
 enabled = true             # notice in Patina + tab mark when a long command ends out of sight
 desktop = false            # also a desktop notification (notify-send)
 finished_after_secs = 10   # 1 to 3600; also from when on the job overview lists a command
+agents = true              # mark coding agents (claude, codex, ...) that wait for input, offer to resume them; see coding-agents.md
+agent_quiet_secs = 60      # a question on the agent's screen is the main signal; silence alone counts after this (10 to 3600; 0 = never)
 
 [recording]                # the evidence log, see evidence-log.md
 folder = ""                # empty = $XDG_DOCUMENTS_DIR/patina-protokolle; or an absolute path / ~/...
@@ -275,6 +279,8 @@ and change nothing. `open_settings` cannot be hidden.
 | `vpn`                 | VPN for this pane or turn it off         | pane          |
 | `share`               | Share pane                               | pane          |
 | `docs`                | Open documentation                       | pane          |
+| `open_link`           | Open link                                | pane          |
+| `copy_link`           | Copy link                                | pane          |
 | `block.copy_command`  | Copy command                             | command block |
 | `block.copy_output`   | Copy output                              | command block |
 | `block.copy_block`    | Copy command and output                  | command block |
@@ -284,6 +290,8 @@ and change nothing. `open_settings` cannot be hidden.
 | `block.select_output` | Select output                            | command block |
 | `block.save_output`   | Save output to a file                    | command block |
 | `block.open_table`    | Open as table                            | command block |
+| `block.mark_compare`  | Mark for comparison                      | command block |
+| `block.compare`       | Compare with marked output               | command block |
 | `block.run_again`     | Run again                                | command block |
 | `block.create_rule`   | Create rule from this block              | command block |
 | `block.ask_ai`        | Ask AI about this block                  | command block |

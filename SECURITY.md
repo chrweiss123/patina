@@ -14,7 +14,8 @@ or built.
 
 | Version                          | Supported |
 |----------------------------------|-----------|
-| 2.0.x                            | yes       |
+| 2.3.x                            | yes       |
+| 2.0.x – 2.2.x                    | no (update to 2.3.x; relay protocol 2 needs Patina and patina-relay 2.3) |
 | 2.0.0-alpha.N, 2.0.0-beta.N      | no        |
 | 1.0.x                            | no (the update check offers 2.0; it reads the files of 1.x unchanged) |
 | < 1.0                            | no        |
@@ -23,6 +24,10 @@ Only the latest release gets fixes. Please update before reporting. Alpha,
 beta and release candidate versions (`X.Y.Z-alpha.N`, `-beta.N`, `-rc.N`) are
 not releases: they are for testing. An installed pre-release of 2.0 is
 offered 2.0.0 by the update check: update to 2.0.x.
+
+Patina 2.3 and patina-relay 2.3 speak relay protocol 2, which is not
+compatible with 2.0–2.2: relays and clients of those versions are refused
+both ways. Update Patina and the relay together.
 
 ## Reporting a vulnerability
 
@@ -1230,7 +1235,7 @@ every key.
   line breaks and tabs: control and invisible (direction) characters are removed.
   The Markdown subset renders headings, lists, emphasis, code and links; nothing
   in a note runs or is sent anywhere.
-- **Links open only on a click.** Only `http` and `https` addresses are kept
+- **Links open only on a click.** Only `http`, `https` and `ftp` addresses are kept
   (`links::validate_link`, checked again before opening); they open through the
   same opener as other links, as one argument without a shell. Nothing opens when
   a card shows. A label that names another host, an international host name or
@@ -1548,6 +1553,260 @@ the network.
   device) or put another key in; with the policy's `require_security_key`
   some key is still needed.
 
+## Relay management and sharing (2.3)
+
+With the one-time admin code a relay gets a team: devices are approved,
+blocked or given roles, rights and features, and members share snippets and
+runbooks in end-to-end encrypted folders on the relay
+([relay](docs/relay.md), [management](docs/relay-management.md),
+[sharing](docs/relay-sharing.md),
+[protocol](docs/protocol.md#relay-management-and-shared-storage)).
+A member is a device's access key at that relay; no device identity reaches
+the relay. Every change is an entry in a signed, append-only team log that the
+relay and every Patina client check with the same rules.
+
+**The trust anchor.** Roles at the relay decide who may use the relay and
+who may manage it. They never decide who gets or hands out folder keys,
+because the relay, and whoever holds its admin code, can make any device a
+member or an Admin. There is no global "trusted" mark: a folder key goes
+only to a device that the sender itself checked end to end. Each Patina
+client's **checked set** is:
+
+- itself;
+- every member that is bound to a device it paired with (the 8-digit
+  comparison) at the level **Own device** or **Trusted** now (not a guest,
+  not blocked, not after the end of a time-limited pairing, with a security
+  key if the policy asks for one): the member publishes a binding, a
+  signature by its device key over the relay, its member id and its storage
+  key, and only a peer that pinned that device key at pairing can check it.
+
+Nobody confirms devices for others. Whoever creates a folder makes its key;
+a subfolder only a member that counts in the parent creates (the relay
+refuses others), because to the parent's readers it is part of that folder.
+Per folder, the log also says who **counts** there, the same for every
+client: the creator from the creation, and a member once a *different*
+member that counts wraps it a key of an epoch that counts (an epoch counts
+only if its starter counted when it started it). Any loss of read access
+takes a member out. Wrapping a key for oneself, an epoch of one's own and a
+relay role never make anybody count.
+
+A client wraps folder keys only for members of its checked set that may read
+the folder and count there, and for a new recipient only after a person
+clicked "Confirm device" for it in that folder (that wrap makes it count);
+nothing is handed out on its own. It accepts a key only if itself or a
+member of its set wrapped it, that member counted at the wrap, the epoch
+counts and the key matches its commitment, and it hands on only keys it
+accepted. Objects whose writer is not in the set are shown as unverified
+and not opened.
+
+**The first admin**, made with the admin code, is an Admin like any other at
+the relay, and that alone gives it no keys and no say over keys. It can
+create folders of its own; it gets into other members' folders only when a
+member that paired with it confirms it there. It cannot create a subfolder
+in a folder where it does not count either. An epoch it starts in
+somebody else's folder, also one it wraps for members, does not count: no
+client uses that key or wraps a key for it because of it. Pairing two of your own
+devices gives the second one your folders (after your click), not other
+people's. The steps are in
+[Sharing over a relay](docs/relay-sharing.md#first-steps).
+
+### Threat model of the team
+
+- **The relay operator sees metadata:** folder ids and the shape of the
+  folder tree, member verifiers (hashes of access keys), the display names of
+  approved devices and of invitations, roles, rights, features and settings,
+  who handed keys to whom (the wraps are entries in the log), object ids,
+  versions, padded sizes and times of every change, traffic volume and timing,
+  and IP addresses while devices are connected. **It does not see** folder or
+  object names, contents, folder keys, storage keys, device keys or any
+  plaintext. A binding is only a signature: the relay holds no device key to
+  check it with, so it cannot tell which device a member is, nor link the
+  members of one device at two relays.
+- **The operator can deny service:** withhold log entries or objects, serve
+  an older version of a single object, drop traffic or stop the relay.
+- **The operator can smuggle devices in.** It can issue an admin code
+  (`patina-relay admin-code`) and make a device of its own Admin (the log
+  shows such an admin as `admin-by-code`), and it can add access keys to the
+  relay's configuration. Such a device can then do what its role allows at
+  the relay: approve devices, change rights, block or remove members, force
+  a new key epoch. **Without an end-to-end check by the sender it gets no
+  folder key and reads no content:** no client checked it, so no client
+  wraps a key for it, accepts a key it wrapped, or opens what it writes.
+  What it can do with its role is disturb: block or remove members, or start
+  an epoch that honest clients refuse to use, until an honest manager's next
+  write renews the key. That holds also for a device a member paired with:
+  being checked is not enough, it must count in the folder.
+- **The operator cannot** forge a member's action or a binding, read shared
+  content, get a folder key unless a member who paired with its device wraps
+  one for it, or change the history a client has seen without that client
+  noticing. It can show a client that has never connected another branch of
+  the log (trust on first use); a client that knows the log refuses a
+  rollback or a fork, because it pins the first entry and the newest head it
+  verified.
+- **A member that turns malicious** can do only what its role, rights and
+  features allow; the same rules run on the relay and in every client, so an
+  entry that breaks them is refused on both sides. Nobody grants more than
+  they hold, the last Admin cannot be demoted, blocked or removed, and only
+  Admins change the rights of someone who already manages that folder
+  (co-managers of a subfolder included). A member can hand the keys it holds
+  to the devices it checked itself (see "Accepted limits of the team").
+- **A removed or blocked member** is refused by the relay at once (open
+  connections end within two seconds), drops out of every checked set and
+  gets no key of a later epoch.
+- **A loss of access is final for the keys.** When a member loses read
+  access to a folder (rights taken or inherited away, demoted, blocked,
+  removed), its confirmation in that folder is void, whoever gives the
+  access back (an Unblock, which any Admin can append, also an admin by
+  code; rights; an epoch the operator, the member itself or another member
+  that does not count starts for it): it gets the folder's keys again only
+  after a new "Confirm device" by a device that checked it and counts there.
+  Objects it wrote under a key it got before the loss stay unverified. A
+  relay that withholds or reorders entries cannot turn an honest client's
+  older decision into such a key: every wrap is checked again on the state
+  it is finally signed on (see "Keys only after a confirmation").
+
+### How the team is protected
+
+- **Signed hash chain.** Each entry carries the SHA-384 of the one before. The
+  member signs it with its access key, committing to the head it saw, and the
+  relay countersigns it with its identity key; both are hybrid signatures
+  (Ed25519 + ML-DSA-87, both must verify). The relay verifies the whole log
+  when it starts and does not start on a damaged one; every client verifies
+  the whole log with the same `State::apply` and pins the first entry and the
+  newest head per relay. The relay accepts an entry only from the
+  connection's own access key and within ±600 s of its clock. A client keeps
+  what it verified across jobs (cache and head pin, also when a job stops at
+  its 64 MiB or time limit), so a big log takes several syncs the first time
+  but never blocks a device; a fork or an entry that does not verify keeps
+  nothing of that job.
+- **Bindings and confirmations.** A binding is a hybrid signature by the
+  device key of the device's identity (the key that paired devices pin), with
+  its own context, over the relay's fingerprint, the member id and the hash
+  of the member's storage key; it cannot be moved to another member, relay or
+  storage key; a new storage key needs a new binding. Only paired devices
+  with the level Own device or Trusted count (not guests, not blocked
+  devices, not after the end of a time-limited pairing, and the system
+  policy's level cap applies). Unpairing or blocking a device, or the end of
+  its pairing, takes its member out of the client's checked set at once.
+- **Folder keys.** 32 random bytes per folder and epoch, wrapped for each
+  reader's storage key (a fresh key per relay, its secret in the device's
+  keyring) with the hybrid KEM (ML-KEM-1024 + FrodoKEM-1344 + X25519) and
+  HKDF-SHA-512 bound to the relay, folder, epoch and recipient.
+- **Key commitment.** The entry that creates a folder and the entry that
+  starts each later epoch carry
+  `SHA3-256("patina-team-key-commit-v1" ‖ relay ‖ folder ‖ epoch ‖ key)`.
+  A client refuses an unwrapped key that does not match (it is neither used
+  nor kept, and the user is told), and only a member that holds an epoch's
+  key (it received it, created the folder or started the epoch) may wrap it
+  for others. So neither a co-manager nor the relay, by ordering entries,
+  can hand a reader a different key under an existing epoch.
+- **Keys only after a confirmation.** Wrapping a key for a new recipient,
+  also for a paired one, needs "Confirm device" in that folder. Only members
+  of the client's checked set that read the folder now and count in it get
+  its keys without a click: in a rekey, and on a sync when they lack the
+  current key (after a new storage key, or after another manager's rekey
+  that left them out because it did not check them); older keys only on
+  "Confirm device". Who held the previous epoch does not count: anyone with
+  MANAGE, an admin by code too, can start an epoch for anyone, but only an
+  epoch started by a member that counts is used, and only a client that
+  counts in a folder starts one there. A cached key is checked again against
+  its wrapper on every use, so unpairing takes effect without a restart.
+  Every wrap is checked again on each state it is signed on (also after a
+  `Stale` answer, when the log moved): the recipient is Active, reads the
+  folder, is in the checked set, lost no read access there since the list
+  was made (for "Confirm device": since the log position the click carries,
+  that of the page the notice was shown on, so a loss a later refresh
+  brought in voids the click) and, in a rekey or re-wrap, still counts. A
+  recipient that fails gets nothing, and such a click says "Not confirmed".
+- **Objects and names.** XChaCha20-Poly1305 with a random 192-bit nonce per
+  encryption and per-folder keys from HKDF-SHA-512; the associated data binds
+  folder, object, version, epoch and writer, and the writer signs the whole
+  envelope with its access key. Folder names are padded to 64 bytes and
+  contents to multiples of 256 bytes. Clients open an object only if its
+  writer is in their checked set, is Active with write access now and got that
+  epoch's key in a way that counts (it created the folder, started the epoch
+  while it counted, or got a wrap that counts) after its last loss of read
+  access to the folder; the relay refuses other objects already. Names of devices, invitations, folders and objects refuse
+  control and Unicode format characters (bidi controls, zero-width
+  characters), so one name cannot render as another.
+- **Epochs and rekey.** When a member who held a folder's key loses read
+  access (removed, blocked, demoted, rights changed), the relay refuses writes
+  to that folder until a manager hands a new random key (the next epoch) to
+  the remaining readers. Clients write only with a key they accept (see
+  above); a manager that counts in the folder and has none renews the key
+  first.
+- **Admin code.** 25 Crockford base32 characters (125 random bits), shown
+  once, used once (only by an entry the relay wrote), valid for 24 hours
+  (`[admin] code_valid_secs`); the relay stores only its SHA-384 hash and
+  expiry and compares in constant time. `init` prints none unless it runs on
+  a terminal, so no code reaches the journal; `restore` never brings one
+  back. Wrong codes go through the brake of failed attempts.
+  Invitations made in Patina keep only the code's hash on the relay, like
+  `patina-relay invite`.
+- **Limits.** Appends are rate limited per member (Admins a burst of 600,
+  then 10 per second; others 120, then 2 per second). The log is capped at
+  256 MiB; a member who is not an Admin may add at most
+  `member_log_bytes_per_day` (default 4 MiB) in 24 hours, and the last
+  `admin_log_reserve_bytes` (default 8 MiB) are kept for Admins' Block,
+  Remove, SetRole, SetFeatures and SetSettings. A member replaces its storage
+  key at most once in 24 hours (by entry time; the first publication is
+  free). The approval queue holds at most 1000 keys,
+  and shared storage has quotas (`[storage]`: object size, total, objects per
+  folder). Entries, requests and replies are decoded strictly with size caps
+  and are fuzzed.
+- **Operator tools.** The command line reads the team only (`team status`,
+  `team log --verify`, `team pending`); the only way it changes the team is a
+  new admin code. `backup` leaves out the identity key, and `restore` verifies
+  the backup's log against the relay's identity key before it changes
+  anything.
+
+### Accepted limits of the team
+
+- **What a member already had stays with it.** A removed or blocked member
+  keeps the old local copies it downloaded or decrypted and the keys of old
+  epochs; a rekey protects only what is written afterwards.
+- **A key holder decides for its keys.** A member that holds a folder's key
+  can hand it to any device it checked itself (paired as Own device or
+  Trusted) that may read the folder; you cannot stop a colleague from
+  sharing what you shared with them. Pair with the level Own device or
+  Trusted only where you mean it, and confirm only devices you expect.
+- **Withholding delays a removal.** The relay can withhold entries or
+  objects and serve an older version of a single object; clients see the
+  versions, not what is missing. A relay that withholds a Remove, a Block or
+  a rights change from a writer can make it go on writing under the old key
+  until it sees the entry, and the relay can show two groups of clients
+  different branches without the clients noticing (they do not compare
+  heads with each other).
+- **Metadata stays visible.** The operator sees the folder tree, who is a
+  member with which rights, who handed keys to whom, sizes and times (see above).
+  The display names of approved devices and of invitations are in the log in
+  clear text: choose names that reveal nothing you want to hide from the
+  operator. Names refuse control and Unicode format characters, so one
+  cannot be made to render as another; look at the short id next to a device
+  name all the same.
+- **Smuggled devices can disturb.** A device the operator made Admin cannot
+  read, but it can block or remove members, change rights and force new
+  epochs, which costs the team time until an honest Admin undoes it.
+- **Remote access or live sharing.** Both are end to end, so the relay cannot
+  tell them apart: it lets a member forward with either feature, and Patina
+  clients keep the two apart.
+- **`approval_required = false`** is recorded in the log, but the relay still
+  queues new devices: only a member can sign an approval.
+- **A full log.** The log never shrinks. One member cannot fill it: its own
+  entries count against its daily budget, and the re-wraps its storage key
+  replacement causes are at most one wrap (about 35 KiB, signed by a manager
+  and so outside the member's budget) per folder it can read, once a day.
+  Many members, or one person with many approved devices, together can reach
+  the reserve sooner: then only Admins can still append, and only to block,
+  remove or change roles, features and settings. Once the reserve is used up
+  too, only a restore helps.
+- **Backups and restore.** A backup is checked against damage, not signed:
+  `restore` verifies its team log against the identity key, but not
+  `store.json` (invitations and access keys), so keep backups as safe as the
+  state folder. `restore` refuses while a relay runs on the state folder.
+- **XChaCha subkey.** libcrux's XChaCha20-Poly1305 does not wipe the HChaCha
+  subkey it derives on the stack (a library limitation).
+
 ## Other protections
 
 See also the [Security](docs/security.md) page of the documentation.
@@ -1652,9 +1911,23 @@ See also the [Security](docs/security.md) page of the documentation.
 - **Paste.** Pasted text loses C0 control characters except tab, line feed
   and carriage return, DEL and C1 control characters, with or without
   bracketed paste.
-- **Links.** Only `http` and `https`, opened without a shell. A link whose
-  text pretends another host, or whose text is too long or cut to be checked,
-  asks first. Clickable host names only fill in the quick connect.
+- **Links.** Opened only on a click, as one argument to `xdg-open` without a
+  shell, after `links::classify`: no control, white space or direction
+  characters, at most 2048 characters, a proper scheme. `http`, `https` and
+  `ftp` need a valid host; `mailto:` only addresses without `%` escapes, a
+  subject (without line breaks) and a body, never `cc`, `bcc` or other headers;
+  it asks first when its text shows an address or host of another domain, hides
+  a recipient's domain, or a domain is internationalised (shown in punycode).
+  `file://` (empty host, `localhost` or this computer's name, no raw `?` or `#`,
+  so every opener opens the file that was checked) always asks and only opens
+  from a local pane; launchers and installers are refused by name, programs by
+  their execute bit, checked on a background thread only after "Open anyway"
+  (no file system access before the answer, no freeze on a dead mount). Any
+  other scheme a program sends asks and shows the whole target;
+  `javascript:`, `data:` and `vbscript:` never open. A link whose text pretends
+  another host (an e-mail address in it counts with its domain), or whose text is
+  too long or cut to be checked, asks first.
+  Clickable host names only fill in the quick connect.
 - **Signals.** SIGTERM and SIGHUP end Patina cleanly (session saved,
   evidence logs finished; with persistent sessions on, the shells keep running
   in the session service). A repeat within 2 seconds is part of the same burst
@@ -1756,6 +2029,11 @@ See also the [Security](docs/security.md) page of the documentation.
 - A relay and the network see the sizes and timing of remote access and
   live sharing (frames are not padded); a relay can drop frames. Register
   several relays to route around one.
+- In a relay team, a removed member keeps what it already downloaded,
+  a key holder can hand its keys to the devices it checked, and the operator
+  sees device names, the folder tree and who handed keys to whom; a device it
+  smuggles in reads nothing without an end-to-end check by the sender, but
+  can disturb (see "Accepted limits of the team").
 - GitHub turns off the nightly CI run after 60 days without activity
   in the repository; new advisories then only show up with the next change.
 

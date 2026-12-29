@@ -8,7 +8,7 @@ and what stays stable.
 | Folder | Path | Holds |
 |---|---|---|
 | config | `~/.config/patina/` (`$XDG_CONFIG_HOME`) | your settings and lists |
-| state | `~/.local/state/patina/` (`$XDG_STATE_HOME`) | session, histories, log, crash reports |
+| state | `~/.local/state/patina/` (`$XDG_STATE_HOME`) | session, histories, log, crash reports, the caches of relay teams |
 | data | `~/.local/share/patina/` (`$XDG_DATA_HOME`) | installed plugins and their data, plugin keys, repository cache, team libraries |
 | cache | `~/.cache/patina/` (`$XDG_CACHE_HOME`) | update downloads (emptied before and after) |
 | runtime | `$XDG_RUNTIME_DIR/patina/` | the instance socket, temporary files |
@@ -69,12 +69,44 @@ rename or delete one (see [Drag and drop](drag-and-drop.md) and the
 | `library/<id>/library.json` (+ `repo.git/`) | data | a [team library](team-library.md): name, URL, branch, what was last synced, the bare clone | `"version": 1` | internal | no | 2.0.0 |
 | `patina.log`, `plugins.log`, `rules.log`, `crash-<time>.txt` | state | logs and crash reports (text for people) | none | – | no | 0.6.0 to 0.11.0 |
 | `ai-requests.log` | state | the [AI request log](ai-assistant.md#request-log): one tab-separated line per request, no content | none | – | no | 2.0.0 |
+| `sessions/patina.log`, `sessions/crash-<time>.txt` | state | the log and crash reports of the [session service](persistent-sessions.md) (text for people) | none | – | no | 2.0.0 |
+| `team/<relay>.log` | state | the team log of a relay with [management](relay-management.md), as the relay sent it; verified again in full on every load, a cache that is fetched again when it does not verify | first bytes `PATINA-TEAM-CACHE-1` | internal | no | 2.3.0 |
+| `team/<relay>.objects` | state | the shared objects of a relay ([sharing](relay-sharing.md)) exactly as the relay sent them, still end-to-end encrypted (no keys, no names); what does not decode is fetched again | first bytes `PATINA-TEAM-OBJECTS-1` | internal | no | 2.3.0 |
+| relay team item | keyring | per relay with management (schema `io.github.chrweiss123.Patina.RelayTeam`): the pinned start (genesis) and newest verified head of its team log, and the seed of this device's storage key at that relay | lines `genesis=`, `head=`, `storage_seed=` | internal | no | 2.3.0 |
 | `search/index.jsonl`, `search/vectors.f32` | state | the index of the [semantic search](semantic-search.md) (vectors and pointers, no text) | `"v": 1` in the head line | internal | no | 2.0.0 |
+
+`<relay>` is the relay's fingerprint without the colons. The `team/` folder has mode 700 like
+the others; deleting it costs only a new download (the pins in the keyring still refuse a
+rolled back or forked log).
 
 Plugin archives (`.patina-plugin`), plugin manifests and the repository `index.json` belong to
 the [plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/), which describes
 their formats and API levels. Shell integration scripts, scrollback temp files and update
 downloads are written anew each time and are no data formats.
+
+## patina-relay
+
+The [relay](relay.md) reads its config file and writes only into the state folder named there
+(`state_dir`, mode 700, owned by the user that runs it); its files have mode 600, are written to
+a temporary file and renamed into place (the team log is appended and synced), and it follows no
+link.
+
+| File | Folder | What it holds | Format version | Stable | Since |
+|---|---|---|---|---|---|
+| `relay.toml` | `/etc/patina-relay/` or `$PATINA_RELAY_CONFIG` | the config, written by you (the relay never writes it); unknown keys are refused | none | yes | 2.0.0 |
+| `identity.key` | state | the relay's identity key, the fingerprint Patina pins (secret; never in a backup) | first line `patina-relay identity v1` | yes | 2.0.0 |
+| `store.json` (+ `store.lock`) | state | open invitations (SHA-384 of the code; `team`: the log entry of an invitation made in Patina, 2.3), redeemed access keys (only a hash of their public half), `admin_code`: the hash of the unused one-time admin code (2.3) | none (fields are added with defaults) | internal | 2.0.0 |
+| `team/log.bin` | state | the signed, append-only team log: each entry its length (`u32`, big-endian) and its bytes, kept byte for byte (the signatures cover them) | per entry, by the team protocol of relay protocol 2 | yes | 2.3.0 |
+| `team/objects/<folder>/<object>` | state | one end-to-end encrypted object per file (32 hex digits each), exactly as a member sealed it | by the team protocol of relay protocol 2 | yes | 2.3.0 |
+| `team/pending.json` | state | the access keys that wait for approval (verifier, invitation name, since when) | none | internal | 2.3.0 |
+| `<file>` of `patina-relay backup` | where you save it | `store.json`, the team log, the approval queue and the objects (not the identity key), with a SHA-384 checksum against damage | `PATINA-RELAY-BACKUP` and version `1` at the start | yes | 2.3.0 |
+
+"Stable" means a newer patina-relay of the same major version reads it: the identity key and
+the config file since 2.0, the team log, the objects and backups of version 1 since 2.3.
+`store.json` and `team/pending.json` are internal; a relay of 2.2 or older ignores the fields of
+2.3 in `store.json` and drops them on its next write, and refuses a `relay.toml` with the
+`[storage]` limits of 2.3. Patina and patina-relay of 2.3 speak relay protocol 2 and refuse
+2.0–2.2 both ways, so a relay that holds a team is not taken back to 2.2.
 
 ## Format versions
 
@@ -146,8 +178,11 @@ exported.
 | 0.13.0 | `input-history.json`; evidence logs (`# Patina evidence log 1`) replace the plain output logs, which are still read, never rewritten |
 | 1.0.0 | format version lines in every TOML file Patina writes; `.format-<N>.bak` backups; `running` and `recovery.json` for the restore offer after a crash |
 | 2.0.0 | the files marked 2.0.0 above; export formats 4 (workspaces) and 5 (VPN profiles); new keys in `config.toml` |
+| 2.1.0 | `host-info.toml`; new keys in `config.toml` |
+| 2.2.0 | new keys in `config.toml` |
+| 2.3.0 | `team/<relay>.log`, `team/<relay>.objects` and the relay team item in the keyring; in `config.toml` the keys `[notifications] agents` and `agent_quiet_secs`, `[terminal] files_follow` and `link_modifier`; in `session.json` the optional `agent` of a pane (the coding agent to offer to resume) |
 
-Every change from 0.4.0 to 2.0 added keys or files; nothing was renamed or removed, so every
+Every change from 0.4.0 to 2.3 added keys or files; nothing was renamed or removed, so every
 older file is read in full. The test files in `testdata/formats/` hold what each version wrote
 and are read by the tests of every build.
 
@@ -161,14 +196,15 @@ categories), `hosts.toml`, `snippets.toml`, `layouts.toml`, `rules.toml`, `tunne
 `workspaces.toml`, `serial.toml`, `vpn.toml`, `relays.toml`, `host-info.toml`, `broadcast-selections.json`,
 `plugin-repos.toml`, `plugin-settings/<plugin>.toml`,
 `themes/<name>.toml`, `/etc/patina/policy.toml`, export files (formats 1 to 5), evidence logs
-(format 1 and the older plain logs), the keyring entries, and the plugin formats of the plugin
+(format 1 and the older plain logs), the keyring entries (except the relay team item of 2.3,
+which is internal), and the plugin formats of the plugin
 documentation. The command line options (`--toggle`, `--check-config`, `--plugin-tool`,
 `--check-plugin` and the others in [Installation](install.md)) are stable too.
 
 Internal files may change in any release: the session, the run marker `running`, the crash
 recovery snapshot `recovery.json`, the histories, `last-seen-version`,
 `crash-acknowledged`, `rule-suggestions`, `grants.toml`, `origin.toml`, `plugin-keys.toml`, the
-repository cache, logs, crash reports, shell integration scripts, temporary files and the
+repository cache, the caches of relay teams and the relay team item, logs, crash reports, shell integration scripts, temporary files and the
 socket protocol. A change that would lose something you see (session, histories, granted rights,
 trusted plugin keys) still comes with a migration.
 

@@ -46,9 +46,10 @@ plugin **GitHub** uses it to show the pull request and CI status of your branch.
 
 ## Limits
 
-- Local panes only. Panes of hosts, tmux panes, SSH tunnel consoles, and panes with `ssh` or
-  `tsh` in the foreground or a prompt of another host show nothing: their folder on screen is
-  not the one on this computer.
+- Local panes only. Panes of hosts, tmux panes, SSH tunnel consoles, and panes with a remote
+  program in the foreground (`ssh`, `tsh`, `mosh`, `et`, `telnet`, `docker exec`, `kubectl
+  exec`, `tmux` …) or a prompt of another host show nothing: their folder on screen is not the
+  one on this computer.
 - A status with more than about 1 MiB of output (tens of thousands of changed files), or one
   that takes longer than three seconds, shows nothing.
 - Changes inside submodules are not counted (a submodule at another commit is).

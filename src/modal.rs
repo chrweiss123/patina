@@ -39,6 +39,8 @@ pub(crate) enum Modal {
     EvidenceLogs,
     /// The table view of a command block's output.
     Table,
+    /// The comparison of two outputs.
+    OutDiff,
     /// The card "Case file".
     Case,
     /// The card "Documentation from command blocks".
@@ -75,7 +77,7 @@ pub(crate) enum Modal {
 
 impl Modal {
     /// The order in which a pressed key looks for an open one (the first open one gets it).
-    pub(crate) const KEY_ORDER: [Modal; 28] = [
+    pub(crate) const KEY_ORDER: [Modal; 29] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -88,6 +90,7 @@ impl Modal {
         Modal::Tunnels,
         Modal::EvidenceLogs,
         Modal::Table,
+        Modal::OutDiff,
         Modal::Case,
         Modal::Docs,
         Modal::HostDialog,
@@ -108,7 +111,7 @@ impl Modal {
 
     /// The same for a key a text field captured: the fields of the picker and the pane choice
     /// come before click mode.
-    pub(crate) const FIELD_ORDER: [Modal; 28] = [
+    pub(crate) const FIELD_ORDER: [Modal; 29] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -121,6 +124,7 @@ impl Modal {
         Modal::Tunnels,
         Modal::EvidenceLogs,
         Modal::Table,
+        Modal::OutDiff,
         Modal::Case,
         Modal::Docs,
         Modal::HostDialog,
@@ -175,6 +179,7 @@ impl Modal {
             Modal::Tunnels => anim::Key::Tunnels,
             Modal::EvidenceLogs => anim::Key::EvidenceLogs,
             Modal::Table => anim::Key::Table,
+            Modal::OutDiff => anim::Key::OutDiff,
             Modal::Case => anim::Key::Case,
             Modal::Docs => anim::Key::Docs,
             Modal::HostDialog => anim::Key::HostDialog,
@@ -212,6 +217,7 @@ impl App {
             Modal::Tunnels => w.tunnel_list.is_some(),
             Modal::EvidenceLogs => w.evidence_logs.is_some(),
             Modal::Table => w.table.is_some(),
+            Modal::OutDiff => w.outdiff.is_some(),
             Modal::Case => w.case_card.is_some(),
             Modal::Docs => w.docs.is_some(),
             Modal::HostDialog => w.host_dialog.is_some(),
@@ -317,6 +323,8 @@ impl App {
                 }
             }
             Modal::Table => self.table_key(key, modifiers),
+            // No field: every key is its own (Escape closes, the arrows scroll).
+            Modal::OutDiff => self.outdiff_key(key, modifiers),
             // Its fields and editor take the keys; Escape (which they capture) still takes back
             // a question or closes it.
             Modal::Docs => self.docs_key(key, modifiers, captured),

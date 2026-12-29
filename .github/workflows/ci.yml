@@ -315,14 +315,31 @@ jobs:
           docker run --rm "${opts[@]}" patina-relay init
           fingerprint=$(docker run --rm "${opts[@]}" patina-relay fingerprint)
           code=$(docker run --rm "${opts[@]}" patina-relay invite --name ci | sed -n 's/^invitation code: //p')
+          # With an admin code the smoke client makes a team with a folder and an object, so
+          # there is a team log and an object file for the backup below to hard-link.
+          admin=$(docker run --rm "${opts[@]}" patina-relay admin-code | sed -n 's/^one-time admin code[^:]*: //p')
+          test -n "$admin"
           docker run -d --name patina-relay "${opts[@]}" -p 127.0.0.1:7443:7443 patina-relay
           sleep 2
-          PATINA_RELAY_SMOKE="7443 $fingerprint $code" cargo test --locked -p patina-relay \
+          PATINA_RELAY_SMOKE="7443 $fingerprint $code $admin" cargo test --locked -p patina-relay \
             --test relay -- --ignored --exact external_relay_smoke | tee "$RUNNER_TEMP/smoke.log"
           grep -q "test result: ok. 1 passed" "$RUNNER_TEMP/smoke.log"
           docker logs patina-relay 2>&1 | tee "$RUNNER_TEMP/relay.log"
           grep -q "session key=ci " "$RUNNER_TEMP/relay.log"
           test "$(docker inspect -f '{{.State.Running}}' patina-relay)" = true
+          # Backup and restore under the same profile (hard links, folder removal): a backup
+          # while the relay runs, a restore into the stopped one, and the relay starts again.
+          # The backup must have linked the team log and the object (linkat).
+          docker exec patina-relay patina-relay backup /var/lib/patina-relay/ci.backup \
+            | tee "$RUNNER_TEMP/backup.log"
+          grep -Eq ', [1-9][0-9]* log entries, [1-9][0-9]* objects,' "$RUNNER_TEMP/backup.log"
+          docker stop patina-relay
+          docker run --rm "${opts[@]}" patina-relay restore /var/lib/patina-relay/ci.backup --force
+          docker start patina-relay
+          sleep 2
+          test "$(docker inspect -f '{{.State.Running}}' patina-relay)" = true
+          docker exec patina-relay patina-relay team log --verify | tee "$RUNNER_TEMP/team.log"
+          grep -q '^verified: 4 entries' "$RUNNER_TEMP/team.log"
 
   docs:
     name: 2 · Docs

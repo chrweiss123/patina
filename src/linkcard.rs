@@ -4,9 +4,10 @@
 //! non-ASCII characters. Cancel is the safe default: Enter, Escape and a click beside
 //! the card cancel; only the "Open anyway" button (Tab, then Enter or Space) opens.
 //!
-//! Everything shown comes from the terminal and is shown as plain text only,
-//! shortened in the middle, with control and direction characters made visible and an
-//! internationalised host name in its punycode form.
+//! Everything shown comes from the terminal and is shown as plain text only, with control
+//! and direction characters made visible and an internationalised host name in its punycode
+//! form. A web target is shortened in its path (the host stays whole); a `file://` or other
+//! scheme's target is shown whole, wrapped (the middle is what matters there).
 
 use crate::present_view::text;
 use iced::widget::{column, row};
@@ -22,8 +23,10 @@ use crate::urlhost;
 
 /// Most characters of the link text shown in the question.
 const TEXT_CHARS: usize = 60;
-/// Most characters of the target shown in the card.
+/// Most characters of a web target shown in the card.
 const TARGET_CHARS: usize = 120;
+/// Most height of the target's box before it scrolls, at 100 % interface size.
+const TARGET_HEIGHT: f32 = 220.0;
 
 /// A link waiting for the answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,17 +47,34 @@ impl Pending {
         }
     }
 
-    /// The host of the target for display (punycode for internationalised names).
+    /// The host of the target for display (punycode for internationalised names); for a
+    /// `mailto:` link the domains of its addresses.
     pub fn host(&self) -> String {
+        if crate::links::classify(&self.uri) == Ok(crate::links::Kind::Mail) {
+            return crate::hyperlinks::mail_hosts_shown(&self.uri);
+        }
         let host = urlhost::split(&self.uri).host;
         let shown = urlhost::ascii_host(host).unwrap_or_else(|| urlhost::printable(host));
         urlhost::printable(&shown)
     }
 
-    /// The target for display: the host (in its ASCII form) is always whole, user information is shown as `…@`,
-    /// the path is shortened in the middle.
+    /// The target for display. A web link: the host (in its ASCII form) is always whole, user
+    /// information is shown as `…@`, the path is shortened in the middle. Any other target
+    /// (`mailto:`, `file://`, `ssh:`, …, at most 2048 characters): whole, made printable, mail
+    /// domains in their ASCII form, as it has no host to keep and a cut could hide the part
+    /// that matters.
     pub fn target(&self) -> String {
-        urlhost::display_url_short(&self.uri, TARGET_CHARS)
+        if crate::links::classify(&self.uri) == Ok(crate::links::Kind::Web) {
+            crate::hyperlinks::pill_text(&self.uri, TARGET_CHARS)
+        } else {
+            crate::hyperlinks::target_shown(&self.uri)
+        }
+    }
+
+    /// The scheme of the target (`ssh`, `mailto`, …), made printable.
+    pub fn scheme(&self) -> String {
+        let scheme = self.uri.split(':').next().unwrap_or_default();
+        urlhost::printable(&scheme.to_ascii_lowercase())
     }
 }
 
@@ -86,6 +106,14 @@ pub fn question(pending: &Pending) -> String {
             tr("The text of this link is too long to be checked. It leads to {host}. Open anyway?"),
             &[("host", &host)],
         ),
+        Why::File => {
+            tr("This link opens a file on this computer with its default program. Open anyway?")
+                .to_owned()
+        }
+        Why::Scheme => fill(
+            tr("This {scheme}: link is handed to the program set up for it. Open anyway?"),
+            &[("scheme", &pending.scheme())],
+        ),
     }
 }
 
@@ -110,11 +138,20 @@ pub fn dialog(pending: &Pending, anim: f32, shown: Option<usize>) -> Element<'_,
     let target = text(pending.target())
         .size(theme::dim::font_small())
         .font(crate::fonts::TERMINAL_FONT)
-        .color(t.text_icon);
+        .color(t.text_icon)
+        .wrapping(crate::present_view::text::Wrapping::Glyph)
+        .width(Length::Fill);
+    let target = iced::widget::scrollable(target)
+        .direction(iced::widget::scrollable::Direction::Vertical(
+            theme::scrollbar(),
+        ))
+        .style(theme::scrollbar_style)
+        .width(Length::Fill);
     content = content.push(
         overlay::inset(target)
             .padding([theme::dim::space_m(), theme::dim::space_l()])
-            .width(Length::Fill),
+            .width(Length::Fill)
+            .max_height(theme::dim::scaled(TARGET_HEIGHT)),
     );
     if urlhost::is_idn(urlhost::split(&pending.uri).host) {
         content = content.push(overlay::hint(tr(
@@ -148,6 +185,36 @@ pub fn dialog(pending: &Pending, anim: f32, shown: Option<usize>) -> Element<'_,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_and_other_schemes_show_the_whole_target() {
+        let file = Pending::new("hosts", "file:///etc/hosts", Why::File);
+        assert_eq!(file.target(), "file:///etc/hosts");
+        assert!(question(&file).contains("file on this computer"));
+        let ssh = Pending::new("host", "SSH://admin@host", Why::Scheme);
+        assert_eq!(ssh.target(), "SSH://admin@host");
+        assert!(question(&ssh).contains("ssh: link"));
+        let mail = Pending::new("paypal.com", "mailto:x@evil.example", Why::Scheme);
+        assert_eq!(mail.target(), "mailto:x@evil.example");
+    }
+
+    #[test]
+    fn a_long_file_or_other_target_is_shown_whole() {
+        let middle = "/evil/../../".repeat(40);
+        let file_uri = format!("file:///home/u/docs{middle}notes.txt");
+        let file = Pending::new("notes", &file_uri, Why::File);
+        assert!(file_uri.len() > TARGET_CHARS);
+        assert_eq!(file.target(), file_uri);
+        let ssh_uri = format!("ssh://admin@host.example/{}x", "a".repeat(300));
+        let ssh = Pending::new("host", &ssh_uri, Why::Scheme);
+        assert_eq!(ssh.target(), ssh_uri);
+        assert!(!ssh.target().contains('…'));
+        // Still printable: a control character is made visible, not cut out.
+        let odd = Pending::new("x", "vscode://file/a\u{7}b", Why::Scheme);
+        assert!(!odd.target().chars().any(char::is_control));
+        // The card builds with the whole target.
+        let _ = dialog(&file, 1.0, None);
+    }
 
     #[test]
     fn the_question_for_a_user_name_shows_the_real_host_in_both_languages() {
@@ -212,6 +279,31 @@ mod tests {
             !question(&pending).contains('а'),
             "the look-alike letters are not shown"
         );
+    }
+
+    #[test]
+    fn a_mail_link_names_its_domains_in_ascii() {
+        let spoof = Pending::new(
+            "support@yourbank.com",
+            "mailto:support@evil.example",
+            Why::TextDiffers,
+        );
+        assert_eq!(
+            question(&spoof),
+            "This link shows “support@yourbank.com” but leads to evil.example. Open anyway?"
+        );
+        let idn = Pending::new("Contact us", "mailto:help@p\u{430}ypal.com", Why::IdnHost);
+        assert_eq!(idn.host(), "xn--pypal-4ve.com");
+        assert_eq!(idn.target(), "mailto:help@xn--pypal-4ve.com");
+        assert!(question(&idn).contains("xn--pypal-4ve.com"));
+        assert!(!question(&idn).contains('\u{430}') && !idn.target().contains('\u{430}'));
+        let two = Pending::new(
+            "a@x.example",
+            "mailto:a@x.example,b@y.example",
+            Why::TextDiffers,
+        );
+        assert_eq!(two.host(), "x.example, y.example");
+        let _ = dialog(&idn, 1.0, None);
     }
 
     #[test]

@@ -5,7 +5,9 @@
 #   systemctl daemon-reload && systemctl enable --now patina-relay
 #   runuser -u patina-relay -- patina-relay --config /etc/patina-relay/relay.toml invite --name laptop
 # The commands that change the state folder run as the service's user, so the relay can still
-# read and write what they wrote.
+# read and write what they wrote. ExecStartPre's init prints no admin code (its output goes to
+# the journal); get one when you activate management:
+#   runuser -u patina-relay -- patina-relay --config /etc/patina-relay/relay.toml admin-code
 [Unit]
 Description=Patina relay (forwards end-to-end encrypted frames)
 Documentation=https://github.com/chrweiss123/patina/blob/main/docs/relay.md

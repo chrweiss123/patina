@@ -63,7 +63,7 @@ fn outer(info: &Info) -> OuterLayer {
 
 /// What a client error means for the paths. The client offers only hybrid groups, so a refused
 /// handshake is reported as "not post-quantum": the relay (or a proxy) knows none of them.
-fn error(e: Error) -> LinkError {
+pub(crate) fn error(e: Error) -> LinkError {
     match e {
         Error::Io(e) => LinkError::Io(e.to_string()),
         // rustls names the alert so: "received fatal alert: HandshakeFailure".
@@ -73,13 +73,33 @@ fn error(e: Error) -> LinkError {
         // Our address is still held by the connection we lost: it frees up soon.
         Error::Refused(RelayError::AddressInUse) => LinkError::Io("address in use".into()),
         Error::Refused(RelayError::Throttled) => LinkError::Io("throttled".into()),
+        Error::Refused(RelayError::UnsupportedVersion) | Error::Version => LinkError::Version,
+        Error::Refused(RelayError::Blocked) => LinkError::Refused(
+            crate::i18n::tr("this device's access key is blocked at this relay").to_owned(),
+        ),
+        Error::Refused(RelayError::Pending) => LinkError::Refused(
+            crate::i18n::tr("this device's access key waits for approval by the relay's admins")
+                .to_owned(),
+        ),
+        Error::Refused(RelayError::AccessDenied) => LinkError::Refused(access_denied().to_owned()),
         Error::Refused(r) => LinkError::Refused(format!("{r:?}")),
         Error::Protocol => LinkError::Protocol,
     }
 }
 
+/// The relay's `AccessDenied`: at login an access key it does not know; for forwarding an
+/// approved device without remote access and session sharing (the relay cannot tell us which).
+fn access_denied() -> &'static str {
+    crate::i18n::tr("access denied: the relay does not know this device's access key, or its admin has not enabled remote access or session sharing for this device")
+}
+
+/// Whether the relay answered `AccessDenied` (see [`access_denied`]).
+pub(crate) fn is_access_denied(e: &LinkError) -> bool {
+    matches!(e, LinkError::Refused(r) if r == access_denied())
+}
+
 /// Connects and checks the identity and the outer layer; nothing secret is sent yet.
-fn open(relay: &Relay) -> Result<Client, LinkError> {
+pub(crate) fn open(relay: &Relay) -> Result<Client, LinkError> {
     let client = Client::connect(&options(relay)).map_err(error)?;
     // The client offered only hybrid groups, so this holds already; checked again because a
     // reverse proxy decides its own TLS.
@@ -166,6 +186,8 @@ impl RelayLink for Link {
             })),
             Ok(RelayFrame::Unreachable(to)) => Ok(Some(Event::Unreachable { to: to.0 })),
             Ok(RelayFrame::Pong(_)) => Ok(Some(Event::Pong)),
+            // A late answer to a team request that gave up waiting: not a broken protocol.
+            Ok(RelayFrame::TeamReply { .. }) => Ok(None),
             // The relay may ping us: answer, as the protocol asks.
             Ok(RelayFrame::Ping(n)) => {
                 self.client

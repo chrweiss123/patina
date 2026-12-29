@@ -55,10 +55,15 @@ fn style_case(conf: &mut Conf, on: &str, off: &str, flag: Flags) -> Result<(), S
 
 /// `tput <cap>` switches the terminal mode `mode` on, `tput <off>` off.
 fn mode_case(conf: &mut Conf, on: &str, off: &str, mode: TermMode) -> Result<(), String> {
+    // The pane may parse the sequence a moment after the shell's marker came back: wait for it.
     conf.run(&format!("TERM=patina tput {on}"))?;
-    let set = conf.mode().contains(mode);
+    let set = conf
+        .wait_until(on, SETTLE, |conf| conf.mode().contains(mode))
+        .is_ok();
     conf.run(&format!("TERM=patina tput {off}"))?;
-    let reset = !conf.mode().contains(mode);
+    let reset = conf
+        .wait_until(off, SETTLE, |conf| !conf.mode().contains(mode))
+        .is_ok();
     if set && reset {
         Ok(())
     } else {

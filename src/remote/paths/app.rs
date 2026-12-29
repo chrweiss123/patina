@@ -45,6 +45,14 @@ pub(crate) enum Msg {
     /// The fingerprint of a relay added by hand.
     Probed(Result<(RelayFingerprint, OuterLayer), String>),
     Done(Result<String, String>),
+    /// A relay management job finished (`remote::team`).
+    Team(crate::remote::team::app::Msg),
+    /// What a removed relay's management job left is deleted (its job token).
+    TeamCleaned(u64),
+    /// A relay is removed (its management data deleted: the token of that deletion).
+    Removed(u64, Result<String, String>),
+    /// The redeem for this fingerprint ended (its access key is stored, or not).
+    Redeemed(RelayFingerprint, Result<Relay, String>),
 }
 
 pub(crate) struct State {
@@ -57,9 +65,14 @@ pub(crate) struct State {
     started: Option<(Paths, RemoteRules)>,
     lock: Option<WindowLock>,
     connector: Arc<dyn Connector>,
-    store: Arc<dyn AccessStore>,
+    pub(crate) store: Arc<dyn AccessStore>,
+    /// Relay management of the registered relays.
+    pub(crate) team: crate::remote::team::app::Manager,
     /// The relay added by hand and its code, while its fingerprint waits for the user.
     probing: Option<(Relay, Zeroizing<String>)>,
+    /// The relays whose redeem runs (it stores their access key): such a relay is not
+    /// removed meanwhile, so a removal never deletes a key stored after it started.
+    pub(crate) adding: Vec<RelayFingerprint>,
     status: Option<(String, bool)>,
     next_try: Instant,
     /// The relays the pairing rendezvous was made for.
@@ -82,6 +95,23 @@ fn allowed(paths: &Paths, rules: &RemoteRules) -> Vec<Relay> {
 }
 
 impl State {
+    /// Redeems `code` at `relay` off the UI thread and stores its access key – unless a
+    /// removal of that relay (same fingerprint) is still running: its deletion must never hit
+    /// a key stored after it started, so the add waits for it to end.
+    fn redeem(&mut self, relay: Relay, code: Zeroizing<String>) -> Task<Message> {
+        if self.team.removing(&relay.fingerprint) {
+            let why = tr("This relay is still being removed; try again in a moment.");
+            return Task::done(Message::RemotePaths(Msg::Added(Err(why.to_owned()))));
+        }
+        let fingerprint = relay.fingerprint.clone();
+        self.adding.push(fingerprint.clone());
+        let (connector, store) = (Arc::clone(&self.connector), Arc::clone(&self.store));
+        Task::perform(
+            crate::updater::blocking(move || redeem(&*connector, &*store, relay, &code)),
+            move |r| Message::RemotePaths(Msg::Redeemed(fingerprint, r.and_then(|inner| inner))),
+        )
+    }
+
     /// Reads `relays.toml` next to the config file (problems become notices).
     pub(crate) fn at(config_file: Option<&Path>, notices: &mut Vec<String>) -> State {
         let file = config_file.map(relays::path_beside);
@@ -119,7 +149,9 @@ impl State {
             lock: None,
             connector: Arc::new(RelayConnector),
             store: super::access::session_store(),
+            team: crate::remote::team::app::Manager::default(),
             probing: None,
+            adding: Vec::new(),
             status: None,
             next_try: Instant::now(),
             rendezvous_for: None,
@@ -225,6 +257,19 @@ impl App {
     pub(crate) fn remote_paths_message(&mut self, msg: Msg) -> Task<Message> {
         match msg {
             Msg::Tick => return self.remote_paths_tick(),
+            Msg::Team(done) => return self.remote_team_finished(done),
+            Msg::TeamCleaned(token) => self.remote_team_cleaned(token),
+            Msg::Removed(token, result) => {
+                self.remote_team_cleaned(token);
+                self.remote_paths_finished(result);
+            }
+            Msg::Redeemed(fingerprint, result) => {
+                let adding = &mut self.remote_paths.adding;
+                if let Some(i) = adding.iter().position(|f| *f == fingerprint) {
+                    adding.remove(i);
+                }
+                return self.remote_paths_message(Msg::Added(result));
+            }
             Msg::Added(Ok(relay)) => {
                 let state = &mut self.remote_paths;
                 let name = relay.name.clone();
@@ -404,7 +449,12 @@ impl App {
                     .find(|(n, _)| *n == relay.name)
                     .map(|(_, st)| st.clone())
             });
-            let (text, warn) = relay_state(current.as_ref());
+            let (mut text, warn) = relay_state(current.as_ref());
+            if let Some(super::pool::RelayState::Down { error, .. }) = &current {
+                if super::relay::is_access_denied(error) && state.team.forwarding_off(&relay.name) {
+                    text = crate::remote::team::view::forwarding_off_text();
+                }
+            }
             rows.push(page::RelayRow {
                 address: format!("{}:{} ({})", relay.host, relay.port, mode_label(relay.mode)),
                 fingerprint: relay.fingerprint.short().to_owned(),
@@ -456,10 +506,14 @@ impl App {
         page.off = !rules.enabled;
         page.only_preset = rules.relays.is_some();
         page.status = state.status.clone();
+        self.remote_team_refresh();
     }
 
     /// A request of the "Relays" sections.
     pub(crate) fn remote_paths_request(&mut self, request: Request) -> Task<Message> {
+        if let Request::Team(request) = request {
+            return self.remote_team_request(request);
+        }
         let rules = rules();
         let state = &mut self.remote_paths;
         let mut changed = false;
@@ -492,11 +546,7 @@ impl App {
                         .to_owned()))));
                 }
                 let code = invite.code;
-                let (connector, store) = (Arc::clone(&state.connector), Arc::clone(&state.store));
-                Task::perform(
-                    crate::updater::blocking(move || redeem(&*connector, &*store, relay, &code)),
-                    |r| Message::RemotePaths(Msg::Added(r.and_then(|inner| inner))),
-                )
+                state.redeem(relay, code)
             }
             Request::Probe(hand) => {
                 let port = hand.port.parse::<u16>().ok().filter(|p| *p != 0);
@@ -547,11 +597,7 @@ impl App {
                         .message()
                         .to_owned()))));
                 }
-                let (connector, store) = (Arc::clone(&state.connector), Arc::clone(&state.store));
-                Task::perform(
-                    crate::updater::blocking(move || redeem(&*connector, &*store, relay, &code)),
-                    |r| Message::RemotePaths(Msg::Added(r.and_then(|inner| inner))),
-                )
+                state.redeem(relay, code)
             }
             Request::CancelProbe => {
                 state.probing = None;
@@ -561,11 +607,21 @@ impl App {
                 let Some(relay) = state.paths.relay(&name).cloned() else {
                     return Task::none();
                 };
+                // Its redeem would store a key that this removal then deletes, or the other way
+                // round: one after the other.
+                if state.adding.contains(&relay.fingerprint) {
+                    let why = tr("This relay is being added right now; try again in a moment.");
+                    return Task::done(Message::RemotePaths(Msg::Done(Err(why.to_owned()))));
+                }
                 state.paths.remove_relay(&name);
                 changed = true;
+                let (cleanup, token) = state.team.forget(&relay);
+                self.library.relay.forget(&name);
                 let store = Arc::clone(&state.store);
                 Task::perform(
                     crate::updater::blocking(move || {
+                        // The relay's management data goes with it (pins, storage key, cache).
+                        cleanup();
                         store
                             .delete(&relay.fingerprint)
                             .map(|()| {
@@ -573,7 +629,8 @@ impl App {
                             })
                             .map_err(|e| e.message())
                     }),
-                    |r| Message::RemotePaths(Msg::Done(r.and_then(|inner| inner))),
+                    // Also when the task died: the relay must not stay held.
+                    move |r| Message::RemotePaths(Msg::Removed(token, r.and_then(|inner| inner))),
                 )
             }
             Request::Up(name) => {
@@ -628,6 +685,7 @@ impl App {
                 changed = true;
                 Task::none()
             }
+            Request::Team(_) => Task::none(),
         };
         if changed {
             if let Err(why) = state.save() {

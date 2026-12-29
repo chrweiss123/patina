@@ -21,8 +21,10 @@ mod de_blocks;
 mod de_broadcast;
 mod de_broadcast_menu;
 mod de_case;
+mod de_clicklinks;
 mod de_clipboard;
 mod de_cockpit;
+mod de_coding_agents;
 mod de_comfort;
 mod de_compat;
 mod de_config;
@@ -40,6 +42,7 @@ mod de_evidence;
 mod de_extras;
 mod de_files;
 mod de_fixes;
+mod de_follow;
 mod de_formats;
 mod de_forms;
 mod de_git;
@@ -66,6 +69,7 @@ mod de_menu_settings;
 mod de_meter;
 mod de_misc;
 mod de_notice;
+mod de_outdiff;
 mod de_palette;
 mod de_panels;
 mod de_panes;
@@ -83,6 +87,9 @@ mod de_polish;
 mod de_present;
 mod de_profiles;
 mod de_recording;
+mod de_relay_share;
+mod de_relay_team;
+mod de_relay_trust;
 mod de_remote_shells;
 mod de_rule_editor;
 mod de_rules;
@@ -102,6 +109,7 @@ mod de_terminal;
 mod de_time;
 mod de_tips;
 mod de_tmux;
+mod de_toolcheck;
 mod de_transfer;
 mod de_trust;
 mod de_tunnels;
@@ -112,7 +120,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 101] = [
+const TABLES: [&[(&str, &str)]; 109] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
@@ -156,6 +164,7 @@ const TABLES: [&[(&str, &str)]; 101] = [
     de_case::ENTRIES,
     de_profiles::ENTRIES,
     de_links::ENTRIES,
+    de_clicklinks::ENTRIES,
     de_snippets::ENTRIES,
     de_layouts::ENTRIES,
     de_schemes::ENTRIES,
@@ -189,13 +198,17 @@ const TABLES: [&[(&str, &str)]; 101] = [
     de_sharing::ENTRIES,
     de_time::ENTRIES,
     de_tmux::ENTRIES,
+    de_toolcheck::ENTRIES,
     de_clipboard::ENTRIES,
     de_table::ENTRIES,
+    de_outdiff::ENTRIES,
     de_watch::ENTRIES,
     de_jobs::ENTRIES,
+    de_coding_agents::ENTRIES,
     de_present::ENTRIES,
     de_workspaces::ENTRIES,
     de_git::ENTRIES,
+    de_follow::ENTRIES,
     de_dnd::ENTRIES,
     de_password::ENTRIES,
     de_conn::ENTRIES,
@@ -203,6 +216,9 @@ const TABLES: [&[(&str, &str)]; 101] = [
     de_link_devices::ENTRIES,
     de_security_key::ENTRIES,
     de_link_paths::ENTRIES,
+    de_relay_share::ENTRIES,
+    de_relay_trust::ENTRIES,
+    de_relay_team::ENTRIES,
     de_link_share::ENTRIES,
     de_remote_shells::ENTRIES,
     de_library::ENTRIES,

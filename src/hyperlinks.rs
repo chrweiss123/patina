@@ -4,15 +4,17 @@
 //!
 //! The terminal stores the link on the cells. Patina only ever looks at it to
 //!
-//! * underline text whose link is usable (http/https that passes
-//!   [`links::validate_link`], the same check plain URLs go through),
+//! * underline text whose link is usable (it passes [`links::classify`], the same check
+//!   plain URLs go through),
 //! * show the real target while the pointer is over it, and
 //! * open it on Ctrl+click, after the decision of [`decide`].
 //!
-//! Everything else (`file:`, `javascript:`, `ssh:`, custom schemes, relative or
-//! empty targets, targets over [`MAX_URI_BYTES`]) is ignored: not underlined, not
-//! clickable, treated as plain text. Programs cannot make Patina do anything
-//! else: the `id=` parameter only groups the cells of one link.
+//! Web links (http, https, ftp) and `mailto:` follow the rules below; `file://` (only on
+//! this computer, and only opened from a local pane) and any other scheme (`ssh:`,
+//! `vscode:`, …) always ask first and show the whole target. `javascript:`, `data:`,
+//! `vbscript:`, relative or empty targets and targets over [`MAX_URI_BYTES`] are ignored:
+//! not underlined, not clickable, treated as plain text. Programs cannot make Patina do
+//! anything else: the `id=` parameter only groups the cells of one link.
 //!
 //! # When Patina asks before opening
 //!
@@ -29,7 +31,8 @@
 //!    domain name (`name.tld`, the last label letters only), is a dotted-quad IPv4
 //!    address or an `[IPv6]` literal. Hosts are compared in their ASCII (punycode) form,
 //!    in lower case, without a leading `www.`, a trailing dot, port and user
-//!    information (so `https://good.com@evil.com` is `evil.com`). If any claimed host
+//!    information (so `https://good.com@evil.com` is `evil.com`). A piece shaped like
+//!    an e-mail address (`support@paypal.com`) claims its domain. If any claimed host
 //!    differs from the target, Patina asks. Nothing else is compared: not the path,
 //!    not the scheme. The first 4096 characters of the text are looked at.
 //! 2. The host of the target is an internationalised name (a non-ASCII character,
@@ -38,6 +41,10 @@
 //!    can be confirmed once.
 //! 3. The target has user information (`https://name@host/`): what stands before the
 //!    `@` is not the host, and it is easily taken for it.
+//!
+//! A `mailto:` link follows rules 1 and 2 with the domains of its addresses as the target,
+//! and when the text claims any host, every address must go to a claimed domain (no hidden
+//! extra recipient). Its pill and question show the domains in their ASCII form.
 //!
 //! IP literals, ports and other targets open directly unless a rule applies. Plain
 //! URLs found in the text (not sent by a program) go through the same rules with the
@@ -59,7 +66,7 @@ const MAX_TEXT_CHARS: usize = 4096;
 
 /// Is the target of a hyperlink usable (see the module documentation)?
 pub fn accept(uri: &str) -> bool {
-    uri.len() <= MAX_URI_BYTES && links::validate_link(uri).is_ok()
+    uri.len() <= MAX_URI_BYTES && links::classify(uri).is_ok()
 }
 
 /// What to do when the user Ctrl+clicks a hyperlink.
@@ -85,6 +92,10 @@ pub enum Why {
     /// The visible text is longer than [`MAX_TEXT_CHARS`]: it cannot be checked to its end, so Patina
     /// asks rather than trust the part it did not read.
     LongText,
+    /// A `file://` link: the file opens with its default program.
+    File,
+    /// Another scheme than http, https, ftp or mailto: handed to the program set up for it.
+    Scheme,
 }
 
 /// Characters that separate the pieces of the visible text: white space, quotes, brackets (round, curly,
@@ -216,6 +227,10 @@ fn looks_like_domain(text: &str) -> bool {
 /// claims its host; so does every `[IPv6]` literal. At most [`MAX_TEXT_CHARS`] characters are looked at.
 /// A file name such as `README.md` looks like a domain too (`.md` is a real top-level domain): that is
 /// the price of not being fooled by `Log in at paypal.com`.
+///
+/// The domain of a piece shaped like an e-mail address (`help@paypal.com`, also in
+/// `mailto:help@paypal.com`) is claimed too: writing the address itself is the most obvious
+/// way to claim a recipient or a site.
 pub fn claimed_hosts(text: &str) -> Vec<String> {
     let text = dots_to_ascii(&text.chars().take(MAX_TEXT_CHARS).collect::<String>());
     let mut hosts: Vec<String> = Vec::new();
@@ -237,6 +252,11 @@ pub fn claimed_hosts(text: &str) -> Vec<String> {
                 || (parts.userinfo.is_empty() && is_ipv4(parts.host))
             {
                 claim(comparable(parts.host));
+            } else if !parts.userinfo.is_empty()
+                && (looks_like_domain(parts.host) || is_ipv4(parts.host))
+            {
+                // An address: `parts.host` is the domain after the last `@`.
+                claim(comparable(parts.host));
             }
         }
     }
@@ -252,20 +272,127 @@ fn comparable(host: &str) -> Option<String> {
 
 /// [`decide`] for a link whose own cells show `text` inside the visible word `word` (see
 /// [`Span::word`]): a host claimed by either counts. Both are judged on their own, so text
-/// glued to the link can add a claim but never hide one (`x@` before `paypal.com` makes
-/// the word an e-mail address, which claims nothing).
+/// glued to the link can add a claim but never hide one.
 pub fn decide_in_word(text: &str, word: &str, uri: &str) -> Verdict {
     match decide(word, uri) {
-        Verdict::Ask(why @ (Why::TextDiffers | Why::LongText)) => Verdict::Ask(why),
+        Verdict::Ask(why @ (Why::TextDiffers | Why::LongText | Why::Scheme)) => Verdict::Ask(why),
         _ => decide(text, uri),
     }
 }
 
 /// The decision for a link whose cells show `text` and whose target is `uri`.
 pub fn decide(text: &str, uri: &str) -> Verdict {
-    if !accept(uri) {
+    if uri.len() > MAX_URI_BYTES {
         return Verdict::Ignore;
     }
+    match links::classify(uri) {
+        Err(_) => Verdict::Ignore,
+        Ok(links::Kind::Web) => decide_web(text, uri),
+        Ok(links::Kind::Mail) => decide_mail(text, uri),
+        Ok(links::Kind::File) => Verdict::Ask(Why::File),
+        Ok(links::Kind::Other) => Verdict::Ask(Why::Scheme),
+    }
+}
+
+/// The domains of the addresses of a `mailto:` link that passed [`links::classify`], as
+/// written.
+fn mail_domains(uri: &str) -> Vec<&str> {
+    let after = uri.get("mailto:".len()..).unwrap_or_default();
+    let addresses = after.split('?').next().unwrap_or_default();
+    addresses
+        .split(',')
+        .filter_map(|address| address.rsplit_once('@'))
+        .map(|(_, domain)| domain)
+        .collect()
+}
+
+/// A `mailto:` link opens the mail program right away (nothing is sent), unless
+///
+/// * its text claims a host ([`claimed_hosts`], e-mail addresses included) that is none
+///   of the addresses' domains, or claims some host while an address goes to a domain it does
+///   not claim (a hidden extra recipient): it asks why ([`Why::TextDiffers`]), or
+/// * a domain is an internationalised name ([`Why::IdnHost`]), whatever the text says, as for
+///   a web link.
+fn decide_mail(text: &str, uri: &str) -> Verdict {
+    if text.chars().nth(MAX_TEXT_CHARS).is_some() {
+        return Verdict::Ask(Why::LongText);
+    }
+    let written = mail_domains(uri);
+    let Some(domains) = written
+        .iter()
+        .map(|domain| comparable(domain))
+        .collect::<Option<Vec<String>>>()
+    else {
+        return Verdict::Ignore;
+    };
+    let claimed = claimed_hosts(text);
+    let foreign_claim = claimed.iter().any(|host| !domains.contains(host));
+    let unclaimed_domain =
+        !claimed.is_empty() && domains.iter().any(|domain| !claimed.contains(domain));
+    if foreign_claim || unclaimed_domain {
+        return Verdict::Ask(Why::TextDiffers);
+    }
+    if written.iter().any(|domain| urlhost::is_idn(domain)) {
+        return Verdict::Ask(Why::IdnHost);
+    }
+    Verdict::Open
+}
+
+/// The ASCII (punycode) forms of the domains of a `mailto:` link, comma-separated, for the
+/// question; empty for another target.
+pub fn mail_hosts_shown(uri: &str) -> String {
+    if links::classify(uri) != Ok(links::Kind::Mail) {
+        return String::new();
+    }
+    let mut shown: Vec<String> = Vec::new();
+    for domain in mail_domains(uri) {
+        let domain = ascii_or_escaped(domain);
+        if !shown.contains(&domain) {
+            shown.push(domain);
+        }
+    }
+    shown.join(", ")
+}
+
+/// A host in its ASCII form if it is internationalised (non-ASCII letters as `\u{…}` if that
+/// fails), else as written; made printable.
+fn ascii_or_escaped(host: &str) -> String {
+    let shown = if urlhost::is_idn(host) {
+        urlhost::ascii_host(host).unwrap_or_else(|| urlhost::printable_escaped(host))
+    } else {
+        host.to_owned()
+    };
+    urlhost::printable(&shown)
+}
+
+/// A `mailto:` target for display: every domain in its ASCII (punycode) form, as web hosts
+/// are shown, the rest as written, made printable. Another target is only made printable.
+pub fn target_shown(uri: &str) -> String {
+    if links::classify(uri) != Ok(links::Kind::Mail) {
+        return urlhost::printable(uri);
+    }
+    let after = &uri["mailto:".len()..];
+    let (addresses, query) = match after.split_once('?') {
+        Some((addresses, query)) => (addresses, Some(query)),
+        None => (after, None),
+    };
+    let addresses: Vec<String> = addresses
+        .split(',')
+        .map(|address| match address.rsplit_once('@') {
+            Some((local, domain)) => format!("{local}@{}", ascii_or_escaped(domain)),
+            None => address.to_owned(),
+        })
+        .collect();
+    let mut shown = format!("{}{}", &uri[..="mailto".len()], addresses.join(","));
+    if let Some(query) = query {
+        shown.push('?');
+        shown.push_str(query);
+    }
+    urlhost::printable(&shown)
+}
+
+/// The rules of the module documentation for a web link.
+fn decide_web(text: &str, uri: &str) -> Verdict {
     let host = urlhost::split(uri).host;
     let Some(target) = comparable(host) else {
         return Verdict::Ignore;
@@ -416,9 +543,14 @@ pub fn has_link<T>(term: &Term<T>, line: i32, col: usize) -> bool {
 // ---------------------------------------------------------------------------
 
 /// The text of the hover pill: the real target, shortened in the middle, with an
-/// internationalised host in its punycode form.
+/// internationalised host (or mail domain) in its punycode form.
 pub fn pill_text(uri: &str, max_chars: usize) -> String {
-    urlhost::display_url_short(uri, max_chars)
+    if links::classify(uri) == Ok(links::Kind::Web) {
+        urlhost::display_url_short(uri, max_chars)
+    } else {
+        // No host to keep whole: the target, shortened in the middle.
+        urlhost::truncate_middle(&target_shown(uri), max_chars)
+    }
 }
 
 /// Which side of the pane the pill sits on: bottom left, unless the pointer is in
@@ -453,11 +585,7 @@ mod tests {
             ("", false),
             ("javascript:alert(1)", false),
             ("JavaScript://example.org/%0aalert(1)", false),
-            ("file:///etc/passwd", false),
-            ("ftp://example.org", false),
             ("data:text/html,x", false),
-            ("ssh://host", false),
-            ("vscode://file/x", false),
             ("example.org", false),
             ("/relative/path", false),
             ("http://", false),
@@ -476,6 +604,269 @@ mod tests {
             assert_eq!(accept(uri), expected, "{uri:?}");
             assert_eq!(links::is_openable(uri), expected, "{uri:?}");
         }
+    }
+
+    #[test]
+    fn other_schemes_ask_and_forbidden_ones_are_ignored() {
+        use Verdict::*;
+        let table: &[(&str, &str, Verdict)] = &[
+            // ftp is a web link: the same rules as https.
+            ("ftp.example.org", "ftp://ftp.example.org/pub/", Open),
+            ("paypal.com", "ftp://evil.example/", Ask(Why::TextDiffers)),
+            // mailto opens the mail program, unless its text names another host.
+            ("mailto:help@example.org", "mailto:help@example.org", Open),
+            ("Write to us", "mailto:help@example.org?subject=Hi", Open),
+            ("help@example.org", "mailto:help@example.org", Open),
+            (
+                "support at paypal.com",
+                "mailto:x@evil.example",
+                Ask(Why::TextDiffers),
+            ),
+            ("mail", "mailto:a@example.org?bcc=evil@example.org", Ignore),
+            // file:// and other schemes always ask; what they show does not matter.
+            ("hosts", "file:///etc/hosts", Ask(Why::File)),
+            ("file:///etc/hosts", "file:///etc/hosts", Ask(Why::File)),
+            ("x", "file://elsewhere.example/etc/hosts", Ignore),
+            ("host", "ssh://host", Ask(Why::Scheme)),
+            (
+                "main.rs:12",
+                "vscode://file/src/main.rs:12",
+                Ask(Why::Scheme),
+            ),
+            // Never, whatever the text.
+            ("x", "javascript:alert(1)", Ignore),
+            ("x", "data:text/html,x", Ignore),
+            ("x", "vbscript:x", Ignore),
+        ];
+        for (text, uri, expected) in table {
+            assert_eq!(decide(text, uri), *expected, "{text:?} -> {uri:?}");
+            assert_eq!(accept(uri), *expected != Ignore, "{uri:?}");
+        }
+        // Text glued to a mail link can add a claim.
+        assert_eq!(
+            decide_in_word("us", "paypal.com/us", "mailto:a@evil.example"),
+            Ask(Why::TextDiffers)
+        );
+        // A cut link of another scheme still asks for its own reason.
+        assert_eq!(decide_link("x", "x", "ssh://host", true), Ask(Why::Scheme));
+        assert_eq!(
+            decide_link("x", "x", "mailto:a@example.org", true),
+            Ask(Why::LongText)
+        );
+    }
+
+    #[test]
+    fn a_mail_link_whose_text_shows_another_address_asks() {
+        use Verdict::*;
+        let table: &[(&str, &str, Verdict)] = &[
+            // The address itself, written out, is the most obvious claim.
+            (
+                "support@yourbank.com",
+                "mailto:support@evil.example",
+                Ask(Why::TextDiffers),
+            ),
+            (
+                "mailto:support@yourbank.com",
+                "mailto:support@evil.example",
+                Ask(Why::TextDiffers),
+            ),
+            (
+                "Mail <support@yourbank.com>.",
+                "mailto:support@evil.example",
+                Ask(Why::TextDiffers),
+            ),
+            (
+                "help@paypal.com",
+                "mailto:help@p\u{430}ypal.com",
+                Ask(Why::TextDiffers),
+            ),
+            (
+                "x@192.0.2.1",
+                "mailto:x@198.51.100.1",
+                Ask(Why::TextDiffers),
+            ),
+            // A recipient the text does not show.
+            (
+                "a@good.example",
+                "mailto:a@good.example,b@evil.example",
+                Ask(Why::TextDiffers),
+            ),
+            // The same domain, in any case, with www. or a trailing dot: no question.
+            ("support@yourbank.com", "mailto:support@yourbank.com", Open),
+            ("Support@YourBank.COM.", "mailto:support@yourbank.com", Open),
+            (
+                "mailto:help@example.org",
+                "mailto:help@example.org?subject=Hi",
+                Open,
+            ),
+            (
+                "a@good.example, b@other.example",
+                "mailto:a@good.example,b@other.example",
+                Open,
+            ),
+            // A text without an address or host shows the target in the pill only.
+            ("Contact us", "mailto:help@example.org", Open),
+            ("@maintainer", "mailto:help@example.org", Open),
+        ];
+        for (text, uri, expected) in table {
+            assert_eq!(decide(text, uri), *expected, "{text:?} -> {uri:?}");
+        }
+        // The word around the link counts as well.
+        assert_eq!(
+            decide_in_word(
+                "write",
+                "write:support@yourbank.com",
+                "mailto:a@evil.example"
+            ),
+            Ask(Why::TextDiffers)
+        );
+        assert_eq!(
+            claimed_hosts("mail help@PayPal.com or ops@[::1] now"),
+            ["paypal.com", "[::1]"]
+        );
+        assert_eq!(claimed_hosts("help@paypal.com"), ["paypal.com"]);
+    }
+
+    #[test]
+    fn a_web_link_whose_text_shows_an_address_of_another_domain_asks() {
+        use Verdict::*;
+        let table: &[(&str, &str, Verdict)] = &[
+            (
+                "support@paypal.com",
+                "https://evil.example/",
+                Ask(Why::TextDiffers),
+            ),
+            (
+                "Mail support@paypal.com",
+                "https://evil.example/contact",
+                Ask(Why::TextDiffers),
+            ),
+            (
+                "mailto:support@paypal.com",
+                "https://evil.example/",
+                Ask(Why::TextDiffers),
+            ),
+            (
+                "x@192.0.2.1",
+                "https://198.51.100.1/",
+                Ask(Why::TextDiffers),
+            ),
+            // The same domain, and texts that only look a little like an address, open.
+            ("support@paypal.com", "https://www.paypal.com/help", Open),
+            (
+                "https://example.org/user@host",
+                "https://example.org/user@host",
+                Open,
+            ),
+            (
+                "https://example.org/~a/b@c.d",
+                "https://example.org/~a/b@c.d",
+                Open,
+            ),
+            (
+                "git@github.com:org/repo.git",
+                "https://github.com/org/repo",
+                Open,
+            ),
+            (
+                "lodash@4.17.21",
+                "https://www.npmjs.com/package/lodash",
+                Open,
+            ),
+            ("image@sha256:0a1b2c", "https://hub.docker.com/", Open),
+            ("user@localhost", "https://example.com/", Open),
+            (
+                "@types/node",
+                "https://www.npmjs.com/package/@types/node",
+                Open,
+            ),
+            // A file name looks like a domain, as `README.md` does (the known price).
+            (
+                "icon@2x.png",
+                "https://example.com/icon@2x.png",
+                Ask(Why::TextDiffers),
+            ),
+        ];
+        for (text, uri, expected) in table {
+            assert_eq!(decide(text, uri), *expected, "{text:?} -> {uri:?}");
+        }
+        // The word around the link counts as well; glued text cannot hide the claim.
+        assert_eq!(
+            decide_in_word("support", "support@paypal.com", "https://evil.example/"),
+            Ask(Why::TextDiffers)
+        );
+        // A plain URL with an address in its path is its own text: it opens.
+        assert_eq!(
+            decide_link(
+                "https://example.org/user@host",
+                "https://example.org/user@host",
+                "https://example.org/user@host",
+                false
+            ),
+            Open
+        );
+    }
+
+    #[test]
+    fn a_mail_link_to_an_internationalised_domain_asks() {
+        for (text, uri) in [
+            ("Contact us", "mailto:help@p\u{430}ypal.com"),
+            ("p\u{430}ypal.com", "mailto:help@p\u{430}ypal.com"),
+            ("Contact us", "mailto:help@xn--pypal-4ve.com"),
+            ("a@example.org", "mailto:a@example.org,b@\u{430}pple.com"),
+        ] {
+            let verdict = decide(text, uri);
+            assert!(
+                matches!(verdict, Verdict::Ask(Why::IdnHost | Why::TextDiffers)),
+                "{text:?} -> {uri:?}: {verdict:?}"
+            );
+        }
+        assert_eq!(
+            decide("Contact us", "mailto:help@p\u{430}ypal.com"),
+            Verdict::Ask(Why::IdnHost)
+        );
+        // The pill shows the domain in its ASCII form, as for web hosts.
+        assert_eq!(
+            pill_text("mailto:help@p\u{430}ypal.com?subject=Hi", 80),
+            "mailto:help@xn--pypal-4ve.com?subject=Hi"
+        );
+        assert_eq!(
+            target_shown("MAILTO:a@example.org,b@\u{430}pple.com"),
+            "MAILTO:a@example.org,b@xn--pple-43d.com"
+        );
+        assert_eq!(
+            mail_hosts_shown("mailto:a@p\u{430}ypal.com,b@p\u{430}ypal.com,c@example.org"),
+            "xn--pypal-4ve.com, example.org"
+        );
+        assert_eq!(mail_hosts_shown("https://example.org/"), "");
+        assert_eq!(target_shown("ssh://h\u{202e}x"), "ssh://h\\u{202e}x");
+    }
+
+    #[test]
+    fn program_links_of_other_schemes_are_underlined_and_ask() {
+        let term = term_with(3, 40, &format!("{}\r\n", osc8("ssh://host", None, "text")));
+        let span = span_at(&term, 0, 1).expect("a link");
+        assert_eq!(span.link.url, "ssh://host");
+        assert_eq!(span.verdict(), Verdict::Ask(Why::Scheme));
+        let term = term_with(
+            3,
+            40,
+            &format!("{}\r\n", osc8("file:///etc/hosts", None, "hosts")),
+        );
+        assert_eq!(
+            span_at(&term, 0, 1).unwrap().verdict(),
+            Verdict::Ask(Why::File)
+        );
+    }
+
+    #[test]
+    fn the_pill_shows_targets_without_a_host_whole() {
+        assert_eq!(
+            pill_text("mailto:a@example.org", 80),
+            "mailto:a@example.org"
+        );
+        assert_eq!(pill_text("file:///etc/hosts", 80), "file:///etc/hosts");
+        assert!(pill_text(&format!("ssh://host/{}", "a".repeat(200)), 40).contains('\u{2026}'));
     }
 
     #[test]
@@ -761,7 +1152,7 @@ mod tests {
             ("3.14 and 2.71", "https://example.com/", Open),
             ("e.g. this, i.e. that", "https://example.com/", Open),
             ("a.b", "https://example.com/", Open),
-            ("user@paypal.com", "https://example.com/", Open),
+            ("user@paypal.com", "https://example.com/", Ask(TextDiffers)),
             ("[1, 2, 3]", "https://example.com/", Open),
             ("[ok]", "https://example.com/", Open),
             // User information in the target always asks (the text does not matter, a differing one comes first).
@@ -777,9 +1168,13 @@ mod tests {
             ("click", "https://a%zz.com/", Ignore),
             ("click", "https://%D0%B0pple.com/", Ignore),
             // Not usable at all.
-            ("https://example.com", "file:///etc/passwd", Ignore),
+            (
+                "https://example.com",
+                "file://elsewhere.example/etc/passwd",
+                Ignore,
+            ),
             ("click", "javascript:alert(1)", Ignore),
-            ("click", "ssh://example.com", Ignore),
+            ("click", "ssh://example.com/\u{7}", Ignore),
             ("click", "", Ignore),
             ("click", "https://example.com/\n", Ignore),
         ];
@@ -817,6 +1212,7 @@ mod tests {
         assert!(!looks_like_domain("-a.example.com"));
         assert!(!looks_like_domain("a..com"));
         assert!(!looks_like_domain("user@example.com"));
+        assert_eq!(claimed_hosts("user@example.com"), ["example.com"]);
         assert!(!looks_like_domain("1.2.3"));
         assert!(!looks_like_domain(""));
     }
@@ -973,9 +1369,8 @@ mod tests {
     #[test]
     fn ignored_targets_are_plain_text() {
         for uri in [
-            "file:///etc/passwd",
+            "file://elsewhere.example/etc/passwd",
             "javascript:alert(1)",
-            "ssh://host",
             "data:text/html,x",
             "relative/path",
         ] {
@@ -1181,7 +1576,7 @@ mod tests {
             assert_eq!(text, "paypal.com", "{hide:?}");
             assert_eq!(asks, Verdict::Ask(Why::TextDiffers), "{hide:?}");
         }
-        // An invisible `x@` in front would make it an e-mail address, which claims nothing.
+        // An invisible `x@` in front makes it an e-mail address, which claims the same host.
         let (text, asks) = verdict(&osc8(evil, None, "\x1b[37;47mx@\x1b[0mpaypal.com"));
         assert_eq!(text, "paypal.com");
         assert_eq!(asks, Verdict::Ask(Why::TextDiffers));

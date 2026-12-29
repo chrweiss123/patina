@@ -94,6 +94,62 @@ impl Default for Limits {
     }
 }
 
+/// The hard cap of [`Storage::max_object_bytes`]: an object travels in one relay frame
+/// (at most 128 KiB) with its envelope and the request around it.
+pub const MAX_OBJECT_BYTES_CAP: usize = 100 * 1024;
+/// The smallest [`Storage::max_object_bytes`]: the envelope alone (ids and the writer's
+/// signature) takes about 4.8 KB, so anything below would refuse every object.
+pub const MIN_OBJECT_BYTES: usize = 8 * 1024;
+
+/// Limits of the end-to-end encrypted team storage (`[storage]`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Storage {
+    /// Largest stored object in bytes, counted as it is stored: the encrypted content with its
+    /// envelope (ids and the writer's signature, about 4.8 KB). 8192 to 102400.
+    #[serde(default = "d_object")]
+    pub max_object_bytes: usize,
+    /// All objects together, bytes.
+    #[serde(default = "d_total")]
+    pub max_total_bytes: u64,
+    #[serde(default = "d_per_folder")]
+    pub max_objects_per_folder: usize,
+    /// Team log bytes one member who is not an Admin may add in 24 hours (rolling, counted
+    /// from the log's entries), so nobody but an Admin can fill the log.
+    #[serde(default = "d_member_log")]
+    pub member_log_bytes_per_day: u64,
+    /// The last part of the team log's size cap that only Admins may use, and only for the
+    /// entries that restore control (Block, Remove, SetRole, SetFeatures, SetSettings; an
+    /// admin code's AdminByCode too).
+    #[serde(default = "d_log_reserve")]
+    pub admin_log_reserve_bytes: u64,
+}
+
+impl Default for Storage {
+    fn default() -> Self {
+        toml::from_str("").expect("defaults")
+    }
+}
+
+/// The relay admin code (`[admin]`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Admin {
+    /// How long a new admin code works, seconds (default 24 hours, at most 30 days); after
+    /// that it is refused and `patina-relay admin-code` must issue a new one.
+    #[serde(default = "d_code_valid")]
+    pub code_valid_secs: u64,
+}
+
+impl Default for Admin {
+    fn default() -> Self {
+        toml::from_str("").expect("defaults")
+    }
+}
+
+/// The longest validity of an admin code.
+pub const MAX_ADMIN_CODE_SECS: u64 = 30 * 86_400;
+
 /// An access key the operator listed by hand (`patina-relay key new <id>` prints the entry).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,6 +171,10 @@ pub struct Config {
     pub public_address: Option<String>,
     #[serde(default)]
     pub limits: Limits,
+    #[serde(default)]
+    pub storage: Storage,
+    #[serde(default)]
+    pub admin: Admin,
     #[serde(default)]
     pub access_keys: Vec<AccessKeyEntry>,
 }
@@ -174,6 +234,38 @@ impl Config {
                 "limits: times must not exceed {MAX_SECS} seconds (a year)"
             ));
         }
+        let s = &self.storage;
+        if !(MIN_OBJECT_BYTES..=MAX_OBJECT_BYTES_CAP).contains(&s.max_object_bytes) {
+            return Err(format!(
+                "storage.max_object_bytes must be between {MIN_OBJECT_BYTES} and \
+                 {MAX_OBJECT_BYTES_CAP} (an object counts with its envelope of about 4.8 KB)"
+            ));
+        }
+        if s.max_total_bytes < s.max_object_bytes as u64 || s.max_objects_per_folder == 0 {
+            return Err(
+                "storage: max_total_bytes must hold at least one object, and \
+                 max_objects_per_folder must not be 0"
+                    .into(),
+            );
+        }
+        // One record of the log at most: a member can always add an entry, an Admin can
+        // always add one Block, and members keep at least one entry's room.
+        let record = crate::teamstore::MAX_LOG_ENTRY_LEN as u64 + 4;
+        if s.member_log_bytes_per_day < record
+            || s.admin_log_reserve_bytes < record
+            || s.admin_log_reserve_bytes > crate::teamstore::MAX_LOG_BYTES - record
+        {
+            return Err(format!(
+                "storage: member_log_bytes_per_day and admin_log_reserve_bytes must be at least \
+                 {record}, and admin_log_reserve_bytes at most {}",
+                crate::teamstore::MAX_LOG_BYTES - record
+            ));
+        }
+        if !(1..=MAX_ADMIN_CODE_SECS).contains(&self.admin.code_valid_secs) {
+            return Err(format!(
+                "admin.code_valid_secs must be between 1 and {MAX_ADMIN_CODE_SECS} (30 days)"
+            ));
+        }
         if self.listen.mode == Mode::Ws
             && !self.listen.address.ip().is_loopback()
             && !self.listen.allow_plain_remote
@@ -205,6 +297,9 @@ impl Config {
 fn default_mode() -> Mode {
     Mode::Tls
 }
+fn d_code_valid() -> u64 {
+    86_400
+}
 fn yes() -> bool {
     true
 }
@@ -235,6 +330,21 @@ fn d_brake_base() -> u64 {
 fn d_brake_max() -> u64 {
     300
 }
+fn d_object() -> usize {
+    64 * 1024
+}
+fn d_total() -> u64 {
+    256 << 20
+}
+fn d_per_folder() -> usize {
+    10_000
+}
+fn d_member_log() -> u64 {
+    4 << 20
+}
+fn d_log_reserve() -> u64 {
+    8 << 20
+}
 
 #[cfg(test)]
 mod tests {
@@ -247,6 +357,49 @@ mod tests {
         assert_eq!(c.listen.mode, Mode::Tls);
         assert!(c.listen.pq_only);
         assert_eq!(c.limits.bandwidth_per_key, 8 << 20);
+        assert_eq!(c.storage.max_object_bytes, 65_536);
+        assert_eq!(c.storage.max_total_bytes, 256 << 20);
+        assert_eq!(c.storage.max_objects_per_folder, 10_000);
+        assert_eq!(c.storage.member_log_bytes_per_day, 4 << 20);
+        assert_eq!(c.storage.admin_log_reserve_bytes, 8 << 20);
+    }
+
+    #[test]
+    fn storage_limits_are_checked() {
+        let base = "state_dir = \"/s\"\n[listen]\naddress = \"0.0.0.0:7443\"\n[storage]\n";
+        let parse = |lines: &str| Config::parse(&format!("{base}{lines}"));
+        assert!(parse("max_object_bytes = 102400\n").is_ok());
+        assert!(parse("max_object_bytes = 102401\n").is_err());
+        assert!(parse("max_object_bytes = 0\n").is_err());
+        assert!(parse("max_object_bytes = 8191\n").is_err());
+        assert!(parse("max_object_bytes = 8192\n").is_ok());
+        assert!(parse("max_total_bytes = 9000\n").is_err());
+        assert!(parse("max_total_bytes = 9000\nmax_object_bytes = 9000\n").is_ok());
+        assert!(parse("max_objects_per_folder = 0\n").is_err());
+        assert!(parse("member_log_bytes_per_day = 98308\n").is_ok());
+        assert!(parse("member_log_bytes_per_day = 98307\n").is_err());
+        assert!(parse("admin_log_reserve_bytes = 98307\n").is_err());
+        assert!(parse("admin_log_reserve_bytes = 268337148\n").is_ok());
+        assert!(parse("admin_log_reserve_bytes = 268337149\n").is_err());
+        assert!(parse("colour = 1\n").is_err());
+    }
+
+    #[test]
+    fn the_admin_code_validity_is_bounded() {
+        let base = "state_dir = \"/s\"\n[listen]\naddress = \"0.0.0.0:7443\"\n";
+        assert_eq!(Config::parse(base).unwrap().admin.code_valid_secs, 86_400);
+        let parse = |line: &str| Config::parse(&format!("{base}[admin]\n{line}\n"));
+        assert_eq!(
+            parse("code_valid_secs = 3600")
+                .unwrap()
+                .admin
+                .code_valid_secs,
+            3600
+        );
+        assert!(parse("code_valid_secs = 2592000").is_ok());
+        assert!(parse("code_valid_secs = 2592001").is_err());
+        assert!(parse("code_valid_secs = 0").is_err());
+        assert!(parse("colour = 1").is_err());
     }
 
     #[test]

@@ -28,6 +28,9 @@ impl App {
         state.block_table = state
             .block
             .is_some_and(|block| self.block_table(block).is_some());
+        state.block_compare = state
+            .block
+            .is_some_and(|block| self.offers_output_compare(block));
         state.hidden = menu::Hidden::from_ids(self.settings.menu.hidden.iter().map(String::as_str));
         self.finish_plugin_menu(pane, state);
     }

@@ -33,19 +33,42 @@
   off and the others stay as the shell set them. The `user@host` of an ended ssh connection
   leaves the header. "Reset terminal" (context menu and command palette) does the same on
   request; nothing is sent to the shell and the screen's content stays.
-- Ctrl+click on an `http`/`https` address opens it in the browser; holding Ctrl over it
-  shows its real target at the bottom edge of the pane. An address with a user name in
-  front of the host or with a non-ASCII host asks first, as program links do. Hidden text
-  (SGR 8, or text in its own background colour) ends an address, so what opens is what is
-  shown.
+- **Links.** Addresses in the output are links: `http://`, `https://`, `ftp://`, `file://`
+  and `mailto:`, also when they wrap over several rows and in ssh, tmux and mosh panes.
+  Punctuation and unbalanced closing brackets at the end are not part of the address
+  (`(see https://example.org/a).` opens `https://example.org/a`; a balanced pair as in
+  `…/wiki/Rust_(language)` stays). Ctrl+click opens a link with its default program
+  (`xdg-open`: the browser, the mail program, …); a plain click only selects. Holding Ctrl
+  over a link underlines it and shows its real target at the bottom edge of the pane.
+  Right click on a link: "Open link" (as a Ctrl+click) and "Copy link" (the real target).
+  `terminal.link_modifier` (Settings → Terminal → "Open links with") makes it
+  Ctrl+Shift+click or switches the click off ([Configuration](configuration.md)).
+- **What asks first.** `http`, `https`, `ftp` and `mailto` open directly unless Patina has a
+  reason to ask (below). A `mailto:` link may only hold plain addresses (no `%` escapes), a
+  subject and a body, so no `cc`/`bcc` can be slipped in. It asks first if its text shows an
+  address or host of another domain (`support@yourbank.com` leading to another domain), if
+  an address goes to a domain the text does not show while the text shows one, and if a
+  domain has non-ASCII characters; mail domains are shown in punycode. `file://` links (only
+  with an empty host, `localhost` or this computer's name, and without a raw `?` or `#`,
+  which openers read differently; `%3F` and `%23` are fine) always ask, showing the path, and
+  only open from a local pane, never from an ssh, tmux, mosh, serial or host pane. Types
+  their program would run (`.desktop`, `.exe`, `.jar`, `.bat`, `.cmd`, `.com`, `.msi`,
+  `.ps1`, `.sh`, `.AppImage`, `.run`, `.flatpakref`) are refused at the click; programs
+  (execute bit) are refused after "Open anyway": Patina does not look at the file before
+  you answer, and then looks in the background, so a network path cannot freeze the window
+  or be mounted by a click alone. Any other scheme a program sends (`ssh:`, `vscode:`, …) asks and shows the whole
+  target; one that starts like an option (`ssh://-o…`) is refused. `javascript:`, `data:` and `vbscript:` are
+  never opened. An address with a user name in front of the host or with a non-ASCII host
+  asks first, as program links do. Hidden text (SGR 8, or text in its own background
+  colour) ends an address, so what opens is what is shown.
 - Links that programs send (OSC 8, e.g. `ls --hyperlink`, `gcc`, `ripgrep`) are underlined
   subtly. Hover one to see its real target at the bottom edge of the pane (long
   addresses shortened in the path, never in the host; non-ASCII host names in punycode) and the whole link
-  underlined; Ctrl+click opens it. Only `http` and `https` targets that pass the same check
-  as plain addresses count; everything else (`file:`, `javascript:`, `ssh:`, …) is plain
-  text. Patina asks first ("Open anyway?", Cancel is the default) if anything in the link
+  underlined; Ctrl+click opens it. Their targets go through the same check and rules as
+  plain addresses. Patina also asks first ("Open anyway?", Cancel is the default) if anything in the link
   text (any word, such as "Log in at paypal.com", also with punctuation or symbols around
-  it or cut into several links, an IP address or an `[IPv6]` literal; text glued to the link
+  it or cut into several links, an e-mail address such as `support@paypal.com`, an IP
+  address or an `[IPv6]` literal; text glued to the link
   counts, hidden text and text in its own background colour do not) looks like an address
   of another host than the target,
   if the target host has non-ASCII characters (or `%` escapes), or if the target has a user

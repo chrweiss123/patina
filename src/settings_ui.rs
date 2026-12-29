@@ -325,6 +325,8 @@ pub enum Change {
     CursorBlink(bool),
     ScrollbackLines(u32),
     CopyOnSelect(bool),
+    /// The keys for clicking a link.
+    LinkModifier(crate::config::LinkModifier),
     /// Minutes copies stay in the clipboard history (0: none).
     ClipboardHistory(u32),
     /// Programs may show images (kitty graphics, Sixel) ...
@@ -339,6 +341,8 @@ pub enum Change {
     LogHighlight(bool),
     /// Git info in the header row of local panes.
     GitInfo(bool),
+    /// The file browser follows the focused pane's folder.
+    FilesFollow(bool),
     CsvFormulaGuard(bool),
     TimeHover(bool),
     ShellIntegration(bool),
@@ -355,6 +359,10 @@ pub enum Change {
     NotifyDesktop(bool),
     /// Seconds a command must run to notify.
     NotifyAfterSecs(u32),
+    /// Watch coding agents in panes (see `agents.rs`).
+    NotifyAgents(bool),
+    /// Seconds of silence after which an agent counts as waiting (0: never).
+    NotifyAgentQuietSecs(u32),
     /// Folder for recordings (empty: the default).
     RecordingFolder(String),
     /// Days old recordings are kept (0: forever).
@@ -446,6 +454,7 @@ impl Change {
             Change::CursorBlink(value) => settings.terminal.cursor_blink = value,
             Change::ScrollbackLines(value) => settings.terminal.scrollback_lines = value,
             Change::CopyOnSelect(value) => settings.terminal.copy_on_select = value,
+            Change::LinkModifier(value) => settings.terminal.link_modifier = value,
             Change::ClipboardHistory(value) => settings.terminal.clipboard_history_minutes = value,
             Change::Opacity(value) => settings.appearance.background_opacity = value,
             Change::Blur(value) => settings.appearance.blur = value,
@@ -456,6 +465,7 @@ impl Change {
             Change::HighlightUserHost(value) => settings.terminal.highlight_user_host = value,
             Change::LogHighlight(value) => settings.terminal.log_highlight = value,
             Change::GitInfo(value) => settings.terminal.git_info = value,
+            Change::FilesFollow(value) => settings.terminal.files_follow = value,
             Change::CsvFormulaGuard(value) => settings.terminal.csv_formula_guard = value,
             Change::TimeHover(value) => settings.terminal.time_hover = value,
             Change::ShellIntegration(value) => settings.shell.integration = value,
@@ -466,6 +476,10 @@ impl Change {
             Change::NotifyEnabled(value) => settings.notifications.enabled = value,
             Change::NotifyDesktop(value) => settings.notifications.desktop = value,
             Change::NotifyAfterSecs(value) => settings.notifications.finished_after_secs = value,
+            Change::NotifyAgents(value) => settings.notifications.agents = value,
+            Change::NotifyAgentQuietSecs(value) => {
+                settings.notifications.agent_quiet_secs = value;
+            }
             Change::RecordingFolder(value) => settings.recording.folder = value,
             Change::RecordingKeepDays(value) => settings.recording.keep_days = value,
             Change::RecordingAutoHosts(value) => settings.recording.auto_hosts = value,
@@ -577,6 +591,10 @@ pub enum Message {
     CheckUpdatesNow,
     /// "Show evidence logs…" on the Terminal page.
     ShowEvidenceLogs,
+    /// "Check again" in the tool check of the System page.
+    CheckTools,
+    /// Put this text on the clipboard (the tool check's install command).
+    CopyText(String),
     /// Text typed into the font size field.
     FontSizeInput(String),
     /// Text typed into the scrollback field.
@@ -662,6 +680,8 @@ pub enum Outcome {
     CheckUpdates,
     /// "Show evidence logs…": the dialog closes and the card "Evidence logs" opens.
     EvidenceLogs,
+    /// Put this text on the clipboard.
+    Copy(String),
     /// Something for the rules only the application can do (resume automatic, clear the log).
     Rules(settings_rules::Request),
     /// Something for the plugins (installing, removing, rights): files and the runtime are the
@@ -750,6 +770,8 @@ pub struct State {
     /// The relay sections of the "Remote access" page.
     pub remote_paths: crate::remote::paths::page::State,
     pub library: settings_library::State,
+    /// The last tool check of the System page (`None`: not checked since the dialog opened).
+    pub tools: Option<crate::toolcheck::Report>,
     /// A list box to scroll (its id and offset) because its selection moved out of view.
     reveal: Option<(&'static str, f32)>,
     /// The pages whose "Advanced" block is open (all closed at every opening of the dialog).
@@ -805,6 +827,7 @@ impl State {
             remote_devices: crate::remote::devices::page::State::default(),
             remote_paths: crate::remote::paths::page::State::default(),
             library: settings_library::State::default(),
+            tools: None,
             reveal: None,
             advanced: BTreeSet::new(),
             scroll_to: Vec::new(),
@@ -878,6 +901,11 @@ impl State {
             Message::FieldSubmitted => Outcome::Nothing,
             Message::CheckUpdatesNow => Outcome::CheckUpdates,
             Message::ShowEvidenceLogs => Outcome::EvidenceLogs,
+            Message::CheckTools => {
+                self.tools = Some(crate::toolcheck::check_now());
+                Outcome::Nothing
+            }
+            Message::CopyText(text) => Outcome::Copy(text),
             Message::FieldFocused(id) => {
                 let slots = focus::slots(Scope::Settings);
                 if let Some(index) = slots
@@ -929,6 +957,10 @@ impl State {
                     self.focus.reset();
                 }
                 self.category = category;
+                // The tool check looks again each time its page is chosen (the palette, too).
+                if category == Category::System {
+                    self.tools = Some(crate::toolcheck::check_now());
+                }
                 if changed {
                     // Leaving the shortcut page ends a running key capture.
                     self.keys = settings_keys::State::default();
@@ -1633,7 +1665,11 @@ impl State {
     ) -> Element<'a, Message> {
         match self.category {
             Category::General => settings_pages::general(settings, update_check, &self.env),
-            Category::System => settings_pages::system(settings, &self.env),
+            Category::System => settings_pages::system(
+                settings,
+                &self.env,
+                crate::settings_tools::tool_check(self.tools.as_ref()),
+            ),
             Category::Privacy => {
                 let mut sections = vec![settings_pages::section(
                     Some(tr("Presentation mode")),
@@ -2178,6 +2214,10 @@ mod tests {
                 Box::new(|s| s.terminal.copy_on_select = true),
             ),
             (
+                Change::LinkModifier(crate::config::LinkModifier::CtrlShift),
+                Box::new(|s| s.terminal.link_modifier = crate::config::LinkModifier::CtrlShift),
+            ),
+            (
                 Change::ClipboardHistory(60),
                 Box::new(|s| s.terminal.clipboard_history_minutes = 60),
             ),
@@ -2215,6 +2255,10 @@ mod tests {
                 Box::new(|s| s.terminal.git_info = false),
             ),
             (
+                Change::FilesFollow(false),
+                Box::new(|s| s.terminal.files_follow = false),
+            ),
+            (
                 Change::CsvFormulaGuard(false),
                 Box::new(|s| s.terminal.csv_formula_guard = false),
             ),
@@ -2237,6 +2281,14 @@ mod tests {
             (
                 Change::NotifyAfterSecs(90),
                 Box::new(|s| s.notifications.finished_after_secs = 90),
+            ),
+            (
+                Change::NotifyAgents(false),
+                Box::new(|s| s.notifications.agents = false),
+            ),
+            (
+                Change::NotifyAgentQuietSecs(0),
+                Box::new(|s| s.notifications.agent_quiet_secs = 0),
             ),
             (
                 Change::RecordingFolder("/tmp/x".into()),
@@ -3440,8 +3492,8 @@ mod tests {
         );
         assert_eq!(
             count(&system, focus::Kind::Press),
-            2 + 1,
-            "one instance, software rendering and the close button"
+            2 + 1 + 1,
+            "one instance, software rendering, the tool check and the close button"
         );
         let appearance = slots_of(&mut state, Category::Appearance, &settings);
         assert_eq!(
@@ -3462,14 +3514,15 @@ mod tests {
         let terminal = slots_of(&mut state, Category::Terminal, &settings);
         assert_eq!(
             count(&terminal, focus::Kind::Adjust),
-            2,
-            "scrollback and the commands the input history keeps per host"
+            3,
+            "scrollback, the commands the input history keeps per host and the coding agents' \
+             silence delay"
         );
         state.advanced.insert(Category::Terminal);
         let terminal = slots_of(&mut state, Category::Terminal, &settings);
         assert_eq!(
             count(&terminal, focus::Kind::Adjust),
-            4,
+            5,
             "and the notification delay and the days evidence logs are kept in the \"Advanced\" \
              block"
         );

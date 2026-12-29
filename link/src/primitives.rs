@@ -40,6 +40,11 @@ pub(crate) fn sha512_parts(parts: &[&[u8]]) -> [u8; HASH_LEN] {
     sha512(&parts.concat())
 }
 
+/// SHA-384 (FIPS 180-4): hashes of the team log and of admin codes.
+pub(crate) fn sha384(data: &[u8]) -> [u8; 48] {
+    libcrux_sha2::sha384(data)
+}
+
 /// SHA3-256 (FIPS 202).
 pub(crate) fn sha3_256(data: &[u8]) -> [u8; 32] {
     libcrux_sha3::sha256(data)
@@ -112,6 +117,46 @@ pub(crate) fn open(
     let mut out = Zeroizing::new(vec![0u8; ciphertext.len() - TAG_LEN]);
     libcrux_chacha20poly1305::decrypt(key, out.as_mut_slice(), ciphertext, aad, &nonce(counter))
         .map_err(|_| Error::Decrypt)?;
+    Ok(out)
+}
+
+/// Length of an XChaCha20-Poly1305 nonce.
+pub(crate) const XNONCE_LEN: usize = 24;
+
+/// XChaCha20-Poly1305 (draft-arciszewski-xchacha-03) with a fresh random 192-bit nonce:
+/// returns nonce || ciphertext || tag. Random nonces of this length never repeat in practice.
+pub(crate) fn xseal(key: &[u8; KEY_LEN], aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>> {
+    let nonce = random_array::<XNONCE_LEN>()?;
+    let mut out = vec![0u8; XNONCE_LEN + plaintext.len() + TAG_LEN];
+    out[..XNONCE_LEN].copy_from_slice(nonce.as_ref());
+    libcrux_chacha20poly1305::xchacha20_poly1305::encrypt(
+        key,
+        plaintext,
+        &mut out[XNONCE_LEN..],
+        aad,
+        &nonce,
+    )
+    .map_err(|_| Error::TooLarge)?;
+    Ok(out)
+}
+
+/// Opens [`xseal`]'s nonce || ciphertext || tag; the plaintext is wiped when dropped.
+pub(crate) fn xopen(key: &[u8; KEY_LEN], aad: &[u8], sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+    if sealed.len() < XNONCE_LEN + TAG_LEN {
+        return Err(Error::Decrypt);
+    }
+    let (nonce, ciphertext) = sealed.split_at(XNONCE_LEN);
+    let mut n = [0u8; XNONCE_LEN];
+    n.copy_from_slice(nonce);
+    let mut out = Zeroizing::new(vec![0u8; ciphertext.len() - TAG_LEN]);
+    libcrux_chacha20poly1305::xchacha20_poly1305::decrypt(
+        key,
+        out.as_mut_slice(),
+        ciphertext,
+        aad,
+        &n,
+    )
+    .map_err(|_| Error::Decrypt)?;
     Ok(out)
 }
 

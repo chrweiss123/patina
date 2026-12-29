@@ -11,7 +11,7 @@ use crate::identity;
 use crate::tls;
 use patina_link::relay::{
     self as link, RelayAddress, RelayError, RelayFrame, StreamDecoder, MAX_RELAY_FRAME_LEN,
-    RELAY_PROTOCOL_VERSION,
+    MAX_TEAM_BODY_LEN, RELAY_PROTOCOL_VERSION,
 };
 use patina_link::{AccessKey, AddressKey};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -69,11 +69,18 @@ pub enum Error {
     Tls(String),
     /// The relay showed another identity than the pinned one, or its proof failed.
     Identity,
-    /// The relay refused (unknown key, limit, an address another client holds, version).
+    /// The relay refused (unknown key, limit, an address another client holds, blocked).
     Refused(RelayError),
-    /// The relay sent something that is not protocol version 1.
+    /// The relay speaks another relay protocol version (it refused ours, or its hello names
+    /// another one): Patina and patina-relay must be updated together.
+    Version,
+    /// The relay sent something that breaks the protocol.
     Protocol,
 }
+
+/// What [`Error::Version`] says (Patina shows its own translation of the same text).
+pub const VERSION_MISMATCH: &str = "This relay speaks an older or newer protocol: update Patina \
+     and patina-relay together (relay protocol 2 since Patina 2.3).";
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -82,6 +89,7 @@ impl std::fmt::Display for Error {
             Error::Tls(e) => write!(f, "TLS: {e}"),
             Error::Identity => write!(f, "the relay's identity does not match the pinned one"),
             Error::Refused(r) => write!(f, "the relay refused: {r:?}"),
+            Error::Version => f.write_str(VERSION_MISMATCH),
             Error::Protocol => write!(f, "the relay broke the protocol"),
         }
     }
@@ -156,9 +164,39 @@ pub fn client_config(mode: &Mode) -> Result<Arc<ClientConfig>, Error> {
     Ok(Arc::new(config))
 }
 
+/// The TCP stream under TLS and WebSocket, with an optional deadline for all reads: every
+/// read waits at most until then, so a frame dripped in byte by byte (or a TLS record) cannot
+/// stretch a wait beyond it.
+struct Sock {
+    tcp: TcpStream,
+    deadline: Option<std::time::Instant>,
+}
+
+impl Read for Sock {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if let Some(deadline) = self.deadline {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            self.tcp.set_read_timeout(Some(left))?;
+        }
+        self.tcp.read(buf)
+    }
+}
+
+impl Write for Sock {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.tcp.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.tcp.flush()
+    }
+}
+
 enum Stream {
-    Tls(Box<StreamOwned<ClientConnection, TcpStream>>),
-    Plain(TcpStream),
+    Tls(Box<StreamOwned<ClientConnection, Sock>>),
+    Plain(Sock),
 }
 
 impl Read for Stream {
@@ -198,6 +236,10 @@ pub struct Client {
     nonce: [u8; 32],
     challenge: [u8; 32],
     binding: Vec<u8>,
+    /// The longest wait for an answer ([`Options::timeout`]).
+    timeout: Duration,
+    /// The relay's public identity key from its hello (checked against the pin).
+    identity: Option<patina_link::sign::VerifyingKey>,
 }
 
 fn ws_err(e: tungstenite::Error) -> Error {
@@ -244,7 +286,14 @@ impl Client {
         tcp.set_nodelay(true)?;
         let control = tcp.try_clone()?;
         let (stream, exporter, group) = match &options.mode {
-            Mode::PlainWs { .. } => (Stream::Plain(tcp), None, None),
+            Mode::PlainWs { .. } => (
+                Stream::Plain(Sock {
+                    tcp,
+                    deadline: None,
+                }),
+                None,
+                None,
+            ),
             mode => {
                 let name = ServerName::try_from(options.host.clone())
                     .map_err(|e| Error::Tls(e.to_string()))?;
@@ -268,7 +317,13 @@ impl Client {
                     ),
                 };
                 (
-                    Stream::Tls(Box::new(StreamOwned::new(conn, tcp))),
+                    Stream::Tls(Box::new(StreamOwned::new(
+                        conn,
+                        Sock {
+                            tcp,
+                            deadline: None,
+                        },
+                    ))),
                     exporter,
                     group,
                 )
@@ -307,15 +362,28 @@ impl Client {
             nonce,
             challenge: [0; 32],
             binding: exporter.map(|e| e.to_vec()).unwrap_or_default(),
+            timeout: options.timeout,
+            identity: None,
         };
         client.send_frame(&RelayFrame::ClientHello {
             version: RELAY_PROTOCOL_VERSION,
             nonce,
         })?;
-        let hello = client.recv()?;
-        let RelayFrame::Hello { identity, .. } = &hello else {
+        // A relay of another version refuses our hello (a newer one) or answers with its own
+        // version (an older one, which does not check ours): both are a version mismatch, not
+        // a broken protocol or a wrong identity.
+        let hello = match client.recv() {
+            Err(Error::Refused(RelayError::UnsupportedVersion)) => return Err(Error::Version),
+            other => other?,
+        };
+        let RelayFrame::Hello {
+            identity, version, ..
+        } = &hello
+        else {
             return Err(Error::Protocol);
         };
+        // The identity first: a stranger in between that claims another version gets an
+        // identity warning, not the advice to update.
         let fingerprint = identity::fingerprint(identity);
         // A fingerprint is public; compared in constant time anyway, it costs nothing.
         let pinned =
@@ -323,9 +391,13 @@ impl Client {
         if check_pin && !bool::from(pinned) {
             return Err(Error::Identity);
         }
+        if *version != RELAY_PROTOCOL_VERSION {
+            return Err(Error::Version);
+        }
         client.challenge = link::verify_hello(&hello, identity, &nonce, &client.binding)
             .map_err(|_| Error::Identity)?;
         client.info.fingerprint = fingerprint;
+        client.identity = Some(identity.clone());
         Ok(client)
     }
 
@@ -463,8 +535,77 @@ impl Client {
         self.send_frame(&RelayFrame::Ping(n))
     }
 
+    /// Sends a team request (`body` encoded by the team protocol) and waits for the
+    /// [`RelayFrame::TeamReply`] with the same `id`, at most the connection's timeout in all.
+    /// Replies to other ids (late answers to requests that timed out) are skipped, pings are
+    /// answered; other frames are dropped, so use a connection without registered addresses
+    /// for team requests. Leaves the read timeout at [`Options::timeout`].
+    pub fn team_request(&mut self, id: u32, body: &[u8]) -> Result<Vec<u8>, Error> {
+        if body.len() > MAX_TEAM_BODY_LEN {
+            return Err(Error::Io(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "team request too large",
+            )));
+        }
+        self.send_frame(&RelayFrame::Team {
+            id,
+            body: body.to_vec(),
+        })?;
+        let deadline = std::time::Instant::now() + self.timeout;
+        // Every read below ends by the deadline, also in the middle of a frame.
+        self.sock().deadline = Some(deadline);
+        let reply = loop {
+            if std::time::Instant::now() >= deadline {
+                break Err(Error::Io(io::ErrorKind::TimedOut.into()));
+            }
+            match self.recv() {
+                Ok(RelayFrame::TeamReply { id: got, body }) if got == id => break Ok(body),
+                Ok(RelayFrame::Ping(n)) => {
+                    if let Err(e) = self.send_frame(&RelayFrame::Pong(n)) {
+                        break Err(e);
+                    }
+                }
+                Ok(_) => {}
+                Err(Error::Io(e))
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) => {}
+                Err(e) => break Err(e),
+            }
+        };
+        // Back to the connection's timeout, whatever came.
+        self.sock().deadline = None;
+        self.tcp.set_read_timeout(Some(self.timeout))?;
+        reply
+    }
+
+    /// The TCP stream under TLS and WebSocket.
+    fn sock(&mut self) -> &mut Sock {
+        let stream = match &mut self.frames {
+            Frames::Prefixed(stream, _) => stream,
+            Frames::Ws(ws) => ws.get_mut(),
+        };
+        match stream {
+            Stream::Tls(tls) => &mut tls.sock,
+            Stream::Plain(sock) => sock,
+        }
+    }
+
+    /// The relay's public identity key, as its hello showed it (its fingerprint is the pinned
+    /// one unless this is a probe). The team log is countersigned with it.
+    pub fn identity(&self) -> Option<&patina_link::sign::VerifyingKey> {
+        self.identity.as_ref()
+    }
+
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
         self.tcp.set_read_timeout(timeout)
+    }
+
+    /// A handle to the connection's socket that can end it from another thread (e.g. a
+    /// watchdog at a job's deadline: `shutdown` makes the waiting read fail).
+    pub fn shutdown_handle(&self) -> io::Result<TcpStream> {
+        self.tcp.try_clone()
     }
 
     pub fn close(mut self) {
@@ -600,6 +741,60 @@ pub fn normalize_fingerprint(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dripped_frame_cannot_stretch_a_team_request() {
+        // A relay (or a stranger in between) that sends one byte of a frame now and then.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            // A frame of 1000 bytes is announced, then it drips.
+            let _ = tcp.write_all(&1000u32.to_be_bytes());
+            for _ in 0..100 {
+                std::thread::sleep(Duration::from_millis(50));
+                if tcp.write_all(&[0]).is_err() {
+                    break;
+                }
+            }
+        });
+        let tcp = TcpStream::connect(addr).unwrap();
+        let timeout = Duration::from_millis(400);
+        tcp.set_read_timeout(Some(timeout)).unwrap();
+        let mut client = Client {
+            frames: Frames::Prefixed(
+                Stream::Plain(Sock {
+                    tcp: tcp.try_clone().unwrap(),
+                    deadline: None,
+                }),
+                StreamDecoder::new(),
+            ),
+            tcp,
+            info: Info {
+                group: None,
+                pq: false,
+                bound: false,
+                fingerprint: String::new(),
+            },
+            nonce: [0; 32],
+            challenge: [0; 32],
+            binding: Vec::new(),
+            timeout,
+            identity: None,
+        };
+        let started = std::time::Instant::now();
+        let err = client.team_request(1, b"status").unwrap_err();
+        let waited = started.elapsed();
+        assert!(
+            matches!(&err, Error::Io(e) if e.kind() == io::ErrorKind::TimedOut),
+            "{err:?}"
+        );
+        assert!(waited < Duration::from_millis(1500), "{waited:?}");
+        // The connection's own timeout is back.
+        assert_eq!(client.tcp.read_timeout().unwrap(), Some(timeout));
+        drop(client);
+        server.join().unwrap();
+    }
 
     #[test]
     fn the_client_offers_only_hybrid_groups_in_every_mode() {

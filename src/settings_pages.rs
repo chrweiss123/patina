@@ -1290,7 +1290,11 @@ pub fn general<'a>(
 }
 
 /// The System page: program-wide options that are rarely needed.
-pub fn system<'a>(settings: &'a Settings, env: &Environment) -> Element<'a, Message> {
+pub fn system<'a>(
+    settings: &'a Settings,
+    env: &Environment,
+    tool_check: Element<'a, Message>,
+) -> Element<'a, Message> {
     let mut rows = vec![
         setting(
             tr("One Patina for all windows").to_owned(),
@@ -1304,7 +1308,7 @@ pub fn system<'a>(settings: &'a Settings, env: &Environment) -> Element<'a, Mess
         ),
     ];
     rows.extend(software_rendering_rows(settings));
-    page(vec![section(None, rows)])
+    page(vec![section(None, rows), tool_check])
 }
 
 /// "Clipboard history": how long Patina keeps its copies (see `cliphistory.rs`); off and locked
@@ -2189,6 +2193,21 @@ fn image_rows(settings: &Settings) -> Vec<Element<'_, Message>> {
     rows
 }
 
+/// "Open links with": the keys held for a click on a link, or off.
+fn link_modifier_row(settings: &Settings) -> Element<'_, Message> {
+    use crate::config::LinkModifier;
+    let options = vec![
+        (LinkModifier::Ctrl, tr("Ctrl+click").to_owned()),
+        (LinkModifier::CtrlShift, tr("Ctrl+Shift+click").to_owned()),
+        (LinkModifier::Off, tr("Off").to_owned()),
+    ];
+    setting(
+        tr("Open links with").to_owned(),
+        Some(tr("Web, mail, file and program links in the terminal. Off: a click only selects; the context menu still offers \u{201c}Open link\u{201d}.").to_owned()),
+        segmented(options, settings.terminal.link_modifier, Change::LinkModifier),
+    )
+}
+
 pub fn terminal<'a>(
     settings: &'a Settings,
     edits: &'a Edits,
@@ -2227,6 +2246,7 @@ pub fn terminal<'a>(
         Some(tr("Also copy to the clipboard when text is selected (the primary selection is always set).").to_owned()),
         switch(settings.terminal.copy_on_select, Change::CopyOnSelect),
     ));
+    history.push(link_modifier_row(settings));
     history.push(clipboard_history_row(settings));
     page(vec![
         section(
@@ -2304,6 +2324,14 @@ pub fn terminal<'a>(
                             switch(settings.terminal.git_info, Change::GitInfo),
                         ),
                         setting(
+                            tr("File browser follows the pane's folder").to_owned(),
+                            Some(
+                                tr("While the file browser is open, it shows the folder of the focused pane when that changes: the folder its shell reports (OSC 7) or, for a local shell, the one the system knows. A host's folder is only shown while the file browser is connected to that pane's host; it never connects by itself.")
+                                    .to_owned(),
+                            ),
+                            switch(settings.terminal.files_follow, Change::FilesFollow),
+                        ),
+                        setting(
                             tr("Guard CSV copies against formulas").to_owned(),
                             Some(
                                 tr("The table view's Copy as CSV puts a ' before cells that start with =, +, -, @, a tab or a carriage return, so a spreadsheet shows them as text instead of running them as formulas. Plain numbers stay as they are.")
@@ -2336,6 +2364,7 @@ pub(crate) fn terminal_changed(settings: &Settings) -> usize {
     usize::from(!settings.shell.integration)
         + usize::from(!settings.terminal.highlight_user_host)
         + usize::from(!settings.terminal.git_info)
+        + usize::from(!settings.terminal.files_follow)
         + usize::from(!settings.terminal.csv_formula_guard)
         + usize::from(
             settings.notifications.finished_after_secs
@@ -2380,6 +2409,49 @@ fn notify_delay_row<'a>(settings: &Settings) -> Element<'a, Message> {
     )
 }
 
+/// The seconds of silence after which a coding agent counts as waiting: 0 (never) and round
+/// values within the limits.
+const AGENT_QUIET_STEPS: [u32; 15] = [
+    0, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600, 900, 1800, 3600,
+];
+
+/// The values the "−" and "+" buttons of the coding agents' silence delay lead to.
+pub(crate) fn agent_quiet_steps(secs: u32) -> (Option<u32>, Option<u32>) {
+    let down = AGENT_QUIET_STEPS
+        .iter()
+        .rev()
+        .find(|step| **step < secs)
+        .copied();
+    let up = AGENT_QUIET_STEPS.iter().find(|step| **step > secs).copied();
+    (down, up)
+}
+
+/// After how long silence alone makes a coding agent count as waiting (0: "Off").
+fn agent_quiet_row<'a>(settings: &Settings) -> Element<'a, Message> {
+    let secs = settings.notifications.agent_quiet_secs;
+    let (down, up) = agent_quiet_steps(secs);
+    let shown = if secs == 0 {
+        tr("Off").to_owned()
+    } else {
+        secs.to_string()
+    };
+    let delay = stepper(
+        stepper_value(shown, VALUE_WIDTH - 20.0),
+        (secs > 0).then_some("s"),
+        down.map(|value| Message::Set(Change::NotifyAgentQuietSecs(value))),
+        up.map(|value| Message::Set(Change::NotifyAgentQuietSecs(value))),
+        false,
+    );
+    setting(
+        tr("Also count silence as waiting after").to_owned(),
+        Some(
+            tr("A question or approval prompt at the bottom of the agent's screen is the main sign that it waits. Silence alone counts only after this time; Off: never.")
+                .to_owned(),
+        ),
+        delay,
+    )
+}
+
 fn notification_rows<'a>(settings: &'a Settings) -> Vec<Element<'a, Message>> {
     let mut rows = vec![setting(
         tr("Notify when long commands finish").to_owned(),
@@ -2400,6 +2472,16 @@ fn notification_rows<'a>(settings: &'a Settings) -> Vec<Element<'a, Message>> {
             switch(settings.notifications.desktop, Change::NotifyDesktop),
         ));
     }
+    rows.push(setting(
+        tr("Watch coding agents").to_owned(),
+        Some(
+            tr("Marks the tab and shows a notice when a coding agent (claude, codex, aider, …) in a pane waits for your input, and after a restart offers to resume it. Your desktop notifications setting applies.")
+                .to_owned(),
+        ),
+        switch(settings.notifications.agents, Change::NotifyAgents),
+    ));
+    // Always shown, so the settings search can lead to it.
+    rows.push(agent_quiet_row(settings));
     rows
 }
 
@@ -2543,10 +2625,13 @@ mod tests {
     #[test]
     fn the_desktop_switch_is_shown_only_while_notices_are_on() {
         let mut settings = Settings::default();
-        // The delay is in the page's "Advanced" block.
-        assert_eq!(notification_rows(&settings).len(), 2);
+        // The delay is in the page's "Advanced" block; the coding agents' switch and their
+        // silence delay are always there.
+        assert_eq!(notification_rows(&settings).len(), 4);
         settings.notifications.enabled = false;
-        assert_eq!(notification_rows(&settings).len(), 1);
+        assert_eq!(notification_rows(&settings).len(), 3);
+        settings.notifications.agents = false;
+        assert_eq!(notification_rows(&settings).len(), 3);
         let applied = Change::NotifyDesktop(true).applied_to(&Settings::default());
         assert!(applied.notifications.desktop);
         assert!(!Settings::default().notifications.desktop);
@@ -2568,6 +2653,24 @@ mod tests {
             NOTIFY_STEPS[NOTIFY_STEPS.len() - 1],
             crate::config::MAX_FINISHED_AFTER_SECS
         );
+    }
+
+    #[test]
+    fn agent_silence_steps_through_off_and_round_values() {
+        use crate::config::{DEFAULT_AGENT_QUIET_SECS, MAX_AGENT_QUIET_SECS, MIN_AGENT_QUIET_SECS};
+        assert_eq!(agent_quiet_steps(0), (None, Some(MIN_AGENT_QUIET_SECS)));
+        assert_eq!(agent_quiet_steps(MIN_AGENT_QUIET_SECS), (Some(0), Some(15)));
+        assert_eq!(
+            agent_quiet_steps(DEFAULT_AGENT_QUIET_SECS),
+            (Some(45), Some(90))
+        );
+        assert_eq!(agent_quiet_steps(MAX_AGENT_QUIET_SECS), (Some(1800), None));
+        assert_eq!(agent_quiet_steps(70), (Some(60), Some(90)));
+        assert!(AGENT_QUIET_STEPS.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(AGENT_QUIET_STEPS.contains(&DEFAULT_AGENT_QUIET_SECS));
+        assert!(AGENT_QUIET_STEPS
+            .iter()
+            .all(|step| crate::config::clamp_agent_quiet_secs(*step) == *step));
     }
 
     #[test]

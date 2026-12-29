@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Patina - a lean terminal with split panes.
 
+mod agents;
+mod agents_app;
 mod ai;
 mod allsearch;
 mod anim;
@@ -58,6 +60,7 @@ mod extras_app;
 mod failures;
 mod files;
 mod files_app;
+mod files_follow;
 mod focus;
 mod fonts;
 mod formats;
@@ -92,6 +95,7 @@ mod layouts;
 mod library;
 mod library_app;
 mod linkcard;
+mod linkmenu;
 mod links;
 mod listwindow;
 mod logging;
@@ -107,6 +111,10 @@ mod netwatch;
 mod notes_app;
 mod notify;
 mod osc133;
+mod osc7;
+mod outdiff;
+mod outdiff_app;
+mod outdiff_card;
 mod overlay;
 mod palette;
 mod palette_entries;
@@ -196,6 +204,7 @@ mod settings_rules;
 mod settings_search;
 mod settings_selections;
 mod settings_snippets;
+mod settings_tools;
 mod settings_transfer;
 mod settings_tunnels;
 mod settings_ui;
@@ -238,6 +247,7 @@ mod tmux_cm;
 mod tmux_layout;
 mod tmux_link;
 mod toast;
+mod toolcheck;
 mod transfer;
 mod transfer_app;
 mod tunnel_app;
@@ -713,6 +723,9 @@ struct Pane {
     vpn: Option<vpn_app::PaneVpn>,
     /// Git info of its folder in the header row (see `git_app.rs`).
     git: git_app::PaneGit,
+    /// The coding agent in its foreground, and after a restart the offer to resume one (see
+    /// `agents_app.rs`).
+    agent: agents::PaneAgent,
 }
 
 /// What the app remembers of a recording: where it goes and the hint shown at its start.
@@ -908,6 +921,8 @@ struct Win {
     pending_run: Option<guard::PendingRun>,
     /// A link from a program (OSC 8) waiting for the answer to "open anyway?".
     link_confirm: Option<linkcard::Pending>,
+    /// The link under the right click while the context menu is open (see `linkmenu.rs`).
+    link_menu: Option<linkmenu::Target>,
     /// A snippet for other panes waiting for the answer to "insert anyway?".
     snippet_scope_confirm: Option<snippet_scope::Pending>,
     /// The open palette lists the snippets for other panes too (dimmed); off at every opening.
@@ -942,6 +957,8 @@ struct Win {
     evidence_logs: Option<evidence_list::State>,
     /// The open table view of a command block's output, otherwise `None`.
     table: Option<table_card::State>,
+    /// The open comparison of two outputs ("Compare outputs"), otherwise `None`.
+    outdiff: Option<outdiff_card::State>,
     /// The open card of watch mode (its form or its runs), otherwise `None`.
     watch_card: Option<watch_card::State>,
     /// The open card "Case file", otherwise `None`.
@@ -1134,6 +1151,8 @@ struct App {
     editor_history: editor::history::History,
     /// The comparison of the outputs of broadcast input-line commands (see `compare_app.rs`).
     compare: compare_app::Compare,
+    /// The output marked for "Compare outputs" (see `outdiff_app.rs`).
+    output_mark: Option<outdiff_app::Mark>,
     /// The watches of watch mode, by pane (see `watch_app.rs`).
     watches: watch_app::Watches,
     /// The Git info's timer is wanted: something happened since its last look found nothing
@@ -1323,6 +1342,8 @@ enum Message {
     Evidence(evidence_app::Event),
     /// The table view of a command block's output (see `table_app.rs`).
     Table(table_card::Msg),
+    /// The comparison of two outputs (see `outdiff_app.rs`).
+    OutDiff(outdiff_card::Msg),
     /// The card "Documentation from command blocks" (see `ai/docs_app.rs`).
     Docs(ai::docs_card::Msg),
     /// The card "Case file" and its work in the background (see `case_app.rs`).
@@ -1392,6 +1413,8 @@ enum Message {
     AllSearch(allsearch::Msg),
     /// Message from the job overview (and its timer).
     Jobs(jobs::Msg),
+    /// Coding agents in panes: their timer and the resume bar (see `agents_app.rs`).
+    Agents(agents_app::Msg),
     Vpn(vpn_app::Msg),
     /// Live sharing and remote access (see `remote/share/app.rs`).
     Share(remote::share::app::Msg),
@@ -1411,6 +1434,8 @@ enum Message {
     /// Message of the sidebar and its panels (see `sidebar.rs`).
     Sidebar(sidebar::Msg),
     LinkCard(linkcard::Msg),
+    /// A confirmed `file://` link was checked and opened, or refused, on a background thread.
+    FileLinkOpened(links::FileOpen),
     /// Answer to the question before a snippet goes to panes it is not meant for.
     SnippetScope(snippet_scope::Msg),
     /// Message from the "What's new" card.
@@ -1968,6 +1993,7 @@ impl App {
             broadcast_history,
             editor_history,
             compare: compare_app::Compare::default(),
+            output_mark: None,
             watches: watch_app::Watches::new(),
             git_look: true,
             passwords: password_app::Passwords::default(),
@@ -2185,12 +2211,23 @@ impl App {
             }
             None => {
                 let cwd = session_state::resolve_cwd(leaf.cwd.as_deref(), home);
+                // The coding agent that ran here: offered to resume, only in its folder.
+                let resume = agents::resume_offer(
+                    leaf.agent.as_deref(),
+                    false,
+                    leaf.cwd.as_deref(),
+                    cwd.as_deref(),
+                )
+                .filter(|_| self.settings.notifications.agents);
                 // A profile that still exists starts as before; a missing one (or a
                 // file without profiles) gives the default profile. Quietly: a hint
                 // for every pane would be noise.
+                let resume_in = cwd.clone().filter(|_| resume.is_some());
                 let mut pane =
                     self.spawn_profile(size, cwd, leaf.profile.as_deref(), false, true)?;
                 pane.name = leaf.name;
+                pane.agent.resume = resume;
+                pane.agent.resume_in = resume_in;
                 pane
             }
         };
@@ -2289,6 +2326,12 @@ impl App {
             } else {
                 pane.name.clone()
             },
+            // The coding agent of a local shell (offered to resume when it comes back).
+            agent: pane
+                .agent
+                .program()
+                .filter(|_| launch.is_none() && !pane.launched)
+                .map(str::to_owned),
             launch,
             excluded: pane.broadcast_excluded,
             profile: pane.profile.clone(),
@@ -3503,6 +3546,8 @@ impl App {
             pane.prompt.forget_remote_label(&pane.session.term.lock());
             pane.cache.clear();
         }
+        // A coding agent in the foreground (see `agents_app.rs`).
+        pane.agent_output(self.settings.notifications.agents, Instant::now());
         // A pane of a host shows images only with the setting for ssh panes
         // (ssh or tsh in the foreground is also checked when an image starts).
         pane.session
@@ -3896,6 +3941,7 @@ impl App {
             Message::AllSearchRun(generation) => return self.all_search_run(generation),
             Message::AllSearchDone(results) => self.all_search_done(results),
             Message::Jobs(message) => return self.jobs_message(message),
+            Message::Agents(message) => return self.agents_message(message),
             Message::Vpn(message) => return self.vpn_message(message),
             Message::Share(message) => return self.share_message(message),
             Message::RemoteDevices(message) => return self.remote_devices_message(message),
@@ -3912,6 +3958,7 @@ impl App {
             Message::PluginDisplay(message) => return self.plugin_display_message(message),
             Message::Transfer(message) => return self.transfer_message(message),
             Message::LinkCard(message) => return self.link_card_message(message),
+            Message::FileLinkOpened(outcome) => self.file_link_opened(outcome),
             Message::SnippetScope(message) => return self.snippet_scope_message(message),
             Message::Connection(message) => return self.connection_message(message),
             Message::Tunnel(message) => return self.tunnel_message(message),
@@ -4107,6 +4154,7 @@ impl App {
             Message::RecordingStop(id) => return self.stop_recording_by_user(id),
             Message::Evidence(event) => return self.evidence_event(event),
             Message::Table(message) => return self.table_message(message),
+            Message::OutDiff(message) => return self.outdiff_message(message),
             Message::Docs(message) => return self.docs_message(message),
             Message::Case(event) => return self.case_event(event),
             Message::CopyPromptHost(id) => return self.copy_prompt_host(id),
@@ -4192,6 +4240,8 @@ impl App {
                 self.share_message(remote::share::app::Msg::Open(Some(pane)))
             }
             menu::Message::Docs(pane) => self.host_docs(pane),
+            menu::Message::OpenLink(pane) => self.menu_open_link(pane),
+            menu::Message::CopyLink(pane) => self.menu_copy_link(pane),
             menu::Message::DisconnectShared(pane) => {
                 self.sharing_message(sshmux_app::Msg::Disconnect(pane))
             }
@@ -4242,6 +4292,8 @@ impl App {
             menu::BlockOp::RunAgain => self.rerun_block(target),
             menu::BlockOp::CreateRule => self.create_rule_from_block(target),
             menu::BlockOp::OpenTable => self.open_table(target),
+            menu::BlockOp::MarkCompare => self.mark_output(target),
+            menu::BlockOp::CompareMarked => self.compare_with_marked(target),
             menu::BlockOp::AskAi => self.ai_message(ai::chat_app::Msg::AskBlock(target)),
             menu::BlockOp::Docs => self.docs_message(ai::docs_card::Msg::Open(Some(target))),
             menu::BlockOp::SelectOutput => {
@@ -4840,6 +4892,7 @@ impl App {
             settings_ui::Outcome::RemotePaths(request) => self.remote_paths_request(request),
             settings_ui::Outcome::Library(request) => self.library_request(request),
             settings_ui::Outcome::CheckUpdates => self.start_update_check(updater::enabled()),
+            settings_ui::Outcome::Copy(text) => self.copy_to_clipboard(text),
             settings_ui::Outcome::EvidenceLogs => {
                 let close = self.close_settings();
                 Task::batch([close, self.open_evidence_logs()])
@@ -5974,19 +6027,28 @@ impl App {
             // The same way as Ctrl+Shift+V: blocked states, the live-host guard, confirmations.
             ViewEvent::PasteClipboard => return iced::clipboard::read().map(Message::Paste),
             // A plain URL is its own text: user information and internationalised hosts ask.
-            ViewEvent::OpenLink(url) => self.open_hyperlink(&url, &url, &url, false),
+            ViewEvent::OpenLink(url) => {
+                let local = pane.shows_local_folder();
+                self.open_hyperlink(&url, &url, &url, false, local)
+            }
             ViewEvent::OpenHyperlink {
                 uri,
                 text,
                 word,
                 cut,
-            } => self.open_hyperlink(&text, &word, &uri, cut),
+            } => {
+                let local = pane.shows_local_folder();
+                self.open_hyperlink(&text, &word, &uri, cut, local)
+            }
             ViewEvent::OpenHost(target) => return self.open_host_link(&target),
             ViewEvent::ContextMenu { position, block } => {
                 let block = block.map(|block| menu::BlockRef { pane: id, block });
                 let click = Some((position, pane.metrics(metrics).height));
                 let scrollback = blocks_app::scrollback_entries(pane, viewer, click);
                 let mut state = Self::pane_menu(pane, position, block, copy_extras, scrollback);
+                let link = linkmenu::at_click(pane, position, pane.metrics(metrics));
+                state.link = link.as_ref().map(|_| id);
+                self.w.link_menu = link;
                 self.finish_menu(id, &mut state);
                 self.w.menu = Some(state);
                 self.w.profile_menu = None;
@@ -6275,6 +6337,7 @@ impl App {
             origin: &pane.origin,
             putty: self.settings.extras.putty_mode,
             host_links: self.settings.extras.ctrl_click_hosts,
+            link_modifier: self.settings.terminal.link_modifier,
             dim: extras_app::pane_dim(&self.settings.extras, ctx.several, focused),
             stamps: self
                 .settings
@@ -6449,6 +6512,8 @@ impl App {
         let canvas = self.with_watch_bar(canvas, id, bar_width, ctx.now);
         // A saved password for the prompt of the focused pane: its offer below the terminal.
         let canvas = self.with_password_bar(canvas, id, bar_width, focused);
+        // After a restart: the offer to resume the coding agent that ran here.
+        let canvas = self.with_agent_bar(canvas, pane, bar_width);
         // The rounded pane: its padding keeps text away from the corners and the
         // canvas out of the dividers' grab zones (see divider.rs). The border
         // and glow show the state: focused (verdigris), broadcasting (copper),
@@ -6758,6 +6823,9 @@ impl App {
         if let Some(card) = &win.table {
             layers.push(table_card::view(card, appear(anim::Key::Table)).map(Message::Table));
         }
+        if let Some(card) = &win.outdiff {
+            layers.push(outdiff_card::view(card, appear(anim::Key::OutDiff)).map(Message::OutDiff));
+        }
         layers.extend(self.docs_layer(win, appear(anim::Key::Docs)));
         if let Some(card) = &win.case_card {
             layers.push(
@@ -7049,6 +7117,7 @@ impl App {
         subscriptions.push(self.meter_subscription());
         subscriptions.push(self.plugin_subscription());
         subscriptions.push(self.git_subscription());
+        subscriptions.push(self.files_follow_subscription());
         subscriptions.push(self.vpn_subscription());
         subscriptions.push(self.share_subscription());
         subscriptions.push(self.remote_devices_subscription());
@@ -7060,6 +7129,7 @@ impl App {
         if self.windows().any(|win| win.jobs.is_some()) {
             subscriptions.push(Subscription::run(jobs::ticks));
         }
+        subscriptions.push(self.agents_subscription());
         // The visual bell and "Focus follows the mouse" tick only while they wait for time.
         if self.bell_flashing(Instant::now()) {
             subscriptions.push(Subscription::run(extras_app::bell_ticks));
@@ -8430,6 +8500,7 @@ impl App {
             pane.session.scroll_to_bottom();
             pane.session.write(kitty.unwrap_or(data));
             pane.cache.clear();
+            pane.agent_typed(now);
         }
         if held_back {
             self.show_toast(
@@ -8612,10 +8683,20 @@ impl App {
     /// Ctrl+click on a link: opens it, asks first or does nothing, as
     /// `hyperlinks::decide_link` says. `text` is what the link's cells show, `word` the
     /// visible word it is part of (for a plain URL all three are the URL), `cut` whether the
-    /// link goes on beyond what was read.
-    fn open_hyperlink(&mut self, text: &str, word: &str, uri: &str, cut: bool) {
+    /// link goes on beyond what was read, `local` whether the pane shows this computer
+    /// (`file://` links only open there).
+    fn open_hyperlink(&mut self, text: &str, word: &str, uri: &str, cut: bool, local: bool) {
         match hyperlinks::decide_link(text, word, uri, cut) {
             hyperlinks::Verdict::Open => self.open_link(uri),
+            hyperlinks::Verdict::Ask(hyperlinks::Why::File) if !local => {
+                self.show_toast(tr("File links only open in local panes.").to_owned());
+            }
+            // By its name only: the file system is not touched before the answer.
+            hyperlinks::Verdict::Ask(hyperlinks::Why::File) if !links::file_type_may_open(uri) => {
+                self.show_toast(
+                    tr("Programs and launchers are not opened from file links.").to_owned(),
+                );
+            }
             hyperlinks::Verdict::Ask(why) => {
                 self.w.menu = None;
                 self.w.profile_menu = None;
@@ -8625,7 +8706,7 @@ impl App {
                 focus::clear(focus::Scope::LinkConfirm);
             }
             hyperlinks::Verdict::Ignore => {
-                log::debug!("a link from a program was ignored (not http or https, or not valid)")
+                log::debug!("a link was ignored (a scheme that is never opened, or not valid)")
             }
         }
     }
@@ -8656,11 +8737,35 @@ impl App {
         focus::clear(focus::Scope::LinkConfirm);
         if message == linkcard::Msg::Open {
             // The target is checked once more on its way out (`links::open` does it too).
-            if hyperlinks::accept(&pending.uri) {
-                self.open_link(&pending.uri);
+            if !hyperlinks::accept(&pending.uri) {
+                return Task::none();
             }
+            if links::classify(&pending.uri) == Ok(links::Kind::File) {
+                // The check for a program looks at the file, which can mount a network folder
+                // or hang on a dead mount: it runs on a background thread, after the answer.
+                let opener = self.link_opener;
+                let key = self.w.key;
+                let uri = pending.uri;
+                return Task::perform(
+                    updater::blocking(move || links::open_file(&uri, opener)),
+                    move |outcome| {
+                        let outcome = outcome.unwrap_or(links::FileOpen::Failed);
+                        Message::For(key, Box::new(Message::FileLinkOpened(outcome)))
+                    },
+                );
+            }
+            self.open_link(&pending.uri);
         }
         Task::none()
+    }
+
+    /// The end of opening a confirmed `file://` link (`link_card_message`).
+    fn file_link_opened(&mut self, outcome: links::FileOpen) {
+        if outcome == links::FileOpen::Refused {
+            self.show_toast(
+                tr("Programs and launchers are not opened from file links.").to_owned(),
+            );
+        }
     }
 
     /// Answer of the live host confirmation. "Run" sends the held input to the
@@ -9319,6 +9424,10 @@ impl App {
             picker.set_query(query);
         }
         picker.set_notes(Arc::clone(&self.host_notes));
+        picker.set_docs(
+            Arc::clone(&self.host_info),
+            host_info_app::lists_for(&self.host_info),
+        );
         let (id, search) = (picker.load_id, picker.search_id.clone());
         self.w.picker = Some(picker);
         let config::Hosts {
@@ -9445,6 +9554,12 @@ impl App {
                 return iced::widget::operation::focus(picker.search_id.clone());
             }
             picker::Msg::Scrolled { offset, height } => picker.scrolled(offset, height),
+            picker::Msg::Docs(index) => {
+                if let Some(link) = picker.docs_click(index) {
+                    return self.picker_open_doc(link.shown().to_owned(), link.url);
+                }
+            }
+            picker::Msg::OpenDoc(label, url) => return self.picker_open_doc(label, url),
             picker::Msg::Connect => {
                 let request = picker.open_request();
                 return self.open_picked(request);
@@ -9452,6 +9567,16 @@ impl App {
             picker::Msg::Close => self.w.picker = None,
         }
         Task::none()
+    }
+
+    /// Opens a documentation link of the picker like a link of the host info card (checked
+    /// again; a link that asks first closes the picker, so the question is seen).
+    fn picker_open_doc(&mut self, label: String, url: String) -> Task<Message> {
+        let task = self.host_info_message(host_info_app::Msg::Open(label, url));
+        if self.w.link_confirm.is_some() {
+            self.w.picker = None;
+        }
+        task
     }
 
     /// Closes the picker and opens what was chosen (nothing: the picker stays).
@@ -9592,6 +9717,7 @@ impl App {
             keymap: &self.keymap,
             comfort: self.comfort_info(),
             tabs,
+            agents: self.agent_infos(),
             lists,
             can_jump_prompts: self.focused().session.can_jump_prompts(),
             has_selection: self.focused().session.has_copyable_selection(),
@@ -9947,6 +10073,7 @@ impl App {
                 Task::none()
             }
             Command::CopyAsMarkdown => self.copy_markdown(self.focused().id),
+            Command::SelectionCompare(mark) => self.selection_compare(mark),
             Command::Block(op) => self.palette_block_action(op),
             Command::ResetPaneZoom => {
                 let id = self.focused().id;
@@ -9959,6 +10086,7 @@ impl App {
                 }
                 Task::none()
             }
+            Command::ShowPane(id) => self.show_agent_pane(id),
             Command::TabChoice(choice) => {
                 let id = self.tab().id;
                 self.tab_choice(id, choice)
@@ -10852,6 +10980,7 @@ impl Pane {
             tmux: None,
             vpn: None,
             git: git_app::PaneGit::default(),
+            agent: agents::PaneAgent::default(),
         }
     }
 
@@ -15252,6 +15381,7 @@ mod tests {
             launch: None,
             excluded: false,
             profile: None,
+            agent: None,
         };
         let nested = Layout::Split {
             axis: SplitAxis::Vertical,
@@ -17856,6 +17986,7 @@ mod tests {
                         | Change::CopyOnSelect(_)
                         | Change::HighlightUserHost(_)
                         | Change::GitInfo(_)
+                        | Change::FilesFollow(_)
                         | Change::CursorBlink(_)
                         | Change::ShellIntegration(_)
                         | Change::NotifyEnabled(_)
@@ -17888,7 +18019,7 @@ mod tests {
         }
         assert_eq!(
             flipped,
-            4 + 7 + 6,
+            4 + 8 + 6,
             "every switch of the General, Terminal and Hosts pages"
         );
     }
@@ -18703,13 +18834,14 @@ mod tests {
     }
 
     #[test]
-    fn targets_that_are_not_web_addresses_do_nothing() {
+    fn targets_that_never_open_do_nothing() {
         let mut app = app_with_fake_opener();
         for uri in [
-            "file:///etc/passwd",
+            "file://elsewhere.example/etc/passwd",
             "javascript:alert(1)",
             "data:text/html,x",
-            "ssh://host",
+            "vbscript:x",
+            "mailto:a@example.org?bcc=b@example.org",
             "relative/path",
             "",
             "https://example.com/\n--help",
@@ -18718,6 +18850,83 @@ mod tests {
             assert!(app.w.link_confirm.is_none(), "{uri:?}");
         }
         assert!(opened().is_empty());
+    }
+
+    #[test]
+    fn mail_links_open_and_other_schemes_ask_first() {
+        let mut app = app_with_fake_opener();
+        click_hyperlink(
+            &mut app,
+            "write to us",
+            "mailto:help@example.org?subject=Hi",
+        );
+        assert_eq!(opened(), ["mailto:help@example.org?subject=Hi"]);
+        click_hyperlink(&mut app, "box", "ssh://admin@box.example");
+        let pending = app.w.link_confirm.clone().expect("asks first");
+        assert_eq!(pending.why, hyperlinks::Why::Scheme);
+        assert_eq!(opened().len(), 1, "nothing opens before the answer");
+        let _ = app.link_card_message(linkcard::Msg::Open);
+        assert_eq!(opened()[1], "ssh://admin@box.example");
+    }
+
+    #[test]
+    fn file_links_ask_in_local_panes_and_do_nothing_elsewhere() {
+        let mut app = app_with_fake_opener();
+        let uri = "file:///nonexistent-patina-test/notes.txt";
+        app.open_hyperlink("notes", "notes", uri, false, false);
+        assert!(app.w.link_confirm.is_none());
+        app.open_hyperlink("notes", "notes", uri, false, true);
+        let pending = app.w.link_confirm.clone().expect("asks first");
+        assert_eq!(pending.why, hyperlinks::Why::File);
+        let _ = app.link_card_message(linkcard::Msg::Cancel);
+        assert!(opened().is_empty());
+        app.open_hyperlink("notes", "notes", uri, false, true);
+        let _ = app.link_card_message(linkcard::Msg::Open);
+        // Opened on a background thread (the task), never on the thread of the interface.
+        assert!(app.w.link_confirm.is_none());
+        assert!(opened().is_empty());
+        assert_eq!(links::open_file(uri, fake_opener), links::FileOpen::Opened);
+        assert_eq!(opened(), [uri]);
+        // A launcher is refused by its name, before any question.
+        let launcher = "file:///nonexistent-patina-test/x.desktop";
+        app.open_hyperlink("x", "x", launcher, false, true);
+        assert!(app.w.link_confirm.is_none());
+        assert_eq!(opened().len(), 1);
+        // A raw `?` or `#` makes the link unusable: no question, nothing opens.
+        for odd in [
+            "file:///nonexistent-patina-test/setup?.jar",
+            "file:///nonexistent-patina-test/notes.txt#x",
+        ] {
+            app.open_hyperlink("x", "x", odd, false, true);
+            assert!(app.w.link_confirm.is_none(), "{odd}");
+        }
+        assert_eq!(opened().len(), 1);
+    }
+
+    #[test]
+    fn a_file_link_to_a_program_asks_first_and_is_refused_after_the_answer() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut app = app_with_fake_opener();
+        let dir = crate::test_dir::TempDir::new();
+        let program = dir.path().join("tool");
+        std::fs::write(&program, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let uri = format!("file://{}", program.display());
+        // The click does not look at the file: the question comes first.
+        app.open_hyperlink("tool", "tool", &uri, false, true);
+        assert_eq!(
+            app.w.link_confirm.as_ref().map(|pending| pending.why),
+            Some(hyperlinks::Why::File)
+        );
+        let _ = app.link_card_message(linkcard::Msg::Open);
+        // The check after the answer (on its thread) refuses it, and says so.
+        assert_eq!(
+            links::open_file(&uri, fake_opener),
+            links::FileOpen::Refused
+        );
+        let _ = app.update(Message::FileLinkOpened(links::FileOpen::Refused));
+        assert!(opened().is_empty());
+        assert!(app.w.toast.is_some());
     }
 
     #[test]
@@ -21917,6 +22126,7 @@ mod tests {
                         launch: None,
                         excluded: false,
                         profile: None,
+                        agent: None,
                     },
                 })
                 .collect(),
@@ -21943,6 +22153,7 @@ mod tests {
                 launch: session_state::LaunchSnap::new("web01", Some("admin"), hosts::Connect::Ssh),
                 excluded: true,
                 profile: None,
+                agent: None,
             }),
         };
         ops.tabs[0].focus = 1;
@@ -22118,6 +22329,7 @@ mod tests {
                     launch: None,
                     excluded: false,
                     profile: None,
+                    agent: None,
                 },
                 group: None,
                 options: session_state::TabOptions {
@@ -22229,6 +22441,7 @@ mod tests {
                     launch: None,
                     excluded: false,
                     profile: None,
+                    agent: None,
                 },
                 group: None,
                 options: session_state::TabOptions {

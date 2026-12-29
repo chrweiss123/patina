@@ -35,6 +35,7 @@ mod patina {
         pub mod provider;
         pub mod rights;
     }
+    pub mod agents;
     pub mod anim;
     pub mod blocks;
     pub mod bookmarks;
@@ -96,6 +97,7 @@ mod patina {
     pub mod mouse_report;
     pub mod notify;
     pub mod osc133;
+    pub mod osc7;
     pub mod overlay;
     pub mod palette;
     pub mod palette_entries;
@@ -143,6 +145,10 @@ mod patina {
             pub mod relays;
             pub mod shell_proto;
         }
+        // Relay management: stand-ins for the pages, the real ones need the relay client and
+        // the keyring (see `team_stub.rs`).
+        #[path = "../../fuzz/src/team_stub.rs"]
+        pub mod team;
         // Live sharing without the application side (`app.rs`, `lock.rs`, `status.rs`).
         pub mod share {
             pub mod command;
@@ -187,6 +193,7 @@ mod patina {
     pub mod settings_search;
     pub mod settings_selections;
     pub mod settings_snippets;
+    pub mod settings_tools;
     pub mod settings_transfer;
     pub mod settings_tunnels;
     pub mod settings_ui;
@@ -213,6 +220,7 @@ mod patina {
     pub mod tmux_cm;
     pub mod tmux_layout;
     pub mod toast;
+    pub mod toolcheck;
     pub mod transfer;
     pub mod tunnel_list;
     pub mod tunnels;
@@ -260,6 +268,7 @@ mod share;
 mod shell_messages;
 mod stream;
 mod table_view;
+mod team;
 mod times;
 mod tmux;
 mod tunnel_files;
@@ -302,6 +311,7 @@ pub use share::share_messages;
 pub use shell_messages::shell_messages;
 pub use stream::terminal;
 pub use table_view::table_parser;
+pub use team::{team_entry, team_wire};
 pub use times::{timestamp, tzif};
 pub use tmux::tmux_control;
 pub use tunnel_files::tunnels_toml;

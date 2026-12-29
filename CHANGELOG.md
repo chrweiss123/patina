@@ -8,6 +8,57 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [2.3.0] - 2026-12-29
+
+### Highlights
+
+- Relay management: a one-time admin code makes your device the relay's admin; roles, an approval queue, blocks, invitations from Patina, features per member and a signed, append-only log that every client checks.
+- Sharing over your relay: end-to-end encrypted folders (for example Ops → SOD / NOC / SOC) with inherited rights per folder, a new key when someone loses access, conflict copies and a "Relay library" in the team library.
+- Relay protocol 2: update Patina and patina-relay together. Relays and clients of 2.0–2.2 are refused with a clear message.
+- Coding agents in panes (claude, codex, aider, gemini, opencode, goose, cursor-agent, qwen): a mark when one asks a question, a list in the palette, and the resume command after a restart on a click.
+- Compare outputs: two command blocks or selections side by side, with the changes highlighted.
+- The file browser follows the pane's folder (OSC 7), a tool check shows which programs Patina's features need, and ftp, file and mailto links are clickable too.
+
+### Added
+
+- Relay management (Settings → Remote access → Relays → Management): "Activate management…" with the relay's one-time admin code; admins and approvers see the approval queue, the devices (role, block, unblock, remove, features: remote access, session sharing, sharing), invitations (made in Patina, the line shown once), settings and the verified log; members see the queue too when an admin allows approval by every member. Admins made with the relay's admin code carry a badge. Presentation mode hides device, folder and item names in all of it. See the handbook page "Relay management".
+- Sharing over the relay (Settings → Team library → Relay library): folders and subfolders with sealed names, rights per folder and member that apply to subfolders and can be overridden there, sharing snippets and runbooks into a folder, taking items into your own, deleting, a sync status per folder and conflict copies "<name> (conflict date time)". A new device in a folder is shown to everyone with its fingerprint and gets keys only after a member who paired with it clicks "Confirm device"; pair first (see "Sharing over the relay", first steps). The local cache keeps only what the relay sent, still encrypted. See "Sharing over the relay".
+- patina-relay: `patina-relay admin-code` issues a one-time admin code (25 characters, only its hash is stored, valid for 24 hours, `[admin] code_valid_secs`); `init` prints one only on a terminal, so it never lands in the journal; `team status`, `team log [--verify]` and `team pending` show the team read-only.
+- patina-relay: `backup FILE` and `restore FILE [--force]` for the store, the team log and the encrypted objects (not the identity key); restore checks the whole file and the signed log before it changes anything, refuses while the relay runs, swaps the state in so that a crash cannot leave it half restored, and never brings back an admin code. A backup holds the state lock only for a short snapshot.
+- patina-relay: `[storage]` limits: `max_object_bytes` (8192–102400, counted with the object's signed envelope wherever the relay stores, serves, backs up or restores it), `max_total_bytes`, `max_objects_per_folder`, `member_log_bytes_per_day`, `admin_log_reserve_bytes`. A damaged object file is left out with a log line instead of keeping the relay from starting; the approval queue drops approved, removed, revoked and stale entries.
+- Coding agents in panes: Patina recognises claude, codex, aider, gemini, opencode, goose, cursor-agent and qwen in a local pane. A question or approval prompt at the bottom of its screen marks the tab and, when the pane is out of sight, shows a notice; silence counts only after `[notifications] agent_quiet_secs` (default 60 s, 0 = never). The palette lists running agents, and after a restart a bar offers to resume the agent (`claude --continue`, …), typed only on a click, on an empty command line in the agent's folder. Setting Terminal → Notifications → "Watch coding agents".
+- Compare outputs: "Mark for comparison" on a command block or selection, then "Compare with marked output" elsewhere shows both side by side with changed, added and removed lines; ignore whitespace or host names, numbers and dates, show only the differences, copy as unified diff. Presentation mode masks private keys in the card and in the copy.
+- The file browser follows the focused pane's folder: the folder a shell reports with OSC 7, or for a local shell the one the system knows. A host's folder is followed only while the browser is already connected to that pane's host. Setting `[terminal] files_follow` (on by default).
+- Tool check (Settings → Advanced → System, or the palette): which programs Patina's features use are found, what needs them, and the install command for your distribution to copy. It only looks in PATH.
+- Host picker: a host with documentation links in its host info shows a pill in its row; a click opens the link or lists several.
+- Links: `ftp://`, `file://` and `mailto:` addresses in the output are clickable too; "Open link" and "Copy link" in the context menu; setting "Open links with" (`terminal.link_modifier`): Ctrl+click (default), Ctrl+Shift+click or off.
+
+### Changed
+
+- An active relay team gates its relay. Unapproved devices wait in the queue, and blocked or removed devices are refused. Forwarding needs the feature remote access or session sharing.
+- Patina reads OSC 7 (`file://host/path`), strictly checked and used only by the file browser. A folder counts as local only when the shell itself reported it and it is the shell's real folder, never one reported from an ssh session.
+
+### Fixed
+
+- Conformance tests: mode cases wait for the mode instead of reading it once after the marker.
+
+### Security
+
+- The team log is a hash chain signed by the acting member and by the relay (Ed25519 + ML-DSA-87). The relay checks it on start and every client checks it completely, with the same rules; clients pin its start and newest entry, so a rolled back or forked log is refused.
+- Folder keys reach members only through the hybrid KEM (ML-KEM-1024 + FrodoKEM-1344 + X25519); objects and folder names are sealed with XChaCha20-Poly1305 under per-folder keys. The relay never sees names, contents or keys. A member who loses read access triggers a new folder key before the next write; removed members keep what they already downloaded (see SECURITY.md).
+- Relay sharing: a folder key goes only to a device the sender itself checked end to end (paired with the 8-digit comparison, trust level Own device or Trusted), never because of a role at the relay. There is no global "trusted" mark, and an admin made with the admin code governs management only. Whoever creates a folder makes its key; pairing two of your own devices gives no access to other people's folders.
+- A shared folder's name is bound to its place in the folder's history, so an older name cannot be put back; only a member confirmed in the folder with a genuine key may rename it. A folder key handed to a member always goes to the member's current storage key.
+- Only a member that counts in a folder (its creator, or a device confirmed there by a member who counts) can create a subfolder in it; the relay refuses others, so nobody can place a subfolder in someone else's folder and collect what others put into it.
+- A key a device makes for itself (a new key epoch of its own) counts for nothing: neither an admin by code nor a device whose access was taken away gets keys that way, and nobody uses its key or accepts what it writes under it.
+- Every client shows "New device with access" with the device's fingerprint. Keys go to a new device only after a member who checked it clicks "Confirm device", never automatically, also not after a revocation was undone. Keys from devices you did not check are not used, and objects they write show as unverified.
+- Relay sharing: a member that loses access to a folder (rights taken away, blocked, removed) gets its keys again only after a new "Confirm device", whoever gives the access back, also when the relay holds log entries back (Patina checks every recipient again on the newest log before it hands over a key, and a click counts only for the log position the page showed); a new key never goes by who held the previous one. Unpairing or blocking a device, or the end of a time-limited pairing, takes it out at once, also for keys already in memory.
+- The relay operator sees metadata (who is a member, who gave keys to whom, sizes and times), can refuse service and can bring in devices, or become admin with an admin code that everyone sees in the log. Without an end-to-end confirmation such devices get no keys and read no content.
+- Shared folders: the entry that creates a folder or starts a new key epoch carries a key commitment; devices refuse a folder key that does not match it, and only a device that holds a key can hand it on.
+- Co-managers of a subfolder cannot take each other's rights away (only admins can). Names of devices, invitations, folders and items refuse invisible Unicode format characters.
+- The relay admin code expires (24 hours by default) and is used up only by a team log entry the relay actually wrote.
+- A team member can no longer fill the team log and lock the team out: members who are not admins have a daily log budget and a lower rate, a device changes its storage key at most once a day, and the end of the log is kept for admins to block, remove or change roles.
+- `file://` links ask first and open only from a local pane (a pane running ssh, mosh, telnet, `docker`/`kubectl exec`, tmux or the like counts as remote), never a program or launcher, never with a raw `?` or `#`, and the file is looked at only after you answer the question; other schemes ask first and show the whole target; `javascript:`, `data:` and `vbscript:` never open. `mailto:` allows plain addresses, subject and body only, and asks when the text shows another address or a non-ASCII domain (shown in punycode); an e-mail address in a link's text counts with its domain like any other host; other schemes that start like a command-line option are refused.
+
 ## [2.2.0] - 2026-12-29
 
 ### Highlights

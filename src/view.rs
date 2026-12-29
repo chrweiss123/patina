@@ -416,6 +416,8 @@ pub struct TerminalView<'a> {
     pub putty: bool,
     /// Host names and addresses are Ctrl+clickable (extra "ctrl_click_hosts"); URLs win.
     pub host_links: bool,
+    /// The keys that make links (and host names) clickable ("terminal.link_modifier").
+    pub link_modifier: crate::config::LinkModifier,
     /// How much the text is dimmed toward the background (0: not; extra "dim_inactive_panes").
     pub dim: f32,
     /// The start times of commands are shown in this zone (extra "block_timestamps").
@@ -538,13 +540,15 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 keyboard::Event::KeyPressed { modifiers, .. }
                 | keyboard::Event::KeyReleased { modifiers, .. } => *modifiers,
             };
+            let links_before = self.link_keys(state);
             state.shift = modifiers.shift();
             state.alt = modifiers.alt();
             if state.ctrl != modifiers.control() {
                 state.ctrl = modifiers.control();
                 return Some(Action::request_redraw());
             }
-            return None;
+            // Ctrl+Shift as the link keys: Shift alone changes whether links are shown.
+            return (self.link_keys(state) != links_before).then(Action::request_redraw);
         }
         // Output or scrolling changed what lies under a resting pointer: the host name there is
         // looked up again, so no card or menu entry names one that is gone.
@@ -594,7 +598,8 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 let position = cursor.position_in(bounds)?;
                 // Ctrl+click on a URL opens it and does not start a selection. A link a
                 // program sent (OSC 8) comes first: its target, not its text, is what opens.
-                if state.ctrl {
+                // The keys are those of "terminal.link_modifier" (Ctrl, Ctrl+Shift or none).
+                if self.link_keys(state) {
                     let term = self.lock_term();
                     if let Some(span) = self.hyperlink_under_in(&term, position) {
                         return Some(
@@ -702,7 +707,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                                     .flatten(),
                             )
                         }
-                        None => return state.ctrl.then(Action::request_redraw),
+                        None => return self.link_keys(state).then(Action::request_redraw),
                     },
                 };
                 let changed = (std::mem::replace(&mut state.hover, over) != over)
@@ -715,7 +720,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                     state.hover_host = host.clone();
                     return Some(Action::publish(ViewEvent::HostHover(host)));
                 }
-                if changed || state.ctrl {
+                if changed || self.link_keys(state) {
                     return Some(Action::request_redraw());
                 }
             }
@@ -918,7 +923,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 self.hyperlink_under_in(&term, pointer)
             };
             // A URL, else a host name (URLs win: a host inside one is never found).
-            let plain = if span.is_none() && state.ctrl && !owns {
+            let plain = if span.is_none() && self.link_keys(state) && !owns {
                 self.link_or_host_under_in(&term, pointer)
                     .map(|(link, target)| (link, target.is_some()))
             } else {
@@ -934,7 +939,13 @@ impl Program<ViewEvent> for TerminalView<'_> {
         };
         if let Some(span) = &span {
             let mut frame = Frame::new(renderer, bounds.size());
-            self.paint_hover(&mut frame, span, modes, Some(pointer), state.ctrl);
+            self.paint_hover(
+                &mut frame,
+                span,
+                modes,
+                Some(pointer),
+                self.link_keys(state),
+            );
             geometries.push(frame.into_geometry());
         } else if let Some((link, host)) = plain {
             let mut frame = Frame::new(renderer, bounds.size());
@@ -993,7 +1004,7 @@ impl Program<ViewEvent> for TerminalView<'_> {
         let inside = cursor.position_in(bounds);
         // Ctrl over a link, or over a block marker; not while the program owns the mouse.
         let over_link = || {
-            state.ctrl
+            self.link_keys(state)
                 && inside.is_some_and(|p| {
                     let term = self.lock_term();
                     !self.owns_mouse_in(Modes::of(&*term), state)
@@ -1374,6 +1385,11 @@ impl TerminalView<'_> {
             .filter(|&(row, column)| hyperlinks::has_link(term, row as i32 - offset, column))
     }
 
+    /// Are the keys held that make links clickable ("terminal.link_modifier")?
+    fn link_keys(&self, state: &ViewState) -> bool {
+        self.link_modifier.held(state.ctrl, state.shift)
+    }
+
     /// The program's link (OSC 8) under a position in the canvas.
     fn hyperlink_under_in(
         &self,
@@ -1445,10 +1461,19 @@ impl TerminalView<'_> {
                     hyperlinks::Why::IdnHost => tr("Non-ASCII host"),
                     hyperlinks::Why::UserInfo => tr("Has a user name"),
                     hyperlinks::Why::LongText => tr("Link text too long"),
+                    hyperlinks::Why::File => tr("Local file, asks first"),
+                    hyperlinks::Why::Scheme => tr("Other program, asks first"),
                 };
                 (Some(hint), t.live_text)
             }
-            _ => ((!ctrl).then(|| tr("Ctrl+click to open")), t.text_secondary),
+            _ => {
+                let hint = match self.link_modifier {
+                    crate::config::LinkModifier::Ctrl => Some(tr("Ctrl+click to open")),
+                    crate::config::LinkModifier::CtrlShift => Some(tr("Ctrl+Shift+click to open")),
+                    crate::config::LinkModifier::Off => None,
+                };
+                (hint.filter(|_| !ctrl), t.text_secondary)
+            }
         };
         let hint_width = pill_hint_width(hint);
         let available = pill_room(frame, hint_width);
@@ -1484,7 +1509,10 @@ impl TerminalView<'_> {
     ) -> Option<(links::Link, Option<String>)> {
         let offset = term.grid().display_offset() as i32;
         let (row, column) = self.screen_cell(term, position)?;
+        // A found address whose target never opens (a `file://` of another host, a `mailto:`
+        // with headers) is plain text: not underlined, not clickable.
         hostlinks::link_or_host_at(term, row as i32 - offset, column, self.host_links)
+            .filter(|(link, host)| host.is_some() || hyperlinks::accept(&link.url))
     }
 
     /// The host name under a position in the canvas, without the user, while plugins watch
@@ -2859,6 +2887,7 @@ mod tests {
             origin: &origin,
             putty,
             host_links,
+            link_modifier: Default::default(),
             dim: 0.0,
             stamps: None,
             flash: false,
@@ -2935,6 +2964,7 @@ mod tests {
             origin: &origin,
             putty: false,
             host_links: false,
+            link_modifier: Default::default(),
             dim: 0.0,
             stamps: None,
             flash: false,
@@ -3214,6 +3244,7 @@ mod tests {
             origin: &origin,
             putty: false,
             host_links: false,
+            link_modifier: Default::default(),
             dim: 0.0,
             stamps: None,
             flash: false,
@@ -3309,6 +3340,7 @@ mod tests {
             origin: &origin,
             putty: false,
             host_links: false,
+            link_modifier: Default::default(),
             dim: 0.0,
             stamps: None,
             flash: false,
@@ -3406,6 +3438,7 @@ mod tests {
             origin: &origin,
             putty: false,
             host_links: false,
+            link_modifier: Default::default(),
             dim: 0.0,
             stamps: None,
             flash: false,
@@ -3469,7 +3502,7 @@ mod tests {
     fn pane_with_links() -> Session {
         pane_with(concat!(
             "see \x1b]8;;https://example.com/docs\x1b\\the docs\x1b]8;;\x1b\\ ok\r\n",
-            "\x1b]8;;file:///etc/passwd\x1b\\local file\x1b]8;;\x1b\\ https://plain.example/x\r\n",
+            "\x1b]8;;javascript:alert(1)\x1b\\local file\x1b]8;;\x1b\\ https://plain.example/x\r\n",
             "\x1b]8;;https://evil.example/\x1b\\https://paypal.com\x1b]8;;\x1b\\\r\n",
         ))
     }
@@ -3566,10 +3599,37 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_click_on_file_ftp_and_mail_links_goes_to_the_application() {
+        let pane = pane_with(concat!(
+            "\x1b]8;;file:///etc/hosts\x1b\\hosts\x1b]8;;\x1b\\\r\n",
+            "get ftp://ftp.example.org/pub mailto:a@example.org\r\n",
+        ));
+        let mut state = ctrl_state();
+        let click = |state: &mut ViewState, x, y| {
+            mouse_event(&pane, state, true, press(mouse::Button::Left), at(x, y))
+        };
+        let result = click(&mut state, 5.0, 10.0);
+        let Some((Some(ViewEvent::OpenHyperlink { uri, .. }), true)) = result else {
+            panic!("{result:?}");
+        };
+        assert_eq!(uri, "file:///etc/hosts");
+        let result = click(&mut state, 60.0, 30.0);
+        let Some((Some(ViewEvent::OpenLink(url)), true)) = result else {
+            panic!("{result:?}");
+        };
+        assert_eq!(url, "ftp://ftp.example.org/pub");
+        let result = click(&mut state, 330.0, 30.0);
+        let Some((Some(ViewEvent::OpenLink(url)), true)) = result else {
+            panic!("{result:?}");
+        };
+        assert_eq!(url, "mailto:a@example.org");
+    }
+
+    #[test]
     fn ignored_targets_are_not_clickable_but_plain_urls_next_to_them_still_are() {
         let pane = pane_with_links();
         let mut state = ctrl_state();
-        // "local file" has a file: target: a normal click.
+        // "local file" has a javascript: target, never opened: a normal click.
         let result = mouse_event(
             &pane,
             &mut state,
@@ -3859,6 +3919,7 @@ mod tests {
             origin: &origin,
             putty: false,
             host_links: false,
+            link_modifier: Default::default(),
             dim: 0.0,
             stamps: None,
             flash: false,
@@ -3994,7 +4055,7 @@ mod tests {
                     col: 4,
                     cells: 8
                 },
-                // Row 1: the file: link is ignored, the plain URL is not an OSC 8 link; row 2: the deceptive one.
+                // Row 1: the javascript: link is ignored, the plain URL is not an OSC 8 link; row 2: the deceptive one.
                 LinkRun {
                     row: 2,
                     col: 0,

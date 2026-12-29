@@ -3,8 +3,8 @@
 //! files, ahead/behind of the upstream and the last commit of the folder the pane's shell is in.
 //!
 //! The folder is the shell's working directory as the kernel knows it (`/proc/<pid>/cwd`, as for
-//! new panes): it is right also without a prompt that reports it (OSC 7, which Patina does not
-//! read). A timer looks at the panes of the visible tabs every [`TICK`], but only while something
+//! new panes): it is right also without a prompt that reports it (OSC 7, which only the file
+//! browser follows, see `files_follow.rs`). A timer looks at the panes of the visible tabs every [`TICK`], but only while something
 //! happened since a look found nothing to do (an idle window wakes up for nothing): a pane whose
 //! folder changed, or in which a command ended since the last look, is read again on a background
 //! thread (`git_info::read`, read-only commands only), at most once per [`MIN_GAP`] and never
@@ -76,15 +76,17 @@ fn ticks() -> impl iced::futures::Stream<Item = Message> {
 
 impl Pane {
     /// Whether the pane's shell runs on this computer and shows its own folder: not a host pane,
-    /// tmux pane or tunnel console, no ssh/tsh in the foreground, no prompt of another host.
-    fn shows_local_folder(&self) -> bool {
+    /// tmux pane or tunnel console, no prompt of another host, and the shell itself or only
+    /// local programs in the foreground (no ssh, mosh, et, telnet, `docker exec`, `kubectl
+    /// exec` …, see `Session::foreground_remote`; when that cannot be told, not local).
+    pub(crate) fn shows_local_folder(&self) -> bool {
         self.is_local_shell()
             && self.host.is_none()
             && self.tmux.is_none()
             && !self.session.is_virtual()
             && self.status.is_running()
             && self.prompt_remote_host().is_none()
-            && self.foreground_connection().is_none()
+            && !self.session.foreground_remote()
     }
 
     /// The pane's Git info, while there is one to show.

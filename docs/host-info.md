@@ -13,12 +13,15 @@ beside a host stay as they are.)
   [command palette](command-palette.md)): with one link it opens that link in the
   browser, with several the card shows them all to pick one. The entry is only
   there when the host info of the pane has a link.
+- **[Host picker](hosts.md) (Ctrl+Shift+H):** a host whose host info has links
+  shows a pill in its row. A click opens the one link, or with several lists them
+  below the hosts to pick one.
 - **[Host cockpit](host-cockpit.md):** a host with host info has an "Info" or
   "Warning" badge; the highlighted host (its host card) shows the notes and the
   link buttons.
 
 The browser opens only when you click a link (a link in the text, a link button,
-the menu or palette entry), only for `http` and `https` addresses, and never
+the menu or palette entry, a picker pill), only for `http` and `https` addresses, and never
 through a shell. As for a link in the terminal, Patina asks first when a label
 names another host than the link, when the host has international characters,
 or when the address carries user information (`https://name@host`). In [presentation mode](presentation-mode.md) the texts and links
