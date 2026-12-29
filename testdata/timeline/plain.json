@@ -1,0 +1,86 @@
+{
+  "events": [
+    {
+      "duration_ms": 40,
+      "exit": 0,
+      "host": "web-1.example.com",
+      "in_case": false,
+      "kind": "logged",
+      "pane": "web-1",
+      "text": "last -n 3",
+      "time_local": "2026-12-25 11:00:01.000 +01",
+      "time_utc": "2026-12-25T10:00:01.000Z",
+      "user": "ops",
+      "where": "1: web · web-1"
+    },
+    {
+      "duration_ms": 200,
+      "exit": 0,
+      "host": "db-2.example.net",
+      "in_case": true,
+      "kind": "command",
+      "pane": "db-2",
+      "text": "who",
+      "time_local": "2026-12-25 11:00:02.000 +01",
+      "time_utc": "2026-12-25T10:00:02.000Z",
+      "user": "root",
+      "where": "2: db · db-2"
+    },
+    {
+      "duration_ms": 200,
+      "exit": 0,
+      "host": "web-1.example.com",
+      "in_case": false,
+      "kind": "command",
+      "pane": "web-1",
+      "text": "uptime",
+      "time_local": "2026-12-25 11:00:05.400 +01",
+      "time_utc": "2026-12-25T10:00:05.400Z",
+      "user": "ops",
+      "where": "1: web · web-1"
+    },
+    {
+      "duration_ms": null,
+      "exit": null,
+      "host": "db-1.example.net",
+      "in_case": false,
+      "kind": "context",
+      "pane": "web-1",
+      "text": "host: db-1.example.net",
+      "time_local": "2026-12-25 11:00:06.000 +01",
+      "time_utc": "2026-12-25T10:00:06.000Z",
+      "user": "ops",
+      "where": "1: web · web-1"
+    },
+    {
+      "duration_ms": null,
+      "exit": null,
+      "host": "db-1.example.net",
+      "in_case": true,
+      "kind": "note",
+      "pane": "web-1",
+      "text": "input at a password prompt not recorded",
+      "time_local": "2026-12-25 11:00:07.000 +01",
+      "time_utc": "2026-12-25T10:00:07.000Z",
+      "user": "ops",
+      "where": "1: web · web-1"
+    },
+    {
+      "duration_ms": 200,
+      "exit": 1,
+      "host": "web-1.example.com",
+      "in_case": false,
+      "kind": "command",
+      "pane": "web-1",
+      "text": "=cmd|' /C calc'!A0 [x](https://example.com) ``` \"q\" ping 198.51.100.7",
+      "time_local": "2026-12-25 11:00:09.000 +01",
+      "time_utc": "2026-12-25T10:00:09.000Z",
+      "user": "ops",
+      "where": "1: web · web-1"
+    }
+  ],
+  "exported": "2026-12-25T11:00:00.000Z",
+  "format": "patina-timeline-1",
+  "patina": "9.9.9",
+  "redacted": {}
+}
