@@ -1112,8 +1112,14 @@ fn badges_and_chips_take_the_width_they_ask_for() {
             dim::scaled(108.0)
         );
     }
-    let natural = first(&badge("1 · Info", layout::Length::Content));
-    assert!(natural > 0.0 && natural < dim::scaled(108.0), "{natural}");
+    // A badge as wide as its content grows with its text (the measured width depends on the
+    // fonts of the system, so no fixed bound here) and never takes the row.
+    let short = first(&badge("1 · Info", layout::Length::Content));
+    let long = first(&badge("5 · Emergency", layout::Length::Content));
+    assert!(
+        short > 0.0 && short < long && long < 340.0,
+        "{short} {long}"
+    );
     // A filling badge takes the row.
     let filling = badge("1 · Info", layout::Length::Fill(1));
     assert_eq!(place(node_view(cx, &filling), 340.0).size().width, 340.0);
@@ -1122,8 +1128,12 @@ fn badges_and_chips_take_the_width_they_ask_for() {
         first(&sized(chip("+ Filter"), layout::Length::Fixed(150.0))),
         dim::scaled(150.0)
     );
-    let natural = first(&chip("+ Filter"));
-    assert!(natural > 0.0 && natural < dim::scaled(150.0), "{natural}");
+    let short = first(&chip("+ Filter"));
+    let long = first(&chip("Group: Severity"));
+    assert!(
+        short > 0.0 && short < long && long < 340.0,
+        "{short} {long}"
+    );
 }
 
 /// The first node below `node` (itself included) with at least `count` children.
