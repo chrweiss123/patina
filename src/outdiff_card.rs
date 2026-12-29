@@ -165,14 +165,35 @@ pub fn masked_sides(diff: &Diff, mask: &dyn Fn(&str) -> String) -> [Vec<String>;
     [side(&diff.left), side(&diff.right)]
 }
 
-/// A compared line as a cell shows it: a tab becomes a space and hidden characters are
-/// dropped, but blanks are kept as they are (indentation and inner runs can be what differs),
-/// cut after `MAX_DRAWN_CHARS` characters.
+/// A compared line as a cell shows it: a tab expands to the next multiple of 8 columns and
+/// hidden characters are dropped, but blanks are kept as they are (indentation and inner runs
+/// can be what differs), cut after `MAX_DRAWN_CHARS` characters.
 pub fn cell_text(line: &str) -> String {
     cleantext::ellipsize_after(
-        &cleantext::screen_line(line).collect::<String>(),
+        &cleantext::screen_line(&expand_tabs(line)).collect::<String>(),
         MAX_DRAWN_CHARS,
     )
+}
+
+/// `line` with each tab replaced by spaces up to the next multiple of 8 columns, so that a tab
+/// and a single blank never look the same. Stops expanding past `MAX_DRAWN_CHARS`.
+fn expand_tabs(line: &str) -> std::borrow::Cow<'_, str> {
+    if !line.contains('\t') {
+        return line.into();
+    }
+    let mut out = String::with_capacity(line.len() + 8);
+    let mut column = 0usize;
+    for c in line.chars() {
+        if c == '\t' && column <= MAX_DRAWN_CHARS {
+            let width = 8 - column % 8;
+            out.extend(std::iter::repeat_n(' ', width));
+            column += width;
+        } else {
+            out.push(c);
+            column += 1;
+        }
+    }
+    out.into()
 }
 
 impl State {
@@ -816,7 +837,9 @@ mod tests {
         assert_eq!(cell_text("  indented"), "  indented");
         assert_eq!(cell_text("a  b"), "a  b");
         assert_ne!(cell_text("a  b"), cell_text("a b"));
-        assert_eq!(cell_text("\tx\u{202e}y\u{7}"), " xy");
+        assert_eq!(cell_text("\tx\u{202e}y\u{7}"), "        xy");
+        assert_eq!(cell_text("ab\tc"), "ab      c");
+        assert_ne!(cell_text("a\tb"), cell_text("a b"));
         let long = "x".repeat(MAX_DRAWN_CHARS + 10);
         assert_eq!(cell_text(&long).chars().count(), MAX_DRAWN_CHARS + 1);
     }
