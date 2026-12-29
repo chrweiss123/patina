@@ -42,15 +42,11 @@ use serde::{Serialize, Serializer};
 use crate::panel::{ButtonStyle, Color, Look, Table, Variant};
 
 /// The icons a layout may name besides the header icons of [`crate::display::ICONS`].
-pub const ICONS: [&str; 10] = [
+pub const ICONS: [&str; 6] = [
     "refresh",
     "close",
     "plus",
-    "filter",
     "chevron-down",
-    "chevron-right",
-    "link",
-    "user",
     "terminal",
     "copy",
 ];

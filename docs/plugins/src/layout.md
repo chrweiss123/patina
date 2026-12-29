@@ -88,8 +88,7 @@ Every node is an object with `type`. On every node:
 `danger`, `info`, `yellow`, `orange`, `purple`.
 
 **Icons:** the [header icons](display.md#header-element) plus `refresh`, `close`, `plus`,
-`filter`, `chevron-down`, `chevron-right`, `link`, `user`, `terminal`, `copy`. A name Patina
-cannot draw is refused, never shown as a box.
+`chevron-down`, `terminal`, `copy`. Any other name is refused, never shown as a box.
 
 ## Sizes
 
