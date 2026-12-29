@@ -37,7 +37,8 @@ pub fn hex(bytes: &[u8]) -> String {
 }
 
 pub fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) || !text.is_ascii() {
+    // Hex digits only: `from_str_radix` alone would take a leading `+`.
+    if !text.len().is_multiple_of(2) || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     (0..text.len())
@@ -221,5 +222,15 @@ mod tests {
             None
         );
         assert!(valid_id("laptop-1") && !valid_id("a b") && !valid_id(""));
+    }
+
+    #[test]
+    fn hex_takes_hex_digits_only() {
+        assert_eq!(unhex("00fFa9"), Some(vec![0, 255, 169]));
+        assert_eq!(unhex(""), Some(vec![]));
+        for bad in ["+1", "+f00", "-1", "0x", " 1", "1", "zz", "ä"] {
+            assert_eq!(unhex(bad), None, "{bad}");
+        }
+        assert_eq!(parse_hex::<1>("+a"), None);
     }
 }
