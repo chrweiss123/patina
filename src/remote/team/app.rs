@@ -58,6 +58,22 @@ pub enum Job {
     Share(super::share::Work),
 }
 
+/// What came back to [`Manager::finished`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Finished {
+    /// The job the relay waited for: its slot is back (or usable again if the job died).
+    Done,
+    /// The job of a relay removed while it ran: its keyring item and cache are to be deleted
+    /// (again) – see [`Manager::cleanup`] – and [`Manager::cleaned`] be called with `token`
+    /// once that is done. Nothing of it goes to the pages.
+    Removed {
+        token: u64,
+        fingerprint: RelayFingerprint,
+    },
+    /// No job the manager waits for (ignored).
+    Unknown,
+}
+
 /// A relay that a running job or a pending cleanup belongs to.
 #[derive(Clone, Debug)]
 struct Owner {
@@ -185,23 +201,18 @@ impl Manager {
         Some((job, lost))
     }
 
-    /// A job came back. `Some((token, fingerprint))`: its relay was removed meanwhile, so its
-    /// keyring item and cache are to be deleted (again) – see [`Manager::cleanup`] – and
-    /// [`Manager::cleaned`] be called with `token` once that is done.
-    pub fn finished(
-        &mut self,
-        relay: &str,
-        returned: &Returned,
-    ) -> Option<(u64, RelayFingerprint)> {
+    /// A job came back.
+    pub fn finished(&mut self, relay: &str, returned: &Returned) -> Finished {
         let slot = returned.slot.lock().ok().and_then(|mut s| s.take());
-        if let Some(owner) = self.forgotten.remove(&returned.token) {
+        let token = returned.token;
+        if let Some(owner) = self.forgotten.remove(&token) {
             let fingerprint = owner.fingerprint.clone();
-            self.cleaning.insert(returned.token, owner);
-            return Some((returned.token, fingerprint));
+            self.cleaning.insert(token, owner);
+            return Finished::Removed { token, fingerprint };
         }
-        // Only the job this relay is waiting for (no other can come back here).
-        if self.running.get(relay).map(|r| r.0) != Some(returned.token) {
-            return None;
+        // Only the job this relay waits for: no other job's slot ever lands in it.
+        if self.running.get(relay).map(|r| r.0) != Some(token) {
+            return Finished::Unknown;
         }
         self.running.remove(relay);
         match slot {
@@ -215,10 +226,10 @@ impl Manager {
                 }
             }
         }
-        None
+        Finished::Done
     }
 
-    /// The deletion after a removed relay's job (token from [`Manager::finished`]) is done.
+    /// The deletion after a removed relay's job ([`Finished::Removed`]) is done.
     pub fn cleaned(&mut self, token: u64) {
         self.cleaning.remove(&token);
     }
@@ -359,20 +370,21 @@ impl App {
 
     /// A job came back.
     pub(crate) fn remote_team_finished(&mut self, done: Msg) -> Task<Message> {
-        let removed = self.remote_paths.team.finished(&done.0, &done.1);
+        let finished = self.remote_paths.team.finished(&done.0, &done.1);
         self.remote_team_refresh();
-        match removed {
+        match finished {
+            Finished::Done => {
+                self.relay_library_finished(&done.0);
+                Task::none()
+            }
             // A removed relay's job: nothing of it goes to the pages.
-            Some((token, fingerprint)) => {
+            Finished::Removed { token, fingerprint } => {
                 let cleanup = self.remote_paths.team.cleanup(fingerprint);
                 Task::perform(crate::updater::blocking(cleanup), move |_| {
                     Message::RemotePaths(crate::remote::paths::app::Msg::TeamCleaned(token))
                 })
             }
-            None => {
-                self.relay_library_finished(&done.0);
-                Task::none()
-            }
+            Finished::Unknown => Task::none(),
         }
     }
 

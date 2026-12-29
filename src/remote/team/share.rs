@@ -1339,7 +1339,9 @@ pub fn run(
     }
     match run.op(work.op) {
         Ok((notice, conflict)) => {
-            done.notice = notice;
+            if notice.is_some() {
+                done.notice = notice;
+            }
             done.conflict = conflict;
         }
         Err(e) => done.notice = Some(Notice::plain(e.message(), true)),

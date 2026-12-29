@@ -1078,7 +1078,7 @@ fn an_unnamed_device_is_approved_under_its_short_fingerprint() {
 /// data, because no job of the new relay could write any before.
 #[test]
 fn a_relay_added_again_while_its_old_job_runs_waits_and_starts_clean() {
-    use super::app::{Job, Manager};
+    use super::app::{Finished, Job, Manager};
     use crate::remote::paths::access::{AccessStore, MemoryStore};
     use std::sync::Arc;
     let keys = Arc::new(MemoryKeys::default());
@@ -1106,7 +1106,9 @@ fn a_relay_added_again_while_its_old_job_runs_waits_and_starts_clean() {
     }
     assert!(manager.snapshot("home").busy && manager.busy("home"));
     let (name, returned) = old();
-    let (token, fingerprint) = manager.finished(&name, &returned).expect("to delete");
+    let Finished::Removed { token, fingerprint } = manager.finished(&name, &returned) else {
+        panic!("not removed");
+    };
     assert!(
         manager.slot("home").is_none(),
         "the old slot does not come back"
@@ -1123,7 +1125,7 @@ fn a_relay_added_again_while_its_old_job_runs_waits_and_starts_clean() {
         .start(entry.clone(), Arc::clone(&store), Job::Sync)
         .expect("starts after the deletion");
     let (name, returned) = work();
-    assert_eq!(manager.finished(&name, &returned), None);
+    assert_eq!(manager.finished(&name, &returned), Finished::Done);
     let snap = manager.snapshot("home");
     assert!(!snap.busy);
     assert_eq!(snap.error, Some(LinkError::NoAccessKey.message()));
@@ -1133,15 +1135,15 @@ fn a_relay_added_again_while_its_old_job_runs_waits_and_starts_clean() {
     let (_dead, lost) = manager
         .start(entry.clone(), Arc::clone(&store), Job::Sync)
         .unwrap();
-    assert_eq!(manager.finished(&lost.0, &lost.1), None);
+    assert_eq!(manager.finished(&lost.0, &lost.1), Finished::Done);
     assert!(!manager.busy("home"));
     let (work, _) = manager
         .start(entry.clone(), Arc::clone(&store), Job::Sync)
         .unwrap();
-    assert_eq!(manager.finished(&lost.0, &lost.1), None);
+    assert_eq!(manager.finished(&lost.0, &lost.1), Finished::Unknown);
     assert!(manager.busy("home"), "a stale token ends nothing");
     let (name, returned) = work();
-    manager.finished(&name, &returned);
+    assert_eq!(manager.finished(&name, &returned), Finished::Done);
     assert!(!manager.busy("home"));
 }
 
@@ -1162,6 +1164,7 @@ fn a_job_cut_by_a_limit_is_never_ok() {
 
 #[test]
 fn a_relay_removed_while_its_job_runs_does_not_come_back() {
+    use super::app::Finished;
     use crate::remote::paths::access::MemoryStore;
     use std::sync::Arc;
     let mut manager = super::app::Manager::default();
@@ -1179,7 +1182,9 @@ fn a_relay_removed_while_its_job_runs_does_not_come_back() {
     let _cleanup = manager.forget(&entry);
     // No access key: the job ends at once, without any connection.
     let (name, returned) = work();
-    let (token, fingerprint) = manager.finished(&name, &returned).unwrap();
+    let Finished::Removed { token, fingerprint } = manager.finished(&name, &returned) else {
+        panic!("not removed");
+    };
     assert_eq!(fingerprint, entry.fingerprint);
     assert!(manager.slot("home").is_none());
     manager.cleaned(token);
@@ -1188,7 +1193,7 @@ fn a_relay_removed_while_its_job_runs_does_not_come_back() {
         .start(entry.clone(), store, super::app::Job::Sync)
         .unwrap();
     let (name, returned) = work();
-    assert_eq!(manager.finished(&name, &returned), None);
+    assert_eq!(manager.finished(&name, &returned), Finished::Done);
     let snap = manager.snapshot("home");
     assert!(!snap.busy);
     assert_eq!(snap.error, Some(LinkError::NoAccessKey.message()));
