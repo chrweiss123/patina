@@ -127,6 +127,7 @@ fn refused(e: &ReplyError) -> String {
         ReplyError::BadCode => tr("The admin code is wrong or used up.").to_owned(),
         ReplyError::Throttled => tr("Too many attempts; try again later.").to_owned(),
         ReplyError::NoTeam => tr("Management is not active at this relay.").to_owned(),
+        ReplyError::Rejected(TeamError::Invalid) => tr("The relay refused the values. If this device's clock is off by more than 10 minutes, set it right and try again.").to_owned(),
         ReplyError::Rejected(e) => rule(*e),
         e => fill(
             tr("The relay refused: {reason}"),

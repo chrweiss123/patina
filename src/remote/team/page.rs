@@ -53,7 +53,6 @@ pub enum Request {
 /// A switch of the team settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingKey {
-    ApprovalRequired,
     MembersCanApprove,
 }
 
@@ -199,7 +198,6 @@ impl State {
                 let (_, snap) = self.snapshot()?;
                 let mut settings: Settings = snap.settings;
                 match key {
-                    SettingKey::ApprovalRequired => settings.approval_required = on,
                     SettingKey::MembersCanApprove => settings.members_can_approve = on,
                 }
                 return act(Action::SetSettings { settings });
@@ -362,7 +360,7 @@ fn activation<'a>(state: &'a State, snap: &Snapshot, rows: &mut Vec<Element<'a, 
         if snap.team {
             tr("Enter an admin code from patina-relay admin-code to become an admin. Every member sees in the log that an admin code was used.")
         } else {
-            tr("Enter the admin code patina-relay init printed. This device becomes the relay's first admin; other devices then need an approval.")
+            tr("Enter the admin code patina-relay init printed. This device becomes the relay's first admin; other devices then need an approval. Approved devices get every feature by default; you can change that below.")
         }
         .to_owned(),
     ));
@@ -523,13 +521,6 @@ fn feature_switches<'a>(member: Option<MemberId>, f: Features) -> Element<'a, Me
 
 fn defaults<'a>(snap: &Snapshot, rows: &mut Vec<Element<'a, Message>>) {
     let s = snap.settings;
-    rows.push(setting(
-        tr("New devices need an approval").to_owned(),
-        Some(tr("Off: the relay admits a device with a valid invitation at once.").to_owned()),
-        switch_with(s.approval_required, |on| {
-            msg(Msg::Setting(SettingKey::ApprovalRequired, on))
-        }),
-    ));
     rows.push(setting(
         tr("Every member may approve devices").to_owned(),
         None,
