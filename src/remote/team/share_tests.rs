@@ -1054,8 +1054,9 @@ fn folder_item_and_member_names_are_hidden_in_presentation_mode() {
 }
 
 /// A sharing job cut short by its time or byte limit says so, translated (what verified is
-/// kept), instead of the untranslated transport error of the step it cut; the library it
-/// brought from verified data stays.
+/// kept): the step it cut reports the limit itself (`LinkError::Limit`), a notice that is no
+/// error gives way to it, and an earlier error of the job is never hidden by it. The library
+/// it brought from verified data stays.
 #[test]
 fn a_sharing_job_cut_by_a_limit_tells_the_limit() {
     use super::ledger::Problem;
@@ -1063,25 +1064,64 @@ fn a_sharing_job_cut_by_a_limit_tells_the_limit() {
     use super::share_app::finished_job;
     use super::transport::Limit;
     use crate::i18n::{set_language, tr, Lang};
+    use crate::remote::paths::client::LinkError;
+    let job = |notice: Option<Notice>| Done {
+        library: Some(Library {
+            seq: 9,
+            ..Library::default()
+        }),
+        notice,
+        ..Done::default()
+    };
     set_language(Lang::De);
     for limit in [Limit::Deadline, Limit::LogBytes] {
-        let done = Done {
-            library: Some(Library {
-                seq: 9,
-                ..Library::default()
-            }),
-            notice: Some(Notice::plain(
-                crate::remote::paths::client::LinkError::Io("stopped".into()).message(),
-                true,
-            )),
-            ..Done::default()
-        };
+        let text = Problem::Limit(limit).message();
+        // The cut step's own error is the translated limit text, as a Problem too.
+        let cut = LinkError::Limit(limit);
+        assert_eq!(cut.message(), text);
+        assert_eq!(Problem::from(cut.clone()), Problem::Limit(limit));
+        assert_eq!(ShareError::from(cut.clone()).message(), text);
+        // That error is not said twice.
+        let done = job(Some(Notice::plain(cut.message(), true)));
         let done = finished_job(Some(done), Some(&Problem::Limit(limit))).unwrap();
-        let notice = done.notice.expect("a notice");
-        assert_eq!(notice.text, Problem::Limit(limit).message());
-        assert!(notice.error);
-        assert!(!notice.text.contains("stopped"), "{}", notice.text);
+        assert_eq!(done.notice.as_ref().map(|n| &n.text), Some(&text));
         assert_eq!(done.library.map(|l| l.seq), Some(9), "the library stays");
+        // A notice that is no error (or none) gives way to the limit.
+        for before in [None, Some(Notice::plain("Gelöscht.".into(), false))] {
+            let done = finished_job(Some(job(before)), Some(&Problem::Limit(limit))).unwrap();
+            let notice = done.notice.unwrap();
+            assert_eq!(notice.text, text);
+            assert!(notice.error);
+        }
+        // An earlier error of the job itself stays first, the limit follows.
+        let bad = ShareError::BadKey.message();
+        let done = job(Some(Notice::plain(bad.clone(), true)));
+        let notice = finished_job(Some(done), Some(&Problem::Limit(limit)))
+            .unwrap()
+            .notice
+            .unwrap();
+        assert!(notice.error);
+        assert!(notice.text.starts_with(&bad), "{}", notice.text);
+        assert!(notice.text.ends_with(&text), "{}", notice.text);
+        // Also with the names of a conflict notice hidden in presentation mode.
+        let conflict = Notice::named(
+            tr("“{name}” was changed by somebody else meanwhile. Nothing was overwritten: yours was stored as “{copy}”."),
+            &[("name", "Kunde-X"), ("copy", "Kunde-X (2)")],
+            true,
+        );
+        let notice = finished_job(Some(job(Some(conflict))), Some(&Problem::Limit(limit)))
+            .unwrap()
+            .notice
+            .unwrap();
+        assert!(notice.text.contains("Kunde-X (2)") && notice.text.ends_with(&text));
+        let masker = crate::present::Masker::new(&[], &[], vec![], vec![]);
+        crate::present_view::set(Some(std::rc::Rc::new(masker)));
+        let shown = notice.shown().to_owned();
+        crate::present_view::set(None);
+        assert!(
+            !shown.contains("Kunde") && shown.ends_with(&text),
+            "{shown}"
+        );
     }
     set_language(Lang::En);
     // Any other problem leaves the job's own notice; no result tells why.

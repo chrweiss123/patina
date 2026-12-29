@@ -327,6 +327,15 @@ impl Notice {
         }
     }
 
+    /// This notice with `more` (which names nothing) added as a further sentence.
+    pub fn then(self, more: &str) -> Self {
+        Self {
+            text: format!("{} {more}", self.text),
+            masked: format!("{} {more}", self.masked),
+            error: self.error,
+        }
+    }
+
     /// The text to show now (presentation mode decides).
     pub fn shown(&self) -> &str {
         if crate::present_view::active() {

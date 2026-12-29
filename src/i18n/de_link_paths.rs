@@ -19,6 +19,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("The relay “{name}” was added.", "Das Relay „{name}“ wurde hinzugefügt."),
     ("The relay “{name}” was removed.", "Das Relay „{name}“ wurde entfernt."),
     (
+        "This relay is still being removed; try again in a moment.",
+        "Dieses Relay wird noch entfernt; versuch es gleich noch einmal.",
+    ),
+    (
+        "This relay is being added right now; try again in a moment.",
+        "Dieses Relay wird gerade hinzugefügt; versuch es gleich noch einmal.",
+    ),
+    (
         "This is not an invitation line of patina-relay.",
         "Das ist keine Einladungszeile von patina-relay.",
     ),

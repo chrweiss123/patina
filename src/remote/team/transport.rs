@@ -19,6 +19,7 @@ use patina_link::team::wire::{Reply, Request};
 use patina_link::AccessKey;
 use patina_relay::client::Client;
 
+use crate::i18n::{fill, tr};
 use crate::remote::paths::client::LinkError;
 use crate::remote::paths::relays::Relay;
 
@@ -55,6 +56,17 @@ pub enum Limit {
     LogBytes,
 }
 
+/// What the user is told when `limit` ended a job (translated).
+pub fn limit_text(limit: Limit) -> String {
+    match limit {
+        Limit::Deadline => tr("The relay did not finish in time, so Patina stopped. Nothing unverified was used, and what verified is kept: the next sync continues there.").to_owned(),
+        Limit::LogBytes => fill(
+            tr("The relay sent more than {mib} MiB of management log at once, so Patina stopped. Nothing unverified was used, and what verified is kept: the next sync continues there."),
+            &[("mib", &(JOB_LOG_BYTES / (1024 * 1024)).to_string())],
+        ),
+    }
+}
+
 /// A transport with a job's limits: requests after the deadline fail, and so does the reply
 /// that brings the log bytes over the cap. [`Bounded::hit_flag`] tells which limit ended the
 /// job.
@@ -85,10 +97,7 @@ impl Bounded {
 
     fn stop(&mut self, limit: Limit) -> LinkError {
         self.hit.set(Some(limit));
-        LinkError::Io(match limit {
-            Limit::Deadline => "stopped at the job's time limit".into(),
-            Limit::LogBytes => "stopped: too much management log at once".into(),
-        })
+        LinkError::Limit(limit)
     }
 }
 
