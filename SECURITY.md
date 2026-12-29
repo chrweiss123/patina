@@ -1580,7 +1580,9 @@ client's **checked set** is:
   signature by its device key over the relay, its member id and its storage
   key, and only a peer that pinned that device key at pairing can check it.
 
-Nobody confirms devices for others. Whoever creates a folder makes its key.
+Nobody confirms devices for others. Whoever creates a folder makes its key;
+a subfolder only a member that counts in the parent creates (the relay
+refuses others), because to the parent's readers it is part of that folder.
 Per folder, the log also says who **counts** there, the same for every
 client: the creator from the creation, and a member once a *different*
 member that counts wraps it a key of an epoch that counts (an epoch counts
@@ -1600,7 +1602,8 @@ and not opened.
 **The first admin**, made with the admin code, is an Admin like any other at
 the relay, and that alone gives it no keys and no say over keys. It can
 create folders of its own; it gets into other members' folders only when a
-member that paired with it confirms it there. An epoch it starts in
+member that paired with it confirms it there. It cannot create a subfolder
+in a folder where it does not count either. An epoch it starts in
 somebody else's folder, also one it wraps for members, does not count: no
 client uses that key or wraps a key for it because of it. Pairing two of your own
 devices gives the second one your folders (after your click), not other
@@ -1657,7 +1660,10 @@ people's. The steps are in
   code; rights; an epoch the operator, the member itself or another member
   that does not count starts for it): it gets the folder's keys again only
   after a new "Confirm device" by a device that checked it and counts there.
-  Objects it wrote under a key it got before the loss stay unverified.
+  Objects it wrote under a key it got before the loss stay unverified. A
+  relay that withholds or reorders entries cannot turn an honest client's
+  older decision into such a key: every wrap is checked again on the state
+  it is finally signed on (see "Keys only after a confirmation").
 
 ### How the team is protected
 
@@ -1705,6 +1711,11 @@ people's. The steps are in
   epoch started by a member that counts is used, and only a client that
   counts in a folder starts one there. A cached key is checked again against
   its wrapper on every use, so unpairing takes effect without a restart.
+  Every wrap is checked again on each state it is signed on (also after a
+  `Stale` answer, when the log moved): the recipient is Active, reads the
+  folder, is in the checked set, lost no read access there since the list
+  was made (for "Confirm device": since the state the page showed) and, in
+  a rekey or re-wrap, still counts. A recipient that fails gets nothing.
 - **Objects and names.** XChaCha20-Poly1305 with a random 192-bit nonce per
   encryption and per-folder keys from HKDF-SHA-512; the associated data binds
   folder, object, version, epoch and writer, and the writer signs the whole
