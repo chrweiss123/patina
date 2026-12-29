@@ -1,0 +1,516 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The verified team log of one relay and everything that changes it: [`Ledger`] (verified
+//! entries, the folded [`State`], the local cache), [`Slot`] (a relay's ledger plus what the
+//! last sync saw), [`sync`] and [`act`].
+//!
+//! **Verification.** Every entry the relay sends is applied with [`State::apply`] (both
+//! signatures, the hash chain, every rule) to a copy of the state; only when a whole page
+//! verified is it taken over. The genesis hash is pinned on first sight and the newest head
+//! after every sync (keyring, `keys.rs`): another genesis, a shorter log or a fork is a hard
+//! error and nothing is applied.
+//!
+//! **Changes.** [`act`] signs a [`Proposal`] with the device's access key on the head it just
+//! verified and sends `Append`; a `Stale` answer (somebody else appended first) means sync and
+//! sign again, at most [`MAX_TRIES`] times.
+
+use std::path::{Path, PathBuf};
+
+use patina_link::kem::KemSecretKey;
+use patina_link::sign::VerifyingKey;
+use patina_link::team::wire::{Membership, PendingDevice, Reply, ReplyError, Request, StatusReply};
+use patina_link::team::{
+    Action, AdminCode, ApplyContext, Entry, Features, Hash, MemberId, Proposal, Settings, State,
+    TeamError, MAX_ENTRY_LEN,
+};
+use patina_link::AccessKey;
+use zeroize::Zeroizing;
+
+use super::keys::{TeamItem, TeamKeys};
+use super::transport::Transport;
+use crate::i18n::{fill, tr};
+use crate::remote::paths::client::LinkError;
+use crate::remote::paths::relays::RelayFingerprint;
+
+/// How often an action is signed again after `Stale` answers.
+pub const MAX_TRIES: usize = 3;
+/// The size budget of one log page asked for.
+const PAGE_BYTES: u32 = 100 * 1024;
+/// The most log pages one sync fetches (a runaway relay cannot keep it busy forever).
+const MAX_PAGES: usize = 10_000;
+/// The beginning of a cache file.
+const CACHE_MAGIC: &[u8] = b"PATINA-TEAM-CACHE-1\0";
+/// The largest cache file read (256 MiB, like the relay's own log cap).
+const MAX_CACHE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Why a sync or an action failed (shown to the user as [`Problem::message`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// The connection failed or the relay refused it (blocked, pending, protocol version …).
+    Link(LinkError),
+    /// The keyring could not be read or written.
+    Keyring(String),
+    /// The relay's log does not verify (signature, chain or rule): nothing was applied.
+    Verify(TeamError),
+    /// The relay shows another genesis than the pinned one.
+    GenesisChanged,
+    /// The relay shows a shorter log or a fork of the one verified before.
+    Rollback,
+    /// The relay answered something the request does not allow.
+    Protocol,
+    /// The relay refused the request.
+    Refused(ReplyError),
+    /// Our own check refused the action before sending it.
+    Rule(TeamError),
+    /// Still `Stale` after [`MAX_TRIES`].
+    Stale,
+    /// The admin code is not one (wrong length or characters).
+    BadCodeFormat,
+}
+
+impl From<LinkError> for Problem {
+    fn from(e: LinkError) -> Self {
+        Problem::Link(e)
+    }
+}
+
+impl Problem {
+    /// For the page (translated).
+    pub fn message(&self) -> String {
+        match self {
+            Problem::Link(e) => e.message(),
+            Problem::Keyring(e) => e.clone(),
+            Problem::Verify(e) => fill(
+                tr("The relay's management log does not verify ({error}); nothing of it was used."),
+                &[("error", &e.to_string())],
+            ),
+            Problem::GenesisChanged => tr("The relay shows a different management log than the one pinned for it (another genesis). Nothing was used; ask the relay's operator.").to_owned(),
+            Problem::Rollback => tr("The relay shows an older or forked management log than the one verified before. Nothing was used.").to_owned(),
+            Problem::Protocol => tr("The relay broke the protocol.").to_owned(),
+            Problem::Refused(e) => refused(e),
+            Problem::Rule(e) => rule(*e),
+            Problem::Stale => tr("The log kept changing while signing; try again.").to_owned(),
+            Problem::BadCodeFormat => tr("This is not an admin code: 25 letters and digits, as patina-relay printed it.").to_owned(),
+        }
+    }
+}
+
+fn rule(e: TeamError) -> String {
+    match e {
+        TeamError::NotAuthorized => tr("Not authorized: your role does not allow this.").to_owned(),
+        TeamError::NotActive => tr("This device is not an active member of the relay.").to_owned(),
+        TeamError::LastAdmin => {
+            tr("The last admin cannot be demoted, blocked or removed.").to_owned()
+        }
+        TeamError::NoChange => tr("That changes nothing.").to_owned(),
+        e => fill(
+            tr("Refused by the rules: {error}"),
+            &[("error", &e.to_string())],
+        ),
+    }
+}
+
+fn refused(e: &ReplyError) -> String {
+    match e {
+        ReplyError::NotAuthorized => {
+            tr("Not authorized: your role does not allow this.").to_owned()
+        }
+        ReplyError::Blocked => tr("This device's access key is blocked at this relay.").to_owned(),
+        ReplyError::Pending => {
+            tr("This device waits for approval by the relay's admins.").to_owned()
+        }
+        ReplyError::NotActive => tr("This device is not an active member of the relay.").to_owned(),
+        ReplyError::Stale { .. } => {
+            tr("The log kept changing while signing; try again.").to_owned()
+        }
+        ReplyError::BadCode => tr("The admin code is wrong or used up.").to_owned(),
+        ReplyError::Throttled => tr("Too many attempts; try again later.").to_owned(),
+        ReplyError::NoTeam => tr("Management is not active at this relay.").to_owned(),
+        ReplyError::Rejected(e) => rule(*e),
+        e => fill(
+            tr("The relay refused: {reason}"),
+            &[("reason", &format!("{e:?}"))],
+        ),
+    }
+}
+
+/// The verified log of one relay.
+#[derive(Clone)]
+pub struct Ledger {
+    entries: Vec<Entry>,
+    state: State,
+}
+
+impl Ledger {
+    /// The empty log of the relay with this identity key.
+    pub fn new(relay_key: &VerifyingKey) -> Self {
+        Self {
+            entries: Vec::new(),
+            state: State::new(relay_key),
+        }
+    }
+
+    /// The folded state at the head.
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+
+    /// The verified entries, oldest first.
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    pub fn relay_key(&self) -> &VerifyingKey {
+        self.state.relay_key()
+    }
+
+    /// Whether the log passes through `pin` = `(next_seq, head)` (a shorter log or a fork does
+    /// not).
+    fn passes(&self, pin: (u64, Hash)) -> bool {
+        match pin.0 {
+            0 => true,
+            n => usize::try_from(n - 1)
+                .ok()
+                .and_then(|i| self.entries.get(i))
+                .is_some_and(|e| e.hash() == pin.1),
+        }
+    }
+
+    /// The cache file's bytes: the relay key, then each entry with its length.
+    fn encode(&self) -> Vec<u8> {
+        let mut out = CACHE_MAGIC.to_vec();
+        out.extend_from_slice(self.relay_key().as_bytes());
+        for e in &self.entries {
+            let bytes = e.encode();
+            out.extend_from_slice(&u32::try_from(bytes.len()).unwrap_or(0).to_be_bytes());
+            out.extend_from_slice(&bytes);
+        }
+        out
+    }
+
+    /// Reads and verifies a cache file of the relay with this key; `None` for anything that
+    /// does not verify (the log is fetched again then).
+    fn decode(bytes: &[u8], relay_key: &VerifyingKey) -> Option<Self> {
+        let rest = bytes.strip_prefix(CACHE_MAGIC)?;
+        let key_len = relay_key.as_bytes().len();
+        if rest.get(..key_len)? != relay_key.as_bytes() {
+            return None;
+        }
+        let mut rest = &rest[key_len..];
+        let mut ledger = Self::new(relay_key);
+        while !rest.is_empty() {
+            let len = u32::from_be_bytes(rest.get(..4)?.try_into().ok()?) as usize;
+            if len > MAX_ENTRY_LEN {
+                return None;
+            }
+            let entry = Entry::decode(rest.get(4..4 + len)?).ok()?;
+            ledger.state.apply(&entry, ApplyContext::CLIENT).ok()?;
+            ledger.entries.push(entry);
+            rest = &rest[4 + len..];
+        }
+        Some(ledger)
+    }
+}
+
+/// The cache file of a relay in `dir`.
+pub fn cache_path(dir: &Path, relay: &RelayFingerprint) -> PathBuf {
+    let name: String = relay.as_str().chars().filter(|c| *c != ':').collect();
+    dir.join(format!("{name}.log"))
+}
+
+fn load_cache(dir: &Path, relay: &RelayFingerprint, key: &VerifyingKey) -> Option<Ledger> {
+    use std::io::Read;
+    let file = std::fs::File::open(cache_path(dir, relay)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_CACHE_BYTES).read_to_end(&mut bytes).ok()?;
+    Ledger::decode(&bytes, key)
+}
+
+fn save_cache(dir: &Path, relay: &RelayFingerprint, ledger: &Ledger) {
+    use std::io::Write;
+    let bytes = ledger.encode();
+    // A cache that cannot be written is fetched again next time: not worth an error.
+    let _ = crate::config::write_atomic(&cache_path(dir, relay), |f| f.write_all(&bytes));
+}
+
+/// What one relay's management looks like after the last sync.
+#[derive(Clone, Default)]
+pub struct Slot {
+    /// The verified log (once connected or loaded from the cache).
+    pub ledger: Option<Ledger>,
+    /// What the relay said about this device.
+    pub status: Option<StatusReply>,
+    /// The approval queue (approvers only).
+    pub pending: Vec<PendingDevice>,
+    /// This device's member id at the relay.
+    pub me: Option<MemberId>,
+    /// The genesis pinned for the relay.
+    pub genesis: Option<Hash>,
+    /// The last problem (cleared by a successful sync).
+    pub problem: Option<Problem>,
+    /// A sync or action is running.
+    pub busy: bool,
+}
+
+/// What a sync or an action needs besides the connection.
+pub struct Context<'a> {
+    pub relay: &'a RelayFingerprint,
+    pub access_key: &'a AccessKey,
+    pub keys: &'a dyn TeamKeys,
+    /// The folder of the cache files (`None`: no cache).
+    pub cache: Option<&'a Path>,
+    /// Unix seconds.
+    pub now: u64,
+    /// The keyring may ask to be unlocked (after a click).
+    pub ask: bool,
+}
+
+impl Context<'_> {
+    fn me(&self) -> MemberId {
+        MemberId(self.access_key.verifier())
+    }
+
+    fn item(&self) -> Result<TeamItem, Problem> {
+        self.keys
+            .get(self.relay, self.ask)
+            .map_err(|e| Problem::Keyring(e.message()))
+    }
+
+    fn set_item(&self, item: &TeamItem) -> Result<(), Problem> {
+        self.keys
+            .set(self.relay, item)
+            .map_err(|e| Problem::Keyring(e.message()))
+    }
+}
+
+/// Fetches the status, the new log entries (verified) and, for approvers, the queue.
+/// On any error nothing of the log is taken over.
+pub fn refresh(slot: &mut Slot, link: &mut dyn Transport, ctx: &Context) -> Result<(), Problem> {
+    let relay_key = link.relay_key().clone();
+    if patina_relay::identity::fingerprint(&relay_key) != ctx.relay.as_str() {
+        return Err(LinkError::Identity.into());
+    }
+    let mut ledger = match slot.ledger.take() {
+        Some(l) if l.relay_key() == &relay_key => l,
+        _ => ctx
+            .cache
+            .and_then(|dir| load_cache(dir, ctx.relay, &relay_key))
+            .unwrap_or_else(|| Ledger::new(&relay_key)),
+    };
+    let result = fetch(&mut ledger, link, ctx);
+    let status = match result {
+        Ok(status) => status,
+        Err(e) => {
+            // The verified part stays as it was.
+            slot.ledger = Some(ledger);
+            return Err(e);
+        }
+    };
+    slot.me = Some(ctx.me());
+    slot.genesis = ledger.state.genesis_hash();
+    let approver = status.team && ledger.state.can_approve(&ctx.me());
+    slot.ledger = Some(ledger);
+    slot.pending = if approver {
+        match link.request(&Request::Pending)? {
+            Reply::PendingList(list) => list,
+            Reply::Error(ReplyError::NotAuthorized) => Vec::new(),
+            Reply::Error(e) => return Err(Problem::Refused(e)),
+            _ => return Err(Problem::Protocol),
+        }
+    } else {
+        Vec::new()
+    };
+    slot.status = Some(status);
+    Ok(())
+}
+
+/// The log part of [`refresh`]: on success `ledger` is at the relay's head.
+fn fetch(
+    ledger: &mut Ledger,
+    link: &mut dyn Transport,
+    ctx: &Context,
+) -> Result<StatusReply, Problem> {
+    let status = match link.request(&Request::Status)? {
+        Reply::Status(s) => s,
+        Reply::Error(e) => return Err(Problem::Refused(e)),
+        _ => return Err(Problem::Protocol),
+    };
+    let mut item = ctx.item()?;
+    let local = ledger.state.next_seq();
+    if !status.team {
+        if local > 0 || item.genesis.is_some() {
+            return Err(Problem::Rollback);
+        }
+        return Ok(status);
+    }
+    if status.next_seq < local {
+        return Err(Problem::Rollback);
+    }
+    let mut state = ledger.state.clone();
+    let mut new = Vec::new();
+    for _ in 0..MAX_PAGES {
+        if state.next_seq() >= status.next_seq {
+            break;
+        }
+        let (entries, more) = match link.request(&Request::GetLog {
+            from_seq: state.next_seq(),
+            max_bytes: PAGE_BYTES,
+        })? {
+            Reply::LogPage { entries, more } => (entries, more),
+            Reply::Error(e) => return Err(Problem::Refused(e)),
+            _ => return Err(Problem::Protocol),
+        };
+        if entries.is_empty() {
+            return Err(Problem::Protocol);
+        }
+        for e in entries {
+            state
+                .apply(&e, ApplyContext::CLIENT)
+                .map_err(Problem::Verify)?;
+            new.push(e);
+        }
+        if !more {
+            break;
+        }
+    }
+    if state.next_seq() < status.next_seq {
+        return Err(Problem::Protocol);
+    }
+    let genesis = state.genesis_hash().ok_or(Problem::Protocol)?;
+    match item.genesis {
+        Some(pinned) if pinned != genesis => return Err(Problem::GenesisChanged),
+        _ => {}
+    }
+    let mut candidate = Ledger {
+        entries: std::mem::take(&mut ledger.entries),
+        state,
+    };
+    candidate.entries.extend(new);
+    if let Some(pin) = item.head {
+        if !candidate.passes(pin) {
+            ledger.entries = std::mem::take(&mut candidate.entries);
+            ledger.entries.truncate(local as usize);
+            return Err(Problem::Rollback);
+        }
+    }
+    let head = (candidate.state.next_seq(), candidate.state.head());
+    let changed = candidate.state.next_seq() != local;
+    *ledger = candidate;
+    if changed {
+        if let Some(dir) = ctx.cache {
+            save_cache(dir, ctx.relay, ledger);
+        }
+    }
+    if item.genesis != Some(genesis) || item.head.is_none_or(|h| h.0 < head.0) {
+        item.genesis = Some(genesis);
+        item.head = Some(head);
+        ctx.set_item(&item)?;
+    }
+    Ok(status)
+}
+
+/// [`refresh`], then publishes this device's storage key once it is an Active member without
+/// it (the key is made and kept in the keyring on first need).
+pub fn sync(slot: &mut Slot, link: &mut dyn Transport, ctx: &Context) -> Result<(), Problem> {
+    refresh(slot, link, ctx)?;
+    let me = ctx.me();
+    let active = slot
+        .status
+        .as_ref()
+        .is_some_and(|s| s.membership == Membership::Active);
+    if !active {
+        return Ok(());
+    }
+    let public = storage_key(ctx)?.public_key();
+    let published = slot
+        .ledger
+        .as_ref()
+        .and_then(|l| l.state.storage_key_of(&me))
+        .is_some_and(|k| k.as_bytes() == public.as_bytes());
+    if published {
+        return Ok(());
+    }
+    act(
+        slot,
+        link,
+        ctx,
+        Action::StorageKey { kem_public: public },
+        None,
+    )
+}
+
+/// This device's storage key at the relay, made (and kept) on first use.
+pub fn storage_key(ctx: &Context) -> Result<KemSecretKey, Problem> {
+    let mut item = ctx.item()?;
+    if let Some(key) = item.storage_key() {
+        return Ok(key);
+    }
+    let key = KemSecretKey::generate().map_err(|_| Problem::Protocol)?;
+    item.storage_seed = Some(Zeroizing::new(*key.seed()));
+    ctx.set_item(&item)?;
+    Ok(key)
+}
+
+/// Signs `action` on the verified head and appends it; `Stale` → sync and sign again.
+/// `admin_code` only for `Genesis` and `AdminByCode`.
+pub fn act(
+    slot: &mut Slot,
+    link: &mut dyn Transport,
+    ctx: &Context,
+    action: Action,
+    admin_code: Option<AdminCode>,
+) -> Result<(), Problem> {
+    for _ in 0..MAX_TRIES {
+        refresh(slot, link, ctx)?;
+        let ledger = slot.ledger.as_ref().ok_or(Problem::Protocol)?;
+        let state = ledger.state();
+        let proposal = Proposal::sign_as_actor(
+            ctx.access_key,
+            state.relay_fp(),
+            state.next_seq(),
+            state.head(),
+            ctx.now,
+            action.clone(),
+        )
+        .map_err(|_| Problem::Protocol)?;
+        let local = ApplyContext {
+            relay_authorized: admin_code.is_some(),
+        };
+        state.check(&proposal, local).map_err(Problem::Rule)?;
+        match link.request(&Request::Append {
+            proposal,
+            admin_code: admin_code.clone(),
+        })? {
+            Reply::Appended { .. } => return refresh(slot, link, ctx),
+            Reply::Error(ReplyError::Stale { .. }) => continue,
+            Reply::Error(e) => return Err(Problem::Refused(e)),
+            _ => return Err(Problem::Protocol),
+        }
+    }
+    Err(Problem::Stale)
+}
+
+/// Activates management with an admin code: `Genesis` on a relay without a team (this device
+/// becomes its first Admin; approved devices get every feature by default), else
+/// `AdminByCode` (visible to every member).
+pub fn activate(
+    slot: &mut Slot,
+    link: &mut dyn Transport,
+    ctx: &Context,
+    code: &str,
+) -> Result<(), Problem> {
+    let code = AdminCode::parse(code).ok_or(Problem::BadCodeFormat)?;
+    refresh(slot, link, ctx)?;
+    let team = slot.status.as_ref().is_some_and(|s| s.team);
+    let action = if team {
+        Action::AdminByCode
+    } else {
+        Action::Genesis {
+            settings: Settings {
+                default_features: Features::ALL,
+                ..Settings::default()
+            },
+        }
+    };
+    act(slot, link, ctx, action, Some(code))?;
+    sync(slot, link, ctx)
+}

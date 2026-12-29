@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The state of one relay's management as the settings page shows it: [`Snapshot`], made from
+//! a [`Slot`] after each sync. Members and waiting devices are identified by their access key
+//! verifier: a short fingerprint plus the name from the log (`Approve { name }`); this
+//! device is "this device".
+
+use patina_link::team::wire::{Membership, PendingDevice};
+use patina_link::team::{Action, Entry, Features, MemberId, Role, Settings, State, Status};
+use patina_relay::codes::hex;
+
+use super::ledger::Slot;
+use crate::i18n::{fill, tr};
+
+/// A member as listed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberRow {
+    pub id: MemberId,
+    /// The short fingerprint (16 hex digits).
+    pub short: String,
+    /// The name from the approval (empty for Admins by code and the first Admin).
+    pub name: String,
+    pub role: Role,
+    pub status: Status,
+    /// The member's own override (`None`: the default).
+    pub features: Option<Features>,
+    /// What it has in effect.
+    pub effective: Features,
+    /// This device.
+    pub me: bool,
+    /// Made Admin with the relay's admin code (the operator can do this).
+    pub by_code: bool,
+    /// Published a storage key.
+    pub storage_key: bool,
+}
+
+/// A device in the approval queue.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingRow {
+    pub id: MemberId,
+    pub short: String,
+    pub name: String,
+    pub since: u64,
+}
+
+/// An invitation the log recorded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InviteRow {
+    pub id: [u8; 8],
+    pub name: String,
+    pub expires: u64,
+    pub uses: u32,
+    pub withdrawn: bool,
+}
+
+/// One readable row of the verified log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogRow {
+    pub seq: u64,
+    pub time: u64,
+    /// Who did it (name or short fingerprint; "this device").
+    pub actor: String,
+    /// What happened (translated).
+    pub text: String,
+}
+
+/// One relay's management for the page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    /// The relay has a team (management is active).
+    pub team: bool,
+    /// Synced at least once.
+    pub known: bool,
+    pub membership: Option<Membership>,
+    pub role: Option<Role>,
+    pub features: Features,
+    /// This device's short fingerprint.
+    pub me: String,
+    pub members: Vec<MemberRow>,
+    pub pending: Vec<PendingRow>,
+    pub invites: Vec<InviteRow>,
+    pub settings: Settings,
+    /// Newest first.
+    pub log: Vec<LogRow>,
+    /// The pinned genesis as a fingerprint (groups of four hex digits, first 32 bytes).
+    pub genesis: Option<String>,
+    /// The last problem, translated.
+    pub error: Option<String>,
+    pub busy: bool,
+}
+
+impl Snapshot {
+    /// Whether the management part (queue, devices, settings, log) is shown: Admins and
+    /// Approvers only.
+    pub fn manages(&self) -> bool {
+        self.team
+            && self.membership == Some(Membership::Active)
+            && matches!(self.role, Some(Role::Admin | Role::Approver))
+    }
+
+    /// Admin only: roles, features, settings, invitations.
+    pub fn admin(&self) -> bool {
+        self.manages() && self.role == Some(Role::Admin)
+    }
+
+    /// Made from the slot after a sync.
+    pub fn of(slot: &Slot) -> Self {
+        let mut snap = Snapshot {
+            busy: slot.busy,
+            error: slot.problem.as_ref().map(|p| p.message()),
+            genesis: slot.genesis.map(|g| fingerprint(&g)),
+            ..Snapshot::default()
+        };
+        let me = slot.me;
+        snap.me = me.map(|m| m.short()).unwrap_or_default();
+        if let Some(status) = &slot.status {
+            snap.known = true;
+            snap.team = status.team;
+            snap.membership = Some(status.membership);
+            snap.role = status.role;
+            snap.features = status.features;
+        }
+        let Some(ledger) = &slot.ledger else {
+            return snap;
+        };
+        let state = ledger.state();
+        snap.settings = *state.settings();
+        snap.members = state
+            .members()
+            .iter()
+            .filter(|(_, m)| m.status != Status::Removed)
+            .map(|(id, m)| MemberRow {
+                id: *id,
+                short: id.short(),
+                name: m.name.clone(),
+                role: m.role,
+                status: m.status,
+                features: m.features,
+                effective: state.features_of(id),
+                me: Some(*id) == me,
+                by_code: m.admin_by_code.is_some(),
+                storage_key: m.storage_key.is_some(),
+            })
+            .collect();
+        snap.pending = slot.pending.iter().map(pending_row).collect();
+        snap.invites = state
+            .invites()
+            .iter()
+            .map(|(id, i)| InviteRow {
+                id: *id,
+                name: i.name.clone(),
+                expires: i.expires,
+                uses: i.uses,
+                withdrawn: i.withdrawn,
+            })
+            .collect();
+        snap.log = ledger
+            .entries()
+            .iter()
+            .rev()
+            .map(|e| log_row(state, e, me))
+            .collect();
+        snap
+    }
+}
+
+fn pending_row(p: &PendingDevice) -> PendingRow {
+    PendingRow {
+        id: p.member,
+        short: p.member.short(),
+        name: p.name.clone(),
+        since: p.since,
+    }
+}
+
+/// The first 32 bytes of a hash in groups of four hex digits (as relay fingerprints are shown).
+pub fn fingerprint(hash: &[u8; 48]) -> String {
+    hash[..32].chunks(2).map(hex).collect::<Vec<_>>().join(":")
+}
+
+/// A member as named in texts: "this device", its name with the short fingerprint, or the
+/// short fingerprint alone.
+pub fn who(state: &State, id: &MemberId, me: Option<MemberId>) -> String {
+    if Some(*id) == me {
+        return tr("this device").to_owned();
+    }
+    match state.member(id).map(|m| m.name.as_str()) {
+        Some(name) if !name.is_empty() => format!("{name} ({})", id.short()),
+        _ => id.short(),
+    }
+}
+
+/// The name of a role (translated).
+pub fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::Admin => tr("Admin"),
+        Role::Approver => tr("Approver"),
+        Role::Member => tr("Member"),
+    }
+}
+
+/// Features as a short list (translated): "remote access, session sharing, sharing".
+pub fn features_text(f: Features) -> String {
+    let mut parts = Vec::new();
+    if f.contains(Features::REMOTE) {
+        parts.push(tr("remote access"));
+    }
+    if f.contains(Features::SHARE_SESSION) {
+        parts.push(tr("session sharing"));
+    }
+    if f.contains(Features::SHARE_STORAGE) {
+        parts.push(tr("sharing"));
+    }
+    if parts.is_empty() {
+        tr("no features").to_owned()
+    } else {
+        parts.join(", ")
+    }
+}
+
+/// A readable row of the log (names as the state at the head knows them).
+fn log_row(state: &State, e: &Entry, me: Option<MemberId>) -> LogRow {
+    let w = |id: &MemberId| who(state, id, me);
+    let text = match &e.action {
+        Action::Genesis { .. } => tr("activated management (first admin)").to_owned(),
+        Action::AdminByCode => {
+            tr("became admin with the relay's admin code (issued by the operator)").to_owned()
+        }
+        Action::Approve { member, name } => fill(
+            tr("approved {who} as “{name}”"),
+            &[("who", &member.short()), ("name", name)],
+        ),
+        Action::SetRole { member, role } => fill(
+            tr("made {who} {role}"),
+            &[("who", &w(member)), ("role", role_name(*role))],
+        ),
+        Action::Block { member } => fill(tr("blocked {who}"), &[("who", &w(member))]),
+        Action::Unblock { member } => fill(tr("unblocked {who}"), &[("who", &w(member))]),
+        Action::Remove { member } => fill(tr("removed {who}"), &[("who", &w(member))]),
+        Action::SetFeatures {
+            member: Some(member),
+            features,
+        } => fill(
+            tr("set the features of {who}: {features}"),
+            &[
+                ("who", &w(member)),
+                (
+                    "features",
+                    &features.map_or_else(|| tr("default").to_owned(), features_text),
+                ),
+            ],
+        ),
+        Action::SetFeatures {
+            member: None,
+            features,
+        } => fill(
+            tr("set the default features: {features}"),
+            &[(
+                "features",
+                &features_text(features.unwrap_or(Features::NONE)),
+            )],
+        ),
+        Action::SetSettings { .. } => tr("changed the settings").to_owned(),
+        Action::Invite { name, .. } => fill(tr("invited “{name}”"), &[("name", name)]),
+        Action::Withdraw { id } => fill(tr("withdrew the invitation {id}"), &[("id", &hex(id))]),
+        Action::StorageKey { .. } => tr("published its storage key").to_owned(),
+        Action::Folder { .. } => tr("created or renamed a shared folder").to_owned(),
+        Action::Rights { member, .. } => fill(
+            tr("changed the folder rights of {who}"),
+            &[("who", &w(member))],
+        ),
+        Action::FolderKey { recipient, .. } => fill(
+            tr("handed a folder key to {who}"),
+            &[("who", &w(recipient))],
+        ),
+    };
+    LogRow {
+        seq: e.seq,
+        time: e.time,
+        actor: w(&e.actor_id()),
+        text,
+    }
+}
