@@ -75,6 +75,6 @@ A plugin with the right **IOC lookup** (`ioc.enrich`, plugin API 6) adds a **Loo
 …** button to the card. Nothing is sent until you click it, and then only the ticked values
 (at most 50) go to that plugin. The plugin answers per value with a verdict (malicious,
 suspicious, harmless or unknown), a short text and a link; Patina shows them under the
-value. A link opens only when you click **Open link**, and only an `https` link that passes
-Patina's link checks is shown. An answer that names a value that was not sent, or breaks
+value. A link opens only when you click its button, which names the host it leads to;
+only an `https` link that passes Patina's link checks (and holds no user name) is shown. An answer that names a value that was not sent, or breaks
 the format, is refused as a whole. See [Plugins](plugins.md) for granting rights.

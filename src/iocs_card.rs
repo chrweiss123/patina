@@ -350,9 +350,11 @@ fn value_row<'a>(state: &'a State, index: usize, ioc: &'a Ioc) -> Element<'a, Ms
                 .wrapping(text::Wrapping::None),
         );
     }
-    if enrichment.link.is_some() {
+    if let Some(link) = &enrichment.link {
+        // The host it leads to, so the user sees where before the click.
+        let host = crate::urlhost::host_of(link).unwrap_or_default();
         said = said.push(control(
-            tr("Open link").to_owned(),
+            fill(tr("Open {host}"), &[("host", &host)]),
             ButtonKind::Ghost,
             Some(Msg::OpenLink(ioc.value.clone())),
         ));

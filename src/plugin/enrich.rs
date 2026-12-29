@@ -116,11 +116,13 @@ fn invalid(what: &'static str) -> OutputError {
 }
 
 /// Whether `link` may be shown and opened: an `https` web link that `links::validate_link`
-/// takes.
+/// takes, without user information (`https://intel.example.com@evil.example/` would hide where
+/// it leads; the card names the host it opens).
 pub fn link_ok(link: &str) -> bool {
     link.get(..8)
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
         && crate::links::validate_link(link).is_ok()
+        && crate::urlhost::split(link).userinfo.is_empty()
 }
 
 /// Reads a plugin's answer to an `enrich` call that carried `sent` (the values). An answer
@@ -226,6 +228,7 @@ mod tests {
             r#"{"enrich":[{"value":"192.0.2.1","link":"https://intel.example.com/a b"}]}"#,
             r#"{"enrich":[{"value":"192.0.2.1","link":"https://intel.example.com/\u202e"}]}"#,
             r#"{"enrich":[{"value":"192.0.2.1","link":"file:///etc/passwd"}]}"#,
+            r#"{"enrich":[{"value":"192.0.2.1","link":"https://intel.example.com@evil.example.net/"}]}"#,
             r#"{"enrich":[{"value":"192.0.2.1"},{"value":"evil.example.com"},{"value":"x"}]}"#,
             r#"{"error":7}"#,
         ] {

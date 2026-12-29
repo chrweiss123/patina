@@ -177,7 +177,7 @@ and then answers:
 | `value` | exactly a value of the call, each at most once |
 | `verdict` | `malicious`, `suspicious`, `harmless` or `unknown` (default) |
 | `text` | one line of plain text, shown cut to 120 characters |
-| `link` | an `https` link that Patina would open from the terminal too; opened only on the user's click |
+| `link` | an `https` link that Patina would open from the terminal too, without user information (`user@`); its button names the host; opened only on the user's click |
 
 An item with an unknown key or verdict, a value that was not sent, or a link that is not
 allowed refuses the whole answer (it counts as the plugin's failure). `{"error":"…"}` is

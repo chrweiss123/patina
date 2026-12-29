@@ -25,7 +25,7 @@
 //! At most [`MAX_TEXT`] bytes are scanned (the newest part is kept by the caller), at most
 //! [`MAX_IOCS`] different values kept, and values longer than [`MAX_VALUE`] characters skipped.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use crate::loghl::detect;
@@ -401,13 +401,17 @@ fn host_kind(host: &str) -> Option<(Kind, String)> {
 /// The matches of one line, ordered, without overlaps (stronger kinds first: URL, e-mail,
 /// IPv6, IPv4, hash, domain), and the hosts of its URLs.
 fn line_matches(chars: &[char]) -> Vec<(Range<usize>, Kind)> {
-    let mut taken: Vec<(Range<usize>, Kind)> = Vec::new();
-    let add = |range: Range<usize>, kind: Kind, taken: &mut Vec<(Range<usize>, Kind)>| {
+    // By start; the ranges in it never overlap, so their ends are sorted too and the one that
+    // starts last before a new range ends is the only one that can overlap it (a line with
+    // thousands of matches stays fast).
+    let mut taken: BTreeMap<usize, (usize, Kind)> = BTreeMap::new();
+    let add = |range: Range<usize>, kind: Kind, taken: &mut BTreeMap<usize, (usize, Kind)>| {
         let overlaps = taken
-            .iter()
-            .any(|(r, _)| r.start < range.end && range.start < r.end);
-        if !overlaps {
-            taken.push((range, kind));
+            .range(..range.end)
+            .next_back()
+            .is_some_and(|(_, (end, _))| *end > range.start);
+        if !overlaps && !range.is_empty() {
+            taken.insert(range.start, (range.end, kind));
         }
     };
     for range in crate::links::find_url_ranges(chars) {
@@ -428,8 +432,10 @@ fn line_matches(chars: &[char]) -> Vec<(Range<usize>, Kind)> {
     for range in find_domains(chars) {
         add(range, Kind::Domain, &mut taken);
     }
-    taken.sort_by_key(|(range, _)| range.start);
     taken
+        .into_iter()
+        .map(|(start, (end, kind))| (start..end, kind))
+        .collect()
 }
 
 /// The values of one line in order: each match, and after a URL its host.
@@ -453,6 +459,24 @@ fn line_values(chars: &[char]) -> Vec<(Kind, String)> {
     values
 }
 
+/// `line` in pieces of at most [`MAX_LINE`] characters, each cut after a blank where there is
+/// one in its last [`MAX_VALUE`] characters (so a value is not cut into a different one).
+fn pieces(line: &[char]) -> Vec<&[char]> {
+    let mut out = Vec::new();
+    let mut rest = line;
+    while rest.len() > MAX_LINE {
+        let at = (MAX_LINE - MAX_VALUE..MAX_LINE)
+            .rev()
+            .find(|at| rest[*at].is_whitespace())
+            .map_or(MAX_LINE, |at| at + 1);
+        let (piece, tail) = rest.split_at(at);
+        out.push(piece);
+        rest = tail;
+    }
+    out.push(rest);
+    out
+}
+
 /// The IOCs in `text`, refanged first, with their counts (see the module documentation).
 pub fn find(text: &str) -> Found {
     let cut_text = text.len() > MAX_TEXT;
@@ -465,7 +489,7 @@ pub fn find(text: &str) -> Found {
     let mut index: HashMap<(Kind, String), usize> = HashMap::new();
     for line in text.lines() {
         let chars: Vec<char> = line.chars().collect();
-        for piece in chars.chunks(MAX_LINE) {
+        for piece in pieces(&chars) {
             for (kind, value) in line_values(piece) {
                 match index.get(&(kind, value.clone())) {
                     Some(&at) => found.iocs[at].count += 1,
@@ -828,6 +852,11 @@ mod tests {
             .all(|ioc| ioc.value.chars().count() <= MAX_VALUE));
         let big = "x ".repeat(MAX_TEXT / 2 + 10);
         assert!(find(&big).cut);
+        // Thousands of matches in one line (no line breaks at all) stay fast.
+        let dense = "192.0.2.1 ".repeat(MAX_TEXT / 40);
+        let found = find(&dense);
+        assert_eq!(found.iocs.len(), 1);
+        assert_eq!(found.iocs[0].count, MAX_TEXT / 40);
         // Odd input never panics.
         for odd in [
             "@",

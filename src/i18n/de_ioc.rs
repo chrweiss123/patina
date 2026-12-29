@@ -56,6 +56,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Copied {values}.", "{values} kopiert."),
     ("Saved as {file}.", "Gespeichert als {file}."),
     ("{plugin} answered for {values}.", "{plugin} hat zu {values} geantwortet."),
+    ("Open {host}", "{host} öffnen"),
     // The plugin right
     (
         "Look up indicators of compromise you choose",
