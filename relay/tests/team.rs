@@ -8,7 +8,7 @@ use patina_link::sign::VerifyingKey;
 use patina_link::team::crypto::{
     open_name, seal_name, unwrap_folder_key, wrap_folder_key, Envelope, FolderKey, Kind, Plaintext,
 };
-use patina_link::team::wire::{Membership, Reply, ReplyError, Request, StatusReply};
+use patina_link::team::wire::{InviteCode, Membership, Reply, ReplyError, Request, StatusReply};
 use patina_link::team::{
     relay_fingerprint, verify_chain, Action, AdminCode, Entry, Features, FolderId, Hash, MemberId,
     ObjectId, Proposal, Rights, Role, Settings, State, TeamError,
@@ -901,4 +901,97 @@ fn a_manipulated_team_log_stops_the_relay() {
     assert!(load().is_err());
     std::fs::write(&path, &log).unwrap();
     assert!(load().is_ok());
+}
+
+#[test]
+fn invitations_made_in_patina_and_waiting_devices() {
+    let relay = start("");
+    // A device connected before the team: it lands in the queue while still connected.
+    let early = relay.join();
+    let mut a = relay.activated(Features::REMOTE);
+    let early_id = early.id();
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let Reply::PendingList(queue) = ask(&mut a, &Request::Pending) else {
+            panic!()
+        };
+        if queue.iter().any(|p| p.member == early_id) {
+            break;
+        }
+        assert!(Instant::now() < end, "never queued");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    let (code, _) = codes::new_invite_code();
+    let invite = |id: [u8; 8]| Action::Invite {
+        id,
+        name: "Laptop Anna".into(),
+        expires: now() + 3600,
+        uses: 1,
+    };
+    let append_invite = |dev: &mut Dev, action: Action, code: &str| {
+        let s = status(dev);
+        let p = Proposal::sign_as_actor(&dev.key, &relay.fp, s.next_seq, s.head, now(), action)
+            .unwrap();
+        ask(
+            dev,
+            &Request::AppendInvite {
+                proposal: p,
+                code: InviteCode::new(code).unwrap(),
+            },
+        )
+    };
+    // Without its code, with a malformed code, or by a non-admin: refused.
+    assert_eq!(relay.refused(&mut a, invite([1; 8])), ReplyError::Malformed);
+    assert_eq!(
+        err(append_invite(&mut a, invite([1; 8]), "not-a-code")),
+        ReplyError::Malformed
+    );
+    let mut b = relay.member(&mut a);
+    assert_eq!(
+        err(append_invite(&mut b, invite([1; 8]), &code)),
+        ReplyError::NotAuthorized
+    );
+    let reply = append_invite(&mut a, invite([1; 8]), &code);
+    assert!(matches!(reply, Reply::Appended { .. }), "{reply:?}");
+    let store = std::fs::read_to_string(relay.state_dir().join("store.json")).unwrap();
+    assert!(
+        !store.contains(code.as_str()) && store.contains("\"team\""),
+        "{store}"
+    );
+    let state = relay.state(&mut a);
+    assert_eq!(state.invites()[&[1; 8]].name, "Laptop Anna");
+
+    // The code works once; the device waits for approval under the invitation's name.
+    let mut client = Client::connect(&relay.options()).unwrap();
+    let key = client.redeem(&code).unwrap();
+    let mut invited = Dev {
+        client,
+        key,
+        storage: None,
+    };
+    assert_eq!(status(&mut invited).membership, Membership::Pending);
+    let Reply::PendingList(queue) = ask(&mut a, &Request::Pending) else {
+        panic!()
+    };
+    assert!(queue
+        .iter()
+        .any(|p| p.member == invited.id() && p.name == "Laptop-Anna"));
+    let mut again = Client::connect(&relay.options()).unwrap();
+    assert!(matches!(
+        again.redeem(&code),
+        Err(Error::Refused(RelayError::AccessDenied))
+    ));
+
+    // A withdrawn invitation no longer works.
+    std::thread::sleep(Duration::from_millis(2100));
+    let (code2, _) = codes::new_invite_code();
+    let reply = append_invite(&mut a, invite([2; 8]), &code2);
+    assert!(matches!(reply, Reply::Appended { .. }), "{reply:?}");
+    relay.ok(&mut a, Action::Withdraw { id: [2; 8] });
+    let mut late = Client::connect(&relay.options()).unwrap();
+    assert!(matches!(
+        late.redeem(&code2),
+        Err(Error::Refused(RelayError::AccessDenied))
+    ));
 }

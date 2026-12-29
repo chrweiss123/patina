@@ -9,6 +9,7 @@ use super::types::Status;
 use super::types::{read_name, read_opt, Features, FolderId, Hash, MemberId, ObjectId, Role};
 use crate::error::{Error, Result};
 use crate::wire::{Reader, Writer};
+use zeroize::Zeroizing;
 
 /// Largest body of a team frame (fits a relay frame of 128 KiB with room for the header).
 pub const MAX_BODY_LEN: usize = 120 * 1024;
@@ -18,6 +19,35 @@ pub const MAX_PAGE_ENTRIES: usize = 256;
 pub const MAX_PENDING: usize = 1000;
 /// Most objects in one list page.
 pub const MAX_LIST: usize = 2048;
+/// Longest invitation code in [`Request::AppendInvite`].
+pub const MAX_INVITE_CODE_LEN: usize = 64;
+
+/// An invitation code made by the inviting device (the format of `patina-relay invite`: 32
+/// characters of its base32 alphabet, dashes and spaces allowed), wiped when dropped and never
+/// shown by `Debug`. The relay keeps only its hash.
+#[derive(Clone, PartialEq, Eq)]
+pub struct InviteCode(Zeroizing<String>);
+
+impl std::fmt::Debug for InviteCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InviteCode(..)")
+    }
+}
+
+impl InviteCode {
+    /// Wraps a code: printable ASCII, at most [`MAX_INVITE_CODE_LEN`] bytes. (Whether it is a
+    /// valid code is the relay's check.)
+    pub fn new(text: &str) -> Option<Self> {
+        (text.len() <= MAX_INVITE_CODE_LEN
+            && text.bytes().all(|b| b.is_ascii_graphic() || b == b' '))
+        .then(|| Self(Zeroizing::new(text.to_string())))
+    }
+
+    /// The code.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 /// A request of a device.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +101,15 @@ pub enum Request {
         object: ObjectId,
         /// The version the deleter saw.
         base_version: u64,
+    },
+    /// Appends an `Invite` entry together with the invitation's code, which the inviting
+    /// Admin's device made: the relay stores only its hash (as `patina-relay invite` does) and
+    /// the log records id, name, expiry and uses. Other actions are refused here.
+    AppendInvite {
+        /// The entry (action `Invite`) without the relay signature.
+        proposal: Proposal,
+        /// The invitation code.
+        code: InviteCode,
     },
 }
 
@@ -359,6 +398,9 @@ impl Request {
             } => {
                 w.u8(8).raw(folder).raw(object).u64(*base_version);
             }
+            Request::AppendInvite { proposal, code } => {
+                w.u8(9).bytes(&proposal.encode()).str(code.as_str());
+            }
         }
         w.finish()
     }
@@ -397,6 +439,11 @@ impl Request {
                 folder: r.array::<16>("folder")?,
                 object: r.array::<16>("object")?,
                 base_version: r.u64("base_version")?,
+            },
+            9 => Request::AppendInvite {
+                proposal: Proposal::decode(r.bytes(MAX_ENTRY_LEN, "proposal")?)?,
+                code: InviteCode::new(r.str(MAX_INVITE_CODE_LEN, "invite code")?)
+                    .ok_or(Error::Malformed("invite code"))?,
             },
             _ => return Err(Error::Malformed("request tag")),
         };

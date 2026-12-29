@@ -18,8 +18,8 @@ use patina_link::relay::{AccessVerifier, RelayError};
 use patina_link::sign::{SigningKey, VerifyingKey};
 use patina_link::team::crypto::{Envelope, MAX_OBJECT_BYTES};
 use patina_link::team::wire::{
-    ObjectInfo, PendingDevice, Reply, ReplyError, Request, StatusReply, MAX_BODY_LEN, MAX_LIST,
-    MAX_PAGE_ENTRIES, MAX_PENDING,
+    InviteCode, ObjectInfo, PendingDevice, Reply, ReplyError, Request, StatusReply, MAX_BODY_LEN,
+    MAX_LIST, MAX_PAGE_ENTRIES, MAX_PENDING,
 };
 use patina_link::team::{
     valid_name, Action, ApplyContext, Entry, Features, FolderId, MemberId, ObjectId, Rights, State,
@@ -203,6 +203,37 @@ impl Team {
         }
     }
 
+    /// Puts connected keys that are no members into the approval queue (those that connected
+    /// before the team existed); `keys` = verifier and access key id.
+    pub fn queue_waiting(&self, keys: &[(AccessVerifier, String)]) -> Result<(), String> {
+        let waiting: Vec<(String, String)> = keys
+            .iter()
+            .filter(|(k, _)| self.access(k) == Access::Pending)
+            .map(|(k, id)| {
+                let name = if valid_name(id) {
+                    id.as_str()
+                } else {
+                    "device"
+                };
+                (crate::codes::hex(k), name.to_string())
+            })
+            .collect();
+        if waiting.is_empty() {
+            return Ok(());
+        }
+        self.files.update_pending(|queue| {
+            for (hex, name) in waiting {
+                if !queue.iter().any(|p| p.verifier == hex) {
+                    queue.push(crate::teamstore::PendingKey {
+                        verifier: hex,
+                        name,
+                        since: crate::store::now(),
+                    });
+                }
+            }
+        })
+    }
+
     /// Every blocked or removed member (their connections are ended).
     pub fn refused(&self) -> HashSet<AccessVerifier> {
         let inner = self.inner.lock().unwrap();
@@ -251,7 +282,10 @@ impl Team {
             Request::Append {
                 proposal,
                 admin_code,
-            } => return self.append(ctx, &mut inner, &me, proposal, admin_code),
+            } => return self.append(ctx, &mut inner, &me, proposal, admin_code, None),
+            Request::AppendInvite { proposal, code } => {
+                return self.append(ctx, &mut inner, &me, proposal, None, Some(code))
+            }
             Request::Pending => self.pending(ctx, &inner.state, &me),
             Request::List { folder, after } => list(&inner, &me, &folder, after),
             Request::Get { folder, object } => self.get(&inner, &me, &folder, &object),
@@ -321,6 +355,7 @@ impl Team {
         me: &MemberId,
         proposal: patina_link::team::Proposal,
         admin_code: Option<patina_link::team::AdminCode>,
+        invite: Option<InviteCode>,
     ) -> Outcome {
         // Only the connection's own key acts: nobody hands in what another member signed.
         if proposal.actor_id() != *me {
@@ -331,6 +366,10 @@ impl Team {
         }
         if !proposal.time_ok(ctx.now) {
             return Outcome::error(ReplyError::Rejected(TeamError::Invalid));
+        }
+        // An invitation comes with its code, and only an invitation.
+        if matches!(proposal.action, Action::Invite { .. }) != invite.is_some() {
+            return Outcome::error(ReplyError::Malformed);
         }
         let by_code = matches!(
             proposal.action,
@@ -355,10 +394,8 @@ impl Team {
             Action::Approve { member, .. } if !(ctx.known)(&member.0) => {
                 return Outcome::error(rejected(TeamError::UnknownMember));
             }
-            // Invitations are made with `patina-relay invite`: an `Invite` entry would carry
-            // no code the relay could check.
-            Action::Invite { .. } | Action::Withdraw { .. } => {
-                return Outcome::error(ReplyError::NotAuthorized);
+            Action::Invite { expires, .. } if *expires <= ctx.now => {
+                return Outcome::error(rejected(TeamError::Invalid));
             }
             _ => {}
         }
@@ -386,10 +423,48 @@ impl Team {
         let Ok(entry) = proposal.countersign(ctx.identity) else {
             return Outcome::error(ReplyError::Internal);
         };
+        // The code's hash goes into store.json first (like `patina-relay invite`); it is taken
+        // out again when the entry cannot be written.
+        let invite_id = match (&action, &invite) {
+            (
+                Action::Invite {
+                    id,
+                    name,
+                    expires,
+                    uses,
+                },
+                Some(code),
+            ) => {
+                let team = crate::codes::hex(id);
+                match ctx.store.team_invite(
+                    code.as_str(),
+                    &store_name(name),
+                    *expires,
+                    *uses,
+                    &team,
+                ) {
+                    Ok(true) => Some(team),
+                    Ok(false) => return Outcome::error(ReplyError::Malformed),
+                    Err(e) => {
+                        (ctx.log)(&format!("store: {e}"));
+                        return Outcome::error(ReplyError::Internal);
+                    }
+                }
+            }
+            _ => None,
+        };
         // On disk (synced) before it counts or is acknowledged.
         if let Err(e) = self.files.append(&entry.encode()) {
             (ctx.log)(&format!("team log: {e}"));
+            if let Some(team) = &invite_id {
+                let _ = ctx.store.team_withdraw(team);
+            }
             return Outcome::error(ReplyError::Internal);
+        }
+        if let Action::Withdraw { id } = &action {
+            if let Err(e) = ctx.store.team_withdraw(&crate::codes::hex(id)) {
+                (ctx.log)(&format!("store: {e}"));
+            }
         }
         if let Err(e) = inner.state.apply(
             &entry,
@@ -561,6 +636,27 @@ impl Team {
     }
 }
 
+/// The id of the access keys an invitation gives (letters, digits, `-`, `_`, `.`; at most 32),
+/// made from its display name.
+fn store_name(name: &str) -> String {
+    let id: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(32)
+        .collect();
+    if crate::codes::valid_id(&id) && id.chars().any(|c| c.is_ascii_alphanumeric()) {
+        id
+    } else {
+        "invited".into()
+    }
+}
+
 fn access_of(state: &State, me: &MemberId) -> Access {
     if !state.is_active() {
         return Access::NoTeam;
@@ -656,5 +752,14 @@ mod tests {
         assert!(take_token(&mut rate, &MemberId([2; 32])));
         rate.get_mut(&me).unwrap().1 -= std::time::Duration::from_secs(1);
         assert!(take_token(&mut rate, &me));
+    }
+
+    #[test]
+    fn invitation_names_become_key_ids() {
+        assert_eq!(store_name("Laptop Anna"), "Laptop-Anna");
+        assert_eq!(store_name("Büro"), "B-ro");
+        assert_eq!(store_name("---"), "invited");
+        assert_eq!(store_name(""), "invited");
+        assert_eq!(store_name(&"x".repeat(40)).len(), 32);
     }
 }

@@ -234,15 +234,26 @@ impl Relay {
         loop {
             sleep(SWEEP).await;
             let Some(keys) = self.key_ids() else { continue };
-            let valid: HashSet<AccessVerifier> = keys.into_iter().map(|(h, _)| h).collect();
+            let valid: HashSet<AccessVerifier> = keys.iter().map(|(h, _)| *h).collect();
             // Blocked and removed members too (normally ended right when the entry is
             // appended; this catches anything else).
             let refused = self.team.refused();
-            let state = self.state.lock().unwrap();
-            for session in state.sessions.values() {
-                if !valid.contains(&session.key) || refused.contains(&session.key) {
-                    let _ = session.revoke.send(true);
+            let connected: HashSet<AccessVerifier> = {
+                let state = self.state.lock().unwrap();
+                for session in state.sessions.values() {
+                    if !valid.contains(&session.key) || refused.contains(&session.key) {
+                        let _ = session.revoke.send(true);
+                    }
                 }
+                state.sessions.values().map(|s| s.key).collect()
+            };
+            // Keys connected since before the team existed wait for approval too.
+            let named: Vec<(AccessVerifier, String)> = keys
+                .into_iter()
+                .filter(|(k, _)| connected.contains(k))
+                .collect();
+            if let Err(e) = self.team.queue_waiting(&named) {
+                self.log(&format!("pending: {e}"));
             }
         }
     }
