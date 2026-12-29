@@ -100,17 +100,24 @@ Each folder shows its sync status:
 Per folder and member: **Read**, **Write** (also read) or **Manage** (also write:
 subfolders, rights, keys), or **Inherit**. A folder without its own setting for a member
 inherits the setting of the nearest folder above that has one; a setting on a subfolder
-overrides it. Admins always have everything. Nobody can give more than they hold. The
+overrides it. Admins always have everything. Nobody can give more than they hold, and only
+an Admin changes the rights of someone else who manages the folder (so co-managers of a folder
+cannot lock each other out). The
 "Rights" editor shows for each member what is set here and what they inherit; it is only
 offered to members who manage the folder.
 
 ## Keys
 
 Every folder has its own random key. Patina wraps it for each confirmed reader's storage key (a
-post-quantum hybrid key, its secret part in your keyring). The log records a fingerprint of each
-key, so a key handed over that does not match is refused. Confirmed readers get the current key
-again when they replace their storage key; older keys only when somebody who manages the folder
-hands them on.
+post-quantum hybrid key, its secret part in your keyring). Only a device that holds a key can
+hand it on. A confirmed member whose storage key changed gets the current key again
+automatically; older keys only through "Confirm device". A device changes its storage key at
+most once a day.
+
+Each key is recorded in the log by a fingerprint (a commitment) when it is made. A device
+refuses a key handed to it that does not match: it says so and does not use it. To fix that,
+somebody who manages the folder takes the device's access away and grants it again, which
+renews the key.
 
 When a member loses read access (removed, blocked, rights changed), the folder gets a new
 key before anything new is written to it. It goes to the confirmed readers who had the old

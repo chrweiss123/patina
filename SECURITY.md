@@ -1630,9 +1630,10 @@ they confirm others. The steps are in [Sharing over a relay](docs/relay-sharing.
   features allow; the same rules run on the relay and in every client, so an
   entry that breaks them is refused on both sides. Nobody grants more than
   they hold, the last Admin cannot be demoted, blocked or removed, and only
-  Admins change the rights of someone who already manages that folder. A
-  trusted member can confirm devices, and everyone who trusts it then trusts
-  them too (see "Accepted limits of the team").
+  Admins change the rights of someone who already manages that folder
+  (co-managers of a subfolder included). A trusted member can confirm
+  devices, and everyone who trusts it then trusts them too (see "Accepted
+  limits of the team").
 - **A removed or blocked member** is refused by the relay at once (open
   connections end within two seconds), drops out of every trust set (and so
   do the members only it confirmed) and gets no key of a later epoch.
@@ -1646,9 +1647,11 @@ they confirm others. The steps are in [Sharing over a relay](docs/relay-sharing.
   when it starts and does not start on a damaged one; every client verifies
   the whole log with the same `State::apply` and pins the first entry and the
   newest head per relay. The relay accepts an entry only from the
-  connection's own access key and within ±600 s of its clock. A big log is
-  fetched in steps: each step is verified before it is kept, so a first sync
-  continues where the last one stopped.
+  connection's own access key and within ±600 s of its clock. A client keeps
+  what it verified across jobs (cache and head pin, also when a job stops at
+  its 64 MiB or time limit), so a big log takes several syncs the first time
+  but never blocks a device; a fork or an entry that does not verify keeps
+  nothing of that job.
 - **Bindings and confirmations.** A binding is a hybrid signature by the
   device key of the device's identity (the key that paired devices pin), with
   its own context, over the relay's fingerprint, the member id and the hash
@@ -1661,16 +1664,19 @@ they confirm others. The steps are in [Sharing over a relay](docs/relay-sharing.
 - **Folder keys.** 32 random bytes per folder and epoch, wrapped for each
   reader's storage key (a fresh key per relay, its secret in the device's
   keyring) with the hybrid KEM (ML-KEM-1024 + FrodoKEM-1344 + X25519) and
-  HKDF-SHA-512 bound to the relay, folder, epoch and recipient. The entry
-  that starts an epoch carries a commitment to its key (SHA3-256 over the
-  relay, folder, epoch and key); a client refuses and never keeps an
-  unwrapped key that does not match, so nobody can hand a new reader another
-  key under the same epoch. Only a member that holds an epoch's key may wrap
-  it for others.
-- **Keys only after a confirmation.** Wrapping a key for a member, also for
-  a paired one, needs "Confirm device" in that folder. Automatic re-wraps
-  (when a confirmed member gets a new storage key) cover only the current
-  epoch; older keys are handed on by a click.
+  HKDF-SHA-512 bound to the relay, folder, epoch and recipient.
+- **Key commitment.** The entry that creates a folder and the entry that
+  starts each later epoch carry
+  `SHA3-256("patina-team-key-commit-v1" ‖ relay ‖ folder ‖ epoch ‖ key)`.
+  A client refuses an unwrapped key that does not match (it is neither used
+  nor kept, and the user is told), and only a member that holds an epoch's
+  key (it received it, created the folder or started the epoch) may wrap it
+  for others. So neither a co-manager nor the relay, by ordering entries,
+  can hand a reader a different key under an existing epoch.
+- **Keys only after a confirmation.** Wrapping a key for a new recipient,
+  also for a paired one, needs "Confirm device" in that folder. Automatic
+  re-wraps (when a confirmed member gets a new storage key) cover only the
+  current epoch; older keys only on "Confirm device".
 - **Objects and names.** XChaCha20-Poly1305 with a random 192-bit nonce per
   encryption and per-folder keys from HKDF-SHA-512; the associated data binds
   folder, object, version, epoch and writer, and the writer signs the whole
@@ -1696,7 +1702,8 @@ they confirm others. The steps are in [Sharing over a relay](docs/relay-sharing.
   `member_log_bytes_per_day` (default 4 MiB) in 24 hours, and the last
   `admin_log_reserve_bytes` (default 8 MiB) are kept for Admins' Block,
   Remove, SetRole, SetFeatures and SetSettings. A member replaces its storage
-  key at most once in 24 hours. The approval queue holds at most 1000 keys,
+  key at most once in 24 hours (by entry time; the first publication is
+  free). The approval queue holds at most 1000 keys,
   and shared storage has quotas (`[storage]`: object size, total, objects per
   folder). Entries, requests and replies are decoded strictly with size caps
   and are fuzzed.
@@ -1728,7 +1735,9 @@ they confirm others. The steps are in [Sharing over a relay](docs/relay-sharing.
   member with which rights, who confirmed whom, sizes and times (see above).
   The display names of approved devices and of invitations are in the log in
   clear text: choose names that reveal nothing you want to hide from the
-  operator.
+  operator. Names refuse control and Unicode format characters, so one
+  cannot be made to render as another; look at the short id next to a device
+  name all the same.
 - **Smuggled devices can disturb.** A device the operator made Admin cannot
   read, but it can block or remove members, change rights and force new
   epochs, which costs the team time until a trusted Admin undoes it.
@@ -1737,11 +1746,14 @@ they confirm others. The steps are in [Sharing over a relay](docs/relay-sharing.
   clients keep the two apart.
 - **`approval_required = false`** is recorded in the log, but the relay still
   queues new devices: only a member can sign an approval.
-- **A full log.** The log never shrinks. One member cannot fill it (its
-  daily budget), but many members, or one person with many approved
-  devices, together can reach the reserve sooner: then only Admins can
-  still append, and only to block, remove or change roles, features and
-  settings. Once the reserve is used up too, only a restore helps.
+- **A full log.** The log never shrinks. One member cannot fill it: its own
+  entries count against its daily budget, and the re-wraps its storage key
+  replacement causes are at most one wrap (about 35 KiB, signed by a manager
+  and so outside the member's budget) per folder it can read, once a day.
+  Many members, or one person with many approved devices, together can reach
+  the reserve sooner: then only Admins can still append, and only to block,
+  remove or change roles, features and settings. Once the reserve is used up
+  too, only a restore helps.
 - **Backups and restore.** A backup is checked against damage, not signed:
   `restore` verifies its team log against the identity key, but not
   `store.json` (invitations and access keys), so keep backups as safe as the

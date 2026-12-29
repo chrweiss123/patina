@@ -6,14 +6,14 @@
 
 use std::sync::{Arc, Mutex};
 
-use patina_link::team::crypto::{Envelope, Kind, Plaintext};
+use patina_link::team::crypto::{self, Envelope, FolderKey, Kind, Plaintext};
 use patina_link::team::wire::{Membership, Reply, ReplyError, Request};
 use patina_link::team::{Action, FolderId, MemberId, Rights, TeamError};
 use patina_link::AccessKey;
 use zeroize::Zeroizing;
 
 use super::app::{Job, Manager};
-use super::share::{self, Body, Content, Done, FolderView, Keys, Op, SyncStatus, Work};
+use super::share::{self, Body, Content, Done, FolderView, Keys, Op, ShareError, SyncStatus, Work};
 use super::share_page::{self, FormKind};
 use super::view::Snapshot;
 use crate::remote::paths::access::{AccessStore, MemoryStore};
@@ -362,6 +362,74 @@ fn sharing_round_trip_conflict_copy_rekey_and_a_cache_without_plaintext() {
     // The removed laptop cannot even connect any more.
     let snap = laptop.job(&entry, Job::Sync);
     assert!(snap.error.is_some(), "{snap:?}");
+}
+
+#[test]
+fn a_key_that_does_not_match_its_epochs_commitment_is_never_used() {
+    // Review finding 3: a key holder (a co-manager, or the relay ordering entries) wraps a
+    // different key under the current epoch for a new reader.
+    let (_relay, entry, mut admin, mut laptop) = team();
+    let done = admin.share(
+        &entry,
+        Op::CreateFolder {
+            parent: None,
+            name: "Ops".into(),
+        },
+    );
+    let ops = folder(&done, "Ops").id;
+    let laptop_id = laptop.id(&entry);
+    // WRITE for the laptop, without the admin's client handing over the key ...
+    let snap = admin.job(
+        &entry,
+        Job::Act(Action::Rights {
+            folder: ops,
+            member: laptop_id,
+            rights: Some(Rights::WRITE),
+        }),
+    );
+    assert_eq!(snap.error, None);
+    // ... and another key under epoch 0 instead.
+    let state = admin.state(&entry);
+    let other = FolderKey::generate().unwrap();
+    let wrapped = crypto::wrap_folder_key(
+        &other,
+        state.storage_key_of(&laptop_id).unwrap(),
+        state.relay_fp(),
+        &ops,
+        0,
+        &laptop_id,
+    )
+    .unwrap();
+    let snap = admin.job(
+        &entry,
+        Job::Act(Action::FolderKey {
+            folder: ops,
+            epoch: 0,
+            recipient: laptop_id,
+            wrapped,
+            commit: None,
+        }),
+    );
+    assert_eq!(snap.error, None);
+    // The laptop refuses to write with it, says why, and opens nothing with it.
+    let done = laptop.share(
+        &entry,
+        Op::Put {
+            folder: ops,
+            base: None,
+            kind: Kind::Snippet,
+            name: "Uptime".into(),
+            body: snippet("Uptime", "uptime"),
+        },
+    );
+    assert_eq!(
+        done.notice,
+        Some((ShareError::BadKey.message(), true)),
+        "{done:?}"
+    );
+    assert!(laptop.keys.is_empty(), "the key was not kept");
+    let state = laptop.state(&entry);
+    assert!(state.wrapped_key(&ops, 0, &laptop_id).is_some());
 }
 
 #[test]

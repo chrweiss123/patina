@@ -81,8 +81,8 @@ Patina publishes its storage key for the shared storage (the secret half stays i
 keyring).
 
 Each sync or change ends after 60 seconds (a sharing job after 5 minutes) or 64 MiB of log in
-all, so a relay cannot keep the section busy. What was verified until then is kept, and the
-next sync continues there, so a big log arrives in steps. A relay that is busy (“too many attempts”) gets the same change again at most
+all, so a relay cannot keep the section busy. What was verified until then is kept, so the
+first sync of a big log may take several Refreshes, each continuing where the last stopped. A relay that is busy (“too many attempts”) gets the same change again at most
 twice, after a growing wait. When the relay refuses because a device's daily budget for log
 entries is used up or the log is nearly full (see [Relay](relay.md)), Patina says so and does
 not try again on its own.

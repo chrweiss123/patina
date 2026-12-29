@@ -504,9 +504,13 @@ action ‖ actor_sig[4691] ‖ relay_sig[4691]` (at most 96 KiB, strict decoding
   SHA-384 of the entry without `relay_sig`.
 - Actions (tag): `Genesis` 1 (seq 0 only), `AdminByCode` 2, `Approve` 3, `SetRole` 4, `Block`
   5, `Unblock` 6, `Remove` 7, `SetFeatures` 8, `SetSettings` 9, `Invite` 10, `Withdraw` 11,
-  `StorageKey` 12, `Folder` 13, `Rights` 14, `FolderKey` 15, `Bind` 16, `Vouch` 17. Names
-  (devices, invitations, folders, objects) refuse control and Unicode format characters (Cf:
-  bidi controls, zero-width characters).
+  `StorageKey` 12, `Folder` 13, `Rights` 14, `FolderKey` 15, `Bind` 16, `Vouch` 17. `Folder`
+  and `FolderKey` end with an optional key commitment (`0`, or `1` and 32 bytes; see below).
+- Names (device names at approval, invitation labels; folder and object names inside the
+  encryption) are 1–64 bytes of UTF-8 (object names up to 256) without control characters
+  (Cc), without Unicode format characters (Cf: bidi controls such as U+202E and U+2066–U+2069,
+  zero-width characters such as U+200B–U+200D and U+FEFF, the soft hyphen) and without white
+  space at either end.
 
 **Rules** (`State::apply`; a client verifies every entry with them, so a relay cannot slip in
 what the rules forbid):
@@ -526,17 +530,18 @@ what the rules forbid):
   explicit entry of the nearest folder on the way up. A `Rights` change needs `MANAGE` on the
   folder, and on every folder below, whatever the member gains must be held by the actor there;
   only Admins change the rights of someone else who manages that folder already (effective
-  `MANAGE` on the folder itself, explicit or inherited), so co-managers cannot lock each other
-  out. The
-  `Folder` entry that creates a folder carries the key commitment of epoch 0; a rename carries
-  none and seals the name with the current key.
+  `MANAGE` on the folder itself, explicit or inherited; so co-managers of a subfolder cannot
+  lock each other out). Creating a folder carries the key commitment of epoch 0; renames carry
+  none and seal the name with the current key.
 - `FolderKey` needs `MANAGE`; the recipient must be Active, have `READ` and a published
   `StorageKey`. Its epoch is the current one (a new reader), current + 1 (a new key), or older
-  (history for a new reader); each (epoch, recipient) once. The entry that starts an epoch
-  (current + 1) carries the key commitment, every other one none; for an existing epoch the
-  actor must hold it (received a wrap for it, created the folder or started the epoch). A new
-  `StorageKey` voids the keys wrapped for the old one (the member waits for new ones); a member
-  replaces its storage key at most once in 24 hours of entry time (the first one is free).
+  (history for a new reader); each (epoch, recipient) once. The entry that starts a new epoch
+  must carry the key commitment, every other `FolderKey` must not. For the current or an older
+  epoch the actor must hold that epoch itself: it received a wrap for it (also for a storage key
+  replaced since), created the folder (epoch 0) or started the epoch. A new `StorageKey` voids
+  the keys wrapped for the old one (the member waits for new ones); a member replaces its
+  storage key at most once per 24 hours of entry time (the first publication is free), else
+  the rule `Limit`.
 - `Bind { sig[4691] }`: any Active member with a storage key, for itself; it replaces its
   previous binding. `Vouch { member[32], storage_key[48] }`: any Active member, for another
   Active member, naming the hash of that member's current storage key. An identical repeat
@@ -574,13 +579,17 @@ takes the members it brought in out of the set again.
 - Wrap: `(ct, ss) = Encaps(recipient storage key)` with the hybrid KEM;
   `info = "patina-team-wrap-v1" ‖ relay_fp ‖ folder ‖ epoch ‖ recipient`;
   `wrapped = ct ‖ AEAD(HKDF(ss, info), folder key, aad = info)` (23 368 bytes).
+- Key commitment: `SHA3-256("patina-team-key-commit-v1" ‖ relay_fp ‖ folder ‖ epoch u32 ‖
+  folder key)` (all fields of fixed length). The state keeps it per epoch; a client refuses an
+  unwrapped key that does not match it (it is neither used nor kept, and the user is told), so
+  no key holder and no relay ordering entries can hand a reader a different key under an
+  existing epoch.
 - Object: key `HKDF(folder key, "patina-team-object-v1" ‖ folder ‖ object)`, `aad = folder ‖
   object ‖ version ‖ epoch ‖ writer`; the plaintext `kind ‖ name ‖ body` is padded with zeros to a
   multiple of 256 bytes. The writer signs the envelope (context `patina-team-envelope-v1`, over
   `relay_fp ‖ folder ‖ object ‖ version ‖ epoch ‖ writer ‖ sealed`) with its access key.
 - Folder name: key and `aad` from `"patina-team-name-v1" ‖ folder ‖ epoch`, the name padded to 64
   bytes.
-- Key commitment: `SHA3-256("patina-team-key-commit-v1" ‖ relay_fp ‖ folder ‖ u32 epoch ‖ key)`.
 - Binding: the device key's hybrid signature (Ed25519 + ML-DSA-87, the key paired devices pin),
   context `patina-team-bind-v1`, over `relay_fp ‖ member ‖ SHA-384("patina-team-storage-key-v1"
   ‖ storage key)`. The device key itself is never in the log, so the relay cannot link a member
@@ -609,6 +618,12 @@ append 600 entries at once, then 10 per second, everybody else 120, then 2 per s
 (`Throttled`). An `Append` beyond a non-Admin's daily log budget, or into the end of the log
 kept for Admins' Block, Remove, SetRole, SetFeatures and SetSettings, gets `QuotaExceeded`
 (see the relay's `[storage]` limits).
+
+**Client sync.** A client fetches the log in pages and verifies every entry (and the pins)
+before it takes it over. It writes the verified log to its cache and moves the head pin forward
+every 640 pages and when a job ends, also when the job stops at its byte (64 MiB) or time limit;
+the next job continues there. An entry that does not verify, a fork or another genesis keeps
+nothing of that job, and after a fork below the pinned head the partial cache is deleted.
 
 ## Error handling
 

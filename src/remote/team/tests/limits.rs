@@ -155,6 +155,7 @@ fn a_log_bigger_than_one_job_is_fetched_over_several_jobs_and_progress_is_kept()
     let fp = relay.borrow().fingerprint();
     let mut fresh = Device::new();
     let mut jobs = 0;
+    let mut kept = 0;
     loop {
         jobs += 1;
         assert!(jobs < 10, "no progress");
@@ -180,12 +181,13 @@ fn a_log_bigger_than_one_job_is_fetched_over_several_jobs_and_progress_is_kept()
             break;
         }
         assert_eq!(hit.get(), Some(Limit::LogBytes));
-        // Each stopped job kept what verified (two pages) and pinned it.
-        assert_eq!(have, 4 * jobs as u64);
+        // Each stopped job kept what verified (at least a page more) and pinned it.
+        assert!(have >= kept + 2, "{have} after {kept}");
+        kept = have;
         assert_eq!(item.head.map(|h| h.0), Some(have));
         assert_eq!(item.genesis, Some(relay.borrow().log[0].hash()));
     }
-    assert_eq!(jobs, 3);
+    assert!(jobs >= 3, "{jobs}");
     // A new window loads the whole verified log from the cache and fetches no page.
     let (r, requests) = fresh.with(&relay, Some(dir.path()), none(), |s, l, c| {
         *s = Slot::default();

@@ -126,6 +126,7 @@ fn rule(e: TeamError) -> String {
             tr("The last admin cannot be demoted, blocked or removed.").to_owned()
         }
         TeamError::NoChange => tr("That changes nothing.").to_owned(),
+        TeamError::Limit => tr("A limit of the team is reached (members, folders, folder depth), or this device changed its storage key less than a day ago.").to_owned(),
         e => fill(
             tr("Refused by the rules: {error}"),
             &[("error", &e.to_string())],
@@ -403,7 +404,7 @@ fn fetch(
                 ledger.entries.truncate(local as usize);
                 ledger.state = before;
             }
-            result
+            result.map(|()| status)
         }
         other => {
             // Keep the verified progress, also when the job stopped at a limit.
@@ -468,6 +469,11 @@ fn fetch_pages(
     }
     if ledger.state.next_seq() < status.next_seq {
         return Err(Problem::Protocol);
+    }
+    // The whole log is shorter than the pinned head: a rollback (checked after the pages, so
+    // that another genesis is told as such).
+    if item.head.is_some_and(|pin| ledger.state.next_seq() < pin.0) {
+        return Err(Problem::Rollback);
     }
     // A relay that shows another head at the same length forked the log.
     if ledger.state.next_seq() == status.next_seq && ledger.state.head() != status.head {
