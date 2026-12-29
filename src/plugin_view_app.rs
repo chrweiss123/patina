@@ -642,15 +642,10 @@ impl App {
                 {
                     return Task::none();
                 }
-                // What the user did in the view gives it the focus; the plugin's pauses do not.
-                let by_user = !matches!(
-                    message,
-                    plugin_panel_app::Msg::Answer { .. }
-                        | plugin_panel_app::Msg::FilterDue(..)
-                        | plugin_panel_app::Msg::FormDue(_)
-                        | plugin_panel_app::Msg::Scrolled(..)
-                );
-                if by_user {
+                // Only what the user did in the view gives it the focus: never an answer, a pause,
+                // a tick or a scroll position (iced reports one by itself when a list's size
+                // changes), or a plugin could take the keyboard from the terminal.
+                if by_user(&message) {
                     self.plugin_view_focus(id);
                 }
                 self.plugin_panel_message_at(Place::Pane(id), message)
@@ -786,6 +781,39 @@ impl App {
         mouse_area(framed)
             .on_press(Message::PluginView(Msg::Focus(id)))
             .into()
+    }
+}
+
+/// Whether `message` of a view can only come from the user (a click, typing, a choice, a key),
+/// so it may give the view the keyboard.
+fn by_user(message: &plugin_panel_app::Msg) -> bool {
+    use crate::plugin_layout_view::LayoutMsg;
+    use plugin_panel_app::Msg;
+    match message {
+        Msg::Reload
+        | Msg::Click(_)
+        | Msg::Sort(..)
+        | Msg::Select(..)
+        | Msg::RowAction(..)
+        | Msg::Filter(..)
+        | Msg::Group(..)
+        | Msg::Expand(..)
+        | Msg::Form(..) => true,
+        Msg::Layout(message) => matches!(
+            message,
+            LayoutMsg::Click(_)
+                | LayoutMsg::Remove(_)
+                | LayoutMsg::Section(_)
+                | LayoutMsg::Item(..)
+                | LayoutMsg::Input(..)
+                | LayoutMsg::Pick(..)
+                | LayoutMsg::Cycle(..)
+        ),
+        Msg::Answer { .. }
+        | Msg::FilterDue(..)
+        | Msg::FormDue(_)
+        | Msg::Scrolled(..)
+        | Msg::Resize(_) => false,
     }
 }
 

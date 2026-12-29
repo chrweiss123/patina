@@ -656,3 +656,34 @@ fn escape_in_a_view_pane_goes_back_to_the_terminal_used_last() {
     let _ = app.plugin_view_key(&Key::Named(Named::Escape), Modifiers::default(), None);
     assert_eq!(app.focused().id, alone);
 }
+
+#[test]
+fn only_the_user_gives_a_view_pane_the_keyboard() {
+    use crate::plugin_layout_view::LayoutMsg;
+    let mut app = app();
+    let terminal = app.focused().id;
+    let _ = app.open_plugin_view("alarms", "list", false);
+    let view = app.focused().id;
+    answer(&mut app, &tree(3));
+    let _ = app.update(Message::PluginView(Msg::Focus(terminal)));
+    let _ = app.update(key_press(
+        Key::Named(Named::Escape),
+        Modifiers::empty(),
+        None,
+    ));
+    assert_eq!(app.focused().id, terminal);
+    // What iced or the plugin's pauses send by themselves leaves the keyboard where it is.
+    for message in [
+        plugin_panel_app::Msg::Layout(LayoutMsg::Scrolled("alarms".into(), 0, 400)),
+        plugin_panel_app::Msg::Layout(LayoutMsg::Tick),
+        plugin_panel_app::Msg::Scrolled("t".into(), 0, 400),
+        plugin_panel_app::Msg::FilterDue("t".into(), 1),
+        plugin_panel_app::Msg::FormDue(1),
+    ] {
+        let _ = app.update(pane_message(view, message));
+        assert_eq!(app.focused().id, terminal);
+    }
+    // A click in the view gives it the keyboard.
+    let _ = app.update(pane_message(view, plugin_panel_app::Msg::Click("x".into())));
+    assert_eq!(app.focused().id, view);
+}
