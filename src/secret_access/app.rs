@@ -83,6 +83,11 @@ impl State {
         !self.broker.is_empty()
     }
 
+    /// A window of Patina got the focus (see [`Broker::rearm`]).
+    pub fn window_focused(&mut self) {
+        self.broker.rearm(Instant::now());
+    }
+
     #[cfg(test)]
     pub(crate) fn broker(&self) -> &Broker {
         &self.broker
@@ -126,6 +131,7 @@ impl App {
         } else {
             broker::lookup(self.secrets.vault())
         };
+        let was_open = self.secret_access.is_open();
         let state = &mut self.secret_access;
         let mut task = Task::none();
         match msg {
@@ -169,6 +175,19 @@ impl App {
             }
         }
         self.secret_access_settle();
+        // A card that just came up asks for the user's attention (it may be behind other
+        // windows or on another desktop).
+        if !was_open && self.secret_access.is_open() {
+            if let Some(window) = self.w.window {
+                task = Task::batch([
+                    task,
+                    iced::window::request_user_attention(
+                        window,
+                        Some(iced::window::UserAttention::Informational),
+                    ),
+                ]);
+            }
+        }
         task
     }
 

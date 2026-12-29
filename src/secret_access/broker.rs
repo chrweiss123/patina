@@ -427,6 +427,17 @@ impl Broker {
         self.queue.is_empty()
     }
 
+    /// The window got the focus: "Allow" waits the arming delay again, so the click or key
+    /// that brought the window forward cannot approve.
+    pub fn rearm(&mut self, now: Instant) {
+        if let Some(front) = self.queue.front_mut() {
+            if front.phase == Phase::Ask {
+                let at = front.armed_at.map_or(now, |at| at.max(now));
+                front.armed_at = Some(at.max(now + ARM_DELAY));
+            }
+        }
+    }
+
     /// Whether "Allow" on the front card may be used now.
     pub fn armed(&self, now: Instant) -> bool {
         self.queue

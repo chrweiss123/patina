@@ -91,14 +91,14 @@ pub fn run_from_args(args: impl IntoIterator<Item = OsString>) -> Option<i32> {
         uid: crate::shellint::effective_uid(),
         stdout_is_terminal: std::io::stdout().is_terminal(),
     };
-    let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();
     Some(match cli {
         Cli::Help => {
-            let _ = stdout.write_all(USAGE.as_bytes());
+            print!("{USAGE}");
             exit::OK
         }
-        Cli::Get(name) => client.get(&name, &mut stdout, &mut stderr),
+        // Straight to the descriptor: the buffer of `std::io::stdout` would keep a copy.
+        Cli::Get(name) => client.get(&name, &mut RawStdout, &mut stderr),
         Cli::Run { env, program, args } => client.run(&env, &program, &args, &mut stderr, exec),
     })
 }
@@ -222,6 +222,11 @@ impl Client {
                 "the running Patina is of another version; restart it".to_owned(),
             ),
             ProtoError::Timeout => (exit::LOCKED, "no answer in time".to_owned()),
+            ProtoError::Closed => (
+                exit::NO_PATINA,
+                "the running Patina closed the connection without an answer (did it end?)"
+                    .to_owned(),
+            ),
             _ => (
                 exit::FAILED,
                 "the answer of the running Patina was not understood".to_owned(),
@@ -347,6 +352,25 @@ fn refused(err: ConnectError) -> (i32, String) {
     match err {
         ConnectError::NoPatina(why) => (exit::NO_PATINA, format!("{why} (is Patina running?)")),
         ConnectError::Unsafe(why) => (exit::NO_PATINA, format!("refused: {why}")),
+    }
+}
+
+/// Standard output without a buffer (no copy of a value is left in one).
+struct RawStdout;
+
+impl Write for RawStdout {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        // SAFETY: `write(2)` on descriptor 1 with a pointer and length of a valid slice.
+        let written = unsafe { libc::write(1, buf.as_ptr().cast(), buf.len()) };
+        if written < 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(written as usize)
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 

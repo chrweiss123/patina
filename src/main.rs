@@ -3948,6 +3948,8 @@ impl App {
                 if focused {
                     self.w.minimised = false;
                     self.show_held_notice();
+                    // The click that focused the window cannot approve a script's request.
+                    self.secret_access.window_focused();
                 }
                 self.set_window_focus(focused);
                 // Switching to another app leaves everything as it is, without a fade; a tab

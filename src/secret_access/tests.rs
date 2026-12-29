@@ -265,6 +265,36 @@ fn allow_works_only_after_the_arming_delay() {
 }
 
 #[test]
+fn focusing_the_window_disarms_allow_for_a_moment() {
+    let source = FakeSource::new(&[("s", Approval::Confirm, b"v")], false);
+    let now = Instant::now();
+    let mut broker = Broker::default();
+    let (request, rx) = incoming(&["s"]);
+    broker.arrive(request, now, Approval::Confirm, Some(&source));
+    let id = broker.front().unwrap().id;
+    let later = now + ARM_DELAY * 3;
+    assert!(broker.armed(later));
+    // The click that brings the window forward is no approval.
+    broker.rearm(later);
+    assert!(!broker.armed(later));
+    assert!(broker
+        .allow(id, later, Approval::Confirm, Some(&source))
+        .is_none());
+    assert!(rx.try_recv().is_err());
+    // Focused right after it came up: never earlier than its own delay.
+    let mut other = Broker::default();
+    let (request, _other_rx) = incoming(&["s"]);
+    other.arrive(request, now, Approval::Confirm, Some(&source));
+    other.rearm(now);
+    assert!(!other.armed(now + ARM_DELAY - Duration::from_millis(1)));
+    assert!(broker.armed(later + ARM_DELAY));
+    assert!(broker
+        .allow(id, later + ARM_DELAY, Approval::Confirm, Some(&source))
+        .is_none());
+    assert_eq!(values(rx.try_recv().unwrap()), vec![b"v".to_vec()]);
+}
+
+#[test]
 fn deny_and_the_timeout_deny() {
     let source = FakeSource::new(&[("s", Approval::Confirm, b"v")], false);
     let now = Instant::now();
@@ -721,6 +751,29 @@ fn without_a_running_patina_the_exit_code_is_4() {
     drop(server.guard.take());
     assert!(!server.socket().exists());
     assert_eq!(get(server.client()), exit::NO_PATINA);
+}
+
+#[test]
+fn a_patina_that_closes_without_an_answer_gives_4() {
+    let runtime = TempDir::new();
+    let dir = crate::instance::socket_dir(Some(runtime.as_os_str().to_owned())).unwrap();
+    let path = dir.join(sock::SOCKET_NAME);
+    let listener = UnixListener::bind(&path).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let ends = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 64];
+        let _ = stream.read(&mut request);
+    });
+    let client = Client {
+        runtime: Some(runtime.as_os_str().to_owned()),
+        uid: crate::shellint::effective_uid(),
+        stdout_is_terminal: false,
+    };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    assert_eq!(client.get(&name("s"), &mut out, &mut err), exit::NO_PATINA);
+    assert!(String::from_utf8_lossy(&err).contains("without an answer"));
+    ends.join().unwrap();
 }
 
 #[test]

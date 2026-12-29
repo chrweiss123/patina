@@ -53,6 +53,8 @@ pub enum ProtoError {
     Malformed,
     /// Not complete in time.
     Timeout,
+    /// The other end closed the connection before the frame was complete.
+    Closed,
     Io(io::ErrorKind),
 }
 
@@ -60,7 +62,7 @@ impl From<io::Error> for ProtoError {
     fn from(err: io::Error) -> Self {
         match err.kind() {
             io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => ProtoError::Timeout,
-            io::ErrorKind::UnexpectedEof => ProtoError::Malformed,
+            io::ErrorKind::UnexpectedEof => ProtoError::Closed,
             kind => ProtoError::Io(kind),
         }
     }
@@ -522,7 +524,8 @@ mod tests {
     #[test]
     fn bad_answers_are_refused_without_panic() {
         let read = |bytes: &[u8]| read_answer(&mut &bytes[..], 1);
-        assert_eq!(read(b"PSEC\x01"), Err(ProtoError::Malformed));
+        assert_eq!(read(b""), Err(ProtoError::Closed));
+        assert_eq!(read(b"PSEC\x01"), Err(ProtoError::Closed));
         assert_eq!(read(b"XSEC\x01\x00\x00\x01"), Err(ProtoError::Magic));
         assert_eq!(read(b"PSEC\x09\x00\x00\x01"), Err(ProtoError::Version(9)));
         assert_eq!(read(b"PSEC\x01\x07\x00\x00"), Err(ProtoError::Malformed));
@@ -534,7 +537,7 @@ mod tests {
         );
         assert_eq!(
             read(b"PSEC\x01\x00\x00\x01\x00\x00\x00\x05abc"),
-            Err(ProtoError::Malformed)
+            Err(ProtoError::Closed)
         );
         assert_eq!(read(b"PSEC\x01\x01\x09\x00"), Ok(Received::Denied(None)));
     }
