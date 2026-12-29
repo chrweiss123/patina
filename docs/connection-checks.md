@@ -30,17 +30,27 @@ The keys in the configuration file are in `[checks]` (see
 A check never logs in on its own and never asks for a password. It runs
 only in a pane that uses Patina's [shared ssh connection](ssh-sharing.md):
 
-1. `ssh -O check` asks whether Patina's connection to the host is open. Without
-   it nothing runs and the badge says **Checks: needs a shared connection**
-   (sharing is off, the host is excepted, or your own ssh configuration sets
-   up `ControlMaster`, which Patina leaves alone).
-2. Each command is a second session of that connection:
-   `ssh -T -n -o BatchMode=yes -o ControlMaster=no -o ControlPath=… -- host
-   command`. Every way to log in is switched off for it (no key, password,
-   keyboard-interactive, GSSAPI or host-based login), so should the shared
-   connection end in between, ssh cannot log in by itself. Forwardings, agent
-   and X11 forwarding, `LocalCommand` and `RemoteCommand` of your ssh
-   configuration are switched off for checks too.
+1. `ssh -G` (which only reads your ssh configuration) names the socket of
+   Patina's connection to the host. Only a socket in Patina's own folder is
+   used; from then on every call names that socket literally.
+2. `ssh -O check` asks whether the connection on that socket is open; it never
+   connects. Without it nothing runs and the badge says
+   **Checks: needs a shared connection** (sharing is off, the host is
+   excepted, or your own ssh configuration sets up `ControlMaster`, which
+   Patina leaves alone).
+3. Each command is a second session of that connection:
+   `ssh -T -n -o BatchMode=yes -o ControlMaster=no -o ControlPath=<socket> …
+   -- host command`. Should the shared connection end in between, or refuse
+   another session, ssh would try to connect by itself; for checks that cannot
+   reach the host: every way to log in is switched off (no key, password,
+   keyboard-interactive, GSSAPI or host-based login), `ProxyCommand` and
+   `ProxyJump` are off and the address is replaced by `127.0.0.1` port 1. Such
+   a session counts as no answer. Forwardings, agent and X11 forwarding,
+   `LocalCommand` and `RemoteCommand` of your ssh configuration are switched
+   off for checks too.
+
+`Match exec` lines of your ssh configuration run for `ssh -G` and the checks
+as for any ssh call. RemoteCommand needs OpenSSH 7.6 or newer.
 
 Host and user go to ssh as separate arguments, validated as for every host
 pane; no shell runs on this computer.
@@ -52,11 +62,14 @@ pane; no shell runs on this computer.
   [live host](live-hosts.md) protection: a command the built-in list or your
   own "Commands that need confirmation on live hosts" names is never run
   (the card says so).
-- Whatever a profile allows (also one of your own), Patina itself refuses a
-  command that chains, substitutes or redirects (`;`, `&`, `>`, `<`, `` ` ``,
-  `$(…)`), starts a shell, enters a configuration mode (`configure`, `edit`,
-  `set`, `commit`, `write`, `copy` …) or asks a package or service manager for
-  a change (`install`, `upgrade`, `update`, `remove`, `stop` …).
+- Whatever a profile allows (also one of your own), Patina itself runs only
+  commands it knows to read: `show …`, `display …`, `uname`, `uptime`, `df`,
+  `free`, `cat` of files under `/proc` and `/sys` and a few release files,
+  `systemctl` with reading verbs only, `apt list`, `dnf`/`yum` with `-C`,
+  `zypper --no-refresh` with listing verbs, `pacman -Qu` and similar. A pipe
+  may only lead to a filter (`include`, `exclude`, `count`, `grep`, `head` …).
+  Quotes, `;`, `&`, `>`, `<`, `` ` ``, `$(…)`, brackets and backslashes are
+  refused, and with them every way into a shell or a configuration mode.
 - Nothing is installed, written or configured on the server, and no
   configuration mode is entered. Pending updates are read from the package
   cache only: `apt list --upgradable` reads it, `dnf -C` uses it without a

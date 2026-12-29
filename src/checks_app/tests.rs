@@ -22,6 +22,10 @@ const CHECK_SSH: &str = r#"#!/bin/sh
 d="$(dirname "$0")"
 n=$(ls "$d" | grep -c '^call')
 for a in "$@"; do printf '%s\n' "$a"; done > "$d/call$n"
+if [ "$1" = "-G" ]; then
+  for a in "$@"; do case "$a" in ControlPath=*) p="${a#ControlPath=}"; echo "controlpath ${p%/%C}/0123456789abcdef0123456789abcdef01234567";; esac; done
+  exit 0
+fi
 if [ "$1" = "-O" ]; then exit "$(cat "$d/master" 2>/dev/null || echo 0)"; fi
 for last in "$@"; do :; done
 case "$last" in
@@ -178,14 +182,17 @@ fn an_opted_in_pane_is_checked_over_its_shared_connection_only() {
     );
     // The master check and every session use Patina's socket folder and never a master of
     // their own.
+    let folder = setup.runtime.0.join("patina").join("ssh");
     let sockets = format!(
-        "ControlPath={}/%C",
-        setup.runtime.0.join("patina").join("ssh").display()
+        "ControlPath={}/0123456789abcdef0123456789abcdef01234567",
+        folder.display()
     );
     let calls = setup.calls();
-    assert_eq!(calls.len(), 7);
-    assert_eq!(calls[0][..4], ["-O", "check", "-o", sockets.as_str()]);
-    for call in &calls[1..] {
+    assert_eq!(calls.len(), 8);
+    let lookup = format!("ControlPath={}/%C", folder.display());
+    assert_eq!(calls[0][..3], ["-G", "-o", lookup.as_str()]);
+    assert_eq!(calls[1][..4], ["-O", "check", "-o", sockets.as_str()]);
+    for call in &calls[2..] {
         assert!(call.contains(&"ControlMaster=no".to_owned()), "{call:?}");
         assert!(call.contains(&sockets), "{call:?}");
         assert!(call.contains(&"BatchMode=yes".to_owned()), "{call:?}");
@@ -227,6 +234,8 @@ fn at_most_one_run_per_pane_at_a_time() {
         outcome: Outcome::NoShared,
     });
     assert_eq!(view(&app, id), View::NeedsShared);
+    // "Run now" during the run did not queue another one.
+    assert!(app.any_pane(id).unwrap().checks.running.is_none());
     drop(jobs);
 }
 
@@ -266,7 +275,11 @@ fn a_master_that_went_away_shows_needs_a_shared_connection() {
     let id = open(&mut app, "web01.example.com");
     assert_eq!(run_due(&mut app, Instant::now()), 1);
     assert_eq!(view(&app, id), View::NeedsShared);
-    assert_eq!(setup.calls().len(), 1, "only the master check ran");
+    assert_eq!(
+        setup.calls().len(),
+        2,
+        "only the socket lookup and the master check ran"
+    );
 }
 
 #[test]
@@ -412,4 +425,26 @@ fn presentation_mode_masks_the_card() {
         !masked.iter().any(|text| text.contains("192.0.2.7")),
         "{masked:?}"
     );
+}
+
+#[test]
+fn many_hosts_take_turns() {
+    let setup = Setup::new();
+    let mut app = setup.app();
+    let ids: Vec<PaneId> = (1..=6)
+        .map(|n| open(&mut app, &format!("web{n:02}.example.com")))
+        .collect();
+    let now = Instant::now();
+    let first = app.checks_due(now);
+    assert_eq!(first.len(), MAX_PARALLEL_RUNS);
+    assert!(app.checks_due(now).is_empty(), "all places taken");
+    // One ends: the next one starts.
+    let (pane, run, job) = first.into_iter().next().unwrap();
+    let outcome = job.run();
+    let _ = app.checks_message(Msg::Done { pane, run, outcome });
+    let running = ids
+        .iter()
+        .filter(|id| app.any_pane(**id).unwrap().checks.running.is_some())
+        .count();
+    assert_eq!(running, MAX_PARALLEL_RUNS);
 }

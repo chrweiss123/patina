@@ -33,6 +33,9 @@ use crate::{App, Message};
 
 /// How often the panes are looked at.
 const TICK: Duration = Duration::from_secs(15);
+/// Most runs at the same time (a group of many hosts takes turns; a run that ends lets the
+/// next one start).
+const MAX_PARALLEL_RUNS: usize = 4;
 /// How long the saved host lists are used again before they are read anew.
 const LISTS_REUSE: Duration = Duration::from_secs(60);
 /// Width of the card (before scaling).
@@ -165,7 +168,8 @@ impl App {
             Msg::Tick => self.checks_tick(Instant::now()),
             Msg::Done { pane, run, outcome } => {
                 self.checks_done(pane, run, outcome);
-                Task::none()
+                // A place became free: a run that waited for it starts now.
+                self.checks_tick(Instant::now())
             }
             Msg::Toggle(id) => {
                 if let Some(pane) = self.any_pane_mut(id) {
@@ -182,8 +186,9 @@ impl App {
                 Task::none()
             }
             Msg::RunNow(id) => {
+                // A run going on already is the answer to "run now".
                 if let Some(pane) = self.any_pane_mut(id) {
-                    pane.checks.soon = true;
+                    pane.checks.soon = pane.checks.running.is_none();
                 }
                 self.checks_tick(Instant::now())
             }
@@ -250,6 +255,7 @@ impl App {
         let metrics = self.metrics;
         let interval = settings.interval();
         let mut jobs = Vec::new();
+        let mut free = MAX_PARALLEL_RUNS.saturating_sub(self.checks_running());
         for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
             let group = tab.group.as_ref().map(|group| group.name.clone());
             for (maximised, pane) in tab.panes_mut_flagged() {
@@ -284,7 +290,7 @@ impl App {
                 };
                 // After a network warning the shared connection may be dead: no run until the
                 // pane reconnects (it would only wait for its time limits).
-                if pane.net_warning.is_some() || !pane.checks.due(now, interval) {
+                if pane.net_warning.is_some() || !pane.checks.due(now, interval) || free == 0 {
                     continue;
                 }
                 let Some(job) = make_job(&self.checks, &settings, launch, dir, &rules) else {
@@ -300,6 +306,7 @@ impl App {
                 pane.checks.soon = false;
                 pane.checks.last = Some(now);
                 pane.checks.running = Some((run, job.cancel.clone()));
+                free -= 1;
                 jobs.push((pane.id, run, job));
             }
         }
@@ -345,6 +352,15 @@ impl App {
         lists
     }
 
+    /// How many runs are under way.
+    fn checks_running(&self) -> usize {
+        self.windows()
+            .flat_map(|win| &win.tabs)
+            .flat_map(|tab| tab.panes.iter().map(|(_, pane)| pane))
+            .filter(|pane| pane.checks.running.is_some())
+            .count()
+    }
+
     /// Whether any pane shows a badge (a switched-off setting takes them away at the next look).
     fn checks_shown(&self) -> bool {
         self.windows()
@@ -386,6 +402,8 @@ impl App {
                     Outcome::NoShared => View::NeedsShared,
                     Outcome::Done(shown) => View::Done(shown, now_hm()),
                 };
+                // A review of the suggested issue was for the text shown until now.
+                pane.checks.issue = false;
                 pane.change_strip(maximised, metrics, |pane| pane.checks.view = view);
                 return;
             }
@@ -432,22 +450,16 @@ fn make_job(
     rules: &[String],
 ) -> Option<Job> {
     let profiles = state.profiles.clone()?;
-    let mut master = checks::master_argv(&launch, dir).ok()?;
-    let mut channel = checks::channel_argv(&launch, dir).ok()?;
+    #[cfg_attr(not(test), allow(unused_mut, reason = "the tests put the fake ssh in"))]
+    let mut target = checks::target(&launch).ok()?;
     #[cfg(test)]
     {
-        let fake = state.fake_ssh.as_ref()?.display().to_string();
-        master.0.clone_from(&fake);
-        channel.0 = fake;
-    }
-    #[cfg(not(test))]
-    {
-        let _ = (&mut master, &mut channel);
+        target.program = state.fake_ssh.as_ref()?.display().to_string();
     }
     Some(Job {
         private: checks::private_words(&launch),
-        master,
-        channel,
+        target,
+        dir: dir.to_path_buf(),
         profiles,
         off: settings.off.clone(),
         rules: rules.to_vec(),

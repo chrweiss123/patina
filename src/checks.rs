@@ -207,48 +207,97 @@ pub fn needs_lists(settings: &Settings) -> bool {
     entries(&settings.lists).next().is_some()
 }
 
-/// `ControlPath=<dir>/%C`, as Patina's panes use it (`sshmux::options`).
-fn control_path(dir: &Path) -> String {
-    format!("ControlPath={}/%C", dir.display())
+/// The program and the target arguments `[-l user] -- host` of a pane's ssh launch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub program: String,
+    pub args: Vec<String>,
 }
 
-/// `ssh -O check -o ControlPath=<dir>/%C [-l user] -- host`: whether Patina's master for
-/// `launch` is there. Built from `launch.command()` (host and user validated again); ssh only.
-pub fn master_argv(launch: &Launch, dir: &Path) -> Result<(String, Vec<String>), String> {
-    let (program, rest) = ssh_command(launch)?;
-    let mut args = vec![
-        "-O".to_owned(),
-        "check".to_owned(),
-        "-o".to_owned(),
-        control_path(dir),
-    ];
-    args.extend(rest);
-    Ok((program, args))
-}
-
-/// `ssh <CHANNEL_OPTIONS> -o ControlPath=<dir>/%C [-l user] -- host`: the start of every check
-/// session; the command goes after it as one argument.
-pub fn channel_argv(launch: &Launch, dir: &Path) -> Result<(String, Vec<String>), String> {
-    let (program, rest) = ssh_command(launch)?;
-    let mut args: Vec<String> = CHANNEL_OPTIONS.iter().map(|o| (*o).to_owned()).collect();
-    args.push("-o".to_owned());
-    args.push(control_path(dir));
-    args.extend(rest);
-    Ok((program, args))
-}
-
-/// `launch.command()` of an ssh host, which ends in `[-l user] -- host`.
-fn ssh_command(launch: &Launch) -> Result<(String, Vec<String>), String> {
+/// The target of `launch`: `launch.command()` of an ssh host (host and user validated again),
+/// which ends in `-- host`; anything else is refused (a check must never put its command where
+/// ssh reads options).
+pub fn target(launch: &Launch) -> Result<Target, String> {
     if launch.connect != Connect::Ssh {
         return Err(tr("Connection checks work with ssh hosts only.").to_owned());
     }
     let (program, args) = launch.command()?;
-    // `hosts::command` ends ssh's arguments with `--` and the host; anything else is refused
-    // (a check must never put the command where ssh reads options).
     if args.len() < 2 || args[args.len() - 2] != "--" {
         return Err(tr("Connection checks work with ssh hosts only.").to_owned());
     }
-    Ok((program, args))
+    Ok(Target { program, args })
+}
+
+/// `ssh -G -o ControlPath=<dir>/%C [-l user] -- host`: ssh prints its configuration for the
+/// pane's target (it connects nowhere), with the control path of Patina's master expanded.
+pub fn resolve_argv(dir: &Path, target: &Target) -> Vec<String> {
+    let mut args = vec![
+        "-G".to_owned(),
+        "-o".to_owned(),
+        format!("ControlPath={}/%C", dir.display()),
+    ];
+    args.extend(target.args.iter().cloned());
+    args
+}
+
+/// The socket of Patina's master from the output of [`resolve_argv`]: the `controlpath` line,
+/// which must be `<dir>/` followed by the 40 lowercase hex digits of `%C` (anything else, an
+/// unexpanded `%C` of an old ssh included, is refused).
+pub fn socket_from(output: &str, dir: &Path) -> Option<std::path::PathBuf> {
+    let value = output
+        .lines()
+        .find_map(|line| line.strip_prefix("controlpath "))?
+        .trim();
+    let name = value.strip_prefix(dir.to_str()?)?.strip_prefix('/')?;
+    let hex = name.len() == 40
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    hex.then(|| dir.join(name))
+}
+
+/// `ssh -O check -o ControlPath=<socket> [-l user] -- host`: whether Patina's master is there.
+/// Never connects: without a master ssh ends at once.
+pub fn master_argv(socket: &Path, target: &Target) -> Vec<String> {
+    let mut args = vec![
+        "-O".to_owned(),
+        "check".to_owned(),
+        "-o".to_owned(),
+        format!("ControlPath={}", socket.display()),
+    ];
+    args.extend(target.args.iter().cloned());
+    args
+}
+
+/// Options after the control path of a check session: should ssh not get a session from the
+/// master (no socket any more, the master refuses one more session), the connection of its own
+/// that it then tries goes nowhere: no proxy or jump host of the user's configuration, the
+/// local discard of port 1, one attempt. They do not change the master's socket: the control
+/// path is the literal one [`socket_from`] found.
+pub const FALLBACK_OPTIONS: [&str; 12] = [
+    "-o",
+    "ProxyCommand=none",
+    "-o",
+    "ProxyJump=none",
+    "-o",
+    "HostName=127.0.0.1",
+    "-o",
+    "Port=1",
+    "-o",
+    "CanonicalizeHostname=no",
+    "-o",
+    "ConnectionAttempts=1",
+];
+
+/// `ssh <CHANNEL_OPTIONS> -o ControlPath=<socket> <FALLBACK_OPTIONS> [-l user] -- host`: the
+/// start of every check session; the command goes after it as one argument.
+pub fn channel_argv(socket: &Path, target: &Target) -> Vec<String> {
+    let mut args: Vec<String> = CHANNEL_OPTIONS.iter().map(|o| (*o).to_owned()).collect();
+    args.push("-o".to_owned());
+    args.push(format!("ControlPath={}", socket.display()));
+    args.extend(FALLBACK_OPTIONS.iter().map(|o| (*o).to_owned()));
+    args.extend(target.args.iter().cloned());
+    args
 }
 
 /// Why a command of a profile was not run.
@@ -263,11 +312,11 @@ pub enum Refusal {
 /// Longest command sent.
 const MAX_COMMAND_CHARS: usize = 512;
 
-/// Whether `command` may run: the framework's own floor (one line, no shell syntax that chains,
-/// substitutes or redirects), the profile's allow rules, then the live protection with the
-/// built-in rules and the user's own `rules` (a command either list names is never run).
+/// Whether `command` may run: the framework's own floor ([`floor`]), the profile's allow rules,
+/// then the live protection with the built-in rules and the user's own `rules` (a command
+/// either list names is never run).
 pub fn allowed(command: &str, rules: &[String]) -> Result<(), Refusal> {
-    if let Some(why) = shell_syntax(command) {
+    if let Some(why) = floor(command) {
         return Err(Refusal::NotAllowed(why.to_owned()));
     }
     check_profiles::validate_command(command).map_err(Refusal::NotAllowed)?;
@@ -280,125 +329,188 @@ pub fn allowed(command: &str, rules: &[String]) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// Device command lines whose every command only shows something (`show …` and the like on
+/// network devices).
+const SHOWING: [&str; 4] = ["show", "display", "get", "info"];
+/// Server programs that only read, with any arguments.
+const READING: [&str; 13] = [
+    "uname",
+    "uptime",
+    "df",
+    "free",
+    "nproc",
+    "who",
+    "w",
+    "last",
+    "lsblk",
+    "findmnt",
+    "ps",
+    "lsb_release",
+    "needs-restarting",
+];
+/// What may follow a `|`: the output filters of device command lines and of a shell.
+const FILTERS: [&str; 22] = [
+    "include", "inc", "i", "exclude", "excl", "ex", "e", "begin", "beg", "b", "section", "sec",
+    "count", "no-more", "match", "except", "display", "last", "grep", "head", "tail", "wc",
+];
+
 /// The floor every command must pass, whatever a profile (built-in or the user's own file)
-/// allows: the remote side may hand it to a shell, so nothing that ends a command, starts
-/// another, substitutes one or redirects into a file. A `|` is left to the profile's rules (the
-/// output filter of network devices' command lines); `None`: it passes.
-fn shell_syntax(command: &str) -> Option<&'static str> {
+/// allows. The remote side may hand the command to a shell or a device's command line, so it is
+/// an allow list: one line without shell syntax (no chaining, substitution, redirection,
+/// quoting or variables), a first word that only shows or reads (package and service managers
+/// only with their reading verbs and the cache, see [`reading_manager`]), and after a `|` only
+/// output filters. `None`: it passes.
+pub fn floor(command: &str) -> Option<&'static str> {
     if command.trim().is_empty() || command.chars().count() > MAX_COMMAND_CHARS {
         return Some("empty or too long");
     }
     if command.chars().any(crate::cleantext::is_hidden) {
         return Some("control or invisible characters");
     }
-    if command.contains([';', '&', '`', '>', '<'])
-        || command.contains("$(")
-        || command.contains("${")
-    {
+    if command.contains([';', '&', '`', '>', '<', '\'', '"', '\\', '(', ')', '{', '}']) {
         return Some("shell syntax");
     }
-    writing_word(command)
-}
-
-/// Words that start a command (or a `|` segment) that changes something, enters a
-/// configuration mode, starts a shell or reaches elsewhere, on servers and network devices.
-const WRITING_FIRST: [&str; 52] = [
-    "configure",
-    "config",
-    "conf",
-    "edit",
-    "set",
-    "delete",
-    "commit",
-    "rollback",
-    "write",
-    "wr",
-    "copy",
-    "erase",
-    "reload",
-    "request",
-    "clear",
-    "debug",
-    "undebug",
-    "start",
-    "load",
-    "save",
-    "redirect",
-    "append",
-    "tee",
-    "restart",
-    "reboot",
-    "shutdown",
-    "poweroff",
-    "halt",
-    "kill",
-    "rm",
-    "mv",
-    "cp",
-    "dd",
-    "touch",
-    "mkdir",
-    "chmod",
-    "chown",
-    "sudo",
-    "su",
-    "doas",
-    "sh",
-    "bash",
-    "zsh",
-    "python",
-    "python3",
-    "perl",
-    "curl",
-    "wget",
-    "nc",
-    "ssh",
-    "scp",
-    "eval",
-];
-
-/// Words that, anywhere before the first `|`, ask a package manager or a service manager to
-/// change something (or to refresh the package cache).
-const WRITING_ANY: [&str; 17] = [
-    "install",
-    "reinstall",
-    "upgrade",
-    "dist-upgrade",
-    "full-upgrade",
-    "update",
-    "remove",
-    "purge",
-    "autoremove",
-    "downgrade",
-    "refresh",
-    "makecache",
-    "stop",
-    "enable",
-    "disable",
-    "mask",
-    "isolate",
-];
-
-/// The writing word of `command`, if it has one (see [`WRITING_FIRST`], [`WRITING_ANY`]);
-/// case is ignored, a path is reduced to its file name (`/bin/rm` is `rm`).
-fn writing_word(command: &str) -> Option<&'static str> {
-    let lower = command.to_lowercase();
-    for (index, segment) in lower.split('|').enumerate() {
-        let mut words = segment.split_whitespace();
-        let first = words.next();
-        let first = first.map(|word| word.rsplit('/').next().unwrap_or(word));
-        if first.is_some_and(|first| WRITING_FIRST.contains(&first)) {
-            return Some("a command that changes something");
-        }
-        if index == 0
-            && segment
-                .split_whitespace()
-                .any(|word| WRITING_ANY.contains(&word))
+    // `$` only at the end of a filter pattern (`up$`), never a variable.
+    let bytes = command.as_bytes();
+    for (at, byte) in bytes.iter().enumerate() {
+        if *byte == b'$'
+            && bytes
+                .get(at + 1)
+                .is_some_and(|next| !next.is_ascii_whitespace())
         {
-            return Some("a command that changes something");
+            return Some("shell syntax");
+        }
+    }
+    for (index, segment) in command.split('|').enumerate() {
+        let words: Vec<&str> = segment.split_whitespace().collect();
+        let Some((first, rest)) = words.split_first() else {
+            return Some("an empty part");
+        };
+        let fine = if index > 0 {
+            FILTERS.contains(first)
+        } else {
+            first_word_reads(first, rest)
+        };
+        if !fine {
+            return Some("not a command that only reads");
         }
     }
     None
+}
+
+/// Whether a command line starting with `first` (then `rest`) only shows or reads.
+fn first_word_reads(first: &str, rest: &[&str]) -> bool {
+    if SHOWING.contains(&first) || READING.contains(&first) {
+        return true;
+    }
+    match first {
+        // VyOS: its operational commands run through this wrapper over ssh.
+        "/opt/vyatta/bin/vyatta-op-cmd-wrapper" => rest.first() == Some(&"show"),
+        // UniFi devices.
+        "mca-cli-op" => rest.first() == Some(&"info"),
+        "cat" => !rest.is_empty() && rest.iter().all(|path| readable_file(path)),
+        _ => reading_manager(first, rest),
+    }
+}
+
+/// The files `cat` may show: below `/proc` and `/sys`, and the release files.
+fn readable_file(path: &str) -> bool {
+    !path.split('/').any(|part| part == "..")
+        && (path.starts_with("/proc/")
+            || path.starts_with("/sys/")
+            || matches!(
+                path,
+                "/etc/os-release"
+                    | "/usr/lib/os-release"
+                    | "/etc/debian_version"
+                    | "/etc/redhat-release"
+            ))
+}
+
+/// Package and service managers with only their reading verbs: `systemctl` listing (no `-H` or
+/// `-M` to reach elsewhere), `apt list`, `dnf`/`yum` from the cache (`-C`), `zypper
+/// --no-refresh` listing updates, `pacman -Qu`. Nothing that refreshes the package cache.
+fn reading_manager(first: &str, rest: &[&str]) -> bool {
+    let (options, verbs): (Vec<&str>, Vec<&str>) =
+        rest.iter().partition(|word| word.starts_with('-'));
+    let verb = verbs.first().copied();
+    let options_in = |allowed: &[&str], prefixes: &[&str]| {
+        options.iter().all(|option| {
+            allowed.contains(option) || prefixes.iter().any(|p| option.starts_with(p))
+        })
+    };
+    match first {
+        "systemctl" => {
+            options_in(
+                &[
+                    "--failed",
+                    "--no-legend",
+                    "--plain",
+                    "--no-pager",
+                    "--all",
+                    "-a",
+                    "--quiet",
+                    "-q",
+                    "--value",
+                ],
+                &["--state=", "--type=", "--property=", "--output="],
+            ) && match verb {
+                None => options.contains(&"--failed"),
+                Some(verb) => matches!(
+                    verb,
+                    "list-units"
+                        | "is-system-running"
+                        | "status"
+                        | "is-active"
+                        | "is-failed"
+                        | "show"
+                        | "list-timers"
+                ),
+            }
+        }
+        "apt" => {
+            options_in(&["--upgradable", "--installed", "-q", "-qq"], &[]) && verb == Some("list")
+        }
+        "dnf" | "yum" => {
+            (options.contains(&"-C") || options.contains(&"--cacheonly"))
+                && options_in(
+                    &[
+                        "-C",
+                        "--cacheonly",
+                        "-q",
+                        "--quiet",
+                        "--security",
+                        "--bugfix",
+                        "--upgrades",
+                        "--updates",
+                        "--installed",
+                        "--available",
+                    ],
+                    &[],
+                )
+                && matches!(verb, Some("check-update" | "list" | "updateinfo"))
+        }
+        "zypper" => {
+            options.contains(&"--no-refresh")
+                && options_in(
+                    &[
+                        "--no-refresh",
+                        "-q",
+                        "--quiet",
+                        "-n",
+                        "--non-interactive",
+                        "--terse",
+                    ],
+                    &[],
+                )
+                && matches!(
+                    verb,
+                    Some("list-updates" | "lu" | "list-patches" | "lp" | "patch-check" | "pchk")
+                )
+        }
+        "pacman" => verbs.is_empty() && matches!(options.as_slice(), ["-Qu"] | ["-Qqu"]),
+        _ => false,
+    }
 }
 
 /// Device output made safe for the profile: invalid UTF-8 replaced, control and invisible
@@ -523,10 +635,10 @@ fn kill(child: &mut std::process::Child) {
 
 /// One run of a pane's checks, done on a background thread.
 pub struct Job {
-    /// `ssh -O check …` (see [`master_argv`]).
-    pub master: (String, Vec<String>),
-    /// The start of each check session (see [`channel_argv`]).
-    pub channel: (String, Vec<String>),
+    /// The pane's ssh target (see [`target`]).
+    pub target: Target,
+    /// Patina's socket folder (`sshmux_app::State::dir`).
+    pub dir: std::path::PathBuf,
     pub profiles: Arc<Profiles>,
     /// `[checks] off`.
     pub off: Vec<String>,
@@ -682,6 +794,15 @@ fn shown_unsupported(
 ) -> ShownUnsupported {
     let (title, body) = check_profiles::enhancement_issue(unsupported);
     let (title, body) = (scrub(&title, private), scrub(&body, private));
+    // Whatever else of the device's text came along (its own name, addresses, users, e-mail
+    // addresses, tokens) is masked as presentation mode masks it.
+    use crate::evidence::redact::Category;
+    let categories: Vec<Category> = Category::ALL
+        .into_iter()
+        .filter(|category| *category != Category::Custom)
+        .collect();
+    let masker = crate::present::Masker::new(&categories, &[], private.to_vec(), Vec::new());
+    let (title, body) = (masker.text(&title), masker.text(&body));
     ShownUnsupported {
         vendor: unsupported
             .vendor
@@ -718,16 +839,34 @@ impl Job {
     /// [`Job::run`] with other limits (tests).
     pub fn run_within(self, master: Duration, command: Duration, total: Duration) -> Outcome {
         let deadline = Instant::now() + total;
-        let (program, args) = &self.master;
-        match run_program(program, args, master, 4096, &self.cancel) {
+        let program = &self.target.program;
+        // The literal socket of Patina's master for this target (`ssh -G` connects nowhere).
+        let resolve = resolve_argv(&self.dir, &self.target);
+        let socket = match run_program(program, &resolve, master, MAX_OUTPUT, &self.cancel) {
+            Ended::Exit(Some(0), output) => socket_from(&output, &self.dir),
+            Ended::Cancelled => return Outcome::Cancelled,
+            _ => None,
+        };
+        let Some(socket) = socket else {
+            return Outcome::NoShared;
+        };
+        match run_program(
+            program,
+            &master_argv(&socket, &self.target),
+            master,
+            4096,
+            &self.cancel,
+        ) {
             Ended::Exit(Some(0), _) => {}
             Ended::Cancelled => return Outcome::Cancelled,
             _ => return Outcome::NoShared,
         }
+        let channel = channel_argv(&socket, &self.target);
         let mut shown = Shown::default();
         let mut budget = MAX_COMMANDS;
         let probe = self.profiles.probe_commands();
-        let Some(probed) = self.run_commands(&probe, &mut shown, &mut budget, command, deadline)
+        let Some(probed) =
+            self.run_commands(&channel, &probe, &mut shown, &mut budget, command, deadline)
         else {
             return Outcome::Cancelled;
         };
@@ -747,9 +886,14 @@ impl Job {
         let commands = self
             .profiles
             .commands(&id, &|key: &str| !off.iter().any(|o| o == key));
-        let Some(outputs) =
-            self.run_commands(&commands, &mut shown, &mut budget, command, deadline)
-        else {
+        let Some(outputs) = self.run_commands(
+            &channel,
+            &commands,
+            &mut shown,
+            &mut budget,
+            command,
+            deadline,
+        ) else {
             return Outcome::Cancelled;
         };
         let report = self.profiles.evaluate(&id, &outputs);
@@ -783,6 +927,7 @@ impl Job {
     /// run (they count as no answer).
     fn run_commands(
         &self,
+        channel: &[String],
         commands: &[String],
         shown: &mut Shown,
         budget: &mut usize,
@@ -806,11 +951,17 @@ impl Job {
                 continue;
             }
             *budget -= 1;
-            let (program, start) = &self.channel;
-            let mut args = start.clone();
+            let mut args = channel.to_vec();
             args.push(command.clone());
+            let program = &self.target.program;
             let output =
                 match run_program(program, &args, timeout.min(left), MAX_OUTPUT, &self.cancel) {
+                    // ssh's own failure (no session, the connection broke) or a signal: nothing
+                    // ran for sure, so it is no answer (never an empty, "fine" output).
+                    Ended::Exit(Some(255) | None, _) => {
+                        shown.failed += 1;
+                        no_answer(false)
+                    }
                     Ended::Exit(exit, stdout) => CommandOutput {
                         stdout,
                         exit,
@@ -982,16 +1133,17 @@ mod tests {
         }
     }
 
+    const HEX: &str = "0123456789abcdef0123456789abcdef01234567";
+
     #[test]
     fn the_sessions_ride_on_patinas_master_only() {
         let dir = Path::new("/run/user/1000/patina/ssh");
-        let (program, args) = master_argv(&launch("web01", Some("root")), dir).unwrap();
-        assert_eq!(program, "ssh");
+        let web = target(&launch("web01", Some("root"))).unwrap();
+        assert_eq!(web.program, "ssh");
         assert_eq!(
-            args,
+            resolve_argv(dir, &web),
             strings(&[
-                "-O",
-                "check",
+                "-G",
                 "-o",
                 "ControlPath=/run/user/1000/patina/ssh/%C",
                 "-l",
@@ -1000,20 +1152,28 @@ mod tests {
                 "web01"
             ])
         );
-        let (_, args) = channel_argv(&launch("[2001:db8::7]", None), dir).unwrap();
-        let tail = &args[args.len() - 4..];
+        let socket = dir.join(HEX);
+        let socket_option = format!("ControlPath={}", socket.display());
         assert_eq!(
-            tail,
+            master_argv(&socket, &web),
             strings(&[
+                "-O",
+                "check",
                 "-o",
-                "ControlPath=/run/user/1000/patina/ssh/%C",
+                &socket_option,
+                "-l",
+                "root",
                 "--",
-                "2001:db8::7"
+                "web01"
             ])
         );
+        let v6 = target(&launch("[2001:db8::7]", None)).unwrap();
+        let args = channel_argv(&socket, &v6);
+        assert_eq!(args[args.len() - 2..], ["--", "2001:db8::7"]);
         for option in [
             "BatchMode=yes",
             "ControlMaster=no",
+            socket_option.as_str(),
             "PubkeyAuthentication=no",
             "PasswordAuthentication=no",
             "KbdInteractiveAuthentication=no",
@@ -1021,15 +1181,20 @@ mod tests {
             "ClearAllForwardings=yes",
             "PermitLocalCommand=no",
             "RemoteCommand=none",
+            // A connection of its own would go nowhere.
+            "ProxyCommand=none",
+            "ProxyJump=none",
+            "HostName=127.0.0.1",
+            "Port=1",
         ] {
             let at = args.iter().position(|arg| arg == option).unwrap();
             assert_eq!(args[at - 1], "-o", "{option}");
         }
         assert!(args.contains(&"-T".to_owned()) && args.contains(&"-n".to_owned()));
-        // Never a master of its own, never another control path.
-        assert!(!args
-            .iter()
-            .any(|arg| arg.contains("ControlMaster=auto") || arg.starts_with("ControlPersist")));
+        // Never a master of its own, never a control path with tokens.
+        assert!(!args.iter().any(|arg| arg.contains("ControlMaster=auto")
+            || arg.starts_with("ControlPersist")
+            || arg.contains('%')));
         // Names that are not valid, and anything but ssh, are refused.
         for bad in [
             launch("-oProxyCommand=x", None),
@@ -1044,9 +1209,30 @@ mod tests {
                 ..launch("web01", None)
             },
         ] {
-            assert!(master_argv(&bad, dir).is_err(), "{bad:?}");
-            assert!(channel_argv(&bad, dir).is_err(), "{bad:?}");
+            assert!(target(&bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn only_the_expanded_socket_in_patinas_folder_is_taken() {
+        let dir = Path::new("/run/user/1000/patina/ssh");
+        let line = |path: &str| format!("user ops\nhostname web01\ncontrolpath {path}\nport 22\n");
+        assert_eq!(
+            socket_from(&line(&format!("/run/user/1000/patina/ssh/{HEX}")), dir),
+            Some(dir.join(HEX))
+        );
+        for odd in [
+            "/run/user/1000/patina/ssh/%C".to_owned(),
+            format!("/run/user/1000/patina/ssh/{}", HEX.to_uppercase()),
+            format!("/run/user/1000/patina/ssh/{}", &HEX[1..]),
+            format!("/run/user/1000/patina/ssh/../{HEX}"),
+            format!("/run/user/1000/patina/sshx/{HEX}"),
+            format!("/tmp/{HEX}"),
+            "none".to_owned(),
+        ] {
+            assert_eq!(socket_from(&line(&odd), dir), None, "{odd}");
+        }
+        assert_eq!(socket_from("user ops\n", dir), None);
     }
 
     #[test]
@@ -1058,7 +1244,7 @@ mod tests {
             "cat /proc/loadavg; reboot",
             "cat /proc/loadavg && reboot",
             "cat /proc/loadavg | sh",
-            "cat $(reboot)",
+            "cat /proc/loadavg $(reboot)",
             "cat `reboot`",
             "cat /proc/loadavg\nreboot",
             "",
@@ -1080,7 +1266,7 @@ mod tests {
     }
 
     #[test]
-    fn the_framework_refuses_shell_syntax_whatever_a_profile_allows() {
+    fn the_framework_floor_allows_only_reading_commands_whatever_a_profile_allows() {
         for command in [
             "cat /proc/loadavg;id",
             "cat /proc/loadavg & id",
@@ -1116,10 +1302,60 @@ mod tests {
             "/usr/bin/rm -r /x",
             "SUDO cat /etc/shadow",
             "start shell",
+            // What a list of forbidden words would let through.
+            "echo reboot | $0",
+            "printf x | $SHELL",
+            "rm$IFS-r$IFS/x",
+            "\"mv\" a b",
+            "\\cp a b",
+            "exec mv a b",
+            "env cp a b",
+            "xargs rm",
+            "find / -delete",
+            "sed -i s/a/b/ /etc/hosts",
+            "truncate -s 0 /var/log/x",
+            "crontab -r",
+            "iptables -F",
+            "ip link set eth0 down",
+            "systemctl reload nginx",
+            "systemctl kill nginx",
+            "systemctl daemon-reload",
+            "systemctl -H other list-units",
+            "configu t",
+            "wri",
+            "cop run st",
+            "relo",
+            "del flash:x",
+            "req sys reb",
+            "sta sh",
+            "execute reboot",
+            "/system reboot",
+            "run bash",
+            "clock set 10:00:00 1 Jan 2030",
+            "sh ver",
+            "show version | sh",
+            "show version | redirect flash:x",
+            "show version | tee x",
+            "show version |",
+            "cat /etc/shadow",
+            "cat /proc/../etc/shadow",
+            "cat",
+            "dnf check-update",
+            "dnf -C --refresh check-update",
+            "dnf -C install x",
+            "yum -C --setopt=x=y list",
+            "zypper list-updates",
+            "zypper --no-refresh install x",
+            "pacman -Syu",
+            "pacman -Sy",
+            "apt list --upgradable -o Dir::Etc=x",
+            "apt-get -s upgrade",
+            "/opt/vyatta/bin/vyatta-op-cmd-wrapper configure",
+            "mca-cli-op set-inform x",
         ] {
-            assert!(shell_syntax(command).is_some(), "{command:?}");
+            assert!(floor(command).is_some(), "{command:?}");
         }
-        assert!(shell_syntax(&"a".repeat(513)).is_some());
+        assert!(floor(&"a".repeat(513)).is_some());
         for command in [
             "show interfaces terse | no-more",
             "show version",
@@ -1135,8 +1371,18 @@ mod tests {
             "df -P",
             "who -b",
             "uptime -s",
+            "cat /proc/uptime /etc/os-release",
+            "systemctl list-units --state=failed --no-legend",
+            "systemctl is-system-running",
+            "yum --cacheonly -q list --upgrades",
+            "pacman -Qu",
+            "/opt/vyatta/bin/vyatta-op-cmd-wrapper show interfaces",
+            "mca-cli-op info",
+            "get system status",
+            "show interfaces | i up",
+            "show log | last 20",
         ] {
-            assert_eq!(shell_syntax(command), None, "{command:?}");
+            assert_eq!(floor(command), None, "{command:?}");
         }
     }
 
@@ -1161,6 +1407,19 @@ mod tests {
         assert!(!shown.issue_title.to_lowercase().contains("sw01"));
         assert!(!shown.issue_body.to_lowercase().contains("sw01"));
         assert!(!shown.issue_body.to_lowercase().contains("netops"));
+        // Other names and addresses from the device are masked too.
+        let shown = shown_unsupported(
+            &check_profiles::Unsupported {
+                vendor: Some("AcmeOS".to_owned()),
+                version: Some("9.1".to_owned()),
+                reason: "core-sw7.dc1.example.net 192.0.2.44 admin@example.org".to_owned(),
+            },
+            &words,
+        );
+        for secret in ["core-sw7", "192.0.2.44", "admin@example.org"] {
+            assert!(!shown.issue_body.contains(secret), "{}", shown.issue_body);
+        }
+        assert!(shown.issue_body.contains("AcmeOS"));
     }
 
     #[test]
@@ -1198,6 +1457,10 @@ mod tests {
         let mut script = String::from(
             "#!/bin/sh\nd=\"$(dirname \"$0\")\"\nn=$(ls \"$d\" | grep -c '^call')\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > \"$d/call$n\"\n",
         );
+        // `-G`: the configuration with the control path expanded, as ssh prints it.
+        script.push_str(&format!(
+            "if [ \"$1\" = \"-G\" ]; then for a in \"$@\"; do case \"$a\" in ControlPath=*) p=\"${{a#ControlPath=}}\"; echo \"controlpath ${{p%/%C}}/{HEX}\";; esac; done; exit 0; fi\n"
+        ));
         script.push_str(&format!("if [ \"$1\" = \"-O\" ]; then {master}; fi\n"));
         script.push_str("for last in \"$@\"; do :; done\ncase \"$last\" in\n");
         for (command, reply) in replies {
@@ -1221,13 +1484,12 @@ mod tests {
     }
 
     fn job(program: &str, rules: &[&str], off: &[&str]) -> Job {
-        let dir = PathBuf::from("/run/user/1000/patina/ssh");
         let host = launch("web01.example.com", Some("ops"));
-        let (_, master) = master_argv(&host, &dir).unwrap();
-        let (_, channel) = channel_argv(&host, &dir).unwrap();
+        let mut target = target(&host).unwrap();
+        target.program = program.to_owned();
         Job {
-            master: (program.to_owned(), master),
-            channel: (program.to_owned(), channel),
+            target,
+            dir: PathBuf::from("/run/user/1000/patina/ssh"),
             profiles: Arc::new(Profiles::load(None).0),
             off: strings(off),
             rules: strings(rules),
@@ -1270,19 +1532,23 @@ mod tests {
         assert_eq!(shown.worst(), Level::Bad);
         assert_eq!(shown.failed, 0);
         let calls = calls(&dir);
-        assert_eq!(calls.len(), 7);
-        assert_eq!(&calls[0][..2], ["-O", "check"]);
+        assert_eq!(calls.len(), 8);
+        assert_eq!(calls[0][0], "-G");
+        assert_eq!(&calls[1][..2], ["-O", "check"]);
+        let socket = format!("ControlPath=/run/user/1000/patina/ssh/{HEX}");
+        assert_eq!(calls[1][3], socket);
         // Every session: Patina's options, the validated target, the command as one argument.
-        for call in &calls[1..] {
+        for call in &calls[2..] {
             assert_eq!(&call[..CHANNEL_OPTIONS.len()], CHANNEL_OPTIONS);
+            assert!(call.contains(&socket), "{call:?}");
             let n = call.len();
             assert_eq!(
                 &call[n - 5..n - 1],
                 ["-l", "ops", "--", "web01.example.com"]
             );
         }
-        assert_eq!(calls[1].last().unwrap(), "uname -s");
-        assert_eq!(calls[6].last().unwrap(), "apt list --upgradable");
+        assert_eq!(calls[2].last().unwrap(), "uname -s");
+        assert_eq!(calls[7].last().unwrap(), "apt list --upgradable");
     }
 
     #[test]
@@ -1290,7 +1556,11 @@ mod tests {
         let dir = TempDir::for_programs();
         let ssh = fake_ssh(&dir, "exit 255", &LINUX);
         assert_eq!(job(&ssh, &[], &[]).run(), Outcome::NoShared);
-        assert_eq!(calls(&dir).len(), 1, "only the master check");
+        assert_eq!(
+            calls(&dir).len(),
+            2,
+            "only the socket lookup and the master check"
+        );
         // A missing ssh is the same.
         assert_eq!(
             job("/nonexistent/patina-test-ssh", &[], &[]).run(),
@@ -1311,7 +1581,7 @@ mod tests {
         assert!(shown.refused[0].contains("df -P"), "{:?}", shown.refused);
         let run: Vec<String> = calls(&dir)
             .iter()
-            .skip(1)
+            .skip(2)
             .map(|call| call.last().unwrap().clone())
             .collect();
         assert_eq!(
@@ -1352,6 +1622,29 @@ mod tests {
         assert_eq!(state("load"), Level::Unknown);
         assert_eq!(state("filesystems"), Level::Unknown);
         assert_eq!(state("failed_units"), Level::Bad);
+    }
+
+    #[test]
+    fn a_session_ssh_could_not_open_is_no_answer() {
+        let dir = TempDir::for_programs();
+        let mut replies = LINUX.to_vec();
+        replies[1].1 = "exit 255";
+        let ssh = fake_ssh(&dir, "exit 0", &replies);
+        let Outcome::Done(shown) = job(&ssh, &[], &[]).run() else {
+            panic!("no result");
+        };
+        assert_eq!(shown.failed, 1);
+        let state = |key: &str| {
+            shown
+                .items
+                .iter()
+                .find(|item| item.key == key)
+                .unwrap()
+                .status
+        };
+        // Never an empty and so "fine" list of failed units.
+        assert_eq!(state("failed_units"), Level::Unknown);
+        assert_ne!(shown.worst(), Level::Ok);
     }
 
     #[test]
@@ -1408,7 +1701,7 @@ mod tests {
         assert!(!unsupported.issue_body.contains("web01"));
         assert_eq!(shown.worst(), Level::Unknown);
         // Only the probe ran.
-        assert_eq!(calls(&dir).len(), 2);
+        assert_eq!(calls(&dir).len(), 3);
     }
 
     #[test]
