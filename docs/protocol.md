@@ -504,7 +504,8 @@ action ‖ actor_sig[4691] ‖ relay_sig[4691]` (at most 96 KiB, strict decoding
   SHA-384 of the entry without `relay_sig`.
 - Actions (tag): `Genesis` 1 (seq 0 only), `AdminByCode` 2, `Approve` 3, `SetRole` 4, `Block`
   5, `Unblock` 6, `Remove` 7, `SetFeatures` 8, `SetSettings` 9, `Invite` 10, `Withdraw` 11,
-  `StorageKey` 12, `Folder` 13, `Rights` 14, `FolderKey` 15, `Bind` 16, `Vouch` 17. `Folder`
+  `StorageKey` 12, `Folder` 13, `Rights` 14, `FolderKey` 15, `Bind` 16, `Vouch` 17,
+  `Unvouch` 18. `Folder`
   and `FolderKey` end with an optional key commitment (`0`, or `1` and 32 bytes; see below).
 - Names (device names at approval, invitation labels; folder and object names inside the
   encryption) are 1–64 bytes of UTF-8 (object names up to 256) without control characters
@@ -545,39 +546,49 @@ what the rules forbid):
 - `Bind { sig[4691] }`: any Active member with a storage key, for itself; it replaces its
   previous binding. `Vouch { member[32], storage_key[48] }`: any Active member, for another
   Active member, naming the hash of that member's current storage key. An identical repeat
-  of either is refused (`NoChange`). The relay cannot check a binding and gives neither entry
-  any meaning: they count only in the clients' trust sets.
+  of either is refused (`NoChange`). `Unvouch { member[32] }`: any Active member withdraws its
+  own vouch for that member, and only its own (`NoChange` without one). A `Block` voids the
+  member's binding, the vouches for it and the vouches it made. The relay cannot check a
+  binding and gives none of these entries any meaning: they count only in the clients' trust
+  sets.
+- Losses: the state records per folder the seq of each member's last loss of `READ` there
+  (`Rights`, also inherited, `SetRole`, `Block`, `Remove`) and the seq of every `FolderKey`.
 - Rekey: when a member that holds a folder's current key loses `READ` (removed, blocked,
   demoted, rights changed), the folder needs a new epoch; the relay refuses writes to it until a
   manager hands out a new random key to the remaining readers. A `Put` must use the current
-  epoch. Clients open an object only if its writer is Active with `WRITE` now, held the key
-  of its epoch and is in their trust set.
+  epoch. Clients (and the relay on `Put`) accept an object only if its writer is Active with
+  `WRITE` now and held the key of its epoch through a wrap later than its last loss of `READ`
+  on the folder; clients also require the writer in their trust set.
 
 **Trust anchor** (`patina_link::team::trust`, clients only). Roles never decide who gets or
 hands out folder keys. Each client computes its trust set from the verified log: itself; every
 Active member whose binding verifies against the device key of one of its paired devices with
 the level Own device or Trusted (not blocked; guests never count), for the member's current
-storage key; and, closed over, every Active member that a member of the set vouched for, for
-its current storage key. A client
+storage key, and whose pairing has not ended; and, closed over, every Active member that a
+member of the set other than the client itself vouched for, for its current storage key (a
+client's own vouches never count for itself). A member is *confirmed* in a folder
+(`trust::confirmed_in`) when it is in the set and holds or held a key of the folder wrapped by
+a member of the set, for an epoch a member of the set started, later in the log than its last
+loss of `READ` there. A client
 - appends a `Vouch` on each sharing job for every member recognised through the binding to one
   of its paired Own/Trusted devices (nothing is wrapped by it), after publishing its own `Bind`
-  when the log has none that verifies;
+  when the log has none that verifies, and an `Unvouch` for every member it vouched for that is
+  no longer bound to one of them;
 - wraps a key for a new recipient only for a member of its set, and only after the user's
   "Confirm device" in that folder: the client appends a `Vouch` unless a member of its set
   vouched for the member's current storage key already, then the `FolderKey`s of the folder
   and of its subfolders where the member reads and the client manages. A new epoch goes to the
-  members of the set that held the previous one and were confirmed in this folder before (they
-  hold or held a key of it wrapped by a member of the set, for an epoch a member of the set
-  started), nobody new; automatic re-wraps (after a new storage key of such a member) cover
-  only the current epoch;
+  readers confirmed in this folder, nobody new (who held the previous epoch does not count);
+  automatic re-wraps (after a new storage key of such a member) cover only the current epoch;
 - unwraps only keys wrapped by a member of its set, and uses an epoch only if a member of its
   set started it; an unwrapped key that does not match its epoch's commitment is refused and
   never kept;
 - shows every member with `READ` on a folder that is outside its set, or in it without a key of
   the current epoch, as "new device with access" with its fingerprint (the short member id).
 
-A removed or blocked voucher, a new storage key, or a paired device that is unpaired or blocked
-takes the members it brought in out of the set again.
+A removed or blocked voucher, a new storage key, or a paired device that is unpaired, blocked
+or expired takes the members it brought in out of the set again; an Unblock alone brings
+nobody back.
 
 **Crypto of shared folders** (HKDF-SHA-512 with an empty salt; XChaCha20-Poly1305 with a random
 192-bit nonce per encryption, stored in front of the ciphertext):

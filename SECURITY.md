@@ -1580,7 +1580,8 @@ counts. Each Patina client keeps its own **trust set**:
 - every member that a member already in the set vouched for, for the
   storage key it has now. A client vouches by itself for the members bound
   to its own paired Own or Trusted devices (the pairing was the check), and
-  "Confirm device" vouches too.
+  "Confirm device" vouches too. A client's own vouches never count for
+  itself: its own trust comes from its paired devices only.
 
 A client wraps folder keys only for members in its trust set, and only after
 a person clicked "Confirm device" for that member in that folder; nothing is
@@ -1639,7 +1640,16 @@ folders (that hands over the keys), and they pair with and confirm others. The s
   limits of the team").
 - **A removed or blocked member** is refused by the relay at once (open
   connections end within two seconds), drops out of every trust set (and so
-  do the members only it confirmed) and gets no key of a later epoch.
+  do the members only it confirmed) and gets no key of a later epoch. A
+  block voids its binding and every confirmation for it or by it, so an
+  Unblock (any Admin can append one, also an admin by code) puts it back
+  into no trust set until it binds again and is confirmed again.
+- **A loss of access is final for the keys.** When a member loses read
+  access to a folder (rights taken or inherited away, demoted, blocked,
+  removed), its confirmation in that folder is void, whoever gives the
+  access back: it gets the folder's keys again only after a new "Confirm
+  device" by a member of the client's trust set. Objects it wrote under a
+  key it got before the loss stay unverified.
 
 ### How the team is protected
 
@@ -1662,8 +1672,11 @@ folders (that hands over the keys), and they pair with and confirm others. The s
   storage key. A confirmation names a member and the hash of its storage key:
   a new storage key needs a new binding or confirmation. Only paired devices
   with the level Own device or Trusted count (not guests, not blocked
-  devices, and the system policy's level cap applies); unpairing or blocking
-  a device takes its members out of the trust set again.
+  devices, not after the end of a time-limited pairing, and the system
+  policy's level cap applies). Unpairing or blocking a device, or the end of
+  its pairing, takes its members out of the client's own trust set at once,
+  and its next sharing job withdraws its confirmation of them (an `Unvouch`
+  entry), so clients that trust it through that client drop them too.
 - **Folder keys.** 32 random bytes per folder and epoch, wrapped for each
   reader's storage key (a fresh key per relay, its secret in the device's
   keyring) with the hybrid KEM (ML-KEM-1024 + FrodoKEM-1344 + X25519) and
@@ -1678,17 +1691,21 @@ folders (that hands over the keys), and they pair with and confirm others. The s
   can hand a reader a different key under an existing epoch.
 - **Keys only after a confirmation.** Wrapping a key for a new recipient,
   also for a paired or vouched-for one, needs "Confirm device" in that
-  folder. Only members confirmed in a folder before (they hold or held a key
-  of it from a trusted member, for an epoch a trusted member started) get
+  folder. Only members confirmed in a folder (they hold or held a key of it
+  from a trusted member, for an epoch a trusted member started, wrapped
+  after the last time they lost read access to it) and reading it now get
   its keys without a click: in a rekey, and again after a new storage key,
-  then only the current epoch; older keys only on "Confirm device".
+  then only the current epoch; older keys only on "Confirm device". Who held
+  the previous epoch does not count: anyone with MANAGE, an admin by code
+  too, can start an epoch for anyone.
 - **Objects and names.** XChaCha20-Poly1305 with a random 192-bit nonce per
   encryption and per-folder keys from HKDF-SHA-512; the associated data binds
   folder, object, version, epoch and writer, and the writer signs the whole
   envelope with its access key. Folder names are padded to 64 bytes and
   contents to multiples of 256 bytes. Clients open an object only if its
   writer is in their trust set, is Active with write access now and held that
-  epoch's key. Names of devices, invitations, folders and objects refuse
+  epoch's key through a wrap after its last loss of read access to the
+  folder. Names of devices, invitations, folders and objects refuse
   control and Unicode format characters (bidi controls, zero-width
   characters), so one name cannot render as another.
 - **Epochs and rekey.** When a member who held a folder's key loses read

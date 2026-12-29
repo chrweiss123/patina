@@ -49,7 +49,10 @@ checked gets nothing from you and reads nothing you write, whatever its role.
 device or Trusted and for those it confirms, and you then trust those too. Confirm only devices
 whose owner you would let confirm others, and pair as Own device or Trusted only where you mean
 it. Blocking or removing a member, or unpairing its
-device, takes back its own trust and that of the members only it confirmed.
+device, takes back its own trust and that of the members only it confirmed. When you unpair a
+device (or its time-limited pairing ends), your Patina also withdraws its confirmation of it on
+the next sync, so members who trust you stop trusting it too. A blocked device stays out after
+an unblock until its paired devices or a click confirm it again.
 
 ### New device with access
 
@@ -126,12 +129,15 @@ most once a day.
 
 Each key is recorded in the log by a fingerprint (a commitment) when it is made. A device
 refuses a key handed to it that does not match: it says so and does not use it. To fix that,
-somebody who manages the folder takes the device's access away and grants it again, which
-renews the key.
+somebody who manages the folder takes the device's access away, grants it again and confirms
+the device again, which renews the key.
 
 When a member loses read access (removed, blocked, rights changed), the folder gets a new
-key before anything new is written to it. It goes to the readers confirmed in this folder who had the
-old one; the member who lost access does not get it, and nobody new does. A folder whose current
+key before anything new is written to it. It goes to the readers confirmed in this folder since
+they last lost access to it; the member who lost access does not get it, and nobody new does.
+**A loss of access needs a new confirmation:** a member whose read access to a folder was taken
+away (rights, block) gets its keys again only after a new **Confirm device** there, whoever
+gives the access back (possibly the relay's operator). A folder whose current
 key comes from a device nobody here confirmed ("Key from an unconfirmed device") is not
 written to until somebody who manages it renews the key.
 
