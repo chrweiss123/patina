@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! German translations (relay management: the "Management" section of a relay, its errors and
+//! the readable rows of the verified log). Key = English text exactly as passed to `tr()`.
+
+pub const ENTRIES: &[(&str, &str)] = &[
+    // Keyring and errors
+    (
+        "The management data saved for this relay is not valid.",
+        "Die für dieses Relay gespeicherten Verwaltungsdaten sind ungültig.",
+    ),
+    (
+        "The relay's management log does not verify ({error}); nothing of it was used.",
+        "Das Verwaltungsprotokoll des Relays lässt sich nicht prüfen ({error}); nichts davon wurde übernommen.",
+    ),
+    (
+        "The relay shows a different management log than the one pinned for it (another genesis). Nothing was used; ask the relay's operator.",
+        "Das Relay zeigt ein anderes Verwaltungsprotokoll als das für es gemerkte (andere Genesis). Nichts wurde übernommen; frag den Betreiber des Relays.",
+    ),
+    (
+        "The relay shows an older or forked management log than the one verified before. Nothing was used.",
+        "Das Relay zeigt ein älteres oder abgezweigtes Verwaltungsprotokoll als das zuvor geprüfte. Nichts wurde übernommen.",
+    ),
+    (
+        "The log kept changing while signing; try again.",
+        "Das Protokoll hat sich beim Signieren ständig geändert; bitte noch einmal versuchen.",
+    ),
+    (
+        "This is not an admin code: 25 letters and digits, as patina-relay printed it.",
+        "Das ist kein Admin-Code: 25 Buchstaben und Ziffern, so wie patina-relay ihn ausgegeben hat.",
+    ),
+    (
+        "Not authorized: your role does not allow this.",
+        "Nicht berechtigt: Deine Rolle erlaubt das nicht.",
+    ),
+    (
+        "This device is not an active member of the relay.",
+        "Dieses Gerät ist kein aktives Mitglied des Relays.",
+    ),
+    (
+        "The last admin cannot be demoted, blocked or removed.",
+        "Der letzte Admin kann nicht herabgestuft, gesperrt oder entfernt werden.",
+    ),
+    ("That changes nothing.", "Das ändert nichts."),
+    ("Refused by the rules: {error}", "Von den Regeln abgelehnt: {error}"),
+    (
+        "This device's access key is blocked at this relay.",
+        "Der Zugangsschlüssel dieses Geräts ist bei diesem Relay gesperrt.",
+    ),
+    (
+        "This device waits for approval by the relay's admins.",
+        "Dieses Gerät wartet auf die Freigabe durch die Admins des Relays.",
+    ),
+    ("The admin code is wrong or used up.", "Der Admin-Code ist falsch oder schon verbraucht."),
+    ("Too many attempts; try again later.", "Zu viele Versuche; bitte später noch einmal."),
+    ("Management is not active at this relay.", "Die Verwaltung ist bei diesem Relay nicht aktiv."),
+    // The section
+    ("Management", "Verwaltung"),
+    ("Close management", "Verwaltung schließen"),
+    ("Device {n}", "Gerät {n}"),
+    ("Syncing…", "Wird abgeglichen …"),
+    (
+        "Management log fingerprint (pinned on first contact): {fingerprint}",
+        "Fingerabdruck des Verwaltungsprotokolls (beim ersten Kontakt gemerkt): {fingerprint}",
+    ),
+    ("Management of “{relay}”", "Verwaltung von „{relay}“"),
+    ("Not synced yet.", "Noch nicht abgeglichen."),
+    ("This device: {id}", "Dieses Gerät: {id}"),
+    ("active, {role}; features: {features}", "aktiv, {role}; Funktionen: {features}"),
+    (
+        "waits for approval by the relay's admins",
+        "wartet auf die Freigabe durch die Admins des Relays",
+    ),
+    ("removed", "entfernt"),
+    ("not a member", "kein Mitglied"),
+    ("Activate management…", "Verwaltung aktivieren …"),
+    (
+        "Enter an admin code from patina-relay admin-code to become an admin. Every member sees in the log that an admin code was used.",
+        "Gib einen Admin-Code von patina-relay admin-code ein, um Admin zu werden. Jedes Mitglied sieht im Protokoll, dass ein Admin-Code verwendet wurde.",
+    ),
+    (
+        "Enter the admin code patina-relay init printed. This device becomes the relay's first admin; other devices then need an approval.",
+        "Gib den Admin-Code ein, den patina-relay init ausgegeben hat. Dieses Gerät wird der erste Admin des Relays; andere Geräte brauchen danach eine Freigabe.",
+    ),
+    ("Activate", "Aktivieren"),
+    ("Waiting for approval", "Warten auf Freigabe"),
+    ("No device is waiting.", "Kein Gerät wartet."),
+    ("Approve", "Freigeben"),
+    ("this device", "dieses Gerät"),
+    (
+        "Made admin with the relay's admin code: the relay's operator can do this.",
+        "Mit dem Admin-Code des Relays zum Admin gemacht: Das kann der Betreiber des Relays.",
+    ),
+    ("remote access", "Fernzugriff"),
+    ("session sharing", "Sitzung teilen"),
+    ("sharing", "Teilen"),
+    ("New devices need an approval", "Neue Geräte brauchen eine Freigabe"),
+    (
+        "Off: the relay admits a device with a valid invitation at once.",
+        "Aus: Das Relay lässt ein Gerät mit gültiger Einladung sofort zu.",
+    ),
+    ("Every member may approve devices", "Jedes Mitglied darf Geräte freigeben"),
+    ("Default features of approved devices", "Standardfunktionen freigegebener Geräte"),
+    (
+        "Admins always have every feature. A device's own switches override these.",
+        "Admins haben immer alle Funktionen. Die eigenen Schalter eines Geräts gehen diesen vor.",
+    ),
+    ("Invitations", "Einladungen"),
+    (
+        "Invitations are made on the relay with patina-relay invite; the log lists them here.",
+        "Einladungen werden auf dem Relay mit patina-relay invite erstellt; das Protokoll listet sie hier.",
+    ),
+    ("{count} uses", "{count} Verwendungen"),
+    ("withdrawn", "zurückgezogen"),
+    ("Withdraw", "Zurückziehen"),
+    ("Log (verified, newest first)", "Protokoll (geprüft, neueste zuerst)"),
+    ("(hidden while presenting)", "(beim Präsentieren verborgen)"),
+    ("… and {count} older entries", "… und {count} ältere Einträge"),
+    // Roles and features
+    ("Admin", "Admin"),
+    ("Approver", "Freigeber"),
+    ("Member", "Mitglied"),
+    ("no features", "keine Funktionen"),
+    // Log rows
+    ("activated management (first admin)", "hat die Verwaltung aktiviert (erster Admin)"),
+    (
+        "became admin with the relay's admin code (issued by the operator)",
+        "wurde mit dem Admin-Code des Relays Admin (vom Betreiber ausgegeben)",
+    ),
+    ("approved {who} as “{name}”", "hat {who} als „{name}“ freigegeben"),
+    ("made {who} {role}", "hat {who} zu {role} gemacht"),
+    ("blocked {who}", "hat {who} gesperrt"),
+    ("unblocked {who}", "hat {who} entsperrt"),
+    ("removed {who}", "hat {who} entfernt"),
+    ("set the features of {who}: {features}", "hat die Funktionen von {who} gesetzt: {features}"),
+    ("set the default features: {features}", "hat die Standardfunktionen gesetzt: {features}"),
+    ("changed the settings", "hat die Einstellungen geändert"),
+    ("invited “{name}”", "hat „{name}“ eingeladen"),
+    ("withdrew the invitation {id}", "hat die Einladung {id} zurückgezogen"),
+    ("published its storage key", "hat seinen Speicherschlüssel veröffentlicht"),
+    ("created or renamed a shared folder", "hat einen geteilten Ordner angelegt oder umbenannt"),
+    ("changed the folder rights of {who}", "hat die Ordnerrechte von {who} geändert"),
+    ("handed a folder key to {who}", "hat {who} einen Ordnerschlüssel übergeben"),
+];

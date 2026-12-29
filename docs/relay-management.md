@@ -1,0 +1,66 @@
+# Relay management
+
+A relay you run yourself can know who may use it: devices are approved once, admins and
+approvers manage them in Patina, and every change is in a signed log that every member
+verifies. Before management is activated, a relay works as before (access with invitations
+only).
+
+## Activate
+
+1. `patina-relay init` printed a one-time **admin code** (see [Relay](relay.md#admin-code)).
+2. In Patina: **Settings → Remote access → Relays**, the relay's **Management** button, then
+   **Activate management…**, enter the code (case, spaces and dashes do not matter) and
+   **Activate**.
+
+This device becomes the relay's first admin. Approved devices get every feature by default
+(change it below). The code is used up; `patina-relay admin-code` issues a new one. A device
+that enters a later code becomes admin too, and every member sees that in the log: the
+operator can always make himself admin, but never unnoticed.
+
+## Roles
+
+- **Admin**: everything – roles, features, settings, blocking anyone. The last admin cannot
+  be demoted or blocked.
+- **Approver**: approves waiting devices and blocks or unblocks plain members.
+- **Member**: uses the relay within its features.
+
+The **Management** section with the queue, the devices, the settings and the log is shown to
+admins and approvers only; members see their own status.
+
+## Queue and devices
+
+A new device waits for an approval when it first connects (unless the setting **New devices
+need an approval** is off). **Approve** makes it a member under the name it gave. A device is
+identified by a short fingerprint of its access key for this relay; your own is marked
+“this device”. A badge marks admins made with the relay's admin code.
+
+**Block** refuses a device at the relay until **Unblock**.
+
+## Features
+
+Per device and as a default for approved devices: **remote access**, **session sharing** and
+**sharing** (the shared storage). Admins always have all three. The relay can only tell
+whether a device may connect to others at all; remote access and session sharing are told
+apart by the Patina devices themselves.
+
+## Invitations
+
+Invitations are made on the relay with `patina-relay invite`; the log lists the ones it
+recorded, and admins can withdraw them in Patina.
+
+## The log
+
+Every change is an entry signed by the device that made it and countersigned by the relay.
+Patina checks the whole chain and every rule, pins the log's first entry on first contact
+(its fingerprint is shown) and remembers the newest entry: a relay that shows another log,
+a shorter one or a fork is refused, and nothing of it is used. The verified entries are kept
+in Patina's state folder (`team/`, private file modes); they are signed and public to the
+members, nothing secret.
+
+Nothing changes on its own: opening a relay's management section syncs it once, **Refresh**
+syncs again, and each button sends one signed change. Once a device is an active member,
+Patina publishes its storage key for the shared storage (the secret half stays in the
+keyring).
+
+What the relay's operator sees (device fingerprints, roles, names given at approval, times)
+is listed in [Relay](relay.md#what-the-operator-can-see).

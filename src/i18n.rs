@@ -87,6 +87,7 @@ mod de_polish;
 mod de_present;
 mod de_profiles;
 mod de_recording;
+mod de_relay_team;
 mod de_remote_shells;
 mod de_rule_editor;
 mod de_rules;
@@ -117,7 +118,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 106] = [
+const TABLES: [&[(&str, &str)]; 107] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
@@ -213,6 +214,7 @@ const TABLES: [&[(&str, &str)]; 106] = [
     de_link_devices::ENTRIES,
     de_security_key::ENTRIES,
     de_link_paths::ENTRIES,
+    de_relay_team::ENTRIES,
     de_link_share::ENTRIES,
     de_remote_shells::ENTRIES,
     de_library::ENTRIES,
