@@ -1872,6 +1872,59 @@ store's. It does not hide that a vault exists, nor its rough size.
   vault; it cannot tell a real key from a program that holds that credential's
   private key (a hardware key never gives it out).
 
+## Patina Secrets: scripts (2.4)
+
+`patina secret get` and `patina run` ask the running Patina for secrets
+([Secrets](docs/secrets.md#scripts)).
+
+**Threat model.** Script access protects the values against programs that
+should not have them, through the user's approval; the requesting program is
+of the user's own account. It does not protect against code running as the user
+that waits for an approved value (for example by reading a started program's
+environment) or that is approved by mistake.
+
+**How it is protected.**
+
+- The socket `$XDG_RUNTIME_DIR/patina/secrets.sock` exists only in a private
+  runtime folder of the user (folder 700, socket 600, never a fallback to
+  `/tmp`); the client refuses a folder or socket that is not the user's or has
+  wider modes, and both ends check the other's user id with `SO_PEERCRED`
+  (another user, root included, is refused before anything is read).
+- One request per connection, in a framed, versioned format with exact size
+  checks before any allocation (at most 16 names; values at most 64 KiB); the
+  request must arrive within 2 s and the answer is written within 5 s; at most
+  8 connections are served at once and 4 requests wait for the user, more are
+  answered "busy" without being read. Every wait ends (60 s for an answer,
+  120 s for an unlock, 45 s for a touch, 170 s in all) with a denial.
+- The level is the stricter of `[secrets] script_access` (default confirm, an
+  unknown value falls back to confirm) and the secret's own. Nothing is answered
+  from a locked vault; "blocked" is denied without a card. The card's "Allow
+  once" is armed only 1 s after the card asks and again after a window of Patina
+  gets the focus, so neither a key press nor the click meant for something else
+  approves; Enter, Escape and a click beside the card deny. "Confirm and touch"
+  needs a fresh verified touch of the vault's security key.
+- Values travel only in the answer to an approved request, straight from the
+  vault's locked buffers to the socket; the client keeps them in buffers that
+  are wiped and writes `secret get` output unbuffered. `run` passes values as
+  environment variables of a program started directly by `exec` (argv only, no
+  shell); it starts nothing unless every value came.
+- Every request is logged without values (time, decision, level, names,
+  process id, program and parent program) in `secrets-access.log` in the state
+  folder (600, three files of 256 KiB, never through a link); busy refusals
+  at most once a second.
+
+**Accepted limits.**
+
+- The program, command line and folder shown and logged come from `/proc` and
+  are informative only: any program of the user can name itself anything, and
+  a process id can be reused.
+- A value put into a program's environment can be read by other processes of
+  the user (`/proc/<pid>/environ`) while that program runs, and is inherited by
+  the programs it starts.
+- Programs of the user learn whether a secret name exists while the vault is
+  unlocked (a missing name is answered at once), and can show approval cards
+  (at most four at a time) and unlock prompts.
+
 ## Other protections
 
 ## Other protections

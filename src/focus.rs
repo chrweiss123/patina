@@ -272,6 +272,8 @@ pub enum Scope {
     LinkConfirm,
     /// The question whether a paired device may connect.
     RemoteConfirm,
+    /// The approval card of a script's request for secrets.
+    SecretAccess,
     /// The question before a snippet goes to panes it is not meant for.
     SnippetScopeConfirm,
     WhatsNew,

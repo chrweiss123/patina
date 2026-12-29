@@ -1,0 +1,464 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The decisions: which level applies to a request, what is answered at once, what waits for
+//! the user, and when waiting ends.
+//!
+//! The level of a request is the stricter of the global level for scripts and the level of
+//! every secret it names. Blocked is denied at once; free is answered at once while the vault
+//! is unlocked; confirm (and confirm + touch) waits for the approval card. A locked vault
+//! answers nothing: the request waits for it to be unlocked (never "free while locked").
+//!
+//! The card's "Allow" is armed only a moment after the card (in its asking state) came to the
+//! front, so a key press already on its way cannot approve. At most [`MAX_PENDING`] requests
+//! wait; more are denied as busy. Every wait has an end: a request that is not answered in
+//! time is denied.
+//!
+//! This file holds no I/O and no clock of its own (`now` comes in), so every path is tested.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::SyncSender;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use super::log::Decision;
+use super::peer::Requester;
+use super::proto::{Answer, Denied};
+use crate::secrets::{Approval, Credential, FidoError, SecretName, SecretValue, Vault};
+
+/// How long "Allow" stays disarmed after the card asks.
+pub const ARM_DELAY: Duration = Duration::from_millis(1000);
+/// How long the card asks before the request is denied.
+pub const ASK_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a request waits for the vault to be unlocked.
+pub const UNLOCK_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a request waits for the security key (its tool gives up after 40 s).
+pub const TOUCH_WAIT: Duration = Duration::from_secs(45);
+/// The longest life of a waiting request, whatever it waits for.
+pub const MAX_LIFE: Duration = Duration::from_secs(170);
+/// Most requests waiting for the user at once (the card shows one, the rest queue).
+pub const MAX_PENDING: usize = 4;
+
+/// Where secrets are looked up. Today the own vault only ([`lookup`]); read-only providers
+/// come in here later.
+pub trait Source {
+    /// The level of the secret `name`, `None` if there is none.
+    fn level(&self, name: &SecretName) -> Option<Approval>;
+    /// A copy of its value (locked memory, wiped on drop).
+    fn value(&self, name: &SecretName) -> Option<SecretValue>;
+    /// The security key for "confirm + touch", if one is set up.
+    fn credential(&self) -> Option<Credential>;
+}
+
+impl Source for Vault {
+    fn level(&self, name: &SecretName) -> Option<Approval> {
+        self.get(name).map(|entry| entry.approval())
+    }
+
+    fn value(&self, name: &SecretName) -> Option<SecretValue> {
+        self.get(name).map(|entry| entry.value().clone())
+    }
+
+    fn credential(&self) -> Option<Credential> {
+        Vault::credential(self)
+    }
+}
+
+/// No vault at all: no secret to find.
+pub struct NoVault;
+
+impl Source for NoVault {
+    fn level(&self, _: &SecretName) -> Option<Approval> {
+        None
+    }
+
+    fn value(&self, _: &SecretName) -> Option<SecretValue> {
+        None
+    }
+
+    fn credential(&self) -> Option<Credential> {
+        None
+    }
+}
+
+/// The source names are looked up in: the unlocked vault of this Patina (`None`: locked).
+pub fn lookup(vault: Option<&Vault>) -> Option<&dyn Source> {
+    vault.map(|vault| vault as &dyn Source)
+}
+
+/// What the socket thread hands over: a request and where its answer goes.
+#[derive(Clone)]
+pub struct Incoming {
+    pub names: Vec<SecretName>,
+    pub requester: Requester,
+    pub reply: SyncSender<Reply>,
+    /// Set by the socket thread when the requester hung up (the card goes away).
+    pub gone: Arc<AtomicBool>,
+}
+
+impl std::fmt::Debug for Incoming {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Incoming")
+            .field("names", &self.names)
+            .field("pid", &self.requester.process.pid)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The answer for the socket thread, and the level that applied (for the log).
+#[derive(Debug)]
+pub struct Reply {
+    pub answer: Answer,
+    pub level: Option<Approval>,
+}
+
+/// What the log says about an answer that was sent (`delivered`) or not.
+pub fn decision(answer: &Answer, delivered: bool) -> Decision {
+    match answer {
+        Answer::Values(_) if delivered => Decision::Allowed,
+        Answer::Values(_) => Decision::NotDelivered,
+        Answer::Denied(Denied::User) => Decision::DeniedUser,
+        Answer::Denied(Denied::Blocked) => Decision::DeniedBlocked,
+        Answer::Denied(Denied::NoSecurityKey) => Decision::DeniedNoKey,
+        Answer::Denied(Denied::Touch) => Decision::DeniedTouch,
+        Answer::NotFound(_) => Decision::NotFound,
+        Answer::Locked => Decision::Locked,
+        Answer::Timeout => Decision::Timeout,
+        Answer::Busy => Decision::Busy,
+        Answer::Bad => Decision::Bad,
+    }
+}
+
+/// What a request needs.
+#[derive(Debug)]
+pub enum Verdict {
+    /// Answered now.
+    Answer(Answer, Approval),
+    /// The vault is locked: wait for it.
+    Unlock,
+    /// The card must ask (confirm, or confirm + touch).
+    Ask(Approval),
+}
+
+/// The level of `names` under `global` and what that means now (`source`: `None` while the
+/// vault is locked).
+pub fn evaluate(global: Approval, source: Option<&dyn Source>, names: &[SecretName]) -> Verdict {
+    if global == Approval::Blocked {
+        return Verdict::Answer(Answer::Denied(Denied::Blocked), Approval::Blocked);
+    }
+    let Some(source) = source else {
+        return Verdict::Unlock;
+    };
+    let mut level = global;
+    for (index, name) in names.iter().enumerate() {
+        match source.level(name) {
+            Some(own) => level = level.stricter(own),
+            None => return Verdict::Answer(Answer::NotFound(index), level),
+        }
+    }
+    match level {
+        Approval::Blocked => Verdict::Answer(Answer::Denied(Denied::Blocked), level),
+        Approval::ConfirmTouch if source.credential().is_none() => {
+            Verdict::Answer(Answer::Denied(Denied::NoSecurityKey), level)
+        }
+        Approval::Free => Verdict::Answer(values(source, names), level),
+        Approval::Confirm | Approval::ConfirmTouch => Verdict::Ask(level),
+    }
+}
+
+/// The values of `names` (each was just found), or "not found" if one has gone meanwhile.
+fn values(source: &dyn Source, names: &[SecretName]) -> Answer {
+    let mut values = Vec::with_capacity(names.len());
+    for (index, name) in names.iter().enumerate() {
+        match source.value(name) {
+            Some(value) => values.push(value),
+            None => return Answer::NotFound(index),
+        }
+    }
+    Answer::Values(values)
+}
+
+/// What a waiting request waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// The vault to be unlocked.
+    Unlock,
+    /// The user's answer on the card.
+    Ask,
+    /// The security key's touch (after "Allow").
+    Touch,
+}
+
+/// A request that waits.
+#[derive(Debug)]
+pub struct Pending {
+    pub id: u64,
+    pub incoming: Incoming,
+    /// The level as far as known (the global level while the vault is locked).
+    pub level: Approval,
+    pub phase: Phase,
+    arrived: Instant,
+    /// When this phase ends with a denial.
+    deadline: Instant,
+    /// When "Allow" becomes usable (set when it asks at the front).
+    armed_at: Option<Instant>,
+}
+
+impl Pending {
+    /// Seconds until the request is denied.
+    pub fn seconds_left(&self, now: Instant) -> u64 {
+        self.deadline.saturating_duration_since(now).as_secs()
+    }
+}
+
+/// A touch to start (on a thread: it blocks up to 40 s).
+#[derive(Debug)]
+pub struct TouchJob {
+    pub id: u64,
+    pub credential: Credential,
+}
+
+/// The waiting requests.
+#[derive(Debug, Default)]
+pub struct Broker {
+    queue: VecDeque<Pending>,
+    next_id: u64,
+}
+
+impl Broker {
+    /// A new request: answered at once, queued, or denied as busy.
+    pub fn arrive(
+        &mut self,
+        incoming: Incoming,
+        now: Instant,
+        global: Approval,
+        source: Option<&dyn Source>,
+    ) {
+        let (phase, level, deadline) = match evaluate(global, source, &incoming.names) {
+            Verdict::Answer(answer, level) => return send(&incoming, answer, Some(level)),
+            Verdict::Unlock => (Phase::Unlock, global, now + UNLOCK_TIMEOUT),
+            Verdict::Ask(level) => (Phase::Ask, level, now + ASK_TIMEOUT),
+        };
+        if self.queue.len() >= MAX_PENDING {
+            return send(&incoming, Answer::Busy, Some(level));
+        }
+        self.next_id += 1;
+        self.queue.push_back(Pending {
+            id: self.next_id,
+            incoming,
+            level,
+            phase,
+            arrived: now,
+            deadline,
+            armed_at: None,
+        });
+        self.settle(now);
+    }
+
+    /// The regular check: requesters that hung up, ends of waiting, a vault that was unlocked
+    /// or locked meanwhile, a global level that changed.
+    pub fn tick(&mut self, now: Instant, global: Approval, source: Option<&dyn Source>) {
+        let mut kept = VecDeque::with_capacity(self.queue.len());
+        for mut pending in std::mem::take(&mut self.queue) {
+            if pending.incoming.gone.load(Ordering::Relaxed) {
+                continue;
+            }
+            if now >= pending.arrived + MAX_LIFE {
+                send(&pending.incoming, Answer::Timeout, Some(pending.level));
+                continue;
+            }
+            match pending.phase {
+                // Waiting for the key: its result decides (the life limit above still holds).
+                Phase::Touch if now < pending.deadline => {}
+                Phase::Touch => {
+                    send(
+                        &pending.incoming,
+                        Answer::Denied(Denied::Touch),
+                        Some(pending.level),
+                    );
+                    continue;
+                }
+                Phase::Unlock | Phase::Ask => {
+                    match evaluate(global, source, &pending.incoming.names) {
+                        Verdict::Answer(answer, level) => {
+                            send(&pending.incoming, answer, Some(level));
+                            continue;
+                        }
+                        Verdict::Unlock if pending.phase == Phase::Ask => {
+                            // Locked while the card asked: back to waiting for the vault.
+                            pending.phase = Phase::Unlock;
+                            pending.armed_at = None;
+                            pending.deadline = now + UNLOCK_TIMEOUT;
+                        }
+                        Verdict::Unlock => {}
+                        Verdict::Ask(level) => {
+                            if pending.phase == Phase::Unlock {
+                                pending.phase = Phase::Ask;
+                                pending.deadline = now + ASK_TIMEOUT;
+                            }
+                            if level != pending.level {
+                                // Stricter or looser now: the card asks again, disarmed.
+                                pending.armed_at = None;
+                            }
+                            pending.level = level;
+                        }
+                    }
+                    // A card that has not asked yet (it queues) waits for its turn.
+                    let asked = pending.phase == Phase::Unlock || pending.armed_at.is_some();
+                    if asked && now >= pending.deadline {
+                        let answer = match pending.phase {
+                            Phase::Unlock => Answer::Locked,
+                            _ => Answer::Timeout,
+                        };
+                        send(&pending.incoming, answer, Some(pending.level));
+                        continue;
+                    }
+                }
+            }
+            kept.push_back(pending);
+        }
+        self.queue = kept;
+        self.settle(now);
+    }
+
+    /// "Allow once" on the card of request `id`: answered (confirm), or a touch to start
+    /// (confirm + touch). Ignored unless it is the front card, asking and armed.
+    pub fn allow(
+        &mut self,
+        id: u64,
+        now: Instant,
+        global: Approval,
+        source: Option<&dyn Source>,
+    ) -> Option<TouchJob> {
+        if !self.armed(now) || self.queue.front().is_none_or(|front| front.id != id) {
+            return None;
+        }
+        let pending = self.queue.front_mut()?;
+        match evaluate(global, source, &pending.incoming.names) {
+            Verdict::Answer(answer, level) => {
+                let pending = self.queue.pop_front()?;
+                send(&pending.incoming, answer, Some(level));
+            }
+            Verdict::Unlock => {
+                pending.phase = Phase::Unlock;
+                pending.armed_at = None;
+                pending.deadline = now + UNLOCK_TIMEOUT;
+            }
+            // The level changed since the card was drawn: it asks again.
+            Verdict::Ask(level) if level != pending.level => {
+                pending.level = level;
+                pending.armed_at = None;
+            }
+            Verdict::Ask(Approval::ConfirmTouch) => {
+                let credential = source?.credential()?;
+                pending.phase = Phase::Touch;
+                pending.deadline = now + TOUCH_WAIT;
+                return Some(TouchJob { id, credential });
+            }
+            Verdict::Ask(level) => {
+                let pending = self.queue.pop_front()?;
+                let answer = source.map_or(Answer::Locked, |source| {
+                    values(source, &pending.incoming.names)
+                });
+                send(&pending.incoming, answer, Some(level));
+            }
+        }
+        self.settle(now);
+        None
+    }
+
+    /// "Deny" on the card of request `id` (also while it waits for the vault or the key).
+    pub fn deny(&mut self, id: u64, now: Instant) {
+        if let Some(index) = self.queue.iter().position(|p| p.id == id) {
+            if let Some(pending) = self.queue.remove(index) {
+                send(
+                    &pending.incoming,
+                    Answer::Denied(Denied::User),
+                    Some(pending.level),
+                );
+            }
+        }
+        self.settle(now);
+    }
+
+    /// The security key's answer for request `id`.
+    pub fn touched(
+        &mut self,
+        id: u64,
+        result: Result<(), FidoError>,
+        now: Instant,
+        global: Approval,
+        source: Option<&dyn Source>,
+    ) {
+        let Some(index) = self
+            .queue
+            .iter()
+            .position(|p| p.id == id && p.phase == Phase::Touch)
+        else {
+            return;
+        };
+        let Some(pending) = self.queue.remove(index) else {
+            return;
+        };
+        let answer = match (result, evaluate(global, source, &pending.incoming.names)) {
+            (Err(_), _) => Answer::Denied(Denied::Touch),
+            (Ok(()), Verdict::Answer(answer, _)) => answer,
+            (Ok(()), Verdict::Unlock) => Answer::Locked,
+            // Touched for this level (or a looser one now): the values.
+            (Ok(()), Verdict::Ask(_)) => match source {
+                Some(source) => values(source, &pending.incoming.names),
+                None => Answer::Locked,
+            },
+        };
+        send(&pending.incoming, answer, Some(pending.level));
+        self.settle(now);
+    }
+
+    /// The request the card shows.
+    pub fn front(&self) -> Option<&Pending> {
+        self.queue.front()
+    }
+
+    /// How many more wait behind it.
+    pub fn waiting(&self) -> usize {
+        self.queue.len().saturating_sub(1)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.queue.is_empty()
+    }
+
+    /// The window got the focus: "Allow" waits the arming delay again, so the click or key
+    /// that brought the window forward cannot approve.
+    pub fn rearm(&mut self, now: Instant) {
+        if let Some(front) = self.queue.front_mut() {
+            if front.phase == Phase::Ask {
+                let at = front.armed_at.map_or(now, |at| at.max(now));
+                front.armed_at = Some(at.max(now + ARM_DELAY));
+            }
+        }
+    }
+
+    /// Whether "Allow" on the front card may be used now.
+    pub fn armed(&self, now: Instant) -> bool {
+        self.queue
+            .front()
+            .and_then(|front| front.armed_at.filter(|_| front.phase == Phase::Ask))
+            .is_some_and(|at| now >= at)
+    }
+
+    /// When the front card asks and has not yet: "Allow" is armed after the delay, and the
+    /// time to answer starts.
+    fn settle(&mut self, now: Instant) {
+        if let Some(front) = self.queue.front_mut() {
+            if front.phase == Phase::Ask && front.armed_at.is_none() {
+                front.armed_at = Some(now + ARM_DELAY);
+                front.deadline = now + ASK_TIMEOUT;
+            }
+        }
+    }
+}
+
+fn send(incoming: &Incoming, answer: Answer, level: Option<Approval>) {
+    // The socket thread may have given up; then nobody waits for this answer.
+    let _ = incoming.reply.try_send(Reply { answer, level });
+}

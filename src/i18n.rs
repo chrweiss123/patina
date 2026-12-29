@@ -101,6 +101,7 @@ mod de_runbooks;
 mod de_runtime;
 mod de_schemes;
 mod de_search;
+mod de_secret_access;
 mod de_secret_providers;
 mod de_secrets_vault;
 mod de_security_key;
@@ -126,7 +127,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 115] = [
+const TABLES: [&[(&str, &str)]; 116] = [
     de_layout::ENTRIES,
     de_forms::ENTRIES,
     de_store::ENTRIES,
@@ -241,6 +242,7 @@ const TABLES: [&[(&str, &str)]; 115] = [
     de_panels::ENTRIES,
     de_misc::ENTRIES,
     de_secrets_vault::ENTRIES,
+    de_secret_access::ENTRIES,
     de_secret_providers::ENTRIES,
 ];
 

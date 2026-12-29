@@ -380,7 +380,8 @@ fn the_vault_locks_after_the_idle_time_and_on_a_screen_lock() {
     assert_eq!(settings.idle(), Duration::from_secs(600));
     assert_eq!(
         SecretSettings {
-            lock_after_minutes: 0
+            lock_after_minutes: 0,
+            ..SecretSettings::default()
         }
         .idle(),
         Duration::from_secs(60)
