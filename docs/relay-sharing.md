@@ -111,7 +111,10 @@ again when they replace their storage key; older keys only when somebody who man
 hands them on.
 
 When a member loses read access (removed, blocked, rights changed), the folder gets a new
-key before anything new is written to it; the member who lost access does not get it.
+key before anything new is written to it. It goes to the confirmed readers who had the old
+one; the member who lost access does not get it, and nobody new does. A folder whose current
+key comes from a device nobody here confirmed ("Key from an unconfirmed device") is not
+written to until somebody who manages it renews the key.
 
 **Removed members keep their old copies.** Whatever a member fetched, took into their own
 snippets or runbooks or still has in their cache stays on their computer. Removing a member

@@ -554,10 +554,12 @@ Active member whose binding verifies against the device key of one of its paired
 the level Own device or Trusted (not blocked; guests never count), for the member's current
 storage key; and, closed over, every Active member that a member of the set vouched for, for
 its current storage key. A client
-- wraps a key only for a member of its set, and only after the user's "Confirm device" in that
-  folder (the client appends a `Vouch` if the member has none from it yet, then the
-  `FolderKey`); automatic re-wraps (after a new storage key of a confirmed member) cover only
-  the current epoch;
+- wraps a key for a new recipient only for a member of its set, and only after the user's
+  "Confirm device" in that folder: the client appends a `Vouch` unless a member of its set
+  vouched for the member's current storage key already, then the `FolderKey`s of the folder
+  and of its subfolders where the member reads and the client manages. A new epoch goes to the
+  members of the set that held the previous one, nobody new; automatic re-wraps (after a new
+  storage key of a confirmed member) cover only the current epoch;
 - unwraps only keys wrapped by a member of its set, and uses an epoch only if a member of its
   set started it; an unwrapped key that does not match its epoch's commitment is refused and
   never kept;
