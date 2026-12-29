@@ -8,7 +8,8 @@
 //! Only the first `MAX_DRAWN_ROWS` rows are drawn and each line is cut after
 //! `MAX_DRAWN_CHARS` characters, so a large output does not make the window slow; the copy
 //! covers every compared line. Presentation mode masks the texts like every other card (the
-//! text widgets come from `present_view`).
+//! text widgets come from `present_view`); each side is masked as one text, so a find that
+//! runs over several lines (the body of a private key) is masked on every row and in the copy.
 //!
 //! The keys: Escape closes; the arrow keys, Page Up/Down, Home and End scroll; Tab moves
 //! through the switches and buttons, Enter and Space press the focused one. Nothing here
@@ -134,6 +135,44 @@ pub struct State {
     pub note: Option<String>,
     pub scroll_id: Id,
     pub focus: focus::Ring,
+    /// The compared lines of both sides as presentation mode shows them, for the masking of
+    /// that generation (see [`masked_sides`]).
+    masked: std::cell::RefCell<Option<(u64, [Vec<String>; 2])>>,
+}
+
+/// The compared lines of both sides with `mask` applied to each side as one text, so that a
+/// find over several lines (a private key's body) is masked on every line. A masking that
+/// changed the number of lines (it never should) masks every character instead.
+pub fn masked_sides(diff: &Diff, mask: &dyn Fn(&str) -> String) -> [Vec<String>; 2] {
+    let side = |lines: &[String]| -> Vec<String> {
+        let masked: Vec<String> = mask(&lines.join("\n"))
+            .split('\n')
+            .map(str::to_owned)
+            .collect();
+        if masked.len() == lines.len() {
+            masked
+        } else {
+            lines
+                .iter()
+                .map(|line| {
+                    crate::present::MASK
+                        .to_string()
+                        .repeat(line.chars().count())
+                })
+                .collect()
+        }
+    };
+    [side(&diff.left), side(&diff.right)]
+}
+
+/// A compared line as a cell shows it: a tab becomes a space and hidden characters are
+/// dropped, but blanks are kept as they are (indentation and inner runs can be what differs),
+/// cut after `MAX_DRAWN_CHARS` characters.
+pub fn cell_text(line: &str) -> String {
+    cleantext::ellipsize_after(
+        &cleantext::screen_line(line).collect::<String>(),
+        MAX_DRAWN_CHARS,
+    )
 }
 
 impl State {
@@ -148,6 +187,7 @@ impl State {
             note: None,
             scroll_id: Id::unique(),
             focus: focus::Ring::default(),
+            masked: std::cell::RefCell::new(None),
         };
         state.refresh();
         state
@@ -164,6 +204,31 @@ impl State {
         );
         self.lines = lines(&self.diff, self.only_changes);
         self.note = None;
+        self.masked.replace(None);
+    }
+
+    /// Line `index` of a side (`left`: the left one) as the view shows it: while presentation
+    /// mode is on masked with its side as one text (cached per masking).
+    fn shown_line(&self, left: bool, index: usize) -> String {
+        let raw = if left {
+            &self.diff.left
+        } else {
+            &self.diff.right
+        };
+        let Some(generation) = crate::present_view::generation() else {
+            return raw.get(index).cloned().unwrap_or_default();
+        };
+        let mut cache = self.masked.borrow_mut();
+        if cache.as_ref().map(|(cached, _)| *cached) != Some(generation) {
+            let sides = masked_sides(&self.diff, &|text| {
+                crate::present_view::shown(text).into_owned()
+            });
+            *cache = Some((generation, sides));
+        }
+        cache
+            .as_ref()
+            .and_then(|(_, sides)| sides[usize::from(!left)].get(index).cloned())
+            .unwrap_or_default()
     }
 
     pub fn update(&mut self, message: &Msg) {
@@ -184,11 +249,27 @@ impl State {
         }
     }
 
-    /// The diff as unified diff text (empty when the sides compare equal), and the note.
-    pub fn unified(&mut self) -> String {
+    /// The diff as unified diff text (empty when the sides compare equal), and the note. With
+    /// `masker` (presentation mode is on) it is built from the sides masked as whole texts, so
+    /// a hunk that starts inside a private key is masked as well (the copy is masked again on
+    /// its way to the clipboard, which leaves masked text as it is).
+    pub fn unified(&mut self, masker: Option<&crate::present::Masker>) -> String {
         let labels = [self.sources[0].label(), self.sources[1].label()];
-        let copied = outdiff::unified(&self.diff, [&labels[0], &labels[1]]);
-        self.note = Some(if copied.is_empty() {
+        let copied = match masker {
+            Some(masker) => {
+                let [left, right] = masked_sides(&self.diff, &|text| masker.text(text));
+                let masked = Diff {
+                    left,
+                    right,
+                    ..self.diff.clone()
+                };
+                outdiff::unified(&masked, [&labels[0], &labels[1]])
+            }
+            None => outdiff::unified(&self.diff, [&labels[0], &labels[1]]),
+        };
+        self.note = Some(if copied.is_empty() && self.partial() {
+            tr("Nothing to copy: the compared parts are the same.").to_owned()
+        } else if copied.is_empty() {
             tr("Nothing to copy: the outputs are the same.").to_owned()
         } else {
             tr("Copied as unified diff.").to_owned()
@@ -248,15 +329,25 @@ impl State {
         }
     }
 
+    /// Was only a part of the outputs compared (lines left out after the cap, lines cut, an
+    /// output read only in part)? Then equal sides are not the same output.
+    pub fn partial(&self) -> bool {
+        self.diff.capped || self.diff.cut_lines || self.sources.iter().any(|source| source.cut)
+    }
+
     /// How many of the shown lines are drawn.
     fn drawn(&self) -> usize {
         self.lines.len().min(MAX_DRAWN_ROWS)
     }
 }
 
-/// "2 changed · 1 added · 3 removed", or "Same output".
-pub fn summary(diff: &Diff) -> String {
+/// "2 changed · 1 added · 3 removed", or "Same output" ("Same in the compared part" when only
+/// a `partial` part was compared, see [`State::partial`]).
+pub fn summary(diff: &Diff, partial: bool) -> String {
     let counts = diff.counts;
+    if counts.equal() && partial {
+        return tr("Same in the compared part").to_owned();
+    }
     if counts.equal() {
         return tr("Same output").to_owned();
     }
@@ -352,16 +443,14 @@ fn number<'a>(line: Option<usize>) -> Element<'a, Msg> {
 }
 
 /// One side of a row: the line on its tint, cut after `MAX_DRAWN_CHARS` characters.
-fn cell<'a>(line: Option<&str>, kind: Kind, left: bool) -> Element<'a, Msg> {
+fn cell<'a>(line: Option<String>, kind: Kind, left: bool) -> Element<'a, Msg> {
     let t = theme::tokens();
     let color = if kind == Kind::Same {
         t.text_secondary
     } else {
         t.text
     };
-    let label = line.map_or_else(String::new, |line| {
-        cleantext::one_line_max(line, MAX_DRAWN_CHARS)
-    });
+    let label = line.map_or_else(String::new, |line| cell_text(&line));
     let background = tint(kind, left);
     container(
         text(label)
@@ -403,9 +492,9 @@ fn diff_row<'a>(state: &'a State, line: Line) -> Element<'a, Msg> {
     let r = diff.rows[index];
     row![
         number(r.left),
-        cell(r.left.map(|i| diff.left[i].as_str()), r.kind, true),
+        cell(r.left.map(|i| state.shown_line(true, i)), r.kind, true),
         number(r.right),
-        cell(r.right.map(|i| diff.right[i].as_str()), r.kind, false),
+        cell(r.right.map(|i| state.shown_line(false, i)), r.kind, false),
     ]
     .spacing(dim::space_xs())
     .into()
@@ -478,7 +567,7 @@ fn panel<'a>(state: &'a State, width: f32, list_height: f32, anim: f32) -> Eleme
         };
         let head = row![
             overlay::title_sized(tr("Compare outputs"), dim::font_title()),
-            overlay::pill(&summary(&state.diff), kind),
+            overlay::pill(&summary(&state.diff, state.partial()), kind),
         ]
         .spacing(dim::space_m())
         .align_y(iced::Alignment::Center);
@@ -510,6 +599,8 @@ fn panel<'a>(state: &'a State, width: f32, list_height: f32, anim: f32) -> Eleme
         let rows: Element<'a, Msg> = if state.lines.is_empty() {
             overlay::hint(if state.diff.rows.is_empty() {
                 tr("Both outputs are empty.")
+            } else if state.partial() {
+                tr("The compared parts are the same.")
             } else {
                 tr("The outputs are the same.")
             })
@@ -656,14 +747,14 @@ mod tests {
     fn copy_and_summary() {
         set_language(Lang::En);
         let mut state = State::new(source("ls", "a\nb"), source("ls -a", "a\nc\nd"));
-        assert_eq!(summary(&state.diff), "1 changed · 1 added");
-        let copied = state.unified();
+        assert_eq!(summary(&state.diff, false), "1 changed · 1 added");
+        let copied = state.unified(None);
         assert!(copied.starts_with("--- ls · web-01\n+++ ls -a · web-01\n@@"));
         assert!(copied.contains("-b\n+c\n+d\n"));
         assert_eq!(state.note.as_deref(), Some("Copied as unified diff."));
         let mut same = State::new(source("ls", "a"), source("", "a"));
-        assert_eq!(summary(&same.diff), "Same output");
-        assert_eq!(same.unified(), "");
+        assert_eq!(summary(&same.diff, same.partial()), "Same output");
+        assert_eq!(same.unified(None), "");
         assert_eq!(same.sources[1].label(), "Selection · web-01");
     }
 
@@ -687,6 +778,92 @@ mod tests {
         );
         assert!(notes.iter().any(|note| note.contains("MB")));
         assert!(notes.iter().any(|note| note.contains("rows are shown")));
+    }
+
+    #[test]
+    fn equal_after_the_cap_is_only_the_same_in_the_compared_part() {
+        set_language(Lang::En);
+        let head: String = (0..outdiff::MAX_LINES).map(|i| format!("{i}\n")).collect();
+        let mut state = State::new(
+            source("a", &format!("{head}tail one\n")),
+            source("b", &format!("{head}tail two\n")),
+        );
+        assert!(state.diff.counts.equal() && state.partial());
+        assert_eq!(
+            summary(&state.diff, state.partial()),
+            "Same in the compared part"
+        );
+        assert_eq!(state.unified(None), "");
+        assert_eq!(
+            state.note.as_deref(),
+            Some("Nothing to copy: the compared parts are the same.")
+        );
+        // An output read only in part counts as well.
+        let cut = State::new(
+            Source {
+                cut: true,
+                ..source("a", "x")
+            },
+            source("b", "x"),
+        );
+        assert!(cut.partial());
+        let whole = State::new(source("a", "x"), source("b", "x"));
+        assert!(!whole.partial());
+    }
+
+    #[test]
+    fn cells_keep_blanks_and_drop_hidden_characters() {
+        assert_eq!(cell_text("  indented"), "  indented");
+        assert_eq!(cell_text("a  b"), "a  b");
+        assert_ne!(cell_text("a  b"), cell_text("a b"));
+        assert_eq!(cell_text("\tx\u{202e}y\u{7}"), " xy");
+        let long = "x".repeat(MAX_DRAWN_CHARS + 10);
+        assert_eq!(cell_text(&long).chars().count(), MAX_DRAWN_CHARS + 1);
+    }
+
+    const KEY: &str = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ\nQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB\nc2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0c2VjcmV0c2Vj\n-----END OPENSSH PRIVATE KEY-----\n";
+
+    #[test]
+    fn presentation_mode_masks_every_line_of_a_key_in_the_cells() {
+        use crate::evidence::redact::Category;
+        let masker = crate::present::Masker::new(&Category::ALL, &[], vec![], vec![]);
+        let state = State::new(source("cat a", KEY), source("cat b", "other\n"));
+        crate::present_view::set(Some(std::rc::Rc::new(masker)));
+        let shown: Vec<String> = (0..state.diff.left.len())
+            .map(|index| state.shown_line(true, index))
+            .collect();
+        // Again from the cache.
+        let again = state.shown_line(true, 2);
+        crate::present_view::set(None);
+        for body in ["b3BlbnNz", "QUFBQUFB", "c2VjcmV0"] {
+            assert!(shown.iter().all(|line| !line.contains(body)), "{shown:?}");
+        }
+        assert!(!again.contains("QUFB"));
+        assert_eq!(shown.len(), state.diff.left.len());
+        // Off: the lines as they are.
+        assert_eq!(state.shown_line(true, 1), state.diff.left[1]);
+    }
+
+    #[test]
+    fn the_copy_masks_a_hunk_that_starts_inside_a_key() {
+        use crate::evidence::redact::Category;
+        let masker = crate::present::Masker::new(&Category::ALL, &[], vec![], vec![]);
+        // Eight key lines before the change, so the hunk's context starts past the BEGIN line.
+        let body: String = (0..8)
+            .map(|i| format!("QUFBQUFBQUFBQUFBQUFBQUFBQUFB{i}\n"))
+            .collect();
+        let left = format!("-----BEGIN OPENSSH PRIVATE KEY-----\n{body}c2VjcmV0c2VjcmV0AAAA\n-----END OPENSSH PRIVATE KEY-----\n");
+        let right = format!("-----BEGIN OPENSSH PRIVATE KEY-----\n{body}c2VjcmV0c2VjcmV0BBBB\n-----END OPENSSH PRIVATE KEY-----\n");
+        let mut state = State::new(source("cat a", &left), source("cat b", &right));
+        let plain = state.unified(None);
+        assert!(plain.contains("c2VjcmV0") && !plain.contains("BEGIN"));
+        let masked = state.unified(Some(&masker));
+        assert!(masked.contains("@@"), "{masked}");
+        for body in ["QUFBQUFB", "c2VjcmV0"] {
+            assert!(!masked.contains(body), "{masked}");
+            // Masking it once more on the way to the clipboard does not bring anything back.
+            assert!(!masker.text(&masked).contains(body));
+        }
     }
 
     #[test]

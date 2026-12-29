@@ -151,11 +151,14 @@ pub enum Manager {
     Apt,
     Dnf,
     Pacman,
+    /// A distribution of none of the three (openSUSE, Alpine, NixOS, …) or no os-release:
+    /// a neutral hint and no command, rather than a guess.
+    Unknown,
 }
 
 impl Manager {
     /// The manager of the distribution an os-release file describes (its `ID` and `ID_LIKE`);
-    /// apt when it names none of the three.
+    /// [`Manager::Unknown`] when it names none of the three.
     pub fn of_os_release(text: &str) -> Self {
         let mut words = Vec::new();
         for line in text.lines() {
@@ -175,7 +178,7 @@ impl Manager {
         } else if has(&["arch"]) {
             Self::Pacman
         } else {
-            Self::Apt
+            Self::Unknown
         }
     }
 
@@ -186,19 +189,21 @@ impl Manager {
             .and_then(|file| file.take(16 * 1024).read_to_string(&mut text));
         match read {
             Ok(_) => Self::of_os_release(&text),
-            Err(_) => Self::Apt,
+            Err(_) => Self::Unknown,
         }
     }
 }
 
 impl Tool {
     /// The command that installs the program with `manager` ("sudo apt install mosh"), if the
-    /// distribution has a package for it. Text only: Patina never runs it.
+    /// distribution has a package for it; `None` for an unknown distribution. Text only:
+    /// Patina never runs it.
     pub fn install_command(&self, manager: Manager) -> Option<String> {
         let (package, command) = match manager {
             Manager::Apt => (self.apt?, "sudo apt install"),
             Manager::Dnf => (self.dnf?, "sudo dnf install"),
             Manager::Pacman => (self.pacman?, "sudo pacman -S"),
+            Manager::Unknown => return None,
         };
         Some(format!("{command} {package}"))
     }
@@ -236,6 +241,15 @@ impl Row {
                 tr("Install with: {command}"),
                 &[("command", &command)],
             ));
+        }
+        let packaged = self
+            .tool
+            .apt
+            .or(self.tool.dnf)
+            .or(self.tool.pacman)
+            .is_some();
+        if manager == Manager::Unknown && packaged {
+            return Some(tr("Install it with your distribution's package manager.").to_owned());
         }
         self.tool.elsewhere.map(|text| tr(text).to_owned())
     }
@@ -522,6 +536,30 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_distribution_gets_a_neutral_hint_and_no_command() {
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        let mosh = TOOLS.iter().find(|tool| tool.program == "mosh").unwrap();
+        assert_eq!(mosh.install_command(Manager::Unknown), None);
+        let missing = Row {
+            tool: mosh,
+            path: None,
+        };
+        let hint = missing.missing_hint(Manager::Unknown).unwrap();
+        assert_eq!(hint, "Install it with your distribution's package manager.");
+        assert!(!hint.contains("apt") && !hint.contains("sudo"));
+        // A program no distribution packages still says where it comes from.
+        let tsh = TOOLS.iter().find(|tool| tool.program == "tsh").unwrap();
+        let tsh = Row {
+            tool: tsh,
+            path: None,
+        };
+        assert!(tsh
+            .missing_hint(Manager::Unknown)
+            .unwrap()
+            .contains("Teleport"));
+    }
+
+    #[test]
     fn the_package_manager_comes_from_os_release() {
         for (text, manager) in [
             ("ID=ubuntu\nID_LIKE=debian\n", Manager::Apt),
@@ -533,9 +571,14 @@ mod tests {
             ),
             ("ID=arch\n", Manager::Pacman),
             ("ID=endeavouros\nID_LIKE=arch\n", Manager::Pacman),
-            ("ID=nixos\n", Manager::Apt),
-            ("", Manager::Apt),
-            ("garbage without equals", Manager::Apt),
+            ("ID=nixos\n", Manager::Unknown),
+            (
+                "ID=opensuse-tumbleweed\nID_LIKE=\"opensuse suse\"\n",
+                Manager::Unknown,
+            ),
+            ("ID=alpine\n", Manager::Unknown),
+            ("", Manager::Unknown),
+            ("garbage without equals", Manager::Unknown),
         ] {
             assert_eq!(Manager::of_os_release(text), manager, "{text}");
         }

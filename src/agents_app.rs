@@ -310,20 +310,39 @@ impl App {
     }
 
     /// A click on the resume bar of pane `id`: types the agent's resume command into it (with
-    /// Enter if `enter`), only while its local shell is in front. The offer goes either way.
+    /// Enter if `enter`), only while its local shell is in front, its command line is empty
+    /// (nothing is typed onto a half-typed line; the offer stays until the line is cleared) and
+    /// the shell is still in the folder the agent ran in (another folder would resume another
+    /// conversation). Otherwise the offer goes, with a hint where something was in the way.
     fn agent_resume(&mut self, id: PaneId, enter: bool) -> Task<Message> {
         let Some(pane) = self.any_pane_mut(id) else {
             return Task::none();
         };
-        let Some(command) = pane.agent.resume.take().and_then(|agent| agent.resume) else {
+        let Some(command) = pane.agent.resume.and_then(|agent| agent.resume) else {
+            pane.agent.resume = None;
             return Task::none();
         };
         let local = !pane.launched && pane.launch.is_none() && pane.tmux.is_none();
         if !local || !pane.status.is_running() {
+            pane.agent.resume = None;
             return Task::none();
         }
         if pane.session.shell_in_front() != Some(true) {
+            pane.agent.resume = None;
             self.show_toast(tr("Another program runs in this pane; nothing was typed.").to_owned());
+            return Task::none();
+        }
+        if pane.line.uncertain() || !pane.line.line().is_empty() {
+            self.show_toast(tr("Clear the command line first.").to_owned());
+            return Task::none();
+        }
+        let here = pane.session.working_directory();
+        let same = agents::same_folder(pane.agent.resume_in.as_deref(), here.as_deref());
+        pane.agent.resume = None;
+        if !same {
+            self.show_toast(
+                tr("The shell is in another folder now; nothing was typed.").to_owned(),
+            );
             return Task::none();
         }
         // To this pane only (not to a broadcast), past the checks every input passes.
@@ -563,6 +582,9 @@ mod tests {
         let mut app = app();
         let id = app.focused().id;
         let _ = app.focused().session.take_sent();
+        let here = app.focused().session.working_directory();
+        assert!(here.is_some());
+        app.any_pane_mut(id).unwrap().agent.resume_in = here;
         app.any_pane_mut(id).unwrap().agent.resume = Some(claude());
         // Time passes, nothing is typed by itself.
         app.agents_tick(Instant::now() + Duration::from_secs(60));
@@ -587,7 +609,9 @@ mod tests {
             "{sent:?}"
         );
         assert!(app.focused().agent.resume.is_none(), "offered once");
-        // "Run": with Enter.
+        // "Run": with Enter (on an empty line again: the inserted text is still on it).
+        assert_eq!(app.focused().line.line(), "claude --continue");
+        app.any_pane_mut(id).unwrap().line.feed(b"\x15");
         app.any_pane_mut(id).unwrap().agent.resume = Some(claude());
         let _ = app.agents_message(Msg::Resume {
             pane: id,
@@ -608,6 +632,80 @@ mod tests {
             enter: true,
         });
         assert!(app.focused().session.take_sent().is_empty());
+    }
+
+    #[test]
+    fn resume_types_nothing_onto_a_typed_line_or_in_another_folder() {
+        let toast = |app: &App| app.w.toast.as_ref().map(|toast| toast.text.clone());
+        let mut app = app();
+        let id = app.focused().id;
+        let _ = app.focused().session.take_sent();
+        let here = app.focused().session.working_directory();
+        let pane = app.any_pane_mut(id).unwrap();
+        pane.agent.resume = Some(claude());
+        pane.agent.resume_in = here.clone();
+        // Half a command on the line: nothing typed, a hint, the offer stays.
+        pane.line.feed(b"rm -rf build");
+        for enter in [true, false] {
+            let _ = app.agents_message(Msg::Resume { pane: id, enter });
+            assert!(app.focused().session.take_sent().is_empty());
+            assert_eq!(
+                toast(&app).as_deref(),
+                Some(tr("Clear the command line first."))
+            );
+            assert!(app.focused().agent.resume.is_some(), "the offer stays");
+        }
+        // Line cleared, but the shell is in another folder: nothing typed, the offer goes.
+        let pane = app.any_pane_mut(id).unwrap();
+        pane.line.feed(b"\x15");
+        assert_eq!(pane.line.line(), "");
+        let elsewhere = crate::test_dir::TempDir::new();
+        pane.agent.resume_in = Some(elsewhere.path().to_path_buf());
+        let _ = app.agents_message(Msg::Resume {
+            pane: id,
+            enter: true,
+        });
+        assert!(app.focused().session.take_sent().is_empty());
+        assert_eq!(
+            toast(&app).as_deref(),
+            Some(tr("The shell is in another folder now; nothing was typed."))
+        );
+        assert!(app.focused().agent.resume.is_none());
+        // An unknown folder counts as another one.
+        let pane = app.any_pane_mut(id).unwrap();
+        pane.agent.resume = Some(claude());
+        pane.agent.resume_in = None;
+        let _ = app.agents_message(Msg::Resume {
+            pane: id,
+            enter: true,
+        });
+        assert!(app.focused().session.take_sent().is_empty());
+        // The same folder and an empty line: typed.
+        let pane = app.any_pane_mut(id).unwrap();
+        pane.agent.resume = Some(claude());
+        pane.agent.resume_in = here;
+        let _ = app.agents_message(Msg::Resume {
+            pane: id,
+            enter: true,
+        });
+        let sent = String::from_utf8_lossy(&app.focused().session.take_sent()).into_owned();
+        assert!(sent.ends_with("claude --continue\r"), "{sent:?}");
+    }
+
+    #[test]
+    fn same_folder_needs_both_and_follows_links() {
+        use std::path::Path;
+        let dir = crate::test_dir::TempDir::new();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let real = std::fs::canonicalize(&real).unwrap();
+        assert!(agents::same_folder(Some(&real), Some(&real)));
+        assert!(agents::same_folder(Some(&link), Some(&real)));
+        assert!(!agents::same_folder(Some(&real), Some(Path::new("/"))));
+        assert!(!agents::same_folder(None, Some(&real)));
+        assert!(!agents::same_folder(Some(&real), None));
     }
 
     #[test]

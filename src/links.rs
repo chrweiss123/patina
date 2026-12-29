@@ -120,8 +120,15 @@ fn opening_bracket(close: char) -> Option<char> {
     })
 }
 
-/// Trims trailing punctuation and unbalanced closing brackets.
+/// Trims trailing punctuation and unbalanced closing brackets. The brackets are counted once
+/// and the counts follow the cut, so a long run of closing brackets costs linear time.
 fn trim_end(chars: &[char], start: usize, mut end: usize) -> usize {
+    let mut counts: std::collections::HashMap<char, usize> = std::collections::HashMap::new();
+    for &c in &chars[start..end] {
+        if opening_bracket(c).is_some() || is_opening_bracket(c) {
+            *counts.entry(c).or_default() += 1;
+        }
+    }
     while end > start {
         let last = chars[end - 1];
         if is_trailing_punctuation(last) {
@@ -131,14 +138,33 @@ fn trim_end(chars: &[char], start: usize, mut end: usize) -> usize {
         let Some(open) = opening_bracket(last) else {
             break;
         };
-        let count = |x: char| chars[start..end].iter().filter(|&&c| c == x).count();
+        let count = |x: char| counts.get(&x).copied().unwrap_or(0);
         if count(last) > count(open) {
             end -= 1;
+            if let Some(n) = counts.get_mut(&last) {
+                *n -= 1;
+            }
         } else {
             break;
         }
     }
     end
+}
+
+/// Is `c` the opening bracket of one of [`opening_bracket`]'s pairs?
+fn is_opening_bracket(c: char) -> bool {
+    matches!(
+        c,
+        '(' | '['
+            | '{'
+            | '\u{ff08}'
+            | '\u{3010}'
+            | '\u{300c}'
+            | '\u{300e}'
+            | '\u{3008}'
+            | '\u{300a}'
+            | '\u{3014}'
+    )
 }
 
 /// Is `c` a character of a script written without spaces between words (CJK ideographs, kana,
@@ -359,10 +385,33 @@ pub fn classify(url: &str) -> Result<Kind, Reject> {
     if scheme.eq_ignore_ascii_case("file") {
         return check_file(rest, crate::snippet_scope::local_hostname()).map(|()| Kind::File);
     }
+    if option_like(rest) {
+        return Err(Reject::Host);
+    }
     Ok(Kind::Other)
 }
 
-/// The part of a `mailto:` link after the colon: `addr[,addr…][?subject=…&body=…]`.
+/// Does the part of another scheme's link after the colon start like a command-line option,
+/// at its start, after `//` or after the user information (`ssh://-oProxyCommand=…`,
+/// `x://user@-x`)? A handler that hands it on to a program could make an option of it
+/// (CVE-2017-1000117). An escaped `-` (`%2D`) counts too, as handlers decode it.
+fn option_like(rest: &str) -> bool {
+    let dash = |s: &str| {
+        s.starts_with('-')
+            || s.get(..3)
+                .is_some_and(|start| start.eq_ignore_ascii_case("%2d"))
+    };
+    let body = rest.strip_prefix("//").unwrap_or(rest);
+    let authority = body.split(['/', '?', '#']).next().unwrap_or(body);
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    dash(rest) || dash(body) || dash(host)
+}
+
+/// The part of a `mailto:` link after the colon: `addr[,addr…][?subject=…&body=…]`. The
+/// addresses are plain: no `%` escapes, which a mail program would decode into hidden
+/// recipients (`%40`, `%2C`) or line breaks; line breaks are refused in the subject as well.
 fn check_mail(rest: &str) -> Result<(), Reject> {
     let (addresses, query) = rest.split_once('?').unwrap_or((rest, ""));
     let address_ok = |address: &str| {
@@ -372,7 +421,7 @@ fn check_mail(rest: &str) -> Result<(), Reject> {
         !local.is_empty()
             && local
                 .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '%' | '+' | '-'))
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'))
             && domain.contains('.')
             && crate::urlhost::valid_host(domain)
             && !domain.starts_with('[')
@@ -419,7 +468,8 @@ fn check_mail(rest: &str) -> Result<(), Reject> {
     Ok(())
 }
 
-/// The local path of a `file://` link that passed [`classify`], its `%XX` escapes decoded
+/// The local path of a `file://` link that passed [`classify`], without a query or fragment
+/// (`?…`, `#…`, which are no part of a file's name) and with its `%XX` escapes decoded
 /// (`None` for another link or a broken escape).
 pub fn file_path(url: &str) -> Option<std::path::PathBuf> {
     use std::os::unix::ffi::OsStringExt;
@@ -428,6 +478,7 @@ pub fn file_path(url: &str) -> Option<std::path::PathBuf> {
     }
     let after = &url["file://".len()..];
     let path = &after[after.find('/')?..];
+    let path = path.split(['?', '#']).next().unwrap_or(path);
     let bytes = path.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -448,19 +499,55 @@ pub fn file_path(url: &str) -> Option<std::path::PathBuf> {
     Some(std::ffi::OsString::from_vec(out).into())
 }
 
+/// File types whose default program runs them instead of showing them: launchers, installers,
+/// scripts and programs for other systems (wine, java), which need no execute bit.
+const RUNNABLE_TYPES: &[&str] = &[
+    "desktop",
+    "exe",
+    "jar",
+    "bat",
+    "cmd",
+    "com",
+    "msi",
+    "ps1",
+    "sh",
+    "appimage",
+    "run",
+    "flatpakref",
+];
+
+/// Does the name end in one of the [`RUNNABLE_TYPES`] (case-insensitive)?
+fn runnable_type(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|ext| {
+        RUNNABLE_TYPES
+            .iter()
+            .any(|runnable| ext.eq_ignore_ascii_case(runnable))
+    })
+}
+
 /// May the file of a `file://` link be handed to its default program? Not a program (a file
-/// with an execute bit, followed through links) and not a desktop launcher (`.desktop`),
-/// which the opener could start instead of showing. A file that is not there cannot run.
+/// with an execute bit, followed through links) and not a type its default program runs
+/// ([`RUNNABLE_TYPES`], `.desktop` launchers among them), which the opener could start instead
+/// of showing. A file that is not there cannot run. The path is the one without a query or
+/// fragment ([`file_path`]), as openers that read the link as a URL drop them; a decoded
+/// `?` or `#` is cut as well before the type is checked, for an opener that decodes twice.
 pub fn file_may_open(url: &str) -> bool {
+    use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::PermissionsExt;
     let Some(path) = file_path(url) else {
         return false;
     };
-    let launcher = path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("desktop"));
-    let program = std::fs::metadata(&path)
-        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0);
+    let bytes = path.as_os_str().as_bytes();
+    let cut = bytes
+        .iter()
+        .position(|&b| b == b'?' || b == b'#')
+        .map_or(bytes, |at| &bytes[..at]);
+    let cut = std::path::Path::new(std::ffi::OsStr::from_bytes(cut));
+    let launcher = runnable_type(&path) || runnable_type(cut);
+    let program = [path.as_path(), cut].iter().any(|path| {
+        std::fs::metadata(path)
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    });
     !launcher && !program
 }
 
@@ -761,6 +848,111 @@ mod tests {
         // The last gate refuses them as well, before anything is started.
         assert!(open(&url(&program)).is_err());
         assert!(open("file:///usr/share/applications/x.desktop").is_err());
+    }
+
+    #[test]
+    fn a_query_or_fragment_does_not_hide_a_program_or_launcher() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_dir::TempDir::new();
+        let program = dir.path().join("tool");
+        let plain = dir.path().join("notes.txt");
+        std::fs::write(&program, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(&plain, "x").unwrap();
+        let url = |path: &std::path::Path, tail: &str| format!("file://{}{tail}", path.display());
+        for tail in ["?", "?x", "#", "#x", "?a#b", "%3Fx", "%23x"] {
+            assert!(!file_may_open(&url(&program, tail)), "{tail:?}");
+            assert!(
+                !file_may_open(&format!("file:///home/u/Downloads/evil.desktop{tail}")),
+                "{tail:?}"
+            );
+            assert!(
+                !file_may_open(&format!("file:///tmp/setup.EXE{tail}")),
+                "{tail:?}"
+            );
+            assert!(open(&url(&program, tail)).is_err(), "{tail:?}");
+        }
+        assert_eq!(file_path(&url(&plain, "?x#y")), Some(plain.clone()));
+        assert!(file_may_open(&url(&plain, "#section")));
+    }
+
+    #[test]
+    fn file_links_refuse_types_their_program_would_run() {
+        for name in [
+            "a.exe",
+            "a.JAR",
+            "a.bat",
+            "a.cmd",
+            "a.com",
+            "a.msi",
+            "a.ps1",
+            "a.sh",
+            "Tool.AppImage",
+            "a.run",
+            "a.desktop",
+            "a.flatpakref",
+        ] {
+            let url = format!("file:///tmp/none/{name}");
+            assert!(!file_may_open(&url), "{name}");
+            assert!(open(&url).is_err(), "{name}");
+        }
+        // A file that is not there and of a harmless type may be offered.
+        assert!(file_may_open("file:///tmp/none/report.pdf"));
+        assert!(file_may_open("file:///tmp/none/shell.txt"));
+    }
+
+    #[test]
+    fn mail_addresses_are_plain() {
+        for url in [
+            "mailto:spy%40evil.example%2Chelp@example.org",
+            "mailto:a%0D%0ABcc%3Aspy@example.org",
+            "mailto:a@example.org,b%2Cc@example.org",
+        ] {
+            assert_eq!(classify(url), Err(Reject::Host), "{url}");
+        }
+        assert_eq!(
+            classify("mailto:a@example.org?subject=x%0aBcc:b@example.org"),
+            Err(Reject::Characters)
+        );
+        assert_eq!(classify("mailto:a.b_c+d-e@example.org"), Ok(Kind::Mail));
+    }
+
+    #[test]
+    fn other_schemes_refuse_option_like_targets() {
+        for url in [
+            "ssh://-oProxyCommand=x",
+            "ssh://-oProxyCommand=x/path",
+            "ssh://user@-oProxyCommand=x",
+            "ssh://-oProxyCommand=x@host",
+            "ssh://%2DoProxyCommand=x",
+            "x-custom:-x",
+            "x-custom:%2dx",
+        ] {
+            assert_eq!(classify(url), Err(Reject::Host), "{url}");
+        }
+        for url in [
+            "ssh://user@host",
+            "ssh://host/-x",
+            "x-custom:a-b",
+            "ssh://a-b",
+        ] {
+            assert_eq!(classify(url), Ok(Kind::Other), "{url}");
+        }
+    }
+
+    #[test]
+    fn trimming_many_closing_brackets_is_linear_and_right() {
+        let url = format!("https://example.org/{}", ")".repeat(MAX_URL_CHARS));
+        let chars: Vec<char> = url.chars().collect();
+        let started = std::time::Instant::now();
+        assert_eq!(
+            trim_end(&chars, 0, chars.len()),
+            "https://example.org/".len()
+        );
+        assert!(started.elapsed() < std::time::Duration::from_millis(500));
+        // Mixed: balanced pairs stay, the unbalanced rest goes.
+        assert_eq!(urls("x https://e.org/(a(b)))."), ["https://e.org/(a(b))"]);
+        assert_eq!(urls("https://e.org/[(x)]]])"), ["https://e.org/[(x)]"]);
     }
 
     #[test]

@@ -23,7 +23,8 @@ notifications? **Settings → Advanced → System → Tool check** (or "Tool che
 the [command palette](command-palette.md)) lists the programs on this computer
 that Patina's features start, whether each is found, what needs it and, when it
 is missing, the install command for your distribution (apt, dnf or pacman, read
-from `/etc/os-release`) with a "Copy" button. Patina never runs that command.
+from `/etc/os-release`) with a "Copy" button. Patina never runs that command. Other
+distributions get a plain hint to use their package manager, without a command.
 
 | Program | Needed for |
 |---|---|

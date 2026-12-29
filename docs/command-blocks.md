@@ -84,8 +84,10 @@ The mark stays (in memory only) until another output is marked, so one
 reference can be compared with several outputs. At most 4 MB and 5000 lines
 of each output are compared ("Too large: compared the first 5000 lines"),
 lines are cut after 2000 characters, and outputs that need more than 1000
-edits have their differing part paired line by line. Presentation mode masks
-the card and the copied diff.
+edits have their differing part paired line by line. When only a part was
+compared and that part is equal, the card says "Same in the compared part".
+Cells keep indentation and runs of blanks. Presentation mode masks the card and
+the copied diff (a private key on every line of its body).
 
 ## Shell integration
 

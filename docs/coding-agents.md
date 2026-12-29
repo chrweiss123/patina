@@ -50,7 +50,9 @@ below it asks: "claude ran here before Patina closed. Resume it?"
 - **Insert** types it without Enter,
 - **Not now** closes the bar.
 
-Nothing is typed without your click, and only while the pane's shell is at its prompt. Host
+Nothing is typed without your click, and only while the pane's shell is at its prompt with an
+empty command line ("Clear the command line first." otherwise; the bar stays) and still in
+the folder the agent ran in (after a `cd` the bar goes and nothing is typed). Host
 (ssh) panes never get the offer, nor a pane whose folder is gone. The commands come from
 Patina's own table:
 

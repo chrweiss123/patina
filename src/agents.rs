@@ -365,6 +365,9 @@ pub struct PaneAgent {
     looked_at: Option<Instant>,
     /// After a restart: the agent to offer to resume (see [`resume_offer`]).
     pub resume: Option<&'static Agent>,
+    /// The folder it ran in: the resume command is only typed while the shell is still there
+    /// (see [`same_folder`]).
+    pub resume_in: Option<std::path::PathBuf>,
 }
 
 impl PaneAgent {
@@ -413,6 +416,16 @@ pub fn resume_offer(
     agent.resume?;
     let saved_cwd = Path::new(saved_cwd?);
     (started_in? == saved_cwd).then_some(agent)
+}
+
+/// Is the shell's folder now (`now`, `/proc/<pid>/cwd`) still the folder the agent ran in
+/// (`ran_in`)? Either unknown: no. The saved folder is also compared after resolving its links,
+/// as the kernel reports the resolved path.
+pub fn same_folder(ran_in: Option<&Path>, now: Option<&Path>) -> bool {
+    let (Some(ran_in), Some(now)) = (ran_in, now) else {
+        return false;
+    };
+    ran_in == now || std::fs::canonicalize(ran_in).is_ok_and(|resolved| resolved == now)
 }
 
 /// The text of an agent's state.

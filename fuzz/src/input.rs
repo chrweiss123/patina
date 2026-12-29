@@ -179,6 +179,21 @@ pub(crate) fn check_link(text: &str, uri: &str) {
                 "a file or other-scheme target opens without asking: {uri:?}"
             );
         }
+        if kind == Ok(links::Kind::Mail) {
+            let addresses = uri["mailto:".len()..].split('?').next().unwrap_or("");
+            assert!(
+                !addresses.contains('%'),
+                "an escaped mail address is usable: {uri:?}"
+            );
+        }
+        if kind == Ok(links::Kind::Other) {
+            let rest = uri.split_once(':').map_or("", |(_, rest)| rest);
+            let body = rest.strip_prefix("//").unwrap_or(rest);
+            assert!(
+                !body.starts_with('-') && !body.to_ascii_lowercase().starts_with("%2d"),
+                "an option-like other-scheme target is usable: {uri:?}"
+            );
+        }
         assert!(
             uri.len() <= hyperlinks::MAX_URI_BYTES,
             "an oversized target is usable"

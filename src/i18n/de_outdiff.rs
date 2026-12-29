@@ -4,6 +4,16 @@
 //! "close" are translated in other catalogs already.
 
 pub const ENTRIES: &[(&str, &str)] = &[
+    // Equal sides when only a part was compared (cap, cut lines, an output read in part)
+    ("Same in the compared part", "Gleich im verglichenen Teil"),
+    (
+        "The compared parts are the same.",
+        "Die verglichenen Teile sind gleich.",
+    ),
+    (
+        "Nothing to copy: the compared parts are the same.",
+        "Nichts zu kopieren: Die verglichenen Teile sind gleich.",
+    ),
     ("Mark for comparison", "Zum Vergleich markieren"),
     ("Compare with marked output", "Mit markierter Ausgabe vergleichen"),
     (
