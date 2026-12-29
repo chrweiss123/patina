@@ -4,7 +4,7 @@
 //! verifier: a short fingerprint plus the name from the log (`Approve { name }`); this
 //! device is "this device".
 
-use patina_link::team::wire::{Membership, PendingDevice};
+use patina_link::team::wire::{Membership, PendingDevice, StatusReply};
 use patina_link::team::{Action, Entry, Features, MemberId, Role, Settings, State, Status};
 use patina_relay::codes::hex;
 
@@ -140,6 +140,19 @@ impl Snapshot {
         self.manages() && self.role == Some(Role::Admin)
     }
 
+    /// Whether "Remove…" is offered for `id`: Admins only, never for this device and never
+    /// for the last active Admin (the rules refuse that).
+    pub fn may_remove(&self, id: &MemberId) -> bool {
+        let active_admin = |m: &MemberRow| m.role == Role::Admin && m.status == Status::Active;
+        let admins = self.members.iter().filter(|m| active_admin(m)).count();
+        self.admin()
+            && self
+                .members
+                .iter()
+                .find(|m| m.id == *id)
+                .is_some_and(|m| !m.me && (!active_admin(m) || admins > 1))
+    }
+
     /// Made from the slot after a sync.
     pub fn of(slot: &Slot) -> Self {
         let mut snap = Snapshot {
@@ -226,6 +239,27 @@ pub fn who(state: &State, id: &MemberId, me: Option<MemberId>) -> String {
         Some(name) if !name.is_empty() => format!("{name} ({})", id.short()),
         _ => id.short(),
     }
+}
+
+/// Whether the relay's answer says this device is an Active member with neither remote access
+/// nor session sharing: the relay refuses its forwarding then (`AccessDenied`).
+pub fn forwarding_off(status: &StatusReply) -> bool {
+    status.team
+        && status.membership == Membership::Active
+        && !status.features.contains(Features::REMOTE)
+        && !status.features.contains(Features::SHARE_SESSION)
+}
+
+/// The relay status of an approved device whose admin left remote access and session sharing
+/// off (the relay answers its forwarding with `AccessDenied`).
+pub fn forwarding_off_text() -> String {
+    fill(
+        tr("Not connected: {why}"),
+        &[(
+            "why",
+            tr("Your relay admin has not enabled remote access or session sharing for this device."),
+        )],
+    )
 }
 
 /// The name of a role (translated).

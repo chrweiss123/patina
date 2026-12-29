@@ -3,8 +3,16 @@
 //! its reply; [`Connector`] opens a short-lived connection for that (outer TLS, the pinned
 //! relay identity, then the access key – the same path as the relay connections of
 //! `remote/paths/relay.rs`). Tests use a closure over an in-memory relay.
+//!
+//! **Limits per job.** Every job runs over a [`Bounded`] transport: an overall deadline
+//! ([`JOB_DEADLINE`], besides the per-request timeout) and a cap on the log bytes fetched
+//! ([`JOB_LOG_BYTES`]), so a relay (also a malicious one on first contact) cannot keep a
+//! relay's management busy for long.
 
-use std::time::Duration;
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use patina_link::sign::VerifyingKey;
 use patina_link::team::wire::{Reply, Request};
@@ -21,6 +29,96 @@ pub trait Transport {
     fn relay_key(&self) -> &VerifyingKey;
     /// Sends `request` and waits for the reply.
     fn request(&mut self, request: &Request) -> Result<Reply, LinkError>;
+    /// The job ends at `at`: a real connection is cut then, also in the middle of a reply.
+    fn set_deadline(&mut self, _at: Instant) {}
+    /// The time left before the job's deadline (`None`: no deadline).
+    fn remaining(&self) -> Option<Duration> {
+        None
+    }
+}
+
+/// How long one job (a sync or an action with its syncs) may take in all.
+pub const JOB_DEADLINE: Duration = Duration::from_secs(60);
+/// The most log bytes one job fetches (the relay's whole log may be 256 MiB; a first sync of a
+/// big team fits, and the cache spares fetching it again).
+pub const JOB_LOG_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Which limit of a job was hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Limit {
+    /// [`JOB_DEADLINE`] passed.
+    Deadline,
+    /// More than [`JOB_LOG_BYTES`] of log came.
+    LogBytes,
+}
+
+/// A transport with a job's limits: requests after the deadline fail, and so does the reply
+/// that brings the log bytes over the cap. [`Bounded::hit_flag`] tells which limit ended the
+/// job.
+pub struct Bounded {
+    inner: Box<dyn Transport>,
+    deadline: Instant,
+    max_log: u64,
+    log: u64,
+    hit: Rc<Cell<Option<Limit>>>,
+}
+
+impl Bounded {
+    pub fn new(mut inner: Box<dyn Transport>, deadline: Instant, max_log: u64) -> Self {
+        inner.set_deadline(deadline);
+        Self {
+            inner,
+            deadline,
+            max_log,
+            log: 0,
+            hit: Rc::default(),
+        }
+    }
+
+    /// Tells which limit ended the job, if one did (also once the transport is boxed).
+    pub fn hit_flag(&self) -> Rc<Cell<Option<Limit>>> {
+        Rc::clone(&self.hit)
+    }
+
+    fn stop(&mut self, limit: Limit) -> LinkError {
+        self.hit.set(Some(limit));
+        LinkError::Io(match limit {
+            Limit::Deadline => "job deadline passed".into(),
+            Limit::LogBytes => "too much log".into(),
+        })
+    }
+}
+
+impl Transport for Bounded {
+    fn relay_key(&self) -> &VerifyingKey {
+        self.inner.relay_key()
+    }
+
+    fn request(&mut self, request: &Request) -> Result<Reply, LinkError> {
+        if let Some(limit) = self.hit.get() {
+            return Err(self.stop(limit));
+        }
+        if Instant::now() >= self.deadline {
+            return Err(self.stop(Limit::Deadline));
+        }
+        let reply = self.inner.request(request);
+        if Instant::now() >= self.deadline {
+            return Err(self.stop(Limit::Deadline));
+        }
+        let reply = reply?;
+        if let Reply::LogPage { entries, .. } = &reply {
+            let bytes: u64 = entries.iter().map(|e| e.encode().len() as u64).sum();
+            self.log = self.log.saturating_add(bytes);
+            if self.log > self.max_log {
+                return Err(self.stop(Limit::LogBytes));
+            }
+        }
+        Ok(reply)
+    }
+
+    fn remaining(&self) -> Option<Duration> {
+        Some(self.deadline.saturating_duration_since(Instant::now()))
+    }
 }
 
 /// Opens team connections.
@@ -48,6 +146,7 @@ impl Connector for RelayConnector {
             client: Some(client),
             relay_key,
             next_id: 1,
+            watchdog: None,
         }))
     }
 }
@@ -56,6 +155,8 @@ struct RelayTransport {
     client: Option<Client>,
     relay_key: VerifyingKey,
     next_id: u32,
+    /// Dropped with the transport: the watchdog thread then ends without cutting anything.
+    watchdog: Option<mpsc::Sender<()>>,
 }
 
 impl Transport for RelayTransport {
@@ -75,6 +176,26 @@ impl Transport for RelayTransport {
             return Err(LinkError::Version);
         }
         Reply::decode(&body).map_err(|_| LinkError::Protocol)
+    }
+
+    fn set_deadline(&mut self, at: Instant) {
+        // Per-read timeouts do not bound a relay that drips a reply byte by byte: a watchdog
+        // cuts the connection at the deadline, so the waiting read fails.
+        let Some(tcp) = self.client.as_ref().and_then(|c| c.shutdown_handle().ok()) else {
+            return;
+        };
+        let (tx, rx) = mpsc::channel::<()>();
+        let spawned = std::thread::Builder::new()
+            .name("relay-team-deadline".into())
+            .spawn(move || {
+                let wait = at.saturating_duration_since(Instant::now());
+                if let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(wait) {
+                    let _ = tcp.shutdown(std::net::Shutdown::Both);
+                }
+            });
+        if spawned.is_ok() {
+            self.watchdog = Some(tx);
+        }
     }
 }
 

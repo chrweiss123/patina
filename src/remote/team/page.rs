@@ -67,6 +67,10 @@ pub enum Msg {
     Approve(MemberId),
     Block(MemberId),
     Unblock(MemberId),
+    /// "Remove…": asks first (final).
+    Remove(MemberId),
+    /// The confirmation's "Remove for good" (`true`) or "Cancel".
+    ConfirmRemove(bool),
     Role(MemberId, Role),
     /// A member's feature (or the default's, `None`) switched.
     Feature(Option<MemberId>, Features, bool),
@@ -95,6 +99,8 @@ pub struct State {
     pub invite_name: String,
     pub invite_uses: String,
     pub invite_days: String,
+    /// The member whose removal waits for the confirmation.
+    pub confirm_remove: Option<MemberId>,
 }
 
 /// The ids of the invitation fields (keyboard focus).
@@ -129,6 +135,7 @@ impl State {
                 }
                 self.open = Some(name.clone());
                 self.activate_open = false;
+                self.confirm_remove = None;
                 self.input_error = None;
                 return Some(Request::Sync(name));
             }
@@ -175,6 +182,19 @@ impl State {
             }
             Msg::Block(member) => return act(Action::Block { member }),
             Msg::Unblock(member) => return act(Action::Unblock { member }),
+            Msg::Remove(member) => {
+                let (_, snap) = self.snapshot()?;
+                if snap.may_remove(&member) {
+                    self.confirm_remove = Some(member);
+                }
+            }
+            Msg::ConfirmRemove(confirmed) => {
+                let member = self.confirm_remove.take()?;
+                let (_, snap) = self.snapshot()?;
+                if confirmed && !snap.busy && snap.may_remove(&member) {
+                    return act(Action::Remove { member });
+                }
+            }
             Msg::Role(member, role) => return act(Action::SetRole { member, role }),
             Msg::Feature(member, bit, on) => {
                 let (_, snap) = self.snapshot()?;
@@ -317,7 +337,7 @@ pub fn section_of(state: &State) -> Option<Element<'_, Message>> {
     activation(state, &snap, &mut rows);
     if snap.manages() {
         queue(&snap, &mut rows);
-        members(&snap, &mut rows);
+        members(state, &snap, &mut rows);
         if snap.admin() {
             defaults(&snap, &mut rows);
         }
@@ -450,7 +470,7 @@ fn member_label(m: &MemberRow, i: usize) -> String {
     parts.join(" · ")
 }
 
-fn members<'a>(snap: &Snapshot, rows: &mut Vec<Element<'a, Message>>) {
+fn members<'a>(state: &State, snap: &Snapshot, rows: &mut Vec<Element<'a, Message>>) {
     rows.push(heading(tr("Devices")));
     let admin = snap.admin();
     let can = !snap.busy;
@@ -482,7 +502,17 @@ fn members<'a>(snap: &Snapshot, rows: &mut Vec<Element<'a, Message>>) {
                 ),
             });
         }
+        if snap.may_remove(&m.id) {
+            line = line.push(button_of(
+                tr("Remove…"),
+                ButtonKind::Secondary,
+                can.then_some(msg(Msg::Remove(m.id))),
+            ));
+        }
         rows.push(line.into());
+        if state.confirm_remove == Some(m.id) {
+            remove_confirmation(snap, m, i, rows);
+        }
         if !admin {
             continue;
         }
@@ -508,6 +538,41 @@ fn members<'a>(snap: &Snapshot, rows: &mut Vec<Element<'a, Message>>) {
         }
         rows.push(controls.into());
     }
+}
+
+/// The question before a removal: it is final, and the device keeps what it downloaded.
+fn remove_confirmation<'a>(
+    snap: &Snapshot,
+    m: &MemberRow,
+    i: usize,
+    rows: &mut Vec<Element<'a, Message>>,
+) {
+    let who = if m.name.is_empty() {
+        shown_id(&m.short)
+    } else {
+        shown_name(&m.name, i)
+    };
+    let question = fill(
+        tr("Remove {device} for good? This is final and cannot be undone. The device keeps everything it has already downloaded."),
+        &[("device", &who)],
+    );
+    rows.push(text(question).size(dim::font_ui()).into());
+    rows.push(
+        row![
+            button_of(
+                tr("Cancel"),
+                ButtonKind::Secondary,
+                Some(msg(Msg::ConfirmRemove(false))),
+            ),
+            button_of(
+                tr("Remove for good"),
+                ButtonKind::Danger,
+                (!snap.busy).then_some(msg(Msg::ConfirmRemove(true))),
+            ),
+        ]
+        .spacing(dim::space_m())
+        .into(),
+    );
 }
 
 fn feature_switches<'a>(member: Option<MemberId>, f: Features) -> Element<'a, Message> {

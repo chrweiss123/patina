@@ -16,7 +16,7 @@ use patina_link::AccessKey;
 use super::keys::TeamKeys;
 use super::ledger::{self, Context, Problem, Slot};
 use super::page::Request;
-use super::transport::{Connector, RelayConnector};
+use super::transport::{Bounded, Connector, RelayConnector, JOB_DEADLINE, JOB_LOG_BYTES};
 use super::view::Snapshot;
 use crate::remote::paths::access::AccessStore;
 use crate::remote::paths::client::LinkError;
@@ -80,6 +80,15 @@ impl Manager {
     #[allow(dead_code, reason = "the team library builds on it")]
     pub fn slot(&self, relay: &str) -> Option<&Slot> {
         self.slots.get(relay)
+    }
+
+    /// Whether the last sync of `relay` said this device is an Active member without remote
+    /// access and session sharing: the relay then refuses its forwarding (`AccessDenied`).
+    pub fn forwarding_off(&self, relay: &str) -> bool {
+        self.slots
+            .get(relay)
+            .and_then(|s| s.status.as_ref())
+            .is_some_and(super::view::forwarding_off)
     }
 
     /// Starts `job` for `relay` unless one runs; `None` when busy.
@@ -172,7 +181,15 @@ fn run(
         .ok_or(Problem::Link(LinkError::NoAccessKey))?;
     let access_key = AccessKey::from_code(&credentials.access_key)
         .ok_or(Problem::Link(LinkError::NoAccessKey))?;
-    let mut link = connector.open(relay, &access_key)?;
+    // From the connection on: unlocking the keyring above may take the user a while.
+    let started = std::time::Instant::now();
+    let bounded = Bounded::new(
+        connector.open(relay, &access_key)?,
+        started + JOB_DEADLINE,
+        JOB_LOG_BYTES,
+    );
+    let hit = bounded.hit_flag();
+    let mut link: Box<dyn super::transport::Transport> = Box::new(bounded);
     let ctx = Context {
         relay: &relay.fingerprint,
         access_key: &access_key,
@@ -181,7 +198,7 @@ fn run(
         now: now(),
         ask: true,
     };
-    match job {
+    let result = match job {
         Job::Sync => ledger::sync(slot, &mut *link, &ctx),
         Job::Activate(code) => ledger::activate(slot, &mut *link, &ctx, &code),
         Job::Act(action) => ledger::act(slot, &mut *link, &ctx, action, None),
@@ -192,6 +209,11 @@ fn run(
             slot.invitation = Some(zeroize::Zeroizing::new(line));
             Ok(())
         }
+    };
+    // A limit ends the job with whatever error it caused: say which limit.
+    match hit.get() {
+        Some(limit) => result.map_err(|_| Problem::Limit(limit)),
+        None => result,
     }
 }
 

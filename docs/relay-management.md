@@ -35,14 +35,18 @@ used the relay before activation). **Approve** makes it a member under the name 
 identified by a short fingerprint of its access key for this relay; your own is marked
 “this device”. A badge marks admins made with the relay's admin code.
 
-**Block** refuses a device at the relay until **Unblock**.
+**Block** refuses a device at the relay until **Unblock**. **Remove…** (admins only, not for
+the last admin) removes a device for good after a confirmation: it cannot be undone, and the
+device keeps whatever it already downloaded.
 
 ## Features
 
 Per device and as a default for approved devices: **remote access**, **session sharing** and
 **sharing** (the shared storage). Admins always have all three. The relay can only tell
 whether a device may connect to others at all; remote access and session sharing are told
-apart by the Patina devices themselves.
+apart by the Patina devices themselves. An approved device with neither remote access nor
+session sharing is refused when it connects to others; its relay status then says that the
+relay admin has not enabled them.
 
 ## Invitations
 
@@ -67,6 +71,12 @@ Nothing changes on its own: opening a relay's management section syncs it once, 
 syncs again, and each button sends one signed change. Once a device is an active member,
 Patina publishes its storage key for the shared storage (the secret half stays in the
 keyring).
+
+Each sync or change ends after 60 seconds or 64 MiB of log in all, so a relay cannot keep the
+section busy. A relay that is busy (“too many attempts”) gets the same change again at most
+twice, after a growing wait. When the relay refuses because a device's daily budget for log
+entries is used up or the log is nearly full (see [Relay](relay.md)), Patina says so and does
+not try again on its own.
 
 What the relay's operator sees (device fingerprints, roles, names given at approval, times)
 is listed in [Relay](relay.md#what-the-operator-can-see).

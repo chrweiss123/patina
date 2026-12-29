@@ -546,6 +546,12 @@ impl Client {
         self.tcp.set_read_timeout(timeout)
     }
 
+    /// A handle to the connection's socket that can end it from another thread (e.g. a
+    /// watchdog at a job's deadline: `shutdown` makes the waiting read fail).
+    pub fn shutdown_handle(&self) -> io::Result<TcpStream> {
+        self.tcp.try_clone()
+    }
+
     pub fn close(mut self) {
         if let Frames::Ws(ws) = &mut self.frames {
             let _ = ws.close(None);

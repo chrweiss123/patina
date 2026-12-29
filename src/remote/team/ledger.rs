@@ -11,7 +11,10 @@
 //!
 //! **Changes.** [`act`] signs a [`Proposal`] with the device's access key on the head it just
 //! verified and sends `Append`; a `Stale` answer (somebody else appended first) means sync and
-//! sign again, at most [`MAX_TRIES`] times.
+//! sign again, at most [`MAX_TRIES`] times. `Throttled` waits and tries again, at most
+//! [`MAX_THROTTLED`] times with a doubling wait and only within the job's deadline;
+//! `QuotaExceeded` (the member's daily log budget or the admins' reserve at the end of the
+//! log) is shown and never tried again on its own.
 
 use std::path::{Path, PathBuf};
 
@@ -28,13 +31,21 @@ use patina_link::AccessKey;
 use zeroize::Zeroizing;
 
 use super::keys::{TeamItem, TeamKeys};
-use super::transport::Transport;
+use super::transport::{Limit, Transport, JOB_DEADLINE, JOB_LOG_BYTES};
 use crate::i18n::{fill, tr};
 use crate::remote::paths::client::LinkError;
 use crate::remote::paths::relays::RelayFingerprint;
 
 /// How often an action is signed again after `Stale` answers.
 pub const MAX_TRIES: usize = 3;
+/// How often an `Append` is sent again after `Throttled` answers.
+pub const MAX_THROTTLED: u32 = 2;
+/// The first wait after `Throttled` (doubled each time).
+const THROTTLE_WAIT: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(20)
+} else {
+    std::time::Duration::from_secs(2)
+};
 /// The size budget of one log page asked for.
 const PAGE_BYTES: u32 = 100 * 1024;
 /// The most log pages one sync fetches (a runaway relay cannot keep it busy forever).
@@ -67,6 +78,11 @@ pub enum Problem {
     Stale,
     /// The admin code is not one (wrong length or characters).
     BadCodeFormat,
+    /// The job hit its deadline or its log cap (`transport::Bounded`).
+    Limit(Limit),
+    /// `QuotaExceeded` on Append: this member's daily log budget is used up, or the log is
+    /// nearly full (only Admins' control entries still fit). Never tried again on its own.
+    LogQuota,
 }
 
 impl From<LinkError> for Problem {
@@ -92,6 +108,15 @@ impl Problem {
             Problem::Rule(e) => rule(*e),
             Problem::Stale => tr("The log kept changing while signing; try again.").to_owned(),
             Problem::BadCodeFormat => tr("This is not an admin code: 25 letters and digits, as patina-relay printed it.").to_owned(),
+            Problem::Limit(Limit::Deadline) => fill(
+                tr("The relay did not finish within {seconds} seconds, so Patina stopped. Nothing unverified was used; try again later."),
+                &[("seconds", &JOB_DEADLINE.as_secs().to_string())],
+            ),
+            Problem::Limit(Limit::LogBytes) => fill(
+                tr("The relay sent more than {mib} MiB of management log at once, so Patina stopped. Nothing of it was used; try again later or ask the relay's operator."),
+                &[("mib", &(JOB_LOG_BYTES / (1024 * 1024)).to_string())],
+            ),
+            Problem::LogQuota => tr("The relay accepts no more changes from this device for now: its daily budget for log entries is used up, or the log is nearly full and only admins can still block, remove or change roles and features. Patina does not try again on its own; try tomorrow or ask an admin.").to_owned(),
         }
     }
 }
@@ -494,7 +519,10 @@ fn append(
     action: Action,
     extra: Extra,
 ) -> Result<(), Problem> {
-    for _ in 0..MAX_TRIES {
+    let mut tries = 0;
+    let mut throttled = 0;
+    while tries < MAX_TRIES {
+        tries += 1;
         refresh(slot, link, ctx)?;
         let ledger = slot.ledger.as_ref().ok_or(Problem::Protocol)?;
         let state = ledger.state();
@@ -528,6 +556,18 @@ fn append(
         match link.request(&request)? {
             Reply::Appended { .. } => return refresh(slot, link, ctx),
             Reply::Error(ReplyError::Stale { .. }) => continue,
+            Reply::Error(ReplyError::QuotaExceeded) => return Err(Problem::LogQuota),
+            Reply::Error(ReplyError::Throttled) => {
+                let wait = THROTTLE_WAIT * 2u32.pow(throttled);
+                let in_time = link.remaining().is_none_or(|left| left > wait);
+                if throttled >= MAX_THROTTLED || !in_time {
+                    return Err(Problem::Refused(ReplyError::Throttled));
+                }
+                throttled += 1;
+                // Not a Stale try: signed again on the head after the wait.
+                tries -= 1;
+                std::thread::sleep(wait);
+            }
             Reply::Error(e) => return Err(Problem::Refused(e)),
             _ => return Err(Problem::Protocol),
         }

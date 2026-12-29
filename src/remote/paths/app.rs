@@ -410,7 +410,12 @@ impl App {
                     .find(|(n, _)| *n == relay.name)
                     .map(|(_, st)| st.clone())
             });
-            let (text, warn) = relay_state(current.as_ref());
+            let (mut text, warn) = relay_state(current.as_ref());
+            if let Some(super::pool::RelayState::Down { error, .. }) = &current {
+                if super::relay::is_access_denied(error) && state.team.forwarding_off(&relay.name) {
+                    text = crate::remote::team::view::forwarding_off_text();
+                }
+            }
             rows.push(page::RelayRow {
                 address: format!("{}:{} ({})", relay.host, relay.port, mode_label(relay.mode)),
                 fingerprint: relay.fingerprint.short().to_owned(),

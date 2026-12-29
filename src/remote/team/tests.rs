@@ -23,6 +23,9 @@ use super::view::Snapshot;
 use crate::remote::paths::client::LinkError;
 use crate::remote::paths::relays::RelayFingerprint;
 
+/// Job limits, throttling and the log quota, the forwarding hint, removing a member.
+mod limits;
+
 /// A relay in memory: the real rules, the real countersignature.
 struct FakeRelay {
     identity: SigningKey,
