@@ -2220,10 +2220,12 @@ impl App {
                 // A profile that still exists starts as before; a missing one (or a
                 // file without profiles) gives the default profile. Quietly: a hint
                 // for every pane would be noise.
+                let resume_in = cwd.clone().filter(|_| resume.is_some());
                 let mut pane =
                     self.spawn_profile(size, cwd, leaf.profile.as_deref(), false, true)?;
                 pane.name = leaf.name;
                 pane.agent.resume = resume;
+                pane.agent.resume_in = resume_in;
                 pane
             }
         };

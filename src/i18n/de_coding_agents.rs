@@ -17,6 +17,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Another program runs in this pane; nothing was typed.",
         "In diesem Pane läuft ein anderes Programm; es wurde nichts eingegeben.",
     ),
+    (
+        "The shell is in another folder now; nothing was typed.",
+        "Die Shell ist jetzt in einem anderen Ordner; es wurde nichts eingegeben.",
+    ),
     ("Run {command}", "{command} ausführen"),
     ("Not now", "Jetzt nicht"),
     (
