@@ -13,19 +13,19 @@ Patina is a private project. This roadmap shows direction, not dates.
 
 ## 2.4
 
-- Connection checks for SoD/NOC (opt-in, read-only over a second ssh channel): Linux checks; network devices (Juniper, Cisco, Aruba, HPE, VyOS, UniFi) with vendor profiles as data files; a notice with an enhancement issue for devices not supported
-- [x] Compare outputs
+- Patina Secrets: an own vault (Argon2id, XChaCha20-Poly1305, a YubiKey as optional second factor, locked when idle or with the screen), Secret Service and KeePassXC, .kdbx and Bitwarden read only, `patina secret get` and `patina run --env` for scripts with approval levels, a Secrets page in the settings
 
 ## 2.5
 
-- SOC tools: decoders, IOC enrichment, a timeline, triage sets
+- Connection checks for SoD/NOC (opt-in, read-only over a second ssh channel): Linux checks; network devices (Juniper, Cisco, Aruba, HPE, VyOS, UniFi) with vendor profiles as data files; a notice with an enhancement issue for devices not supported
 
 ## 2.6
 
-- Change mode, BMC access (IPMI SOL), optional session handover
+- SOC tools: decoders, IOC enrichment, a timeline, triage sets
 
 ## 2.7 and later
 
+- Change mode, BMC access (IPMI SOL), optional session handover
 - Ticket systems, containers, script automation, accessibility, a theme editor, a canvas, session replay, log queries
 
 ## 3.0
