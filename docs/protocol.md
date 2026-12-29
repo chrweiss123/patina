@@ -551,7 +551,8 @@ what the rules forbid):
 
 **Frames.** `Team { id, body }` and `TeamReply { id, body }`, bodies at most 120 KiB:
 requests `Status` 1, `GetLog` 2, `Append` 3, `Pending` 4, `List` 5 (paged), `Get` 6, `Put` 7,
-`Delete` 8; replies `Status` 1, `LogPage` 2, `Appended` 3, `PendingList` 4, `Objects` 5,
+`Delete` 8, `AppendInvite` 9 (an `Invite` entry with the invitation code the Admin's device
+made; the relay keeps only its hash); replies `Status` 1, `LogPage` 2, `Appended` 3, `PendingList` 4, `Objects` 5,
 `Object` 6, `Stored` 7, `Deleted` 8, `Error` 9 (typed: not authorized, stale, conflict, too
 large, quota, needs rekey, blocked, pending, not active, malformed, internal, not found,
 rejected by rule, bad code, throttled, no team). A `Put` must carry `version = base + 1`

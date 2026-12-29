@@ -12,6 +12,7 @@ use crate::identity::Identity;
 use crate::limits::{Brake, Bucket, Counter};
 use crate::log::{stamp, Sink};
 use crate::store::Store;
+use crate::team::{self, Team};
 use crate::transport::{self, FrameReader, FrameWriter};
 use patina_link::relay::{
     self as link, AccessVerifier, RelayAddress as Addr, RelayError, RelayFrame,
@@ -39,6 +40,7 @@ pub struct Relay {
     store: Store,
     tls: Option<Arc<rustls::ServerConfig>>,
     log: Sink,
+    team: Team,
     state: Mutex<State>,
 }
 
@@ -121,6 +123,8 @@ impl Relay {
             Mode::Tls | Mode::Wss => Some(crate::tls::server_config()?),
             Mode::Ws => None,
         };
+        // A team log that does not verify stops the relay here (never repaired silently).
+        let team = Team::open(store.dir(), &identity.key().verifying_key())?;
         let limits = &config.limits;
         let brake = Brake::new(
             Duration::from_secs(limits.brake_base_secs),
@@ -132,6 +136,7 @@ impl Relay {
             store,
             tls,
             log,
+            team,
             state: Mutex::new(State {
                 total: 0,
                 per_ip: Counter::default(),
@@ -229,12 +234,26 @@ impl Relay {
         loop {
             sleep(SWEEP).await;
             let Some(keys) = self.key_ids() else { continue };
-            let valid: HashSet<AccessVerifier> = keys.into_iter().map(|(h, _)| h).collect();
-            let state = self.state.lock().unwrap();
-            for session in state.sessions.values() {
-                if !valid.contains(&session.key) {
-                    let _ = session.revoke.send(true);
+            let valid: HashSet<AccessVerifier> = keys.iter().map(|(h, _)| *h).collect();
+            // Blocked and removed members too (normally ended right when the entry is
+            // appended; this catches anything else).
+            let refused = self.team.refused();
+            let connected: HashSet<AccessVerifier> = {
+                let state = self.state.lock().unwrap();
+                for session in state.sessions.values() {
+                    if !valid.contains(&session.key) || refused.contains(&session.key) {
+                        let _ = session.revoke.send(true);
+                    }
                 }
+                state.sessions.values().map(|s| s.key).collect()
+            };
+            // Keys connected since before the team existed wait for approval too.
+            let named: Vec<(AccessVerifier, String)> = keys
+                .into_iter()
+                .filter(|(k, _)| connected.contains(k))
+                .collect();
+            if let Err(e) = self.team.queue_waiting(&named) {
+                self.log(&format!("pending: {e}"));
             }
         }
     }
@@ -369,6 +388,17 @@ impl Relay {
             let _ = writer.send(refuse(RelayError::AccessDenied)).await;
             return None;
         };
+        // Once a team exists: blocked and removed members stay outside; keys that are not
+        // members wait for approval (they may only read the team's status and log).
+        match self.team.admit(&verifier, &id) {
+            Ok(None) => {}
+            Ok(Some(warning)) => self.log(&format!("pending key={id}: {warning}")),
+            Err(e) => {
+                self.log(&format!("access refused key={id}: blocked or removed"));
+                let _ = writer.send(refuse(e)).await;
+                return None;
+            }
+        }
         let admitted = {
             let mut state = self.state.lock().unwrap();
             state.brake.succeed(ip);
@@ -539,6 +569,12 @@ impl Relay {
         transcript: &Transcript,
     ) -> Step {
         let refuse = |e| Step::Reply(Some(RelayFrame::Error(e)));
+        // With a team: only Active members with REMOTE or SHARE_SESSION register and send.
+        if matches!(frame, RelayFrame::Register { .. } | RelayFrame::Send { .. }) {
+            if let Err(e) = self.team.may_forward(key) {
+                return refuse(e);
+            }
+        }
         Step::Reply(match frame {
             RelayFrame::Register { .. } => {
                 // Only the address key's owner may claim the address, on this connection.
@@ -631,25 +667,41 @@ impl Relay {
     }
 
     /// One team request (management, storage) of the connection `conn`, authenticated with
-    /// the access key `key`: the encoded reply (at most `MAX_TEAM_BODY_LEN` bytes).
-    ///
-    /// TODO(team): the team protocol (`patina_link::team::wire`) is decoded and answered here
-    /// (log, state, storage through `crate::teamstore`). Until then every request gets
-    /// [`TEAM_NOT_AVAILABLE`]: the relay knows the frame but offers no team functions yet.
-    /// A request that guesses a secret (a wrong admin code) sets `failed_attempt`: the
-    /// session then counts it in the brake like a wrong access proof and waits before it sends
-    /// the reply.
+    /// the access key `key`: the encoded reply (at most `MAX_TEAM_BODY_LEN` bytes), see
+    /// [`crate::team`]. A request that guesses a secret (a wrong admin code) sets
+    /// `failed_attempt`: the session then counts it in the brake like a wrong access proof and
+    /// waits before it sends the reply. Connections of members that were just blocked or
+    /// removed end here.
     fn handle_team(&self, conn: u64, key: &AccessVerifier, id: u32, body: &[u8]) -> TeamOutcome {
-        let _ = (conn, key, id, body);
+        let _ = (conn, id);
+        let known = |k: &AccessVerifier| {
+            self.key_ids()
+                .is_some_and(|ids| ids.iter().any(|(h, _)| bool::from(h.ct_eq(k))))
+        };
+        let log = |line: &str| self.log(line);
+        let ctx = team::Ctx {
+            identity: self.identity.key(),
+            store: &self.store,
+            limits: &self.config.storage,
+            known: &known,
+            now: crate::store::now(),
+            log: &log,
+        };
+        let out = self.team.handle(&ctx, key, body);
+        if !out.revoke.is_empty() {
+            let state = self.state.lock().unwrap();
+            for session in state.sessions.values() {
+                if out.revoke.contains(&session.key) {
+                    let _ = session.revoke.send(true);
+                }
+            }
+        }
         TeamOutcome {
-            body: TEAM_NOT_AVAILABLE.to_vec(),
-            failed_attempt: false,
+            body: out.body,
+            failed_attempt: out.failed_attempt,
         }
     }
 }
-
-/// The placeholder reply of [`Relay::handle_team`] while the team protocol is not wired in.
-pub const TEAM_NOT_AVAILABLE: &[u8] = b"team: not available";
 
 /// Sends `frame` unless the access key is revoked first: a client that stops reading must not
 /// keep a revoked connection (and its addresses) open. Whether the frame went out.

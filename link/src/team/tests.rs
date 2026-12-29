@@ -8,7 +8,8 @@ use super::crypto::{
 };
 use super::entry::{access_signing_key, sign_with_access};
 use super::wire::{
-    Membership, ObjectInfo, PendingDevice, Reply, ReplyError, Request, StatusReply, MAX_BODY_LEN,
+    InviteCode, Membership, ObjectInfo, PendingDevice, Reply, ReplyError, Request, StatusReply,
+    MAX_BODY_LEN,
 };
 use super::*;
 use crate::error::Error;
@@ -1201,7 +1202,17 @@ fn wire_bodies_round_trip_and_refuse_damage() {
             object: [3; 16],
             base_version: 4,
         },
+        Request::AppendInvite {
+            proposal: t.log[1].proposal.clone(),
+            code: InviteCode::new("abcd-efgh-ijkm-npqr-stuv-wxyz-2345-6789").unwrap(),
+        },
     ];
+    // Invitation codes stay out of debug output; control characters and overlong codes are
+    // refused.
+    let code = InviteCode::new("abcd-efgh").unwrap();
+    assert_eq!(format!("{code:?}"), "InviteCode(..)");
+    assert!(InviteCode::new("ab\ncd").is_none());
+    assert!(InviteCode::new(&"a".repeat(65)).is_none());
     for r in requests {
         let b = r.encode();
         assert_eq!(Request::decode(&b).unwrap(), r);

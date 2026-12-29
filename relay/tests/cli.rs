@@ -168,3 +168,72 @@ fn admin_codes_backup_and_restore() {
     assert!(!ok);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn team_commands_read_and_verify_the_log() {
+    use patina_link::team::{genesis_prev, relay_fingerprint, Action, Proposal, Settings};
+    let dir = std::env::temp_dir().join(format!("patina-relay-cli-team-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let config = dir.join("relay.toml");
+    std::fs::write(
+        &config,
+        "state_dir = \"state\"\n[listen]\naddress = \"127.0.0.1:7443\"\n",
+    )
+    .unwrap();
+    let (ok, text) = run(&config, &["init"]);
+    assert!(ok, "{text}");
+    let (ok, text) = run(&config, &["team", "status"]);
+    assert!(ok && text.contains("no team yet"), "{text}");
+
+    // A genesis signed by a device, countersigned with the relay's identity.
+    let state = dir.join("state");
+    let identity = patina_relay::identity::Identity::from_file(
+        &std::fs::read(state.join(patina_relay::identity::IDENTITY_FILE)).unwrap(),
+    )
+    .unwrap();
+    let relay = identity.key().verifying_key();
+    let device = patina_link::AccessKey::generate().unwrap();
+    let entry = Proposal::sign_as_actor(
+        &device,
+        &relay_fingerprint(&relay),
+        0,
+        genesis_prev(&relay),
+        patina_relay::store::now(),
+        Action::Genesis {
+            settings: Settings::default(),
+        },
+    )
+    .unwrap()
+    .countersign(identity.key())
+    .unwrap();
+    let team = patina_relay::teamstore::TeamStore::open(&state).unwrap();
+    team.append(&entry.encode()).unwrap();
+    team.add_pending(&[7; 32], "tablet").unwrap();
+
+    let (ok, text) = run(&config, &["team", "status"]);
+    assert!(
+        ok && text.contains("team active") && text.contains("1 admin(s)"),
+        "{text}"
+    );
+    assert!(text.contains("waiting for approval: 1"), "{text}");
+    let (ok, text) = run(&config, &["team", "log", "--verify"]);
+    assert!(ok && text.contains("verified: 1 entries"), "{text}");
+    assert!(text.contains("genesis"), "{text}");
+    let (ok, text) = run(&config, &["team", "pending"]);
+    assert!(ok && text.contains("tablet"), "{text}");
+    let (ok, _) = run(&config, &["team", "approve"]);
+    assert!(!ok, "the CLI does not change the team");
+
+    // One flipped bit: refused, with the reason.
+    let path = state.join("team/log.bin");
+    let mut log = std::fs::read(&path).unwrap();
+    let at = log.len() - 100;
+    log[at] ^= 1;
+    std::fs::write(&path, &log).unwrap();
+    let (ok, text) = run(&config, &["team", "log", "--verify"]);
+    assert!(!ok && text.contains("damaged or was changed"), "{text}");
+    let (ok, text) = run(&config, &["team", "status"]);
+    assert!(!ok && text.contains("damaged or was changed"), "{text}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
