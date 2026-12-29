@@ -140,7 +140,7 @@ checked again.
 | Operation | What |
 |---|---|
 | `{"replace": {node with an id}}` | replaces the node with that id (outside list items) |
-| `{"list": "alarms", "upsert": [items], "remove": ["k1"], "order": ["k3", "k1"]}` | first `remove`, then `upsert` (a known key is replaced in place and keeps its open state unless the item sets `open`; a new key is appended), then `order` if given (exactly the list's keys, each once) |
+| `{"list": "alarms", "upsert": [items], "remove": ["k1"], "order": ["k3", "k1"]}` | first `remove`, then `upsert` (a known key is replaced in place and keeps its open state unless the item sets `open`; a new key is appended), then `order` if given (exactly the list's keys, each once; all orders of one update together name at most 100,000 keys) |
 
 Patina rebuilds only what was replaced; everything else keeps its state. To send updates the
 plugin must know what the sidebar shows: keep the keys you sent (the example keeps them with a
@@ -183,6 +183,10 @@ A newer `change` of the same input (and item) replaces one that still waits, so 
 | grid columns | 1-12 |
 | sizes | 0-4096 pixels; spacing and padding 0-64 |
 | tables and forms in a tree | the limits of API 4, counted with the rest of the tree |
+| weight of a tree, also after updates | 16 MiB: the bytes of its texts, ids and keys, plus 64 bytes for each part of a table or form (field, option, list entry and each value in it, column, row, cell, detail line, row action) |
+
+A table or form is one node, so its parts count in the weight instead: a tree holds a table of
+32 columns with about 7,500 short rows, or about 250,000 form fields in all.
 
 A list item of a few lines with a grid of fields and some buttons is 30 to 40 nodes, so a list
 of 2,000 such items fits easily. More than that: show the most important ones and offer a

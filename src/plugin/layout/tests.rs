@@ -1007,16 +1007,17 @@ fn a_failing_update_leaves_the_tree_as_it_was() {
             json!([{"list": "nope", "remove": ["a"]}]),
             "no list has this id (at update[0].list)",
         ),
-        // Checked again on the result: two nodes with one id, too deep a tree.
+        // Checked again on the result: two nodes with one id.
         (
             json!([{"replace": {"type": "row", "id": "title", "children": [
                 {"type": "tile", "id": "count", "value": 1}]}}]),
             "two elements have the same id (at update)",
         ),
+        // Too deep a tree is refused at the operation that would build it.
         (
             json!([{"replace": {"type": "column", "id": "title",
                 "children": [nested(MAX_DEPTH - 1)]}}]),
-            "the layout nests deeper than 24 levels (at update)",
+            "the layout nests deeper than 24 levels (at update[0].replace)",
         ),
         (
             json!([{"replace": {"type": "list", "id": "count"}},
@@ -1508,6 +1509,18 @@ fn list_ops_cost_the_size_of_the_op_not_of_the_list() {
 }
 
 #[test]
+fn the_orders_of_an_update_name_at_most_as_many_keys_as_a_tree_holds() {
+    let order = |from: usize, count: usize| -> Value {
+        json!({"list": "l", "order": (from..from + count).collect::<Vec<usize>>()})
+    };
+    assert_eq!(update(json!([order(0, 60_000), order(0, 40_000)])).len(), 2);
+    assert_eq!(
+        refused_update(json!([order(0, 60_000), order(0, 40_001)])),
+        "the orders of an update name more than 100000 keys (at update[1].order)"
+    );
+}
+
+#[test]
 fn removed_items_stay_out_through_later_ops_of_the_same_update() {
     let mut tree = base();
     apply(
@@ -1797,7 +1810,7 @@ fn apply_worst_cases_timed() {
             let some: Vec<&String> = names[op * 90..op * 90 + 90].iter().collect();
             let items: Vec<Value> = some
                 .iter()
-                .map(|key| json!({"key": key, "node": {"type": "text", "text": "x"}}))
+                .map(|key| json!({"key": key, "node": {"type": "spacer", "width": "fill"}}))
                 .collect();
             json!({"list": "l", "remove": some, "upsert": items})
         })
@@ -1809,13 +1822,11 @@ fn apply_worst_cases_timed() {
     );
     let mut reversed = names.clone();
     reversed.reverse();
-    let orders: Vec<Value> = (0..10)
-        .map(|_| json!({"list": "l", "order": reversed}))
-        .collect();
+    let order = json!([{"list": "l", "order": reversed}]);
     time(
-        "10 x order of 99,990 keys",
+        "an order of 99,990 keys (all one update may name)",
         &mut tree,
-        update(Value::Array(orders)),
+        update(order),
     );
     // A tree of 99,990 nodes with ids: 1000 replaces of single nodes, then the whole subtree.
     let nodes = |prefix: &str| -> Vec<Value> {

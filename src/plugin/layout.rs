@@ -549,6 +549,8 @@ struct Reader {
     /// The weight of the tables and forms read (as [`check`] counts it), so that an answer
     /// with too many of their parts is refused as soon as they are read.
     weight: usize,
+    /// The keys named by the `order`s of an update (each costs a pass through its list).
+    ordered: usize,
     /// The rows of tables and the ids outside list items (shared with the v4 table parser).
     v4: ui::Budget,
     /// The ids of the list item being read.
@@ -562,6 +564,7 @@ impl Reader {
             nodes: 0,
             items: 0,
             weight: 0,
+            ordered: 0,
             v4: ui::Budget {
                 v4: true,
                 ..ui::Budget::default()
@@ -683,6 +686,15 @@ fn list_patch(
         None => None,
         Some(_) => {
             let order = keys("order")?;
+            // An order is a pass through the whole list: one per list and update is all a
+            // plugin needs, so all of them together name at most as many keys as a tree has.
+            reader.ordered = reader.ordered.saturating_add(order.len());
+            if reader.ordered > MAX_ITEMS {
+                return Err(fail(
+                    &at.key("order"),
+                    tr("the orders of an update name more than 100000 keys"),
+                ));
+            }
             let mut seen = HashSet::with_capacity(order.len());
             if let Some(index) = order.iter().position(|key| !seen.insert(key.as_str())) {
                 return Err(fail(
