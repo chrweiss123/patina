@@ -1381,3 +1381,33 @@ fn every_message_has_a_german_text() {
         "an answer has only one of panel, layout and update"
     ));
 }
+
+/// The fuzz seed is a good layout and a good update to it (so the fuzzer starts from answers
+/// that get through, not from refusals).
+#[test]
+fn the_fuzz_seeds_are_good_answers() {
+    let seed: &[u8] = include_bytes!("../../../fuzz/corpus/plugin_layout/alarm-sidebar");
+    let at = seed
+        .iter()
+        .position(|&byte| byte == 0)
+        .expect("two answers");
+    let first = parse_answer(&seed[..at], 5).map_err(detail).unwrap();
+    let Some(Change::Full(mut tree)) = first.layout else {
+        panic!("a layout")
+    };
+    let second = parse_answer(&seed[at + 1..], 5).map_err(detail).unwrap();
+    let Some(Change::Update(patches)) = second.layout else {
+        panic!("an update")
+    };
+    apply(&mut tree, patches).unwrap();
+    assert_eq!(keys(&list_of(&tree, "alarms"))[..2], ["alarm-9", "alarm-0"]);
+    let seed: &[u8] = include_bytes!("../../../fuzz/corpus/plugin_layout/every-node");
+    let at = seed
+        .iter()
+        .position(|&byte| byte == 0)
+        .expect("two answers");
+    assert!(matches!(
+        parse_answer(&seed[..at], 5).map_err(detail).unwrap().layout,
+        Some(Change::Full(_))
+    ));
+}

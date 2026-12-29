@@ -287,6 +287,11 @@ fn plugin_ui_tree() {
 }
 
 #[test]
+fn plugin_layout() {
+    run("plugin_layout", patina_fuzz::plugin_layout);
+}
+
+#[test]
 fn compare_output() {
     run("compare_output", patina_fuzz::compare_output);
 }

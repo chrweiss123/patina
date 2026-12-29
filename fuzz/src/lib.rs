@@ -255,6 +255,7 @@ mod library_files;
 mod link;
 mod plugin_files;
 mod plugin_forms;
+mod plugin_layout;
 mod plugin_stores;
 mod readings;
 mod relay_paths;
@@ -298,6 +299,7 @@ pub use plugin_files::{
     plugin_ui_tree,
 };
 pub use plugin_forms::plugin_form;
+pub use plugin_layout::plugin_layout;
 pub use plugin_stores::plugin_store;
 pub use readings::meter;
 pub use relay_paths::{relay_invite, relays_toml};
