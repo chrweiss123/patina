@@ -25,9 +25,9 @@ role: keys go only between devices that checked each other end to end (see
    itself on its next sync, once its keys exist and the keyring is unlocked.
 4. Give it rights on the folder ("Rights"). It then shows under **New device with access** as
    "paired device “*name*”". Check it and click **Confirm device**: that hands it the folder key.
-5. **Confirmed members can confirm others.** A colleague you confirmed pairs with their own
-   devices or with further colleagues and confirms them; your Patina then trusts those too
-   ("confirmed by *name*").
+5. **Confirmed members can confirm others.** A colleague you trust pairs with their own
+   devices or with further colleagues; their Patina vouches for those by itself, so yours trusts
+   them too ("confirmed by *name*"), and anyone who manages the folder can then confirm them.
 
 ## Who gets keys
 
@@ -37,15 +37,18 @@ relay's operator can make any device a member or an admin. Each Patina trusts:
 - itself;
 - members that are its paired devices with the level Own device or Trusted (each member
   publishes a signature of its device that only devices paired with it can check);
-- members confirmed by a member it already trusts.
+- members vouched for by a member it already trusts. Each Patina vouches by itself for the
+  members that are its paired Own or Trusted devices, and "Confirm device" vouches too.
 
 Patina hands a folder key only to a member it trusts, and only after **Confirm device** in that
 folder, never on its own. It takes keys only from members it trusts, and shows items written
 by anybody else as "unverified" without opening them. A member that nobody you trust has
 checked gets nothing from you and reads nothing you write, whatever its role.
 
-**Confirming is passed on.** Whoever you confirm can confirm others, and you then trust those
-too, and whom they confirm. Confirm only devices whose owner you would let confirm others. Blocking or removing a member, or unpairing its
+**Confirming is passed on.** Whoever you trust vouches for the devices it pairs with as Own
+device or Trusted and for those it confirms, and you then trust those too. Confirm only devices
+whose owner you would let confirm others, and pair as Own device or Trusted only where you mean
+it. Blocking or removing a member, or unpairing its
 device, takes back its own trust and that of the members only it confirmed.
 
 ### New device with access

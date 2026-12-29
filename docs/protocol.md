@@ -559,6 +559,9 @@ Active member whose binding verifies against the device key of one of its paired
 the level Own device or Trusted (not blocked; guests never count), for the member's current
 storage key; and, closed over, every Active member that a member of the set vouched for, for
 its current storage key. A client
+- appends a `Vouch` on each sharing job for every member recognised through the binding to one
+  of its paired Own/Trusted devices (nothing is wrapped by it), after publishing its own `Bind`
+  when the log has none that verifies;
 - wraps a key for a new recipient only for a member of its set, and only after the user's
   "Confirm device" in that folder: the client appends a `Vouch` unless a member of its set
   vouched for the member's current storage key already, then the `FolderKey`s of the folder
