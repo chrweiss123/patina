@@ -151,6 +151,7 @@ Details: [Network](network.md) and [Network in API 3](network-v3.md).
 | sizes / spacing and padding | 0 to 4,096 / 0 to 64 pixels |
 | id / list key | 64 / 512 bytes |
 | tables and forms in a tree | the limits above for sidebars and forms |
+| weight of a tree, also after updates | 16 MiB: texts, ids and keys in bytes, plus 64 bytes per part of a table or form |
 
 More in [Layout](layout.md#limits).
 

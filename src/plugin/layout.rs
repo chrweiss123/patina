@@ -53,8 +53,18 @@ pub const PANEL_WIDTH: std::ops::RangeInclusive<u16> = 240..=1600;
 pub const MIN_COLUMN_WIDTH: std::ops::RangeInclusive<u16> = 40..=1200;
 /// How far a `since` may lie from now, either way, in seconds (100 years).
 pub const MAX_SINCE_SECS: u64 = 3_155_760_000;
-/// The bytes of all texts of one tree together (it may grow by updates beyond one answer).
+/// The weight of one tree, in bytes (it may grow by updates beyond one answer): the bytes of
+/// all its texts, ids and keys, plus [`PART_WEIGHT`] for each part of a table or form. Nodes,
+/// spans, options and list items have budgets of their own ([`MAX_NODES`], [`MAX_ITEMS`]); a
+/// table or form is one node however many parts it has, so without the weight of its parts
+/// a few small updates could pile up millions of them. With it, what a tree keeps is bounded
+/// after any sequence of updates: at most 16 MiB / 64 B = 262,144 parts of tables and forms
+/// (the largest, a form field, takes about 180 bytes) next to the nodes and items.
 pub const MAX_TEXT_BYTES: usize = ui::MAX_ANSWER;
+/// What each part of a table or form weighs in [`MAX_TEXT_BYTES`] besides its texts: a form
+/// field, a field option or segment colour, a list entry and each value in it, a table column,
+/// row, cell, detail line and row action (about what such a part takes in memory).
+pub const PART_WEIGHT: usize = 64;
 /// The spacing of rows, columns and grids unless they set one.
 pub const DEFAULT_SPACING: f32 = 8.0;
 /// The spacing of list items unless the list sets one.
@@ -504,6 +514,11 @@ fn fail(at: &At<'_>, problem: &str) -> OutputError {
     ))
 }
 
+/// The problem of a tree over [`MAX_TEXT_BYTES`].
+fn too_heavy() -> &'static str {
+    tr("the layout weighs more than 16 MiB (its texts, plus 64 bytes for each part of a table or form)")
+}
+
 fn detail(error: OutputError) -> String {
     match error {
         OutputError::Invalid(detail) | OutputError::Reported(detail) => detail,
@@ -529,6 +544,11 @@ fn now() -> i64 {
 struct Reader {
     nodes: usize,
     items: usize,
+    /// The weight of the tables and forms read (as [`check`] counts it), so that an answer
+    /// with too many of their parts is refused as soon as they are read.
+    weight: usize,
+    /// The keys named by the `order`s of an update (each costs a pass through its list).
+    ordered: usize,
     /// The rows of tables and the ids outside list items (shared with the v4 table parser).
     v4: ui::Budget,
     /// The ids of the list item being read.
@@ -541,6 +561,8 @@ impl Reader {
         Reader {
             nodes: 0,
             items: 0,
+            weight: 0,
+            ordered: 0,
             v4: ui::Budget {
                 v4: true,
                 ..ui::Budget::default()
@@ -554,6 +576,14 @@ impl Reader {
         self.nodes = self.nodes.saturating_add(nodes);
         if self.nodes > MAX_NODES {
             return Err(fail(at, tr("the layout has more than 100000 nodes")));
+        }
+        Ok(())
+    }
+
+    fn weigh(&mut self, weight: usize, at: &At<'_>) -> Result<(), OutputError> {
+        self.weight = self.weight.saturating_add(weight);
+        if self.weight > MAX_TEXT_BYTES {
+            return Err(fail(at, too_heavy()));
         }
         Ok(())
     }
@@ -654,6 +684,15 @@ fn list_patch(
         None => None,
         Some(_) => {
             let order = keys("order")?;
+            // An order is a pass through the whole list: one per list and update is all a
+            // plugin needs, so all of them together name at most as many keys as a tree has.
+            reader.ordered = reader.ordered.saturating_add(order.len());
+            if reader.ordered > MAX_ITEMS {
+                return Err(fail(
+                    &at.key("order"),
+                    tr("the orders of an update name more than 100000 keys"),
+                ));
+            }
             let mut seen = HashSet::with_capacity(order.len());
             if let Some(index) = order.iter().position(|key| !seen.insert(key.as_str())) {
                 return Err(fail(
@@ -731,6 +770,7 @@ fn node(
     if kind == "table" {
         // The v4 table: its id goes into the same set as the other ids outside list items.
         let table = ui::table(map, at, &mut reader.v4)?;
+        reader.weigh(table_weight(&table), at)?;
         return Ok(Node {
             id: Some(table.id.clone()),
             size,
@@ -741,6 +781,7 @@ fn node(
         // The node's id is the form's: `form::parse` reads the same key.
         let id = ui::unique_id(map, at, &mut reader.v4)?;
         let form = form::parse(value, 4).map_err(|error| fail(at, &error))?;
+        reader.weigh(form_weight(&form), at)?;
         return Ok(Node {
             id: Some(id),
             size,
@@ -1299,8 +1340,9 @@ fn multi_value(
 ) -> Result<MultiValue, OutputError> {
     let tristate = ui::flag(map, "tristate", at)?;
     let at = at.key("value");
+    let values: HashSet<&str> = options.iter().map(|option| option.value.as_str()).collect();
     let known = |value: String, at: &At<'_>| -> Result<String, OutputError> {
-        if options.iter().any(|option| option.value == value) {
+        if values.contains(value.as_str()) {
             Ok(value)
         } else {
             Err(fail(at, tr("no option has this value")))
@@ -1346,10 +1388,11 @@ fn multi_value(
         Some(_) => return Err(fail(&at, tr("a value is a list of option values"))),
     };
     let mut out: Vec<String> = Vec::with_capacity(raw.len());
+    let mut seen = HashSet::with_capacity(raw.len());
     for (index, value) in raw.iter().enumerate() {
         let at = at.index(index);
         let value = known(option_value(Some(value), &at)?, &at)?;
-        if out.contains(&value) {
+        if !seen.insert(value.clone()) {
             return Err(fail(&at, tr("a value is named twice")));
         }
         out.push(value);
@@ -1443,7 +1486,8 @@ struct Census<'a> {
     nodes: usize,
     items: usize,
     rows: usize,
-    text: usize,
+    /// Texts, ids and keys in bytes, plus the parts of tables and forms ([`MAX_TEXT_BYTES`]).
+    weight: usize,
     ids: HashSet<&'a str>,
 }
 
@@ -1462,8 +1506,8 @@ fn check(layout: &Layout) -> Result<(), &'static str> {
     if census.rows > ui::MAX_ROWS {
         return Err(tr("the panel has more than 100000 rows"));
     }
-    if census.text > MAX_TEXT_BYTES {
-        return Err(tr("the texts of the layout are larger than 16 MiB"));
+    if census.weight > MAX_TEXT_BYTES {
+        return Err(too_heavy());
     }
     Ok(())
 }
@@ -1479,7 +1523,7 @@ fn census_of<'a>(
         return Err(tr("the layout nests deeper than 24 levels"));
     }
     if let Some(id) = &node.id {
-        census.text += id.len();
+        census.weight += id.len();
         let fresh = match item.as_deref_mut() {
             Some(ids) => ids.insert(id),
             None => census.ids.insert(id),
@@ -1504,11 +1548,11 @@ fn census_of<'a>(
         return Err(tr("no list, table or form inside a list item"));
     }
     let texts = |census: &mut Census<'a>, texts: &[&str]| {
-        census.text += texts.iter().map(|text| text.len()).sum::<usize>();
+        census.weight += texts.iter().map(|text| text.len()).sum::<usize>();
     };
     let options = |census: &mut Census<'a>, options: &[Choice]| {
         census.nodes += options.len();
-        census.text += options
+        census.weight += options
             .iter()
             .map(|option| option.value.len() + option.label.len())
             .sum::<usize>();
@@ -1529,7 +1573,7 @@ fn census_of<'a>(
         Kind::Spacer | Kind::Separator | Kind::Icon { .. } => {}
         Kind::Text(text) => {
             census.nodes += text.spans.len();
-            census.text += text.spans.iter().map(|span| span.text.len()).sum::<usize>();
+            census.weight += text.spans.iter().map(|span| span.text.len()).sum::<usize>();
         }
         Kind::Badge { text, .. } => texts(census, &[text]),
         Kind::Chip { label, .. } => texts(census, &[label]),
@@ -1552,9 +1596,9 @@ fn census_of<'a>(
         }
         Kind::Table(table) => {
             census.rows += table.rows.len();
-            census.text += table_weight(table);
+            census.weight += table_weight(table);
         }
-        Kind::Form(form) => census.text += form_weight(form),
+        Kind::Form(form) => census.weight += form_weight(form),
         Kind::List(list) => {
             census.items += list.items.len();
             texts(census, &[list.empty.as_deref().unwrap_or_default()]);
@@ -1568,7 +1612,7 @@ fn census_of<'a>(
                 return Err(tr("two items have the same key"));
             }
             for item in &list.items {
-                census.text += item.key.len();
+                census.weight += item.key.len();
                 let mut ids = HashSet::new();
                 census_of(&item.node, depth + 1, Some(&mut ids), census)?;
                 if let Some(expand) = &item.expand {
@@ -1583,43 +1627,68 @@ fn census_of<'a>(
     Ok(())
 }
 
-/// About the bytes of text a table holds.
+/// The weight of a table ([`MAX_TEXT_BYTES`]): its texts (the lower-case copies for sorting and
+/// filtering too), [`PART_WEIGHT`] for each column, row, cell, detail line and row action, and
+/// the action indexes of the rows.
 fn table_weight(table: &ui::Table) -> usize {
+    let cell = |cell: &ui::Cell| -> usize {
+        PART_WEIGHT
+            + cell.text.len()
+            + cell.sub.as_ref().map_or(0, String::len)
+            + match &cell.sort {
+                ui::SortKey::Text(text) => text.len(),
+                ui::SortKey::Number(_) => 0,
+            }
+    };
     let row = |row: &ui::Row| -> usize {
-        row.key.len()
+        PART_WEIGHT
+            + row.key.len()
             + row.haystack.len()
+            + row.group.as_ref().map_or(0, String::len)
             + row
-                .cells
-                .iter()
-                .map(|cell| cell.text.len() + cell.sub.as_ref().map_or(0, String::len))
-                .sum::<usize>()
+                .actions
+                .as_ref()
+                .map_or(0, |actions| actions.len() * std::mem::size_of::<usize>())
+            + row.cells.iter().map(cell).sum::<usize>()
             + row
                 .detail
                 .iter()
-                .map(|property| property.label.len() + property.value.len())
+                .map(|property| PART_WEIGHT + property.label.len() + property.value.len())
                 .sum::<usize>()
     };
-    table.rows.iter().map(row).sum::<usize>()
+    table.id.len()
+        + [&table.selected, &table.empty, &table.placeholder]
+            .into_iter()
+            .map(|text| text.as_ref().map_or(0, String::len))
+            .sum::<usize>()
         + table
             .columns
             .iter()
-            .map(|column| column.title.len())
+            .map(|column| PART_WEIGHT + column.id.len() + column.title.len())
             .sum::<usize>()
+        + table
+            .actions
+            .iter()
+            .map(|action| PART_WEIGHT + action.id.len() + action.label.len())
+            .sum::<usize>()
+        + table.rows.iter().map(row).sum::<usize>()
 }
 
-/// About the bytes of text a form holds.
+/// The weight of a form ([`MAX_TEXT_BYTES`]): its texts, and [`PART_WEIGHT`] for each field
+/// (those of list entries too), option, segment colour, list entry and value in an entry.
 fn form_weight(form: &form::Form) -> usize {
     fn fields(fields: &[form::Field]) -> usize {
         fields.iter().map(field).sum()
     }
+    fn options(options: &[(String, String)]) -> usize {
+        options
+            .iter()
+            .map(|(value, label)| PART_WEIGHT + value.len() + label.len())
+            .sum()
+    }
     fn field(field: &form::Field) -> usize {
-        let options = |options: &[(String, String)]| -> usize {
-            options
-                .iter()
-                .map(|(value, label)| value.len() + label.len())
-                .sum()
-        };
-        field.id.len()
+        PART_WEIGHT
+            + field.id.len()
             + field.label.len()
             + field.hint.len()
             + value(&field.initial)
@@ -1631,7 +1700,13 @@ fn form_weight(form: &form::Form) -> usize {
                 form::Kind::Segment {
                     options: own,
                     colors,
-                } => options(own) + colors.iter().map(String::len).sum::<usize>(),
+                } => {
+                    options(own)
+                        + colors
+                            .iter()
+                            .map(|color| PART_WEIGHT + color.len())
+                            .sum::<usize>()
+                }
                 form::Kind::List {
                     item, add_label, ..
                 } => fields(item) + add_label.len(),
@@ -1641,15 +1716,23 @@ fn form_weight(form: &form::Form) -> usize {
                 | form::Kind::Date(_) => 0,
             }
     }
+    /// A value's own bytes (the value itself is part of its field or entry).
     fn value(own: &form::Value) -> usize {
         match own {
             form::Value::Text(text) => text.len(),
             form::Value::Multi(flags) => flags.len(),
             form::Value::List(entries) => entries
                 .iter()
-                .map(|entry| 2 + entry.values.iter().map(value).sum::<usize>())
+                .map(|entry| {
+                    PART_WEIGHT
+                        + entry
+                            .values
+                            .iter()
+                            .map(|own| PART_WEIGHT + value(own))
+                            .sum::<usize>()
+                })
                 .sum(),
-            form::Value::None | form::Value::Switch(_) | form::Value::Select(_) => 1,
+            form::Value::None | form::Value::Switch(_) | form::Value::Select(_) => 0,
         }
     }
     form.id.len()
@@ -1663,42 +1746,147 @@ fn form_weight(form: &form::Form) -> usize {
 // Updates
 // ---------------------------------------------------------------------------
 
+/// The children of a container node; none for the others (list items are not children).
+fn child_nodes(node: &Node) -> &[Node] {
+    match &node.kind {
+        Kind::Row { stack, .. } | Kind::Column(stack) => &stack.children,
+        Kind::Grid { children, .. } | Kind::Section { children, .. } => children,
+        Kind::Scroll(child) => std::slice::from_ref(child.as_ref()),
+        _ => &[],
+    }
+}
+
+fn child_nodes_mut(node: &mut Node) -> &mut [Node] {
+    match &mut node.kind {
+        Kind::Row { stack, .. } | Kind::Column(stack) => &mut stack.children,
+        Kind::Grid { children, .. } | Kind::Section { children, .. } => children,
+        Kind::Scroll(child) => std::slice::from_mut(child.as_mut()),
+        _ => &mut [],
+    }
+}
+
 fn find<'a>(node: &'a Node, id: &str) -> Option<&'a Node> {
     if node.id.as_deref() == Some(id) {
         return Some(node);
     }
+    child_nodes(node).iter().find_map(|child| find(child, id))
+}
+
+/// How many levels a node reaches below itself (a list item's nodes are one below the list).
+fn height(node: &Node) -> usize {
+    fn deepest<'a>(nodes: impl Iterator<Item = &'a Node>) -> usize {
+        nodes.map(|node| 1 + height(node)).max().unwrap_or(0)
+    }
     match &node.kind {
-        Kind::Row { stack, .. } | Kind::Column(stack) => {
-            stack.children.iter().find_map(|child| find(child, id))
-        }
-        Kind::Grid { children, .. } | Kind::Section { children, .. } => {
-            children.iter().find_map(|child| find(child, id))
-        }
-        Kind::Scroll(child) => find(child, id),
-        _ => None,
+        Kind::List(list) => deepest(
+            list.items
+                .iter()
+                .flat_map(|item| std::iter::once(&item.node).chain(&item.expand)),
+        ),
+        _ => deepest(child_nodes(node).iter()),
     }
 }
 
-fn find_mut<'a>(node: &'a mut Node, id: &str) -> Option<&'a mut Node> {
-    if node.id.as_deref() == Some(id) {
-        return Some(node);
+/// Where a node is: its position among its parent's children on each level below the root.
+type Place = Vec<usize>;
+
+/// Where the nodes with an id outside list items are in the tree [`apply`] works on, so that
+/// an operation finds its node without a walk through the tree. While the operations run, an
+/// id may stand at more than one place (a later operation may take one away; [`check`] refuses
+/// what is left at the end); the first in tree order counts, as in [`find`].
+#[derive(Default)]
+struct Places(HashMap<String, Vec<Place>>);
+
+impl Places {
+    fn of(root: &Node) -> Places {
+        let mut places = Places::default();
+        places.add(root, &mut Vec::new());
+        places
     }
-    match &mut node.kind {
-        Kind::Row { stack, .. } | Kind::Column(stack) => stack
-            .children
-            .iter_mut()
-            .find_map(|child| find_mut(child, id)),
-        Kind::Grid { children, .. } | Kind::Section { children, .. } => {
-            children.iter_mut().find_map(|child| find_mut(child, id))
+
+    /// Notes the ids of `node` (at `place`) and of the nodes below it.
+    fn add(&mut self, node: &Node, place: &mut Place) {
+        if let Some(id) = &node.id {
+            self.0.entry(id.clone()).or_default().push(place.clone());
         }
-        Kind::Scroll(child) => find_mut(child, id),
-        _ => None,
+        for (at, child) in child_nodes(node).iter().enumerate() {
+            place.push(at);
+            self.add(child, place);
+            place.pop();
+        }
+    }
+
+    /// Forgets the ids of `node` (at `place`) and of the nodes below it.
+    fn forget(&mut self, node: &Node, place: &mut Place) {
+        if let Some(id) = &node.id {
+            if let Some(places) = self.0.get_mut(id.as_str()) {
+                places.retain(|known| known != place);
+                if places.is_empty() {
+                    self.0.remove(id.as_str());
+                }
+            }
+        }
+        for (at, child) in child_nodes(node).iter().enumerate() {
+            place.push(at);
+            self.forget(child, place);
+            place.pop();
+        }
+    }
+
+    /// The place of the first node with the id `id` in tree order (the smallest place: a
+    /// node comes before the nodes below it and after those of its earlier siblings).
+    fn first(&self, id: &str) -> Option<Place> {
+        self.0.get(id)?.iter().min().cloned()
+    }
+}
+
+fn node_at_mut<'a>(root: &'a mut Node, place: &[usize]) -> Option<&'a mut Node> {
+    place
+        .iter()
+        .try_fold(root, |node, &at| child_nodes_mut(node).get_mut(at))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often a list was gone through whole by [`apply`] (tests count it).
+    static LIST_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Sets the position of every item in [`List::index`] after the items moved (the index holds
+/// exactly the keys of the items).
+fn reposition(list: &mut List) {
+    #[cfg(test)]
+    LIST_PASSES.with(|passes| passes.set(passes.get() + 1));
+    for (at, item) in list.items.iter().enumerate() {
+        if let Some(position) = list.index.get_mut(&item.key) {
+            *position = at;
+        }
+    }
+}
+
+/// Drops the items list operations took out (they have an empty key, which a real one never
+/// is) and puts each touched list's index right: once per list and update, not per operation.
+fn compact(node: &mut Node) {
+    if let Kind::List(list) = &mut node.kind {
+        if list.items.len() != list.index.len() {
+            list.items.retain(|item| !item.key.is_empty());
+            reposition(list);
+        }
+        return;
+    }
+    for child in child_nodes_mut(node) {
+        compact(child);
     }
 }
 
 /// Applies `patches` to `layout`, all or nothing: on an error the layout stays as it was. The
 /// tree rules and limits are checked again afterwards. The error is the place and the problem
 /// (`… (at update[1].list)`), as in [`OutputError::Invalid`].
+///
+/// It runs on the GUI thread, so an operation costs about its own size, not the size of the
+/// tree or list it changes: nodes are found through [`Places`], removed items are only marked,
+/// and each touched list is compacted once at the end. The tree is cloned and checked once
+/// per update, and no operation lets it nest deeper than [`MAX_DEPTH`].
 pub fn apply(layout: &mut Layout, patches: Vec<Patch>) -> Result<(), String> {
     let root = At::root("update");
     if patches.len() > MAX_UPDATES {
@@ -1708,23 +1896,42 @@ pub fn apply(layout: &mut Layout, patches: Vec<Patch>) -> Result<(), String> {
         )));
     }
     let mut work = layout.clone();
+    let mut places = Places::of(&work.root);
     for (index, patch) in patches.into_iter().enumerate() {
-        patch_one(&mut work, patch, &root.index(index)).map_err(detail)?;
+        patch_one(&mut work, &mut places, patch, &root.index(index)).map_err(detail)?;
     }
+    compact(&mut work.root);
     check(&work).map_err(|problem| detail(fail(&root, problem)))?;
     *layout = work;
     Ok(())
 }
 
-fn patch_one(layout: &mut Layout, patch: Patch, at: &At<'_>) -> Result<(), OutputError> {
+fn too_deep(at: &At<'_>) -> OutputError {
+    fail(at, tr("the layout nests deeper than 24 levels"))
+}
+
+fn patch_one(
+    layout: &mut Layout,
+    places: &mut Places,
+    patch: Patch,
+    at: &At<'_>,
+) -> Result<(), OutputError> {
     match patch {
         Patch::Replace(node) => {
             let at = at.key("replace");
-            let Some(id) = node.id.clone() else {
+            let Some(id) = node.id.as_deref() else {
                 return Err(ui::bad(&at.key("id"), "the element needs an id"));
             };
-            let target = find_mut(&mut layout.root, &id)
-                .ok_or_else(|| fail(&at.key("id"), tr("no node outside list items has this id")))?;
+            let missing = || fail(&at.key("id"), tr("no node outside list items has this id"));
+            let mut place = places.first(id).ok_or_else(missing)?;
+            // Refused here, not only by the check at the end: replaces into replaces could
+            // otherwise build a tree thousands of levels deep on the way.
+            if place.len() + height(&node) >= MAX_DEPTH {
+                return Err(too_deep(&at));
+            }
+            let target = node_at_mut(&mut layout.root, &place).ok_or_else(missing)?;
+            places.forget(target, &mut place);
+            places.add(&node, &mut place);
             *target = node;
         }
         Patch::List {
@@ -1733,23 +1940,41 @@ fn patch_one(layout: &mut Layout, patch: Patch, at: &At<'_>) -> Result<(), Outpu
             remove,
             order,
         } => {
-            let list = match find_mut(&mut layout.root, &id) {
+            let place = places.first(&id);
+            let depth = place.as_ref().map_or(0, Vec::len);
+            let list = match place.and_then(|place| node_at_mut(&mut layout.root, &place)) {
                 Some(Node {
                     kind: Kind::List(list),
                     ..
                 }) => list,
                 _ => return Err(fail(&at.key("list"), tr("no list has this id"))),
             };
-            if !remove.is_empty() {
-                let remove: HashSet<&str> = remove.iter().map(String::as_str).collect();
-                list.items
-                    .retain(|item| !remove.contains(item.key.as_str()));
-                list.reindex();
+            // A removed item keeps its slot with an empty key until `compact`; unknown keys
+            // are ignored.
+            for key in &remove {
+                if let Some(item) = list
+                    .index
+                    .remove(key.as_str())
+                    .and_then(|position| list.items.get_mut(position))
+                {
+                    item.key = String::new();
+                }
             }
-            for mut item in upsert {
-                match list.index.get(&item.key) {
-                    Some(&position) => {
-                        let old = &mut list.items[position];
+            for (index, mut item) in upsert.into_iter().enumerate() {
+                let below = std::iter::once(&item.node)
+                    .chain(&item.expand)
+                    .map(height)
+                    .max()
+                    .unwrap_or(0);
+                if depth + 1 + below >= MAX_DEPTH {
+                    return Err(too_deep(&at.key("upsert").index(index)));
+                }
+                match list
+                    .index
+                    .get(&item.key)
+                    .and_then(|&position| list.items.get_mut(position))
+                {
+                    Some(old) => {
                         if item.open.is_none() {
                             item.open = old.open;
                         }
@@ -1764,14 +1989,15 @@ fn patch_one(layout: &mut Layout, patch: Patch, at: &At<'_>) -> Result<(), Outpu
             if let Some(order) = order {
                 let at = at.key("order");
                 let wrong = || fail(&at, tr("order names every key of the list exactly once"));
-                if order.len() != list.items.len() {
+                // The index holds exactly the keys of the items not removed.
+                if order.len() != list.index.len() {
                     return Err(wrong());
                 }
                 let mut slots: Vec<Option<Item>> = std::mem::take(&mut list.items)
                     .into_iter()
                     .map(Some)
                     .collect();
-                let mut items = Vec::with_capacity(slots.len());
+                let mut items = Vec::with_capacity(order.len());
                 for key in &order {
                     let item = list
                         .index
@@ -1782,7 +2008,7 @@ fn patch_one(layout: &mut Layout, patch: Patch, at: &At<'_>) -> Result<(), Outpu
                     items.push(item);
                 }
                 list.items = items;
-                list.reindex();
+                reposition(list);
             }
         }
     }
