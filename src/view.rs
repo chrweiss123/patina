@@ -353,6 +353,13 @@ pub enum ViewEvent {
     /// The pointer moved onto another host name in the output (`None`: off any), only with
     /// `host_watch` (API 4 plugins, see `plugin_extend_app.rs`). Without the user.
     HostHover(Option<String>),
+    /// A click on button `action` of plugin `plugin`'s card for host name `host` (API 5): the
+    /// user's own click, a `card_action` call.
+    CardAction {
+        plugin: String,
+        action: String,
+        host: String,
+    },
     /// The pointer came into the pane (only with "Focus follows the mouse").
     PointerEntered,
     /// Ctrl+mouse wheel over the pane (only with "Zoom panes with Ctrl+mouse wheel"): whole
@@ -483,6 +490,9 @@ pub struct ViewState {
     hover_block: Option<BlockId>,
     /// The host name under the pointer, as last published (`ViewEvent::HostHover`).
     hover_host: Option<String>,
+    /// Where the pointer last was on that host name: the cards of plugins are placed by it and
+    /// stay while the pointer is on them.
+    card_anchor: Option<Point>,
     /// The cell of a plain single click while log highlighting is on: a release on the same
     /// cell copies the highlighted text there.
     copy_press: Option<GridPoint>,
@@ -556,6 +566,13 @@ impl Program<ViewEvent> for TerminalView<'_> {
             if state.hover_host.is_none() || cursor.is_levitating() {
                 return None;
             }
+            // On the cards the host name stays (their buttons stay in reach).
+            if cursor
+                .position_in(bounds)
+                .is_some_and(|position| self.on_cards(state, bounds.size(), position))
+            {
+                return None;
+            }
             let host = match cursor.position_in(bounds) {
                 Some(position) => {
                     let term = self.term.try_lock_unfair()?;
@@ -577,6 +594,25 @@ impl Program<ViewEvent> for TerminalView<'_> {
         if self.follow_focus {
             if let Some(entered) = Self::follow_pointer(state, mouse_event, bounds, cursor) {
                 return Some(entered);
+            }
+        }
+        // A click on the cards of plugins: a button's `card_action` call (API 5); a click
+        // beside the buttons does nothing (no selection starts under the cards).
+        if let mouse::Event::ButtonPressed(mouse::Button::Left) = mouse_event {
+            if let Some(layout) = cursor.position_in(bounds).and_then(|position| {
+                let layout = self.card_layout(state, bounds.size())?;
+                layout.contains(position).then_some((layout, position))
+            }) {
+                let (layout, position) = layout;
+                return Some(match (layout.button_at(position), &state.hover_host) {
+                    (Some(hit), Some(host)) => Action::publish(ViewEvent::CardAction {
+                        plugin: hit.plugin.clone(),
+                        action: hit.id.clone(),
+                        host: host.clone(),
+                    })
+                    .and_capture(),
+                    _ => Action::capture(),
+                });
             }
         }
         if let Some(handled) = self.report_mouse(state, mouse_event, bounds, cursor) {
@@ -715,6 +751,16 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 if block != state.hover_block {
                     state.hover_block = block;
                     return Some(Action::publish(ViewEvent::BlockHover(block)));
+                }
+                // On the cards of plugins the host name and the cards stay (API 5: buttons).
+                if cursor
+                    .position_in(bounds)
+                    .is_some_and(|position| self.on_cards(state, bounds.size(), position))
+                {
+                    return Some(Action::request_redraw());
+                }
+                if host.is_some() {
+                    state.card_anchor = cursor.position_in(bounds);
                 }
                 if host != state.hover_host {
                     state.hover_host = host.clone();
@@ -912,6 +958,16 @@ impl Program<ViewEvent> for TerminalView<'_> {
         let Some(pointer) = cursor.position_in(bounds) else {
             return geometries;
         };
+        // On the cards of plugins (API 5: to reach their buttons) nothing below them shows.
+        if let Some(layout) = self
+            .card_layout(state, bounds.size())
+            .filter(|layout| layout.contains(pointer))
+        {
+            let mut frame = Frame::new(renderer, bounds.size());
+            crate::plugin_card::paint(&mut frame, &layout, Some(pointer));
+            geometries.push(frame.into_geometry());
+            return geometries;
+        }
         // One lock for everything the hover needs to know.
         let (span, plain, stamp, modes) = {
             let term = self.lock_term();
@@ -983,13 +1039,9 @@ impl Program<ViewEvent> for TerminalView<'_> {
             );
             paint_stamp_pill(&mut frame, &stamp, Some(pointer));
             geometries.push(frame.into_geometry());
-        } else if let Some((_, cards)) = self
-            .host_cards
-            .as_ref()
-            .filter(|(host, _)| state.hover_host.as_ref() == Some(host))
-        {
+        } else if let Some(layout) = self.card_layout(state, bounds.size()) {
             let mut frame = Frame::new(renderer, bounds.size());
-            self.paint_cards(&mut frame, cards, pointer);
+            crate::plugin_card::paint(&mut frame, &layout, Some(pointer));
             geometries.push(frame.into_geometry());
         }
         geometries
@@ -1024,37 +1076,6 @@ impl Program<ViewEvent> for TerminalView<'_> {
             mouse::Interaction::default()
         }
     }
-}
-
-/// The rows of plugin cards: each card's head (the plugin's title, the card's title) in its
-/// tone, then its lines, masked in presentation mode before they are cut.
-fn card_rows(
-    cards: &[crate::plugin::extend::ShownCard],
-    present: Option<&crate::present::Masker>,
-) -> Vec<(String, Option<crate::plugin::display::Tone>)> {
-    use crate::plugin::extend::{MAX_CARD_LINE, MAX_CARD_TITLE};
-    let shown = |text: &str, max: usize| {
-        let text = match present {
-            Some(masker) => masker.text(text),
-            None => text.to_owned(),
-        };
-        crate::plugin::shown(&text, max)
-    };
-    let mut rows = Vec::new();
-    for shown_card in cards {
-        let card = &shown_card.card;
-        let plugin = shown(&shown_card.plugin, crate::plugin::manifest::MAX_TITLE);
-        let head = if card.title.is_empty() {
-            plugin
-        } else {
-            format!("{plugin} · {}", shown(&card.title, MAX_CARD_TITLE))
-        };
-        rows.push((head, Some(card.tone)));
-        for line in card.lines.iter().filter(|line| !line.is_empty()) {
-            rows.push((shown(line, MAX_CARD_LINE), None));
-        }
-    }
-    rows
 }
 
 impl Modes {
@@ -1531,81 +1552,27 @@ impl TerminalView<'_> {
         })
     }
 
-    /// The cards of plugins for the host name under the pointer, stacked at the bottom edge
-    /// of the pane like the link pill: each with the plugin's title in front, as plain text,
-    /// masked in presentation mode before it is cut.
-    fn paint_cards(
-        &self,
-        frame: &mut Frame,
-        cards: &[crate::plugin::extend::ShownCard],
-        pointer: Point,
-    ) {
-        let t = theme::tokens();
-        let (size, margin, pad, _) = pill_metrics();
-        let rows: Vec<(String, iced::Color)> = card_rows(cards, self.present)
-            .into_iter()
-            .map(|(text, tone)| {
-                let color = tone.map_or(t.text, crate::plugin_display::tone_color);
-                (text, color)
-            })
-            .collect();
-        let line = size * 1.3;
-        let room = frame.width() - 2.0 * (margin + pad.width);
-        let width = rows
-            .iter()
-            .map(|(text, _)| ui_text_width(text, size))
-            .fold(0.0, f32::max)
-            .min(room)
-            + 2.0 * pad.width;
-        let height = rows.len() as f32 * line + 2.0 * pad.height;
-        if room < size * 4.0 || height + 2.0 * margin > frame.height() {
-            return;
+    /// The cards of plugins for the host name the pointer rests on (or rested on, while it is on
+    /// the cards), stacked at the bottom edge of the pane like the link pill: placed by where
+    /// the pointer was on the name, so that it can reach their buttons (API 5).
+    fn card_layout(&self, state: &ViewState, size: Size) -> Option<crate::plugin_card::Layout> {
+        let (host, cards) = self.host_cards.as_ref()?;
+        if state.hover_host.as_ref() != Some(host) {
+            return None;
         }
-        let on_left = hyperlinks::pill_on_left(
-            pointer.x,
-            pointer.y,
-            frame.width(),
-            frame.height(),
-            width,
-            height,
-        );
-        let origin = Point::new(
-            if on_left {
-                margin
-            } else {
-                frame.width() - margin - width
-            },
-            frame.height() - margin - height,
-        );
-        let path = canvas::Path::rounded_rectangle(
-            origin,
-            Size::new(width, height),
-            theme::dim::radius_button().into(),
-        );
-        frame.fill(&path, t.card);
-        frame.stroke(
-            &path,
-            canvas::Stroke::default()
-                .with_color(t.line)
-                .with_width(theme::dim::border_width()),
-        );
-        for (index, (content, color)) in rows.into_iter().enumerate() {
-            frame.fill_text(Text {
-                content,
-                position: Point::new(
-                    origin.x + pad.width,
-                    origin.y + pad.height + (index as f32 + 0.5) * line,
-                ),
-                max_width: width - 2.0 * pad.width,
-                color,
-                size: Pixels(size),
-                line_height: LineHeight::default(),
-                font: crate::fonts::UI_FONT,
-                align_x: Alignment::Left,
-                align_y: Vertical::Center,
-                shaping: Shaping::Advanced,
-            });
-        }
+        let anchor = state.card_anchor?;
+        crate::plugin_card::layout(
+            crate::plugin_card::rows(cards, self.present),
+            size,
+            anchor,
+            ui_text_width,
+        )
+    }
+
+    /// The pointer is on the cards: what lies below them is not looked at.
+    fn on_cards(&self, state: &ViewState, size: Size, position: Point) -> bool {
+        self.card_layout(state, size)
+            .is_some_and(|layout| layout.contains(position))
     }
 
     /// The pill for a host under Ctrl: where the quick connect will be prefilled to.
@@ -2532,31 +2499,6 @@ impl RowPainter {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn card_rows_mask_the_plugin_title_too() {
-        use crate::evidence::redact::Category;
-        use crate::plugin::display::Tone;
-        use crate::plugin::extend::{Card, ShownCard};
-        let cards = [ShownCard {
-            plugin: "Alarms 10.0.0.1".into(),
-            card: Card {
-                title: "db 10.0.0.2".into(),
-                lines: vec!["disk 10.0.0.3".into(), String::new()],
-                tone: Tone::Warning,
-            },
-        }];
-        let masker = crate::present::Masker::new(&[Category::Ip], &[], Vec::new(), Vec::new());
-        let rows = card_rows(&cards, Some(&masker));
-        assert_eq!(rows.len(), 2, "an empty line is left out");
-        assert_eq!(rows[0].1, Some(Tone::Warning));
-        assert_eq!(rows[1].1, None);
-        for (text, _) in &rows {
-            assert!(!text.contains("10.0.0"), "{text}");
-        }
-        let plain = card_rows(&cards, None);
-        assert_eq!(plain[0].0, "Alarms 10.0.0.1 · db 10.0.0.2");
-    }
 
     thread_local! {
         /// The texts drawn in this thread while a test records them: (row, column, text).

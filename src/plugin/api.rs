@@ -199,6 +199,19 @@ pub enum Call {
     Hover {
         host: String,
     },
+    /// A button `action` of the plugin's card for `host` was clicked (API 5, right
+    /// `hover.host`): its answer is a command's the user started (`open_panel`, a send, …).
+    /// It makes no requests.
+    CardAction {
+        action: String,
+        host: String,
+    },
+}
+
+/// What a card was made for, as a `card_action` call names it (API 5).
+#[derive(Serialize)]
+struct CardJson<'a> {
+    host: &'a str,
 }
 
 impl Call {
@@ -217,6 +230,7 @@ impl Call {
             Call::Panel { .. } => "panel",
             Call::Menu { .. } => "menu",
             Call::Hover { .. } => "hover",
+            Call::CardAction { .. } => "card_action",
         }
     }
 
@@ -235,16 +249,19 @@ impl Call {
             | Call::RuleEvent(_)
             | Call::Rules
             | Call::Menu { .. }
-            | Call::Hover { .. } => None,
+            | Call::Hover { .. }
+            | Call::CardAction { .. } => None,
         }
     }
 
-    /// Whether an answer may type into a pane: only a command's (also after its requests).
+    /// Whether an answer may type into a pane: only a command's (also after its requests), and
+    /// the answers to the other calls the user started (a menu entry, a card's button).
     pub fn may_send(&self) -> bool {
         matches!(
             self,
             Call::Command { .. }
                 | Call::Menu { .. }
+                | Call::CardAction { .. }
                 | Call::Fetched {
                     origin: FetchFor::Command,
                     ..
@@ -320,6 +337,11 @@ struct Request<'a> {
     live: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     host: Option<&'a str>,
+    /// API 5: the button of a card and what the card was made for (`card_action`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    action: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    card: Option<CardJson<'a>>,
 }
 
 /// The Git repository of the focused pane's folder, for a plugin with the right `pane.git` (API
@@ -575,6 +597,14 @@ pub fn request_json_git(
             Call::Hover { host } => Some(host),
             _ => None,
         },
+        action: match call {
+            Call::CardAction { action, .. } => Some(action),
+            _ => None,
+        },
+        card: match call {
+            Call::CardAction { host, .. } => Some(CardJson { host }),
+            _ => None,
+        },
     };
     serde_json::to_vec(&request).unwrap_or_default()
 }
@@ -696,6 +726,15 @@ pub enum Action {
     Header(Option<display::Header>),
     /// A desktop notification (API 3, right `notify`).
     Notify(display::Desktop),
+    /// Show the plugin's own sidebar `id` (API 5; only in the answers to calls the user started:
+    /// a palette command or shortcut, a menu entry, a card's button). The app refuses the answer
+    /// when the manifest declares no sidebar of that id.
+    OpenPanel {
+        id: String,
+    },
+    /// The line at the foot of the plugin's settings page and its colour, or `None` to take it
+    /// away (API 5, no right needed: only the plugin's own page shows it).
+    SettingsFooter(Option<(String, super::ui::Color)>),
 }
 
 /// A checked answer.
@@ -939,9 +978,26 @@ enum RawAction {
     Notice(display::RawNotice),
     Header(Option<display::RawHeader>),
     Notify(display::RawNotify),
+    /// API 5.
+    #[serde(rename = "open_panel")]
+    OpenPanel(RawOpenPanel),
+    #[serde(rename = "settings_footer")]
+    SettingsFooter(Option<display::RawFooter>),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawOpenPanel {
+    id: String,
 }
 
 impl RawAction {
+    /// Whether the action is one of API 5 (an older plugin's answer with it is refused as
+    /// before).
+    fn api5(&self) -> bool {
+        matches!(self, RawAction::OpenPanel(_) | RawAction::SettingsFooter(_))
+    }
+
     /// Whether the action is one of API 3 (an older plugin's answer with it is refused as
     /// before: it is no action of its API).
     fn api3(&self) -> bool {
@@ -1054,7 +1110,8 @@ pub fn parse_output_with(
         | Call::Timer { .. }
         | Call::Start
         | Call::Menu { .. }
-        | Call::Hover { .. } => {
+        | Call::Hover { .. }
+        | Call::CardAction { .. } => {
             let raw_actions = raw.actions.unwrap_or_default();
             if raw_actions.len()
                 > if api >= 3 {
@@ -1065,7 +1122,9 @@ pub fn parse_output_with(
             {
                 return Err(invalid("too many actions"));
             }
-            if api < 3 && raw_actions.iter().any(RawAction::api3) {
+            if api < 3 && raw_actions.iter().any(RawAction::api3)
+                || api < 5 && raw_actions.iter().any(RawAction::api5)
+            {
                 return Err(invalid("the answer is not valid JSON of the plugin API"));
             }
             let mut actions = Vec::with_capacity(raw_actions.len());
@@ -1075,11 +1134,26 @@ pub fn parse_output_with(
                         Action::Notice(display::notice(notice).map_err(invalid)?)
                     }
                     RawAction::Header(header) => {
-                        Action::Header(display::header(header, api >= 4).map_err(invalid)?)
+                        Action::Header(display::header(header, api).map_err(invalid)?)
                     }
                     RawAction::Notify(notify) => {
                         Action::Notify(display::desktop(notify).map_err(invalid)?)
                     }
+                    RawAction::OpenPanel(panel) => {
+                        // Only where the user asked: a background answer never opens a sidebar.
+                        if !call.may_send() {
+                            return Err(invalid(
+                                "only an answer the user started may open a sidebar",
+                            ));
+                        }
+                        if !super::valid_name(&panel.id) {
+                            return Err(invalid("the id is not a valid name"));
+                        }
+                        Action::OpenPanel { id: panel.id }
+                    }
+                    RawAction::SettingsFooter(footer) => Action::SettingsFooter(
+                        footer.map(display::footer).transpose().map_err(invalid)?,
+                    ),
                     RawAction::Send(send) => {
                         // Background calls never type anything.
                         if !call.may_send() {

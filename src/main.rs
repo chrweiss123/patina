@@ -135,6 +135,7 @@ mod persist_sock;
 mod picker;
 mod plugin;
 mod plugin_app;
+mod plugin_card;
 mod plugin_display;
 mod plugin_display_app;
 mod plugin_extend_app;
@@ -5927,6 +5928,11 @@ impl App {
                 return Task::none();
             }
             ViewEvent::HostHover(host) => return self.plugin_hover(id, host),
+            ViewEvent::CardAction {
+                plugin,
+                action,
+                host,
+            } => return self.plugin_card_action(id, &plugin, action, host),
             ViewEvent::CopyMatch(text) => {
                 let end = self.update_view(id, ViewEvent::Select(Selecting::End));
                 return Task::batch([end, self.copy_log_match(text)]);
@@ -6083,6 +6089,7 @@ impl App {
             | ViewEvent::Zoom(_)
             | ViewEvent::BlockHover(_)
             | ViewEvent::HostHover(_)
+            | ViewEvent::CardAction { .. }
             | ViewEvent::CopyMatch(_) => {}
         }
         Task::none()

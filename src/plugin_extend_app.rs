@@ -70,6 +70,8 @@ pub(crate) struct PluginExt {
     status_limit: RateLimit,
     /// Its entries in the header bar (right `status.bar`).
     pub(crate) status_bar: Vec<StatusEntry>,
+    /// The line it set for the foot of its settings page (API 5 `settings_footer`).
+    pub(crate) settings_footer: Option<(String, crate::plugin::ui::Color)>,
 }
 
 impl Default for PluginExt {
@@ -82,6 +84,7 @@ impl Default for PluginExt {
             badges: Vec::new(),
             status_limit: RateLimit::new(BADGES_MAX, Duration::from_secs(1)),
             status_bar: Vec::new(),
+            settings_footer: None,
         }
     }
 }
@@ -285,8 +288,9 @@ impl App {
         if !current || !plugin.may(Right::HoverHost) {
             return Task::none();
         }
+        let api = plugin.installed.manifest.api;
         let card = match result {
-            Ok(bytes) => match extend::parse_card(bytes) {
+            Ok(bytes) => match extend::parse_card(bytes, api) {
                 Ok(card) => card,
                 Err(error) => {
                     return self.plugin_failed(
@@ -325,6 +329,48 @@ impl App {
         Task::none()
     }
 
+    /// A click on button `action` of plugin `name`'s card for host name `host` in `pane` (API 5):
+    /// its `card_action` call, whose answer is a command's the user started (a send asks first
+    /// for a live pane, `open_panel` opens one of its sidebars). The button must be on the card
+    /// Patina keeps for that host: a click on one that went meanwhile does nothing.
+    pub(crate) fn plugin_card_action(
+        &mut self,
+        pane: PaneId,
+        name: &str,
+        action: String,
+        host: String,
+    ) -> Task<Message> {
+        let host = host.to_ascii_lowercase();
+        let Some(plugin) = self.plugins.find(name) else {
+            return Task::none();
+        };
+        let known = plugin.installed.manifest.api >= 5
+            && plugin.may(Right::HoverHost)
+            && plugin
+                .ext
+                .cards
+                .get(&host)
+                .and_then(|(_, card)| card.as_ref())
+                .is_some_and(|card| card.actions.iter().any(|button| button.id == action));
+        if !known {
+            self.plugins
+                .record(name, Right::HoverHost, Some(pane), Outcome::Refused);
+            return Task::none();
+        }
+        if plugin.busy {
+            let text = fill(
+                tr("Plugin “{plugin}” is still busy."),
+                &[("plugin", plugin.title())],
+            );
+            self.show_toast(text);
+            return Task::none();
+        }
+        if let Some(plugin) = self.plugins.find_mut(name) {
+            plugin.busy = true;
+        }
+        self.call_plugin(name, Call::CardAction { action, host }, Some(pane))
+    }
+
     /// The cards for the host name under the pointer in `pane`, if it has any.
     pub(crate) fn plugin_cards(&self, pane: PaneId) -> Option<(String, Vec<ShownCard>)> {
         let (at, host) = self.w.hover_host.as_ref()?;
@@ -343,6 +389,7 @@ impl App {
                 let card = card.as_ref()?;
                 (now.saturating_duration_since(*asked) < CARD_TTL).then(|| ShownCard {
                     plugin: plugin.title().to_owned(),
+                    name: plugin.name().to_owned(),
                     card: card.clone(),
                 })
             })
@@ -394,6 +441,26 @@ impl App {
         self.sync_plugin_items(Instant::now());
     }
 
+    /// The line plugin `name` sets for the foot of its settings page (API 5 `settings_footer`;
+    /// `None` takes it away). No right: only its own page shows it, kept while it runs.
+    pub(crate) fn plugin_settings_footer(
+        &mut self,
+        name: &str,
+        footer: Option<(String, crate::plugin::ui::Color)>,
+    ) {
+        let Some(plugin) = self
+            .plugins
+            .find_running_mut(name)
+            .filter(|plugin| plugin.installed.manifest.api >= 5)
+        else {
+            return;
+        };
+        if plugin.ext.settings_footer != footer {
+            plugin.ext.settings_footer = footer;
+            self.plugin_page_refresh();
+        }
+    }
+
     /// The badges for a pane to `host`: the plugin's title (for the tooltip) and its badge.
     pub(crate) fn pane_badges(&self, host: Option<&str>) -> Vec<(&str, &Badge)> {
         let Some(host) = host.map(str::to_ascii_lowercase) else {
@@ -430,8 +497,13 @@ impl App {
                 &crate::present_view::shown(badge.text.as_str()),
                 extend::MAX_BADGE_CHARS,
             );
+            // API 5: a colour of its own wins over the level's.
+            let kind = badge.color.map_or_else(
+                || crate::plugin_display::tone_kind(badge.tone),
+                crate::plugin_display::color_pill,
+            );
             crate::tip::tip(
-                crate::overlay::pill(&text, crate::plugin_display::tone_kind(badge.tone)),
+                crate::overlay::pill(&text, kind),
                 fill(tr("Plugin: {plugin}"), &[("plugin", title)]),
                 crate::tip::Position::Bottom,
             )

@@ -359,6 +359,8 @@ const SETTING_COMMON: &[&str] = &[
 ];
 /// The keys of a `[[setting]]` that API 4 adds.
 const SETTING_V4: &[&str] = &["section", "section_de", "unit", "unit_de"];
+/// The keys of a `[[setting]]` that API 5 adds.
+const SETTING_V5: &[&str] = &["option_colors"];
 /// Every other key a `[[setting]]` may have (which of them its type allows: `setting_keys`).
 const SETTING_KEYS: &[&str] = &[
     "default",
@@ -370,6 +372,7 @@ const SETTING_KEYS: &[&str] = &[
     "options",
     "option_labels",
     "option_labels_de",
+    "option_colors",
     "max_items",
     "header",
     "prefix",
@@ -385,7 +388,20 @@ fn setting_keys(kind: &str) -> Option<&'static [&'static str]> {
         "text" => &["default", "required", "max_length", "pattern"],
         "number" => &["default", "min", "max", "unit", "unit_de"],
         "switch" => &["default"],
-        "choice" => &["options", "option_labels", "option_labels_de", "default"],
+        "choice" => &[
+            "options",
+            "option_labels",
+            "option_labels_de",
+            "option_colors",
+            "default",
+        ],
+        "multi" => &[
+            "options",
+            "option_labels",
+            "option_labels_de",
+            "option_colors",
+            "default",
+        ],
         "list" => &["default", "required", "max_items", "max_length", "pattern"],
         "secret" => &["header", "prefix", "hosts"],
         _ => return None,
@@ -874,6 +890,63 @@ fn option_labels(
     }
 }
 
+/// The options of a choice or multi-select: 2 to `settings::MAX_OPTIONS` values (a plugin
+/// name's rules, each once), their labels and (API 5) their colours.
+fn choice_options(values: &mut Vec<(String, Value)>) -> Result<Vec<ChoiceOption>, ManifestError> {
+    let values_of = match take(values, "options") {
+        None => return Err(ManifestError::Missing("setting.options")),
+        Some(Value::Array(options)) => options,
+        Some(_) => return Err(ManifestError::Invalid("setting.options")),
+    };
+    let unique: BTreeSet<&String> = values_of.iter().collect();
+    if !(2..=settings::MAX_OPTIONS).contains(&values_of.len())
+        || unique.len() != values_of.len()
+        || !values_of.iter().all(|value| valid_name(value))
+    {
+        return Err(ManifestError::Invalid("setting.options"));
+    }
+    let count = values_of.len();
+    let labels = option_labels(
+        take(values, "option_labels"),
+        count,
+        "setting.option_labels",
+    )?;
+    let labels_de = option_labels(
+        take(values, "option_labels_de"),
+        count,
+        "setting.option_labels_de",
+    )?;
+    // Colour names as everywhere in API 5; `default` for no dot.
+    let colors = match take(values, "option_colors") {
+        None => None,
+        Some(Value::Array(names)) if names.len() == count => Some(
+            names
+                .iter()
+                .map(|name| {
+                    super::ui::Color::from_name(name, true)
+                        .ok_or(ManifestError::Invalid("setting.option_colors"))
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+        Some(_) => return Err(ManifestError::Invalid("setting.option_colors")),
+    };
+    Ok(values_of
+        .into_iter()
+        .enumerate()
+        .map(|(i, value)| ChoiceOption {
+            label: labels
+                .as_ref()
+                .map_or_else(|| value.clone(), |labels| labels[i].clone()),
+            label_de: labels_de.as_ref().map(|labels| labels[i].clone()),
+            color: colors
+                .as_ref()
+                .map(|colors| colors[i])
+                .filter(|color| *color != super::ui::Color::Default),
+            value,
+        })
+        .collect())
+}
+
 /// The type of a `[[setting]]` with its rules and default.
 fn setting_kind(
     kind: &str,
@@ -912,46 +985,26 @@ fn setting_kind(
             default: flag(default, "setting.default")?.unwrap_or(false),
         },
         "choice" => {
-            let values_of = match take(values, "options") {
-                None => return Err(ManifestError::Missing("setting.options")),
-                Some(Value::Array(options)) => options,
-                Some(_) => return Err(ManifestError::Invalid("setting.options")),
-            };
-            let unique: BTreeSet<&String> = values_of.iter().collect();
-            if !(2..=settings::MAX_OPTIONS).contains(&values_of.len())
-                || unique.len() != values_of.len()
-                || !values_of.iter().all(|value| valid_name(value))
-            {
-                return Err(ManifestError::Invalid("setting.options"));
-            }
-            let count = values_of.len();
-            let labels = option_labels(
-                take(values, "option_labels"),
-                count,
-                "setting.option_labels",
-            )?;
-            let labels_de = option_labels(
-                take(values, "option_labels_de"),
-                count,
-                "setting.option_labels_de",
-            )?;
+            let options = choice_options(values)?;
             let default = match default {
                 None => return Err(ManifestError::Missing("setting.default")),
-                Some(Value::Str(value)) if values_of.contains(&value) => value,
+                Some(Value::Str(value)) if options.iter().any(|option| option.value == value) => {
+                    value
+                }
                 Some(_) => return Err(ManifestError::Invalid("setting.default")),
             };
-            let options = values_of
-                .into_iter()
-                .enumerate()
-                .map(|(i, value)| ChoiceOption {
-                    label: labels
-                        .as_ref()
-                        .map_or_else(|| value.clone(), |labels| labels[i].clone()),
-                    label_de: labels_de.as_ref().map(|labels| labels[i].clone()),
-                    value,
-                })
-                .collect();
             Kind::Choice { default, options }
+        }
+        // API 5 (`setting_defs` refuses it for an older manifest).
+        "multi" => {
+            let options = choice_options(values)?;
+            let default = match default {
+                None => Vec::new(),
+                Some(Value::Array(items)) => items,
+                Some(_) => return Err(ManifestError::Invalid("setting.default")),
+            };
+            // Checked against the options with the rest of the default (`setting_defs`).
+            Kind::Multi { default, options }
         }
         "list" => Kind::List {
             default: match default {
@@ -1013,10 +1066,14 @@ fn setting_defs(
             Some((_, Value::Str(kind), _)) => kind.clone(),
             Some(_) => return Err(ManifestError::Invalid("setting.type")),
         };
-        let allowed = setting_keys(&kind).ok_or(ManifestError::Invalid("setting.type"))?;
+        // A multi-select is a type of API 5 (an older manifest's is unknown, as before).
+        let allowed = setting_keys(&kind)
+            .filter(|_| api >= 5 || kind != "multi")
+            .ok_or(ManifestError::Invalid("setting.type"))?;
         if let Some((key, _, line)) = draft.values.iter().find(|(key, ..)| {
             !SETTING_COMMON.contains(&key.as_str()) && !allowed.contains(&key.as_str())
                 || api < 4 && SETTING_V4.contains(&key.as_str())
+                || api < 5 && SETTING_V5.contains(&key.as_str())
         }) {
             return Err(ManifestError::Unknown(*line, key.clone()));
         }
@@ -2099,6 +2156,89 @@ label_de = "Token des Ticketsystems"
 header = "X-Api-Key"
 hosts = ["tickets.example.com"]
 "#;
+
+    /// API 5: colour dots on the options of a choice and the type `multi`.
+    const MULTI: &str = r#"
+[[setting]]
+key = "level"
+type = "choice"
+label = "From level"
+options = ["4", "5", "6"]
+option_colors = ["info", "yellow", "default"]
+default = "5"
+
+[[setting]]
+key = "teams"
+type = "multi"
+label = "Teams"
+options = ["ops-day", "ops-night", "db"]
+option_labels = ["Day", "Night", "DB"]
+option_colors = ["success", "purple", "orange"]
+default = ["ops-day", "db"]
+"#;
+
+    #[test]
+    fn api5_settings_have_option_colours_and_multi_selects() {
+        use crate::plugin::ui::Color;
+        let five = FIELDS.replace("api = 2", "api = 5") + MULTI;
+        let manifest = parse(&five).unwrap();
+        let level = manifest.settings.iter().find(|d| d.key == "level").unwrap();
+        match &level.kind {
+            Kind::Choice { options, .. } => {
+                let colors: Vec<_> = options.iter().map(|o| o.color).collect();
+                assert_eq!(colors, [Some(Color::Info), Some(Color::Yellow), None]);
+            }
+            other => panic!("{other:?}"),
+        }
+        let teams = manifest.settings.iter().find(|d| d.key == "teams").unwrap();
+        match &teams.kind {
+            Kind::Multi { default, options } => {
+                assert_eq!(default, &["ops-day".to_owned(), "db".to_owned()]);
+                assert_eq!(options[1].label_in(Lang::En), "Night");
+                assert_eq!(options[2].color, Some(Color::Orange));
+            }
+            other => panic!("{other:?}"),
+        }
+        let base = FIELDS.replace("api = 2", "api = 5");
+        for broken in [
+            MULTI.replace("default = [\"ops-day\", \"db\"]", "default = [\"web\"]"),
+            MULTI.replace(
+                "default = [\"ops-day\", \"db\"]",
+                "default = [\"db\", \"db\"]",
+            ),
+            MULTI.replace("default = [\"ops-day\", \"db\"]", "default = \"db\""),
+            MULTI.replace("[\"success\", \"purple\", \"orange\"]", "[\"success\"]"),
+            MULTI.replace("\"purple\"", "\"pink\""),
+            MULTI.replace("[\"ops-day\", \"ops-night\", \"db\"]", "[\"ops-day\"]"),
+        ] {
+            assert!(parse(&(base.clone() + &broken)).is_err(), "{broken}");
+        }
+        // An older manifest knows neither (refused as before: an unknown type, an unknown key).
+        for api in ["api = 4", "api = 2"] {
+            let older = FIELDS.replace("api = 2", api);
+            let multi = MULTI
+                .split("\n[[setting]]\nkey = \"teams\"")
+                .nth(1)
+                .unwrap();
+            let multi = format!("\n[[setting]]\nkey = \"teams\"{multi}");
+            assert_eq!(
+                parse(&(older.clone() + &multi)).unwrap_err(),
+                ManifestError::Invalid("setting.type"),
+                "{api}"
+            );
+            let dots = MULTI
+                .split("\n[[setting]]\nkey = \"teams\"")
+                .next()
+                .unwrap();
+            assert!(
+                matches!(
+                    parse(&(older + dots)).unwrap_err(),
+                    ManifestError::Unknown(_, key) if key == "option_colors"
+                ),
+                "{api}"
+            );
+        }
+    }
 
     #[test]
     fn settings_fields_of_every_type_are_read() {

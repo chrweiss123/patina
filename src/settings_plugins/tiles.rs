@@ -254,7 +254,7 @@ fn remove_question<'a>(state: &'a State, plugin: &'a Row) -> Element<'a, Message
 
 /// The icon of a plugin: the first letter of its title on a colour picked by its name (no image
 /// of the plugin is ever shown).
-fn monogram<'a>(title: &str, name: &str, blocked: bool) -> Element<'a, Message> {
+pub(super) fn monogram<'a>(title: &str, name: &str, blocked: bool) -> Element<'a, Message> {
     let letter = monogram_letter(title, name);
     let kind = if blocked {
         PillKind::Neutral

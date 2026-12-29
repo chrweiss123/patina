@@ -218,6 +218,7 @@ impl App {
                 tip_chars,
                 clickable: header.click.is_some(),
                 counters: header.counters.clone(),
+                color: None,
             });
         }
         // API 4: the entries of plugins with `status.bar` the user has not hidden.
@@ -242,6 +243,8 @@ impl App {
                     tip_chars: crate::plugin::display::MAX_TIP_CHARS,
                     clickable: false,
                     counters: Vec::new(),
+                    // API 5: a colour of its own wins over the level's.
+                    color: entry.color,
                 });
             }
         }
