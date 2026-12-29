@@ -25,6 +25,8 @@ use crate::remote::paths::relays::RelayFingerprint;
 
 /// Job limits, throttling and the log quota, the forwarding hint, removing a member.
 mod limits;
+/// A wrap goes to the storage key of the state it is appended on.
+mod rewrap;
 
 /// A relay in memory: the real rules, the real countersignature.
 struct FakeRelay {
