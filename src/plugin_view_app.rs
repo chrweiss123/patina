@@ -476,10 +476,25 @@ impl App {
             .filter(|(_, pane)| *pane)
             .map(|(open, _)| (open.plugin.clone(), open.panel.clone()))
             .collect();
+        let mut titles = HashMap::new();
         for (plugin, panel) in views {
             self.plugin_channels
                 .entry(&plugin, &panel)
                 .push(Event::Open);
+            let title = self.plugin_panel_title(&Open::new(&plugin, &panel));
+            titles.insert((plugin, panel), title);
+        }
+        // A pane restored before the plugins were listed gets its view's title now.
+        for tab in crate::windows::all_tabs_mut(&mut self.w, &mut self.parked) {
+            for (_, pane) in tab.panes.iter_mut() {
+                let Some(open) = pane.plugin_view.as_deref() else {
+                    continue;
+                };
+                let key = (open.plugin.clone(), open.panel.clone());
+                if let Some(title) = titles.get(&key).filter(|t| *t != tr("Plugin sidebar")) {
+                    pane.title.clone_from(title);
+                }
+            }
         }
     }
 
