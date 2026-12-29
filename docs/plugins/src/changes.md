@@ -32,12 +32,16 @@ over: [Migration from API 4 to API 5](migration-v5.md).
   items, all or nothing. [Updates](layout.md#updates)
 - **Events:** `click` with `list` and `key` inside a list item, `remove` (the ✕ of a chip),
   `change` (inputs, after a pause in typing) and `toggle`. [Events](layout.md#events)
+- **Refreshing a sidebar:** `{"refresh_panel": {"id": "alarms"}}` in any answer that may show a
+  notice (a timer's, a fetch's, …) sends the open sidebar a `refresh` event (not started by the
+  user; one waits at most, nothing while it is not open), so a timer can keep a sidebar current.
+  [Events](panels.md#the-call)
 - **Icons** for layouts: `refresh`, `close`, `plus`, `filter`, `chevron-down`,
   `chevron-right`, `link`, `user`, `terminal`, `copy`.
 - **SDK 0.8:** `API` = 5; the module `layout` (`Node`, `Span`, `Text`, `Choice`, `List`,
   `Item`, `Width`, `Update`), `Response::layout`, `Response::update`; `PanelEvent::Click`
   has `list` and `key` (a `match` on `Click { id }` needs `..` now), and `PanelEvent::Remove`,
-  `Change`, `Toggle` are new.
+  `Change`, `Toggle`, `Refresh` and `Action::RefreshPanel` are new.
 
 For every API: the answer to the `open` of a sidebar that an `open_panel` showed (or that Patina
 reads by itself, such as a pane restored with the session) only shows it; `command`,

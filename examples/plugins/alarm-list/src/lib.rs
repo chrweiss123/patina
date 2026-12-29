@@ -8,8 +8,9 @@
 //! - `start` (once after loading), the timer `poll` and the palette command `refresh` fetch the
 //!   list from the server: one HTTPS request that Patina makes (with the token from the keyring,
 //!   gzip and the manifest's limits of 32 MiB and 90 seconds). The `fetched` call keeps the list
-//!   in the store, sets the element in the header, shows a notice for new critical alarms and
-//!   (re)starts the timer with the interval of the settings.
+//!   in the store, sets the element in the header, shows a notice for new critical alarms,
+//!   (re)starts the timer with the interval of the settings and asks Patina to read the sidebar
+//!   again where it is open (`refresh_panel`): its `refresh` is answered with what changed.
 //! - The sidebar `alarms` is a layout tree of API 5 (`sidebar.rs`): a header with the counts,
 //!   tiles per severity, a search field, the filters as chips and a keyed list whose items
 //!   unfold their fields and buttons (connect, insert host or message, copy all fields). After
@@ -128,6 +129,10 @@ fn background(request: &Request) -> Response {
     if !fresh.is_empty() {
         actions.push(Action::Notice(view::notice(&fresh, cx.german)));
     }
+    // An open sidebar shows the new list (Patina asks with `refresh` only where it is open).
+    actions.push(Action::RefreshPanel {
+        id: LIST.to_owned(),
+    });
     // Every time: the same interval keeps the timer's schedule, a new one from the settings
     // takes effect at once.
     Response::actions(actions)
@@ -244,6 +249,8 @@ fn list_event(request: &Request) -> Response {
             let _ = store::set_json(VIEW, &view);
             sidebar_answer(&load_cache(), &saved, &view, request, true)
         }
+        // After a fetch in the background (`refresh_panel`): what changed since the last answer.
+        Some(PanelEvent::Refresh) => sidebar_answer(&load_cache(), &saved, &view, request, true),
         // Opened, or "Read again" (F5): the whole tree.
         _ => sidebar_answer(&load_cache(), &saved, &view, request, false),
     }

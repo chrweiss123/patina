@@ -2081,3 +2081,98 @@ fn a_view_open_elsewhere_is_brought_up_not_read_again() {
     assert!(app.w.plugin_panel.open.is_none(), "no sidebar for it");
     assert_eq!(channel(&app), (None, 1, 0), "not read again");
 }
+
+/// The answer of a timer with `actions`.
+fn timer_answer(app: &mut App, actions: &Value) {
+    let _ = app.update(crate::Message::Plugin(crate::plugin_app::Msg::Reply {
+        plugin: "alarms".into(),
+        load: app.plugins.generation,
+        kind: crate::plugin_app::Kind::Timer,
+        pane: None,
+        result: Ok(serde_json::to_vec(actions).unwrap()),
+    }));
+}
+
+/// API 5: a timer's `refresh_panel` reads an open sidebar again with a `refresh` the user did
+/// not start; one waiting refresh is enough.
+#[test]
+fn a_timer_refreshes_an_open_sidebar_with_the_plugins_rights_only() {
+    let refresh = json!({"actions": [{"refresh_panel": {"id": "list"}}]});
+    let idle = |app: &App| {
+        app.plugin_channels
+            .get("alarms", "list")
+            .is_none_or(|channel| channel.calling.is_none() && channel.queue.is_empty())
+    };
+    let mut app = app_with(&MANIFEST.replace("api = 3", "api = 5"));
+    // Not open anywhere: nothing is asked.
+    timer_answer(&mut app, &refresh);
+    assert!(idle(&app));
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree(2));
+    timer_answer(&mut app, &refresh);
+    assert_eq!(sent(&app).last(), Some(&Event::Refresh));
+    assert!(calling(&app).is_some());
+    assert_eq!(Event::Refresh.to_json(), json!({"event": "refresh"}));
+    // More refreshes while it runs: one waits.
+    timer_answer(&mut app, &refresh);
+    timer_answer(&mut app, &refresh);
+    assert_eq!(
+        app.plugin_channels
+            .get("alarms", "list")
+            .unwrap()
+            .queue
+            .len(),
+        1
+    );
+    // Its answer shows the view but acts for nobody: the command is refused.
+    let refused = |app: &App| {
+        app.plugin_log()
+            .iter()
+            .filter(|entry| entry.right == Right::Palette && entry.outcome == Outcome::Refused)
+            .count()
+    };
+    let before = refused(&app);
+    let mut run = tree(3);
+    run["actions"] = json!([{"command": {"id": "sync"}}]);
+    answer(&mut app, &run);
+    assert!(!busy(&app));
+    assert_eq!(refused(&app), before + 1);
+    let rows = open(&app).tree.as_ref().unwrap().tables()[0].rows.len();
+    assert_eq!(rows, 3, "the tree of the refresh shows");
+    // The waiting refresh went out next.
+    assert_eq!(sent(&app).last(), Some(&Event::Refresh));
+    answer(&mut app, &tree(1));
+    assert!(idle(&app));
+    // A sidebar the manifest does not declare refuses the whole answer.
+    timer_answer(
+        &mut app,
+        &json!({"actions": [{"refresh_panel": {"id": "list"}}, {"refresh_panel": {"id": "nope"}}]}),
+    );
+    assert!(idle(&app), "not even the declared one is read");
+}
+
+#[test]
+fn api_4_answers_cannot_refresh_a_sidebar() {
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree(2));
+    let before = sent(&app).len();
+    timer_answer(
+        &mut app,
+        &json!({"actions": [{"refresh_panel": {"id": "list"}}]}),
+    );
+    assert_eq!(sent(&app).len(), before);
+    assert_eq!(calling(&app), None);
+    // Parsed as before: no action of its API.
+    let call = Call::Timer {
+        name: "poll".into(),
+    };
+    assert!(api::parse_output(
+        &call,
+        br#"{"actions":[{"refresh_panel":{"id":"list"}}]}"#,
+        "alarms",
+        "Alarms",
+        4
+    )
+    .is_err());
+}

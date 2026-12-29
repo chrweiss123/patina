@@ -41,7 +41,8 @@ background call like `refresh`: its answer may ask for requests (`fetch`; the `f
 says `"for": "timer"`, so keep the timer's name in `state` if you need it), publish to the
 plugin's channels, show a status hint, a [notice or the header element](display.md) and send a
 desktop notification (with `notify`), but it never types anything into a pane and never opens a
-file dialog. It carries
+file dialog. API 5: `{"refresh_panel": {"id": "alarms"}}` reads one of its sidebars again where it
+is open (a [`refresh` event](panels.md#the-call)). It carries
 the channels and the settings fields as every request does.
 
 Patina calls a plugin for one timer at a time: a tick that comes while the plugin still works on

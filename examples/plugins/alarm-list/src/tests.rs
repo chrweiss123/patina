@@ -89,9 +89,12 @@ fn a_fetch_sets_the_header_tells_new_critical_alarms_once_and_keeps_the_timer() 
         store::get_json::<Vec<String>>(SEEN).unwrap().unwrap(),
         ["a-1001", "a-1002", "a-1003", "a-1004"]
     );
-    // The next tick: the same alarms are not new.
+    // The next tick: the same alarms are not new (the header, and an open sidebar is read again).
     let again = answer(fetched("timer", fixture()));
-    assert_eq!(again["actions"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        again["actions"],
+        json!([again["actions"][0], {"refresh_panel": {"id": "alarms"}}])
+    );
     // The settings changed the interval: the timer follows (never below the manifest's minimum).
     let mut call = fetched("timer", fixture());
     call["settings"] = json!({"interval": 5});
@@ -391,6 +394,34 @@ fn refresh_sends_only_the_changed_alarms() {
         ops[3].get("order").is_none(),
         "the new one is the oldest: it goes last"
     );
+}
+
+#[test]
+fn the_poll_timer_refreshes_an_open_sidebar_with_what_changed() {
+    store::clear().unwrap();
+    answer(fetched("start", fixture()));
+    panel_open();
+    // The timer fetches; its answer asks Patina to read the sidebar again.
+    let mut body: Value = serde_json::from_str(fixture()).unwrap();
+    body["alarms"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|alarm| alarm["id"] != "a-1040");
+    let tick = answer(fetched("timer", &body.to_string()));
+    let actions = tick["actions"].as_array().unwrap();
+    assert_eq!(
+        actions.last(),
+        Some(&json!({"refresh_panel": {"id": "alarms"}}))
+    );
+    // Patina's `refresh`: only what changed, no actions of the user's.
+    let refreshed = panel_event(json!({"event": "refresh"}));
+    assert!(refreshed.get("layout").is_none() && refreshed.get("actions").is_none());
+    let ops = refreshed["update"].as_array().unwrap();
+    let list = ops.iter().find(|op| op["list"] == "alarms").unwrap();
+    assert_eq!(list["remove"], json!(["a-1040"]));
+    // Nothing new since: an empty update or none at all, never a whole tree.
+    let calm = panel_event(json!({"event": "refresh"}));
+    assert!(calm.get("layout").is_none());
 }
 
 #[test]

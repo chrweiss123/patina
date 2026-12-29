@@ -630,6 +630,10 @@ pub fn plugin_output(data: &[u8]) {
                             assert!(call.may_send(), "a background call opens a sidebar");
                             assert!(valid_name(id), "{id:?}");
                         }
+                        Action::RefreshPanel { id } => {
+                            assert!(plugin_api >= 5, "refresh_panel of API {plugin_api}");
+                            assert!(valid_name(id), "{id:?}");
+                        }
                         Action::SettingsFooter(footer) => {
                             assert!(plugin_api >= 5, "a settings footer of API {plugin_api}");
                             if let Some((text, _)) = footer {

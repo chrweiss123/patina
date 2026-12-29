@@ -1573,13 +1573,22 @@ impl App {
                     api::parse_output_with(&kind.call(), &bytes, name, &title, plugin_api, screen)?;
                 // API 5: `open_panel` names one of its own sidebars, else the answer is refused.
                 if let Output::Actions(actions) = &output {
-                    let unknown = actions.iter().any(|action| {
-                        matches!(action, Action::OpenPanel { id }
-                            if !panels.iter().any(|panel| panel == id))
-                    });
+                    let undeclared = |id: &String| !panels.iter().any(|panel| panel == id);
+                    let unknown = actions
+                        .iter()
+                        .any(|action| matches!(action, Action::OpenPanel { id } if undeclared(id)));
                     if unknown {
                         return Err(OutputError::Invalid(
                             tr("the answer opens a sidebar the manifest does not declare")
+                                .to_owned(),
+                        ));
+                    }
+                    let unknown = actions.iter().any(
+                        |action| matches!(action, Action::RefreshPanel { id } if undeclared(id)),
+                    );
+                    if unknown {
+                        return Err(OutputError::Invalid(
+                            tr("the answer refreshes a sidebar the manifest does not declare")
                                 .to_owned(),
                         ));
                     }
@@ -1762,6 +1771,9 @@ impl App {
                         }
                         Action::SettingsFooter(footer) => {
                             self.plugin_settings_footer(name, footer);
+                        }
+                        Action::RefreshPanel { id } => {
+                            tasks.push(self.plugin_refresh_panel(name, &id));
                         }
                     }
                 }
@@ -5939,9 +5951,14 @@ mod tests {
         }
         assert_eq!(list_len(&layout.root, "alarms"), Some(2_000));
         assert_eq!(server.seen().len(), 1, "the sidebar did not ask the server");
-        // The next start: the same alarms are not announced again.
+        // The next start: the same alarms are not announced again (the header, and a sidebar
+        // that is open is read again).
         let again: serde_json::Value = serde_json::from_slice(&run(&app, &Call::Start)).unwrap();
-        assert_eq!(again["actions"].as_array().unwrap().len(), 1);
+        assert_eq!(again["actions"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            again["actions"][1],
+            serde_json::json!({"refresh_panel": {"id": "alarms"}})
+        );
         // The token never reaches the plugin or the log.
         assert!(!answer.contains("tok3n"));
         assert!(app
