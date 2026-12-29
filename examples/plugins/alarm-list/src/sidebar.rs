@@ -13,7 +13,7 @@
 //!
 //! ```text
 //! column
-//! ├─ column [head]    row: title, "34 of 1,840 · updated 12 s", refresh, settings; error line
+//! ├─ column [head]    row: "34 of 1,840 · updated 12 s", refresh, settings; error line
 //! ├─ row [tiles]      five tiles, emergency to info (info dimmed)
 //! ├─ row [toolbar]    input [search] (fill), select [set] (content)
 //! ├─ row [chips]      chips [f-sev] [f-age] [f-rule-N] ✕, chip [add-filter] dashed, spacer,
@@ -239,9 +239,9 @@ fn head(cache: &Cache, shown: usize, cx: &Context<'_>) -> Node {
     } else {
         meta.push(Node::text(t(german, "· not fetched yet", "· noch nicht abgerufen")).dim());
     }
+    // No title of its own: the sidebar's (and the pane's) header shows the panel's title.
     let row = Node::row(
         [
-            vec![Node::text(t(german, "Alarms", "Alarme")).bold().large()],
             meta,
             vec![
                 Node::spacer().width(Width::Fill),
@@ -467,6 +467,8 @@ pub fn item(alarm: &Alarm, cx: &Context<'_>) -> Item {
             field(t(german, "Since", "Seit"), since),
         ],
     )
+    // Fewer columns where three would cut the values (a narrow sidebar).
+    .min_column_width(140)
     .spacing(8);
     // Only the buttons this alarm can do: Patina refuses an answer with an invalid host.
     let mut buttons = Vec::new();
@@ -660,7 +662,7 @@ mod tests {
         let json = serde_json::to_vec(&tree).unwrap();
         assert!(json.len() < 8 << 20, "{} bytes", json.len());
         assert_eq!(
-            tree["children"][0]["children"][0]["children"][1]["text"],
+            tree["children"][0]["children"][0]["children"][0]["text"],
             "2,600 of 2,600"
         );
         assert_eq!(

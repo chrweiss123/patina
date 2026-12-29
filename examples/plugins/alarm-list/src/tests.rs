@@ -156,7 +156,7 @@ fn the_sidebar_is_a_layout_tree_of_the_kept_list() {
         "nothing fetched yet"
     );
     assert_eq!(
-        tree["children"][0]["children"][0]["children"][2]["text"],
+        tree["children"][0]["children"][0]["children"][1]["text"],
         "· not fetched yet"
     );
     answer(fetched("start", fixture()));
@@ -182,12 +182,11 @@ fn the_sidebar_is_a_layout_tree_of_the_kept_list() {
             &json!("alarms")
         ]
     );
-    // The header: title, counts, the age of the list, two icon buttons.
+    // The header: counts, the age of the list, two icon buttons (the title is Patina's).
     assert_eq!(
         tree["children"][0],
         json!({"type": "column", "id": "head", "spacing": 4, "children": [
             {"type": "row", "spacing": 6, "children": [
-                {"type": "text", "text": "Alarms", "bold": true, "large": true},
                 {"type": "text", "text": "40 of 40", "dim": true},
                 {"type": "since", "at": 1_767_229_200, "prefix": "· updated ", "dim": true},
                 {"type": "spacer", "width": "fill"},
@@ -256,7 +255,7 @@ fn the_sidebar_is_a_layout_tree_of_the_kept_list() {
                     {"type": "text", "text": "Replication stopped: replica not running", "wrap": "ellipsis"}]},
                 {"type": "since", "at": 1_767_229_020, "dim": true, "small": true}]},
             "expand": {"type": "column", "spacing": 10, "children": [
-                {"type": "grid", "columns": 3, "spacing": 8, "children": [
+                {"type": "grid", "columns": 3, "min_column_width": 140, "spacing": 8, "children": [
                     field("Team", json!({"type": "text", "text": "ops-night"})),
                     field("Assignee", json!({"type": "text", "text": "ops-1"})),
                     field("Escalated to", json!({"type": "text", "text": "ops-night on call"})),
@@ -288,11 +287,11 @@ fn the_sidebar_is_a_layout_tree_of_the_kept_list() {
     let german = answer(call);
     let tree = &german["layout"];
     assert_eq!(
-        tree["children"][0]["children"][0]["children"][1]["text"],
+        tree["children"][0]["children"][0]["children"][0]["text"],
         "40 von 40"
     );
     assert_eq!(
-        tree["children"][0]["children"][0]["children"][2]["prefix"],
+        tree["children"][0]["children"][0]["children"][1]["prefix"],
         "· aktualisiert vor "
     );
     assert_eq!(tree["children"][1]["children"][0]["label"], "Notfall");

@@ -891,13 +891,17 @@ fn ready<T>(future: impl std::future::Future<Output = T>) -> T {
 
 /// Lays out and draws `layout` `width` wide with the software renderer, as the sidebar would.
 fn lay_out(layout: &Layout, state: &LayoutState, width: f32) -> iced::advanced::layout::Node {
+    place(view(layout, state, width, &NoHost, same), width)
+}
+
+/// Lays out and draws `element` in a room `width` wide and 900 px high.
+fn place(mut element: Element<'_, LayoutMsg>, width: f32) -> iced::advanced::layout::Node {
     let renderer = ready(<iced::Renderer as Headless>::new(
         crate::fonts::UI_FONT,
         Pixels(14.0),
         Some("tiny-skia"),
     ));
     let mut renderer = renderer.expect("the software renderer is available");
-    let mut element: Element<'_, LayoutMsg> = view(layout, state, width, &NoHost, same);
     let mut tree = Tree::new(&element);
     let size = IcedSize::new(width, 900.0);
     let node =
@@ -924,6 +928,215 @@ fn lay_out(layout: &Layout, state: &LayoutState, width: f32) -> iced::advanced::
         &bounds,
     );
     node
+}
+
+/// What a node in a row of the sidebar's body 340 px wide sees.
+fn row_cx(state: &LayoutState) -> Cx<'_, LayoutMsg, NoHost> {
+    Cx {
+        state,
+        host: &NoHost,
+        wrap: same,
+        now: unix_now(),
+        lang: Lang::En,
+        item: None,
+        scroll: false,
+        in_row: true,
+        room: 340.0,
+    }
+}
+
+fn select(id: &str, width: layout::Length) -> Node {
+    let option = |value: &str, label: &str| Choice {
+        value: value.to_owned(),
+        label: label.to_owned(),
+        color: None,
+    };
+    sized(
+        with_id(
+            id,
+            Kind::Select {
+                options: vec![option("all", "Set: all"), option("night", "Set: ops-night")],
+                value: Some("night".to_owned()),
+                placeholder: None,
+            },
+        ),
+        width,
+    )
+}
+
+fn chip(label: &str) -> Node {
+    with_id(
+        label,
+        Kind::Chip {
+            label: label.to_owned(),
+            color: Color::Default,
+            active: false,
+            dashed: true,
+            removable: false,
+        },
+    )
+}
+
+fn fill_spacer_node() -> Node {
+    sized(node(Kind::Spacer), layout::Length::Fill(1))
+}
+
+#[test]
+fn a_select_as_wide_as_its_content_shows_its_label() {
+    let state = LayoutState::default();
+    let cx = row_cx(&state);
+    let content = select("set", layout::Length::Content);
+    // Beside a field that fills the row, as in the example's toolbar.
+    let laid = place(
+        row![Space::new().width(Length::Fill), node_view(cx, &content)].into(),
+        340.0,
+    );
+    let wide = laid.children()[1].size().width;
+    let label =
+        crate::titlebar::text_width("Set: ops-night", dim::font_ui()) + 2.0 * dim::space_l();
+    assert!(wide >= label && wide < 340.0, "{wide} < {label}");
+    // A filling select still fills (its default) and a fixed one is as wide as it says.
+    let filling = select("set", layout::Length::Auto);
+    assert_eq!(place(node_view(cx, &filling), 340.0).size().width, 340.0);
+    let fixed = select("set", layout::Length::Fixed(200.0));
+    let laid = place(
+        row![node_view(cx, &fixed), Space::new().width(Length::Fill)].into(),
+        340.0,
+    );
+    assert_eq!(laid.children()[0].size().width, dim::scaled(200.0));
+}
+
+#[test]
+fn a_fill_spacer_in_a_wrapping_row_keeps_the_end_on_the_line() {
+    let state = LayoutState::default();
+    let cx = row_cx(&state);
+    let end = select("group", layout::Length::Content);
+    let one = place(node_view(cx, &end), 340.0).size().height;
+    let chips = line(
+        vec![chip("+ Filter"), fill_spacer_node(), end.clone()],
+        true,
+    );
+    let laid = place(node_view(cx, &chips), 340.0);
+    // One line, the select at the right end.
+    assert!(laid.size().height <= one + 0.5, "{:?}", laid.size());
+    let right = laid.children()[1].bounds();
+    assert!(
+        (right.x + right.width - 340.0).abs() <= 0.5,
+        "{right:?} ends at the row's end"
+    );
+    // Many chips still wrap, beside the select, and nothing leaves the row.
+    let mut children: Vec<Node> = (0..12).map(|n| chip(&format!("filter {n}"))).collect();
+    children.extend([fill_spacer_node(), end]);
+    let laid = place(node_view(cx, &line(children, true)), 340.0);
+    assert!(laid.size().height > 2.0 * one, "{:?}", laid.size());
+    let (start, right) = (laid.children()[0].bounds(), laid.children()[1].bounds());
+    assert!(start.x + start.width <= right.x, "{start:?} {right:?}");
+    assert!((right.x + right.width - 340.0).abs() <= 0.5, "{right:?}");
+    // A spacer first: everything after it at the end.
+    let pushed = line(vec![fill_spacer_node(), chip("+ Filter")], true);
+    let laid = place(node_view(cx, &pushed), 340.0);
+    let right = laid.children()[1].bounds();
+    assert!((right.x + right.width - 340.0).abs() <= 0.5, "{right:?}");
+}
+
+#[test]
+fn an_age_keeps_the_space_after_its_prefix() {
+    assert_eq!(
+        with_prefix(Some("· updated"), "3 min".to_owned()),
+        "· updated 3 min"
+    );
+    assert_eq!(
+        with_prefix(Some("· updated "), "3 min".to_owned()),
+        "· updated 3 min"
+    );
+    assert_eq!(with_prefix(Some(""), "3 min".to_owned()), "3 min");
+    assert_eq!(with_prefix(None, "3 min".to_owned()), "3 min");
+    // The parser trims the space the plugin sends; the view puts one back.
+    let answer = json!({"layout": {"type": "since", "at": 0, "prefix": "· updated "}});
+    let read = ui::parse_answer(answer.to_string().as_bytes(), 5).unwrap();
+    let Some(layout::Change::Full(layout)) = read.layout else {
+        panic!("a tree");
+    };
+    let Kind::Since { prefix, .. } = &layout.root.kind else {
+        panic!("a since");
+    };
+    let shown = with_prefix(prefix.as_deref(), age(362 * 86_400, Lang::En));
+    assert_eq!(shown, "· updated 362 d");
+}
+
+#[test]
+fn badges_and_chips_take_the_width_they_ask_for() {
+    let state = LayoutState::default();
+    let cx = row_cx(&state);
+    let badge = |text: &str, width| {
+        sized(
+            node(Kind::Badge {
+                text: text.to_owned(),
+                color: Color::Danger,
+            }),
+            width,
+        )
+    };
+    let first = |node: &Node| {
+        place(
+            row![node_view(cx, node), Space::new().width(Length::Fill)].into(),
+            340.0,
+        )
+        .children()[0]
+            .size()
+            .width
+    };
+    // Every badge of a column 108 px wide, whatever its text: the hosts after them line up.
+    for text in ["1 · Info", "5 · Emergency"] {
+        assert_eq!(
+            first(&badge(text, layout::Length::Fixed(108.0))),
+            dim::scaled(108.0)
+        );
+    }
+    let natural = first(&badge("1 · Info", layout::Length::Content));
+    assert!(natural > 0.0 && natural < dim::scaled(108.0), "{natural}");
+    // A filling badge takes the row.
+    let filling = badge("1 · Info", layout::Length::Fill(1));
+    assert_eq!(place(node_view(cx, &filling), 340.0).size().width, 340.0);
+    // Chips too.
+    assert_eq!(
+        first(&sized(chip("+ Filter"), layout::Length::Fixed(150.0))),
+        dim::scaled(150.0)
+    );
+    let natural = first(&chip("+ Filter"));
+    assert!(natural > 0.0 && natural < dim::scaled(150.0), "{natural}");
+}
+
+/// The first node below `node` (itself included) with at least `count` children.
+fn with_children(
+    node: &iced::advanced::layout::Node,
+    count: usize,
+) -> Option<&iced::advanced::layout::Node> {
+    if node.children().len() >= count {
+        return Some(node);
+    }
+    node.children()
+        .iter()
+        .find_map(|child| with_children(child, count))
+}
+
+#[test]
+fn list_items_leave_room_for_the_scrollbar() {
+    let items: Vec<Item> = (0..50).map(|n| item(&format!("a-{n}"), None)).collect();
+    let layout = tree(list_of("alarms", items, false));
+    let mut state = LayoutState::default();
+    state.refresh(&layout);
+    let root = lay_out(&layout, &state, 340.0);
+    // The list's column: the room above, the items built, the room below.
+    let column = with_children(&root, 3).expect("the items");
+    assert_eq!(column.size().width, 340.0);
+    let bar = theme::scrollbar_width();
+    assert!(bar > 0.0);
+    for child in column.children() {
+        let b = child.bounds();
+        assert!(b.x + b.width <= 340.0 - bar + 0.5, "{b:?}");
+    }
+    assert!(column.children()[1].size().width >= 340.0 - bar - 0.5);
 }
 
 #[test]

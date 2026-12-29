@@ -734,11 +734,16 @@ pub fn container_style(surface: Surface, radius: f32) -> impl Fn(&iced::Theme) -
     }
 }
 
-/// The bar of a vertical scroll area: iced's default 10 px, scaled with the interface.
+/// The width of the bar of a vertical scroll area: iced's default 10 px, scaled.
+pub fn scrollbar_width() -> f32 {
+    dim::scaled(10.0)
+}
+
+/// The bar of a vertical scroll area ([`scrollbar_width`] wide).
 pub fn scrollbar() -> iced::widget::scrollable::Scrollbar {
     iced::widget::scrollable::Scrollbar::new()
-        .width(dim::scaled(10.0))
-        .scroller_width(dim::scaled(10.0))
+        .width(scrollbar_width())
+        .scroller_width(scrollbar_width())
 }
 
 /// Direction of a vertical scroll area with the scaled [`scrollbar`].

@@ -6,12 +6,6 @@
           {
             "children": [
               {
-                "bold": true,
-                "large": true,
-                "text": "Alarms",
-                "type": "text"
-              },
-              {
                 "dim": true,
                 "text": "40 of 40",
                 "type": "text"
@@ -270,6 +264,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -467,6 +462,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -663,6 +659,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -854,6 +851,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -1050,6 +1048,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -1241,6 +1240,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -1432,6 +1432,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -1628,6 +1629,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -1819,6 +1821,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -2010,6 +2013,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -2201,6 +2205,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -2397,6 +2402,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -2588,6 +2594,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -2779,6 +2786,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -2970,6 +2978,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -3161,6 +3170,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -3352,6 +3362,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -3543,6 +3554,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -3734,6 +3746,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -3930,6 +3943,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -4121,6 +4135,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -4312,6 +4327,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -4503,6 +4519,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -4694,6 +4711,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -4885,6 +4903,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -5076,6 +5095,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -5267,6 +5287,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -5458,6 +5479,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -5649,6 +5671,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -5840,6 +5863,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -6031,6 +6055,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -6222,6 +6247,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -6413,6 +6439,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -6604,6 +6631,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -6795,6 +6823,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -6986,6 +7015,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -7177,6 +7207,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -7368,6 +7399,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -7559,6 +7591,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
@@ -7750,6 +7783,7 @@
                     }
                   ],
                   "columns": 3,
+                  "min_column_width": 140,
                   "spacing": 8,
                   "type": "grid"
                 },
