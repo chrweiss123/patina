@@ -436,3 +436,6 @@ pub(crate) fn t<'a>(german: bool, en: &'a str, de: &'a str) -> &'a str {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod layout_fixture;
