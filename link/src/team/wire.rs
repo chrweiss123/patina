@@ -4,7 +4,8 @@
 use super::code::{AdminCode, ADMIN_CODE_CHARS};
 use super::crypto::Envelope;
 use super::entry::{Entry, Proposal, MAX_ENTRY_LEN};
-use super::state::TeamError;
+use super::state::{State, TeamError};
+use super::types::Status;
 use super::types::{read_name, read_opt, Features, FolderId, Hash, MemberId, ObjectId, Role};
 use crate::error::{Error, Result};
 use crate::wire::{Reader, Writer};
@@ -216,6 +217,47 @@ pub enum Reply {
     Deleted,
     /// Refused.
     Error(ReplyError),
+}
+
+impl StatusReply {
+    /// The status of `member` as the relay sees it: `waiting` = the key is in the approval
+    /// queue, `queue_len` = the queue's length (reported to approvers only).
+    pub fn of(state: &State, member: &MemberId, waiting: bool, queue_len: u32) -> Self {
+        let membership = match state.status_of(member) {
+            Some(Status::Active) => Membership::Active,
+            Some(Status::Blocked) => Membership::Blocked,
+            Some(Status::Removed) => Membership::Removed,
+            None if waiting => Membership::Pending,
+            None => Membership::None,
+        };
+        Self {
+            team: state.is_active(),
+            membership,
+            role: state.role_of(member),
+            features: state.features_of(member),
+            next_seq: state.next_seq(),
+            head: state.head(),
+            pending: if state.can_approve(member) {
+                queue_len
+            } else {
+                0
+            },
+        }
+    }
+}
+
+impl ReplyError {
+    /// The answer to a refused `Append`: a proposal that does not continue the head gets
+    /// `Stale` with the current head (the client signs again), everything else its rule.
+    pub fn for_append(e: TeamError, state: &State) -> Self {
+        match e {
+            TeamError::BadLink => ReplyError::Stale {
+                next_seq: state.next_seq(),
+                head: state.head(),
+            },
+            e => e.into(),
+        }
+    }
 }
 
 impl From<TeamError> for ReplyError {

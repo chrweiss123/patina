@@ -1372,3 +1372,41 @@ fn errors_have_stable_codes_and_texts() {
         ));
     }
 }
+
+#[test]
+fn status_and_stale_replies_come_from_the_state() {
+    let (mut t, a, b, c) = team3();
+    let stranger = MemberId([3; 32]);
+    let s = StatusReply::of(&t.state, &stranger, true, 4);
+    assert_eq!(s.membership, Membership::Pending);
+    assert_eq!((s.pending, s.role, s.team), (0, None, true));
+    assert_eq!(
+        StatusReply::of(&t.state, &stranger, false, 4).membership,
+        Membership::None
+    );
+    let s = StatusReply::of(&t.state, &id(&a), false, 4);
+    assert_eq!(
+        (s.membership, s.role, s.features, s.pending),
+        (Membership::Active, Some(Role::Admin), Features::ALL, 4)
+    );
+    assert_eq!((s.next_seq, s.head), (t.state.next_seq(), t.state.head()));
+    t.act(&a, Action::Block { member: id(&c) }).unwrap();
+    let s = StatusReply::of(&t.state, &id(&c), false, 4);
+    assert_eq!((s.membership, s.pending), (Membership::Blocked, 0));
+    let stale = t.propose(&b, skey());
+    t.act(&a, Action::Unblock { member: id(&c) }).unwrap();
+    let e = t.state.check(&stale, ApplyContext::default()).unwrap_err();
+    assert_eq!(
+        ReplyError::for_append(e, &t.state),
+        ReplyError::Stale {
+            next_seq: t.state.next_seq(),
+            head: t.state.head()
+        }
+    );
+    assert_eq!(
+        ReplyError::for_append(TeamError::LastAdmin, &t.state),
+        ReplyError::Rejected(TeamError::LastAdmin)
+    );
+    let empty = State::new(&t.relay_public());
+    assert!(!StatusReply::of(&empty, &id(&a), false, 0).team);
+}
