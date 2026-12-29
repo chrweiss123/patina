@@ -72,6 +72,9 @@ pub fn guess_vendor(text: &str) -> Option<&'static str> {
         .map(|(_, vendor)| *vendor)
 }
 
+/// Words a version may hold after its first digit (`1.5-rolling-202412050024`).
+const VERSION_WORDS: &[&str] = &["rolling", "beta", "alpha", "stable", "lts", "epa", "dev"];
+
 /// A version as it may be shown and sent: at most a few letters, then a digit, then only
 /// letters, digits and `. ( ) _ + -` (`15.2(7)E8`, `FL.10.13.1000`, `v4.4.57`,
 /// `22.4R3-S2.11`), at most [`MAX_VERSION_CHARS`]; anything else (a host name, a sentence) is
@@ -92,7 +95,12 @@ pub fn clean_version(raw: &str) -> Option<String> {
         && text
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '(' | ')' | '_' | '+' | '-'));
-    (ok && !word_has_host_data(text)).then(|| text.to_owned())
+    // After the first digit only short letter runs (`R3`, `E8`, `17.9.4a`, `S2`) or a few known
+    // words: a longer one is more likely a host name (`rtr01-fra`) than a version.
+    let words_ok = rest
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .all(|run| run.len() <= 2 || VERSION_WORDS.contains(&run.to_ascii_lowercase().as_str()));
+    (ok && words_ok && !word_has_host_data(text)).then(|| text.to_owned())
 }
 
 /// Whether one word (punctuation around it already taken off) looks like host data.
@@ -104,7 +112,16 @@ pub fn host_like(word: &str) -> bool {
     let hex = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_hexdigit());
     let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
     // E-mail, user@host, @mention, web addresses, paths.
-    if word.contains('@') || word.contains("://") || word.starts_with('/') || word.starts_with('~')
+    if word.contains('@') || word.contains("://") || word.starts_with('~') {
+        return true;
+    }
+    // Paths: a slash with a letter beside it (`/home/ops`, `home/ops/.ssh`, `example.com/x`);
+    // a slash alone (`Debian / Ubuntu`) or between digits is none.
+    let segments: Vec<&str> = word.split('/').collect();
+    if segments.len() >= 2
+        && segments
+            .iter()
+            .any(|segment| segment.chars().any(char::is_alphabetic))
     {
         return true;
     }
@@ -150,18 +167,19 @@ pub fn host_like(word: &str) -> bool {
     // Host and domain names: labels with dots whose last label is letters only
     // (`sw1.example.net`, `core.lab`).
     // A trailing dot is the root of an absolute name.
-    let labels: Vec<&str> = lower
+    let lower_all = word.to_lowercase();
+    let labels: Vec<&str> = lower_all
         .strip_suffix('.')
-        .unwrap_or(&lower)
+        .unwrap_or(&lower_all)
         .split('.')
         .collect();
     if labels.len() >= 2
         && labels
             .iter()
-            .all(|l| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+            .all(|l| !l.is_empty() && l.chars().all(|c| c.is_alphanumeric() || c == '-'))
         && labels
             .last()
-            .is_some_and(|l| l.len() >= 2 && l.chars().all(|c| c.is_ascii_alphabetic()))
+            .is_some_and(|l| l.chars().count() >= 2 && l.chars().all(char::is_alphabetic))
     {
         return true;
     }
@@ -181,13 +199,20 @@ fn word_has_host_data(word: &str) -> bool {
             .trim_matches(|c: char| matches!(c, '.' | ',' | ';' | ':' | '!' | '?'))
             .to_owned()
     };
-    host_like(&trim(word))
+    let check = |piece: &str| {
+        // The piece, and what stands before and after each `:` and `/` in it
+        // (`sw1.example.net:22`, `hwaddr:00:00:5e:00:53:01`, `example.com/x`).
+        host_like(&trim(piece))
+            || piece
+                .match_indices([':', '/'])
+                .any(|(at, _)| host_like(&trim(&piece[..at])) || host_like(&trim(&piece[at + 1..])))
+    };
+    check(word)
         || word
             .split(|c: char| {
-                !(c.is_ascii_alphanumeric()
-                    || matches!(c, '.' | ':' | '-' | '_' | '%' | '/' | '@' | '~'))
+                !(c.is_alphanumeric() || matches!(c, '.' | ':' | '-' | '_' | '%' | '/' | '@' | '~'))
             })
-            .any(|piece| host_like(&trim(piece)))
+            .any(check)
 }
 
 /// `text` as one line without host data: every word that looks like it is replaced, and only
@@ -206,6 +231,7 @@ pub fn scrub(text: &str, max: usize) -> String {
                             || matches!(
                                 c,
                                 '.' | ','
+                                    | '/'
                                     | ':'
                                     | '('
                                     | ')'

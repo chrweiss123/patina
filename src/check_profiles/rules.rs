@@ -44,6 +44,32 @@ pub fn lines(text: &str) -> Vec<&str> {
         .collect()
 }
 
+/// Whether [`lines`] leaves part of `text` out.
+fn cut(text: &str) -> bool {
+    text.len() > MAX_OUTPUT_BYTES
+        || cut_bytes(text, MAX_OUTPUT_BYTES)
+            .lines()
+            .nth(MAX_LINES)
+            .is_some()
+}
+
+/// `item` when only part of the output was read: what was not read may hold a problem, so
+/// "all good" becomes unknown, and the detail says so.
+fn partial(mut item: Item) -> Item {
+    if item.status == Status::Ok {
+        item.status = Status::Unknown;
+    }
+    item.detail = one_line_max(
+        &format!(
+            "{} {}",
+            item.detail,
+            tr("(only the first part of the output was read)")
+        ),
+        MAX_DETAIL_CHARS,
+    );
+    item
+}
+
 fn item(check: &Check, status: Status, detail: String) -> Item {
     Item {
         key: check.key.clone(),
@@ -99,6 +125,14 @@ pub fn evaluate(check: &Check, output: &CommandOutput) -> Item {
     {
         return unknown(check, "The command gave no output.");
     }
+    // Without an exit code (many network devices) and without a line that must be there, an
+    // error message would count as "nothing found".
+    if check.rule == Rule::Count && expect.is_none() && output.exit.is_none() {
+        return unknown(
+            check,
+            "Without an exit code this check needs an expected line (expect).",
+        );
+    }
     if let Some(expect) = &expect {
         match find_line(&lines, &budget, |line| expect.is_match(line).then_some(())) {
             Ok(Some(())) => {}
@@ -106,9 +140,10 @@ pub fn evaluate(check: &Check, output: &CommandOutput) -> Item {
             Err(TooSlow) => return unknown(check, "The output took too long to read."),
         }
     }
+    let whole = |item: Item| (item, false);
     let result = match check.rule {
-        Rule::Count => count(check, &pattern, &lines, &budget),
-        Rule::Value => value(check, &pattern, per.as_ref(), &lines, &budget),
+        Rule::Count => count(check, &pattern, &lines, &budget).map(whole),
+        Rule::Value => value(check, &pattern, per.as_ref(), &lines, &budget).map(whole),
         Rule::Each => each(check, &pattern, block.as_ref(), &lines, &budget),
         Rule::Info => info(
             check,
@@ -117,9 +152,19 @@ pub fn evaluate(check: &Check, output: &CommandOutput) -> Item {
             bad_match.as_ref(),
             &lines,
             &budget,
-        ),
+        )
+        .map(whole),
     };
-    result.unwrap_or_else(|TooSlow| unknown(check, "The output took too long to read."))
+    match result {
+        Ok((item, dropped))
+            if dropped
+                || (matches!(check.rule, Rule::Count | Rule::Each) && cut(&output.stdout)) =>
+        {
+            partial(item)
+        }
+        Ok((item, _)) => item,
+        Err(TooSlow) => unknown(check, "The output took too long to read."),
+    }
 }
 
 /// The first line for which `found` gives something.
@@ -300,7 +345,8 @@ fn each(
     block: Option<&Pattern>,
     lines: &[&str],
     budget: &Budget,
-) -> Result<Item, TooSlow> {
+) -> Result<(Item, bool), TooSlow> {
+    let mut dropped = false;
     let mut totals: BTreeMap<String, f64> = BTreeMap::new();
     let mut order: Vec<String> = Vec::new();
     let mut current = String::new();
@@ -324,11 +370,16 @@ fn each(
             } else if totals.len() < MAX_NAMES {
                 totals.insert(name.clone(), value);
                 order.push(name);
+            } else {
+                dropped = true;
             }
         }
     }
     if totals.is_empty() {
-        return Ok(unknown(check, "The values were not found in the output."));
+        return Ok((
+            unknown(check, "The values were not found in the output."),
+            false,
+        ));
     }
     let scale = check.scale.unwrap_or(1.0);
     let graded: Vec<(&String, f64, Status)> = order
@@ -385,7 +436,7 @@ fn each(
             .collect();
         listed(&names)
     };
-    Ok(item(check, status, detail))
+    Ok((item(check, status, detail), dropped))
 }
 
 fn info(

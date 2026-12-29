@@ -127,9 +127,12 @@ Other keys of a check:
 - `expect`: a pattern that some line must match, or the output is not understood (shown as
   unknown). Use it for network devices: an error message must not look like "nothing found".
 - `exit`: the exit codes that mean success, such as `"0, 100"` (default 0). Network devices
-  often send none; then only `expect` helps.
+  often send none; then only `expect` helps, and a `count` check without `expect` shows as
+  unknown there.
 
-A command that times out, fails, says nothing or is not understood shows as unknown.
+A command that times out, fails, says nothing or is not understood shows as unknown. When
+only part of the output was read (more than 1 MiB, 20000 lines or 4096 names), a `count` or
+`each` check that found nothing wrong shows as unknown too.
 
 ## Allowed commands
 
@@ -138,7 +141,15 @@ digits, spaces and `- _ . / : , = +` (no `;`, `|`, `&`, `$`, `<`, `>`, quotes, b
 or line breaks), and it must start with one of:
 
 - `show …` or `display …` (network devices), or
-  `/opt/vyatta/bin/vyatta-op-cmd-wrapper show …` (VyOS and EdgeOS outside their shell)
+  `/opt/vyatta/bin/vyatta-op-cmd-wrapper show …` (VyOS and EdgeOS outside their shell),
+  followed only by these words: `address-table alarms arp associations bgp brief cdp chassis
+  clock counters cpu cpu-usage description detail environment errors etherchannel extensive
+  fan hardware interface interfaces inventory ip ipv6 lacp link-aggregation lldp mac memory
+  module neighbor neighbors ntp ospf port-channel power processes redundancy
+  resource-utilization route spanning-tree stack statistics status summary system
+  temperature terse transceiver trunk uptime version vlan`, and an interface name right after
+  `interface` or `interfaces` (`ge-0/0/1`, `Eth1/1`, `1/1/1`). Written out in full:
+  abbreviations are refused. Nothing that shows the configuration is allowed.
 - `cat` of status files: `/proc/loadavg`, `/proc/uptime`, `/proc/meminfo`, `/proc/cpuinfo`,
   `/proc/stat`, `/proc/version`, `/proc/net/dev`, `/proc/mounts`, `/proc/swaps`,
   `/proc/diskstats`, `/proc/pressure/*`, `/etc/os-release`, `/usr/lib/os-release`,

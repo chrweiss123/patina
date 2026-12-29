@@ -12,7 +12,9 @@
 //! Families:
 //! - Network operating systems: `show …` (Junos, IOS, IOS-XE, NX-OS, AOS-CX, AOS-S, VyOS,
 //!   EdgeOS) and `display …` (Comware); VyOS and EdgeOS also through their wrapper for a
-//!   non-interactive shell, `/opt/vyatta/bin/vyatta-op-cmd-wrapper show …`.
+//!   non-interactive shell, `/opt/vyatta/bin/vyatta-op-cmd-wrapper show …`. Their arguments
+//!   come from a fixed list of words ([`NETWORK_WORDS`]) plus interface names: no option
+//!   (`display -write` is ImageMagick on a Linux host), no configuration, no file names.
 //! - Linux: `cat` of a fixed list of files (`/proc/loadavg` and the like, `/etc/os-release`),
 //!   `systemctl` listing units, `df`, `uptime`, `uname`, `who -b`, `nproc`, `free`, `ip … show`,
 //!   and the package lists that read the local cache only: `apt list --upgradable`,
@@ -172,8 +174,8 @@ pub fn validate_command(cmd: &str) -> Result<(), String> {
     }
     let (verb, args) = words.split_first().expect("not empty");
     let ok = match *verb {
-        "show" | "display" => !args.is_empty(),
-        VYATTA_WRAPPER => args.first() == Some(&"show") && args.len() > 1,
+        "show" | "display" => network_args(args),
+        VYATTA_WRAPPER => args.first() == Some(&"show") && network_args(&args[1..]),
         "cat" => {
             !args.is_empty() && args.len() <= 4 && args.iter().all(|a| READABLE_FILES.contains(a))
         }
@@ -240,6 +242,93 @@ pub fn validate_command(cmd: &str) -> Result<(), String> {
             &[("verb", verb)],
         ))
     }
+}
+
+/// The words a `show` or `display` command may use: what the status of interfaces, the system
+/// and the protocols needs, nothing that shows the configuration or secrets, writes a file,
+/// runs diagnostics or reaches out to the network. A full list, not prefixes: the CLIs accept
+/// abbreviations, so `show tec` would be `show tech-support`.
+const NETWORK_WORDS: &[&str] = &[
+    "address-table",
+    "alarms",
+    "arp",
+    "associations",
+    "bgp",
+    "brief",
+    "cdp",
+    "chassis",
+    "clock",
+    "counters",
+    "cpu",
+    "cpu-usage",
+    "description",
+    "detail",
+    "environment",
+    "errors",
+    "etherchannel",
+    "extensive",
+    "fan",
+    "hardware",
+    "interface",
+    "interfaces",
+    "inventory",
+    "ip",
+    "ipv6",
+    "lacp",
+    "link-aggregation",
+    "lldp",
+    "mac",
+    "memory",
+    "module",
+    "neighbor",
+    "neighbors",
+    "ntp",
+    "ospf",
+    "port-channel",
+    "power",
+    "processes",
+    "redundancy",
+    "resource-utilization",
+    "route",
+    "spanning-tree",
+    "stack",
+    "statistics",
+    "status",
+    "summary",
+    "system",
+    "temperature",
+    "terse",
+    "transceiver",
+    "trunk",
+    "uptime",
+    "version",
+    "vlan",
+];
+
+/// Whether `word` is an interface name (`ge-0/0/1`, `Eth1/1`, `1/1/1`, `XGE1/0/2`,
+/// `Ten-GigabitEthernet1/0/1`, `ae0`, `port-channel10`, `ge-0/0/0.0`, `et-0/0/1:2`).
+fn interface_name(word: &str) -> bool {
+    let rest = word.trim_start_matches(|c: char| c.is_ascii_alphabetic() || c == '-');
+    let letters = &word[..word.len() - rest.len()];
+    !rest.is_empty()
+        && !letters.starts_with('-')
+        && letters.len() <= 24
+        && rest.starts_with(|c: char| c.is_ascii_digit())
+        && rest
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '/' | ':' | '.'))
+}
+
+/// The arguments of `show` or `display`: words from [`NETWORK_WORDS`], and interface names
+/// right after `interface` or `interfaces`.
+fn network_args(args: &[&str]) -> bool {
+    !args.is_empty()
+        && args.iter().enumerate().all(|(index, word)| {
+            NETWORK_WORDS.contains(word)
+                || (index > 0
+                    && matches!(args[index - 1], "interface" | "interfaces")
+                    && interface_name(word))
+        })
 }
 
 fn allowed_char(c: char) -> bool {

@@ -1083,7 +1083,9 @@ fn huge_and_hostile_outputs_are_bounded() {
             ok(&many),
         )],
     );
-    expect(&r, "filesystems", Status::Ok, "4096 checked");
+    // Names beyond the limit are not graded: not "all good".
+    expect(&r, "filesystems", Status::Unknown, "4096 checked");
+    expect(&r, "filesystems", Status::Unknown, "only the first part");
     // Host names and control characters in names are cleaned and cut.
     let r = report(
         &profiles,
@@ -1147,8 +1149,8 @@ fn load_dir(files: &[(&str, &str)]) -> (Profiles, Vec<String>, TempDir) {
 #[test]
 fn a_user_profile_adds_a_device_and_comes_first() {
     let text = format!(
-        "{MINIMAL}\n[[check]]\nkey = \"ports\"\nlabel = \"Ports\"\ncommand = \"show ports\"\n\
-         rule = \"count\"\npattern = '^(?P<name>p[0-9]+) down'\nwarn = 1\nbad = 3\n"
+        "{MINIMAL}\n[[check]]\nkey = \"ports\"\nlabel = \"Ports\"\ncommand = \"show interfaces brief\"\n\
+         rule = \"count\"\npattern = '^(?P<name>p[0-9]+) down'\nexpect = '^Port'\nwarn = 1\nbad = 3\n"
     );
     let (profiles, warnings, _dir) = load_dir(&[("ops.toml", &text), ("notes.txt", "x")]);
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -1162,7 +1164,10 @@ fn a_user_profile_adds_a_device_and_comes_first() {
     let r = report(
         &profiles,
         "ops-day",
-        &[("show ports", net("p1 down\np2 up\np3 down\n"))],
+        &[(
+            "show interfaces brief",
+            net("Port State\np1 down\np2 up\np3 down\n"),
+        )],
     );
     // The user's own label is shown as written.
     assert_eq!(item(&r, "ports").label, "Ports");
@@ -1391,8 +1396,8 @@ fn check_values_are_checked() {
         "{warnings:?}"
     );
     let text = format!(
-        "{MINIMAL}\n[[check]]\nkey = \"k\"\nlabel = \"L\"\ncommand = \"show a\"\nrule = \"info\"\n\
-         pattern = 'x'\n[[check]]\nkey = \"k\"\nlabel = \"L\"\ncommand = \"show b\"\n\
+        "{MINIMAL}\n[[check]]\nkey = \"k\"\nlabel = \"L\"\ncommand = \"show version\"\nrule = \"info\"\n\
+         pattern = 'x'\n[[check]]\nkey = \"k\"\nlabel = \"L\"\ncommand = \"show system\"\n\
          rule = \"info\"\npattern = 'x'\n[other]\nkey = 1\n"
     );
     let (profile, warnings) = format::parse(&text).unwrap();
@@ -1404,14 +1409,18 @@ fn check_values_are_checked() {
 fn slow_patterns_stay_within_the_budget() {
     // A pattern that makes a backtracking engine explode runs linearly here.
     let text = format!(
-        "{MINIMAL}\n[[check]]\nkey = \"k\"\nlabel = \"L\"\ncommand = \"show x\"\nrule = \"count\"\n\
+        "{MINIMAL}\n[[check]]\nkey = \"k\"\nlabel = \"L\"\ncommand = \"show interfaces\"\nrule = \"count\"\n\
          pattern = '^(a|aa|a?a?)*(a+)+b$'\n"
     );
     let (profiles, warnings, _dir) = load_dir(&[("slow.toml", &text)]);
     assert!(warnings.is_empty(), "{warnings:?}");
     let line = "a".repeat(2000) + "\n";
     let started = std::time::Instant::now();
-    let r = report(&profiles, "ops-day", &[("show x", net(&line.repeat(5000)))]);
+    let r = report(
+        &profiles,
+        "ops-day",
+        &[("show interfaces", ok(&line.repeat(5000)))],
+    );
     let status = item(&r, "k").status;
     assert!(matches!(status, Status::Ok | Status::Unknown), "{status:?}");
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
@@ -1427,6 +1436,13 @@ fn only_read_only_commands_are_allowed() {
         "show ip interface brief",
         "show interface counters errors",
         "display interface brief",
+        "show interfaces ge-0/0/1",
+        "show interfaces ge-0/0/1.0 extensive",
+        "show interface Ethernet1/1 counters errors",
+        "display interface Ten-GigabitEthernet1/0/1",
+        "show interface 1/1/1",
+        "show system uptime",
+        "show chassis environment",
         "/opt/vyatta/bin/vyatta-op-cmd-wrapper show interfaces",
         "cat /proc/loadavg /proc/cpuinfo",
         "cat /etc/os-release",
@@ -1459,6 +1475,24 @@ fn only_read_only_commands_are_allowed() {
         "show version;reload",
         "show version | no-more",
         "show version & ",
+        "show running-config",
+        "show configuration",
+        "display current-configuration",
+        "show tec",
+        "show tech-s",
+        "display diag d.tar.gz",
+        "display diagnostic-information",
+        "show logging process x to-file bootflash:x",
+        "show host example.org",
+        "display -display 203.0.113.5:0 text:/etc/x",
+        "display -write /x",
+        "show key chain",
+        "show crypto isakmp key",
+        "show snmp community",
+        "show interfaces -5",
+        "show ge-0/0/1",
+        "show interfaces ge-0/0/1 to-file",
+        "/opt/vyatta/bin/vyatta-op-cmd-wrapper show configuration",
         "show $HOME",
         "show `id`",
         "show 'x'",
@@ -1611,6 +1645,12 @@ fn the_enhancement_issue_holds_no_host_data() {
         "@octocat",
         "https://intranet.example.org/x",
         "/home/ops/devices.txt",
+        "home/ops/.ssh/config",
+        "example.com/path",
+        "sw1.example.net:22",
+        "hwaddr:00:00:5e:00:53:01",
+        "src:2001:db8::1",
+        "büro.example.de",
         "FOC1234X5YZ",
         "SG00X0000Z",
         "0a1b2c3d4e5f60718293",
@@ -1654,6 +1694,13 @@ fn the_enhancement_issue_holds_no_host_data() {
         );
     }
     assert!(!title.contains('\n'));
+    // A vendor with a slash between words keeps it.
+    let (title, _) = enhancement_issue(&Unsupported {
+        vendor: Some("Debian / Ubuntu".into()),
+        version: Some("13".into()),
+        reason: String::new(),
+    });
+    assert_eq!(title, "Support for Debian / Ubuntu 13");
     // Plain words pass.
     assert_eq!(
         issue::scrub("Cisco IOS XE 17.9.4a on C9300", 80),
@@ -1683,6 +1730,9 @@ fn versions_are_cleaned() {
         "192.0.2.1",
         "2001:db8::1",
         "a.example.net",
+        "rtr01-fra",
+        "db01-prod",
+        "v1(acme-corp)",
         "sw2.example.org.",
         "r1.lab",
         "Version 1.2",
@@ -1732,4 +1782,27 @@ fn the_example_of_the_handbook_loads_and_works() {
     expect(&r, "errors", Status::Warn, "port1: 203 errors");
     expect(&r, "cpu", Status::Warn, "85.5 %");
     expect(&r, "uptime", Status::Warn, "3 hours");
+}
+
+#[test]
+fn a_count_without_expect_needs_an_exit_code() {
+    let text = format!(
+        "{MINIMAL}\n[[check]]\nkey = \"k\"\nlabel = \"L\"\ncommand = \"show interfaces\"\n\
+         rule = \"count\"\npattern = '^(?P<name>p[0-9]+) down'\n"
+    );
+    let (profiles, warnings, _dir) = load_dir(&[("c.toml", &text)]);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    // A network device's error message has no exit code: not "nothing found".
+    let r = report(
+        &profiles,
+        "ops-day",
+        &[(
+            "show interfaces",
+            net("% Invalid input detected at '^' marker."),
+        )],
+    );
+    expect(&r, "k", Status::Unknown, "expected line");
+    // With an exit code it is read.
+    let r = report(&profiles, "ops-day", &[("show interfaces", ok("p1 up\n"))]);
+    expect(&r, "k", Status::Ok, "None found.");
 }

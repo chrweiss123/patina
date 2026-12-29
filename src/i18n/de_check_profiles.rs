@@ -32,6 +32,14 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("The value was not found in the output.", "Der Wert steht nicht in der Ausgabe."),
     ("The values were not found in the output.", "Die Werte stehen nicht in der Ausgabe."),
     ("The check's pattern cannot be used.", "Das Muster der Prüfung ist nicht verwendbar."),
+    (
+        "(only the first part of the output was read)",
+        "(nur der erste Teil der Ausgabe wurde gelesen)",
+    ),
+    (
+        "Without an exit code this check needs an expected line (expect).",
+        "Ohne Exit-Code braucht diese Prüfung eine erwartete Zeile (expect).",
+    ),
     // Detection
     ("Not all probe commands were run.", "Es liefen noch nicht alle Erkennungsbefehle."),
     (
