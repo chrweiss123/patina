@@ -68,7 +68,8 @@ Before you click, check:
 - that you expect this device. The name was given at approval and proves nothing;
 - the **fingerprint**: ask its owner to read it from their screen (Settings → Remote access →
   Relays → the relay's Management, line “This device: …”) by phone or in person, not over a
-  chat that runs through the same relay. It must be exactly the same.
+  chat that runs through the same relay. All 16 hex digits must be the same (the folder shows
+  them in groups of four).
 
 A device you do not know: do not confirm it, tell an admin, and block or remove it under
 Management.
