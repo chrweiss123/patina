@@ -40,9 +40,10 @@ use zeroize::Zeroizing;
 
 use super::cache::{self, Objects};
 use super::ledger::{self, Context, Problem, Slot};
+use super::share_page::Notice;
 use super::transport::Transport;
 use super::trust::{new_devices, Anchors, NewDevice, TrustSet};
-use crate::i18n::{fill, tr};
+use crate::i18n::tr;
 use crate::remote::paths::client::LinkError;
 
 /// An unwrapped folder key and who wrapped it for this device: a cached key is used only
@@ -287,8 +288,8 @@ pub struct Library {
 pub struct Done {
     pub keys: Keys,
     pub library: Option<Library>,
-    /// The outcome for the user: text, error.
-    pub notice: Option<(String, bool)>,
+    /// The outcome for the user.
+    pub notice: Option<Notice>,
     /// A conflict copy was stored in this folder.
     pub conflict: Option<FolderId>,
 }
@@ -1164,8 +1165,8 @@ impl Run<'_, '_> {
     }
 
     /// Runs `op`; the notice for the user and the folder of a conflict copy.
-    fn op(&mut self, op: Op) -> Result<(Option<String>, Option<FolderId>)> {
-        let done = |text: String| Ok((Some(text), None));
+    fn op(&mut self, op: Op) -> Result<(Option<Notice>, Option<FolderId>)> {
+        let done = |notice: Notice| Ok((Some(notice), None));
         match op {
             Op::Sync => {
                 let state = self.state()?;
@@ -1183,9 +1184,10 @@ impl Run<'_, '_> {
             }
             Op::CreateFolder { parent, name } => {
                 self.create_folder(parent, &name)?;
-                done(fill(
+                done(Notice::named(
                     tr("Folder “{name}” created."),
                     &[("name", name.trim())],
+                    false,
                 ))
             }
             Op::Rights {
@@ -1199,7 +1201,7 @@ impl Run<'_, '_> {
                     rights,
                 })?;
                 self.tidy(folder)?;
-                done(tr("Rights changed.").to_owned())
+                done(Notice::plain(tr("Rights changed.").to_owned(), false))
             }
             Op::Confirm {
                 folder,
@@ -1217,7 +1219,10 @@ impl Run<'_, '_> {
                 if !holds {
                     return Err(ShareError::NotConfirmed);
                 }
-                done(tr("The device was confirmed and got the folder key.").to_owned())
+                done(Notice::plain(
+                    tr("The device was confirmed and got the folder key.").to_owned(),
+                    false,
+                ))
             }
             Op::Put {
                 folder,
@@ -1232,11 +1237,16 @@ impl Run<'_, '_> {
                     body: body.0,
                 };
                 match self.put(folder, base, plaintext)? {
-                    (stored, false) => done(fill(tr("Shared “{name}”."), &[("name", &stored)])),
+                    (stored, false) => done(Notice::named(
+                        tr("Shared “{name}”."),
+                        &[("name", &stored)],
+                        false,
+                    )),
                     (copy, true) => Ok((
-                        Some(fill(
+                        Some(Notice::named(
                             tr("“{name}” was changed by somebody else meanwhile. Nothing was overwritten: yours was stored as “{copy}”."),
                             &[("name", &name), ("copy", &copy)],
+                            true,
                         )),
                         Some(folder),
                     )),
@@ -1248,7 +1258,7 @@ impl Run<'_, '_> {
                 base_version,
             } => {
                 if self.delete(folder, object, base_version)? {
-                    done(tr("Deleted.").to_owned())
+                    done(Notice::plain(tr("Deleted.").to_owned(), false))
                 } else {
                     Err(ShareError::Changed)
                 }
@@ -1286,14 +1296,14 @@ pub fn run(
     let shown = slot.ledger.as_ref().map(|l| l.state().next_seq());
     let synced = ledger::sync(slot, link, ctx);
     if let Err(e) = synced {
-        done.notice = Some((e.message(), true));
+        done.notice = Some(Notice::plain(e.message(), true));
         if let Ok(mut out) = work.out.lock() {
             *out = Some(done);
         }
         return Err(e);
     }
     if !can_share(slot) {
-        done.notice = Some((ShareError::NoSharing.message(), true));
+        done.notice = Some(Notice::plain(ShareError::NoSharing.message(), true));
         if let Ok(mut out) = work.out.lock() {
             *out = Some(done);
         }
@@ -1302,7 +1312,7 @@ pub fn run(
     let storage = match ledger::storage_key(ctx) {
         Ok(k) => k,
         Err(e) => {
-            done.notice = Some((e.message(), true));
+            done.notice = Some(Notice::plain(e.message(), true));
             if let Ok(mut out) = work.out.lock() {
                 *out = Some(done);
             }
@@ -1325,16 +1335,14 @@ pub fn run(
     };
     // This device's binding first, so its paired devices recognise it.
     if let Err(e) = run.bind() {
-        done.notice = Some((e.message(), true));
+        done.notice = Some(Notice::plain(e.message(), true));
     }
     match run.op(work.op) {
-        Ok((text, conflict)) => {
-            if let Some(t) = text {
-                done.notice = Some((t, conflict.is_some()));
-            }
+        Ok((notice, conflict)) => {
+            done.notice = notice;
             done.conflict = conflict;
         }
-        Err(e) => done.notice = Some((e.message(), true)),
+        Err(e) => done.notice = Some(Notice::plain(e.message(), true)),
     }
     let mut objects = ctx
         .cache
@@ -1348,8 +1356,8 @@ pub fn run(
             done.library = Some(run.view(&objects, &changes));
         }
         Err(e) => {
-            if done.notice.as_ref().is_none_or(|n| !n.1) {
-                done.notice = Some((e.message(), true));
+            if done.notice.as_ref().is_none_or(|n| !n.error) {
+                done.notice = Some(Notice::plain(e.message(), true));
             }
             done.library = Some(run.view(&objects, &BTreeMap::new()));
         }

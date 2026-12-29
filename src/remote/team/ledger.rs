@@ -76,6 +76,9 @@ pub enum Problem {
     Rule(TeamError),
     /// Still `Stale` after [`MAX_TRIES`].
     Stale,
+    /// A switch was clicked on a page that showed an older state: the field it switches has
+    /// changed meanwhile, so nothing was signed ([`act_on_state`]).
+    Changed,
     /// The admin code is not one (wrong length or characters).
     BadCodeFormat,
     /// The job hit its deadline or its log cap (`transport::Bounded`).
@@ -107,6 +110,7 @@ impl Problem {
             Problem::Refused(e) => refused(e),
             Problem::Rule(e) => rule(*e),
             Problem::Stale => tr("The log kept changing while signing; try again.").to_owned(),
+            Problem::Changed => tr("Somebody changed this meanwhile, so nothing was signed. Look at the current state and switch it again if it is still needed.").to_owned(),
             Problem::BadCodeFormat => tr("This is not an admin code: 25 letters and digits, as patina-relay printed it.").to_owned(),
             Problem::Limit(Limit::Deadline) => tr("The relay did not finish in time, so Patina stopped. Nothing unverified was used, and what verified is kept: the next sync continues there.").to_owned(),
             Problem::Limit(Limit::LogBytes) => fill(
@@ -579,14 +583,27 @@ pub fn act(
     admin_code: Option<AdminCode>,
 ) -> Result<(), Problem> {
     let extra = admin_code.map_or(Extra::None, Extra::AdminCode);
-    append(slot, link, ctx, action, extra)
+    append(slot, link, ctx, &|_| Ok(action.clone()), extra)
+}
+
+/// Like [`act`], but the action is made by `derive` from the verified state it is signed on,
+/// on every try again (after the sync before it and after each `Stale`): a change of one field
+/// keeps what others changed meanwhile, and `derive` stops with an error (nothing signed) when
+/// the field itself no longer is what the page showed.
+pub fn act_on_state(
+    slot: &mut Slot,
+    link: &mut dyn Transport,
+    ctx: &Context,
+    derive: &dyn Fn(&State) -> Result<Action, Problem>,
+) -> Result<(), Problem> {
+    append(slot, link, ctx, derive, Extra::None)
 }
 
 fn append(
     slot: &mut Slot,
     link: &mut dyn Transport,
     ctx: &Context,
-    action: Action,
+    derive: &dyn Fn(&State) -> Result<Action, Problem>,
     extra: Extra,
 ) -> Result<(), Problem> {
     let mut tries = 0;
@@ -596,13 +613,14 @@ fn append(
         refresh(slot, link, ctx)?;
         let ledger = slot.ledger.as_ref().ok_or(Problem::Protocol)?;
         let state = ledger.state();
+        let action = derive(state)?;
         let proposal = Proposal::sign_as_actor(
             ctx.access_key,
             state.relay_fp(),
             state.next_seq(),
             state.head(),
             ctx.now,
-            action.clone(),
+            action,
         )
         .map_err(|_| Problem::Protocol)?;
         let local = ApplyContext {
@@ -664,7 +682,13 @@ pub fn invite(
         expires: ctx.now.saturating_add(valid_secs),
         uses,
     };
-    append(slot, link, ctx, action, Extra::Invite(wire_code))?;
+    append(
+        slot,
+        link,
+        ctx,
+        &|_| Ok(action.clone()),
+        Extra::Invite(wire_code),
+    )?;
     Ok(code)
 }
 

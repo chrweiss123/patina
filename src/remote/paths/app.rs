@@ -47,6 +47,8 @@ pub(crate) enum Msg {
     Done(Result<String, String>),
     /// A relay management job finished (`remote::team`).
     Team(crate::remote::team::app::Msg),
+    /// What a removed relay's management job left is deleted (its job token).
+    TeamCleaned(u64),
 }
 
 pub(crate) struct State {
@@ -231,6 +233,7 @@ impl App {
         match msg {
             Msg::Tick => return self.remote_paths_tick(),
             Msg::Team(done) => return self.remote_team_finished(done),
+            Msg::TeamCleaned(token) => self.remote_team_cleaned(token),
             Msg::Added(Ok(relay)) => {
                 let state = &mut self.remote_paths;
                 let name = relay.name.clone();
@@ -579,6 +582,7 @@ impl App {
                 state.paths.remove_relay(&name);
                 changed = true;
                 let cleanup = state.team.forget(&relay);
+                self.library.relay.forget(&name);
                 let store = Arc::clone(&state.store);
                 Task::perform(
                     crate::updater::blocking(move || {

@@ -17,7 +17,7 @@ use super::keys::TeamKeys;
 use super::ledger::{self, Context, Problem, Slot};
 use super::page::Request;
 use super::transport::{
-    Bounded, Connector, RelayConnector, JOB_DEADLINE, JOB_LOG_BYTES, SHARE_JOB_DEADLINE,
+    Bounded, Connector, Limit, RelayConnector, JOB_DEADLINE, JOB_LOG_BYTES, SHARE_JOB_DEADLINE,
 };
 use super::view::Snapshot;
 use crate::remote::paths::access::AccessStore;
@@ -25,9 +25,12 @@ use crate::remote::paths::client::LinkError;
 use crate::remote::paths::relays::{Relay, RelayFingerprint};
 use crate::{App, Message};
 
-/// A slot travelling back from its job.
+/// A slot travelling back from its job, with the job's token (see [`Manager::start`]).
 #[derive(Clone)]
-pub struct Returned(pub(super) Arc<Mutex<Option<Slot>>>);
+pub struct Returned {
+    pub(super) slot: Arc<Mutex<Option<Slot>>>,
+    pub(super) token: u64,
+}
 
 impl std::fmt::Debug for Returned {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -44,6 +47,8 @@ pub enum Job {
     Sync,
     Activate(zeroize::Zeroizing<String>),
     Act(patina_link::team::Action),
+    /// One switch, made into an action on the state it is signed on.
+    Toggle(super::page::Toggle, bool),
     Invite {
         name: String,
         uses: u32,
@@ -53,12 +58,27 @@ pub enum Job {
     Share(super::share::Work),
 }
 
+/// A relay that a running job or a pending cleanup belongs to.
+#[derive(Clone, Debug)]
+struct Owner {
+    name: String,
+    fingerprint: RelayFingerprint,
+}
+
 /// The management of every registered relay.
+///
+/// Every job has its own token: a job's slot comes back only into the relay that started it,
+/// never into a relay removed and added again meanwhile (same name or same fingerprint).
 pub struct Manager {
     slots: BTreeMap<String, Slot>,
-    /// Relays removed while a job of theirs ran: what the job writes is deleted again when it
-    /// comes back.
-    forgotten: BTreeMap<String, RelayFingerprint>,
+    /// The token of each relay's running job.
+    running: BTreeMap<String, (u64, RelayFingerprint)>,
+    /// Jobs of relays removed while they ran, by token: what such a job writes is deleted
+    /// again when it comes back.
+    forgotten: BTreeMap<u64, Owner>,
+    /// Those deletions, by token, until they are done.
+    cleaning: BTreeMap<u64, Owner>,
+    next_token: u64,
     pub(crate) connector: Arc<dyn Connector>,
     pub(crate) keys: Arc<dyn TeamKeys>,
     /// The folder of the cache files (`None`: no cache, e.g. in tests).
@@ -69,7 +89,10 @@ impl Default for Manager {
     fn default() -> Self {
         Self {
             slots: BTreeMap::new(),
+            running: BTreeMap::new(),
             forgotten: BTreeMap::new(),
+            cleaning: BTreeMap::new(),
+            next_token: 0,
             connector: Arc::new(RelayConnector),
             keys: super::keys::session_keys(),
             cache: crate::logging::state_dir().map(|d| d.join("team")),
@@ -80,7 +103,24 @@ impl Default for Manager {
 impl Manager {
     /// The snapshot of a relay for the page.
     pub fn snapshot(&self, relay: &str) -> Snapshot {
-        self.slots.get(relay).map(Snapshot::of).unwrap_or_default()
+        let mut snap = self.slots.get(relay).map(Snapshot::of).unwrap_or_default();
+        snap.busy |= self.held(relay, None);
+        snap
+    }
+
+    /// Whether a job of `relay` runs (or it waits for a removed relay's job, see
+    /// [`Manager::start`]).
+    pub fn busy(&self, relay: &str) -> bool {
+        self.slots.get(relay).is_some_and(|s| s.busy) || self.held(relay, None)
+    }
+
+    /// Whether a job of a removed relay with this name (or fingerprint) still runs, or its data
+    /// is still being deleted.
+    fn held(&self, name: &str, fingerprint: Option<&RelayFingerprint>) -> bool {
+        self.forgotten
+            .values()
+            .chain(self.cleaning.values())
+            .any(|o| o.name == name || Some(&o.fingerprint) == fingerprint)
     }
 
     /// The slot of a relay (for other parts that use the verified state, e.g. the team
@@ -99,13 +139,21 @@ impl Manager {
             .is_some_and(super::view::forwarding_off)
     }
 
-    /// Starts `job` for `relay` unless one runs; `None` when busy.
+    /// Starts `job` for `relay` unless one runs; `None` when busy. Also `None` while a job of
+    /// a removed relay with the same name or fingerprint still runs or its data is being
+    /// deleted: the relay added again starts clean, after that deletion, and nothing of the
+    /// old job lands in it.
+    ///
+    /// Returns the job and the message to send if the job dies before it returns.
     pub fn start(
         &mut self,
         relay: Relay,
         store: Arc<dyn AccessStore>,
         job: Job,
-    ) -> Option<impl FnOnce() -> Msg + Send + 'static> {
+    ) -> Option<(impl FnOnce() -> Msg + Send + 'static, Msg)> {
+        if self.held(&relay.name, Some(&relay.fingerprint)) {
+            return None;
+        }
         let slot = self.slots.entry(relay.name.clone()).or_default();
         if slot.busy {
             return None;
@@ -114,23 +162,48 @@ impl Manager {
         let mut work = slot.clone();
         slot.busy = true;
         work.busy = false;
+        let token = self.next_token;
+        self.next_token += 1;
+        self.running
+            .insert(relay.name.clone(), (token, relay.fingerprint.clone()));
+        let returned = Returned {
+            slot: Arc::new(Mutex::new(None)),
+            token,
+        };
+        let lost = (relay.name.clone(), returned.clone());
         let connector = Arc::clone(&self.connector);
         let keys = Arc::clone(&self.keys);
         let cache = self.cache.clone();
-        Some(move || {
+        let job = move || {
             let result = run(&mut work, &relay, &*connector, &*store, &*keys, cache, job);
             work.problem = result.err();
-            (relay.name, Returned(Arc::new(Mutex::new(Some(work)))))
-        })
+            if let Ok(mut slot) = returned.slot.lock() {
+                *slot = Some(work);
+            }
+            (relay.name, returned)
+        };
+        Some((job, lost))
     }
 
-    /// A job came back. `Some(fingerprint)`: its relay was removed meanwhile, so its keyring
-    /// item and cache are to be deleted (again) – see [`Manager::cleanup`].
-    pub fn finished(&mut self, relay: &str, returned: &Returned) -> Option<RelayFingerprint> {
-        let slot = returned.0.lock().ok().and_then(|mut s| s.take());
-        if let Some(fingerprint) = self.forgotten.remove(relay) {
-            return Some(fingerprint);
+    /// A job came back. `Some((token, fingerprint))`: its relay was removed meanwhile, so its
+    /// keyring item and cache are to be deleted (again) – see [`Manager::cleanup`] – and
+    /// [`Manager::cleaned`] be called with `token` once that is done.
+    pub fn finished(
+        &mut self,
+        relay: &str,
+        returned: &Returned,
+    ) -> Option<(u64, RelayFingerprint)> {
+        let slot = returned.slot.lock().ok().and_then(|mut s| s.take());
+        if let Some(owner) = self.forgotten.remove(&returned.token) {
+            let fingerprint = owner.fingerprint.clone();
+            self.cleaning.insert(returned.token, owner);
+            return Some((returned.token, fingerprint));
         }
+        // Only the job this relay is waiting for (no other can come back here).
+        if self.running.get(relay).map(|r| r.0) != Some(returned.token) {
+            return None;
+        }
+        self.running.remove(relay);
         match slot {
             Some(slot) => {
                 self.slots.insert(relay.to_owned(), slot);
@@ -145,11 +218,17 @@ impl Manager {
         None
     }
 
+    /// The deletion after a removed relay's job (token from [`Manager::finished`]) is done.
+    pub fn cleaned(&mut self, token: u64) {
+        self.cleaning.remove(&token);
+    }
+
     /// Forgets a removed relay; returns the work that deletes its keyring item and cache.
     pub fn forget(&mut self, relay: &Relay) -> impl FnOnce() + Send + 'static {
-        if self.slots.remove(&relay.name).is_some_and(|s| s.busy) {
-            self.forgotten
-                .insert(relay.name.clone(), relay.fingerprint.clone());
+        self.slots.remove(&relay.name);
+        if let Some((token, fingerprint)) = self.running.remove(&relay.name) {
+            let name = relay.name.clone();
+            self.forgotten.insert(token, Owner { name, fingerprint });
         }
         self.cleanup(relay.fingerprint.clone())
     }
@@ -216,6 +295,9 @@ fn run(
         Job::Sync => ledger::sync(slot, &mut *link, &ctx),
         Job::Activate(code) => ledger::activate(slot, &mut *link, &ctx, &code),
         Job::Act(action) => ledger::act(slot, &mut *link, &ctx, action, None),
+        Job::Toggle(toggle, on) => {
+            ledger::act_on_state(slot, &mut *link, &ctx, &|state| toggle.action(state, on))
+        }
         Job::Invite { name, uses, days } => {
             let valid = u64::from(days) * 86_400;
             let code = ledger::invite(slot, &mut *link, &ctx, &name, uses, valid)?;
@@ -225,9 +307,16 @@ fn run(
         }
         Job::Share(work) => super::share::run(slot, &mut *link, &ctx, work),
     };
-    // A limit ends the job with whatever error it caused: say which limit.
-    match hit.get() {
-        Some(limit) => result.map_err(|_| Problem::Limit(limit)),
+    limited(result, hit.get())
+}
+
+/// A job's result once its transport says whether a limit cut it: a limit ends the job (a
+/// request failed at it), also when the job went on and ended `Ok` (a sharing job tells a
+/// failed step as a notice), and it is said which limit. What verified before stays in the
+/// slot and the cache either way.
+pub(super) fn limited(result: Result<(), Problem>, hit: Option<Limit>) -> Result<(), Problem> {
+    match hit {
+        Some(limit) => Err(Problem::Limit(limit)),
         None => result,
     }
 }
@@ -239,6 +328,7 @@ impl App {
             Request::Sync(name) => (name, Job::Sync),
             Request::Activate { relay, code } => (relay, Job::Activate(code)),
             Request::Act { relay, action } => (relay, Job::Act(action)),
+            Request::Toggle { relay, toggle, on } => (relay, Job::Toggle(toggle, on)),
             Request::Invite {
                 relay,
                 name,
@@ -258,13 +348,12 @@ impl App {
             return Task::none();
         }
         let store = Arc::clone(&self.remote_paths.store);
-        let Some(work) = self.remote_paths.team.start(relay, store, job) else {
+        let Some((work, lost)) = self.remote_paths.team.start(relay, store, job) else {
             return Task::none();
         };
         self.remote_team_refresh();
         Task::perform(crate::updater::blocking(work), move |r| {
-            let done = r.unwrap_or_else(|_| (name, Returned(Arc::new(Mutex::new(None)))));
-            Message::RemotePaths(crate::remote::paths::app::Msg::Team(done))
+            Message::RemotePaths(crate::remote::paths::app::Msg::Team(r.unwrap_or(lost)))
         })
     }
 
@@ -272,16 +361,26 @@ impl App {
     pub(crate) fn remote_team_finished(&mut self, done: Msg) -> Task<Message> {
         let removed = self.remote_paths.team.finished(&done.0, &done.1);
         self.remote_team_refresh();
-        self.relay_library_finished(&done.0);
         match removed {
-            Some(fingerprint) => {
+            // A removed relay's job: nothing of it goes to the pages.
+            Some((token, fingerprint)) => {
                 let cleanup = self.remote_paths.team.cleanup(fingerprint);
-                Task::perform(crate::updater::blocking(cleanup), |_| {
-                    Message::RemotePaths(crate::remote::paths::app::Msg::Tick)
+                Task::perform(crate::updater::blocking(cleanup), move |_| {
+                    Message::RemotePaths(crate::remote::paths::app::Msg::TeamCleaned(token))
                 })
             }
-            None => Task::none(),
+            None => {
+                self.relay_library_finished(&done.0);
+                Task::none()
+            }
         }
+    }
+
+    /// The data a removed relay's job left is deleted: a relay added again may start jobs.
+    pub(crate) fn remote_team_cleaned(&mut self, token: u64) {
+        self.remote_paths.team.cleaned(token);
+        self.remote_team_refresh();
+        self.relay_library_refresh();
     }
 
     /// The page's snapshots.

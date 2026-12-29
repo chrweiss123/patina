@@ -719,7 +719,7 @@ fn run_job(
     job: super::app::Job,
 ) -> Snapshot {
     let store: std::sync::Arc<dyn crate::remote::paths::access::AccessStore> = store.clone();
-    let work = manager.start(entry.clone(), store, job).expect("not busy");
+    let (work, _) = manager.start(entry.clone(), store, job).expect("not busy");
     let (name, returned) = work();
     manager.finished(&name, &returned);
     manager.snapshot(&name)
@@ -802,45 +802,362 @@ fn a_typed_admin_code_never_goes_to_another_relay() {
     assert!(page.code.is_empty());
 }
 
-#[test]
-fn switching_a_feature_of_a_blocked_member_keeps_its_other_features() {
-    use super::view::MemberRow;
-    let id = MemberId([5; 32]);
-    let row = MemberRow {
-        id,
-        short: id.short(),
-        name: "Laptop".into(),
-        role: Role::Member,
-        status: patina_link::team::Status::Blocked,
-        features: Some(Features::REMOTE | Features::SHARE_STORAGE),
-        effective: Features::NONE,
-        me: false,
-        by_code: false,
-        storage_key: false,
+/// Approves `device` (waiting as `name`) by `admin` through the page, as a click does.
+fn approve_through_the_page(relay: &Rc<RefCell<FakeRelay>>, admin: &mut Device, device: &Device) {
+    admin.sync(relay).unwrap();
+    let mut page = page::State {
+        open: Some("home".into()),
+        snapshots: [("home".to_owned(), admin.snapshot())].into(),
+        ..page::State::default()
     };
-    let snap = Snapshot {
-        known: true,
-        team: true,
-        role: Some(Role::Admin),
-        membership: Some(Membership::Active),
-        members: vec![row],
-        ..Snapshot::default()
+    let Some(PageRequest::Act { action, .. }) = page.update(Msg::Approve(device.id())) else {
+        panic!("no request");
     };
+    admin.act(relay, action).unwrap();
+}
+
+/// Runs a click on a switch of the page (`snap`: what the page showed) as the job does.
+fn switch(
+    device: &mut Device,
+    relay: &Rc<RefCell<FakeRelay>>,
+    snap: Snapshot,
+    msg: Msg,
+    hook: Hook,
+) -> (Result<(), Problem>, Vec<&'static str>) {
     let mut page = page::State {
         open: Some("home".into()),
         snapshots: [("home".to_owned(), snap)].into(),
         ..page::State::default()
     };
-    assert_eq!(
-        page.update(Msg::Feature(Some(id), Features::SHARE_SESSION, true)),
-        Some(PageRequest::Act {
-            relay: "home".into(),
-            action: Action::SetFeatures {
-                member: Some(id),
-                features: Some(Features::ALL),
-            },
-        })
+    let Some(PageRequest::Toggle { toggle, on, .. }) = page.update(msg) else {
+        panic!("no toggle request");
+    };
+    device.with(relay, None, hook, |s, l, c| {
+        ledger::act_on_state(s, l, c, &|state| toggle.action(state, on))
+    })
+}
+
+#[test]
+fn switching_a_feature_of_a_blocked_member_keeps_its_other_features() {
+    let (relay, mut admin) = activated();
+    let mut laptop = Device::new();
+    wait(&relay, &laptop, "Laptop");
+    laptop.sync(&relay).unwrap();
+    approve_through_the_page(&relay, &mut admin, &laptop);
+    let id = laptop.id();
+    for action in [
+        Action::SetFeatures {
+            member: Some(id),
+            features: Some(Features::REMOTE | Features::SHARE_STORAGE),
+        },
+        Action::Block { member: id },
+    ] {
+        admin.act(&relay, action).unwrap();
+    }
+    let snap = admin.snapshot();
+    let (result, _) = switch(
+        &mut admin,
+        &relay,
+        snap,
+        Msg::Feature(Some(id), Features::SHARE_SESSION, true),
+        none(),
     );
+    result.unwrap();
+    let member = admin.snapshot().members.into_iter().find(|m| m.id == id);
+    assert_eq!(member.unwrap().features, Some(Features::ALL));
+}
+
+/// A switch clicked on a page synced before another admin changed other settings keeps those
+/// changes: the action is made from the state it is signed on, also after a `Stale` answer.
+#[test]
+fn a_switch_keeps_what_another_admin_changed_meanwhile() {
+    let (relay, mut admin) = activated();
+    let other_admin = admin.key.clone();
+    let shown = admin.snapshot();
+    assert_eq!(shown.settings.default_features, Features::ALL);
+    assert!(!shown.settings.members_can_approve);
+    // Another admin changes the default features after the page was synced …
+    relay.borrow_mut().act_as(
+        &other_admin,
+        Action::SetSettings {
+            settings: Settings {
+                default_features: Features::REMOTE,
+                ..Settings::default()
+            },
+        },
+    );
+    // … and once more right before this device's Append arrives (`Stale`).
+    let mut first = true;
+    let hook: Hook = Box::new(move |relay, request| {
+        if matches!(request, Request::Append { .. }) && first {
+            first = false;
+            relay.act_as(
+                &other_admin,
+                Action::SetSettings {
+                    settings: Settings {
+                        default_features: Features::REMOTE | Features::SHARE_STORAGE,
+                        ..Settings::default()
+                    },
+                },
+            );
+        }
+        None
+    });
+    let msg = Msg::Setting(page::SettingKey::MembersCanApprove, true);
+    let (result, requests) = switch(&mut admin, &relay, shown.clone(), msg, hook);
+    result.unwrap();
+    assert_eq!(requests.iter().filter(|r| **r == "append").count(), 2);
+    let settings = admin.snapshot().settings;
+    assert!(settings.members_can_approve);
+    assert_eq!(
+        settings.default_features,
+        Features::REMOTE | Features::SHARE_STORAGE,
+        "the other admin's change stays"
+    );
+    // A feature switch of the default set changes only its own bit.
+    let msg = Msg::Feature(None, Features::SHARE_SESSION, true);
+    let (result, _) = switch(&mut admin, &relay, shown, msg, none());
+    result.unwrap();
+    assert_eq!(admin.snapshot().settings.default_features, Features::ALL);
+    assert!(admin.snapshot().settings.members_can_approve);
+}
+
+/// When the switched field itself changed meanwhile, nothing is signed over it: the job stops
+/// and the page says so.
+#[test]
+fn a_switch_whose_field_changed_meanwhile_signs_nothing() {
+    let (relay, mut admin) = activated();
+    let other_admin = admin.key.clone();
+    let shown = admin.snapshot();
+    // Another admin already switched it before this device's click was signed.
+    relay.borrow_mut().act_as(
+        &other_admin,
+        Action::SetSettings {
+            settings: Settings {
+                members_can_approve: true,
+                default_features: Features::ALL,
+                ..Settings::default()
+            },
+        },
+    );
+    let before = relay.borrow().log.len();
+    let msg = Msg::Setting(page::SettingKey::MembersCanApprove, true);
+    let (result, requests) = switch(&mut admin, &relay, shown.clone(), msg, none());
+    assert_eq!(result, Err(Problem::Changed));
+    assert!(!requests.contains(&"append"), "{requests:?}");
+    assert_eq!(relay.borrow().log.len(), before);
+    // The page shows the new state and why nothing happened.
+    assert!(admin.snapshot().settings.members_can_approve);
+    // Also when it changes between this device's sync and its Append (after `Stale`).
+    let mut first = true;
+    let hook: Hook = Box::new(move |relay, request| {
+        if matches!(request, Request::Append { .. }) && first {
+            first = false;
+            relay.act_as(
+                &other_admin,
+                Action::SetFeatures {
+                    member: None,
+                    features: Some(Features::REMOTE),
+                },
+            );
+        }
+        None
+    });
+    let shown = admin.snapshot();
+    let msg = Msg::Feature(None, Features::SHARE_STORAGE, false);
+    let (result, requests) = switch(&mut admin, &relay, shown, msg, hook);
+    assert_eq!(result, Err(Problem::Changed));
+    assert_eq!(requests.iter().filter(|r| **r == "append").count(), 1);
+    assert_eq!(admin.snapshot().settings.default_features, Features::REMOTE);
+    assert!(!Problem::Changed.message().is_empty());
+}
+
+/// "Every member may approve devices" works in Patina: a Member then sees the waiting devices
+/// and can approve them, and still nothing else of the management part.
+#[test]
+fn a_member_sees_the_queue_when_every_member_may_approve() {
+    let (relay, mut admin) = activated();
+    let mut laptop = Device::new();
+    wait(&relay, &laptop, "Laptop");
+    laptop.sync(&relay).unwrap();
+    approve_through_the_page(&relay, &mut admin, &laptop);
+    let mut phone = Device::new();
+    wait(&relay, &phone, "Phone");
+    phone.sync(&relay).unwrap();
+    laptop.sync(&relay).unwrap();
+    let rendered = |snap: &Snapshot| {
+        let state = page::State {
+            open: Some("home".into()),
+            snapshots: [("home".to_owned(), snap.clone())].into(),
+            ..page::State::default()
+        };
+        crate::present_view::start_recording();
+        let _ = page::section_of(&state);
+        crate::present_view::take_shown().join("\n")
+    };
+    let snap = laptop.snapshot();
+    assert!(!snap.approves() && !snap.manages(), "{snap:?}");
+    assert!(snap.pending.is_empty());
+    assert!(!rendered(&snap).contains("Waiting for approval"));
+    // The admin lets every member approve (through the page's switch).
+    let shown = admin.snapshot();
+    let msg = Msg::Setting(page::SettingKey::MembersCanApprove, true);
+    switch(&mut admin, &relay, shown, msg, none()).0.unwrap();
+    laptop.sync(&relay).unwrap();
+    let snap = laptop.snapshot();
+    assert!(snap.approves() && !snap.manages(), "{snap:?}");
+    assert_eq!(snap.pending.len(), 1);
+    let shown = rendered(&snap);
+    assert!(shown.contains("Waiting for approval"), "{shown}");
+    assert!(shown.contains("Phone"), "{shown}");
+    for hidden in ["Devices", "Invitations", "Log (verified, newest first)"] {
+        assert!(!shown.contains(hidden), "{hidden}: {shown}");
+    }
+    // The member approves through the page.
+    approve_through_the_page(&relay, &mut laptop, &phone);
+    phone.sync(&relay).unwrap();
+    assert_eq!(phone.snapshot().membership, Some(Membership::Active));
+    // Switched off again: the member sees no queue any more.
+    let shown = admin.snapshot();
+    let msg = Msg::Setting(page::SettingKey::MembersCanApprove, false);
+    switch(&mut admin, &relay, shown, msg, none()).0.unwrap();
+    laptop.sync(&relay).unwrap();
+    assert!(!laptop.snapshot().approves());
+}
+
+/// A waiting device without a usable name is approved under its short fingerprint: the name is
+/// signed into the log every member reads, so it must read the same in every language. (The
+/// wire refuses such names, so the queue row is made by hand here.)
+#[test]
+fn an_unnamed_device_is_approved_under_its_short_fingerprint() {
+    use super::view::PendingRow;
+    let (relay, mut admin) = activated();
+    for name in ["", " padded "] {
+        let device = Device::new();
+        admin.sync(&relay).unwrap();
+        let mut snap = admin.snapshot();
+        snap.pending = vec![PendingRow {
+            id: device.id(),
+            short: device.id().short(),
+            name: name.into(),
+            since: now(),
+        }];
+        let mut page = page::State {
+            open: Some("home".into()),
+            snapshots: [("home".to_owned(), snap)].into(),
+            ..page::State::default()
+        };
+        crate::i18n::set_language(crate::i18n::Lang::De);
+        let request = page.update(Msg::Approve(device.id()));
+        crate::i18n::set_language(crate::i18n::Lang::En);
+        let Some(PageRequest::Act { action, .. }) = request else {
+            panic!("no request");
+        };
+        assert_eq!(
+            action,
+            Action::Approve {
+                member: device.id(),
+                name: device.id().short(),
+            }
+        );
+        admin.act(&relay, action).unwrap();
+        let state = relay.borrow().state.clone();
+        assert_eq!(
+            state.member(&device.id()).unwrap().name,
+            device.id().short()
+        );
+        // Named by its fingerprint once, not twice.
+        let who = super::view::who(&state, &device.id(), None);
+        assert_eq!(who, device.id().short());
+    }
+}
+
+/// A relay removed while its job runs and added again at once (same name, or same relay under
+/// another name) waits until the old job is back and its data is deleted; then it starts
+/// clean. The old job's slot never lands in it, and the deletion never hits the new relay's
+/// data, because no job of the new relay could write any before.
+#[test]
+fn a_relay_added_again_while_its_old_job_runs_waits_and_starts_clean() {
+    use super::app::{Job, Manager};
+    use crate::remote::paths::access::{AccessStore, MemoryStore};
+    use std::sync::Arc;
+    let keys = Arc::new(MemoryKeys::default());
+    let mut manager = Manager::default();
+    manager.keys = keys.clone();
+    let entry = crate::remote::paths::relays::tests::relay("home");
+    let store: Arc<dyn AccessStore> = Arc::new(MemoryStore::default());
+    let (old, _) = manager
+        .start(entry.clone(), Arc::clone(&store), Job::Sync)
+        .unwrap();
+    manager.forget(&entry)();
+    // The old job still writes the removed relay's pins meanwhile.
+    let pins = super::keys::TeamItem {
+        genesis: Some([7; 48]),
+        ..Default::default()
+    };
+    keys.set(&entry.fingerprint, &pins).unwrap();
+    // Added again: no job starts while the old one runs, and the page shows it as busy.
+    let mut renamed = entry.clone();
+    renamed.name = "home-2".into();
+    for again in [&entry, &renamed] {
+        assert!(manager
+            .start(again.clone(), Arc::clone(&store), Job::Sync)
+            .is_none());
+    }
+    assert!(manager.snapshot("home").busy && manager.busy("home"));
+    let (name, returned) = old();
+    let (token, fingerprint) = manager.finished(&name, &returned).expect("to delete");
+    assert!(
+        manager.slot("home").is_none(),
+        "the old slot does not come back"
+    );
+    // Until the deletion is done, still nothing starts.
+    assert!(manager
+        .start(entry.clone(), Arc::clone(&store), Job::Sync)
+        .is_none());
+    manager.cleanup(fingerprint)();
+    assert!(keys.get(&entry.fingerprint, false).unwrap() == Default::default());
+    manager.cleaned(token);
+    assert!(!manager.busy("home"));
+    let (work, _) = manager
+        .start(entry.clone(), Arc::clone(&store), Job::Sync)
+        .expect("starts after the deletion");
+    let (name, returned) = work();
+    assert_eq!(manager.finished(&name, &returned), None);
+    let snap = manager.snapshot("home");
+    assert!(!snap.busy);
+    assert_eq!(snap.error, Some(LinkError::NoAccessKey.message()));
+
+    // A job that died comes back as its `lost` message: the relay is usable again. That
+    // message, or any other job's, never ends a later job of the relay.
+    let (_dead, lost) = manager
+        .start(entry.clone(), Arc::clone(&store), Job::Sync)
+        .unwrap();
+    assert_eq!(manager.finished(&lost.0, &lost.1), None);
+    assert!(!manager.busy("home"));
+    let (work, _) = manager
+        .start(entry.clone(), Arc::clone(&store), Job::Sync)
+        .unwrap();
+    assert_eq!(manager.finished(&lost.0, &lost.1), None);
+    assert!(manager.busy("home"), "a stale token ends nothing");
+    let (name, returned) = work();
+    manager.finished(&name, &returned);
+    assert!(!manager.busy("home"));
+}
+
+/// A job that a limit cut short never ends `Ok`, also when the job itself went on and ended
+/// `Ok` (a sharing job tells a failed step as a notice), and it says which limit.
+#[test]
+fn a_job_cut_by_a_limit_is_never_ok() {
+    use super::app::limited;
+    use super::transport::Limit;
+    assert_eq!(limited(Ok(()), None), Ok(()));
+    assert_eq!(limited(Err(Problem::Stale), None), Err(Problem::Stale));
+    for limit in [Limit::Deadline, Limit::LogBytes] {
+        assert_eq!(limited(Ok(()), Some(limit)), Err(Problem::Limit(limit)));
+        let cut = Err(Problem::Link(LinkError::Io("stopped".into())));
+        assert_eq!(limited(cut, Some(limit)), Err(Problem::Limit(limit)));
+    }
 }
 
 #[test]
@@ -851,7 +1168,7 @@ fn a_relay_removed_while_its_job_runs_does_not_come_back() {
     let entry = crate::remote::paths::relays::tests::relay("home");
     let store: Arc<dyn crate::remote::paths::access::AccessStore> =
         Arc::new(MemoryStore::default());
-    let work = manager
+    let (work, _) = manager
         .start(entry.clone(), Arc::clone(&store), super::app::Job::Sync)
         .unwrap();
     assert!(manager.snapshot("home").busy);
@@ -862,13 +1179,12 @@ fn a_relay_removed_while_its_job_runs_does_not_come_back() {
     let _cleanup = manager.forget(&entry);
     // No access key: the job ends at once, without any connection.
     let (name, returned) = work();
-    assert_eq!(
-        manager.finished(&name, &returned),
-        Some(entry.fingerprint.clone())
-    );
+    let (token, fingerprint) = manager.finished(&name, &returned).unwrap();
+    assert_eq!(fingerprint, entry.fingerprint);
     assert!(manager.slot("home").is_none());
+    manager.cleaned(token);
     // A job that comes back normally keeps its slot (and its problem).
-    let work = manager
+    let (work, _) = manager
         .start(entry.clone(), store, super::app::Job::Sync)
         .unwrap();
     let (name, returned) = work();
