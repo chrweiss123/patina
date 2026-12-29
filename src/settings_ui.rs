@@ -50,6 +50,7 @@ use crate::settings_plugins;
 use crate::settings_policy;
 use crate::settings_profiles;
 use crate::settings_rules;
+use crate::settings_secrets;
 use crate::settings_selections;
 use crate::settings_snippets;
 use crate::settings_transfer;
@@ -101,6 +102,8 @@ pub enum Category {
     Remote,
     /// Presentation mode and the AI classification levels.
     Privacy,
+    /// Patina Secrets: the vault (see `settings_secrets.rs`).
+    Secrets,
     Policy,
     Snippets,
     Rules,
@@ -116,7 +119,7 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 21] = [
+    pub const ALL: [Category; 22] = [
         Category::General,
         Category::Layouts,
         Category::Appearance,
@@ -129,6 +132,7 @@ impl Category {
         Category::Vpn,
         Category::Remote,
         Category::Privacy,
+        Category::Secrets,
         Category::Policy,
         Category::Snippets,
         Category::Rules,
@@ -155,6 +159,7 @@ impl Category {
             Category::Vpn => "VPN",
             Category::Remote => "Remote access",
             Category::Privacy => "Privacy",
+            Category::Secrets => "Secrets",
             Category::Extras => "Extras",
             Category::Keys => "Keyboard shortcuts",
             Category::Rules => "Rules",
@@ -232,7 +237,7 @@ impl Section {
                 Category::Vpn,
                 Category::Remote,
             ],
-            Section::Security => &[Category::Privacy, Category::Policy],
+            Section::Security => &[Category::Privacy, Category::Secrets, Category::Policy],
             Section::Tools => &[
                 Category::Snippets,
                 Category::Rules,
@@ -611,6 +616,8 @@ pub enum Message {
     Tunnels(settings_tunnels::Msg),
     /// A message of the "VPN" page.
     Vpn(settings_vpn::Msg),
+    /// A message of the "Secrets" page.
+    Secrets(settings_secrets::Msg),
     /// A message of the "Sharing" section of the "Remote access" page.
     Sharing(crate::remote::share::settings::Msg),
     /// A message of the "Remote access" page (its devices sections).
@@ -700,6 +707,8 @@ pub enum Outcome {
     DeleteSearchIndex,
     /// Something for the VPN profiles (their file and keys are the application's).
     Vpn(settings_vpn::Request),
+    /// Something for the vault (it is the application's).
+    Secrets(settings_secrets::Request),
     /// Something for the paired devices (the registry is the application's).
     RemoteDevices(crate::remote::devices::page::Request),
     /// Something for the relays and the direct path (`relays.toml` is the application's).
@@ -764,6 +773,8 @@ pub struct State {
     /// State of the "Export & Import" page (the areas and paths, what the application shows).
     pub transfer: settings_transfer::State,
     pub vpn: settings_vpn::State,
+    /// The "Secrets" page (what the application shows of the vault, the forms).
+    pub secrets: settings_secrets::State,
     pub sharing: crate::remote::share::settings::State,
     /// The devices sections of the "Remote access" page (what the application shows).
     pub remote_devices: crate::remote::devices::page::State,
@@ -823,6 +834,7 @@ impl State {
             editor: settings_editor::State::default(),
             transfer: settings_transfer::State::default(),
             vpn: settings_vpn::State::default(),
+            secrets: settings_secrets::State::default(),
             sharing: crate::remote::share::settings::State::default(),
             remote_devices: crate::remote::devices::page::State::default(),
             remote_paths: crate::remote::paths::page::State::default(),
@@ -1088,6 +1100,10 @@ impl State {
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::Transfer),
             Message::Vpn(msg) => self.vpn.update(msg).map_or(Outcome::Nothing, Outcome::Vpn),
+            Message::Secrets(msg) => self
+                .secrets
+                .update(msg)
+                .map_or(Outcome::Nothing, Outcome::Secrets),
             Message::RemoteDevices(msg) => self
                 .remote_devices
                 .update(msg)
@@ -1717,6 +1733,7 @@ impl State {
             .into(),
             Category::Tunnels => settings_tunnels::view(&self.tunnels, settings),
             Category::Vpn => settings_vpn::view(&self.vpn),
+            Category::Secrets => settings_secrets::view(&self.secrets),
             Category::Remote => {
                 let mut sections = crate::remote::devices::page::sections(&self.remote_devices);
                 sections.push(crate::remote::share::settings::sharing_section(
@@ -4313,6 +4330,7 @@ mod tests {
                 "VPN",
                 "Remote access",
                 "Privacy",
+                "Secrets",
                 "Policy",
                 "Snippets",
                 "Rules",

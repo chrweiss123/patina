@@ -69,6 +69,11 @@ impl History {
         self.entries.clear();
     }
 
+    /// Forgets the entries `drop` picks (copies that hold a value of the vault).
+    pub fn forget(&mut self, drop: impl Fn(&str) -> bool) {
+        self.entries.retain(|entry| !drop(&entry.text));
+    }
+
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }

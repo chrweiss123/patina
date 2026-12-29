@@ -1,0 +1,741 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Patina Secrets in the application (the vault is `secrets/`, the page `settings_secrets.rs`).
+//!
+//! * The page's work: making the vault, unlocking it (both on a background thread: Argon2 takes
+//!   about half a second, a security key waits for its touch), locking, storing, deleting,
+//!   changing the password (the derivation on a background thread too), showing a value for a
+//!   moment and copying one. The vault answers through a [`Handoff`]: taken once, wiped
+//!   (dropped) when nobody takes it.
+//! * A copy of a value goes to the clipboard as it is (presentation mode would mask it, and a
+//!   pasted password shows nowhere) and never into the clipboard history; copies of terminal
+//!   text that hold a value of the vault are not kept either (`cliphistory::has_secret` sees
+//!   them through the redaction), and those kept before the vault knew them are forgotten
+//!   when it opens or changes.
+//! * When the vault locks itself (idle, screen lock) the page and the card forget what they
+//!   showed, and a notice says so.
+//! * Presentation mode learns the users and hosts of the vault's entries as names to mask.
+
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use iced::Task;
+
+use crate::i18n::tr;
+use crate::secrets::{
+    self, Error, FactorChange, Fido2, Fido2Cli, LockReason, NewEntry, NewKey, NoFido, Password,
+    SecondFactor, SecretName, SecretValue, Vault,
+};
+use crate::settings_secrets::{self, KeyChange, Phase, Request, Row, Shown};
+use crate::{updater, App, Message};
+
+/// A result handed from a background thread to the app once.
+pub(crate) struct Handoff<T>(Arc<Mutex<Option<T>>>);
+
+impl<T> Clone for Handoff<T> {
+    fn clone(&self) -> Self {
+        Handoff(self.0.clone())
+    }
+}
+
+impl<T> Handoff<T> {
+    pub(crate) fn new(value: T) -> Self {
+        Handoff(Arc::new(Mutex::new(Some(value))))
+    }
+
+    pub(crate) fn take(&self) -> Option<T> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+}
+
+impl<T> std::fmt::Debug for Handoff<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Handoff(<hidden>)")
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum Msg {
+    /// A vault was made (`true`) or unlocked, or why not.
+    Opened(bool, Handoff<Result<Vault, Error>>),
+    /// The new key of "Change password", or why not.
+    Rekeyed(Handoff<Result<NewKey, Error>>),
+    /// A shown value may have to go (every second while one is shown).
+    RevealTick,
+}
+
+/// The security key tools, or none (a vault without a key needs none; one with a key then
+/// fails with the message that names the package).
+fn security_key() -> Box<dyn Fido2> {
+    match Fido2Cli::find() {
+        Ok(cli) => Box::new(cli),
+        Err(_) => Box::new(NoFido),
+    }
+}
+
+/// Makes the vault (on a background thread).
+pub(crate) fn create_job(
+    path: &std::path::Path,
+    password: &Password,
+    key: Option<(&dyn Fido2, Option<&Password>)>,
+) -> Result<Vault, Error> {
+    let second = match key {
+        Some((fido, pin)) => SecondFactor::SecurityKey { fido, pin },
+        None => SecondFactor::None,
+    };
+    Vault::create(path, password, second)
+}
+
+/// Opens the vault (on a background thread).
+pub(crate) fn unlock_job(
+    path: &std::path::Path,
+    password: &Password,
+    fido: &dyn Fido2,
+) -> Result<Vault, Error> {
+    Vault::unlock(path, password, fido)
+}
+
+/// The entry as a new one (to put it back after a failed rename).
+fn entry_again(entry: &secrets::Entry) -> NewEntry {
+    NewEntry {
+        value: entry.value().clone(),
+        user: entry.user().map(str::to_owned),
+        note: entry.note().to_owned(),
+        approval: entry.approval(),
+        used_in: entry.used_in().to_vec(),
+    }
+}
+
+/// The host of a "where used" reference, if it names one: `user@host`, `ssh://user@host:22`,
+/// `host`. Used for the password filler and presentation mode.
+pub(crate) fn reference_target(reference: &str) -> Option<(Option<&str>, &str)> {
+    let rest = reference.trim();
+    // A phrase ("backup job") names no host.
+    if rest.contains(char::is_whitespace) {
+        return None;
+    }
+    let rest = rest.split_once("://").map_or(rest, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let (user, host) = match authority.rsplit_once('@') {
+        Some((user, host)) => (Some(user), host),
+        None => (None, authority),
+    };
+    let host = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => host.rsplit_once(':').map_or(host, |(name, port)| {
+            if port.bytes().all(|b| b.is_ascii_digit()) {
+                name
+            } else {
+                host
+            }
+        }),
+    };
+    let user = user.filter(|user| crate::hosts::validate_user(user));
+    crate::hosts::validate_host(host).then_some((user, host))
+}
+
+impl App {
+    /// What the "Secrets" page shows of the vault now.
+    pub(crate) fn secrets_page_refresh(&mut self) {
+        let shown = match self.secrets.vault() {
+            Some(vault) => Shown {
+                phase: Phase::Unlocked,
+                has_key: vault.has_security_key(),
+                rows: vault
+                    .entries()
+                    .map(|(name, entry)| Row {
+                        name: name.as_str().to_owned(),
+                        user: entry.user().map(str::to_owned),
+                        used_in: entry.used_in().to_vec(),
+                        approval: entry.approval(),
+                    })
+                    .collect(),
+            },
+            None if self.secrets.path().is_none() => Shown {
+                phase: Phase::Unavailable,
+                ..Shown::default()
+            },
+            None if self.secrets.exists() => Shown {
+                phase: Phase::Locked,
+                ..Shown::default()
+            },
+            None => Shown::default(),
+        };
+        if let Some(dialog) = &mut self.settings_dialog {
+            if dialog.secrets.shown != shown {
+                dialog.secrets.show(shown);
+            }
+        }
+    }
+
+    fn secrets_page(&mut self) -> Option<&mut settings_secrets::State> {
+        self.settings_dialog
+            .as_mut()
+            .map(|dialog| &mut dialog.secrets)
+    }
+
+    fn secrets_finished(&mut self, text: &str, error: bool) {
+        if let Some(page) = self.secrets_page() {
+            page.finished(text.to_owned(), error);
+        }
+    }
+
+    /// The vault opened or changed: copies kept before that hold one of its values go.
+    fn secrets_forget_clips(&self) {
+        self.clips
+            .borrow_mut()
+            .forget(|text| !secrets::mask::finds(text).is_empty());
+    }
+
+    /// Something the "Secrets" page asks for.
+    pub(crate) fn secrets_request(&mut self, request: Request) -> Task<Message> {
+        let task = match request {
+            Request::Create => self.secrets_create(),
+            Request::Unlock => self.secrets_unlock(),
+            Request::Lock => {
+                if self.secrets.lock() {
+                    self.secrets_page_refresh();
+                    self.secrets_finished(tr("The vault is locked."), false);
+                }
+                Task::none()
+            }
+            Request::Edit(name) => {
+                self.secrets.touch();
+                let entry = SecretName::new(&name)
+                    .ok()
+                    .and_then(|key| self.secrets.vault()?.get(&key).cloned());
+                if let (Some(entry), Some(page)) = (entry, self.secrets_page()) {
+                    page.edit(&name, &entry);
+                }
+                Task::none()
+            }
+            Request::Save => {
+                self.secrets_save();
+                Task::none()
+            }
+            Request::Delete(name) => {
+                let result = match (SecretName::new(&name), self.secrets.vault_mut()) {
+                    (Ok(key), Some(vault)) => vault.remove(&key).map(|_| ()),
+                    _ => Err(Error::NoVault),
+                };
+                match result {
+                    Ok(()) => self.secrets_finished(tr("The secret is deleted."), false),
+                    Err(err) => self.secrets_finished(&err.to_string(), true),
+                }
+                Task::none()
+            }
+            Request::Reveal(name) => {
+                self.secrets.touch();
+                let entry = SecretName::new(&name)
+                    .ok()
+                    .and_then(|key| self.secrets.vault()?.get(&key).cloned());
+                // Never while presentation mode is on (the page offers no button then).
+                if let (Some(entry), false) = (entry, self.present.on) {
+                    if let Some(page) = self.secrets_page() {
+                        page.reveal(&name, entry.value(), Instant::now());
+                    }
+                }
+                Task::none()
+            }
+            Request::Copy(name) => {
+                self.secrets.touch();
+                let value = SecretName::new(&name)
+                    .ok()
+                    .and_then(|key| Some(self.secrets.vault()?.get(&key)?.value().clone()));
+                match value {
+                    Some(value) => self.copy_secret(&value),
+                    None => Task::none(),
+                }
+            }
+            Request::Rekey => self.secrets_rekey(),
+        };
+        self.secrets_page_refresh();
+        task
+    }
+
+    fn secrets_create(&mut self) -> Task<Message> {
+        let Some(path) = self.secrets.path().map(std::path::Path::to_path_buf) else {
+            self.secrets_finished(tr("There is no vault yet."), true);
+            return Task::none();
+        };
+        let Some((password, with_key, pin)) = self.secrets_page().map(|page| page.take_create())
+        else {
+            return Task::none();
+        };
+        Task::perform(
+            updater::blocking(move || {
+                if with_key {
+                    let fido = Fido2Cli::find()?;
+                    create_job(&path, &password, Some((&fido as &dyn Fido2, pin.as_ref())))
+                } else {
+                    create_job(&path, &password, None)
+                }
+            }),
+            |result| {
+                let result = result.unwrap_or(Err(Error::Io(std::io::ErrorKind::Other)));
+                Message::Secrets(Msg::Opened(true, Handoff::new(result)))
+            },
+        )
+    }
+
+    fn secrets_unlock(&mut self) -> Task<Message> {
+        let Some(path) = self.secrets.path().map(std::path::Path::to_path_buf) else {
+            return Task::none();
+        };
+        let Some(password) = self.secrets_page().map(|page| page.take_unlock()) else {
+            return Task::none();
+        };
+        Task::perform(
+            updater::blocking(move || unlock_job(&path, &password, security_key().as_ref())),
+            |result| {
+                let result = result.unwrap_or(Err(Error::Io(std::io::ErrorKind::Other)));
+                Message::Secrets(Msg::Opened(false, Handoff::new(result)))
+            },
+        )
+    }
+
+    fn secrets_save(&mut self) {
+        let Some((original, name, entry)) = self.secrets_page().and_then(|page| page.take_save())
+        else {
+            return;
+        };
+        let result = (|| -> Result<(), Error> {
+            let vault = self.secrets.vault_mut().ok_or(Error::NoVault)?;
+            let renamed = original.as_ref().filter(|old| **old != name);
+            if renamed.is_none() && original.is_none() && vault.get(&name).is_some() {
+                return Err(Error::NameTaken);
+            }
+            match renamed {
+                // Another case of the same name: out with the old, in with the new (or back).
+                Some(old) if old.same_ignoring_case(&name) => {
+                    let before = vault.get(old).map(entry_again);
+                    vault.remove(old)?;
+                    if let Err(err) = vault.put(name, entry) {
+                        if let Some(before) = before {
+                            let _ = vault.put(old.clone(), before);
+                        }
+                        return Err(err);
+                    }
+                }
+                Some(old) => {
+                    if vault.get(&name).is_some() {
+                        return Err(Error::NameTaken);
+                    }
+                    vault.put(name, entry)?;
+                    vault.remove(old)?;
+                }
+                None => vault.put(name, entry)?,
+            }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                self.secrets.sync_mask();
+                self.secrets_forget_clips();
+                if let Some(page) = self.secrets_page() {
+                    page.saved(tr("The secret is saved.").to_owned());
+                }
+            }
+            Err(err) => {
+                let text = match err {
+                    Error::NameTaken => tr("A secret with this name exists already.").to_owned(),
+                    other => other.to_string(),
+                };
+                if let Some(page) = self.secrets_page() {
+                    page.save_failed(text);
+                }
+            }
+        }
+    }
+
+    fn secrets_rekey(&mut self) -> Task<Message> {
+        let Some((current, new, change, pin)) =
+            self.secrets_page().and_then(|page| page.take_rekey())
+        else {
+            return Task::none();
+        };
+        let change = match change {
+            KeyChange::Keep => FactorChange::Keep,
+            KeyChange::Add => FactorChange::Add,
+            KeyChange::Remove => FactorChange::Remove,
+        };
+        let Some(vault) = self.secrets.vault_mut() else {
+            if let Some(page) = self.secrets_page() {
+                page.rekeyed(Err(Error::NoVault.to_string()));
+            }
+            return Task::none();
+        };
+        let request = vault.rekey_request(current, new, change);
+        Task::perform(
+            updater::blocking(move || request.derive(security_key().as_ref(), pin.as_ref())),
+            |result| {
+                let result = result.unwrap_or(Err(Error::Io(std::io::ErrorKind::Other)));
+                Message::Secrets(Msg::Rekeyed(Handoff::new(result)))
+            },
+        )
+    }
+
+    pub(crate) fn secrets_message(&mut self, message: Msg) -> Task<Message> {
+        match message {
+            Msg::Opened(created, result) => {
+                let Some(result) = result.take() else {
+                    return Task::none();
+                };
+                self.secrets_opened(created, result);
+            }
+            Msg::Rekeyed(result) => {
+                let Some(result) = result.take() else {
+                    return Task::none();
+                };
+                let applied = result.and_then(|key| {
+                    self.secrets
+                        .vault_mut()
+                        .ok_or(Error::NoVault)?
+                        .apply_rekey(key)
+                });
+                let outcome = match applied {
+                    Ok(()) => Ok(tr("The password is changed.").to_owned()),
+                    Err(err) => Err(err.to_string()),
+                };
+                if let Some(page) = self.secrets_page() {
+                    page.rekeyed(outcome);
+                }
+            }
+            Msg::RevealTick => {
+                if let Some(page) = self.secrets_page() {
+                    page.expire(Instant::now());
+                }
+            }
+        }
+        self.secrets_page_refresh();
+        Task::none()
+    }
+
+    /// A vault was made or unlocked (or why not).
+    pub(crate) fn secrets_opened(&mut self, created: bool, result: Result<Vault, Error>) {
+        match result {
+            Ok(vault) => {
+                self.secrets.opened(vault);
+                self.secrets_forget_clips();
+                let text = if created {
+                    tr("The vault is created and unlocked.")
+                } else {
+                    tr("The vault is unlocked.")
+                };
+                self.secrets_finished(text, false);
+            }
+            Err(err) => self.secrets_finished(&err.to_string(), true),
+        }
+        self.secrets_page_refresh();
+    }
+
+    /// The regular check while unlocked; a lock it made is said and the views forget.
+    pub(crate) fn secrets_tick(&mut self) {
+        let Some(reason) = self.secrets.tick(&self.settings.secrets) else {
+            return;
+        };
+        self.secrets_page_refresh();
+        let text = match reason {
+            LockReason::Idle => tr("The vault locked itself after the idle time."),
+            LockReason::ScreenLocked => tr("The vault locked itself because the screen locked."),
+        };
+        self.show_toast(text.to_owned());
+    }
+
+    /// Whether a value is shown for a moment (the reveal timer runs).
+    pub(crate) fn secrets_revealing(&self) -> bool {
+        self.settings_dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.secrets.revealed.is_some())
+    }
+
+    /// Copies a value of the vault: as it is (not masked), never into the clipboard history.
+    pub(crate) fn copy_secret(&mut self, value: &SecretValue) -> Task<Message> {
+        let Some(text) = value.as_str() else {
+            self.show_toast(tr("This value is no text; it cannot be copied.").to_owned());
+            return Task::none();
+        };
+        self.show_toast(
+            tr("Copied. The clipboard history does not keep values of the vault.").to_owned(),
+        );
+        #[cfg(test)]
+        self.present.copies.borrow_mut().push(text.to_owned());
+        iced::clipboard::write(text.to_owned())
+    }
+
+    /// The users and hosts of the vault's entries, for presentation mode (nothing while
+    /// locked).
+    pub(crate) fn secrets_names(&self) -> (Vec<String>, Vec<String>) {
+        let mut hosts = Vec::new();
+        let mut users = Vec::new();
+        if let Some(vault) = self.secrets.vault() {
+            for (_, entry) in vault.entries() {
+                users.extend(entry.user().map(str::to_owned));
+                for reference in entry.used_in() {
+                    if let Some((user, host)) = reference_target(reference) {
+                        hosts.push(host.to_owned());
+                        users.extend(user.map(str::to_owned));
+                    }
+                }
+            }
+        }
+        (hosts, users)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings_secrets::{Field, Msg as PageMsg, Typed};
+    use crate::settings_ui::{Category, Message as SettingsMessage};
+
+    fn typed(text: &str) -> Typed {
+        Typed::new(text.to_owned())
+    }
+
+    fn page_msg(app: &mut App, msg: PageMsg) {
+        let _ = app.update(Message::Settings(SettingsMessage::Secrets(msg)));
+    }
+
+    /// An app whose vault lives in `dir`, with the settings open at the "Secrets" page.
+    fn app_in(dir: &crate::test_dir::TempDir) -> App {
+        let mut app = crate::test_env::app();
+        app.secrets = secrets::Secrets::new(Some(dir.path().join("vault")));
+        app.open_settings();
+        let _ = app.update(Message::Settings(SettingsMessage::Select(
+            Category::Secrets,
+        )));
+        app
+    }
+
+    fn page(app: &App) -> &settings_secrets::State {
+        &app.settings_dialog.as_ref().unwrap().secrets
+    }
+
+    /// Runs the background step of the page here: what `Request::Create`/`Unlock` start.
+    fn create(app: &mut App, password: &str) {
+        page_msg(app, PageMsg::Input(Field::Password, typed(password)));
+        page_msg(app, PageMsg::Input(Field::Repeat, typed(password)));
+        page_msg(app, PageMsg::Understood(true));
+        page_msg(app, PageMsg::Create);
+        assert_eq!(page(app).busy, Some(settings_secrets::Busy::Creating));
+        // The task took the password out of the page.
+        assert!(page(app).password.is_empty() && page(app).repeat.is_empty());
+        let path = app.secrets.path().unwrap().to_path_buf();
+        let result = create_job(&path, &Password::new(password.as_bytes()), None);
+        app.secrets_opened(true, result);
+    }
+
+    fn unlock(app: &mut App, password: &str) {
+        page_msg(app, PageMsg::Input(Field::Password, typed(password)));
+        page_msg(app, PageMsg::Unlock);
+        assert!(page(app).password.is_empty(), "the field is wiped at once");
+        let path = app.secrets.path().unwrap().to_path_buf();
+        let result = unlock_job(&path, &Password::new(password.as_bytes()), &NoFido);
+        let _ = app.update(Message::Secrets(Msg::Opened(false, Handoff::new(result))));
+    }
+
+    fn save(app: &mut App, name: &str, value: &str, user: &str, used: &str) {
+        page_msg(app, PageMsg::New);
+        page_msg(app, PageMsg::Input(Field::Name, typed(name)));
+        page_msg(app, PageMsg::Input(Field::Value, typed(value)));
+        page_msg(app, PageMsg::Input(Field::User, typed(user)));
+        page_msg(app, PageMsg::Input(Field::UsedIn, typed(used)));
+        page_msg(app, PageMsg::Save);
+    }
+
+    #[test]
+    fn create_lock_wrong_password_unlock_edit_delete_through_the_page() {
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = app_in(&dir);
+        assert_eq!(page(&app).shown.phase, Phase::NoVault);
+        create(&mut app, "correct horse battery");
+        assert!(app.secrets.is_unlocked());
+        assert_eq!(page(&app).shown.phase, Phase::Unlocked);
+        save(
+            &mut app,
+            "db",
+            "Lychee-Tea-5",
+            "admin",
+            "admin@db.example.com",
+        );
+        assert!(page(&app).editor.is_none(), "{:?}", page(&app).editor);
+        assert_eq!(page(&app).shown.rows.len(), 1);
+        assert_eq!(page(&app).shown.rows[0].used_in, ["admin@db.example.com"]);
+        // The value is masked by presentation mode, the user and host are names it knows.
+        assert_eq!(secrets::mask::finds("x Lychee-Tea-5"), vec![2..14]);
+        let (hosts, users) = app.secrets_names();
+        assert_eq!(
+            (hosts, users),
+            (
+                vec!["db.example.com".to_owned()],
+                vec!["admin".to_owned(), "admin".to_owned()]
+            )
+        );
+        // A second secret with the same name is refused, the editor stays.
+        save(&mut app, "db", "other", "", "");
+        assert!(page(&app).editor.as_ref().unwrap().error.is_some());
+        page_msg(&mut app, PageMsg::CancelEdit);
+        // Edit: the entry comes into the editor; rename it.
+        page_msg(&mut app, PageMsg::Edit("db".into()));
+        let editor = page(&app).editor.as_ref().unwrap();
+        assert_eq!(editor.value.as_str(), "Lychee-Tea-5");
+        assert_eq!(editor.user.as_str(), "admin");
+        page_msg(&mut app, PageMsg::Input(Field::Name, typed("DB-main")));
+        page_msg(&mut app, PageMsg::Save);
+        assert_eq!(page(&app).shown.rows[0].name, "DB-main");
+        // Lock: the page forgets, the masking too.
+        page_msg(&mut app, PageMsg::Lock);
+        assert!(!app.secrets.is_unlocked());
+        assert_eq!(page(&app).shown.phase, Phase::Locked);
+        assert!(page(&app).shown.rows.is_empty());
+        assert!(secrets::mask::finds("Lychee-Tea-5").is_empty());
+        // A wrong password: an error, the field empty, still locked.
+        unlock(&mut app, "wrong horse battery");
+        assert!(!app.secrets.is_unlocked());
+        assert!(page(&app).result.as_ref().is_some_and(|(_, error)| *error));
+        assert_eq!(page(&app).busy, None);
+        unlock(&mut app, "correct horse battery");
+        assert!(app.secrets.is_unlocked());
+        // Delete asks first.
+        page_msg(&mut app, PageMsg::AskDelete("DB-main".into()));
+        page_msg(&mut app, PageMsg::Delete);
+        assert!(page(&app).shown.rows.is_empty());
+        // Closing the dialog drops the page and all its buffers.
+        let _ = app.close_settings();
+        assert!(app.settings_dialog.is_none());
+    }
+
+    #[test]
+    fn show_reveals_for_a_moment_and_copy_skips_the_clipboard_history() {
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = app_in(&dir);
+        app.settings.terminal.clipboard_history_minutes = 30;
+        create(&mut app, "correct horse battery");
+        save(&mut app, "api", "Tamarind-99", "", "");
+        page_msg(&mut app, PageMsg::Reveal("api".into()));
+        let shown = page(&app).revealed.as_ref().unwrap();
+        assert_eq!(shown.value.as_str(), "Tamarind-99");
+        assert!(app.secrets_revealing());
+        // Time is up: gone.
+        app.settings_dialog
+            .as_mut()
+            .unwrap()
+            .secrets
+            .revealed
+            .as_mut()
+            .unwrap()
+            .until = Instant::now();
+        let _ = app.update(Message::Secrets(Msg::RevealTick));
+        assert!(page(&app).revealed.is_none());
+        // Copy: on the clipboard as it is, not in the history.
+        page_msg(&mut app, PageMsg::Copy("api".into()));
+        assert_eq!(
+            app.present.copies.borrow().last().map(String::as_str),
+            Some("Tamarind-99")
+        );
+        assert!(app.clips.borrow().is_empty());
+        // A copy of terminal text that holds the value is not kept either; other text is.
+        app.clip_keep("echo Tamarind-99");
+        assert!(app.clips.borrow().is_empty());
+        app.clip_keep("echo hello");
+        assert!(!app.clips.borrow().is_empty());
+        // Presentation mode: no reveal.
+        let _ = app.present_toggle();
+        page_msg(&mut app, PageMsg::Reveal("api".into()));
+        assert!(page(&app).revealed.is_none());
+    }
+
+    #[test]
+    fn copies_kept_before_the_vault_knew_a_value_are_forgotten() {
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = app_in(&dir);
+        app.settings.terminal.clipboard_history_minutes = 30;
+        app.clip_keep("mysql -pGuava-Juice-3");
+        app.clip_keep("ls");
+        create(&mut app, "correct horse battery");
+        save(&mut app, "mysql", "Guava-Juice-3", "", "");
+        let kept: Vec<String> = app
+            .clips
+            .borrow()
+            .entries()
+            .map(|e| e.text.to_string())
+            .collect();
+        assert_eq!(kept, ["ls"]);
+    }
+
+    #[test]
+    fn a_lock_by_the_idle_time_clears_the_page() {
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = app_in(&dir);
+        create(&mut app, "correct horse battery");
+        save(&mut app, "api", "Tamarind-99", "", "");
+        page_msg(&mut app, PageMsg::Reveal("api".into()));
+        // As the timer finds it after the idle time.
+        app.secrets.lock();
+        app.secrets_page_refresh();
+        assert!(page(&app).revealed.is_none());
+        assert_eq!(page(&app).shown.phase, Phase::Locked);
+    }
+
+    #[test]
+    fn the_password_changes_off_the_ui_thread_and_the_old_one_stops_working() {
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = app_in(&dir);
+        create(&mut app, "correct horse battery");
+        page_msg(&mut app, PageMsg::OpenRekey);
+        page_msg(
+            &mut app,
+            PageMsg::Input(Field::Current, typed("correct horse battery")),
+        );
+        page_msg(
+            &mut app,
+            PageMsg::Input(Field::New, typed("new horse battery")),
+        );
+        page_msg(
+            &mut app,
+            PageMsg::Input(Field::NewRepeat, typed("new horse battery")),
+        );
+        // What the task does, here.
+        let page_state = &mut app.settings_dialog.as_mut().unwrap().secrets;
+        assert_eq!(page_state.update(PageMsg::Rekey), Some(Request::Rekey));
+        let (current, new, _, _) = page_state.take_rekey().unwrap();
+        let request =
+            app.secrets
+                .vault_mut()
+                .unwrap()
+                .rekey_request(current, new, FactorChange::Keep);
+        let key = request.derive(&NoFido, None);
+        let _ = app.update(Message::Secrets(Msg::Rekeyed(Handoff::new(key))));
+        assert!(page(&app).rekey.is_none(), "{:?}", page(&app).rekey);
+        app.secrets.lock();
+        app.secrets_page_refresh();
+        unlock(&mut app, "correct horse battery");
+        assert!(!app.secrets.is_unlocked());
+        unlock(&mut app, "new horse battery");
+        assert!(app.secrets.is_unlocked());
+    }
+
+    #[test]
+    fn references_name_their_host() {
+        assert_eq!(
+            reference_target("admin@db.example.com"),
+            Some((Some("admin"), "db.example.com"))
+        );
+        assert_eq!(
+            reference_target("ssh://root@[2001:db8::1]:22/x"),
+            Some((Some("root"), "2001:db8::1"))
+        );
+        assert_eq!(reference_target("web01:2222"), Some((None, "web01")));
+        assert_eq!(reference_target("backup job"), None);
+        assert_eq!(reference_target(""), None);
+        assert_eq!(reference_target("bad;host"), None);
+    }
+
+    #[test]
+    fn the_module_is_translated() {
+        crate::i18n::tests::assert_translated(include_str!("secrets_app.rs"));
+    }
+}

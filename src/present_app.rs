@@ -322,6 +322,10 @@ impl App {
         let devices = self.remote_devices.registry().list().into_iter();
         hosts.extend(devices.map(|device| device.name));
         users.extend(std::env::var("USER").ok());
+        // The users and hosts of the unlocked vault's entries.
+        let (vault_hosts, vault_users) = self.secrets_names();
+        hosts.extend(vault_hosts);
+        users.extend(vault_users);
         for names in [&mut hosts, &mut users] {
             names.retain(|name| !name.trim().is_empty());
             names.sort();
