@@ -49,6 +49,8 @@ on = "host"
 id = "alarms"
 title = "Alarms"
 title_de = "Alarme"
+min_width = 360
+preferred_width = 520
 
 [[panel]]
 id = "filters"
