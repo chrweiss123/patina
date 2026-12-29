@@ -16,7 +16,13 @@ This device becomes the relay's first admin. Approved devices get every feature 
 (change it under Features); without remote access or session sharing a device cannot forward
 anything through the relay. The code is used up; `patina-relay admin-code` issues a new one. A device
 that enters a later code becomes admin too, and every member sees that in the log: the
-operator can always make himself admin, but never unnoticed.
+operator can always make itself admin, but never unnoticed.
+
+A role at the relay never brings folder keys, for the first admin neither: keys go only to
+devices checked end to end. To start sharing, create a folder, pair your own and your
+colleagues' devices under Remote access → Devices (8-digit comparison) and confirm them in the
+folder; confirmed members confirm others. The steps are in
+[Sharing over a relay](relay-sharing.md#first-steps).
 
 ## Roles
 
@@ -31,7 +37,9 @@ admins and approvers only; members see their own status.
 ## Queue and devices
 
 A new device waits for an approval when it first connects (also your own other devices that
-used the relay before activation). **Approve** makes it a member under the name it gave. A device is
+used the relay before activation). **Approve** makes it a member under the name it gave: it may
+then use the relay, but it gets folder keys only once a device that checked it end to end
+confirms it (see [Who gets keys](relay-sharing.md#who-gets-keys)). A device is
 identified by a short fingerprint of its access key for this relay; your own is marked
 “this device”. A badge marks admins made with the relay's admin code.
 
@@ -73,7 +81,8 @@ Patina publishes its storage key for the shared storage (the secret half stays i
 keyring).
 
 Each sync or change ends after 60 seconds (a sharing job after 5 minutes) or 64 MiB of log in
-all, so a relay cannot keep the section busy. A relay that is busy (“too many attempts”) gets the same change again at most
+all, so a relay cannot keep the section busy. What was verified until then is kept, and the
+next sync continues there, so a big log arrives in steps. A relay that is busy (“too many attempts”) gets the same change again at most
 twice, after a growing wait. When the relay refuses because a device's daily budget for log
 entries is used up or the log is nearly full (see [Relay](relay.md)), Patina says so and does
 not try again on its own.

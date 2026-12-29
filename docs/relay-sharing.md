@@ -7,6 +7,70 @@ second kind of [team library](team-library.md): Settings → **Team library**, s
 and has the feature "sharing/storage". "Sync" fetches what changed; nothing is fetched or
 sent without a click.
 
+## First steps
+
+The first admin is the device that activated management with the admin code. Being admin at
+the relay gives it no folder keys, and no other device takes keys from it just because of its
+role: keys go only between devices that checked each other end to end (see
+[Who gets keys](#who-gets-keys)). To start sharing:
+
+1. **Activate** management with the admin code (see [Relay management](relay-management.md#activate)).
+2. **Create a folder**: here, "New folder".
+3. **Pair** with your own other devices and with your colleagues' devices: Settings → Remote
+   access → Devices, "Show code" on one, "Enter a pairing code" on the other, and store the
+   pairing only when the 8 digits match. Choose the level **Own device** (yours) or **Trusted**
+   (a colleague's) on both sides: each device decides for itself, and a guest does not count.
+   The other device also needs to be a member of the relay (an invitation and your approval
+   under Management) with the feature "sharing/storage".
+4. Give it rights on the folder ("Rights"). It then shows under **New device with access** as
+   "paired device “*name*”". Check it and click **Confirm device**: that hands it the folder key.
+5. **Confirmed members can confirm others.** A colleague you confirmed pairs with their own
+   devices or with further colleagues and confirms them; your Patina then trusts those too
+   ("confirmed by *name*").
+
+## Who gets keys
+
+Roles at the relay decide who may use and manage the relay, never who gets folder keys: the
+relay's operator can make any device a member or an admin. Each Patina trusts:
+
+- itself;
+- members that are its paired devices with the level Own device or Trusted (each member
+  publishes a signature of its device that only devices paired with it can check);
+- members confirmed by a member it already trusts.
+
+Patina hands a folder key only to a member it trusts, and only after **Confirm device** in that
+folder, never on its own. It takes keys only from members it trusts, and shows items written
+by anybody else as "unverified" without opening them. A member that nobody you trust has
+checked gets nothing from you and reads nothing you write, whatever its role.
+
+**Confirming is passed on.** Whoever you confirm can confirm others, and you then trust those
+too. Confirm only devices you checked yourself. Blocking or removing a member, or unpairing its
+device, takes back its own trust and that of the members only it confirmed.
+
+### New device with access
+
+A folder lists under **New device with access** every member that may read it (by its rights,
+also inherited, or as an admin) and has no key of yours yet: a newly approved device, a
+colleague's new laptop, a device that got rights just now, but also a device that someone
+else (possibly the relay's operator) made admin. Each row shows the device's name, its
+**fingerprint** and how your Patina sees it:
+
+- **paired device “*name*”**: it is one of your paired devices. **Confirm device** hands it the
+  key.
+- **confirmed by *name***: a member you trust confirmed it. **Confirm device** hands it the key.
+- **not confirmed**: nobody you trust has checked it. There is no button: pair with it first
+  (8 digits), or ask somebody who paired with it to confirm it.
+
+Before you click, check:
+
+- that you expect this device. The name was given at approval and proves nothing;
+- the **fingerprint**: ask its owner to read it from their screen (Settings → Remote access →
+  Relays → the relay's Management, line “This device: …”) by phone or in person, not over a
+  chat that runs through the same relay. It must be exactly the same.
+
+A device you do not know: do not confirm it, tell an admin, and block or remove it under
+Management.
+
 ## Folders
 
 Admins create the top folders ("New folder"), whoever manages a folder creates subfolders
@@ -24,8 +88,8 @@ Each folder shows its sync status:
 - **In sync**: what this device has is what the relay has.
 - **N changes**: the last sync brought new, changed or deleted items.
 - **Conflict copy made**: see below (until the next "Sync").
-- **Waiting for the key**: you may read, but nobody who manages the folder has handed
-  this device its key yet. It happens the next time such a member syncs.
+- **Waiting for the key**: you may read, but nobody you trust who manages the folder has
+  confirmed this device yet (see [New device with access](#new-device-with-access)).
 - **No access**.
 
 ## Rights and inheritance
@@ -39,14 +103,11 @@ offered to members who manage the folder.
 
 ## Keys
 
-Every folder has its own random key. Patina wraps it for each reader's storage key (a
-post-quantum hybrid key, its secret part in your keyring). New readers get the key, and the
-older keys this device holds, when somebody who manages the folder syncs or changes rights.
-
-**Admins made with the relay's admin code** never get a folder key automatically: whoever
-holds that code (possibly the relay's operator) could otherwise read every folder. The
-rights editor shows them with a warning and a "Give folder key" button; click it only if you
-know who this is.
+Every folder has its own random key. Patina wraps it for each confirmed reader's storage key (a
+post-quantum hybrid key, its secret part in your keyring). The log records a fingerprint of each
+key, so a key handed over that does not match is refused. Confirmed readers get the current key
+again when they replace their storage key; older keys only when somebody who manages the folder
+hands them on.
 
 When a member loses read access (removed, blocked, rights changed), the folder gets a new
 key before anything new is written to it; the member who lost access does not get it.
@@ -67,13 +128,14 @@ only stops them from getting anything new. Change secrets they knew.
 overwrites their version: yours is stored as a new item "*name* (conflict *yyyy-mm-dd
 hh:mm*)" and you are told. Compare both and delete the one you do not need.
 
-Items whose writer no longer may write in the folder are listed as "unverified" and not
-opened.
+Items whose writer no longer may write in the folder, or whom you do not trust, are listed as
+"unverified" and not opened.
 
 ## What the relay sees
 
-Folder ids and the tree's shape, member keys, roles and rights, item ids, versions, sizes and
-times. Never folder names, item names, contents or keys: they are encrypted on your device
+Folder ids and the tree's shape, member keys, roles and rights, who confirmed whom, item ids,
+versions, sizes and times. Never folder names, item names, contents, keys or which device a
+member is: they are encrypted on your device
 (XChaCha20-Poly1305 with per-folder keys) and signed by their writer.
 
 ## On this computer
