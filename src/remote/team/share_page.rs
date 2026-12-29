@@ -259,17 +259,27 @@ fn relay_rows<'a>(state: &'a State, relay: &'a RelayRow) -> Vec<Element<'a, Mess
         (Access::NoSharing, _) => {
             tr("This device is no active member with sharing at this relay.").to_owned()
         }
-        (Access::Ready, _) => tr("Shared folders, end-to-end encrypted: the relay sees neither names nor contents.").to_owned(),
+        (Access::Ready, _) => {
+            tr("Shared folders, end-to-end encrypted: the relay sees neither names nor contents.")
+                .to_owned()
+        }
     };
-    let mut head = column![muted(status)].spacing(dim::space_xxs()).width(Length::Fill);
+    let mut head = column![muted(status)]
+        .spacing(dim::space_xxs())
+        .width(Length::Fill);
     match &relay.notice {
         Some((text, true)) => head = head.push(error_hint(text.clone())),
         Some((text, false)) => head = head.push(muted(text.clone())),
         None => {}
     }
-    let mut buttons = row![head].spacing(dim::space_m()).align_y(Alignment::Center);
+    let mut buttons = row![head]
+        .spacing(dim::space_m())
+        .align_y(Alignment::Center);
     let idle = !relay.busy;
-    let library = relay.library.as_ref().filter(|_| relay.access == Access::Ready);
+    let library = relay
+        .library
+        .as_ref()
+        .filter(|_| relay.access == Access::Ready);
     if library.is_some_and(|l| l.admin) {
         buttons = buttons.push(button_of(
             tr("New folder"),
@@ -293,9 +303,10 @@ fn relay_rows<'a>(state: &'a State, relay: &'a RelayRow) -> Vec<Element<'a, Mess
         return rows;
     };
     let open = |folder: Option<FolderId>, kind: FormKind| {
-        state.form.as_ref().is_some_and(|f| {
-            f.relay == relay.name && f.folder == folder && f.kind == kind
-        })
+        state
+            .form
+            .as_ref()
+            .is_some_and(|f| f.relay == relay.name && f.folder == folder && f.kind == kind)
     };
     if open(None, FormKind::Folder) {
         rows.push(folder_form(state, relay, None));
@@ -349,7 +360,11 @@ fn folder_row<'a>(
     index: usize,
     idle: bool,
 ) -> Element<'a, Message> {
-    let count = library.items.iter().filter(|i| i.folder == folder.id).count();
+    let count = library
+        .items
+        .iter()
+        .filter(|i| i.folder == folder.id)
+        .count();
     let status = if relay.conflicts.contains(&folder.id) {
         super::share::SyncStatus::Conflict.label()
     } else {
@@ -357,7 +372,10 @@ fn folder_row<'a>(
     };
     let detail = format!(
         "{status} · {} · {}",
-        fill(tr("Your rights: {rights}"), &[("rights", &rights_label(folder.rights))]),
+        fill(
+            tr("Your rights: {rights}"),
+            &[("rights", &rights_label(folder.rights))]
+        ),
         count_text(count, "1 item", "{count} items"),
     );
     let texts = column![
@@ -420,7 +438,11 @@ fn folder_form<'a>(
             |t| msg(Msg::Name(t)),
             Length::Fill
         ),
-        button_of(tr("Create"), ButtonKind::Primary, ok.then(|| msg(Msg::Create))),
+        button_of(
+            tr("Create"),
+            ButtonKind::Primary,
+            ok.then(|| msg(Msg::Create))
+        ),
     ]
     .spacing(dim::space_m())
     .align_y(Alignment::Center)
@@ -440,7 +462,12 @@ fn share_form<'a>(
         .candidates
         .iter()
         .enumerate()
-        .map(|(i, c)| (i, format!("{} · {}", kind_label(c.kind), item_name(&c.name, i))))
+        .map(|(i, c)| {
+            (
+                i,
+                format!("{} · {}", kind_label(c.kind), item_name(&c.name, i)),
+            )
+        })
         .collect();
     let chosen = state.candidates.get(state.pick).cloned();
     row![
@@ -473,7 +500,11 @@ fn rights_choices(mine: Rights) -> Vec<(Option<Rights>, String)> {
     out
 }
 
-fn rights_form<'a>(relay: &'a RelayRow, folder: &'a FolderView, idle: bool) -> Element<'a, Message> {
+fn rights_form<'a>(
+    relay: &'a RelayRow,
+    folder: &'a FolderView,
+    idle: bool,
+) -> Element<'a, Message> {
     let mut rows = column![muted(
         tr("Rights are inherited by the subfolders unless set there. Who loses read access keeps what they already fetched; new objects get a new key.").to_owned()
     )]
@@ -497,12 +528,9 @@ fn rights_form<'a>(relay: &'a RelayRow, folder: &'a FolderView, idle: bool) -> E
                 &[("rights", &rights_label(member.inherited))],
             ),
         };
-        let mut line = row![column![
-            text(shown).size(dim::font_ui()),
-            muted(detail)
-        ]
-        .spacing(dim::space_xxs())
-        .width(Length::Fill)]
+        let mut line = row![column![text(shown).size(dim::font_ui()), muted(detail)]
+            .spacing(dim::space_xxs())
+            .width(Length::Fill)]
         .spacing(dim::space_m())
         .align_y(Alignment::Center);
         if member.role != Role::Admin {
@@ -530,25 +558,24 @@ fn rights_form<'a>(relay: &'a RelayRow, folder: &'a FolderView, idle: bool) -> E
             rows = rows.push(note_hint(
                 tr("Made admin with the relay's admin code — the relay's operator can do that. Patina never hands such an admin the folder key on its own: give it only if you know who this is.").to_owned(),
             ));
-            rows = rows.push(
-                row![
-                    space::horizontal(),
-                    button_of(
-                        tr("Give folder key"),
-                        ButtonKind::Danger,
-                        idle.then(|| {
-                            act(Request::Op(
-                                relay.name.clone(),
-                                Op::GiveKey {
-                                    folder: folder.id,
-                                    member: member.member,
-                                },
-                            ))
-                        }),
-                    )
-                ]
-                .into(),
-            );
+            let give: Element<'a, Message> = row![
+                space::horizontal(),
+                button_of(
+                    tr("Give folder key"),
+                    ButtonKind::Danger,
+                    idle.then(|| {
+                        act(Request::Op(
+                            relay.name.clone(),
+                            Op::GiveKey {
+                                folder: folder.id,
+                                member: member.member,
+                            },
+                        ))
+                    }),
+                )
+            ]
+            .into();
+            rows = rows.push(give);
         }
     }
     row![indent(folder.depth + 1), rows].into()

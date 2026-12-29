@@ -589,6 +589,11 @@ impl App {
                                 &dir,
                                 &relay.fingerprint,
                             ));
+                            // The relay library's cache of encrypted objects too.
+                            let _ = std::fs::remove_file(crate::remote::team::cache::path(
+                                &dir,
+                                &relay.fingerprint,
+                            ));
                         }
                         store
                             .delete(&relay.fingerprint)

@@ -241,7 +241,9 @@ pub struct Work {
 
 impl std::fmt::Debug for Work {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Work").field("op", &self.op).finish_non_exhaustive()
+        f.debug_struct("Work")
+            .field("op", &self.op)
+            .finish_non_exhaustive()
     }
 }
 
@@ -309,15 +311,9 @@ impl Run<'_, '_> {
             .storage_key_of(&member)
             .ok_or(ShareError::Team(Problem::Rule(TeamError::BadRecipient)))?
             .clone();
-        let wrapped = crypto::wrap_folder_key(
-            &key,
-            &public,
-            state.relay_fp(),
-            &folder,
-            epoch,
-            &member,
-        )
-        .map_err(|_| ShareError::Crypto)?;
+        let wrapped =
+            crypto::wrap_folder_key(&key, &public, state.relay_fp(), &folder, epoch, &member)
+                .map_err(|_| ShareError::Crypto)?;
         self.act(Action::FolderKey {
             folder,
             epoch,
@@ -346,7 +342,9 @@ impl Run<'_, '_> {
     fn wrap_missing(&mut self, folder: FolderId) -> Result<()> {
         let state = self.state()?;
         let me = self.me();
-        if !state.effective_rights(&me, &folder).contains(Rights::MANAGE)
+        if !state
+            .effective_rights(&me, &folder)
+            .contains(Rights::MANAGE)
             || state.needs_rekey(&folder)
         {
             return Ok(());
@@ -467,7 +465,10 @@ impl Run<'_, '_> {
         for _ in 0..ledger::MAX_TRIES {
             let state = self.state()?;
             if state.needs_rekey(&folder) {
-                if !state.effective_rights(&me, &folder).contains(Rights::MANAGE) {
+                if !state
+                    .effective_rights(&me, &folder)
+                    .contains(Rights::MANAGE)
+                {
                     return Err(ShareError::NeedsManager);
                 }
                 self.rekey(folder)?;
@@ -565,7 +566,9 @@ impl Run<'_, '_> {
             let listed = self.list(folder)?;
             let ids: BTreeSet<ObjectId> = listed.iter().map(|i| i.object).collect();
             let before = objects.of(&folder).count();
-            objects.map.retain(|(f, o), _| *f != folder || ids.contains(o));
+            objects
+                .map
+                .retain(|(f, o), _| *f != folder || ids.contains(o));
             let mut n = before - objects.of(&folder).count();
             for info in listed {
                 if objects.version(&folder, &info.object) == Some(info.version) {
@@ -650,14 +653,14 @@ impl Run<'_, '_> {
             .into_iter()
             .filter_map(|id| {
                 let folder = state.folder(&id)?;
-                let name = self
-                    .key(&id, folder.name_epoch)
-                    .and_then(|k| crypto::open_name(&k, &id, folder.name_epoch, &folder.name_sealed).ok());
+                let name = self.key(&id, folder.name_epoch).and_then(|k| {
+                    crypto::open_name(&k, &id, folder.name_epoch, &folder.name_sealed).ok()
+                });
                 let rights = state.effective_rights(me, &id);
                 let status = if state.may_read(me, &id).is_err() {
                     SyncStatus::NoAccess
                 } else if state.wrapped_key(&id, folder.epoch, me).is_none()
-                    && self.keys.get(&(id, folder.epoch)).is_none()
+                    && !self.keys.contains_key(&(id, folder.epoch))
                 {
                     SyncStatus::WaitingForKey
                 } else {
@@ -704,7 +707,10 @@ impl Run<'_, '_> {
             }
             Op::CreateFolder { parent, name } => {
                 self.create_folder(parent, &name)?;
-                done(fill(tr("Folder “{name}” created."), &[("name", name.trim())]))
+                done(fill(
+                    tr("Folder “{name}” created."),
+                    &[("name", name.trim())],
+                ))
             }
             Op::Rights {
                 folder,
@@ -721,13 +727,20 @@ impl Run<'_, '_> {
             }
             Op::GiveKey { folder, member } => {
                 let mut all = vec![folder];
-                all.extend(self.state()?.subtree(&folder).into_iter().filter(|f| *f != folder));
+                all.extend(
+                    self.state()?
+                        .subtree(&folder)
+                        .into_iter()
+                        .filter(|f| *f != folder),
+                );
                 let me = self.me();
                 for f in all {
                     let state = self.state()?;
                     if state.effective_rights(&me, &f).contains(Rights::MANAGE)
                         && state.may_read(&member, &f).is_ok()
-                        && state.current_epoch(&f).is_some_and(|e| state.wrapped_key(&f, e, &member).is_none())
+                        && state
+                            .current_epoch(&f)
+                            .is_some_and(|e| state.wrapped_key(&f, e, &member).is_none())
                     {
                         self.give_all(f, member)?;
                     }

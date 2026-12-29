@@ -25,7 +25,7 @@ use crate::{App, Message};
 
 /// A slot travelling back from its job.
 #[derive(Clone)]
-pub struct Returned(Arc<Mutex<Option<Slot>>>);
+pub struct Returned(pub(super) Arc<Mutex<Option<Slot>>>);
 
 impl std::fmt::Debug for Returned {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -42,7 +42,11 @@ pub enum Job {
     Sync,
     Activate(zeroize::Zeroizing<String>),
     Act(patina_link::team::Action),
-    Invite { name: String, uses: u32, days: u32 },
+    Invite {
+        name: String,
+        uses: u32,
+        days: u32,
+    },
     /// A step of the team library source "Relay" (`share.rs`).
     Share(super::share::Work),
 }

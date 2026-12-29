@@ -47,11 +47,6 @@ impl Objects {
             .map(|(_, e)| e)
     }
 
-    /// Forgets every envelope of a folder.
-    pub fn drop_folder(&mut self, folder: &FolderId) {
-        self.map.retain(|(f, _), _| f != folder);
-    }
-
     /// Keeps only the folders in `keep`.
     pub fn retain_folders(&mut self, keep: impl Fn(&FolderId) -> bool) {
         self.map.retain(|(f, _), _| keep(f));
