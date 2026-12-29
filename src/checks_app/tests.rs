@@ -16,8 +16,9 @@ use crate::test_env;
 /// The pane's ssh: keeps running like a connection.
 const PANE_SSH: &str = "#!/bin/sh\nexec sleep 600\n";
 
-/// The checks' ssh: records each call (one file per call), answers `-O check` with `$MASTER`
-/// (a file beside it, default 0) and the commands like a Linux server.
+/// The checks' ssh: records each call (one file per call), answers `-O check` with the file
+/// `master` beside it (default 0) and the commands like a Debian server (`os-release` beside it
+/// replaces its os-release).
 const CHECK_SSH: &str = r#"#!/bin/sh
 d="$(dirname "$0")"
 n=$(ls "$d" | grep -c '^call')
@@ -29,13 +30,13 @@ fi
 if [ "$1" = "-O" ]; then exit "$(cat "$d/master" 2>/dev/null || echo 0)"; fi
 for last in "$@"; do :; done
 case "$last" in
-  'uname -s') cat "$d/uname" 2>/dev/null || echo Linux ;;
-  'systemctl --failed --no-legend --plain') echo 'nginx.service loaded failed failed nginx' ;;
-  'cat /proc/loadavg') echo '0.10 0.10 0.10 1/100 100' ;;
-  'df -P') printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 100 10 90 10%% /\n' ;;
-  'cat /proc/uptime') echo '86400.0 1.0' ;;
+  'cat /etc/os-release') cat "$d/os-release" 2>/dev/null || printf 'NAME="Debian GNU/Linux"\nID=debian\nVERSION_ID="12"\n' ;;
+  'systemctl --failed --no-legend --plain --no-pager') echo 'nginx.service loaded failed failed nginx' ;;
+  'cat /proc/loadavg /proc/cpuinfo') printf '0.10 0.10 0.10 1/100 100\nprocessor\t: 0\n' ;;
+  'df -P -l -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs') printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 100 10 90 10%% /\n' ;;
+  'cat /proc/uptime') echo '864000.0 1.0' ;;
   'apt list --upgradable') echo 'Listing...' ;;
-  *) exit 127 ;;
+  *) echo "sh: 1: $last: not found" >&2; exit 127 ;;
 esac
 "#;
 
@@ -88,6 +89,7 @@ impl Setup {
         app.mux.fake_ssh = Some(self.bin.0.join("ssh"));
         app.mux.dir_limit = Some(4096);
         app.checks.fake_ssh = Some(self.checks.0.join("ssh"));
+        app.checks.profiles = Some(Arc::new(Profiles::load(None).0));
         app.settings.checks.hosts = "web*.example.com".to_owned();
         app.link_opener = fake_opener;
         let _ = opened();
@@ -188,7 +190,9 @@ fn an_opted_in_pane_is_checked_over_its_shared_connection_only() {
         folder.display()
     );
     let calls = setup.calls();
-    assert_eq!(calls.len(), 8);
+    // Socket lookup, master check, three probes (Debian is certain after the third), five
+    // checks.
+    assert_eq!(calls.len(), 10);
     let lookup = format!("ControlPath={}/%C", folder.display());
     assert_eq!(calls[0][..3], ["-G", "-o", lookup.as_str()]);
     assert_eq!(calls[1][..4], ["-O", "check", "-o", sockets.as_str()]);
@@ -307,7 +311,7 @@ fn switching_off_takes_the_badge_away_and_closing_the_pane_ends_its_run() {
 #[test]
 fn the_card_opens_from_the_badge_and_an_unsupported_device_offers_a_reviewed_issue() {
     let setup = Setup::new();
-    fs::write(setup.checks.0.join("uname"), "AcmeOS\n").unwrap();
+    fs::write(setup.checks.0.join("os-release"), "AcmeOS\n").unwrap();
     let mut app = setup.app();
     let id = open(&mut app, "web01.example.com");
     assert_eq!(run_due(&mut app, Instant::now()), 1);
@@ -324,7 +328,7 @@ fn the_card_opens_from_the_badge_and_an_unsupported_device_offers_a_reviewed_iss
     let urls = opened();
     assert_eq!(urls.len(), 1);
     assert!(urls[0].starts_with(checks::ISSUE_URL), "{}", urls[0]);
-    assert!(urls[0].contains("AcmeOS"));
+    assert!(urls[0].contains("Support%20for"), "{}", urls[0]);
     assert!(!urls[0].contains("web01") && !urls[0].contains("ops"));
     // Shown once per review.
     assert!(!app.any_pane(id).unwrap().checks.issue);
@@ -447,4 +451,95 @@ fn many_hosts_take_turns() {
         .filter(|id| app.any_pane(**id).unwrap().checks.running.is_some())
         .count();
     assert_eq!(running, MAX_PARALLEL_RUNS);
+}
+
+#[test]
+fn the_profiles_load_off_the_ui_thread_before_the_first_run() {
+    let setup = Setup::new();
+    let mut app = setup.app();
+    app.checks.profiles = None;
+    let id = open(&mut app, "web01.example.com");
+    // Not loaded yet: nothing runs, and a look starts the load (once) instead.
+    assert_eq!(run_due(&mut app, Instant::now()), 0);
+    let _ = app.checks_message(Msg::Tick);
+    assert!(app.checks.loading);
+    assert!(app.checks.profiles.is_none());
+    let _ = app.checks_message(Msg::Tick);
+    assert!(app.checks.loading && app.checks.profiles.is_none());
+    assert!(setup.calls().is_empty());
+    // The loaded profiles arrive; the warnings about own files become notices.
+    let before = app.notices.len();
+    let _ = app.checks_message(Msg::Loaded(
+        Arc::new(Profiles::load(None).0),
+        vec!["check-profiles/ops-day.toml: line 3: odd".to_owned()],
+    ));
+    assert!(!app.checks.loading && app.checks.profiles.is_some());
+    assert_eq!(app.notices.len(), before + 1);
+    assert!(app.notices.last().unwrap().contains("ops-day.toml"));
+    assert!(app.any_pane(id).unwrap().checks.running.is_some());
+    // Nothing opted in: nothing is loaded at all.
+    let mut app = setup.app();
+    app.checks.profiles = None;
+    app.settings.checks = checks::Settings::default();
+    let _ = app.checks_message(Msg::Tick);
+    assert!(!app.checks.loading);
+}
+
+#[test]
+fn the_switches_cover_the_checks_of_every_linux_profile() {
+    let built_in: Vec<String> = sod_checks(&Profiles::load(None).0)
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect();
+    // `updates` is only in linux-debian and linux-rhel, not in the general `linux`.
+    assert_eq!(
+        built_in,
+        [
+            "failed-units",
+            "load",
+            "filesystems",
+            "last-reboot",
+            "updates"
+        ]
+    );
+    // An own Linux profile adds its keys; another device's keys are not switches here.
+    let dir = TempDir::new();
+    let check = |key: &str| {
+        format!(
+            "\n[[check]]\nkey = \"{key}\"\nlabel = \"{key}\"\ncommand = \"uptime\"\nrule = \"info\"\npattern = '(?P<value>.+)'\n"
+        )
+    };
+    fs::write(
+        dir.0.join("arch.toml"),
+        format!(
+            "id = \"linux-arch\"\nvendor = \"Arch\"\nprobe = \"cat /etc/os-release\"\ndetect = '^ID=arch'\n{}{}",
+            check("load"),
+            check("pacman")
+        ),
+    )
+    .unwrap();
+    fs::write(
+        dir.0.join("acme.toml"),
+        format!(
+            "id = \"acme\"\nvendor = \"Acme\"\nprobe = \"show version\"\ndetect = '^Acme'\n{}",
+            check("acme-only")
+        ),
+    )
+    .unwrap();
+    let (profiles, warnings) = Profiles::load(Some(&dir.0));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let keys: Vec<String> = sod_checks(&profiles).into_iter().map(|(k, _)| k).collect();
+    assert!(keys.contains(&"pacman".to_owned()), "{keys:?}");
+    assert!(!keys.contains(&"acme-only".to_owned()), "{keys:?}");
+    assert_eq!(keys.iter().filter(|k| *k == "load").count(), 1);
+    // The settings offer the built-in ones before the first load.
+    let mut app = test_env::app();
+    app.checks.profiles = None;
+    assert_eq!(
+        app.checks_available()
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect::<Vec<_>>(),
+        built_in
+    );
 }

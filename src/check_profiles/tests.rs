@@ -49,6 +49,16 @@ fn timed_out() -> CommandOutput {
     }
 }
 
+/// The status of a report's items that needs the most attention.
+fn worst(report: &Report) -> Status {
+    report
+        .items
+        .iter()
+        .map(|item| item.status)
+        .max_by_key(|status| status.rank())
+        .unwrap_or(Status::Unknown)
+}
+
 fn built_in() -> Profiles {
     let (profiles, warnings) = Profiles::load(None);
     assert!(warnings.is_empty(), "{warnings:#?}");
@@ -279,7 +289,7 @@ fn debian_and_ubuntu_hosts_are_checked() {
         "3 found: libssl3, openssl, tzdata",
     );
     assert_eq!(item(&r, "failed-units").label, "Failed units");
-    assert_eq!(r.status(), Status::Bad);
+    assert_eq!(worst(&r), Status::Bad);
 
     let r = report(
         &profiles,
@@ -315,7 +325,7 @@ fn debian_and_ubuntu_hosts_are_checked() {
     );
     expect(&r, "last-reboot", Status::Warn, "0.04 days ago");
     expect(&r, "updates", Status::Ok, "None found.");
-    assert_eq!(r.status(), Status::Warn);
+    assert_eq!(worst(&r), Status::Warn);
 }
 
 #[test]

@@ -309,12 +309,13 @@ pub enum Refusal {
     Dangerous(String),
 }
 
-/// Longest command sent.
+/// Longest command sent, in bytes.
 const MAX_COMMAND_CHARS: usize = 512;
 
-/// Whether `command` may run: the framework's own floor ([`floor`]), the profile's allow rules,
-/// then the live protection with the built-in rules and the user's own `rules` (a command
-/// either list names is never run).
+/// Whether `command` may run, checked right before it runs: the framework's own floor
+/// ([`floor`]), the profiles' command rule (`check_profiles::validate_command`, the same one a
+/// profile file is checked with when it is loaded), then the live protection with the built-in
+/// rules and the user's own `rules` (a command either list names is never run).
 pub fn allowed(command: &str, rules: &[String]) -> Result<(), Refusal> {
     if let Some(why) = floor(command) {
         return Err(Refusal::NotAllowed(why.to_owned()));
@@ -329,91 +330,58 @@ pub fn allowed(command: &str, rules: &[String]) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Device command lines whose every command only shows something (`show …` and the like on
-/// network devices).
-const SHOWING: [&str; 4] = ["show", "display", "get", "info"];
-/// Server programs that only read, with any arguments.
-const READING: [&str; 13] = [
-    "uname",
-    "uptime",
+/// The first words a check command may start with: the read-only verbs of
+/// `check_profiles::validate_command` (which then decides about every argument).
+const VERBS: [&str; 16] = [
+    "show",
+    "display",
+    check_profiles::VYATTA_WRAPPER,
+    "cat",
+    "systemctl",
     "df",
-    "free",
-    "nproc",
+    "uptime",
+    "uname",
     "who",
-    "w",
-    "last",
-    "lsblk",
-    "findmnt",
-    "ps",
-    "lsb_release",
-    "needs-restarting",
-];
-/// What may follow a `|`: the output filters of device command lines and of a shell.
-const FILTERS: [&str; 22] = [
-    "include", "inc", "i", "exclude", "excl", "ex", "e", "begin", "beg", "b", "section", "sec",
-    "count", "no-more", "match", "except", "display", "last", "grep", "head", "tail", "wc",
+    "nproc",
+    "free",
+    "apt",
+    "dnf",
+    "yum",
+    "pacman",
+    "ip",
 ];
 
-/// The floor every command must pass, whatever a profile (built-in or the user's own file)
-/// allows. The remote side may hand the command to a shell or a device's command line, so it is
-/// an allow list: one line without shell syntax (no chaining, substitution, redirection,
-/// quoting or variables), a first word that only shows or reads (package and service managers
-/// only with their reading verbs and the cache, see [`reading_manager`]), and after a `|` only
-/// output filters. `None`: it passes.
+/// The floor every command must pass besides `check_profiles::validate_command`, kept apart
+/// from it on purpose: the remote side hands the command to a shell or a device's command line,
+/// so a mistake in the profile rule must not be enough to run something else. One line of
+/// printable ASCII without any shell syntax (no chaining, pipes, substitution, redirection,
+/// quoting, globs, comments or variables), a first word from [`VERBS`], and `cat` only of
+/// status files. `None`: it passes.
 pub fn floor(command: &str) -> Option<&'static str> {
-    if command.trim().is_empty() || command.chars().count() > MAX_COMMAND_CHARS {
+    if command.trim().is_empty() || command.len() > MAX_COMMAND_CHARS {
         return Some("empty or too long");
     }
-    if command.chars().any(crate::cleantext::is_hidden) {
-        return Some("control or invisible characters");
+    if !command.bytes().all(|b| b == b' ' || b.is_ascii_graphic()) {
+        return Some("control, invisible or non-ASCII characters");
     }
-    if command.contains([';', '&', '`', '>', '<', '\'', '"', '\\', '(', ')', '{', '}']) {
+    if command.contains([
+        ';', '&', '|', '`', '$', '>', '<', '\'', '"', '\\', '(', ')', '{', '}', '[', ']', '*', '?',
+        '~', '#', '!', '%', '^',
+    ]) {
         return Some("shell syntax");
     }
-    // `$` only at the end of a filter pattern (`up$`), never a variable.
-    let bytes = command.as_bytes();
-    for (at, byte) in bytes.iter().enumerate() {
-        if *byte == b'$'
-            && bytes
-                .get(at + 1)
-                .is_some_and(|next| !next.is_ascii_whitespace())
-        {
-            return Some("shell syntax");
-        }
+    let mut words = command.split(' ').filter(|word| !word.is_empty());
+    let first = words.next().unwrap_or_default();
+    if !VERBS.contains(&first) {
+        return Some("not a command that only reads");
     }
-    for (index, segment) in command.split('|').enumerate() {
-        let words: Vec<&str> = segment.split_whitespace().collect();
-        let Some((first, rest)) = words.split_first() else {
-            return Some("an empty part");
-        };
-        let fine = if index > 0 {
-            FILTERS.contains(first)
-        } else {
-            first_word_reads(first, rest)
-        };
-        if !fine {
-            return Some("not a command that only reads");
-        }
+    if first == "cat" && !words.all(readable_file) {
+        return Some("not a status file");
     }
     None
 }
 
-/// Whether a command line starting with `first` (then `rest`) only shows or reads.
-fn first_word_reads(first: &str, rest: &[&str]) -> bool {
-    if SHOWING.contains(&first) || READING.contains(&first) {
-        return true;
-    }
-    match first {
-        // VyOS: its operational commands run through this wrapper over ssh.
-        "/opt/vyatta/bin/vyatta-op-cmd-wrapper" => rest.first() == Some(&"show"),
-        // UniFi devices.
-        "mca-cli-op" => rest.first() == Some(&"info"),
-        "cat" => !rest.is_empty() && rest.iter().all(|path| readable_file(path)),
-        _ => reading_manager(first, rest),
-    }
-}
-
-/// The files `cat` may show: below `/proc` and `/sys`, and the release files.
+/// The files `cat` may show: below `/proc` and `/sys`, and the release and version files.
 fn readable_file(path: &str) -> bool {
     !path.split('/').any(|part| part == "..")
         && (path.starts_with("/proc/")
@@ -424,93 +392,9 @@ fn readable_file(path: &str) -> bool {
                     | "/usr/lib/os-release"
                     | "/etc/debian_version"
                     | "/etc/redhat-release"
+                    | "/etc/version"
+                    | "/etc/board.info"
             ))
-}
-
-/// Package and service managers with only their reading verbs: `systemctl` listing (no `-H` or
-/// `-M` to reach elsewhere), `apt list`, `dnf`/`yum` from the cache (`-C`), `zypper
-/// --no-refresh` listing updates, `pacman -Qu`. Nothing that refreshes the package cache.
-fn reading_manager(first: &str, rest: &[&str]) -> bool {
-    let (options, verbs): (Vec<&str>, Vec<&str>) =
-        rest.iter().partition(|word| word.starts_with('-'));
-    let verb = verbs.first().copied();
-    let options_in = |allowed: &[&str], prefixes: &[&str]| {
-        options.iter().all(|option| {
-            allowed.contains(option) || prefixes.iter().any(|p| option.starts_with(p))
-        })
-    };
-    match first {
-        "systemctl" => {
-            options_in(
-                &[
-                    "--failed",
-                    "--no-legend",
-                    "--plain",
-                    "--no-pager",
-                    "--all",
-                    "-a",
-                    "--quiet",
-                    "-q",
-                    "--value",
-                ],
-                &["--state=", "--type=", "--property=", "--output="],
-            ) && match verb {
-                None => options.contains(&"--failed"),
-                Some(verb) => matches!(
-                    verb,
-                    "list-units"
-                        | "is-system-running"
-                        | "status"
-                        | "is-active"
-                        | "is-failed"
-                        | "show"
-                        | "list-timers"
-                ),
-            }
-        }
-        "apt" => {
-            options_in(&["--upgradable", "--installed", "-q", "-qq"], &[]) && verb == Some("list")
-        }
-        "dnf" | "yum" => {
-            (options.contains(&"-C") || options.contains(&"--cacheonly"))
-                && options_in(
-                    &[
-                        "-C",
-                        "--cacheonly",
-                        "-q",
-                        "--quiet",
-                        "--security",
-                        "--bugfix",
-                        "--upgrades",
-                        "--updates",
-                        "--installed",
-                        "--available",
-                    ],
-                    &[],
-                )
-                && matches!(verb, Some("check-update" | "list" | "updateinfo"))
-        }
-        "zypper" => {
-            options.contains(&"--no-refresh")
-                && options_in(
-                    &[
-                        "--no-refresh",
-                        "-q",
-                        "--quiet",
-                        "-n",
-                        "--non-interactive",
-                        "--terse",
-                    ],
-                    &[],
-                )
-                && matches!(
-                    verb,
-                    Some("list-updates" | "lu" | "list-patches" | "lp" | "patch-check" | "pchk")
-                )
-        }
-        "pacman" => verbs.is_empty() && matches!(options.as_slice(), ["-Qu"] | ["-Qqu"]),
-        _ => false,
-    }
 }
 
 /// Device output made safe for the profile: invalid UTF-8 replaced, control and invisible
@@ -675,6 +559,9 @@ pub struct Shown {
     pub failed: usize,
     /// The run hit its overall time limit.
     pub out_of_time: bool,
+    /// A probe command was refused or got no answer: the device was not recognised and no
+    /// check ran.
+    pub undetected: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -716,9 +603,10 @@ impl Level {
 }
 
 impl Shown {
-    /// The worst state of the items (`Unknown` without any, or for an unsupported device).
+    /// The worst state of the items (`Unknown` without any, for an unsupported device or one
+    /// that was not recognised).
     pub fn worst(&self) -> Level {
-        if self.unsupported.is_some() {
+        if self.unsupported.is_some() || self.undetected {
             return Level::Unknown;
         }
         let worst = self.items.iter().map(|item| item.status).max();
@@ -830,6 +718,29 @@ fn issue_body(body: &str) -> String {
 /// The commands' outputs of one part of a run.
 type Outputs = Vec<(String, CommandOutput)>;
 
+/// What became of one command of a run.
+enum Fate {
+    /// The device answered (its output may still be an error message).
+    Answer(CommandOutput),
+    /// The rules or the live protection refused it: it was not sent.
+    Refused,
+    /// No answer: ssh could not use the master, the time or output limit was hit, or the run
+    /// was out of time or commands.
+    NoAnswer { timed_out: bool },
+    /// The run was ended.
+    Cancelled,
+}
+
+/// The ssh calls of one run: a check session, and the master check that tells whether an exit
+/// code 255 came from ssh or from the device.
+struct Session {
+    channel: Vec<String>,
+    master: Vec<String>,
+    master_timeout: Duration,
+    command_timeout: Duration,
+    deadline: Instant,
+}
+
 impl Job {
     /// Runs it: the master check, the probe, then the enabled checks of the profile found.
     pub fn run(self) -> Outcome {
@@ -850,27 +761,42 @@ impl Job {
         let Some(socket) = socket else {
             return Outcome::NoShared;
         };
-        match run_program(
-            program,
-            &master_argv(&socket, &self.target),
-            master,
-            4096,
-            &self.cancel,
-        ) {
+        let session = Session {
+            channel: channel_argv(&socket, &self.target),
+            master: master_argv(&socket, &self.target),
+            master_timeout: master,
+            command_timeout: command,
+            deadline,
+        };
+        match run_program(program, &session.master, master, 4096, &self.cancel) {
             Ended::Exit(Some(0), _) => {}
             Ended::Cancelled => return Outcome::Cancelled,
             _ => return Outcome::NoShared,
         }
-        let channel = channel_argv(&socket, &self.target);
         let mut shown = Shown::default();
         let mut budget = MAX_COMMANDS;
-        let probe = self.profiles.probe_commands();
-        let Some(probed) =
-            self.run_commands(&channel, &probe, &mut shown, &mut budget, command, deadline)
-        else {
-            return Outcome::Cancelled;
-        };
-        let (id, version) = match self.profiles.detect(&probed) {
+        // The probes one by one, in the profiles' order, until one profile is certain: a Linux
+        // host never gets the `show`/`display` probes of the network devices. A probe that is
+        // refused or gets no answer ends the detection (the next probes are for other devices).
+        let mut probed: Outputs = Vec::new();
+        let probes = self.profiles.probe_commands();
+        let mut detected = None;
+        for command in &probes {
+            match self.run_one(&session, command, &mut shown, &mut budget) {
+                Fate::Answer(output) => probed.push((command.clone(), output)),
+                Fate::Cancelled => return Outcome::Cancelled,
+                Fate::Refused | Fate::NoAnswer { .. } => {
+                    shown.undetected = true;
+                    return Outcome::Done(Box::new(shown));
+                }
+            }
+            detected = self.profiles.detect_so_far(&probed);
+            if detected.is_some() {
+                break;
+            }
+        }
+        let detected = detected.unwrap_or_else(|| self.profiles.detect(&probed));
+        let (id, version) = match detected {
             Detected::Profile { id, version } => (id, version),
             Detected::Unsupported(unsupported) => {
                 shown.unsupported = Some(shown_unsupported(&unsupported, &self.private));
@@ -882,20 +808,29 @@ impl Job {
                 return Outcome::Done(Box::new(shown));
             }
         };
-        let off = self.off.clone();
-        let commands = self
-            .profiles
-            .commands(&id, &|key: &str| !off.iter().any(|o| o == key));
-        let Some(outputs) = self.run_commands(
-            &channel,
-            &commands,
-            &mut shown,
-            &mut budget,
-            command,
-            deadline,
-        ) else {
-            return Outcome::Cancelled;
-        };
+        let enabled = |key: &str| !self.off.iter().any(|o| o == key);
+        let mut outputs: Outputs = Vec::new();
+        // What became of each command that got no answer: the checks it serves are shown as
+        // unknown with the reason (never left out, never fine).
+        let mut missing: Vec<(String, String)> = Vec::new();
+        for command in self.profiles.commands(&id, &enabled) {
+            // A probe's answer of a moment ago is used again (`show version` and the like).
+            if let Some((_, output)) = probed.iter().find(|(probe, _)| *probe == command) {
+                outputs.push((command, output.clone()));
+                continue;
+            }
+            let why = match self.run_one(&session, &command, &mut shown, &mut budget) {
+                Fate::Answer(output) => {
+                    outputs.push((command, output));
+                    continue;
+                }
+                Fate::Cancelled => return Outcome::Cancelled,
+                Fate::Refused => tr("Not run (see the note below)."),
+                Fate::NoAnswer { timed_out: true } => tr("No answer in time."),
+                Fate::NoAnswer { timed_out: false } => tr("No answer."),
+            };
+            missing.push((command, why.to_owned()));
+        }
         let report = self.profiles.evaluate(&id, &outputs);
         shown.profile = line(&report.profile, MAX_LABEL_CHARS);
         shown.vendor = line(&report.vendor, MAX_LABEL_CHARS);
@@ -904,90 +839,105 @@ impl Job {
             .as_deref()
             .or(version.as_deref())
             .map(|v| line(v, MAX_LABEL_CHARS));
-        shown.items = report
-            .items
-            .iter()
-            .filter(|item| self.off.iter().all(|o| *o != item.key))
-            .take(MAX_ITEMS)
-            .map(|item| ShownItem {
-                key: line(&item.key, MAX_LABEL_CHARS),
-                label: line(&item.label, MAX_LABEL_CHARS),
-                status: Level::of(&item.status),
-                detail: line(&item.detail, MAX_DETAIL_CHARS),
-            })
-            .collect();
+        let labels = self.profiles.checks(&id);
+        let mut items: Vec<ShownItem> = Vec::new();
+        for (key, command) in self.profiles.check_commands(&id) {
+            if !enabled(&key) || items.iter().any(|item| item.key == key) {
+                continue;
+            }
+            let found = report.items.iter().find(|item| item.key == key);
+            let item = match (found, missing.iter().find(|(c, _)| *c == command)) {
+                (Some(item), _) => ShownItem {
+                    key: line(&item.key, MAX_LABEL_CHARS),
+                    label: line(&item.label, MAX_LABEL_CHARS),
+                    status: Level::of(&item.status),
+                    detail: line(&item.detail, MAX_DETAIL_CHARS),
+                },
+                // A check without a result: unknown, with what became of its command.
+                (None, why) => ShownItem {
+                    key: line(&key, MAX_LABEL_CHARS),
+                    label: labels
+                        .iter()
+                        .find(|(k, _)| *k == key)
+                        .map(|(_, label)| line(label, MAX_LABEL_CHARS))
+                        .unwrap_or_else(|| line(&key, MAX_LABEL_CHARS)),
+                    status: Level::Unknown,
+                    detail: why.map_or_else(|| tr("No result.").to_owned(), |(_, why)| why.clone()),
+                },
+            };
+            items.push(item);
+        }
+        items.truncate(MAX_ITEMS);
+        shown.items = items;
         if let Some(unsupported) = &report.unsupported {
             shown.unsupported = Some(shown_unsupported(unsupported, &self.private));
         }
         Outcome::Done(Box::new(shown))
     }
 
-    /// Runs `commands` one after the other over the master; `None` when the run was ended.
-    /// A command the rules refuse, one over the budget and those after the deadline are not
-    /// run (they count as no answer).
-    fn run_commands(
+    /// Runs one command over the master, if the rules let it and the run has time and commands
+    /// left. Exit code 255 is ssh's own failure (no session, the connection broke), so it is no
+    /// answer and never an empty, "fine" output; but a device that sends no exit code at all
+    /// also ends in 255, so an output with 255 counts (without an exit code) when the master is
+    /// still there afterwards. An empty one never does: a session ssh could not open has none.
+    fn run_one(
         &self,
-        channel: &[String],
-        commands: &[String],
+        session: &Session,
+        command: &str,
         shown: &mut Shown,
         budget: &mut usize,
-        timeout: Duration,
-        deadline: Instant,
-    ) -> Option<Outputs> {
-        let mut outputs = Vec::new();
-        for command in commands {
-            if self.cancel.is_cancelled() {
-                return None;
-            }
-            if let Err(refusal) = allowed(command, &self.rules) {
-                shown.refused.push(refusal_text(command, &refusal));
-                continue;
-            }
-            let left = deadline.saturating_duration_since(Instant::now());
-            if *budget == 0 || left.is_zero() {
-                shown.out_of_time |= left.is_zero();
-                shown.failed += 1;
-                outputs.push((command.clone(), no_answer(true)));
-                continue;
-            }
-            *budget -= 1;
-            let mut args = channel.to_vec();
-            args.push(command.clone());
-            let program = &self.target.program;
-            let output =
-                match run_program(program, &args, timeout.min(left), MAX_OUTPUT, &self.cancel) {
-                    // ssh's own failure (no session, the connection broke) or a signal: nothing
-                    // ran for sure, so it is no answer (never an empty, "fine" output).
-                    Ended::Exit(Some(255) | None, _) => {
-                        shown.failed += 1;
-                        no_answer(false)
-                    }
-                    Ended::Exit(exit, stdout) => CommandOutput {
-                        stdout,
-                        exit,
-                        timed_out: false,
-                    },
-                    Ended::Cancelled => return None,
-                    Ended::TimedOut => {
-                        shown.failed += 1;
-                        no_answer(true)
-                    }
-                    Ended::TooLarge | Ended::NotStarted => {
-                        shown.failed += 1;
-                        no_answer(false)
-                    }
-                };
-            outputs.push((command.clone(), output));
+    ) -> Fate {
+        if self.cancel.is_cancelled() {
+            return Fate::Cancelled;
         }
-        Some(outputs)
-    }
-}
-
-fn no_answer(timed_out: bool) -> CommandOutput {
-    CommandOutput {
-        stdout: String::new(),
-        exit: None,
-        timed_out,
+        if let Err(refusal) = allowed(command, &self.rules) {
+            shown.refused.push(refusal_text(command, &refusal));
+            return Fate::Refused;
+        }
+        let left = session.deadline.saturating_duration_since(Instant::now());
+        if *budget == 0 || left.is_zero() {
+            shown.out_of_time |= left.is_zero();
+            shown.failed += 1;
+            return Fate::NoAnswer { timed_out: true };
+        }
+        *budget -= 1;
+        let mut args = session.channel.clone();
+        args.push(command.to_owned());
+        let program = &self.target.program;
+        let timeout = session.command_timeout.min(left);
+        let fate = match run_program(program, &args, timeout, MAX_OUTPUT, &self.cancel) {
+            Ended::Exit(Some(255), stdout) if !stdout.trim().is_empty() => {
+                match run_program(
+                    program,
+                    &session.master,
+                    session.master_timeout,
+                    4096,
+                    &self.cancel,
+                ) {
+                    Ended::Exit(Some(0), _) => Fate::Answer(CommandOutput {
+                        stdout,
+                        exit: None,
+                        timed_out: false,
+                    }),
+                    Ended::Cancelled => Fate::Cancelled,
+                    _ => Fate::NoAnswer { timed_out: false },
+                }
+            }
+            Ended::Exit(Some(255) | None, _) | Ended::TooLarge | Ended::NotStarted => {
+                Fate::NoAnswer { timed_out: false }
+            }
+            Ended::Exit(exit, stdout) => Fate::Answer(CommandOutput {
+                stdout,
+                exit,
+                timed_out: false,
+            }),
+            Ended::Cancelled => Fate::Cancelled,
+            Ended::TimedOut => Fate::NoAnswer { timed_out: true },
+        };
+        if matches!(fate, Fate::NoAnswer { .. }) {
+            shown.failed += 1;
+        }
+        fate
     }
 }
 
@@ -1353,36 +1303,91 @@ mod tests {
             "/opt/vyatta/bin/vyatta-op-cmd-wrapper configure",
             "mca-cli-op set-inform x",
         ] {
-            assert!(floor(command).is_some(), "{command:?}");
+            assert!(
+                matches!(allowed(command, &[]), Err(Refusal::NotAllowed(_))),
+                "{command:?}"
+            );
         }
         assert!(floor(&"a".repeat(513)).is_some());
+        // Reading commands the profiles' rule allows pass the floor as well.
         for command in [
-            "show interfaces terse | no-more",
+            "show interfaces terse",
             "show version",
-            "cat /proc/loadavg",
-            "show log | include ^Gi.*up$",
-            "show interfaces status | include disabled",
             "display interface brief",
             "show system uptime",
-            "systemctl --failed --no-legend --plain",
+            "show interfaces ge-0/0/1 extensive",
+            "/opt/vyatta/bin/vyatta-op-cmd-wrapper show interfaces",
+            "cat /proc/loadavg /proc/cpuinfo",
+            "cat /etc/version",
+            "cat /etc/board.info",
+            "systemctl --failed --no-legend --plain --no-pager",
+            "systemctl is-system-running",
+            "df -P -l -x tmpfs --exclude-type=overlay",
             "apt list --upgradable",
-            "dnf -C check-update",
-            "zypper --no-refresh list-updates",
-            "df -P",
+            "dnf -C -q check-update",
+            "yum --cacheonly list --upgrades",
+            "pacman -Qu",
             "who -b",
             "uptime -s",
-            "cat /proc/uptime /etc/os-release",
-            "systemctl list-units --state=failed --no-legend",
-            "systemctl is-system-running",
-            "yum --cacheonly -q list --upgrades",
-            "pacman -Qu",
-            "/opt/vyatta/bin/vyatta-op-cmd-wrapper show interfaces",
-            "mca-cli-op info",
-            "get system status",
-            "show interfaces | i up",
-            "show log | last 20",
+            "uname -a",
+            "nproc --all",
+            "free -m",
+            "ip -br link show dev eth0",
         ] {
             assert_eq!(floor(command), None, "{command:?}");
+            assert_eq!(allowed(command, &[]), Ok(()), "{command:?}");
+        }
+    }
+
+    #[test]
+    fn every_command_of_the_built_in_profiles_passes_every_gate() {
+        let profiles = Profiles::load(None).0;
+        let mut commands = profiles.probe_commands();
+        for id in profiles.ids() {
+            commands.extend(profiles.commands(&id, &|_| true));
+        }
+        assert!(commands.len() > 20, "{commands:?}");
+        for command in &commands {
+            assert_eq!(floor(command), None, "{command}");
+            assert_eq!(
+                check_profiles::validate_command(command),
+                Ok(()),
+                "{command}"
+            );
+            // Nor does the built-in live protection call any of them dangerous.
+            assert_eq!(allowed(command, &[]), Ok(()), "{command}");
+        }
+    }
+
+    #[test]
+    fn the_floor_refuses_shell_syntax_on_its_own() {
+        // Whatever the profiles' rule says: no second command, pipe, expansion, redirection,
+        // quoting, glob or comment reaches the remote shell, and no other first word.
+        for command in [
+            "show version | include x",
+            "show version|sh",
+            "cat /proc/loadavg;id",
+            "show interfaces $x",
+            "show version #",
+            "cat /proc/*",
+            "show [x]",
+            "cat ~/x",
+            "show versi\u{f3}n",
+            "show\tversion",
+            "show version\n",
+            "show !!",
+            "cat /proc/%s",
+            "rm -rf /",
+            "sh ver",
+            "get system status",
+            "mca-cli-op info",
+            "w",
+            "ps aux",
+            "cat /etc/shadow",
+            "cat /proc/../etc/shadow",
+            "cat /etc/version/../shadow",
+        ] {
+            assert!(floor(command).is_some(), "{command:?}");
         }
     }
 
@@ -1452,7 +1457,7 @@ mod tests {
 
     /// A fake ssh: records each call's arguments (one file per call) and answers like a server
     /// from `replies` (command → script line), `master` decides the `-O check`.
-    fn fake_ssh(dir: &TempDir, master: &str, replies: &[(&str, &str)]) -> String {
+    fn fake_ssh(dir: &TempDir, master: &str, replies: &[(String, String)]) -> String {
         let path = dir.0.join("ssh");
         let mut script = String::from(
             "#!/bin/sh\nd=\"$(dirname \"$0\")\"\nn=$(ls \"$d\" | grep -c '^call')\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > \"$d/call$n\"\n",
@@ -1498,19 +1503,70 @@ mod tests {
         }
     }
 
-    const LINUX: [(&str, &str); 6] = [
-        ("uname -s", "echo Linux"),
-        ("systemctl --failed --no-legend --plain", "echo 'nginx.service loaded failed failed nginx'"),
-        ("cat /proc/loadavg", "echo '0.42 0.30 0.20 1/123 4567'"),
-        ("df -P", "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/sda1 100 91 9 91%% /\\n'"),
-        ("cat /proc/uptime", "echo '172800.5 100.0'"),
-        ("apt list --upgradable", "printf 'Listing...\\nbash/stable 5.2 amd64 [upgradable from: 5.1]\\n'"),
-    ];
+    /// A recorded output of `testdata/checks/<profile>/<name>`, as a reply of the fake ssh.
+    fn recorded(profile: &str, name: &str) -> String {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("testdata/checks")
+            .join(profile)
+            .join(name);
+        assert!(path.is_file(), "{}", path.display());
+        format!("cat '{}'", path.display())
+    }
+
+    /// A Debian server: its probe and the commands of its checks, with recorded outputs.
+    fn linux() -> Vec<(String, String)> {
+        [
+            ("cat /etc/os-release", "os-release.txt"),
+            (
+                "systemctl --failed --no-legend --plain --no-pager",
+                "systemctl-failed.txt",
+            ),
+            ("cat /proc/loadavg /proc/cpuinfo", "loadavg-cpuinfo.txt"),
+            (
+                "df -P -l -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs",
+                "df.txt",
+            ),
+            ("cat /proc/uptime", "uptime.txt"),
+            ("apt list --upgradable", "apt-upgradable.txt"),
+        ]
+        .into_iter()
+        .map(|(command, name)| (command.to_owned(), recorded("linux-debian", name)))
+        .collect()
+    }
+
+    /// The reply to `command` in `replies` set to `reply`.
+    fn reply(replies: &mut [(String, String)], command: &str, reply: &str) {
+        let at = replies.iter().position(|(c, _)| c == command).unwrap();
+        replies[at].1 = reply.to_owned();
+    }
+
+    const LOAD: &str = "cat /proc/loadavg /proc/cpuinfo";
+    const DF: &str = "df -P -l -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs";
+    const FAILED: &str = "systemctl --failed --no-legend --plain --no-pager";
+
+    /// The state of item `key`.
+    fn state(shown: &Shown, key: &str) -> Level {
+        shown
+            .items
+            .iter()
+            .find(|item| item.key == key)
+            .unwrap_or_else(|| panic!("no {key}: {:?}", shown.items))
+            .status
+    }
+
+    /// The commands the sessions of a run sent, in order.
+    fn sent(dir: &TempDir) -> Vec<String> {
+        calls(dir)
+            .iter()
+            .filter(|call| call.first().is_some_and(|first| first == "-T"))
+            .map(|call| call.last().unwrap().clone())
+            .collect()
+    }
 
     #[test]
     fn a_run_checks_the_master_then_probes_then_runs_the_checks() {
         let dir = TempDir::for_programs();
-        let ssh = fake_ssh(&dir, "exit 0", &LINUX);
+        let ssh = fake_ssh(&dir, "exit 0", &linux());
         let Outcome::Done(shown) = job(&ssh, &[], &[]).run() else {
             panic!("no result");
         };
@@ -1522,17 +1578,20 @@ mod tests {
         assert_eq!(
             states,
             [
-                ("failed_units", Level::Bad),
+                ("failed-units", Level::Bad),
                 ("load", Level::Ok),
-                ("filesystems", Level::Warn),
-                ("last_reboot", Level::Ok),
+                ("filesystems", Level::Bad),
+                ("last-reboot", Level::Ok),
                 ("updates", Level::Warn),
             ]
         );
+        assert_eq!(shown.profile, "linux-debian");
+        assert_eq!(shown.version.as_deref(), Some("12"));
         assert_eq!(shown.worst(), Level::Bad);
         assert_eq!(shown.failed, 0);
         let calls = calls(&dir);
-        assert_eq!(calls.len(), 8);
+        // Socket lookup, master check, three probes, five checks.
+        assert_eq!(calls.len(), 10);
         assert_eq!(calls[0][0], "-G");
         assert_eq!(&calls[1][..2], ["-O", "check"]);
         let socket = format!("ControlPath=/run/user/1000/patina/ssh/{HEX}");
@@ -1547,14 +1606,23 @@ mod tests {
                 ["-l", "ops", "--", "web01.example.com"]
             );
         }
-        assert_eq!(calls[2].last().unwrap(), "uname -s");
-        assert_eq!(calls[7].last().unwrap(), "apt list --upgradable");
+        // The probes in the profiles' order until Debian is certain: never `show` or `display`.
+        assert_eq!(
+            sent(&dir)[..4],
+            [
+                "cat /etc/version",
+                "/opt/vyatta/bin/vyatta-op-cmd-wrapper show version",
+                "cat /etc/os-release",
+                FAILED,
+            ]
+        );
+        assert_eq!(calls[9].last().unwrap(), "apt list --upgradable");
     }
 
     #[test]
     fn without_patinas_master_nothing_runs() {
         let dir = TempDir::for_programs();
-        let ssh = fake_ssh(&dir, "exit 255", &LINUX);
+        let ssh = fake_ssh(&dir, "exit 255", &linux());
         assert_eq!(job(&ssh, &[], &[]).run(), Outcome::NoShared);
         assert_eq!(
             calls(&dir).len(),
@@ -1569,37 +1637,36 @@ mod tests {
     }
 
     #[test]
-    fn switched_off_and_refused_checks_do_not_run() {
+    fn switched_off_and_refused_checks_do_not_run_and_never_look_fine() {
         let dir = TempDir::for_programs();
-        let ssh = fake_ssh(&dir, "exit 0", &LINUX);
+        let ssh = fake_ssh(&dir, "exit 0", &linux());
         let Outcome::Done(shown) = job(&ssh, &["df"], &["updates", "load"]).run() else {
             panic!("no result");
         };
+        // Switched off: left out. Refused by the live protection: unknown, with a note.
         let keys: Vec<&str> = shown.items.iter().map(|item| item.key.as_str()).collect();
-        assert_eq!(keys, ["failed_units", "last_reboot"]);
+        assert_eq!(keys, ["failed-units", "filesystems", "last-reboot"]);
+        assert_eq!(state(&shown, "filesystems"), Level::Unknown);
         assert_eq!(shown.refused.len(), 1);
         assert!(shown.refused[0].contains("df -P"), "{:?}", shown.refused);
-        let run: Vec<String> = calls(&dir)
-            .iter()
-            .skip(2)
-            .map(|call| call.last().unwrap().clone())
-            .collect();
+        assert!(
+            shown.refused[0].contains("live protection"),
+            "{:?}",
+            shown.refused
+        );
         assert_eq!(
-            run,
-            [
-                "uname -s",
-                "systemctl --failed --no-legend --plain",
-                "cat /proc/uptime"
-            ]
+            sent(&dir)[3..],
+            [FAILED, "cat /proc/uptime"],
+            "neither the switched-off nor the refused commands were sent"
         );
     }
 
     #[test]
     fn slow_and_flooding_commands_are_cut_off() {
         let dir = TempDir::for_programs();
-        let mut replies = LINUX.to_vec();
-        replies[2] = ("cat /proc/loadavg", "exec sleep 30");
-        replies[3] = ("df -P", "head -c 200000 /dev/zero");
+        let mut replies = linux();
+        reply(&mut replies, LOAD, "exec sleep 30");
+        reply(&mut replies, DF, "head -c 200000 /dev/zero");
         let ssh = fake_ssh(&dir, "exit 0", &replies);
         let started = Instant::now();
         let Outcome::Done(shown) = job(&ssh, &[], &[]).run_within(
@@ -1611,48 +1678,32 @@ mod tests {
         };
         assert!(started.elapsed() < Duration::from_secs(10));
         assert_eq!(shown.failed, 2);
-        let state = |key: &str| {
-            shown
-                .items
-                .iter()
-                .find(|item| item.key == key)
-                .unwrap()
-                .status
-        };
-        assert_eq!(state("load"), Level::Unknown);
-        assert_eq!(state("filesystems"), Level::Unknown);
-        assert_eq!(state("failed_units"), Level::Bad);
+        assert_eq!(state(&shown, "load"), Level::Unknown);
+        assert_eq!(state(&shown, "filesystems"), Level::Unknown);
+        assert_eq!(state(&shown, "failed-units"), Level::Bad);
     }
 
     #[test]
     fn a_session_ssh_could_not_open_is_no_answer() {
         let dir = TempDir::for_programs();
-        let mut replies = LINUX.to_vec();
-        replies[1].1 = "exit 255";
+        let mut replies = linux();
+        reply(&mut replies, FAILED, "exit 255");
         let ssh = fake_ssh(&dir, "exit 0", &replies);
         let Outcome::Done(shown) = job(&ssh, &[], &[]).run() else {
             panic!("no result");
         };
         assert_eq!(shown.failed, 1);
-        let state = |key: &str| {
-            shown
-                .items
-                .iter()
-                .find(|item| item.key == key)
-                .unwrap()
-                .status
-        };
         // Never an empty and so "fine" list of failed units.
-        assert_eq!(state("failed_units"), Level::Unknown);
+        assert_eq!(state(&shown, "failed-units"), Level::Unknown);
         assert_ne!(shown.worst(), Level::Ok);
     }
 
     #[test]
     fn the_whole_run_has_a_time_limit() {
         let dir = TempDir::for_programs();
-        let mut replies = LINUX.to_vec();
+        let mut replies = linux();
         for reply in &mut replies[1..] {
-            reply.1 = "exec sleep 30";
+            reply.1 = "exec sleep 30".to_owned();
         }
         let ssh = fake_ssh(&dir, "exit 0", &replies);
         let started = Instant::now();
@@ -1665,14 +1716,16 @@ mod tests {
         };
         assert!(started.elapsed() < Duration::from_secs(5));
         assert!(shown.out_of_time);
+        assert_eq!(shown.items.len(), 5);
         assert!(shown.items.iter().all(|item| item.status == Level::Unknown));
+        assert_eq!(shown.worst(), Level::Unknown);
     }
 
     #[test]
     fn a_closed_pane_ends_the_run_at_once() {
         let dir = TempDir::for_programs();
-        let mut replies = LINUX.to_vec();
-        replies[1].1 = "exec sleep 30";
+        let mut replies = linux();
+        reply(&mut replies, FAILED, "exec sleep 30");
         let ssh = fake_ssh(&dir, "exit 0", &replies);
         let job = job(&ssh, &[], &[]);
         let cancel = job.cancel.clone();
@@ -1687,21 +1740,27 @@ mod tests {
     #[test]
     fn an_unknown_device_gets_the_suggested_issue() {
         let dir = TempDir::for_programs();
-        let ssh = fake_ssh(
-            &dir,
-            "exit 0",
-            &[("uname -s", "printf 'AcmeOS\\033[31m\\n'")],
-        );
+        // Answers every probe with the same text (and no exit code: ssh ends with 255).
+        let replies: Vec<(String, String)> = Profiles::load(None)
+            .0
+            .probe_commands()
+            .into_iter()
+            .map(|probe| {
+                let answer = "printf 'AcmeOS 9.1 on web01\\033[31m\\n'; exit 255";
+                (probe, answer.to_owned())
+            })
+            .collect();
+        let ssh = fake_ssh(&dir, "exit 0", &replies);
         let Outcome::Done(shown) = job(&ssh, &[], &[]).run() else {
             panic!("no result");
         };
         let unsupported = shown.unsupported.clone().unwrap();
-        assert_eq!(unsupported.vendor.as_deref(), Some("AcmeOS[31m"));
-        assert!(unsupported.issue_title.contains("AcmeOS"));
+        assert_eq!(unsupported.vendor, None);
         assert!(!unsupported.issue_body.contains("web01"));
+        assert!(!unsupported.issue_title.contains("web01"));
         assert_eq!(shown.worst(), Level::Unknown);
-        // Only the probe ran.
-        assert_eq!(calls(&dir).len(), 3);
+        // Only the probes ran.
+        assert_eq!(sent(&dir).len(), 5);
     }
 
     #[test]
@@ -1736,3 +1795,6 @@ mod tests {
             .any(|c| c != '\n' && crate::cleantext::is_hidden(c)));
     }
 }
+
+#[cfg(test)]
+mod replay_tests;

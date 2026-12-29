@@ -40,8 +40,11 @@ const MAX_PARALLEL_RUNS: usize = 4;
 const LISTS_REUSE: Duration = Duration::from_secs(60);
 /// Width of the card (before scaling).
 const CARD_WIDTH: f32 = 420.0;
-/// The profile of Linux servers, whose checks the settings switch on and off.
-pub const SOD_PROFILE: &str = "linux";
+/// The profiles of Linux servers (`linux` and every `linux-…`), whose checks the settings
+/// switch on and off: a switch is a check key, so it applies to all of them.
+pub fn is_sod_profile(id: &str) -> bool {
+    id == "linux" || id.starts_with("linux-")
+}
 /// The folder of the user's own profiles, beside the config file.
 pub const PROFILE_DIR: &str = "check-profiles";
 
@@ -114,8 +117,11 @@ impl PaneChecks {
 /// The app's state of the checks.
 #[derive(Default)]
 pub(crate) struct State {
-    /// The profiles, loaded at the first run.
-    profiles: Option<Arc<Profiles>>,
+    /// The profiles, loaded off the UI thread before the first run (a folder of own profiles
+    /// can take seconds) and then kept.
+    pub(crate) profiles: Option<Arc<Profiles>>,
+    /// The profiles are being loaded.
+    loading: bool,
     /// The number of the last run started.
     last_run: u64,
     /// The saved host lists and when they were read (read again after [`LISTS_REUSE`]).
@@ -142,6 +148,8 @@ pub enum Msg {
     Issue(PaneId, bool),
     /// "Open issue in browser": the user reviewed it.
     OpenIssue(PaneId),
+    /// The profiles were loaded (with the warnings about the user's files).
+    Loaded(Arc<Profiles>, Vec<String>),
 }
 
 fn ticks() -> impl iced::futures::Stream<Item = Message> {
@@ -198,6 +206,10 @@ impl App {
                 }
                 Task::none()
             }
+            Msg::Loaded(profiles, warnings) => {
+                self.checks_loaded(profiles, &warnings);
+                self.checks_tick(Instant::now())
+            }
             Msg::OpenIssue(id) => {
                 let url = self.any_pane(id).and_then(|pane| {
                     let View::Done(shown, _) = &pane.checks.view else {
@@ -224,6 +236,9 @@ impl App {
     /// Looks at every pane: starts the runs that are due, and sets the badge of panes that are
     /// no longer (or not yet) checked.
     fn checks_tick(&mut self, now: Instant) -> Task<Message> {
+        if self.checks.profiles.is_none() {
+            return self.checks_start_loading();
+        }
         let jobs = self.checks_due(now);
         Task::batch(jobs.into_iter().map(|(pane, run, job)| {
             Task::perform(
@@ -247,9 +262,6 @@ impl App {
         }
         let lists = self.checks_lists(&settings, now);
         let rules = self.settings.broadcast.confirm_commands.clone();
-        if !settings.is_off() {
-            self.checks_load_profiles();
-        }
         // The socket folder, looked up once and only for a pane that needs it.
         let mut dir: Option<Option<std::path::PathBuf>> = None;
         let metrics = self.metrics;
@@ -313,23 +325,13 @@ impl App {
         jobs
     }
 
-    /// The checks of the Linux profile, for the switches in the settings.
-    pub(crate) fn checks_available(&mut self) -> Vec<(String, String)> {
-        self.checks_load_profiles();
-        self.checks
-            .profiles
-            .as_ref()
-            .map(|profiles| profiles.checks(SOD_PROFILE))
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(key, _)| checks::key_ok(key))
-            .map(|(key, label)| {
-                (
-                    key,
-                    crate::cleantext::one_line_max(&label, checks::MAX_LABEL_CHARS),
-                )
-            })
-            .collect()
+    /// The checks of the Linux profiles, for the switches in the settings: those of the loaded
+    /// profiles, or of the built-in ones before the first load.
+    pub(crate) fn checks_available(&self) -> Vec<(String, String)> {
+        match &self.checks.profiles {
+            Some(profiles) => sod_checks(profiles),
+            None => sod_checks(built_in()),
+        }
     }
 
     /// The saved host lists when `settings` names any (read again after [`LISTS_REUSE`]).
@@ -369,20 +371,32 @@ impl App {
             .any(|pane| pane.checks.shows() || pane.checks.running.is_some())
     }
 
-    /// Loads the profiles the first time they are needed; warnings become notices.
-    fn checks_load_profiles(&mut self) {
-        if self.checks.profiles.is_some() {
-            return;
+    /// Starts loading the profiles off the UI thread, once, while a host or list is opted in.
+    fn checks_start_loading(&mut self) -> Task<Message> {
+        if self.checks.loading || self.settings.checks.is_off() {
+            return Task::none();
         }
+        self.checks.loading = true;
         let user_dir = crate::hosts::files::config_file(PROFILE_DIR);
-        let (profiles, warnings) = Profiles::load(user_dir.as_deref());
+        Task::perform(
+            crate::updater::blocking(move || Profiles::load(user_dir.as_deref())),
+            |loaded| {
+                let (profiles, warnings) = loaded.unwrap_or_else(|_| Profiles::load(None));
+                Message::Checks(Msg::Loaded(Arc::new(profiles), warnings))
+            },
+        )
+    }
+
+    /// Keeps the loaded profiles; the warnings become notices.
+    fn checks_loaded(&mut self, profiles: Arc<Profiles>, warnings: &[String]) {
+        self.checks.loading = false;
         for warning in warnings.iter().take(5) {
             self.add_notice(fill(
                 tr("Connection check profiles: {warning}"),
                 &[("warning", &crate::cleantext::one_line_max(warning, 200))],
             ));
         }
-        self.checks.profiles = Some(Arc::new(profiles));
+        self.checks.profiles = Some(profiles);
     }
 
     /// The answer of a run: shown if the pane still waits for it.
@@ -441,6 +455,26 @@ pub(crate) fn with_badge<'a>(
     }
 }
 
+/// The built-in profiles alone (for the settings before the first load; quick to load).
+fn built_in() -> &'static Profiles {
+    static BUILT_IN: std::sync::OnceLock<Profiles> = std::sync::OnceLock::new();
+    BUILT_IN.get_or_init(|| Profiles::load(None).0)
+}
+
+/// The checks of every Linux profile, each key once (the first label), for the switches.
+pub(crate) fn sod_checks(profiles: &Profiles) -> Vec<(String, String)> {
+    let mut checks: Vec<(String, String)> = Vec::new();
+    for id in profiles.ids().iter().filter(|id| is_sod_profile(id)) {
+        for (key, label) in profiles.checks(id) {
+            if checks::key_ok(&key) && !checks.iter().any(|(k, _)| *k == key) {
+                let label = crate::cleantext::one_line_max(&label, checks::MAX_LABEL_CHARS);
+                checks.push((key, label));
+            }
+        }
+    }
+    checks
+}
+
 /// A run for `launch` from the state and settings (the profiles must be loaded).
 fn make_job(
     state: &State,
@@ -450,12 +484,13 @@ fn make_job(
     rules: &[String],
 ) -> Option<Job> {
     let profiles = state.profiles.clone()?;
-    #[cfg_attr(not(test), allow(unused_mut, reason = "the tests put the fake ssh in"))]
-    let mut target = checks::target(&launch).ok()?;
+    let target = checks::target(&launch).ok()?;
+    // Tests: the fake ssh instead of the real one.
     #[cfg(test)]
-    {
-        target.program = state.fake_ssh.as_ref()?.display().to_string();
-    }
+    let target = checks::Target {
+        program: state.fake_ssh.as_ref()?.display().to_string(),
+        ..target
+    };
     Some(Job {
         private: checks::private_words(&launch),
         target,
@@ -627,6 +662,11 @@ fn done_view<'a>(id: PaneId, shown: &'a Shown, at: &str, issue: bool) -> Vec<Ele
             );
         }
         parts.push(line.into());
+    }
+    if shown.undetected {
+        parts.push(overlay::hint(tr(
+            "The device was not recognised: a probe command was not run or gave no answer, so no check ran.",
+        )));
     }
     for note in &shown.refused {
         parts.push(overlay::hint(note.as_str()));

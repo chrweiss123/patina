@@ -99,4 +99,13 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "At most {count} characters, without control characters.",
         "Höchstens {count} Zeichen, ohne Steuerzeichen.",
     ),
+    // Checks without a result, and a device that was not recognised
+    ("Not run (see the note below).", "Nicht ausgeführt (siehe Hinweis unten)."),
+    ("No answer in time.", "Keine Antwort in der Zeit."),
+    ("No answer.", "Keine Antwort."),
+    ("No result.", "Kein Ergebnis."),
+    (
+        "The device was not recognised: a probe command was not run or gave no answer, so no check ran.",
+        "Das Gerät wurde nicht erkannt: ein Erkennungsbefehl lief nicht oder bekam keine Antwort, darum lief keine Prüfung.",
+    ),
 ];

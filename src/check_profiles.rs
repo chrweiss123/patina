@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 
 use crate::i18n::{fill, tr};
 
-pub use command::validate_command;
+pub use command::{validate_command, VYATTA_WRAPPER};
 pub use issue::enhancement_issue;
 
 use format::Profile;
@@ -96,17 +96,6 @@ pub struct Report {
     pub version: Option<String>,
     pub items: Vec<Item>,
     pub unsupported: Option<Unsupported>,
-}
-
-impl Report {
-    /// The status that needs the most attention (`Ok` for no items).
-    pub fn status(&self) -> Status {
-        self.items
-            .iter()
-            .map(|item| item.status)
-            .max_by_key(|status| status.rank())
-            .unwrap_or(Status::Ok)
-    }
 }
 
 /// What a command gave.
@@ -196,16 +185,17 @@ fn shown(text: &str) -> String {
         .map_or_else(|| text.to_owned(), |known| tr(known).to_owned())
 }
 
-/// The folder of the user's profiles: `check-profiles/` next to the config file.
-pub fn user_dir(config_file: &Path) -> PathBuf {
-    config_file.with_file_name("check-profiles")
-}
-
 /// The loaded profiles, in the order detection tries them.
 #[derive(Clone, Debug)]
 pub struct Profiles {
     list: Vec<Profile>,
 }
+
+// The runner shares the profiles with its worker threads.
+const _: () = {
+    const fn shared<T: Send + Sync>() {}
+    shared::<Profiles>();
+};
 
 impl Profiles {
     /// The built-in profiles and those in `user_dir` (`*.toml`; a file whose id is that of a
@@ -314,15 +304,23 @@ impl Profiles {
     /// that is certain. A profile that recognises the device but not a supported version gives
     /// `Unsupported` with the vendor and version.
     pub fn detect(&self, probe: &[(String, CommandOutput)]) -> Detected {
+        self.detect_so_far(probe).unwrap_or_else(|| {
+            Detected::Unsupported(Unsupported {
+                vendor: None,
+                version: None,
+                reason: tr("Not all probe commands were run.").to_owned(),
+            })
+        })
+    }
+
+    /// [`Profiles::detect`] for a runner that runs the probes one by one: `None` while a probe
+    /// that must be read first has not run yet (run the next one), otherwise the answer, which
+    /// later probes cannot change.
+    pub fn detect_so_far(&self, probe: &[(String, CommandOutput)]) -> Option<Detected> {
         for profile in &self.list {
-            let Some((_, output)) = probe.iter().find(|(command, _)| *command == profile.probe)
-            else {
-                return Detected::Unsupported(Unsupported {
-                    vendor: None,
-                    version: None,
-                    reason: tr("Not all probe commands were run.").to_owned(),
-                });
-            };
+            let (_, output) = probe
+                .iter()
+                .find(|(command, _)| *command == profile.probe)?;
             if output.timed_out {
                 continue;
             }
@@ -353,17 +351,17 @@ impl Profiles {
                     )),
                 };
                 if let Some(reason) = reason {
-                    return Detected::Unsupported(Unsupported {
+                    return Some(Detected::Unsupported(Unsupported {
                         vendor: Some(profile.vendor.clone()),
                         version,
                         reason,
-                    });
+                    }));
                 }
             }
-            return Detected::Profile {
+            return Some(Detected::Profile {
                 id: profile.id.clone(),
                 version,
-            };
+            });
         }
         let answered: Vec<&str> = probe
             .iter()
@@ -371,19 +369,19 @@ impl Profiles {
             .map(|(_, output)| crate::cleantext::cut_bytes(&output.stdout, MAX_PROBE_BYTES))
             .collect();
         if answered.is_empty() {
-            return Detected::Unsupported(Unsupported {
+            return Some(Detected::Unsupported(Unsupported {
                 vendor: None,
                 version: None,
                 reason: tr("The device did not answer the probe commands.").to_owned(),
-            });
+            }));
         }
         let vendor = answered.iter().find_map(|text| issue::guess_vendor(text));
         let version = vendor.and_then(|_| answered.iter().find_map(|text| guess_version(text)));
-        Detected::Unsupported(Unsupported {
+        Some(Detected::Unsupported(Unsupported {
             vendor: vendor.map(str::to_owned),
             version,
             reason: tr("No check profile recognises this device.").to_owned(),
-        })
+        }))
     }
 
     /// The checks of profile `id`: (key, label), for the settings.
@@ -394,6 +392,20 @@ impl Profiles {
                     .checks
                     .iter()
                     .map(|check| (check.key.clone(), shown(&check.label)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The checks of profile `id`: (key, command), so a runner can tell for each check what
+    /// became of its command.
+    pub fn check_commands(&self, id: &str) -> Vec<(String, String)> {
+        self.get(id)
+            .map(|profile| {
+                profile
+                    .checks
+                    .iter()
+                    .map(|check| (check.key.clone(), check.command.clone()))
                     .collect()
             })
             .unwrap_or_default()
