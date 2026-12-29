@@ -124,10 +124,8 @@ fn action(state: &State, op: u8, x: u8, y: u8) -> Action {
         },
         // Bindings and vouches: the rules only check their form; trust is the client's.
         15 => Action::Bind {
-            sig: patina_link::sign::Signature::from_bytes(
-                &[x; patina_link::sign::HYBRID_SIG_LEN],
-            )
-            .expect("length"),
+            sig: patina_link::sign::Signature::from_bytes(&[x; patina_link::sign::HYBRID_SIG_LEN])
+                .expect("length"),
         },
         16 => Action::Vouch {
             member: m(x),
