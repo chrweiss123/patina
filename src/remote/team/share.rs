@@ -642,6 +642,41 @@ impl Run<'_, '_> {
         Ok(())
     }
 
+    /// Vouches for the members recognised by their binding to one of this device's paired
+    /// devices (pairing with the 8-digit comparison is the end-to-end check), so members who
+    /// trust this device trust them too – the way the first Admin, made by code, becomes
+    /// trusted through its own paired devices. Nothing is wrapped here.
+    fn vouch_paired(&mut self) -> Result<()> {
+        let trust = self.trust();
+        let state = self.state()?;
+        let me = self.me();
+        let todo: Vec<(MemberId, patina_link::team::Hash)> = state
+            .members()
+            .iter()
+            .filter(|(id, _)| matches!(trust.of(id), Trust::Paired { .. }))
+            .filter_map(|(id, m)| {
+                let hash = storage_key_hash(m.storage_key.as_ref()?);
+                (m.vouches.get(&me) != Some(&hash)).then_some((*id, hash))
+            })
+            .collect();
+        for (member, hash) in todo {
+            self.act_if(
+                Action::Vouch {
+                    member,
+                    storage_key: hash,
+                },
+                |s| {
+                    s.member(&member).is_some_and(|m| {
+                        m.status == Status::Active
+                            && m.vouches.get(&me) != Some(&hash)
+                            && m.storage_key.as_ref().map(storage_key_hash) == Some(hash)
+                    })
+                },
+            )?;
+        }
+        Ok(())
+    }
+
     /// Publishes this device's binding (its device key's signature over this relay, its
     /// member id and its storage key) unless the log holds one that still verifies.
     fn bind(&mut self) -> Result<()> {
@@ -1106,7 +1141,7 @@ pub fn run(
         trust: None,
     };
     // This device's binding first, so its paired devices recognise it.
-    if let Err(e) = run.bind() {
+    if let Err(e) = run.bind().and_then(|()| run.vouch_paired()) {
         done.notice = Some((e.message(), true));
     }
     match run.op(work.op) {
