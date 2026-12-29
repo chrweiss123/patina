@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Recognising an ssh connection from a command line, for example the
-//! foreground process of a pane (`Session::foreground_command`).
+//! foreground process of a pane (`Session::foreground_command`), and any program
+//! that shows another computer (or a session Patina cannot look into) at all
+//! ([`is_remote_command`]).
 
 use std::path::Path;
 
@@ -64,6 +66,144 @@ pub fn ssh_destination(argv: &[String]) -> Option<(String, Option<String>)> {
         _ => return None,
     };
     validate_host(&destination).then(|| (destination, user.filter(|user| validate_user(user))))
+}
+
+/// Programs that show another computer, a container or a device, or a terminal session Patina
+/// cannot look into, whatever their arguments (recognised by file name).
+const REMOTE_PROGRAMS: &[&str] = &[
+    "abduco",
+    "autossh",
+    "byobu",
+    "cu",
+    "dbclient",
+    "distrobox-enter",
+    "dtach",
+    "et",
+    "lxc-attach",
+    "lxc-console",
+    "minicom",
+    "mosh",
+    "mosh-client",
+    "nsenter",
+    "picocom",
+    "rlogin",
+    "rsh",
+    "screen",
+    "slogin",
+    "ssh",
+    "sshpass",
+    "systemd-nspawn",
+    "telnet",
+    "tmux",
+    "toolbox",
+    "tsh",
+    "zellij",
+];
+
+/// Programs that show another computer or a container with one of these subcommands
+/// (`docker exec`, `kubectl exec`, `gcloud compute ssh`): any later argument counts.
+const REMOTE_SUBCOMMANDS: &[(&str, &[&str])] = &[
+    ("aws", &["start-session"]),
+    ("az", &["ssh"]),
+    ("distrobox", &["enter"]),
+    ("docker", &["attach", "exec", "run", "start"]),
+    ("flyctl", &["console", "ssh"]),
+    ("gcloud", &["ssh"]),
+    ("incus", &["console", "exec", "shell"]),
+    ("kubectl", &["attach", "debug", "exec", "run"]),
+    ("limactl", &["shell"]),
+    ("lxc", &["console", "exec", "shell"]),
+    ("machinectl", &["login", "shell"]),
+    ("multipass", &["exec", "shell"]),
+    ("nerdctl", &["attach", "exec", "run", "start"]),
+    ("oc", &["attach", "debug", "exec", "rsh", "run"]),
+    ("podman", &["attach", "exec", "run", "start"]),
+    ("vagrant", &["ssh"]),
+    ("virsh", &["console"]),
+];
+
+/// Programs that run another one (an interpreter running a script such as `mosh`, `sudo`,
+/// `timeout`): any later argument that names a remote program counts.
+const WRAPPERS: &[&str] = &[
+    "bash",
+    "chrt",
+    "dash",
+    "doas",
+    "env",
+    "firejail",
+    "flatpak-spawn",
+    "ionice",
+    "nice",
+    "nohup",
+    "perl",
+    "proxychains",
+    "proxychains4",
+    "python",
+    "python3",
+    "ruby",
+    "script",
+    "sh",
+    "stdbuf",
+    "sudo",
+    "taskset",
+    "time",
+    "timeout",
+    "torsocks",
+    "tsocks",
+    "unbuffer",
+    "waypipe",
+    "watch",
+    "zsh",
+];
+
+/// Most arguments looked at after a wrapper.
+const MAX_WRAPPED_ARGS: usize = 64;
+
+/// The file name of a program as it shows in a command line (`/usr/bin/ssh` is `ssh`, a login
+/// shell's `-bash` is `bash`).
+fn program_name(arg: &str) -> &str {
+    let name = arg.rsplit('/').next().unwrap_or(arg);
+    name.strip_prefix('-').unwrap_or(name)
+}
+
+/// Whether the program `name` with the arguments `rest` shows another computer.
+fn names_remote(name: &str, rest: &[String]) -> bool {
+    if REMOTE_PROGRAMS.contains(&name) {
+        return true;
+    }
+    REMOTE_SUBCOMMANDS
+        .iter()
+        .find(|(program, _)| *program == name)
+        .is_some_and(|(_, subcommands)| {
+            rest.iter()
+                .take(MAX_WRAPPED_ARGS)
+                .any(|arg| subcommands.contains(&arg.as_str()))
+        })
+}
+
+/// Whether the command line `argv` (a foreground process of a pane) shows another computer, a
+/// container or a device, or a terminal session Patina cannot look into (`ssh`, `mosh`,
+/// `mosh-client`, `et`, `telnet`, `docker exec`, `kubectl exec`, `lxc exec`, `tmux`, also when
+/// started by `sudo`, `sshpass`, `timeout`, or an interpreter running a script). What it shows is
+/// then not this computer's files: file links and reported folders are not taken as local. The
+/// list errs on the side of "remote": a wrapper with a remote program anywhere in its arguments
+/// counts.
+pub fn is_remote_command(argv: &[String]) -> bool {
+    let Some(first) = argv.first() else {
+        return false;
+    };
+    let name = program_name(first);
+    if names_remote(name, &argv[1..]) {
+        return true;
+    }
+    if !WRAPPERS.contains(&name) {
+        return false;
+    }
+    let wrapped = &argv[1..argv.len().min(MAX_WRAPPED_ARGS + 1)];
+    wrapped
+        .iter()
+        .enumerate()
+        .any(|(i, arg)| names_remote(program_name(arg), &wrapped[i + 1..]))
 }
 
 /// Splits `user@host` at the last `@` (as ssh does) and `ssh://` URIs.
@@ -363,6 +503,99 @@ mod tests {
         assert_eq!(dest("tsh ssh"), None);
         assert_eq!(dest("tsh"), None);
         assert_eq!(dest("tsh ssh -- -node1"), None);
+    }
+
+    fn remote(line: &str) -> bool {
+        let argv: Vec<String> = line.split(' ').map(str::to_owned).collect();
+        is_remote_command(&argv)
+    }
+
+    #[test]
+    fn remote_programs_are_recognised() {
+        for line in [
+            "ssh web01",
+            "/usr/bin/ssh -G web01",
+            "tsh ssh node1",
+            "mosh web01",
+            "mosh-client -# web01 | 10.0.0.1 60001",
+            "/usr/bin/perl /usr/bin/mosh web01",
+            "et web01:8080",
+            "autossh -M 0 web01",
+            "sshpass -p x ssh web01",
+            "sshpass -e ssh web01",
+            "telnet 10.0.0.1",
+            "docker exec -it c sh",
+            "docker compose exec web bash",
+            "docker run --rm -it alpine",
+            "podman exec -it c sh",
+            "podman run -it fedora",
+            "nerdctl exec c sh",
+            "kubectl exec -it pod -- sh",
+            "kubectl -n prod exec -it pod -- bash",
+            "oc rsh pod",
+            "lxc exec c -- bash",
+            "incus shell c",
+            "gcloud compute ssh vm1",
+            "aws ssm start-session --target i-1",
+            "vagrant ssh",
+            "virsh console vm",
+            "machinectl shell box",
+            "toolbox enter",
+            "distrobox enter box",
+            "tmux attach",
+            "screen -r",
+            "zellij",
+            "picocom /dev/ttyUSB0",
+            "sudo ssh web01",
+            "sudo -u deploy kubectl exec pod -- sh",
+            "timeout 60 ssh web01",
+            "env TERM=xterm ssh web01",
+            "nice -n 5 mosh web01",
+            "waypipe ssh web01 app",
+            "-ssh web01",
+        ] {
+            assert!(remote(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn local_programs_are_not_remote() {
+        for line in [
+            "bash",
+            "-bash",
+            "/bin/zsh -l",
+            "vim notes.txt",
+            "less ssh.log",
+            "ls ssh",
+            "docker ps",
+            "docker images",
+            "kubectl get pods",
+            "kubectl logs pod",
+            "podman build .",
+            "lxc list",
+            "gcloud config list",
+            "sshd -D",
+            "ssh-keygen -t ed25519",
+            "sudo apt update",
+            "timeout 5 sleep 10",
+            "python3 manage.py runserver",
+            "",
+        ] {
+            assert!(!remote(line), "{line}");
+        }
+        assert!(!is_remote_command(&[]));
+    }
+
+    #[test]
+    fn long_wrapped_command_lines_are_bounded() {
+        let mut argv = vec!["sudo".to_owned()];
+        argv.extend(std::iter::repeat_n("docker".to_owned(), 10_000));
+        assert!(!is_remote_command(&argv));
+        argv.push("ssh".to_owned());
+        // Past the bound: not looked at.
+        assert!(!is_remote_command(&argv));
+        let near = ["sudo", "x", "ssh", "web01"].map(str::to_owned);
+        assert!(is_remote_command(&near));
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use alacritty_terminal::event::{Event, EventListener, Notify, OnResize, WindowSize};
@@ -147,7 +147,10 @@ pub struct Signals {
     /// The pane's progress (see `progress.rs`) and whether it changed since the GUI looked.
     progress: Mutex<(Option<crate::progress::Progress>, bool)>,
     /// The folder the shell reported last (`OSC 7`, see `osc7.rs`).
-    cwd: Mutex<Option<crate::osc7::Cwd>>,
+    cwd: Mutex<Option<crate::osc7::Reported>>,
+    /// The session's own process (the shell), once started; [`NO_PROCESS`] before and for a
+    /// session without one. Tells whether a report came while the shell was in front.
+    shell_pid: AtomicU32,
     /// A title change the GUI has not taken yet (`Some(None)`: the title was reset). While one
     /// waits, newer changes replace it without another event (see `Session::take_title`).
     title: Mutex<Option<Option<String>>>,
@@ -218,13 +221,19 @@ impl Listener {
     }
 
     /// The shell reported its folder: kept for the GUI, which looks when it needs it (the file
-    /// browser's following, see `files_follow.rs`), so no event.
+    /// browser's following, see `files_follow.rs`), so no event. Kept with whether the shell
+    /// itself was in front of the terminal ([`shell_leads`]): a folder reported while ssh, mosh
+    /// or any other program runs in the shell (or in a replay of kept output) replaces the last
+    /// one but is never taken for a folder of this computer, also after that program ended.
     pub fn report_cwd(&self, cwd: crate::osc7::Cwd) {
+        let pid = self.signals.shell_pid.load(Ordering::Acquire);
+        let from_shell = !self.replaying() && shell_leads(pid);
         *self
             .signals
             .cwd
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(cwd);
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some(crate::osc7::Reported { cwd, from_shell });
     }
 
     /// `len` bytes of input were written to the PTY (see `tap::TapWriter`).
@@ -580,6 +589,7 @@ impl Session {
         } = started;
         images.set_child(child_pid);
         images.set_cell(cell.0, cell.1);
+        signals.shell_pid.store(child_pid, Ordering::Release);
 
         let blocks = blocks::shared();
         blocks::lock(&blocks).set_scrollback(scrollback_lines);
@@ -1298,6 +1308,28 @@ impl Session {
         (group > 0).then_some(group == shell)
     }
 
+    /// Whether what is in front of the PTY may show another computer: `false` only while the
+    /// session's own process (the shell) is in front, or the programs in front can be read and
+    /// none of them is a remote one (`hosts::is_remote_command`: ssh, mosh, et, telnet,
+    /// `docker exec`, `kubectl exec`, tmux …). Without a process, or when the foreground
+    /// cannot be read, it fails closed (`true`).
+    pub fn foreground_remote(&self) -> bool {
+        let Some(io) = self.io.as_ref() else {
+            return true;
+        };
+        if io.child_pid == NO_PROCESS {
+            return true;
+        }
+        if self.shell_in_front() == Some(true) {
+            return false;
+        }
+        let argvs = foreground_argvs(io.child_pid);
+        argvs.is_empty()
+            || argvs
+                .iter()
+                .any(|argv| crate::hosts::is_remote_command(argv))
+    }
+
     /// The foreground process group of the PTY when it is not the session's own process (a
     /// command the shell runs, such as `sleep` in the shell), with the command lines of its
     /// members, leader first (as [`foreground_argvs`], for this group). `None` when the shell
@@ -1331,8 +1363,8 @@ impl Session {
     }
 
     /// The folder the shell reported last with `OSC 7`, if it ever did (untrusted, like all
-    /// output: see `osc7.rs`).
-    pub fn reported_cwd(&self) -> Option<crate::osc7::Cwd> {
+    /// output: see `osc7.rs`), and whether the shell itself was in front then.
+    pub fn reported_cwd(&self) -> Option<crate::osc7::Reported> {
         self.signals
             .cwd
             .lock()
@@ -1341,13 +1373,15 @@ impl Session {
     }
 
     #[cfg(test)]
-    /// Tests: the shell reported `cwd` with OSC 7.
-    pub fn report_cwd_for_test(&self, cwd: crate::osc7::Cwd) {
+    /// Tests: `cwd` was reported with OSC 7, by the shell itself in front (`from_shell`) or
+    /// by a program run in it.
+    pub fn report_cwd_for_test(&self, cwd: crate::osc7::Cwd, from_shell: bool) {
         *self
             .signals
             .cwd
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(cwd);
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some(crate::osc7::Reported { cwd, from_shell });
     }
 
     /// Forgets the progress (the command ended, or the extra was switched off).
@@ -1925,6 +1959,16 @@ fn stat_pgrp(stat: &str) -> Option<u32> {
     let rest = &stat[stat.rfind(')')? + 1..];
     // After the name: state ppid pgrp ...
     rest.split_whitespace().nth(2)?.parse().ok()
+}
+
+/// Whether the process `pid` (a session's shell) is the foreground process group of its
+/// terminal, read from `/proc/<pid>/stat`; `false` for [`NO_PROCESS`] or when it cannot be read.
+fn shell_leads(pid: u32) -> bool {
+    pid != NO_PROCESS
+        && std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|stat| foreground_pgid(&stat))
+            == Some(pid)
 }
 
 /// The `tpgid` field (foreground process group of the controlling terminal) of a
@@ -3368,6 +3412,84 @@ mod foreground_tests {
         assert!(split_cmdline(b"").is_empty());
         assert!(split_cmdline(b"\0").is_empty());
         assert_eq!(split_cmdline(b"a\xff\0"), ["a\u{fffd}"]);
+    }
+
+    fn running_shell() -> Session {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize {
+            columns: 80,
+            lines: 24,
+        };
+        Session::new(
+            1,
+            Some(crate::test_env::shell()),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .unwrap()
+    }
+
+    /// Waits up to five seconds for `done`.
+    fn wait_for(mut done: impl FnMut() -> bool) -> bool {
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            if done() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        done()
+    }
+
+    #[test]
+    fn a_folder_is_trusted_only_when_the_shell_itself_reported_it() {
+        let session = running_shell();
+        let reported = |path: &str| {
+            session
+                .reported_cwd()
+                .filter(|report| report.cwd.path == path)
+        };
+        // The shell's own printf (a builtin): the shell is in front.
+        session.write(b"printf '\\033]7;file:///from-shell\\007'\n".as_slice());
+        assert!(wait_for(|| reported("/from-shell").is_some()));
+        assert!(reported("/from-shell").unwrap().from_shell);
+        // A program run from the shell (as ssh would be) reports: kept, but not trusted.
+        session.write(b"sh -c 'printf \"\\033]7;file:///from-child\\007\"; sleep 2'\n".as_slice());
+        assert!(wait_for(|| reported("/from-child").is_some()));
+        assert!(!reported("/from-child").unwrap().from_shell);
+    }
+
+    #[test]
+    fn remote_programs_in_front_are_told_apart_from_local_ones() {
+        let dir = crate::test_dir::TempDir::sub("foreground-remote");
+        // Stands in for mosh's client: the name is what counts.
+        let program = dir.join("mosh-client");
+        std::fs::write(&program, "sleep 30\n").unwrap();
+        let session = running_shell();
+        assert!(wait_for(|| session.shell_in_front() == Some(true)));
+        assert!(!session.foreground_remote());
+        // A local program in front: not remote.
+        session.write(b"sleep 30\n".as_slice());
+        assert!(wait_for(|| session.shell_in_front() == Some(false)));
+        assert!(!session.foreground_remote());
+        session.write(b"\x03".as_slice());
+        assert!(wait_for(|| session.shell_in_front() == Some(true)));
+        // A remote one (run by an interpreter, as mosh is): remote.
+        session.write(format!("sh {}\n", program.display()).into_bytes());
+        assert!(wait_for(|| session.foreground_remote()));
+        session.write(b"\x03".as_slice());
+        assert!(wait_for(|| !session.foreground_remote()));
+        // Without a process: never taken for local.
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize {
+            columns: 80,
+            lines: 24,
+        };
+        let idle = Session::idle(1, size, (8, 16), tx, TermOptions::default());
+        assert!(idle.foreground_remote());
     }
 
     #[test]

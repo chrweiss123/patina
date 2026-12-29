@@ -76,7 +76,9 @@ fn ticks() -> impl iced::futures::Stream<Item = Message> {
 
 impl Pane {
     /// Whether the pane's shell runs on this computer and shows its own folder: not a host pane,
-    /// tmux pane or tunnel console, no ssh/tsh in the foreground, no prompt of another host.
+    /// tmux pane or tunnel console, no prompt of another host, and the shell itself or only
+    /// local programs in the foreground (no ssh, mosh, et, telnet, `docker exec`, `kubectl
+    /// exec` …, see `Session::foreground_remote`; when that cannot be told, not local).
     pub(crate) fn shows_local_folder(&self) -> bool {
         self.is_local_shell()
             && self.host.is_none()
@@ -84,7 +86,7 @@ impl Pane {
             && !self.session.is_virtual()
             && self.status.is_running()
             && self.prompt_remote_host().is_none()
-            && self.foreground_connection().is_none()
+            && !self.session.foreground_remote()
     }
 
     /// The pane's Git info, while there is one to show.

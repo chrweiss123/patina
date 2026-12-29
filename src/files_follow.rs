@@ -4,9 +4,13 @@
 //! While the panel is open in a window, a timer looks every [`TICK`] at the focused pane of
 //! that window and works out the folder it is in ([`target`]):
 //!
-//! - a local shell (no host pane, no ssh/tsh in the foreground, no prompt of another host, see
-//!   `git_app.rs`): the folder its shell reported last with OSC 7 (see `osc7.rs`) when that
-//!   names this computer, else the shell's folder as the kernel knows it (`/proc/<pid>/cwd`);
+//! - a local shell (no host pane, only the shell or local programs in the foreground, no prompt
+//!   of another host, see `git_app.rs`): the shell's folder as the kernel knows it
+//!   (`/proc/<pid>/cwd`), or the folder its shell reported last with OSC 7 (see `osc7.rs`)
+//!   when that names this computer, was reported while the shell itself was in front (not
+//!   ssh, mosh or any other program run from it: a folder an ssh session reported is never
+//!   taken for a local one, also after the session ended), and is the kernel's folder under
+//!   another name (a link); that last check runs with the listing, off the UI thread;
 //! - an ssh host pane: the folder reported with OSC 7, only when the host in it is the pane's
 //!   own host. The host connected to is always the pane's (the user opened it), never one
 //!   from the report: terminal output is untrusted.
@@ -15,7 +19,9 @@
 //! only while the panel is connected to that host (it never connects by itself). Nothing
 //! happens while the user is in the middle of something in the panel (a question, a new name,
 //! a copy, a preview, a listing under way); the change is taken once that is over. Moving
-//! around in the panel by hand is not undone: the panel only follows a change.
+//! around in the panel by hand is not undone: the panel only follows a change. A folder that
+//! cannot be listed (gone, no access) leaves the panel where it is. Following changes only the
+//! folder shown: downloads still go to the local folder the user opened last.
 
 use std::time::Duration;
 
@@ -23,7 +29,7 @@ use iced::{Subscription, Task};
 
 use crate::connection::Launch;
 use crate::hosts::Connect;
-use crate::osc7::{self, Cwd};
+use crate::osc7::{self, Reported};
 use crate::session::PaneId;
 use crate::sidebar::Panel;
 use crate::{App, Message};
@@ -37,6 +43,9 @@ pub struct Target {
     pub pane: PaneId,
     pub launch: Option<Launch>,
     pub dir: String,
+    /// For a local folder the shell reported: the kernel's folder of the shell, shown instead
+    /// unless `dir` is the same folder ([`same_folder`]).
+    pub kernel: Option<String>,
 }
 
 /// What the panel followed last (per window).
@@ -53,11 +62,11 @@ pub struct PaneView<'a> {
     /// Whether it is a local shell that shows its own folder (see `git_app.rs`).
     pub local_shell: bool,
     /// The folder its shell reported last with OSC 7.
-    pub reported: Option<&'a Cwd>,
+    pub reported: Option<&'a Reported>,
 }
 
 /// The folder of the pane `view` (`kernel`: the local shell's folder as the kernel knows it,
-/// asked only when needed), or `None` if it has none to follow.
+/// asked only for a local shell), or `None` if it has none to follow.
 pub fn target(
     view: &PaneView<'_>,
     local_hostname: &str,
@@ -65,7 +74,7 @@ pub fn target(
 ) -> Option<Target> {
     if let Some(launch) = view.launch {
         // A host pane: only what its own host reports.
-        let cwd = view.reported?;
+        let cwd = &view.reported?.cwd;
         if launch.connect != Connect::Ssh || !osc7::same_host(&cwd.host, &launch.host) {
             return None;
         }
@@ -73,20 +82,55 @@ pub fn target(
             pane: view.id,
             launch: Some(launch.clone()),
             dir: cwd.path.clone(),
+            kernel: None,
         });
     }
     if !view.local_shell {
         return None;
     }
-    let dir = match view.reported {
-        Some(cwd) if cwd.is_local(local_hostname) => cwd.path.clone(),
-        _ => kernel()?,
+    // Without the kernel's folder (the shell is gone) a report is not taken either.
+    let kernel = kernel()?;
+    let (dir, kernel) = match view.reported {
+        Some(report)
+            if report.from_shell
+                && report.cwd.is_local(local_hostname)
+                && report.cwd.path != kernel =>
+        {
+            (report.cwd.path.clone(), Some(kernel))
+        }
+        _ => (kernel, None),
     };
     Some(Target {
         pane: view.id,
         launch: None,
         dir,
+        kernel,
     })
+}
+
+/// Whether the local folders `reported` and `kernel` are the same folder (one is a link to the
+/// other, or they are spelt alike). Touches the file system: only on the panel's threads.
+pub fn same_folder(reported: &str, kernel: &str) -> bool {
+    if reported == kernel {
+        return true;
+    }
+    match (
+        std::fs::canonicalize(reported),
+        std::fs::canonicalize(kernel),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// The local folder to list for `dir` (a folder reported by the shell, `kernel` the kernel's
+/// folder of that shell): `dir` if it is the kernel's folder under another name, else the
+/// kernel's. On the panel's threads (see [`same_folder`]).
+pub fn checked_dir(dir: String, kernel: Option<String>) -> String {
+    match kernel {
+        Some(kernel) if !same_folder(&dir, &kernel) => kernel,
+        _ => dir,
+    }
 }
 
 /// Whether the panel shows `target` now: it is new (another folder or another pane than the
@@ -155,9 +199,9 @@ impl App {
                 .working_directory()
                 .and_then(|path| path.to_str().map(str::to_owned))
         };
-        let target = target(&view, crate::snippet_scope::local_hostname(), kernel)
-            // A local folder that is not there (any more) is not shown.
-            .filter(|target| target.launch.is_some() || std::path::Path::new(&target.dir).is_dir());
+        // Whether a local folder is there (and is the shell's) is found out off the UI thread,
+        // with the listing (see `files_show`): no file system access here.
+        let target = target(&view, crate::snippet_scope::local_hostname(), kernel);
         let state = &self.w.files;
         let busy = state.follow_busy();
         let connected = target
@@ -169,7 +213,7 @@ impl App {
         let shown = show.then(|| follow.last.clone()).flatten();
         self.w.files.follow = follow;
         match shown {
-            Some(target) => self.files_show(target.launch, target.dir),
+            Some(target) => self.files_show(target.launch, target.dir, target.kernel),
             None => Task::none(),
         }
     }
@@ -178,6 +222,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::osc7::Cwd;
 
     fn launch(host: &str, connect: Connect) -> Launch {
         Launch {
@@ -187,17 +232,29 @@ mod tests {
         }
     }
 
-    fn cwd(host: &str, path: &str) -> Cwd {
-        Cwd {
-            host: host.to_owned(),
-            path: path.to_owned(),
+    /// A report the shell itself made (in front of the terminal).
+    fn cwd(host: &str, path: &str) -> Reported {
+        Reported {
+            cwd: Cwd {
+                host: host.to_owned(),
+                path: path.to_owned(),
+            },
+            from_shell: true,
+        }
+    }
+
+    /// A report made while another program (ssh, mosh …) was in front.
+    fn foreign(host: &str, path: &str) -> Reported {
+        Reported {
+            from_shell: false,
+            ..cwd(host, path)
         }
     }
 
     fn view<'a>(
         launch: Option<&'a Launch>,
         local_shell: bool,
-        reported: Option<&'a Cwd>,
+        reported: Option<&'a Reported>,
     ) -> PaneView<'a> {
         PaneView {
             id: 7,
@@ -212,6 +269,14 @@ mod tests {
             pane: 7,
             launch: None,
             dir: dir.to_owned(),
+            kernel: None,
+        })
+    }
+
+    fn checked(dir: &str, kernel: &str) -> Option<Target> {
+        Some(Target {
+            kernel: Some(kernel.to_owned()),
+            ..local(dir)?
         })
     }
 
@@ -221,12 +286,18 @@ mod tests {
         let here = cwd("box", "/from/osc7");
         assert_eq!(
             target(&view(None, true, Some(&here)), "box", kernel),
-            local("/from/osc7")
+            checked("/from/osc7", "/from/kernel")
         );
         let unnamed = cwd("", "/x");
         assert_eq!(
             target(&view(None, true, Some(&unnamed)), "box", kernel),
-            local("/x")
+            checked("/x", "/from/kernel")
+        );
+        // The report names the kernel's folder: nothing to check.
+        let same = cwd("box", "/from/kernel");
+        assert_eq!(
+            target(&view(None, true, Some(&same)), "box", kernel),
+            local("/from/kernel")
         );
         // No report, or one of another host (an ssh typed in it): the kernel's view.
         assert_eq!(
@@ -239,9 +310,57 @@ mod tests {
             local("/from/kernel")
         );
         assert_eq!(target(&view(None, true, None), "box", || None), None);
+        // Without the kernel's folder a report is not taken either.
+        assert_eq!(target(&view(None, true, Some(&here)), "box", || None), None);
         // Not a local shell that shows its folder (ssh in the foreground, a tunnel console):
         // nothing, whatever it reported.
         assert_eq!(target(&view(None, false, Some(&here)), "box", kernel), None);
+    }
+
+    #[test]
+    fn a_folder_reported_while_ssh_ran_is_never_taken_as_local() {
+        // `ssh evil` in a local pane; the remote reports a local-looking folder (no host, or
+        // `localhost`, or this computer's name); the user leaves ssh. The shell's own folder
+        // is followed, not the report, until the shell itself reports again.
+        let kernel = || Some("/home/ann".to_owned());
+        for spoofed in [
+            foreign("", "/home/ann/.ssh"),
+            foreign("localhost", "/home/ann/.ssh"),
+            foreign("box", "/home/ann/.ssh"),
+        ] {
+            assert_eq!(
+                target(&view(None, true, Some(&spoofed)), "box", kernel),
+                local("/home/ann"),
+                "{spoofed:?}"
+            );
+        }
+        let own = cwd("", "/home/ann/src");
+        assert_eq!(
+            target(&view(None, true, Some(&own)), "box", kernel),
+            checked("/home/ann/src", "/home/ann")
+        );
+    }
+
+    #[test]
+    fn a_reported_folder_is_shown_only_when_it_is_the_shells() {
+        let dir = crate::test_dir::TempDir::sub("files-follow-same");
+        let real = dir.join("real");
+        let other = dir.join("other");
+        std::fs::create_dir(&real).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let text = |path: &std::path::Path| path.display().to_string();
+        // A link to the kernel's folder: the shell's own name for it is shown.
+        assert_eq!(checked_dir(text(&link), Some(text(&real))), text(&link));
+        // Another folder, or one that is not there: the kernel's.
+        assert_eq!(checked_dir(text(&other), Some(text(&real))), text(&real));
+        let gone = dir.join("gone");
+        assert_eq!(checked_dir(text(&gone), Some(text(&real))), text(&real));
+        // Nothing to check (the kernel's folder itself, a host's folder): as it is.
+        assert_eq!(checked_dir(text(&gone), None), text(&gone));
+        assert!(same_folder("/x/y", "/x/y"));
+        assert!(!same_folder(&text(&gone), &text(&gone.join("x"))));
     }
 
     #[test]
@@ -254,6 +373,7 @@ mod tests {
                 pane: 7,
                 launch: Some(web.clone()),
                 dir: "/var/log".to_owned(),
+                kernel: None,
             })
         );
         // Another host (a hop to a third host), no host, this computer, no report: nothing;
@@ -272,6 +392,13 @@ mod tests {
             );
         }
         assert_eq!(target(&view(Some(&web), true, None), "box", never), None);
+        // A full name of another domain with the same first label is another host.
+        let fqdn = launch("web1.example.org", Connect::Ssh);
+        let lookalike = cwd("web1.evil.example", "/");
+        assert_eq!(
+            target(&view(Some(&fqdn), false, Some(&lookalike)), "box", never),
+            None
+        );
         // tsh hosts are not offered by the file browser.
         let tsh = launch("web1", Connect::Tsh);
         assert_eq!(
@@ -295,6 +422,7 @@ mod tests {
             pane: 8,
             launch: None,
             dir: "/b".to_owned(),
+            kernel: None,
         });
         assert!(decide(&mut follow, other_pane, false, false));
         // A pane without a folder to follow changes nothing.
@@ -308,6 +436,7 @@ mod tests {
             pane: 7,
             launch: Some(launch("web1", Connect::Ssh)),
             dir: "/srv".to_owned(),
+            kernel: None,
         });
         assert!(!decide(&mut follow, remote.clone(), false, false));
         // Not remembered: once the user opens that host in the panel, it follows.
