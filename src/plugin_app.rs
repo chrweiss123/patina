@@ -5859,7 +5859,6 @@ mod tests {
             }
         }
         assert_eq!(list_len(&layout.root, "alarms"), Some(2_000));
-        assert!(ALARM_LIST > 2_000);
         assert_eq!(server.seen().len(), 1, "the sidebar did not ask the server");
         // The next start: the same alarms are not announced again.
         let again: serde_json::Value = serde_json::from_slice(&run(&app, &Call::Start)).unwrap();

@@ -1029,9 +1029,10 @@ impl Node {
         self
     }
 
+    /// A monospaced text (not for a `since`).
     pub fn mono(mut self) -> Self {
-        if let Some(style) = self.style() {
-            style.mono = true;
+        if let Kind::Text(text) = &mut self.kind {
+            text.style.mono = true;
         }
         self
     }
@@ -1043,9 +1044,10 @@ impl Node {
         self
     }
 
+    /// A large text (not for a `since`).
     pub fn large(mut self) -> Self {
-        if let Some(style) = self.style() {
-            style.large = true;
+        if let Kind::Text(text) = &mut self.kind {
+            text.style.large = true;
         }
         self
     }
@@ -1427,7 +1429,12 @@ mod tests {
                    "variant": "ghost", "color": "dim", "disabled": true})
         );
         assert_eq!(
-            js(&Node::since(1_767_225_600).prefix("updated ").dim().small()),
+            js(&Node::since(1_767_225_600)
+                .prefix("updated ")
+                .dim()
+                .small()
+                .mono()
+                .large()),
             json!({"type": "since", "at": 1_767_225_600, "prefix": "updated ", "dim": true, "small": true})
         );
         assert_eq!(
