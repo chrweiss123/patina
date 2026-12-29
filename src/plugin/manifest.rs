@@ -27,10 +27,10 @@ use super::{valid_name, Right};
 use crate::config::{parse_line, scan_array, Line, Value};
 use crate::i18n::{fill, tr, Lang};
 
-/// The newest plugin API this version speaks (1 to 4 are read; API 3 adds the features of
-/// Patina 2.0.0, each gated with `api >= 3`, API 4 those of 2.2.0, gated with `api >= 4`, while
-/// older plugins run unchanged).
-pub const API: u32 = 4;
+/// The newest plugin API this version speaks (1 to 5 are read; API 3 adds the features of
+/// Patina 2.0.0, each gated with `api >= 3`, API 4 those of 2.2.0, gated with `api >= 4`, API 5
+/// the layout of 2.3.1, gated with `api >= 5`, while older plugins run unchanged).
+pub const API: u32 = 5;
 pub const MAX_TITLE: usize = 60;
 pub const MAX_AUTHOR: usize = 80;
 pub const MAX_DESCRIPTION: usize = 200;
@@ -1409,7 +1409,7 @@ title_de = "Auswahl an das nächste Pane senden"
     #[test]
     fn anything_wrong_refuses_the_manifest() {
         let cases: &[(&str, &str)] = &[
-            ("api = 1", "api = 5"),
+            ("api = 1", "api = 6"),
             ("api = 1", "api = 0"),
             ("api = 1", "api = \"1\""),
             ("api = 1\n", ""),
@@ -1692,8 +1692,8 @@ title = "Alarms"
             "API 3 is this one"
         );
         assert_eq!(
-            parse(&GOOD.replace("api = 1", "api = 5")),
-            Err(ManifestError::NewerApi(5))
+            parse(&GOOD.replace("api = 1", "api = 6")),
+            Err(ManifestError::NewerApi(6))
         );
         let err = parse(&GOOD.replace("\"pane.send\"", "\"pane.read\"")).unwrap_err();
         assert_eq!(err, ManifestError::UnknownRight("pane.read".into()));

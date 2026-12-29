@@ -333,7 +333,7 @@ pub struct ItemRef {
 }
 
 /// What the user did in a layout (the `event` of a `panel` call).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LayoutEvent {
     /// A button, a chip, a tile or badge with an id, or an item of a list without `expand`.
     Click { id: String, item: Option<ItemRef> },
@@ -351,4 +351,30 @@ pub enum LayoutEvent {
         item: Option<ItemRef>,
         open: bool,
     },
+}
+
+impl LayoutEvent {
+    /// The event as the plugin reads it.
+    pub fn to_json(&self) -> Value {
+        Value::Null
+    }
+
+    /// Whether the user started it on purpose (a click or a remove).
+    pub fn user_started(&self) -> bool {
+        false
+    }
+
+    /// Whether this event replaces `older` while that one waits (a newer change of the same
+    /// input, a newer toggle of the same section or item).
+    pub fn replaces(&self, older: &LayoutEvent) -> bool {
+        let _ = older;
+        false
+    }
+}
+
+/// Applies `patches` to `layout`, all or nothing: on an error the layout stays as it was. The
+/// tree rules and limits are checked again afterwards.
+pub fn apply(layout: &mut Layout, patches: Vec<Patch>) -> Result<(), String> {
+    let _ = (layout, patches);
+    Err("updates are not read yet".to_owned())
 }

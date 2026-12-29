@@ -29,7 +29,7 @@ use std::fmt;
 use serde_json::{Map, Value};
 
 use super::api::{OutputError, MAX_SEND};
-use super::{display, form};
+use super::{display, form, layout};
 use crate::hosts::{self, Connect};
 use crate::i18n::{fill, tr};
 
@@ -516,6 +516,9 @@ pub enum PanelAction {
 pub struct Answer {
     /// `None`: the sidebar keeps what it shows.
     pub tree: Option<Tree>,
+    /// A layout tree or updates to it (API 5); never together with `tree`.
+    #[allow(dead_code, reason = "P30 skeleton: the layout parser and view use it")]
+    pub layout: Option<layout::Change>,
     pub actions: Vec<PanelAction>,
 }
 
@@ -612,7 +615,11 @@ pub fn parse_answer(bytes: &[u8], api: u32) -> Result<Answer, OutputError> {
             _ => {}
         }
     }
-    Ok(Answer { tree, actions })
+    Ok(Answer {
+        tree,
+        layout: None,
+        actions,
+    })
 }
 
 /// Reads the `panel` of an answer of a plugin of API `api` (the fuzz target reads trees here
@@ -1438,6 +1445,9 @@ pub enum Event {
     Filter { table: String, text: String },
     /// An event of a form (`form.rs` builds it).
     Form(Value),
+    /// What the user did in a layout tree (API 5).
+    #[allow(dead_code, reason = "P30 skeleton: the layout view sends it")]
+    Layout(layout::LayoutEvent),
 }
 
 impl Event {
@@ -1456,6 +1466,7 @@ impl Event {
                 serde_json::json!({"event": "filter", "table": table, "text": text})
             }
             Event::Form(value) => value.clone(),
+            Event::Layout(event) => event.to_json(),
         }
     }
 
@@ -1467,6 +1478,7 @@ impl Event {
             Event::Open | Event::Click { .. } | Event::RowAction { .. } => true,
             Event::Select { .. } | Event::Filter { .. } => false,
             Event::Form(value) => value.get("event") == Some(&Value::from("form_submit")),
+            Event::Layout(event) => event.user_started(),
         }
     }
 
@@ -1488,6 +1500,7 @@ impl Event {
                     && b.get("event") == a.get("event")
                     && a.get("form") == b.get("form")
             }
+            (Event::Layout(a), Event::Layout(b)) => a.replaces(b),
             _ => false,
         }
     }
