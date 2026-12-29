@@ -57,6 +57,8 @@ pub enum Request {
     Copy(String, String),
     /// The items of a library are shown: the own items for "Add to library" are needed.
     Expanded,
+    /// Something for the "Relay library" sections (`remote/team/share_app.rs`).
+    Relay(crate::remote::team::share_page::Request),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,6 +77,8 @@ pub enum Msg {
     /// The own item chosen for "Add to library".
     Pick(usize),
     Do(Request),
+    /// A message of the "Relay library" sections.
+    Relay(crate::remote::team::share_page::Msg),
 }
 
 /// An item of a library as the page lists it.
@@ -168,6 +172,8 @@ pub struct State {
     pub presets: Vec<String>,
     /// Library folders whose state could not be read (left alone).
     pub unreadable: usize,
+    /// The "Relay library" sections (shared folders over a relay).
+    pub relay: crate::remote::team::share_page::State,
 }
 
 /// "Added", "Changed", "Removed".
@@ -233,6 +239,7 @@ impl State {
             Msg::Confirmed => return self.confirm.take().map(Request::Remove),
             Msg::Pick(index) => self.pick = index,
             Msg::Do(request) => return Some(request),
+            Msg::Relay(msg) => return self.relay.update(msg).map(Request::Relay),
         }
         None
     }
@@ -281,6 +288,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
     }
     sections.push(section(Some(tr("Libraries")), list));
     sections.push(section(Some(tr("Add a library")), add_rows(state, usable)));
+    sections.extend(crate::remote::team::share_page::sections(&state.relay));
     sections.push(section(
         None,
         vec![note_hint(

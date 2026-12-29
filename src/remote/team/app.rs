@@ -43,6 +43,8 @@ pub enum Job {
     Activate(zeroize::Zeroizing<String>),
     Act(patina_link::team::Action),
     Invite { name: String, uses: u32, days: u32 },
+    /// A step of the team library source "Relay" (`share.rs`).
+    Share(super::share::Work),
 }
 
 /// The management of every registered relay.
@@ -166,6 +168,7 @@ fn run(
             slot.invitation = Some(zeroize::Zeroizing::new(line));
             Ok(())
         }
+        Job::Share(work) => super::share::run(slot, &mut *link, &ctx, work),
     }
 }
 
@@ -209,6 +212,7 @@ impl App {
     pub(crate) fn remote_team_finished(&mut self, done: Msg) {
         self.remote_paths.team.finished(&done.0, &done.1);
         self.remote_team_refresh();
+        self.relay_library_finished(&done.0);
     }
 
     /// The page's snapshots.
