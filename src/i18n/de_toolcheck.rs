@@ -34,6 +34,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Found at {path}", "Gefunden unter {path}"),
     ("Install with: {command}", "Installieren mit: {command}"),
     (
+        "Install it with your distribution's package manager.",
+        "Mit der Paketverwaltung der Distribution installieren.",
+    ),
+    (
         "tsh comes from Teleport (goteleport.com), not from the distribution.",
         "tsh kommt von Teleport (goteleport.com), nicht aus der Distribution.",
     ),
