@@ -145,6 +145,10 @@ mod patina {
             pub mod relays;
             pub mod shell_proto;
         }
+        // Relay management: stand-ins for the pages, the real ones need the relay client and
+        // the keyring (see `team_stub.rs`).
+        #[path = "../../fuzz/src/team_stub.rs"]
+        pub mod team;
         // Live sharing without the application side (`app.rs`, `lock.rs`, `status.rs`).
         pub mod share {
             pub mod command;
