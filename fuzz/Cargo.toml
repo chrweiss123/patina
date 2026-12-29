@@ -335,6 +335,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "plugin_layout"
+path = "fuzz_targets/plugin_layout.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "compare_output"
 path = "fuzz_targets/compare_output.rs"
 test = false

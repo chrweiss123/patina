@@ -104,3 +104,43 @@ pub const MAX_PANEL_COLUMNS: usize = 32;
 pub const MAX_PANEL_TEXT: usize = 8_192;
 /// Actions of one answer to a `panel` call.
 pub const MAX_PANEL_ACTIONS: usize = 8;
+
+/// Nodes of one layout tree (API 5), list item nodes, text spans and the options of selects,
+/// multis and segments counted too.
+pub const MAX_LAYOUT_NODES: usize = 100_000;
+/// List items of one layout tree, all lists together.
+pub const MAX_LAYOUT_ITEMS: usize = 100_000;
+/// How deep the nodes of a layout tree may nest (a list item's nodes are one level below the
+/// list).
+pub const MAX_LAYOUT_DEPTH: usize = 24;
+/// Spans of one text node.
+pub const MAX_LAYOUT_SPANS: usize = 64;
+/// Options of a select or multi.
+pub const MAX_LAYOUT_OPTIONS: usize = 1_000;
+/// Options of a segment.
+pub const MIN_SEGMENT_OPTIONS: usize = 2;
+pub const MAX_SEGMENT_OPTIONS: usize = 12;
+/// Operations of one `update`.
+pub const MAX_LAYOUT_UPDATES: usize = 1_000;
+/// Columns of a grid (at least 1).
+pub const MAX_GRID_COLUMNS: u16 = 12;
+/// The narrowest column a grid may ask for (`min_column_width`), in logical pixels.
+pub const MIN_COLUMN_WIDTH: u16 = 40;
+pub const MAX_COLUMN_WIDTH: u16 = 1200;
+/// A size (`width`, `height`, `min_width` …) in logical pixels, at most.
+pub const MAX_LAYOUT_PIXELS: u32 = 4096;
+/// Spacing and padding in logical pixels, at most.
+pub const MAX_LAYOUT_SPACING: u32 = 64;
+/// The most lines a text may be cut to (`max_lines`).
+pub const MAX_TEXT_LINES: u16 = 100;
+/// The longest pause after typing before an input sends `change`, in milliseconds.
+pub const MAX_DEBOUNCE_MS: u32 = 5_000;
+/// The height of a closed list item (`item_height`), in logical pixels.
+pub const MIN_ITEM_HEIGHT: u16 = 24;
+pub const MAX_ITEM_HEIGHT: u16 = 400;
+/// The bytes of all texts of one layout tree together, also after updates.
+pub const MAX_LAYOUT_TEXT_BYTES: usize = 16 << 20;
+/// The longest key of a list item and the longest option value, in bytes.
+pub const MAX_LAYOUT_KEY: usize = 512;
+/// The longest id of a node, in bytes (letters, digits and `-_.:`).
+pub const MAX_LAYOUT_ID: usize = 64;

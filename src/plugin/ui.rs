@@ -21,6 +21,9 @@
 //! `live` of `open_host`. A tree of an older plugin is read exactly as before (the new keys are
 //! not read, the new types and colours are unknown).
 //!
+//! API 5 adds, only for plugins of API 5: a `layout` tree or an `update` to it instead of the
+//! `panel` (`layout.rs` reads them; one of the three per answer).
+//!
 //! Plain Rust (compiled in the fuzz crate too).
 
 use std::collections::{HashMap, HashSet};
@@ -524,26 +527,34 @@ pub struct Answer {
 
 /// Where in the answer a check failed.
 #[derive(Clone, Copy)]
-enum Seg {
+pub(super) enum Seg {
     Key(&'static str),
     Index(usize),
 }
 
 #[derive(Clone, Copy)]
-struct At<'a> {
+pub(super) struct At<'a> {
     parent: Option<&'a At<'a>>,
     seg: Seg,
 }
 
 impl<'a> At<'a> {
-    fn key(&'a self, key: &'static str) -> At<'a> {
+    /// The start of a path (`panel`, `layout`, `update`).
+    pub(super) fn root(key: &'static str) -> At<'static> {
+        At {
+            parent: None,
+            seg: Seg::Key(key),
+        }
+    }
+
+    pub(super) fn key(&'a self, key: &'static str) -> At<'a> {
         At {
             parent: Some(self),
             seg: Seg::Key(key),
         }
     }
 
-    fn index(&'a self, index: usize) -> At<'a> {
+    pub(super) fn index(&'a self, index: usize) -> At<'a> {
         At {
             parent: Some(self),
             seg: Seg::Index(index),
@@ -564,7 +575,7 @@ impl fmt::Display for At<'_> {
     }
 }
 
-fn bad(at: &At<'_>, what: &'static str) -> OutputError {
+pub(super) fn bad(at: &At<'_>, what: &'static str) -> OutputError {
     OutputError::Invalid(fill(
         tr("{problem} (at {place})"),
         &[("problem", tr(what)), ("place", &at.to_string())],
@@ -573,12 +584,12 @@ fn bad(at: &At<'_>, what: &'static str) -> OutputError {
 
 /// Counts what a tree holds while it is read.
 #[derive(Default)]
-struct Budget {
-    elements: usize,
-    rows: usize,
-    ids: HashSet<String>,
+pub(super) struct Budget {
+    pub(super) elements: usize,
+    pub(super) rows: usize,
+    pub(super) ids: HashSet<String>,
     /// The plugin is of API 4 or newer: the parts of API 4 are read.
-    v4: bool,
+    pub(super) v4: bool,
 }
 
 /// Reads and checks the answer of a `panel` call of a plugin of API `api`. An `error` in it is
@@ -605,11 +616,33 @@ pub fn parse_answer(bytes: &[u8], api: u32) -> Result<Answer, OutputError> {
             _ => tr("The plugin reported an error.").to_owned(),
         }));
     }
+    // API 5: a panel, a layout tree or updates to it, never two of them.
+    if api >= 5
+        && ["panel", "layout", "update"]
+            .iter()
+            .filter(|key| object.contains_key(**key))
+            .count()
+            > 1
+    {
+        return Err(bad(
+            &root,
+            "an answer has only one of panel, layout and update",
+        ));
+    }
     let mut tree = None;
+    let mut change = None;
     let mut actions = Vec::new();
     for (key, value) in object {
         match key.as_str() {
             "panel" => tree = Some(parse_tree(&value, api)?),
+            "layout" if api >= 5 => {
+                change = Some(layout::Change::Full(Box::new(layout::parse_layout(
+                    &value,
+                )?)))
+            }
+            "update" if api >= 5 => {
+                change = Some(layout::Change::Update(layout::parse_update(&value)?))
+            }
             "actions" => actions = panel_actions(&value, api >= 4)?,
             // Anything else may be meant for a newer Patina.
             _ => {}
@@ -617,7 +650,7 @@ pub fn parse_answer(bytes: &[u8], api: u32) -> Result<Answer, OutputError> {
     }
     Ok(Answer {
         tree,
-        layout: None,
+        layout: change,
         actions,
     })
 }
@@ -657,7 +690,10 @@ fn elements(
     Ok(out)
 }
 
-fn object<'v>(value: &'v Value, at: &At<'_>) -> Result<&'v Map<String, Value>, OutputError> {
+pub(super) fn object<'v>(
+    value: &'v Value,
+    at: &At<'_>,
+) -> Result<&'v Map<String, Value>, OutputError> {
     value
         .as_object()
         .ok_or_else(|| bad(at, "an object was expected"))
@@ -665,7 +701,7 @@ fn object<'v>(value: &'v Value, at: &At<'_>) -> Result<&'v Map<String, Value>, O
 
 /// A text of at most [`MAX_TEXT`] characters; `lines`: line breaks are kept (each line is
 /// cleaned on its own), else it becomes one line. Hidden characters are removed.
-fn text_of(value: &Value, at: &At<'_>, lines: bool) -> Result<String, OutputError> {
+pub(super) fn text_of(value: &Value, at: &At<'_>, lines: bool) -> Result<String, OutputError> {
     let text = match value {
         Value::String(text) => text.as_str(),
         Value::Number(number) => return Ok(number.to_string()),
@@ -686,11 +722,11 @@ fn text_of(value: &Value, at: &At<'_>, lines: bool) -> Result<String, OutputErro
     })
 }
 
-fn field<'v>(map: &'v Map<String, Value>, key: &str) -> Option<&'v Value> {
+pub(super) fn field<'v>(map: &'v Map<String, Value>, key: &str) -> Option<&'v Value> {
     map.get(key).filter(|value| !value.is_null())
 }
 
-fn required_text(
+pub(super) fn required_text(
     map: &Map<String, Value>,
     key: &'static str,
     at: &At<'_>,
@@ -701,7 +737,7 @@ fn required_text(
     }
 }
 
-fn optional_text(
+pub(super) fn optional_text(
     map: &Map<String, Value>,
     key: &'static str,
     at: &At<'_>,
@@ -711,7 +747,11 @@ fn optional_text(
         .transpose()
 }
 
-fn flag(map: &Map<String, Value>, key: &'static str, at: &At<'_>) -> Result<bool, OutputError> {
+pub(super) fn flag(
+    map: &Map<String, Value>,
+    key: &'static str,
+    at: &At<'_>,
+) -> Result<bool, OutputError> {
     match field(map, key) {
         None => Ok(false),
         Some(Value::Bool(flag)) => Ok(*flag),
@@ -719,7 +759,7 @@ fn flag(map: &Map<String, Value>, key: &'static str, at: &At<'_>) -> Result<bool
     }
 }
 
-fn color(map: &Map<String, Value>, at: &At<'_>, v4: bool) -> Result<Color, OutputError> {
+pub(super) fn color(map: &Map<String, Value>, at: &At<'_>, v4: bool) -> Result<Color, OutputError> {
     match field(map, "color") {
         None => Ok(Color::Default),
         Some(Value::String(name)) => {
@@ -730,7 +770,7 @@ fn color(map: &Map<String, Value>, at: &At<'_>, v4: bool) -> Result<Color, Outpu
 }
 
 /// The look of a button or a row action (API 4: older plugins keep the default look).
-fn look(map: &Map<String, Value>, at: &At<'_>, v4: bool) -> Result<Look, OutputError> {
+pub(super) fn look(map: &Map<String, Value>, at: &At<'_>, v4: bool) -> Result<Look, OutputError> {
     if !v4 {
         return Ok(Look::default());
     }
@@ -782,7 +822,10 @@ fn click_id(
     unique_id(map, at, budget).map(Some)
 }
 
-fn button_style(map: &Map<String, Value>, at: &At<'_>) -> Result<ButtonStyle, OutputError> {
+pub(super) fn button_style(
+    map: &Map<String, Value>,
+    at: &At<'_>,
+) -> Result<ButtonStyle, OutputError> {
     match field(map, "style").and_then(Value::as_str) {
         None if field(map, "style").is_none() => Ok(ButtonStyle::Secondary),
         Some("secondary") => Ok(ButtonStyle::Secondary),
@@ -801,7 +844,7 @@ pub fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
 }
 
-fn id_of(map: &Map<String, Value>, at: &At<'_>) -> Result<String, OutputError> {
+pub(super) fn id_of(map: &Map<String, Value>, at: &At<'_>) -> Result<String, OutputError> {
     match field(map, "id") {
         Some(Value::String(id)) if valid_id(id) => Ok(id.clone()),
         Some(_) => Err(bad(
@@ -813,7 +856,7 @@ fn id_of(map: &Map<String, Value>, at: &At<'_>) -> Result<String, OutputError> {
 }
 
 /// An id that no other button, table or form of the tree has.
-fn unique_id(
+pub(super) fn unique_id(
     map: &Map<String, Value>,
     at: &At<'_>,
     budget: &mut Budget,
@@ -939,7 +982,7 @@ fn element(
     })
 }
 
-fn list_of<'v>(
+pub(super) fn list_of<'v>(
     map: &'v Map<String, Value>,
     key: &'static str,
     at: &At<'_>,
@@ -994,7 +1037,11 @@ fn properties(
     Ok(out)
 }
 
-fn table(map: &Map<String, Value>, at: &At<'_>, budget: &mut Budget) -> Result<Table, OutputError> {
+pub(super) fn table(
+    map: &Map<String, Value>,
+    at: &At<'_>,
+    budget: &mut Budget,
+) -> Result<Table, OutputError> {
     let id = unique_id(map, at, budget)?;
     let v4 = budget.v4;
     let raw_columns = list_of(map, "columns", at)?;

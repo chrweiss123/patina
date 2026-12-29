@@ -3,7 +3,6 @@
 //! as passed to `tr()`.
 
 pub const ENTRIES: &[(&str, &str)] = &[
-    ("update without a layout", "Aktualisierung ohne Layout"),
     (
         "Tab next field · F5 read again · Esc terminal",
         "Tab nächstes Feld · F5 neu lesen · Esc Terminal",
