@@ -81,9 +81,21 @@ pub(crate) fn error(e: Error) -> LinkError {
             crate::i18n::tr("this device's access key waits for approval by the relay's admins")
                 .to_owned(),
         ),
+        Error::Refused(RelayError::AccessDenied) => LinkError::Refused(access_denied().to_owned()),
         Error::Refused(r) => LinkError::Refused(format!("{r:?}")),
         Error::Protocol => LinkError::Protocol,
     }
+}
+
+/// The relay's `AccessDenied`: at login an access key it does not know; for forwarding an
+/// approved device without remote access and session sharing (the relay cannot tell us which).
+fn access_denied() -> &'static str {
+    crate::i18n::tr("access denied: the relay does not know this device's access key, or its admin has not enabled remote access or session sharing for this device")
+}
+
+/// Whether the relay answered `AccessDenied` (see [`access_denied`]).
+pub(crate) fn is_access_denied(e: &LinkError) -> bool {
+    matches!(e, LinkError::Refused(r) if r == access_denied())
 }
 
 /// Connects and checks the identity and the outer layer; nothing secret is sent yet.

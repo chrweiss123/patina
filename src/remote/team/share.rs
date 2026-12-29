@@ -315,6 +315,10 @@ impl Run<'_, '_> {
                     return Ok(true);
                 }
                 Reply::Error(ReplyError::Stale { .. }) => continue,
+                // The daily log budget or the admins' reserve: said plainly, never retried.
+                Reply::Error(ReplyError::QuotaExceeded) => {
+                    return Err(ShareError::Team(Problem::LogQuota))
+                }
                 Reply::Error(e) => return Err(ShareError::Team(Problem::Refused(e))),
                 _ => return Err(ShareError::Team(Problem::Protocol)),
             }

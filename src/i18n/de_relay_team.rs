@@ -28,6 +28,33 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "This is not an admin code: 25 letters and digits, as patina-relay printed it.",
         "Das ist kein Admin-Code: 25 Buchstaben und Ziffern, so wie patina-relay ihn ausgegeben hat.",
     ),
+    // Job limits, log quota, forwarding off, removing a member
+    (
+        "The relay did not finish in time, so Patina stopped. Nothing unverified was used; try again later.",
+        "Das Relay ist nicht rechtzeitig fertig geworden, deshalb hat Patina abgebrochen. Nichts Ungeprüftes wurde übernommen; bitte später noch einmal versuchen.",
+    ),
+    (
+        "The relay sent more than {mib} MiB of management log at once, so Patina stopped. Nothing of it was used; try again later or ask the relay's operator.",
+        "Das Relay hat auf einmal mehr als {mib} MiB Verwaltungsprotokoll geschickt, deshalb hat Patina abgebrochen. Nichts davon wurde übernommen; bitte später noch einmal versuchen oder den Betreiber des Relays fragen.",
+    ),
+    (
+        "The relay accepts no more changes from this device for now: its daily budget for log entries is used up, or the log is nearly full and only admins can still block, remove or change roles and features. Patina does not try again on its own; try tomorrow or ask an admin.",
+        "Das Relay nimmt von diesem Gerät vorerst keine Änderungen mehr an: Sein Tagesbudget für Protokolleinträge ist aufgebraucht, oder das Protokoll ist fast voll und nur Admins können noch sperren, entfernen oder Rollen und Funktionen ändern. Patina versucht es nicht von selbst erneut; bitte morgen noch einmal versuchen oder einen Admin fragen.",
+    ),
+    (
+        "access denied: the relay does not know this device's access key, or its admin has not enabled remote access or session sharing for this device",
+        "Zugriff verweigert: Das Relay kennt den Zugangsschlüssel dieses Geräts nicht, oder sein Admin hat weder Fernzugriff noch das Teilen von Sitzungen für dieses Gerät eingeschaltet",
+    ),
+    (
+        "Your relay admin has not enabled remote access or session sharing for this device.",
+        "Dein Relay-Admin hat weder Fernzugriff noch das Teilen von Sitzungen für dieses Gerät eingeschaltet.",
+    ),
+    ("Remove…", "Entfernen …"),
+    ("Remove for good", "Endgültig entfernen"),
+    (
+        "Remove {device} for good? This is final and cannot be undone. The device keeps everything it has already downloaded.",
+        "{device} endgültig entfernen? Das ist endgültig und lässt sich nicht rückgängig machen. Das Gerät behält alles, was es schon heruntergeladen hat.",
+    ),
     (
         "Not authorized: your role does not allow this.",
         "Nicht berechtigt: Deine Rolle erlaubt das nicht.",
