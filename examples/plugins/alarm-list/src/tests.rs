@@ -423,7 +423,7 @@ fn search_set_group_and_chips_update_the_list() {
     assert_eq!(list["remove"].as_array().unwrap().len(), 11);
     assert!(list.get("upsert").is_none() && list.get("order").is_none());
     assert_eq!(
-        search["update"][0]["replace"]["children"][0]["children"][1]["text"],
+        search["update"][0]["replace"]["children"][0]["children"][0]["text"],
         "2 of 40"
     );
     assert_eq!(load_view().search, "db-");
@@ -478,7 +478,7 @@ fn the_filter_editor_keeps_the_filters_and_the_list_follows() {
     let tree = &list["layout"];
     assert_eq!(tree["children"][4]["items"].as_array().unwrap().len(), 4);
     assert_eq!(
-        tree["children"][0]["children"][0]["children"][1]["text"],
+        tree["children"][0]["children"][0]["children"][0]["text"],
         "4 of 40"
     );
     let chips: Vec<&Value> = tree["children"][3]["children"]
