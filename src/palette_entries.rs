@@ -3215,6 +3215,8 @@ mod tests {
                         entry.id
                     );
                 }
+                // The link itself, with the link keys.
+                Elsewhere::Click => {}
                 Elsewhere::Palette(id) if id.ends_with(':') => {
                     assert!(
                         ids.iter().any(|found| found.starts_with(id)),

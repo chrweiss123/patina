@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Detection of web URLs in terminal text and safe opening via `xdg-open`.
+//! Detection of URLs in terminal text and safe opening via `xdg-open`.
 //!
-//! Only `http://` and `https://` are detected and opened. The check runs once
-//! more before launching, independently of the detection.
+//! `http://`, `https://`, `ftp://`, `file://` and `mailto:` are detected in the text. What
+//! may be opened is decided by [`classify`]: web links (http, https, ftp) and `mailto:`
+//! open like a web address, `file://` (only in a local pane) and other schemes sent by a
+//! program (OSC 8) only after a question, `javascript:`, `data:` and `vbscript:` never.
+//! The check runs once more before launching, independently of the detection.
 
 use std::ops::Range;
 use std::process::{Command, Stdio};
@@ -46,22 +49,29 @@ impl Link {
     }
 }
 
-/// Length of the scheme ("http://" or "https://") at position `at`, case-insensitive.
-fn scheme_len(chars: &[char], at: usize) -> Option<usize> {
-    let starts = |prefix: &str| {
-        let len = prefix.chars().count();
+/// The schemes found in plain text, longest first where one is the start of another.
+const TEXT_SCHEMES: &[&str] = &["https://", "http://", "ftp://", "file://", "mailto:"];
+
+/// The scheme of [`TEXT_SCHEMES`] at position `at` (case-insensitive), as written there.
+fn scheme_at(chars: &[char], at: usize) -> Option<&'static str> {
+    TEXT_SCHEMES.iter().copied().find(|prefix| {
+        let len = prefix.len();
         chars.len() >= at + len
             && chars[at..at + len]
                 .iter()
                 .zip(prefix.chars())
                 .all(|(c, p)| c.to_ascii_lowercase() == p)
-    };
-    if starts("https://") {
-        Some(8)
-    } else if starts("http://") {
-        Some(7)
-    } else {
-        None
+    })
+}
+
+/// May the part after `scheme` start with `c`? A host starts with a letter, a digit or `[`
+/// (IPv6); a `file://` link may also start with its path (`file:///etc`), a `mailto:` link
+/// starts with the address.
+fn starts_body(scheme: &str, c: char) -> bool {
+    match scheme {
+        "file://" => c == '/' || c.is_alphanumeric(),
+        "mailto:" => c.is_ascii_alphanumeric(),
+        _ => c.is_alphanumeric() || c == '[',
     }
 }
 
@@ -156,10 +166,11 @@ pub fn find_url_ranges(chars: &[char]) -> Vec<Range<usize>> {
     let mut i = 0;
     while i < chars.len() {
         let preceded_by_word = i > 0 && glues_to_scheme(chars[i - 1]);
-        let Some(scheme) = scheme_len(chars, i).filter(|_| !preceded_by_word) else {
+        let Some(prefix) = scheme_at(chars, i).filter(|_| !preceded_by_word) else {
             i += 1;
             continue;
         };
+        let scheme = prefix.len();
         let body = i + scheme;
         let mut end = body;
         while end < chars.len()
@@ -170,8 +181,9 @@ pub fn find_url_ranges(chars: &[char]) -> Vec<Range<usize>> {
             end += 1;
         }
         let end = trim_end(chars, i, end);
-        // The host name must start with a letter, a digit or "[" (IPv6).
-        if end > body && (chars[body].is_alphanumeric() || chars[body] == '[') {
+        // The host name must start with a letter, a digit or "[" (IPv6), see `starts_body`.
+        if end > body && starts_body(prefix, chars[body]) && (prefix != "file://" || end > body + 1)
+        {
             found.push(i..end);
             i = end;
         } else {
@@ -196,13 +208,13 @@ pub enum Reject {
     TooLong,
     /// Control, whitespace or invisible direction characters.
     Characters,
-    /// Not `http` or `https`, or no `://`.
+    /// Not a scheme that may be opened (see [`classify`]), or no scheme at all.
     Scheme,
     /// No usable host name.
     Host,
 }
 
-/// A URL that passed [`validate_link`]: only http/https with a host name, without
+/// A URL that passed [`validate_link`]: only http/https/ftp with a host name, without
 /// control characters or whitespace, of limited length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SafeUrl<'a>(&'a str);
@@ -214,7 +226,7 @@ impl<'a> SafeUrl<'a> {
 }
 
 /// The one check every link goes through, whether it was found in the text or sent
-/// by a program (OSC 8): http/https only, with a valid host name
+/// by a program (OSC 8), for a web link: http, https or ftp, with a valid host name
 /// ([`crate::urlhost::valid_host`]) and port, user information without the characters
 /// [`for_opener`] would have to escape, without control characters, whitespace or
 /// direction characters, of limited length.
@@ -248,7 +260,7 @@ fn check_link(url: &str, max_chars: usize) -> Result<SafeUrl<'_>, Reject> {
     let Some((scheme, rest)) = url.split_once("://") else {
         return Err(Reject::Scheme);
     };
-    if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")) {
+    if !is_web_scheme(scheme) {
         return Err(Reject::Scheme);
     }
     let parts = crate::urlhost::split(url);
@@ -266,14 +278,216 @@ fn check_link(url: &str, max_chars: usize) -> Result<SafeUrl<'_>, Reject> {
     Ok(SafeUrl(url))
 }
 
-/// May this URL be opened? (See [`validate_link`].)
+/// Is this a web link (see [`validate_link`])?
 #[cfg(test)]
 pub fn is_openable(url: &str) -> bool {
     validate_link(url).is_ok()
 }
 
+/// The schemes of web links.
+fn is_web_scheme(scheme: &str) -> bool {
+    ["http", "https", "ftp"]
+        .iter()
+        .any(|web| scheme.eq_ignore_ascii_case(web))
+}
+
+/// Schemes that are never opened, whatever the user answers: they run code or carry a whole
+/// document instead of pointing somewhere.
+fn is_forbidden_scheme(scheme: &str) -> bool {
+    ["javascript", "data", "vbscript"]
+        .iter()
+        .any(|bad| scheme.eq_ignore_ascii_case(bad))
+}
+
+/// What kind of link a target is (see [`classify`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// http, https or ftp that passed [`validate_link`]: opens like a web address.
+    Web,
+    /// `mailto:` with plain addresses and at most a subject and a body: opens the mail program
+    /// (nothing is sent).
+    Mail,
+    /// `file://` on this computer: asks first, and only in a local pane.
+    File,
+    /// Another scheme (`ssh:`, `vscode:`, …), only from a program's link: asks first.
+    Other,
+}
+
+/// The one check for any link target, from the text or from a program (OSC 8). Common to all:
+/// not empty, at most [`MAX_URL_CHARS`] characters, no control characters, white space or
+/// invisible direction characters, a proper scheme. Then per kind: web links as
+/// [`validate_link`]; `mailto:` only addresses (`name@host`, comma-separated) and the
+/// parameters `subject` (without line breaks) and `body`, so no header (`cc`, `bcc`, …) can
+/// be slipped in; `file://` only with an empty host, `localhost` or this computer's name and an
+/// absolute path; other schemes without the characters [`for_opener`] would have to escape.
+/// `javascript:`, `data:` and `vbscript:` are always refused.
+pub fn classify(url: &str) -> Result<Kind, Reject> {
+    if url.is_empty() {
+        return Err(Reject::Empty);
+    }
+    if url.chars().count() > MAX_URL_CHARS {
+        return Err(Reject::TooLong);
+    }
+    if url
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || crate::cleantext::is_invisible_format(c))
+    {
+        return Err(Reject::Characters);
+    }
+    let Some((scheme, rest)) = url.split_once(':') else {
+        return Err(Reject::Scheme);
+    };
+    let proper = scheme
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    if !proper || is_forbidden_scheme(scheme) {
+        return Err(Reject::Scheme);
+    }
+    if is_web_scheme(scheme) {
+        return validate_link(url).map(|_| Kind::Web);
+    }
+    if rest.is_empty() || rest.chars().any(is_shell_special) {
+        return Err(Reject::Characters);
+    }
+    if scheme.eq_ignore_ascii_case("mailto") {
+        return check_mail(rest).map(|()| Kind::Mail);
+    }
+    if scheme.eq_ignore_ascii_case("file") {
+        return check_file(rest, crate::snippet_scope::local_hostname()).map(|()| Kind::File);
+    }
+    Ok(Kind::Other)
+}
+
+/// The part of a `mailto:` link after the colon: `addr[,addr…][?subject=…&body=…]`.
+fn check_mail(rest: &str) -> Result<(), Reject> {
+    let (addresses, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let address_ok = |address: &str| {
+        let Some((local, domain)) = address.rsplit_once('@') else {
+            return false;
+        };
+        !local.is_empty()
+            && local
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '%' | '+' | '-'))
+            && domain.contains('.')
+            && crate::urlhost::valid_host(domain)
+            && !domain.starts_with('[')
+    };
+    if !addresses.split(',').all(address_ok) {
+        return Err(Reject::Host);
+    }
+    let value_ok = |value: &str| {
+        value.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(
+                    c,
+                    '%' | '-'
+                        | '.'
+                        | '_'
+                        | '~'
+                        | '+'
+                        | '!'
+                        | '*'
+                        | '('
+                        | ')'
+                        | ','
+                        | ';'
+                        | ':'
+                        | '@'
+                        | '/'
+                )
+        })
+    };
+    for pair in query.split('&').filter(|pair| !pair.is_empty()) {
+        let Some((key, value)) = pair.split_once('=') else {
+            return Err(Reject::Characters);
+        };
+        let lower = value.to_ascii_lowercase();
+        let fine = value_ok(value)
+            && (key.eq_ignore_ascii_case("body")
+                || (key.eq_ignore_ascii_case("subject")
+                    && !lower.contains("%0a")
+                    && !lower.contains("%0d")));
+        if !fine {
+            return Err(Reject::Characters);
+        }
+    }
+    Ok(())
+}
+
+/// The local path of a `file://` link that passed [`classify`], its `%XX` escapes decoded
+/// (`None` for another link or a broken escape).
+pub fn file_path(url: &str) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    if classify(url) != Ok(Kind::File) {
+        return None;
+    }
+    let after = &url["file://".len()..];
+    let path = &after[after.find('/')?..];
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    // A decoded NUL would cut the path short for the opener.
+    if out.contains(&0) {
+        return None;
+    }
+    Some(std::ffi::OsString::from_vec(out).into())
+}
+
+/// May the file of a `file://` link be handed to its default program? Not a program (a file
+/// with an execute bit, followed through links) and not a desktop launcher (`.desktop`),
+/// which the opener could start instead of showing. A file that is not there cannot run.
+pub fn file_may_open(url: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(path) = file_path(url) else {
+        return false;
+    };
+    let launcher = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("desktop"));
+    let program = std::fs::metadata(&path)
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0);
+    !launcher && !program
+}
+
+/// The part of a `file:` link after the colon: `//host/path` with the host empty,
+/// `localhost` or `this_host`, and an absolute path.
+fn check_file(rest: &str, this_host: &str) -> Result<(), Reject> {
+    let Some(authority_and_path) = rest.strip_prefix("//") else {
+        return Err(Reject::Host);
+    };
+    let Some(slash) = authority_and_path.find('/') else {
+        return Err(Reject::Host);
+    };
+    let host = &authority_and_path[..slash];
+    let local = host.is_empty()
+        || host.eq_ignore_ascii_case("localhost")
+        || (!this_host.is_empty() && host.eq_ignore_ascii_case(this_host));
+    if !local {
+        return Err(Reject::Host);
+    }
+    if authority_and_path.len() == slash + 1 {
+        return Err(Reject::Empty);
+    }
+    Ok(())
+}
+
 /// The command to open it. The URL is a single argument without a shell; because
-/// it starts with "http", it cannot be read as an option.
+/// it starts with its scheme (a letter, see [`classify`]), it cannot be read as an option.
 fn command(url: &str) -> Command {
     let mut command = Command::new("xdg-open");
     command.arg(url).stdin(Stdio::null()).stdout(Stdio::null());
@@ -320,13 +534,24 @@ pub fn for_opener(url: &str) -> String {
     out
 }
 
-/// Opens the URL in the default browser; the process keeps running detached.
+/// Opens the URL with the default program (the browser for web links); the process keeps
+/// running detached. Whether to ask first was decided before (`hyperlinks::decide_link`).
 pub fn open(url: &str) -> Result<(), String> {
-    let url = validate_link(url)
-        .map_err(|_| "URL rejected (only http and https)".to_owned())?
-        .as_str();
-    let escaped = for_opener(url);
-    validate_escaped(&escaped).map_err(|_| "URL rejected after escaping".to_owned())?;
+    let kind = classify(url).map_err(|_| "URL rejected".to_owned())?;
+    if kind == Kind::File && !file_may_open(url) {
+        return Err("a program or launcher is not opened from a file link".to_owned());
+    }
+    let escaped = if kind == Kind::Web {
+        let url = validate_link(url)
+            .map_err(|_| "URL rejected".to_owned())?
+            .as_str();
+        let escaped = for_opener(url);
+        validate_escaped(&escaped).map_err(|_| "URL rejected after escaping".to_owned())?;
+        escaped
+    } else {
+        // `classify` refused every character `for_opener` would escape.
+        url.to_owned()
+    };
     let mut child = command(&escaped)
         .spawn()
         .map_err(|err| format!("could not start xdg-open: {err}"))?;
@@ -391,9 +616,11 @@ mod tests {
     }
 
     #[test]
-    fn ignores_non_http_and_incomplete() {
+    fn ignores_other_schemes_and_incomplete() {
         assert!(urls("javascript:alert(1)").is_empty());
-        assert!(urls("file:///etc/passwd ftp://x.de").is_empty());
+        assert!(urls("ssh://host data:text/html,x vscode://file/x").is_empty());
+        assert!(urls("file:// file:/// mailto: mailto:@x").is_empty());
+        assert!(urls("xmailto:a@b.de xfile:///etc").is_empty());
         assert!(urls("http:// empty").is_empty());
         assert!(urls("https://.").is_empty());
         assert!(urls("xhttps://example.org").is_empty());
@@ -421,6 +648,133 @@ mod tests {
     }
 
     #[test]
+    fn finds_ftp_file_and_mailto() {
+        assert_eq!(
+            urls("get ftp://ftp.example.org/pub/x.tar.gz now"),
+            ["ftp://ftp.example.org/pub/x.tar.gz"]
+        );
+        assert_eq!(urls("see file:///etc/hosts."), ["file:///etc/hosts"]);
+        assert_eq!(
+            urls("FILE://localhost/tmp/a%20b"),
+            ["FILE://localhost/tmp/a%20b"]
+        );
+        assert_eq!(
+            urls("Write to mailto:help@example.org, please"),
+            ["mailto:help@example.org"]
+        );
+        assert_eq!(
+            urls("(mailto:a@example.org?subject=Hi)"),
+            ["mailto:a@example.org?subject=Hi"]
+        );
+        assert_eq!(
+            urls("<ftp://example.org/a_(b)>;"),
+            ["ftp://example.org/a_(b)"]
+        );
+    }
+
+    #[test]
+    fn classifies_every_kind_of_target() {
+        use Kind::*;
+        let table: &[(&str, Result<Kind, Reject>)] = &[
+            ("https://example.org/a", Ok(Web)),
+            ("HTTP://example.org", Ok(Web)),
+            ("ftp://ftp.example.org/pub/", Ok(Web)),
+            ("ftp://", Err(Reject::Host)),
+            ("mailto:a@example.org", Ok(Mail)),
+            ("MAILTO:a.b+c@example.org,d@example.com", Ok(Mail)),
+            (
+                "mailto:a@example.org?subject=Hello%20you&body=Line%0Atwo",
+                Ok(Mail),
+            ),
+            (
+                "mailto:a@example.org?subject=x%0D%0ABcc:evil@example.org",
+                Err(Reject::Characters),
+            ),
+            (
+                "mailto:a@example.org?bcc=evil@example.org",
+                Err(Reject::Characters),
+            ),
+            (
+                "mailto:a@example.org?cc=evil@example.org",
+                Err(Reject::Characters),
+            ),
+            (
+                "mailto:a@example.org&bcc=evil@example.org",
+                Err(Reject::Host),
+            ),
+            (
+                "mailto:a@example.org?to=b@example.org",
+                Err(Reject::Characters),
+            ),
+            ("mailto:a@localhost", Err(Reject::Host)),
+            ("mailto:", Err(Reject::Characters)),
+            ("mailto:a@b\".example.org", Err(Reject::Characters)),
+            (
+                "mailto:a@example.org?subject=$(id)",
+                Err(Reject::Characters),
+            ),
+            ("file:///etc/hosts", Ok(File)),
+            ("file://localhost/home/a%20b.txt", Ok(File)),
+            ("file://elsewhere.example/etc/hosts", Err(Reject::Host)),
+            ("file:/etc/hosts", Err(Reject::Host)),
+            ("file:///", Err(Reject::Empty)),
+            ("file:///tmp/`id`", Err(Reject::Characters)),
+            ("ssh://host", Ok(Other)),
+            ("vscode://file/x:1", Ok(Other)),
+            ("javascript:alert(1)", Err(Reject::Scheme)),
+            ("JavaScript://example.org/%0aalert(1)", Err(Reject::Scheme)),
+            ("data:text/html,x", Err(Reject::Scheme)),
+            ("VBScript:x", Err(Reject::Scheme)),
+            ("-oExample:x", Err(Reject::Scheme)),
+            ("1x:y", Err(Reject::Scheme)),
+            ("example.org", Err(Reject::Scheme)),
+            ("x-custom:a|b", Err(Reject::Characters)),
+            ("x-custom:", Err(Reject::Characters)),
+            ("ssh://host/\u{202e}x", Err(Reject::Characters)),
+            ("mailto:a@example.org\n", Err(Reject::Characters)),
+            ("", Err(Reject::Empty)),
+        ];
+        for (url, expected) in table {
+            assert_eq!(classify(url), *expected, "{url:?}");
+        }
+        let long = format!("mailto:a@example.org?body={}", "a".repeat(MAX_URL_CHARS));
+        assert_eq!(classify(&long), Err(Reject::TooLong));
+    }
+
+    #[test]
+    fn file_links_never_hand_on_programs_or_launchers() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_dir::TempDir::new();
+        let plain = dir.path().join("notes a.txt");
+        let program = dir.path().join("run");
+        std::fs::write(&plain, "x").unwrap();
+        std::fs::write(&program, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let url = |path: &std::path::Path| format!("file://{}", path.display()).replace(' ', "%20");
+        assert_eq!(file_path(&url(&plain)), Some(plain.clone()));
+        assert!(file_may_open(&url(&plain)));
+        assert!(!file_may_open(&url(&program)));
+        assert!(!file_may_open("file:///usr/share/applications/x.DESKTOP"));
+        assert!(!file_may_open("file:///tmp/a%00b"));
+        assert!(!file_may_open("file:///tmp/a%zz"));
+        assert!(!file_may_open("https://example.org/a"));
+        // The last gate refuses them as well, before anything is started.
+        assert!(open(&url(&program)).is_err());
+        assert!(open("file:///usr/share/applications/x.desktop").is_err());
+    }
+
+    #[test]
+    fn file_links_name_this_computer_or_none() {
+        assert_eq!(check_file("///etc", "box"), Ok(()));
+        assert_eq!(check_file("//box/etc", "box"), Ok(()));
+        assert_eq!(check_file("//BOX/etc", "box"), Ok(()));
+        assert_eq!(check_file("//other/etc", "box"), Err(Reject::Host));
+        // Without a known name of this computer only the empty host and localhost count.
+        assert_eq!(check_file("///etc", ""), Ok(()));
+        assert_eq!(check_file("//box/etc", ""), Err(Reject::Host));
+    }
+
+    #[test]
     fn url_length_is_limited() {
         let long = format!("https://example.org/{}", "a".repeat(5000));
         let found = urls(&long);
@@ -431,7 +785,7 @@ mod tests {
     }
 
     #[test]
-    fn only_http_and_https_are_openable() {
+    fn only_web_links_pass_validate_link() {
         assert!(is_openable("http://example.org"));
         assert!(is_openable("https://example.org/a?b=c"));
         assert!(is_openable("HTTPS://example.org"));
@@ -439,7 +793,8 @@ mod tests {
         assert!(!is_openable("javascript:alert(1)"));
         assert!(!is_openable("JavaScript://example.org/%0aalert(1)"));
         assert!(!is_openable("file:///etc/passwd"));
-        assert!(!is_openable("ftp://example.org"));
+        assert!(is_openable("ftp://example.org"));
+        assert!(!is_openable("mailto:a@example.org"));
         assert!(!is_openable("data:text/html,x"));
         assert!(!is_openable("example.org"));
         assert!(!is_openable("http://"));
@@ -462,7 +817,9 @@ mod tests {
     #[test]
     fn open_refuses_unsafe_urls_without_starting_anything() {
         assert!(open("javascript:alert(1)").is_err());
-        assert!(open("file:///etc/passwd").is_err());
+        assert!(open("file://elsewhere.example/etc/passwd").is_err());
+        assert!(open("data:text/html,x").is_err());
+        assert!(open("mailto:a@example.org?bcc=evil@example.org").is_err());
         assert!(open("https://example.org/\n--help").is_err());
     }
 

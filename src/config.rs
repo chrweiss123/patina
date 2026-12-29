@@ -684,6 +684,8 @@ pub struct Terminal {
     pub scrollback_lines: u32,
     /// Also copy to the clipboard when selecting (the primary selection is always set).
     pub copy_on_select: bool,
+    /// The keys held for clicking a link (see `links.rs`), or off.
+    pub link_modifier: LinkModifier,
     /// Minutes Patina keeps its copies in the clipboard history (0: no history, see
     /// `cliphistory.rs`). Clamped to `0..=MAX_CLIPBOARD_HISTORY_MINUTES`.
     pub clipboard_history_minutes: u32,
@@ -891,6 +893,27 @@ impl SchemeSetting {
     }
 }
 
+/// What opens a link in the terminal with a click: Ctrl+click (the default), Ctrl+Shift+click,
+/// or nothing (links are then plain text; the context menu still offers them).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LinkModifier {
+    #[default]
+    Ctrl,
+    CtrlShift,
+    Off,
+}
+
+impl LinkModifier {
+    /// Are the link keys held, given the state of Ctrl and Shift?
+    pub fn held(self, ctrl: bool, shift: bool) -> bool {
+        match self {
+            LinkModifier::Ctrl => ctrl,
+            LinkModifier::CtrlShift => ctrl && shift,
+            LinkModifier::Off => false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CursorShapeSetting {
     #[default]
@@ -937,6 +960,7 @@ impl Default for Terminal {
             cursor_blink: false,
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             copy_on_select: false,
+            link_modifier: LinkModifier::Ctrl,
             clipboard_history_minutes: 15,
             highlight_user_host: true,
             log_highlight: false,
@@ -1106,6 +1130,7 @@ macro_rules! id_enum {
 id_enum!(LanguageSetting { Auto => "auto", English => "en", German => "de" });
 id_enum!(LogLevelSetting { Error => "error", Warn => "warn", Info => "info", Debug => "debug", Trace => "trace" });
 id_enum!(CursorShapeSetting { Block => "block", Beam => "beam", Underline => "underline" });
+id_enum!(LinkModifier { Ctrl => "ctrl", CtrlShift => "ctrl_shift", Off => "off" });
 id_enum!(GroupLayout { Distributed => "distributed", SingleTab => "single_tab" });
 id_enum!(OnStart { Session => "session", Layout => "layout", Both => "both" });
 
@@ -1951,6 +1976,15 @@ impl Reader<'_> {
             ("terminal", "copy_on_select") => {
                 self.out.terminal.copy_on_select =
                     self.boolean(&name, &value, base.terminal.copy_on_select);
+                true
+            }
+            ("terminal", "link_modifier") => {
+                self.out.terminal.link_modifier = self.choice(
+                    &name,
+                    &value,
+                    LinkModifier::from_id,
+                    base.terminal.link_modifier,
+                );
                 true
             }
             ("terminal", "clipboard_history_minutes") => {
@@ -3092,6 +3126,10 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!(
         "copy_on_select = {}\n",
         settings.terminal.copy_on_select
+    ));
+    out.push_str(&format!(
+        "link_modifier = {}\n",
+        quote(settings.terminal.link_modifier.id())
     ));
     out.push_str(&format!(
         "clipboard_history_minutes = {}\n",
@@ -6819,6 +6857,20 @@ mod tests {
         for scheme in SchemeSetting::built_in() {
             assert_eq!(SchemeSetting::from_id(scheme.id()), Some(scheme));
         }
+        for modifier in LinkModifier::ALL {
+            assert_eq!(LinkModifier::from_id(modifier.id()), Some(*modifier));
+        }
+        // Which key states make links clickable.
+        let held = |m: LinkModifier| {
+            [(false, false), (true, false), (false, true), (true, true)].map(|(c, s)| m.held(c, s))
+        };
+        assert_eq!(held(LinkModifier::Ctrl), [false, true, false, true]);
+        assert_eq!(held(LinkModifier::CtrlShift), [false, false, false, true]);
+        assert_eq!(held(LinkModifier::Off), [false; 4]);
+        assert_eq!(
+            Settings::default().terminal.link_modifier,
+            LinkModifier::Ctrl
+        );
         for shape in CursorShapeSetting::ALL {
             assert_eq!(CursorShapeSetting::from_id(shape.id()), Some(*shape));
         }
