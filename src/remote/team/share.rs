@@ -637,8 +637,10 @@ impl Run<'_, '_> {
 
     /// A new key (epoch + 1): for this device first, then for the trusted readers confirmed
     /// for this folder since their last loss of access ([`Self::confirmed_here`]), and
-    /// `extra`, a member just confirmed – nobody else: a new recipient needs "Confirm
-    /// device", whatever its role, and also when it is trusted already. Who held the previous
+    /// `extra`, a member just confirmed (with the log position its click was based on) –
+    /// nobody else: a new recipient needs "Confirm device", whatever its role, and also when
+    /// it is trusted already. Every recipient is checked again when its wrap is signed
+    /// ([`may_still_get`]). Who held the previous
     /// epoch does not count (anyone with MANAGE, also the relay's admin code, can start one
     /// for anyone). Only a device that counts in the folder starts one ([`ShareError::NoKey`]
     /// otherwise: its epoch would not count), and it keeps the new key only once the log
