@@ -1,0 +1,1010 @@
+//! The team state: the fold of the log. The relay and every client run the same
+//! [`State::apply`], so a client accepts exactly the history the rules allow, whatever the
+//! relay claims.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use super::entry::{genesis_prev, relay_fingerprint, Entry, Proposal};
+use super::types::{
+    valid_name, Action, Features, FolderId, Hash, InviteId, MemberId, Rights, Role, Settings,
+    Status, MAX_DEPTH, MAX_FOLDERS, MAX_MEMBERS,
+};
+use crate::kem::KemPublicKey;
+use crate::sign::{SigningKey, VerifyingKey};
+
+/// Why an entry was refused. Stable codes (they travel in `wire::Reply`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+#[non_exhaustive]
+pub enum TeamError {
+    /// A signature (actor or relay) does not verify.
+    BadSignature = 1,
+    /// `seq` or `prev` do not continue the log.
+    BadLink = 2,
+    /// Genesis is missing (first entry) or repeated (later entry).
+    Genesis = 3,
+    /// The action needs the relay's authorization (a valid admin code) and has none.
+    NeedsCode = 4,
+    /// The actor is not an Active member.
+    NotActive = 5,
+    /// The actor's role or rights do not allow the action.
+    NotAuthorized = 6,
+    /// The action would leave the team without an Active Admin.
+    LastAdmin = 7,
+    /// The member does not exist (or is not in the state the action needs).
+    UnknownMember = 8,
+    /// The member already exists (approve) or was removed for good.
+    MemberExists = 9,
+    /// The folder does not exist.
+    UnknownFolder = 10,
+    /// The folder id is taken, or a rename changes the parent.
+    FolderExists = 11,
+    /// The epoch is not allowed (future epoch, or not 0 on creation).
+    BadEpoch = 12,
+    /// The recipient of a folder key is not Active, has no READ or no storage key.
+    BadRecipient = 13,
+    /// The invitation id is taken or unknown.
+    BadInvite = 14,
+    /// A limit (members, folders, depth) is reached.
+    Limit = 15,
+    /// The action changes nothing (e.g. blocking a blocked member).
+    NoChange = 16,
+    /// The values are inconsistent (e.g. an invalid name).
+    Invalid = 17,
+    /// The folder waits for a new key epoch (a reader lost access); no writes until then.
+    NeedsRekey = 18,
+}
+
+impl TeamError {
+    /// The error of a stable code.
+    pub fn from_code(code: u8) -> Option<Self> {
+        use TeamError::*;
+        Some(match code {
+            1 => BadSignature,
+            2 => BadLink,
+            3 => Genesis,
+            4 => NeedsCode,
+            5 => NotActive,
+            6 => NotAuthorized,
+            7 => LastAdmin,
+            8 => UnknownMember,
+            9 => MemberExists,
+            10 => UnknownFolder,
+            11 => FolderExists,
+            12 => BadEpoch,
+            13 => BadRecipient,
+            14 => BadInvite,
+            15 => Limit,
+            16 => NoChange,
+            17 => Invalid,
+            18 => NeedsRekey,
+            _ => return None,
+        })
+    }
+
+    /// The stable code.
+    pub fn code(self) -> u8 {
+        self as u8
+    }
+}
+
+impl fmt::Display for TeamError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            TeamError::BadSignature => "signature does not verify",
+            TeamError::BadLink => "entry does not continue the log",
+            TeamError::Genesis => "genesis missing or repeated",
+            TeamError::NeedsCode => "needs a valid admin code",
+            TeamError::NotActive => "not an active member",
+            TeamError::NotAuthorized => "not authorized",
+            TeamError::LastAdmin => "the last admin cannot be demoted, blocked or removed",
+            TeamError::UnknownMember => "unknown member",
+            TeamError::MemberExists => "member exists or was removed",
+            TeamError::UnknownFolder => "unknown folder",
+            TeamError::FolderExists => "folder exists",
+            TeamError::BadEpoch => "epoch not allowed",
+            TeamError::BadRecipient => "recipient may not receive the folder key",
+            TeamError::BadInvite => "invitation id taken or unknown",
+            TeamError::Limit => "team limit reached",
+            TeamError::NoChange => "the action changes nothing",
+            TeamError::Invalid => "invalid values",
+            TeamError::NeedsRekey => "the folder needs a new key first",
+        })
+    }
+}
+
+impl std::error::Error for TeamError {}
+
+/// Result of the team rules.
+pub type TeamResult<T> = std::result::Result<T, TeamError>;
+
+/// What only the caller knows when applying an entry.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ApplyContext {
+    /// The action carries the relay's authorization: on the relay, true only when the
+    /// request's one-time admin code was valid; on a client, true for every entry (the relay's
+    /// countersignature is that authorization – the operator can always make himself Admin,
+    /// and everyone sees it in the log). Only `Genesis` and `AdminByCode` look at it.
+    pub relay_authorized: bool,
+}
+
+impl ApplyContext {
+    /// The context of a client verifying the relay's log.
+    pub const CLIENT: Self = Self {
+        relay_authorized: true,
+    };
+}
+
+/// A member as the log knows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+    /// The role.
+    pub role: Role,
+    /// Active, Blocked or Removed.
+    pub status: Status,
+    /// Display name from the approval (empty for Admins by code).
+    pub name: String,
+    /// Feature override (`None` = the default features).
+    pub features: Option<Features>,
+    /// The public access key, once the member signed an entry (needed to check its writes).
+    pub public: Option<VerifyingKey>,
+    /// The published storage key.
+    pub storage_key: Option<KemPublicKey>,
+    /// seq of the entry that made it a member.
+    pub since: u64,
+}
+
+/// A folder as the log knows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Folder {
+    /// Parent folder (`None` = root).
+    pub parent: Option<FolderId>,
+    /// The current key epoch.
+    pub epoch: u32,
+    /// The sealed name and the epoch of the key that sealed it.
+    pub name_sealed: Vec<u8>,
+    /// Epoch of the key of `name_sealed`.
+    pub name_epoch: u32,
+    /// Explicit rights (absent = inherit).
+    pub rights: BTreeMap<MemberId, Rights>,
+    /// Somebody who holds the current key lost READ: writes wait for a new epoch.
+    pub needs_rekey: bool,
+    /// Wrapped keys per epoch and recipient.
+    pub keys: BTreeMap<u32, BTreeMap<MemberId, Vec<u8>>>,
+}
+
+/// An invitation as the log knows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Invite {
+    /// Label.
+    pub name: String,
+    /// Expiry (unix seconds).
+    pub expires: u64,
+    /// Number of uses.
+    pub uses: u32,
+    /// Withdrawn by an Admin.
+    pub withdrawn: bool,
+}
+
+/// The fold of the log.
+#[derive(Clone, Debug)]
+pub struct State {
+    relay: VerifyingKey,
+    relay_fp: Hash,
+    next_seq: u64,
+    head: Hash,
+    genesis: Option<Hash>,
+    settings: Settings,
+    members: BTreeMap<MemberId, Member>,
+    folders: BTreeMap<FolderId, Folder>,
+    invites: BTreeMap<InviteId, Invite>,
+}
+
+/// Checks a whole log as a client: links, both signatures and every rule. The result is the
+/// state at the head. Pin [`State::genesis_hash`] on first contact.
+pub fn verify_chain<'a>(
+    relay: &VerifyingKey,
+    entries: impl IntoIterator<Item = &'a Entry>,
+) -> TeamResult<State> {
+    let mut state = State::new(relay);
+    for e in entries {
+        state.apply(e, ApplyContext::CLIENT)?;
+    }
+    Ok(state)
+}
+
+impl State {
+    /// The empty state (no genesis yet) of the relay with this identity key.
+    pub fn new(relay: &VerifyingKey) -> Self {
+        Self {
+            relay: relay.clone(),
+            relay_fp: relay_fingerprint(relay),
+            next_seq: 0,
+            head: genesis_prev(relay),
+            genesis: None,
+            settings: Settings::default(),
+            members: BTreeMap::new(),
+            folders: BTreeMap::new(),
+            invites: BTreeMap::new(),
+        }
+    }
+
+    // ---- applying -------------------------------------------------------------------------
+
+    /// Checks a proposal against the head and the rules without changing anything: the
+    /// actor's signature, `seq`/`prev`, and the authorization. The relay calls this before it
+    /// countersigns.
+    pub fn check(&self, p: &Proposal, ctx: ApplyContext) -> TeamResult<()> {
+        if p.seq != self.next_seq || p.prev != self.head {
+            return Err(TeamError::BadLink);
+        }
+        p.verify_actor(&self.relay_fp)
+            .map_err(|_| TeamError::BadSignature)?;
+        self.authorize(&p.actor_id(), &p.action, ctx)
+    }
+
+    /// Applies a countersigned entry: relay signature, [`State::check`], then the change.
+    /// On an error nothing changes.
+    pub fn apply(&mut self, e: &Entry, ctx: ApplyContext) -> TeamResult<()> {
+        e.verify_relay(&self.relay)
+            .map_err(|_| TeamError::BadSignature)?;
+        self.check(e, ctx)?;
+        self.commit(e);
+        Ok(())
+    }
+
+    /// The relay's path: checks the proposal, countersigns it with the relay identity and
+    /// applies it (one signature check fewer than `check` + `apply`). Returns the entry to
+    /// append to the log.
+    pub fn accept(
+        &mut self,
+        p: Proposal,
+        relay_identity: &SigningKey,
+        ctx: ApplyContext,
+    ) -> TeamResult<Entry> {
+        self.check(&p, ctx)?;
+        let e = p
+            .countersign(relay_identity)
+            .map_err(|_| TeamError::BadSignature)?;
+        self.commit(&e);
+        Ok(e)
+    }
+
+    fn commit(&mut self, e: &Entry) {
+        let actor = e.actor_id();
+        self.mutate(&actor, &e.actor, &e.action, e.seq);
+        if let Some(m) = self.members.get_mut(&actor) {
+            m.public.get_or_insert_with(|| e.actor.clone());
+        }
+        let hash = e.hash();
+        if e.seq == 0 {
+            self.genesis = Some(hash);
+        }
+        self.head = hash;
+        self.next_seq += 1;
+    }
+
+    fn active_admins(&self) -> usize {
+        self.members
+            .values()
+            .filter(|m| m.status == Status::Active && m.role == Role::Admin)
+            .count()
+    }
+
+    fn is_last_admin(&self, member: &MemberId) -> bool {
+        self.members.get(member).is_some_and(|m| {
+            m.status == Status::Active && m.role == Role::Admin && self.active_admins() == 1
+        })
+    }
+
+    fn depth(&self, folder: &FolderId) -> usize {
+        let mut depth = 0;
+        let mut at = Some(*folder);
+        while let Some(f) = at {
+            depth += 1;
+            at = self.folders.get(&f).and_then(|f| f.parent);
+            if depth > MAX_DEPTH + 1 {
+                break;
+            }
+        }
+        depth
+    }
+
+    /// The pure authorization of `action` by `actor` (nothing changes).
+    fn authorize(&self, actor: &MemberId, action: &Action, ctx: ApplyContext) -> TeamResult<()> {
+        use TeamError::*;
+        let first = self.next_seq == 0;
+        match action {
+            Action::Genesis { .. } => {
+                if !first {
+                    return Err(Genesis);
+                }
+                return if ctx.relay_authorized {
+                    Ok(())
+                } else {
+                    Err(NeedsCode)
+                };
+            }
+            _ if first => return Err(Genesis),
+            Action::AdminByCode => {
+                if !ctx.relay_authorized {
+                    return Err(NeedsCode);
+                }
+                return match self.members.get(actor).map(|m| (m.status, m.role)) {
+                    Some((Status::Active, Role::Admin)) => Err(NoChange),
+                    Some((Status::Blocked | Status::Removed, _)) => Err(NotActive),
+                    _ if !self.members.contains_key(actor) && self.members.len() >= MAX_MEMBERS => {
+                        Err(Limit)
+                    }
+                    _ => Ok(()),
+                };
+            }
+            _ => {}
+        }
+        let me = self.members.get(actor).ok_or(NotActive)?;
+        if me.status != Status::Active {
+            return Err(NotActive);
+        }
+        let admin = me.role == Role::Admin;
+        let need_admin = || if admin { Ok(()) } else { Err(NotAuthorized) };
+        let target = |m: &MemberId| -> TeamResult<&Member> {
+            match self.members.get(m) {
+                Some(t) if t.status != Status::Removed => Ok(t),
+                _ => Err(UnknownMember),
+            }
+        };
+        match action {
+            // Handled (and returned) above.
+            Action::Genesis { .. } | Action::AdminByCode => Err(Invalid),
+            Action::Approve { member, name } => {
+                if !self.can_approve(actor) {
+                    return Err(NotAuthorized);
+                }
+                if !valid_name(name) {
+                    return Err(Invalid);
+                }
+                if self.members.contains_key(member) {
+                    return Err(MemberExists);
+                }
+                if self.members.len() >= MAX_MEMBERS {
+                    return Err(Limit);
+                }
+                Ok(())
+            }
+            Action::SetRole { member, role } => {
+                need_admin()?;
+                let t = target(member)?;
+                if t.role == *role {
+                    return Err(NoChange);
+                }
+                if *role != Role::Admin && self.is_last_admin(member) {
+                    return Err(LastAdmin);
+                }
+                Ok(())
+            }
+            Action::Block { member } | Action::Unblock { member } => {
+                let t = target(member)?;
+                let allowed = admin || (me.role == Role::Approver && t.role == Role::Member);
+                if !allowed {
+                    return Err(NotAuthorized);
+                }
+                let block = matches!(action, Action::Block { .. });
+                match (block, t.status) {
+                    (true, Status::Active) if self.is_last_admin(member) => Err(LastAdmin),
+                    (true, Status::Active) | (false, Status::Blocked) => Ok(()),
+                    _ => Err(NoChange),
+                }
+            }
+            Action::Remove { member } => {
+                need_admin()?;
+                target(member)?;
+                if self.is_last_admin(member) {
+                    return Err(LastAdmin);
+                }
+                Ok(())
+            }
+            Action::SetFeatures { member, features } => {
+                need_admin()?;
+                match member {
+                    None if features.is_none() => Err(Invalid),
+                    None => Ok(()),
+                    Some(m) => target(m).map(|_| ()),
+                }
+            }
+            Action::SetSettings { .. } => need_admin(),
+            Action::Invite { id, name, .. } => {
+                need_admin()?;
+                if !valid_name(name) {
+                    return Err(Invalid);
+                }
+                if self.invites.contains_key(id) {
+                    return Err(BadInvite);
+                }
+                Ok(())
+            }
+            Action::Withdraw { id } => {
+                need_admin()?;
+                match self.invites.get(id) {
+                    Some(i) if !i.withdrawn => Ok(()),
+                    _ => Err(BadInvite),
+                }
+            }
+            Action::StorageKey { .. } => Ok(()),
+            Action::Folder {
+                id, parent, epoch, ..
+            } => {
+                if let Some(existing) = self.folders.get(id) {
+                    // Rename: same parent, MANAGE on the folder, sealed with the current key
+                    // (never with one a former reader still holds).
+                    if existing.parent != *parent {
+                        return Err(FolderExists);
+                    }
+                    if !self.effective_rights(actor, id).contains(Rights::MANAGE) {
+                        return Err(NotAuthorized);
+                    }
+                    if existing.needs_rekey {
+                        return Err(NeedsRekey);
+                    }
+                    if *epoch != existing.epoch {
+                        return Err(BadEpoch);
+                    }
+                    return Ok(());
+                }
+                if *epoch != 0 {
+                    return Err(BadEpoch);
+                }
+                if self.folders.len() >= MAX_FOLDERS {
+                    return Err(Limit);
+                }
+                match parent {
+                    None => need_admin(),
+                    Some(p) => {
+                        if !self.folders.contains_key(p) {
+                            return Err(UnknownFolder);
+                        }
+                        if !self.effective_rights(actor, p).contains(Rights::MANAGE) {
+                            return Err(NotAuthorized);
+                        }
+                        if self.depth(p) >= MAX_DEPTH {
+                            return Err(Limit);
+                        }
+                        Ok(())
+                    }
+                }
+            }
+            Action::Rights {
+                folder,
+                member,
+                rights,
+            } => {
+                let f = self.folders.get(folder).ok_or(UnknownFolder)?;
+                if !self
+                    .effective_rights(actor, folder)
+                    .contains(Rights::MANAGE)
+                {
+                    return Err(NotAuthorized);
+                }
+                let t = target(member)?;
+                if f.rights.get(member).copied() == *rights {
+                    return Err(NoChange);
+                }
+                // Nobody but an Admin changes the rights of someone who manages this level
+                // already (MANAGE on the parent, or on a root folder itself): no locking out
+                // of peers or superiors. Lowering one's own rights is always allowed.
+                if !admin && member != actor {
+                    let level = f.parent.as_ref().unwrap_or(folder);
+                    let held = if t.role == Role::Admin {
+                        Rights::MANAGE
+                    } else {
+                        self.path_rights(member, level, None)
+                    };
+                    if held.contains(Rights::MANAGE) {
+                        return Err(NotAuthorized);
+                    }
+                }
+                // Nobody grants more than they hold: on every folder of the subtree, whatever
+                // the member's explicit rights gain must be held by the actor there. (Explicit
+                // rights regardless of the member's status and role: they apply again once a
+                // blocked member is unblocked or an Admin demoted.)
+                for sub in self.subtree(folder) {
+                    let before = self.path_rights(member, &sub, None);
+                    let after = self.path_rights(member, &sub, Some((folder, *rights)));
+                    let gained = after.minus(before);
+                    if !self.effective_rights(actor, &sub).contains(gained) {
+                        return Err(NotAuthorized);
+                    }
+                }
+                Ok(())
+            }
+            Action::FolderKey {
+                folder,
+                epoch,
+                recipient,
+                ..
+            } => {
+                let f = self.folders.get(folder).ok_or(UnknownFolder)?;
+                if !self
+                    .effective_rights(actor, folder)
+                    .contains(Rights::MANAGE)
+                {
+                    return Err(NotAuthorized);
+                }
+                if *epoch > f.epoch.saturating_add(1) {
+                    return Err(BadEpoch);
+                }
+                let r = self.members.get(recipient).ok_or(BadRecipient)?;
+                if r.status != Status::Active
+                    || r.storage_key.is_none()
+                    || !self
+                        .effective_rights(recipient, folder)
+                        .contains(Rights::READ)
+                {
+                    return Err(BadRecipient);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// The change of an authorized action (cannot fail).
+    fn mutate(&mut self, actor: &MemberId, actor_key: &VerifyingKey, action: &Action, seq: u64) {
+        let new_member = |role, name: &str| Member {
+            role,
+            status: Status::Active,
+            name: name.to_string(),
+            features: None,
+            public: None,
+            storage_key: None,
+            since: seq,
+        };
+        // Who might lose READ (checked for rekeying afterwards).
+        let mut affected: Option<MemberId> = None;
+        match action {
+            Action::Genesis { settings } => {
+                self.settings = *settings;
+                self.members.insert(*actor, new_member(Role::Admin, ""));
+            }
+            Action::AdminByCode => {
+                let m = self
+                    .members
+                    .entry(*actor)
+                    .or_insert_with(|| new_member(Role::Admin, ""));
+                m.role = Role::Admin;
+                m.status = Status::Active;
+            }
+            Action::Approve { member, name } => {
+                self.members.insert(*member, new_member(Role::Member, name));
+            }
+            Action::SetRole { member, role } => {
+                if let Some(m) = self.members.get_mut(member) {
+                    m.role = *role;
+                }
+                affected = Some(*member);
+            }
+            Action::Block { member } => {
+                if let Some(m) = self.members.get_mut(member) {
+                    m.status = Status::Blocked;
+                }
+                affected = Some(*member);
+            }
+            Action::Unblock { member } => {
+                if let Some(m) = self.members.get_mut(member) {
+                    m.status = Status::Active;
+                }
+            }
+            Action::Remove { member } => {
+                if let Some(m) = self.members.get_mut(member) {
+                    m.status = Status::Removed;
+                }
+                affected = Some(*member);
+            }
+            Action::SetFeatures { member, features } => match member {
+                None => {
+                    if let Some(f) = features {
+                        self.settings.default_features = *f;
+                    }
+                }
+                Some(m) => {
+                    if let Some(m) = self.members.get_mut(m) {
+                        m.features = *features;
+                    }
+                }
+            },
+            Action::SetSettings { settings } => self.settings = *settings,
+            Action::Invite {
+                id,
+                name,
+                expires,
+                uses,
+            } => {
+                self.invites.insert(
+                    *id,
+                    Invite {
+                        name: name.clone(),
+                        expires: *expires,
+                        uses: *uses,
+                        withdrawn: false,
+                    },
+                );
+            }
+            Action::Withdraw { id } => {
+                if let Some(i) = self.invites.get_mut(id) {
+                    i.withdrawn = true;
+                }
+            }
+            Action::StorageKey { kem_public } => {
+                if let Some(m) = self.members.get_mut(actor) {
+                    m.storage_key = Some(kem_public.clone());
+                    m.public = Some(actor_key.clone());
+                }
+            }
+            Action::Folder {
+                id,
+                parent,
+                epoch,
+                name_sealed,
+            } => match self.folders.get_mut(id) {
+                Some(f) => {
+                    f.name_sealed = name_sealed.clone();
+                    f.name_epoch = *epoch;
+                }
+                None => {
+                    self.folders.insert(
+                        *id,
+                        Folder {
+                            parent: *parent,
+                            epoch: *epoch,
+                            name_sealed: name_sealed.clone(),
+                            name_epoch: *epoch,
+                            rights: BTreeMap::new(),
+                            needs_rekey: false,
+                            keys: BTreeMap::new(),
+                        },
+                    );
+                }
+            },
+            Action::Rights {
+                folder,
+                member,
+                rights,
+            } => {
+                if let Some(f) = self.folders.get_mut(folder) {
+                    match rights {
+                        Some(r) => f.rights.insert(*member, *r),
+                        None => f.rights.remove(member),
+                    };
+                }
+                affected = Some(*member);
+            }
+            Action::FolderKey {
+                folder,
+                epoch,
+                recipient,
+                wrapped,
+            } => {
+                if let Some(f) = self.folders.get_mut(folder) {
+                    if *epoch > f.epoch {
+                        f.epoch = *epoch;
+                        f.needs_rekey = false;
+                    }
+                    f.keys
+                        .entry(*epoch)
+                        .or_default()
+                        .insert(*recipient, wrapped.clone());
+                }
+            }
+        }
+        if let Some(m) = affected {
+            self.flag_rekey(&m);
+        }
+    }
+
+    /// The rekey rule: every folder whose *current* key `member` holds but which it can no
+    /// longer read needs a new epoch before the next write. (A member that lost READ but never
+    /// held the current key cannot read new objects anyway.)
+    fn flag_rekey(&mut self, member: &MemberId) {
+        let lost: Vec<FolderId> = self
+            .folders
+            .iter()
+            .filter(|(id, f)| {
+                f.keys
+                    .get(&f.epoch)
+                    .is_some_and(|holders| holders.contains_key(member))
+                    && !self.effective_rights(member, id).contains(Rights::READ)
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in lost {
+            if let Some(f) = self.folders.get_mut(&id) {
+                f.needs_rekey = true;
+            }
+        }
+    }
+
+    // ---- queries --------------------------------------------------------------------------
+
+    /// Whether the team exists (genesis applied). Before it, the relay works as in 2.2.
+    pub fn is_active(&self) -> bool {
+        self.genesis.is_some()
+    }
+
+    /// Hash of entry 0 (what clients pin per relay).
+    pub fn genesis_hash(&self) -> Option<Hash> {
+        self.genesis
+    }
+
+    /// seq of the next entry.
+    pub fn next_seq(&self) -> u64 {
+        self.next_seq
+    }
+
+    /// Hash of the last entry ([`genesis_prev`] before genesis): the next entry's `prev`.
+    pub fn head(&self) -> Hash {
+        self.head
+    }
+
+    /// The relay fingerprint used in signatures and key derivation.
+    pub fn relay_fp(&self) -> &Hash {
+        &self.relay_fp
+    }
+
+    /// The relay identity key.
+    pub fn relay_key(&self) -> &VerifyingKey {
+        &self.relay
+    }
+
+    /// The settings.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// Every member the log knows (also Blocked and Removed).
+    pub fn members(&self) -> &BTreeMap<MemberId, Member> {
+        &self.members
+    }
+
+    /// One member.
+    pub fn member(&self, member: &MemberId) -> Option<&Member> {
+        self.members.get(member)
+    }
+
+    /// Every folder.
+    pub fn folders(&self) -> &BTreeMap<FolderId, Folder> {
+        &self.folders
+    }
+
+    /// One folder.
+    pub fn folder(&self, folder: &FolderId) -> Option<&Folder> {
+        self.folders.get(folder)
+    }
+
+    /// The children of a folder (`None` = the root folders), in id order.
+    pub fn children(&self, parent: Option<&FolderId>) -> Vec<FolderId> {
+        self.folders
+            .iter()
+            .filter(|(_, f)| f.parent.as_ref() == parent)
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// The folder and every folder below it (the folder first, then in id order).
+    pub fn subtree(&self, folder: &FolderId) -> Vec<FolderId> {
+        if !self.folders.contains_key(folder) {
+            return Vec::new();
+        }
+        let below = |mut at: Option<FolderId>| {
+            for _ in 0..=MAX_DEPTH {
+                match at {
+                    Some(id) if id == *folder => return true,
+                    Some(id) => at = self.folders.get(&id).and_then(|f| f.parent),
+                    None => return false,
+                }
+            }
+            false
+        };
+        let mut out = vec![*folder];
+        out.extend(
+            self.folders
+                .iter()
+                .filter(|(id, f)| *id != folder && below(f.parent))
+                .map(|(id, _)| *id),
+        );
+        out
+    }
+
+    /// The invitations the log recorded.
+    pub fn invites(&self) -> &BTreeMap<InviteId, Invite> {
+        &self.invites
+    }
+
+    /// A member's role (also for Blocked members; `None` for unknown and removed ones).
+    pub fn role_of(&self, member: &MemberId) -> Option<Role> {
+        self.members
+            .get(member)
+            .filter(|m| m.status != Status::Removed)
+            .map(|m| m.role)
+    }
+
+    /// A member's status (`None` = not a member: unknown or still waiting).
+    pub fn status_of(&self, member: &MemberId) -> Option<Status> {
+        self.members.get(member).map(|m| m.status)
+    }
+
+    /// A member's features: Admins all, non-Active members none, else the override or the
+    /// default.
+    pub fn features_of(&self, member: &MemberId) -> Features {
+        match self.members.get(member) {
+            Some(m) if m.status == Status::Active => {
+                if m.role == Role::Admin {
+                    Features::ALL
+                } else {
+                    m.features.unwrap_or(self.settings.default_features)
+                }
+            }
+            _ => Features::NONE,
+        }
+    }
+
+    /// Whether a member may approve waiting devices.
+    pub fn can_approve(&self, member: &MemberId) -> bool {
+        self.members.get(member).is_some_and(|m| {
+            m.status == Status::Active
+                && (m.role != Role::Member || self.settings.members_can_approve)
+        })
+    }
+
+    /// Effective rights: Admin → all; not Active → none; else the explicit entry of the nearest
+    /// folder on the path from `folder` up to its root that has one; none without any.
+    pub fn effective_rights(&self, member: &MemberId, folder: &FolderId) -> Rights {
+        match self.members.get(member) {
+            Some(m) if m.status == Status::Active => {
+                if m.role == Role::Admin {
+                    return if self.folders.contains_key(folder) {
+                        Rights::MANAGE
+                    } else {
+                        Rights::NONE
+                    };
+                }
+            }
+            _ => return Rights::NONE,
+        }
+        self.path_rights(member, folder, None)
+    }
+
+    /// The explicit rights of the nearest folder on the path up that has an entry for
+    /// `member` (status and role not considered), optionally as if `assume.0` had `assume.1`.
+    fn path_rights(
+        &self,
+        member: &MemberId,
+        folder: &FolderId,
+        assume: Option<(&FolderId, Option<Rights>)>,
+    ) -> Rights {
+        let mut at = Some(*folder);
+        let mut steps = 0;
+        while let Some(id) = at {
+            let Some(f) = self.folders.get(&id) else {
+                return Rights::NONE;
+            };
+            let explicit = match assume {
+                Some((a, r)) if *a == id => r,
+                _ => f.rights.get(member).copied(),
+            };
+            if let Some(r) = explicit {
+                return r;
+            }
+            at = f.parent;
+            steps += 1;
+            if steps > MAX_DEPTH {
+                break;
+            }
+        }
+        Rights::NONE
+    }
+
+    /// Whether writes to the folder wait for a rekey.
+    pub fn needs_rekey(&self, folder: &FolderId) -> bool {
+        self.folders.get(folder).is_some_and(|f| f.needs_rekey)
+    }
+
+    /// The folder's current key epoch.
+    pub fn current_epoch(&self, folder: &FolderId) -> Option<u32> {
+        self.folders.get(folder).map(|f| f.epoch)
+    }
+
+    /// Every Active member with READ on the folder (the recipients of a new key).
+    pub fn readers_of(&self, folder: &FolderId) -> Vec<MemberId> {
+        self.members
+            .keys()
+            .filter(|m| self.effective_rights(m, folder).contains(Rights::READ))
+            .copied()
+            .collect()
+    }
+
+    /// Readers of the folder that hold no key of the current epoch yet (they wait for a
+    /// `FolderKey`), only those with a storage key.
+    pub fn missing_keys(&self, folder: &FolderId) -> Vec<MemberId> {
+        let Some(f) = self.folders.get(folder) else {
+            return Vec::new();
+        };
+        let holders = f.keys.get(&f.epoch);
+        self.readers_of(folder)
+            .into_iter()
+            .filter(|m| {
+                self.members.get(m).is_some_and(|m| m.storage_key.is_some())
+                    && !holders.is_some_and(|h| h.contains_key(m))
+            })
+            .collect()
+    }
+
+    /// A member's published storage key.
+    pub fn storage_key_of(&self, member: &MemberId) -> Option<&KemPublicKey> {
+        self.members.get(member)?.storage_key.as_ref()
+    }
+
+    /// A member's public access key (known once it signed an entry): checks its envelopes.
+    pub fn member_key(&self, member: &MemberId) -> Option<&VerifyingKey> {
+        self.members.get(member)?.public.as_ref()
+    }
+
+    /// The folder key of `epoch` wrapped for `member`.
+    pub fn wrapped_key(&self, folder: &FolderId, epoch: u32, member: &MemberId) -> Option<&[u8]> {
+        self.folders
+            .get(folder)?
+            .keys
+            .get(&epoch)?
+            .get(member)
+            .map(Vec::as_slice)
+    }
+
+    /// The epochs of a folder for which `member` holds a key.
+    pub fn epochs_of(&self, folder: &FolderId, member: &MemberId) -> BTreeSet<u32> {
+        self.folders
+            .get(folder)
+            .map(|f| {
+                f.keys
+                    .iter()
+                    .filter(|(_, h)| h.contains_key(member))
+                    .map(|(e, _)| *e)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Whether `member` may store objects in the folder now: Active, WRITE, SHARE_STORAGE,
+    /// and no rekey pending. (The relay's check for `Put`; also the client's before it
+    /// writes.)
+    pub fn may_write(&self, member: &MemberId, folder: &FolderId) -> TeamResult<()> {
+        if self.status_of(member) != Some(Status::Active) {
+            return Err(TeamError::NotActive);
+        }
+        if !self.folders.contains_key(folder) {
+            return Err(TeamError::UnknownFolder);
+        }
+        if !self
+            .effective_rights(member, folder)
+            .contains(Rights::WRITE)
+            || !self.features_of(member).contains(Features::SHARE_STORAGE)
+        {
+            return Err(TeamError::NotAuthorized);
+        }
+        if self.needs_rekey(folder) {
+            return Err(TeamError::NeedsRekey);
+        }
+        Ok(())
+    }
+
+    /// Whether `member` may list and fetch objects of the folder.
+    pub fn may_read(&self, member: &MemberId, folder: &FolderId) -> TeamResult<()> {
+        if self.status_of(member) != Some(Status::Active) {
+            return Err(TeamError::NotActive);
+        }
+        if !self.folders.contains_key(folder) {
+            return Err(TeamError::UnknownFolder);
+        }
+        if !self.effective_rights(member, folder).contains(Rights::READ) {
+            return Err(TeamError::NotAuthorized);
+        }
+        Ok(())
+    }
+}
