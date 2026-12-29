@@ -425,6 +425,48 @@ fn an_admin_made_by_code_gets_no_folder_key_without_an_explicit_click() {
     let done = ops.share(&entry, Op::Sync);
     assert!(folder(&done, "TOOC").status == SyncStatus::InSync);
     assert!(folder(&done, "SOD").name.is_some());
+
+    // A rekey (a reader removed) does not hand the new key to the Admin by code either.
+    let mut laptop = Device::join(&relay, &entry);
+    laptop.job(&entry, Job::Sync);
+    let laptop_id = laptop.id(&entry);
+    admin.job(
+        &entry,
+        Job::Act(Action::Approve {
+            member: laptop_id,
+            name: "Laptop".into(),
+        }),
+    );
+    laptop.job(&entry, Job::Sync);
+    admin.share(
+        &entry,
+        Op::Rights {
+            folder: tooc,
+            member: laptop_id,
+            rights: Some(Rights::READ),
+        },
+    );
+    assert!(admin
+        .state(&entry)
+        .wrapped_key(&tooc, 0, &laptop_id)
+        .is_some());
+    admin.job(&entry, Job::Act(Action::Remove { member: laptop_id }));
+    let done = admin.share(
+        &entry,
+        Op::Put {
+            folder: tooc,
+            base: None,
+            kind: Kind::Snippet,
+            name: "Uptime".into(),
+            body: snippet("Uptime", "uptime"),
+        },
+    );
+    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    let state = admin.state(&entry);
+    assert_eq!(state.current_epoch(&tooc), Some(1));
+    assert!(state.wrapped_key(&tooc, 1, &admin.id(&entry)).is_some());
+    assert!(state.wrapped_key(&tooc, 1, &ops_id).is_none());
+    assert!(state.wrapped_key(&tooc, 1, &laptop_id).is_none());
 }
 
 fn view(rights: Rights, status: SyncStatus) -> FolderView {

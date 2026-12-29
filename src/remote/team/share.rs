@@ -24,8 +24,8 @@ use patina_link::kem::KemSecretKey;
 use patina_link::team::crypto::{self, Envelope, FolderKey, Kind, Plaintext};
 use patina_link::team::wire::{Membership, ObjectInfo, Reply, ReplyError, Request};
 use patina_link::team::{
-    valid_name, Action, Features, FolderId, MemberId, ObjectId, Rights, Role, State, Status,
-    TeamError,
+    valid_name, Action, ApplyContext, Features, FolderId, MemberId, ObjectId, Proposal, Rights,
+    Role, State, Status, TeamError,
 };
 use zeroize::Zeroizing;
 
@@ -284,6 +284,44 @@ impl Run<'_, '_> {
         Ok(())
     }
 
+    /// Appends `action` only while `still` holds for the verified state it is signed on (a
+    /// `Stale` answer means: sync, look again, sign again); `Ok(false)` when it no longer
+    /// holds — somebody else got there first.
+    fn act_if(&mut self, action: Action, still: impl Fn(&State) -> bool) -> Result<bool> {
+        for _ in 0..ledger::MAX_TRIES {
+            ledger::refresh(self.slot, self.link, self.ctx)?;
+            let state = self.state()?;
+            if !still(state) {
+                return Ok(false);
+            }
+            let proposal = Proposal::sign_as_actor(
+                self.ctx.access_key,
+                state.relay_fp(),
+                state.next_seq(),
+                state.head(),
+                self.ctx.now,
+                action.clone(),
+            )
+            .map_err(|_| ShareError::Team(Problem::Protocol))?;
+            state
+                .check(&proposal, ApplyContext::default())
+                .map_err(|e| ShareError::Team(Problem::Rule(e)))?;
+            match self.ask(&Request::Append {
+                proposal,
+                admin_code: None,
+            })? {
+                Reply::Appended { .. } => {
+                    ledger::refresh(self.slot, self.link, self.ctx)?;
+                    return Ok(true);
+                }
+                Reply::Error(ReplyError::Stale { .. }) => continue,
+                Reply::Error(e) => return Err(ShareError::Team(Problem::Refused(e))),
+                _ => return Err(ShareError::Team(Problem::Protocol)),
+            }
+        }
+        Err(ShareError::Team(Problem::Stale))
+    }
+
     fn ask(&mut self, request: &Request) -> Result<Reply> {
         Ok(self.link.request(request)?)
     }
@@ -306,15 +344,39 @@ impl Run<'_, '_> {
     /// Wraps the key of `epoch` for `member` and appends it.
     fn give(&mut self, folder: FolderId, epoch: u32, member: MemberId) -> Result<()> {
         let key = self.key(&folder, epoch).ok_or(ShareError::NoKey)?;
+        self.give_key(&key, folder, epoch, member)
+    }
+
+    fn give_key(
+        &mut self,
+        key: &FolderKey,
+        folder: FolderId,
+        epoch: u32,
+        member: MemberId,
+    ) -> Result<()> {
+        let action = self.wrap(key, folder, epoch, member)?;
+        // Another manager may have handed it over meanwhile: then nothing is left to do.
+        self.act_if(action, |s| s.wrapped_key(&folder, epoch, &member).is_none())?;
+        Ok(())
+    }
+
+    /// The `FolderKey` action of `key` for `member`.
+    fn wrap(
+        &self,
+        key: &FolderKey,
+        folder: FolderId,
+        epoch: u32,
+        member: MemberId,
+    ) -> Result<Action> {
         let state = self.state()?;
         let public = state
             .storage_key_of(&member)
             .ok_or(ShareError::Team(Problem::Rule(TeamError::BadRecipient)))?
             .clone();
         let wrapped =
-            crypto::wrap_folder_key(&key, &public, state.relay_fp(), &folder, epoch, &member)
+            crypto::wrap_folder_key(key, &public, state.relay_fp(), &folder, epoch, &member)
                 .map_err(|_| ShareError::Crypto)?;
-        self.act(Action::FolderKey {
+        Ok(Action::FolderKey {
             folder,
             epoch,
             recipient: member,
@@ -381,9 +443,20 @@ impl Run<'_, '_> {
             .collect();
         readers.sort_by_key(|m| *m != me);
         let key = FolderKey::generate().map_err(|_| ShareError::Crypto)?;
-        self.keys.insert((folder, new), key);
+        let mut readers = readers.into_iter();
+        let Some(first) = readers.next() else {
+            return Ok(());
+        };
+        // The entry that starts the epoch goes in only on a log still at the old epoch: when
+        // another manager rekeyed meanwhile, theirs counts (two keys for one epoch would
+        // split the folder). The key is kept only once its epoch is in the log.
+        let start = self.wrap(&key, folder, new, first)?;
+        if !self.act_if(start, |s| s.current_epoch(&folder) == Some(old))? {
+            return Ok(());
+        }
+        self.keys.insert((folder, new), key.clone());
         for member in readers {
-            self.give(folder, new, member)?;
+            self.give_key(&key, folder, new, member)?;
         }
         Ok(())
     }
