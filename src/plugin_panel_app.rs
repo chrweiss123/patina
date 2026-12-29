@@ -707,12 +707,9 @@ impl App {
             Ok(bytes) => ui::parse_answer(bytes, api).and_then(|answer| {
                 let ask = file::ask_of(api, Kind::Panel, user, bytes)?;
                 // The timers it starts, changes or stops, as in any API 3 answer (one that gets
-                // them wrong is refused whole).
+                // them wrong is refused whole); applied below, once the tree is accepted.
                 let specs = crate::plugin::timer::parse(bytes, min)?;
-                if let Some(found) = self.plugins.find_mut(plugin) {
-                    found.timers.apply(specs, std::time::Instant::now())?;
-                }
-                Ok((answer, ask))
+                Ok((answer, ask, specs))
             }),
             Err(CallError::Cancelled) => {
                 self.plugins
@@ -728,7 +725,7 @@ impl App {
                 )
             }
         };
-        let (answer, ask) = match parsed {
+        let (answer, ask, specs) = match parsed {
             Ok(parsed) => parsed,
             Err(error) => {
                 let failure = matches!(error, OutputError::Invalid(_));
@@ -741,6 +738,15 @@ impl App {
             Ok(shared) => shared,
             Err(error) => return self.plugin_panel_failed(plugin, panel, error.message(), true),
         };
+        // The timers only now: an answer refused for its tree (an `update` that does not apply)
+        // changes none of them. The tree is shown only if they are taken as well.
+        let timers = self.plugins.find_mut(plugin).map_or(Ok(()), |found| {
+            found.timers.apply(specs, std::time::Instant::now())
+        });
+        if let Err(error) = timers {
+            let failure = matches!(error, OutputError::Invalid(_));
+            return self.plugin_panel_failed(plugin, panel, error.message(), failure);
+        }
         if let Some(found) = self.plugins.find_mut(plugin) {
             found.failures.record(false);
         }

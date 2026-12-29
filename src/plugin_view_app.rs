@@ -695,6 +695,14 @@ impl App {
         if let Some(task) = self.plugin_panel_key_at(Place::Pane(id), key, modifiers) {
             return Some(task);
         }
+        // Esc: back to the terminal of the tab used last, as from the sidebar (a field of the
+        // view gives up the keyboard). A tab of plugin views only keeps the focus.
+        if matches!(key, Key::Named(Named::Escape)) && modifiers.is_empty() {
+            if self.plugin_view_to_terminal() {
+                return Some(crate::focus::release_text());
+            }
+            return Some(Task::none());
+        }
         // The shortcut of a plugin command (API 4).
         if !matches!(key, Key::Named(Named::Escape)) && self.open_field().is_none() {
             if let Some(task) = self.plugin_shortcut_key(key, modifiers, text) {

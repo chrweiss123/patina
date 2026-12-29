@@ -85,6 +85,7 @@ mod icons;
 mod instance;
 mod jobs;
 mod kbd_guard;
+mod keyed_state;
 mod keyhelp;
 mod keymap;
 mod keyring;
