@@ -365,10 +365,10 @@ fn describe(action: &patina_link::team::Action) -> String {
 }
 
 fn restore(config: &Config, file: &str, force: bool) -> Result<(), String> {
-    let summary = backup::restore(&config.state_dir, Path::new(file), force)?;
+    let summary = backup::restore(&config.state_dir, Path::new(file), force, &config.storage)?;
     println!(
         "restored from {file}: {} log entries, {} objects, {} bytes; the identity key was \
-         left as it is",
+         left as it is; an admin code is never restored (`patina-relay admin-code` issues one)",
         summary.log_entries, summary.objects, summary.bytes
     );
     Ok(())
@@ -463,6 +463,11 @@ fn list_keys(config: &Config) -> Result<(), String> {
 fn serve(config: Config) -> Result<(), String> {
     let identity = load_identity(&config.state_dir)?;
     let store = Store::open(&config.state_dir)?;
+    // Held until the relay ends: `restore` refuses while it is held.
+    let _serving = patina_relay::store::serve_lock(&config.state_dir)?
+        .ok_or("another patina-relay serves this state folder")?;
+    // A restore that was cut off after its commit point is finished first.
+    backup::finish_restore(&config.state_dir)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

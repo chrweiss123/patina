@@ -16,8 +16,8 @@
 //! what the relay stores anyway: hashes, verifiers, the signed team log and end-to-end
 //! encrypted objects (see SECURITY.md). The checksum finds damage, it is no signature.
 
-use crate::config::MAX_OBJECT_BYTES_CAP;
-use crate::store::{check_private_dir, lock_dir, Data, Store, STORE_FILE};
+use crate::config::{Storage, MAX_OBJECT_BYTES_CAP};
+use crate::store::{check_private_dir, lock_dir, serve_lock, Data, Store, STORE_FILE};
 use crate::teamstore::{
     self, parse_id, split_log, TeamStore, LOG_FILE, MAX_LOG_BYTES, MAX_LOG_ENTRY_LEN, MAX_PENDING,
     OBJECTS_DIR, PENDING_FILE, TEAM_DIR,
@@ -32,6 +32,11 @@ const MAGIC: &[u8; 20] = b"PATINA-RELAY-BACKUP\0";
 const VERSION: u32 = 1;
 const MAX_STORE_BYTES: u64 = 16 << 20;
 const MAX_PENDING_BYTES: u64 = 1 << 20;
+/// A restore's staging folder in the state folder once it is complete: from its rename to this
+/// name on, the restore counts and is finished (now, or by the next `serve` or `restore`).
+const RESTORE_NEW: &str = "restore.new";
+/// What a restore moves aside (`team.bak`, `store.json.bak`) until it finished.
+const BAK: &str = ".bak";
 
 /// What a backup or restore moved.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -156,8 +161,77 @@ fn temp_name(dir: &Path, base: &str) -> PathBuf {
     ))
 }
 
+/// What a backup takes under the lock: the small files' bytes, the log's length then, and the
+/// log and the objects as hard links in a snapshot folder (no data is copied under the lock).
+struct Snapshot {
+    store: Vec<u8>,
+    pending: Option<Vec<u8>>,
+    log_len: Option<u64>,
+    objects: Vec<(teamstore::Id, teamstore::Id)>,
+}
+
+/// The snapshot's name of an object.
+fn snap_name(folder: &teamstore::Id, object: &teamstore::Id) -> String {
+    format!(
+        "{}-{}",
+        teamstore::hex_id(folder),
+        teamstore::hex_id(object)
+    )
+}
+
+/// Takes the snapshot into `snap` under the state folder's lock. Objects are only ever
+/// replaced by a rename and the log only grows, so the links keep exactly what was there.
+fn snapshot(store: &Store, team: &TeamStore, snap: &Path) -> Result<Snapshot, String> {
+    let _lock = store.lock()?;
+    // Always a store.json, so a restore always sets one.
+    let data = match store.raw_unlocked()? {
+        Some(bytes) => bytes,
+        None => serde_json::to_vec_pretty(&Data::default()).map_err(|e| e.to_string())?,
+    };
+    let pending = team.dir().join(PENDING_FILE);
+    let pending = pending
+        .exists()
+        .then(|| read_listed(&pending))
+        .transpose()?;
+    let link = |from: &Path, name: &str| {
+        fs::hard_link(from, snap.join(name)).map_err(|e| format!("{}: {e}", from.display()))
+    };
+    let log = team.dir().join(LOG_FILE);
+    let log_len = if log.exists() {
+        link(&log, LOG_FILE)?;
+        Some(
+            fs::symlink_metadata(snap.join(LOG_FILE))
+                .map_err(|e| format!("{}: {e}", log.display()))?
+                .len(),
+        )
+    } else {
+        None
+    };
+    let mut objects = Vec::new();
+    for folder in team.folders()? {
+        let dir = team
+            .dir()
+            .join(OBJECTS_DIR)
+            .join(teamstore::hex_id(&folder));
+        for (object, _) in team.list(&folder)? {
+            link(
+                &dir.join(teamstore::hex_id(&object)),
+                &snap_name(&folder, &object),
+            )?;
+            objects.push((folder, object));
+        }
+    }
+    Ok(Snapshot {
+        store: data,
+        pending,
+        log_len,
+        objects,
+    })
+}
+
 /// Writes a backup of the state folder `state` to `target` (replaced atomically, mode 0600).
-/// Runs while the relay runs: the state folder's lock holds changes back meanwhile.
+/// Runs while the relay runs: the state folder's lock is held only for a snapshot (hard links,
+/// see [`snapshot`]); the file is written after that, so the relay is not held up.
 pub fn backup(state: &Path, target: &Path) -> Result<Summary, String> {
     let store = Store::open(state)?;
     let team = TeamStore::open(state)?;
@@ -182,41 +256,33 @@ pub fn backup(state: &Path, target: &Path) -> Result<Summary, String> {
         file: BufWriter::new(file),
         hash: digest::Context::new(&digest::SHA384),
     };
-    let written = (|| {
+    // In the state folder: hard links work only within one file system.
+    let snap = temp_name(state, "backup");
+    let written = new_dir(&snap).and_then(|()| {
+        let shot = snapshot(&store, &team, &snap)?;
         let mut summary = Summary::default();
-        let _lock = store.lock()?;
         out.put(MAGIC)?;
         out.put(&VERSION.to_be_bytes())?;
-        // Always a store.json, so a restore always sets one.
-        let data = match store.raw_unlocked()? {
-            Some(bytes) => bytes,
-            None => serde_json::to_vec_pretty(&Data::default()).map_err(|e| e.to_string())?,
-        };
-        out.entry(&Item::Store, &data)?;
-        summary.bytes += data.len() as u64;
-        let log = team.dir().join(LOG_FILE);
-        if log.exists() {
-            let bytes = read_listed(&log)?;
+        out.entry(&Item::Store, &shot.store)?;
+        summary.bytes += shot.store.len() as u64;
+        if let Some(len) = shot.log_len {
+            let mut bytes = read_listed(&snap.join(LOG_FILE))?;
+            // Entries appended after the snapshot are not part of it.
+            bytes.truncate(usize::try_from(len).map_err(|e| e.to_string())?);
             // A damaged log is reported now, not found at the restore.
             summary.log_entries = split_log(&bytes)?.len();
             out.entry(&Item::Log, &bytes)?;
             summary.bytes += bytes.len() as u64;
         }
-        let pending = team.dir().join(PENDING_FILE);
-        if pending.exists() {
-            let bytes = read_listed(&pending)?;
-            out.entry(&Item::Pending, &bytes)?;
+        if let Some(bytes) = &shot.pending {
+            out.entry(&Item::Pending, bytes)?;
             summary.bytes += bytes.len() as u64;
         }
-        for folder in team.folders()? {
-            for (object, _) in team.list(&folder)? {
-                let bytes = team
-                    .get(&folder, &object)?
-                    .ok_or("an object vanished under the lock")?;
-                out.entry(&Item::Object(folder, object), &bytes)?;
-                summary.objects += 1;
-                summary.bytes += bytes.len() as u64;
-            }
+        for (folder, object) in shot.objects {
+            let bytes = read_listed(&snap.join(snap_name(&folder, &object)))?;
+            out.entry(&Item::Object(folder, object), &bytes)?;
+            summary.objects += 1;
+            summary.bytes += bytes.len() as u64;
         }
         out.put(&[0])?;
         let sum = out.hash.clone().finish();
@@ -230,7 +296,8 @@ pub fn backup(state: &Path, target: &Path) -> Result<Summary, String> {
             .and_then(|d| d.sync_all())
             .map_err(|e| format!("{}: {e}", parent.display()))?;
         Ok(summary)
-    })();
+    });
+    let _ = fs::remove_dir_all(&snap);
     if written.is_err() {
         let _ = fs::remove_file(&tmp);
     }
@@ -285,12 +352,14 @@ fn sync_dir(dir: &Path) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", dir.display()))
 }
 
-/// Reads the backup into the staging folder `stage` (its `team/` and `store.json`); returns
-/// the summary and the bytes of store.json once the checksum and the log verified.
+/// Reads the backup into the staging folder `stage` (its `team/`); returns the summary and
+/// the bytes of store.json once the checksum and the log verified. Objects beyond the
+/// `[storage]` limits of `limits` are refused (the relay would refuse to store them).
 fn unpack(
     file: &Path,
     stage: &Path,
     relay: Option<&patina_link::sign::VerifyingKey>,
+    limits: &Storage,
 ) -> Result<(Summary, Vec<u8>), String> {
     let opened = OpenOptions::new()
         .read(true)
@@ -317,6 +386,13 @@ fn unpack(
     let mut store = None;
     let mut folders = std::collections::HashSet::new();
     let mut per_folder = std::collections::HashMap::<teamstore::Id, usize>::new();
+    let mut object_bytes = 0u64;
+    let beyond = |what: &str| {
+        format!(
+            "the backup holds more than [storage] {what} allows: raise it in the config file \
+             to restore it"
+        )
+    };
     loop {
         match input.array::<1>()?[0] {
             0 => break,
@@ -359,11 +435,22 @@ fn unpack(
                 write_new(&team.join(PENDING_FILE), &data)?;
             }
             Item::Object(folder, object) => {
+                if data.len() > limits.max_object_bytes {
+                    return Err(beyond("max_object_bytes"));
+                }
+                object_bytes += size;
+                if object_bytes > limits.max_total_bytes {
+                    return Err(beyond("max_total_bytes"));
+                }
+                let count = per_folder.entry(*folder).or_default();
+                *count += 1;
+                if *count > limits.max_objects_per_folder {
+                    return Err(beyond("max_objects_per_folder"));
+                }
                 let dir = team.join(OBJECTS_DIR).join(teamstore::hex_id(folder));
                 if folders.insert(*folder) {
                     new_dir(&dir)?;
                 }
-                *per_folder.entry(*folder).or_default() += 1;
                 write_new(&dir.join(teamstore::hex_id(object)), &data)?;
                 summary.objects += 1;
             }
@@ -391,13 +478,99 @@ fn unpack(
     Ok((summary, store))
 }
 
+/// store.json of a backup as it is restored: an admin code in it is dropped, as it may have
+/// been used since the backup was taken.
+fn without_admin_code(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let mut data: Data =
+        serde_json::from_slice(bytes).map_err(|e| format!("store.json in the backup: {e}"))?;
+    data.admin_code = None;
+    data.admin_code_expires = None;
+    serde_json::to_vec_pretty(&data).map_err(|e| format!("store.json: {e}"))
+}
+
+fn exists(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
+}
+
+fn remove_any(path: &Path) -> Result<(), String> {
+    let removed = match fs::symlink_metadata(path) {
+        Ok(m) if m.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+        Err(_) => return Ok(()),
+    };
+    removed.map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Finishes a restore that reached its commit point (see [`RESTORE_NEW`]) and removes what
+/// restores left behind. Every step can be repeated: a crash anywhere in it is finished by the
+/// next call. The caller holds the state folder's lock and the serve lock.
+fn finish_unlocked(state: &Path) -> Result<(), String> {
+    let new = state.join(RESTORE_NEW);
+    if exists(&new) {
+        for name in [TEAM_DIR, STORE_FILE] {
+            let staged = new.join(name);
+            if !exists(&staged) {
+                continue; // moved in already
+            }
+            // The live one aside (it is the old data while the staged one still waits).
+            let live = state.join(name);
+            let bak = state.join(format!("{name}{BAK}"));
+            if exists(&live) {
+                remove_any(&bak)?;
+                fs::rename(&live, &bak).map_err(|e| format!("{}: {e}", live.display()))?;
+            }
+            fs::rename(&staged, &live).map_err(|e| format!("{}: {e}", live.display()))?;
+        }
+        sync_dir(state)?;
+        fs::remove_dir(&new).map_err(|e| format!("{}: {e}", new.display()))?;
+        sync_dir(state)?;
+    }
+    for name in [TEAM_DIR, STORE_FILE] {
+        remove_any(&state.join(format!("{name}{BAK}")))?;
+    }
+    // Staging folders of restores that stopped before their commit point.
+    for entry in fs::read_dir(state).map_err(|e| format!("{}: {e}", state.display()))? {
+        let name = entry.map_err(|e| e.to_string())?.file_name();
+        let name = name.to_string_lossy();
+        if (name.starts_with(".restore.") || name.starts_with(".team-old."))
+            && name.ends_with(".tmp")
+        {
+            remove_any(&state.join(&*name))?;
+        }
+    }
+    Ok(())
+}
+
+/// Finishes a restore that was cut off after its commit point (`serve` runs it before it
+/// starts, so a relay never runs on half a restore). Refused while a relay runs.
+pub fn finish_restore(state: &Path) -> Result<(), String> {
+    let _lock = lock_dir(state)?;
+    finish_unlocked(state)
+}
+
 /// Restores a backup into the state folder `state`. Refuses a state folder that holds a team
 /// (log, objects, pending keys) or invitations and access keys, unless `force`: then they are
-/// replaced. Stop the relay first. The identity key is left as it is.
-pub fn restore(state: &Path, file: &Path, force: bool) -> Result<Summary, String> {
+/// replaced. Refused while the relay runs (its serve lock). The identity key is left as it is;
+/// an admin code is never restored. Objects must fit the `[storage]` limits `limits`.
+///
+/// Everything is first written to a staging folder in the state folder; renaming it to
+/// [`RESTORE_NEW`] is the commit point. Then the old `team/` and `store.json` are moved aside
+/// (`.bak`) and the new ones in, and the `.bak` ones are removed once that finished. A crash
+/// before the commit point leaves the old state; after it, the restore is finished by the
+/// next `serve` or `restore`.
+pub fn restore(
+    state: &Path,
+    file: &Path,
+    force: bool,
+    limits: &Storage,
+) -> Result<Summary, String> {
     let store = Store::open(state)?;
-    let team = TeamStore::open(state)?;
+    let _serving = serve_lock(state)?.ok_or(
+        "the relay is running on this state folder: stop it first (systemctl stop patina-relay)",
+    )?;
     let _lock = lock_dir(state)?;
+    finish_unlocked(state)?;
+    let team = TeamStore::open(state)?;
     if !force {
         let data = store.raw_unlocked()?.map_or_else(
             || Ok(Data::default()),
@@ -424,19 +597,17 @@ pub fn restore(state: &Path, file: &Path, force: bool) -> Result<Summary, String
     let stage = temp_name(state, "restore");
     new_dir(&stage)?;
     let result = (|| {
-        let (summary, store_bytes) = unpack(file, &stage, relay.as_ref())?;
-        // The swap: the old team folder aside, the new one in, then store.json.
-        let live = state.join(TEAM_DIR);
-        let old = temp_name(state, "team-old");
-        fs::rename(&live, &old).map_err(|e| format!("{}: {e}", live.display()))?;
-        if let Err(e) = fs::rename(stage.join(TEAM_DIR), &live) {
-            let _ = fs::rename(&old, &live);
-            return Err(format!("{}: {e}", live.display()));
-        }
-        store.replace_unlocked(&store_bytes)?;
+        let (summary, store_bytes) = unpack(file, &stage, relay.as_ref(), limits)?;
+        write_new(&stage.join(STORE_FILE), &without_admin_code(&store_bytes)?)?;
+        sync_dir(&stage)?;
+        // The commit point.
+        fs::rename(&stage, state.join(RESTORE_NEW))
+            .map_err(|e| format!("{}: {e}", state.display()))?;
         sync_dir(state)?;
-        let _ = fs::remove_dir_all(&old);
-        check_private_dir(&live)?;
+        finish_unlocked(state).map_err(|e| {
+            format!("{e}: the restore is not finished yet; the next serve or restore does it")
+        })?;
+        check_private_dir(&state.join(TEAM_DIR))?;
         Ok(summary)
     })();
     let _ = fs::remove_dir_all(&stage);
@@ -543,7 +714,7 @@ mod tests {
         let fresh = root.0.join("fresh");
         Store::open(&fresh).unwrap().new_admin_code().unwrap();
         // Without the identity key the log cannot be checked: refused.
-        let err = restore(&fresh, &file, false).unwrap_err();
+        let err = restore(&fresh, &file, false, &Storage::default()).unwrap_err();
         assert!(err.contains("identity key"), "{err}");
         // Another relay's identity: the log does not verify.
         let elsewhere = root.0.join("elsewhere");
@@ -556,13 +727,18 @@ mod tests {
             fresh.join(crate::identity::IDENTITY_FILE),
         )
         .unwrap();
-        let err = restore(&fresh, &file, false).unwrap_err();
+        let err = restore(&fresh, &file, false, &Storage::default()).unwrap_err();
         assert!(err.contains("damaged or was changed"), "{err}");
         fs::write(fresh.join(crate::identity::IDENTITY_FILE), &identity).unwrap();
-        let restored = restore(&fresh, &file, false).unwrap();
+        let restored = restore(&fresh, &file, false, &Storage::default()).unwrap();
         assert_eq!(restored, summary);
         let (a, b) = (Store::open(&state).unwrap(), Store::open(&fresh).unwrap());
-        assert_eq!(a.read().unwrap(), b.read().unwrap());
+        let (a, b) = (a.read().unwrap(), b.read().unwrap());
+        assert_eq!((a.invites, a.keys), (b.invites, b.keys));
+        // The backup's admin code (it may have been used since) and the one the fresh relay
+        // had: neither works after the restore.
+        assert!(a.admin_code.is_some());
+        assert_eq!((b.admin_code, b.admin_code_expires), (None, None));
         let (ta, tb) = (
             TeamStore::open(&state).unwrap(),
             TeamStore::open(&fresh).unwrap(),
@@ -580,9 +756,185 @@ mod tests {
         let names: Vec<String> = fs::read_dir(&fresh)
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|n| n.starts_with('.'))
+            .filter(|n| n.starts_with('.') || n.ends_with(BAK) || n == RESTORE_NEW)
             .collect();
         assert!(names.is_empty(), "{names:?}");
+    }
+
+    #[test]
+    fn a_restore_is_refused_while_the_relay_runs() {
+        let root = temp("running");
+        let state = filled(&root.0);
+        let file = root.0.join("b");
+        backup(&state, &file).unwrap();
+        let serving = serve_lock(&state).unwrap().unwrap();
+        let err = restore(&state, &file, true, &Storage::default()).unwrap_err();
+        assert!(err.contains("relay is running"), "{err}");
+        // A backup works while it runs.
+        backup(&state, &root.0.join("c")).unwrap();
+        drop(serving);
+        restore(&state, &file, true, &Storage::default()).unwrap();
+    }
+
+    #[test]
+    fn a_restore_keeps_to_the_storage_limits() {
+        let root = temp("limits");
+        let state = filled(&root.0);
+        let file = root.0.join("b");
+        backup(&state, &file).unwrap();
+        let target = root.0.join("target");
+        Store::open(&target).unwrap();
+        fs::copy(
+            state.join(crate::identity::IDENTITY_FILE),
+            target.join(crate::identity::IDENTITY_FILE),
+        )
+        .unwrap();
+        // The objects: 3, 3 and 5000 bytes; two in folder 1.
+        for (limits, what) in [
+            (
+                Storage {
+                    max_object_bytes: 4999,
+                    ..Storage::default()
+                },
+                "max_object_bytes",
+            ),
+            (
+                Storage {
+                    max_total_bytes: 5005,
+                    ..Storage::default()
+                },
+                "max_total_bytes",
+            ),
+            (
+                Storage {
+                    max_objects_per_folder: 1,
+                    ..Storage::default()
+                },
+                "max_objects_per_folder",
+            ),
+        ] {
+            let err = restore(&target, &file, false, &limits).unwrap_err();
+            assert!(err.contains(what), "{what}: {err}");
+            assert!(TeamStore::open(&target).unwrap().is_empty().unwrap());
+        }
+        let exact = Storage {
+            max_object_bytes: 5000,
+            max_total_bytes: 5006,
+            max_objects_per_folder: 2,
+            ..Storage::default()
+        };
+        assert_eq!(restore(&target, &file, false, &exact).unwrap().objects, 3);
+    }
+
+    /// Runs a restore of `file` into `state` up to its commit point and stops there, as a
+    /// crash would.
+    fn commit_only(state: &Path, file: &Path) {
+        let identity = fs::read(state.join(crate::identity::IDENTITY_FILE)).unwrap();
+        let relay = crate::identity::Identity::from_file(&zeroize::Zeroizing::new(identity))
+            .unwrap()
+            .key()
+            .verifying_key();
+        let stage = temp_name(state, "restore");
+        new_dir(&stage).unwrap();
+        let (_, bytes) = unpack(file, &stage, Some(&relay), &Storage::default()).unwrap();
+        write_new(
+            &stage.join(STORE_FILE),
+            &without_admin_code(&bytes).unwrap(),
+        )
+        .unwrap();
+        fs::rename(&stage, state.join(RESTORE_NEW)).unwrap();
+    }
+
+    #[test]
+    fn a_cut_off_restore_is_finished_or_never_seen() {
+        let root = temp("crash");
+        let state = filled(&root.0);
+        let file = root.0.join("b");
+        backup(&state, &file).unwrap();
+        let team = TeamStore::open(&state).unwrap();
+        let limits = Storage::default();
+        let keys = |state: &Path| Store::open(state).unwrap().read().unwrap().invites.len();
+
+        // Cut off before the commit point: a staging folder stays, the old state is untouched
+        // and the leftover is removed.
+        team.put(&[5; 16], &[5; 16], b"after", &limits).unwrap();
+        let stage = temp_name(&state, "restore");
+        new_dir(&stage).unwrap();
+        new_dir(&stage.join(TEAM_DIR)).unwrap();
+        finish_restore(&state).unwrap();
+        assert!(!exists(&stage));
+        assert_eq!(team.list(&[5; 16]).unwrap().len(), 1);
+
+        // Cut off after the commit point, at each step of the swap: finished by the next run.
+        for step in 0..4 {
+            commit_only(&state, &file);
+            let new = state.join(RESTORE_NEW);
+            if step >= 1 {
+                fs::rename(state.join(TEAM_DIR), state.join("team.bak")).unwrap();
+            }
+            if step >= 2 {
+                fs::rename(new.join(TEAM_DIR), state.join(TEAM_DIR)).unwrap();
+                fs::rename(state.join(STORE_FILE), state.join("store.json.bak")).unwrap();
+            }
+            if step >= 3 {
+                fs::rename(new.join(STORE_FILE), state.join(STORE_FILE)).unwrap();
+            }
+            finish_restore(&state).unwrap();
+            for gone in [RESTORE_NEW, "team.bak", "store.json.bak"] {
+                assert!(!exists(&state.join(gone)), "step {step}: {gone}");
+            }
+            let restored = TeamStore::open(&state).unwrap();
+            assert!(restored.list(&[5; 16]).unwrap().is_empty(), "step {step}");
+            assert_eq!(restored.load().unwrap().len(), 2);
+            assert_eq!(keys(&state), 1);
+            assert!(!Store::open(&state).unwrap().admin_code_open().unwrap());
+            restored.put(&[5; 16], &[5; 16], b"again", &limits).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_backup_snapshot_is_kept_while_the_relay_goes_on() {
+        let root = temp("snapshot");
+        let state = filled(&root.0);
+        let store = Store::open(&state).unwrap();
+        let team = TeamStore::open(&state).unwrap();
+        let snap = temp_name(&state, "backup");
+        new_dir(&snap).unwrap();
+        let shot = snapshot(&store, &team, &snap).unwrap();
+        // The lock is free again: the relay goes on while the file is written.
+        let limits = Storage::default();
+        team.put(&[1; 16], &[1; 16], b"changed", &limits).unwrap();
+        team.put(&[6; 16], &[6; 16], b"new", &limits).unwrap();
+        assert!(team.delete(&[1; 16], &[2; 16]).unwrap());
+        let log = fs::read(team.dir().join(LOG_FILE)).unwrap();
+        let entries = split_log(&log).unwrap();
+        team.append(&entries[1]).unwrap();
+        // What was there at the snapshot, nothing else.
+        assert_eq!(shot.objects.len(), 3);
+        assert_eq!(
+            fs::read(snap.join(snap_name(&[1; 16], &[1; 16]))).unwrap(),
+            b"one"
+        );
+        assert_eq!(
+            fs::read(snap.join(snap_name(&[1; 16], &[2; 16]))).unwrap(),
+            b"two"
+        );
+        assert_eq!(shot.log_len, Some(log.len() as u64));
+        assert!(fs::metadata(snap.join(LOG_FILE)).unwrap().len() > log.len() as u64);
+        fs::remove_dir_all(&snap).unwrap();
+        // A whole backup leaves no snapshot behind.
+        backup(&state, &root.0.join("b")).unwrap();
+        let left: Vec<_> = fs::read_dir(&state)
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".backup.")
+            })
+            .collect();
+        assert!(left.is_empty());
     }
 
     #[test]
@@ -603,10 +955,10 @@ mod tests {
         .unwrap();
         team.put(&[7; 16], &[7; 16], b"mine", &Storage::default())
             .unwrap();
-        let err = restore(&other, &file, false).unwrap_err();
+        let err = restore(&other, &file, false, &Storage::default()).unwrap_err();
         assert!(err.contains("--force"), "{err}");
         assert_eq!(team.list(&[7; 16]).unwrap().len(), 1);
-        restore(&other, &file, true).unwrap();
+        restore(&other, &file, true, &Storage::default()).unwrap();
         // Replaced, not merged.
         let team = TeamStore::open(&other).unwrap();
         assert!(team.list(&[7; 16]).unwrap().is_empty());
@@ -648,7 +1000,7 @@ mod tests {
             "team//log.bin",
         ] {
             fs::write(&file, forge(&[("store.json", store), (bad, b"x")])).unwrap();
-            let err = restore(&state, &file, false).unwrap_err();
+            let err = restore(&state, &file, false, &Storage::default()).unwrap_err();
             assert!(err.contains("unexpected path"), "{bad}: {err}");
         }
         // Twice the same file, a damaged log, no store.json, a broken checksum, a cut-off file.
@@ -676,12 +1028,12 @@ mod tests {
             (good[..good.len() - 1].to_vec(), "cut off"),
         ] {
             fs::write(&file, bytes).unwrap();
-            let err = restore(&state, &file, false).unwrap_err();
+            let err = restore(&state, &file, false, &Storage::default()).unwrap_err();
             assert!(err.contains(what), "{what}: {err}");
             assert!(TeamStore::open(&state).unwrap().is_empty().unwrap());
         }
         fs::write(&file, &good).unwrap();
-        let summary = restore(&state, &file, false).unwrap();
+        let summary = restore(&state, &file, false, &Storage::default()).unwrap();
         assert_eq!(summary.log_entries, 0);
     }
 
@@ -719,7 +1071,7 @@ mod tests {
                 forge(&[("store.json", store), ("team/log.bin", &bad)]),
             )
             .unwrap();
-            let err = restore(&target, &file, false).unwrap_err();
+            let err = restore(&target, &file, false, &Storage::default()).unwrap_err();
             assert!(err.contains(what) && err.contains("changed"), "{err}");
             assert!(TeamStore::open(&target).unwrap().is_empty().unwrap());
         }
@@ -728,6 +1080,11 @@ mod tests {
             forge(&[("store.json", store), ("team/log.bin", &log)]),
         )
         .unwrap();
-        assert_eq!(restore(&target, &file, false).unwrap().log_entries, 2);
+        assert_eq!(
+            restore(&target, &file, false, &Storage::default())
+                .unwrap()
+                .log_entries,
+            2
+        );
     }
 }
