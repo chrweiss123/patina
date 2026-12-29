@@ -3,7 +3,7 @@
 //! same answer with the first item open) is what the alarm-list example sends for its 40
 //! invented alarms (a test in the example keeps the files current). Here the answer goes
 //! through the real parser (API 5) into a plugin sidebar of an [`App`] with the sidebar width
-//! set through the width state (360, the example's least, 560 and 900 px), and into a pane
+//! set through the width state (340, 560 and 900 px), and into a pane
 //! (340, 560 and 900 px), and is laid out: nothing is laid out past the body, the tiles stay
 //! in one row, the grid of an open item has its columns, and the list builds only what is in
 //! view. API 3 and 4 trees are laid out at 340, 560 and 900 px (regression).
@@ -31,8 +31,8 @@ const OPEN: &str = include_str!("../testdata/plugins/alarm-list-layout-open.json
 const PLUGIN: &str = "alarm-list";
 const PANEL: &str = "alarms";
 const WIDTHS: [f32; 3] = [340.0, 560.0, 900.0];
-/// The example's sidebar is at least 360 px wide (its manifest's `min_width`).
-const SIDEBAR_WIDTHS: [f32; 3] = [360.0, 560.0, 900.0];
+/// The widths the sidebar is checked at (the example allows 300 px and more).
+const SIDEBAR_WIDTHS: [f32; 3] = [340.0, 560.0, 900.0];
 const WINDOW: Size = Size::new(1440.0, 900.0);
 
 /// Never answers by itself: the tests hand the answers in.
