@@ -159,4 +159,16 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The vault no longer holds this entry.",
         "Der Tresor enthält diesen Eintrag nicht mehr.",
     ),
+    // The secret card and the palette (secret_card.rs, secrets_app.rs)
+    ("Show secret…", "Geheimnis anzeigen …"),
+    ("Secret", "Geheimnis"),
+    ("Where used", "Wo verwendet"),
+    (
+        "Unlock the vault first (Settings → Secrets).",
+        "Entsperre zuerst den Tresor (Einstellungen → Geheimnisse).",
+    ),
+    (
+        "The vault holds no secrets yet.",
+        "Der Tresor enthält noch keine Geheimnisse.",
+    ),
 ];

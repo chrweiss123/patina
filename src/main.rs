@@ -186,6 +186,7 @@ mod schemes;
 mod scrollback_io;
 mod search;
 mod search_index;
+mod secret_card;
 mod secrets;
 mod secrets_app;
 mod selection_text;
@@ -975,6 +976,8 @@ struct Win {
     evidence_logs: Option<evidence_list::State>,
     /// The open table view of a command block's output, otherwise `None`.
     table: Option<table_card::State>,
+    /// The open secret card ("Show secret…"), otherwise `None`.
+    secret_card: Option<secret_card::State>,
     /// The open comparison of two outputs ("Compare outputs"), otherwise `None`.
     outdiff: Option<outdiff_card::State>,
     /// The open card of watch mode (its form or its runs), otherwise `None`.
@@ -3283,7 +3286,7 @@ impl App {
         // Programs learn about focus changes in any window.
         self.sync_focus_reports();
         self.sync_tunnel_page();
-        self.secrets.sync_mask();
+        self.secrets_sync();
         self.present_sync();
         self.render_check();
         task
@@ -6927,6 +6930,12 @@ impl App {
         if let Some(card) = &win.table {
             layers.push(table_card::view(card, appear(anim::Key::Table)).map(Message::Table));
         }
+        if let Some(card) = &win.secret_card {
+            layers.push(
+                secret_card::view(card, appear(anim::Key::SecretCard))
+                    .map(|msg| Message::Secrets(secrets_app::Msg::Card(msg))),
+            );
+        }
         if let Some(card) = &win.outdiff {
             layers.push(outdiff_card::view(card, appear(anim::Key::OutDiff)).map(Message::OutDiff));
         }
@@ -10108,6 +10117,7 @@ impl App {
                 self.run_clip_command(command)
             }
             Command::AiLog => self.ai_show_log(),
+            Command::Secrets(command) => self.secrets_command(command),
             Command::AiDocs => self.docs_message(ai::docs_card::Msg::Open(None)),
             Command::AiAgent => self.agent_message(ai::agent::app::Msg::Open),
             Command::Search(cmd) => self.search_command(cmd),

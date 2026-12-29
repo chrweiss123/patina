@@ -14,6 +14,8 @@
 //! * When the vault locks itself (idle, screen lock) the page and the card forget what they
 //!   showed, and a notice says so.
 //! * Presentation mode learns the users and hosts of the vault's entries as names to mask.
+//! * "Show secret…" in the palette lists the vault's names (a locked vault opens the page
+//!   instead) and opens the secret card (`secret_card.rs`) for the one chosen.
 
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -64,6 +66,17 @@ pub(crate) enum Msg {
     Rekeyed(Handoff<Result<NewKey, Error>>),
     /// A shown value may have to go (every second while one is shown).
     RevealTick,
+    /// A message of the secret card.
+    Card(crate::secret_card::Msg),
+}
+
+/// What the palette asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Cmd {
+    /// "Show secret…": the list of the vault's names.
+    List,
+    /// The card of this secret.
+    Show(String),
 }
 
 /// The security key tools, or none (a vault without a key needs none; one with a key then
@@ -376,10 +389,17 @@ impl App {
                 }
             }
             Msg::RevealTick => {
+                let now = Instant::now();
                 if let Some(page) = self.secrets_page() {
-                    page.expire(Instant::now());
+                    page.expire(now);
+                }
+                for win in self.windows_mut() {
+                    if let Some(card) = &mut win.secret_card {
+                        card.expire(now);
+                    }
                 }
             }
+            Msg::Card(message) => return self.secret_card_message(message),
         }
         self.secrets_page_refresh();
         Task::none()
@@ -421,6 +441,115 @@ impl App {
         self.settings_dialog
             .as_ref()
             .is_some_and(|dialog| dialog.secrets.revealed.is_some())
+            || self.windows().any(|win| {
+                win.secret_card
+                    .as_ref()
+                    .is_some_and(|card| card.revealed.is_some())
+            })
+    }
+
+    /// After every message: the masking follows the vault; a locked vault closes the cards.
+    pub(crate) fn secrets_sync(&mut self) {
+        self.secrets.sync_mask();
+        if !self.secrets.is_unlocked() {
+            for win in self.windows_mut() {
+                win.secret_card = None;
+            }
+        }
+    }
+
+    /// "Show secret…" and its list.
+    pub(crate) fn secrets_command(&mut self, command: Cmd) -> Task<Message> {
+        use crate::palette_entries::{Command, Kind, PaletteEntry};
+        let Some(vault) = self.secrets.vault() else {
+            // Locked or none yet: the page that unlocks or makes it.
+            self.show_toast(tr("Unlock the vault first (Settings → Secrets).").to_owned());
+            self.open_settings();
+            return self.settings_message(crate::settings_ui::Message::Select(
+                crate::settings_ui::Category::Secrets,
+            ));
+        };
+        match command {
+            Cmd::List => {
+                if vault.is_empty() {
+                    self.show_toast(tr("The vault holds no secrets yet.").to_owned());
+                    return Task::none();
+                }
+                let entries = vault
+                    .entries()
+                    .map(|(name, entry)| PaletteEntry {
+                        id: format!("secret:{name}"),
+                        kind: Kind::Secret,
+                        title: name.as_str().to_owned(),
+                        alt_title: None,
+                        hint: entry
+                            .user()
+                            .map(str::to_owned)
+                            .or_else(|| crate::secret_card::used_text(entry.used_in())),
+                        shortcut: None,
+                        command: Command::Secrets(Cmd::Show(name.as_str().to_owned())),
+                        dimmed: false,
+                    })
+                    .collect();
+                self.open_palette_list(entries, Kind::Secret)
+            }
+            Cmd::Show(name) => {
+                let entry = SecretName::new(&name)
+                    .ok()
+                    .and_then(|key| vault.get(&key))
+                    .map(|entry| crate::secret_card::State::new(&name, entry));
+                self.secrets.touch();
+                self.w.secret_card = entry;
+                Task::none()
+            }
+        }
+    }
+
+    fn secret_card_message(&mut self, message: crate::secret_card::Msg) -> Task<Message> {
+        use crate::secret_card::Msg as CardMsg;
+        let Some(name) = self.w.secret_card.as_ref().map(|card| card.name.clone()) else {
+            return Task::none();
+        };
+        let value = SecretName::new(&name)
+            .ok()
+            .and_then(|key| Some(self.secrets.vault()?.get(&key)?.value().clone()));
+        self.secrets.touch();
+        match message {
+            CardMsg::Close => self.w.secret_card = None,
+            CardMsg::Reveal => {
+                let presenting = self.present.on;
+                if let Some(card) = &mut self.w.secret_card {
+                    match (&card.revealed, value) {
+                        (Some(_), _) => card.revealed = None,
+                        (None, Some(value)) if !presenting => card.reveal(&value, Instant::now()),
+                        _ => {}
+                    }
+                }
+            }
+            CardMsg::Copy => {
+                if let Some(value) = value {
+                    return self.copy_secret(&value);
+                }
+            }
+        }
+        Task::none()
+    }
+
+    /// Keys while the secret card is open.
+    pub(crate) fn secret_card_key(
+        &mut self,
+        key: &iced::keyboard::Key,
+        modifiers: iced::keyboard::Modifiers,
+    ) -> Task<Message> {
+        let Some(card) = self.w.secret_card.as_mut() else {
+            return Task::none();
+        };
+        let (message, task) = card.key(key, modifiers);
+        let task = task.map(|message| Message::Secrets(Msg::Card(message)));
+        match message {
+            Some(message) => Task::batch([task, self.secret_card_message(message)]),
+            None => task,
+        }
     }
 
     /// Copies a value of the vault: as it is (not masked), never into the clipboard history.
@@ -460,6 +589,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::palette_entries;
     use crate::settings_secrets::{Field, Msg as PageMsg, Typed};
     use crate::settings_ui::{Category, Message as SettingsMessage};
 
@@ -688,6 +818,72 @@ mod tests {
         assert!(!app.secrets.is_unlocked());
         unlock(&mut app, "new horse battery");
         assert!(app.secrets.is_unlocked());
+    }
+
+    #[test]
+    fn show_secret_lists_the_names_and_the_card_reveals_copies_and_closes() {
+        use crate::modal::Modal;
+        use crate::palette_entries::Command;
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = app_in(&dir);
+        app.settings.terminal.clipboard_history_minutes = 30;
+        let _ = app.close_settings();
+        // No vault yet: the page opens instead.
+        let _ = app.run_command(Command::Secrets(Cmd::List));
+        assert!(app.settings_dialog.is_some());
+        assert_eq!(page(&app).shown.phase, Phase::NoVault);
+        create(&mut app, "correct horse battery");
+        save(&mut app, "db", "Sapote-31", "admin", "admin@db.example.com");
+        let _ = app.close_settings();
+        let entries = palette_entries::build(&app.palette_snapshot());
+        assert!(entries.iter().any(|e| e.id == "secrets:show"));
+        assert!(
+            !entries.iter().any(|e| e.id.starts_with("secret:")),
+            "names only in the list"
+        );
+        let _ = app.run_command(Command::Secrets(Cmd::List));
+        let palette = app.w.palette.as_ref().expect("the list");
+        assert_eq!(palette.rows().len(), 1);
+        assert_eq!(palette.entry_at(0).unwrap().title, "db");
+        assert_eq!(palette.entry_at(0).unwrap().hint.as_deref(), Some("admin"));
+        let _ = app.palette_run(0);
+        assert!(app.is_open(Modal::SecretCard));
+        let card = app.w.secret_card.as_ref().unwrap();
+        assert_eq!(card.user.as_deref(), Some("admin"));
+        assert!(card.revealed.is_none(), "hidden at first");
+        let card_msg = |app: &mut App, msg| {
+            let _ = app.update(Message::Secrets(Msg::Card(msg)));
+        };
+        card_msg(&mut app, crate::secret_card::Msg::Reveal);
+        let shown = app
+            .w
+            .secret_card
+            .as_ref()
+            .unwrap()
+            .revealed
+            .as_ref()
+            .unwrap();
+        assert_eq!(shown.0.as_str(), "Sapote-31");
+        assert!(app.secrets_revealing());
+        card_msg(&mut app, crate::secret_card::Msg::Copy);
+        assert_eq!(
+            app.present.copies.borrow().last().map(String::as_str),
+            Some("Sapote-31")
+        );
+        assert!(app.clips.borrow().is_empty());
+        // Escape closes.
+        let _ = app.update(crate::test_env::key_press(
+            iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+            iced::keyboard::Modifiers::empty(),
+            None,
+        ));
+        assert!(!app.is_open(Modal::SecretCard));
+        // A lock closes an open card.
+        let _ = app.run_command(Command::Secrets(Cmd::Show("db".into())));
+        card_msg(&mut app, crate::secret_card::Msg::Reveal);
+        app.secrets.lock();
+        let _ = app.update(Message::Secrets(Msg::RevealTick));
+        assert!(app.w.secret_card.is_none());
     }
 
     #[test]
