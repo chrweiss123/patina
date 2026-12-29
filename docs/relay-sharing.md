@@ -21,7 +21,8 @@ role: keys go only between devices that checked each other end to end (see
    pairing only when the 8 digits match. Choose the level **Own device** (yours) or **Trusted**
    (a colleague's) on both sides: each device decides for itself, and a guest does not count.
    The other device also needs to be a member of the relay (an invitation and your approval
-   under Management) with the feature "sharing/storage".
+   under Management) with the feature "sharing/storage". Each device publishes its binding by
+   itself on its next sync, once its keys exist and the keyring is unlocked.
 4. Give it rights on the folder ("Rights"). It then shows under **New device with access** as
    "paired device “*name*”". Check it and click **Confirm device**: that hands it the folder key.
 5. **Confirmed members can confirm others.** A colleague you confirmed pairs with their own
