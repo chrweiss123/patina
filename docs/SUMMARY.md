@@ -71,6 +71,7 @@
 - [Evidence log](evidence-log.md)
 - [Case files](case-file.md)
 - [SOC tools](soc-tools.md)
+- [Timeline and triage sets](soc-timeline-triage.md)
 - [Bookmarks and the scrollback](recording.md)
 - [Log highlighting](log-highlighting.md)
 - [Time zones](time-zones.md)

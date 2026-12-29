@@ -1,0 +1,80 @@
+# Timeline and triage sets
+
+Two tools for incident work: one timeline of what ran in all panes, and triage sets,
+read-only command sets that run one after the other after you approved them.
+
+## Timeline
+
+"Timeline of all panes…" in the [command palette](command-palette.md) opens the card.
+
+- It lists the [command blocks](command-blocks.md) of every pane of every window and the
+  [evidence logs](evidence-log.md) that run for them, sorted by time. A command that a pane's
+  block and its running log both know is listed once (marked "logged"); a command only the
+  log still knows is a "Logged command"; notes and host or user changes of a log are rows too.
+- Each row shows its time in local time and in UTC, its kind, where it ran (window, tab,
+  pane), the command or note, and a failed exit code.
+- Filters: text (command, place, host, user), pane, host (‹ › choose, also with the arrow
+  keys on the focused control) and kind.
+- **Enter** (or a click on a row) goes to the block in its pane, scrolled to its prompt and
+  selected. A row that is only in a log points to the "Evidence logs" card.
+- **Add to case**: the ticked rows (Space or the box), else the row at the cursor, go into the
+  open [case file](case-file.md), a command with its output (from the pane, or from the log).
+  Rows the case file has already are marked "in case" and not added again.
+- **Export**: the rows the filter shows as Markdown, CSV or JSON into the file you type
+  (absolute or `~/…`, ending in `.md`, `.csv` or `.json`). Patina never writes over an existing
+  file; the new file is private (mode 600). The redaction switches work as in the evidence
+  log's export (host names, users, addresses, secrets, e-mail addresses, your own patterns).
+  CSV cells that a spreadsheet would read as a formula start with `'`.
+
+Blocks appear with the shell integration or a recognised `user@host` prompt; older blocks go
+with the scrollback. Patina reads the logs only while the card is open; it changes nothing.
+
+## Triage sets
+
+"Run a triage set…" in the palette opens the list of sets:
+
+- built in: **Linux first response** (who, w, last, ps, ss, ip, df, journal, failed units,
+  crontab, temporary folders …), **Linux network view** and **Linux persistence check**;
+- your own: files in `triage/` next to `config.toml` (`~/.config/patina/triage/*.toml`).
+
+Choosing a set shows its approval: every command, the pane it runs in (‹ › for another pane
+of the tab) and its host, a mark for a live host and for sudo, and where the output goes.
+Nothing runs before **Run** (Ctrl+Enter). Then:
+
+- the pane's evidence log starts if it does not run yet (where the system policy allows it);
+  the log gets a note for the set and for each command;
+- the commands go one after the other into that pane only (no broadcast), each when the
+  prompt is back; the card shows each command's exit code and output size;
+- with an open case file each command goes into it with its output (cut at the set's limit);
+- a command that takes longer than the set's timeout gets Ctrl+C and the set ends; **Stop**
+  (or Escape) does the same at once.
+- if the pane's prompt shows another host than the card did (a dropped connection, say),
+  the set stops before the next command.
+
+The pane needs a prompt Patina can see (shell integration or a `user@host` prompt): without
+one Patina cannot tell when a command ends, and the set does not start.
+
+### Own sets
+
+```toml
+name = "Web host look"
+description = "Sockets and disks"
+sudo = false          # true: commands may start with "sudo " (shown on the card)
+timeout = 60          # seconds per command, 5 to 600
+max_output_kib = 256  # output kept per command, 16 to 256
+commands = [
+  "ss -tlpn",
+  "df -h",
+]
+```
+
+Every command must be read-only: printable ASCII, no `; & | < > $ ( ) { } \ ! #` or quotes,
+no `VAR=value` in front, file patterns (`*`, `?`, `[`) only in paths that start with `/` or
+`~/`, no program that runs other programs or reaches the network (shells,
+interpreters, `env`, `xargs`, `ssh`, `curl` …) or changes the system (`rm`, `kill`, package
+managers, editors …), only the reading forms of tools such as `systemctl status`,
+`crontab -l` or `find` without `-exec`/`-delete`, `sudo` only where the set allows it and
+without options, and nothing the [live host guard](live-hosts.md) calls dangerous (your list
+and the built-in one). A set with one bad command is refused as a whole, with a notice that
+names the file and the reason. The check runs again right before each command goes. It is a
+safety net, not a sandbox: read the commands on the card.

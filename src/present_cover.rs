@@ -506,6 +506,88 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             Some(true)
         }
         Modal::Case => open_case(app, variant),
+        Modal::Timeline => {
+            use crate::timeline::{Event, Kind, Source};
+            if variant > 0 {
+                return None;
+            }
+            let _ = app.open_timeline();
+            let card = app.w.timeline.as_mut().expect("open");
+            let event = Event {
+                at: 1_798_192_800_000,
+                kind: Kind::Command,
+                label: SAMPLE.into(),
+                pane: SAMPLE.into(),
+                host: "db-prod-7.example.net".into(),
+                user: "alice".into(),
+                text: format!("ssh {SAMPLE}"),
+                exit: Some(1),
+                millis: Some(10),
+                source: Source::Block { pane, block: 1 },
+                logged: true,
+            };
+            card.set_events(std::sync::Arc::new(vec![event]), std::sync::Arc::default());
+            card.in_case = vec![true];
+            card.cursor = Some(0);
+            card.notice = Some((SAMPLE.into(), true));
+            Some(true)
+        }
+        Modal::Triage => {
+            use crate::triage::{self, Loaded, Problem, Refused};
+            use crate::triage_card::{Run, Stage, State, Status, Target};
+            let text = format!(
+                "name = \"{SAMPLE}\"\ndescription = \"{SAMPLE}\"\ncommands = [\"ls /home/alice\", \"ping 10.20.30.40\"]"
+            );
+            let set = triage::parse("sample", &text, false, &[]).expect("set");
+            let loaded = Loaded {
+                sets: vec![set.clone()],
+                refused: vec![Refused {
+                    file: format!("{SAMPLE}.toml"),
+                    problems: vec![Problem::NoName],
+                }],
+            };
+            let target = Target {
+                pane,
+                label: SAMPLE.into(),
+                host: "db-prod-7.example.net".into(),
+                live: true,
+                recording: false,
+            };
+            let mut card = State::new(loaded, vec![target.clone()], 0);
+            card.case = Some(SAMPLE.into());
+            match variant {
+                0 => {}
+                1 => {
+                    card.stage = Stage::Approve;
+                    card.notice = Some(SAMPLE.into());
+                }
+                2 => {
+                    card.stage = Stage::Running;
+                    card.run = Some(Run {
+                        id: 1,
+                        set,
+                        target,
+                        steps: vec![
+                            Status::Done {
+                                exit: Some(0),
+                                millis: Some(5),
+                                bytes: 10,
+                                cut: false,
+                            },
+                            Status::Running,
+                        ],
+                        current: Some(1),
+                        block: Some(1),
+                        waits: 1,
+                        to_case: 2,
+                        ended: Some(SAMPLE.into()),
+                    });
+                }
+                _ => return None,
+            }
+            app.w.triage = Some(card);
+            Some(true)
+        }
         Modal::DropCard => {
             use crate::dnd_app::{Card, Item, Outcome, Stage};
             let stage = match variant {
