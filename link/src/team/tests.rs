@@ -3,8 +3,8 @@
 use std::sync::OnceLock;
 
 use super::crypto::{
-    open_name, seal_name, unwrap_folder_key, wrap_folder_key, Envelope, FolderKey, Kind, Plaintext,
-    ENVELOPE_CONTEXT, MAX_PLAINTEXT_LEN, PAD,
+    key_commitment, key_matches, open_name, seal_name, unwrap_folder_key, wrap_folder_key,
+    Envelope, FolderKey, Kind, Plaintext, ENVELOPE_CONTEXT, MAX_PLAINTEXT_LEN, PAD,
 };
 use super::entry::{access_signing_key, sign_with_access};
 use super::wire::{
@@ -125,6 +125,7 @@ fn folder(id: FolderId, parent: Option<FolderId>) -> Action {
         parent,
         epoch: 0,
         name_sealed: vec![0; SEALED_NAME_LEN],
+        commit: Some([0; 32]),
     }
 }
 
@@ -142,6 +143,18 @@ fn fkey(f: FolderId, epoch: u32, to: &AccessKey) -> Action {
         epoch,
         recipient: id(to),
         wrapped: vec![0; WRAPPED_KEY_LEN],
+        commit: None,
+    }
+}
+
+/// The `FolderKey` that starts `epoch` (it carries the key commitment).
+fn fkey_new(f: FolderId, epoch: u32, to: &AccessKey) -> Action {
+    Action::FolderKey {
+        folder: f,
+        epoch,
+        recipient: id(to),
+        wrapped: vec![0; WRAPPED_KEY_LEN],
+        commit: Some([epoch as u8; 32]),
     }
 }
 
@@ -209,6 +222,14 @@ fn every_action() -> Vec<Action> {
             epoch: 4,
             recipient: m,
             wrapped: vec![7; WRAPPED_KEY_LEN],
+            commit: None,
+        },
+        Action::FolderKey {
+            folder: ROOT,
+            epoch: 5,
+            recipient: m,
+            wrapped: vec![7; WRAPPED_KEY_LEN],
+            commit: Some([8; 32]),
         },
     ]
 }
@@ -695,8 +716,12 @@ fn folders_and_rights_inherit_and_override() {
     let (mut t, a, b, c) = team3();
     assert_eq!(t.act(&b, folder(ROOT, None)), Err(TeamError::NotAuthorized));
     t.act(&a, folder(ROOT, None)).unwrap();
-    // The same id again is a rename (MANAGE on it).
-    t.act(&a, folder(ROOT, None)).unwrap();
+    // The same id again is a rename (MANAGE on it), without a key commitment.
+    let mut rename_root = folder(ROOT, None);
+    if let Action::Folder { commit, .. } = &mut rename_root {
+        *commit = None;
+    }
+    t.act(&a, rename_root).unwrap();
     assert_eq!(
         t.act(&a, folder(SUB, Some([9; 16]))),
         Err(TeamError::UnknownFolder)
@@ -719,19 +744,17 @@ fn folders_and_rights_inherit_and_override() {
     assert_eq!(t.state.effective_rights(&id(&b), &SUBSUB), Rights::MANAGE);
     assert_eq!(t.act(&a, rights(SUB, &b, None)), Err(TeamError::NoChange));
     // Renaming keeps the parent and uses the current epoch.
-    t.act(&b, folder(SUB, Some(ROOT))).unwrap();
-    assert_eq!(
-        t.act(
-            &b,
-            Action::Folder {
-                id: SUB,
-                parent: Some(ROOT),
-                epoch: 1,
-                name_sealed: vec![0; SEALED_NAME_LEN],
-            }
-        ),
-        Err(TeamError::BadEpoch)
-    );
+    let rename = |epoch, commit| Action::Folder {
+        id: SUB,
+        parent: Some(ROOT),
+        epoch,
+        name_sealed: vec![0; SEALED_NAME_LEN],
+        commit,
+    };
+    // A rename carries no key commitment.
+    assert_eq!(t.act(&b, folder(SUB, Some(ROOT))), Err(TeamError::Invalid));
+    t.act(&b, rename(0, None)).unwrap();
+    assert_eq!(t.act(&b, rename(1, None)), Err(TeamError::BadEpoch));
     assert_eq!(t.act(&b, folder(SUB, None)), Err(TeamError::FolderExists));
     // New folders start at epoch 0.
     assert_eq!(
@@ -742,9 +765,24 @@ fn folders_and_rights_inherit_and_override() {
                 parent: None,
                 epoch: 1,
                 name_sealed: vec![0; SEALED_NAME_LEN],
+                commit: Some([0; 32]),
             }
         ),
         Err(TeamError::BadEpoch)
+    );
+    // ... and commit to their key.
+    assert_eq!(
+        t.act(
+            &a,
+            Action::Folder {
+                id: [8; 16],
+                parent: None,
+                epoch: 0,
+                name_sealed: vec![0; SEALED_NAME_LEN],
+                commit: None,
+            }
+        ),
+        Err(TeamError::Invalid)
     );
 }
 
@@ -813,7 +851,9 @@ fn managers_cannot_lock_out_peers_or_superiors() {
         t.act(&b, rights(SUB, &a, Some(Rights::NONE))),
         Err(TeamError::NotAuthorized)
     );
-    // A manager of ROOT may restrict somebody who manages only SUB.
+    // Co-managers of a subfolder are peers as well: a manager of ROOT may grant MANAGE on
+    // SUB, but not take it away again (review finding 5), and neither co-manager of SUB
+    // restricts the other. Only an Admin does.
     let d = key();
     t.act(
         &a,
@@ -824,7 +864,45 @@ fn managers_cannot_lock_out_peers_or_superiors() {
     )
     .unwrap();
     t.act(&b, rights(SUB, &d, Some(Rights::MANAGE))).unwrap();
-    t.act(&b, rights(SUB, &d, Some(Rights::READ))).unwrap();
+    assert_eq!(
+        t.act(&b, rights(SUB, &d, Some(Rights::READ))),
+        Err(TeamError::NotAuthorized)
+    );
+    assert_eq!(
+        t.act(&b, rights(SUB, &d, Some(Rights::NONE))),
+        Err(TeamError::NotAuthorized)
+    );
+    let e = key();
+    t.act(
+        &a,
+        Action::Approve {
+            member: id(&e),
+            name: "erin".into(),
+        },
+    )
+    .unwrap();
+    t.act(&b, rights(SUB, &e, Some(Rights::MANAGE))).unwrap();
+    assert_eq!(
+        t.act(&d, rights(SUB, &e, Some(Rights::NONE))),
+        Err(TeamError::NotAuthorized)
+    );
+    assert_eq!(
+        t.act(&e, rights(SUB, &d, Some(Rights::WRITE))),
+        Err(TeamError::NotAuthorized)
+    );
+    // A reader of SUB may still be restricted by a manager of SUB.
+    let r = key();
+    t.act(
+        &a,
+        Action::Approve {
+            member: id(&r),
+            name: "rita".into(),
+        },
+    )
+    .unwrap();
+    t.act(&d, rights(SUB, &r, Some(Rights::WRITE))).unwrap();
+    t.act(&e, rights(SUB, &r, Some(Rights::NONE))).unwrap();
+    t.act(&a, rights(SUB, &d, Some(Rights::READ))).unwrap();
     // Lowering one's own rights is fine; the Admin may restrict anyone.
     t.act(&c, rights(SUB, &c, Some(Rights::WRITE))).unwrap();
     t.act(&a, rights(ROOT, &b, Some(Rights::READ))).unwrap();
@@ -894,7 +972,7 @@ fn losing_read_flags_a_rekey_and_a_new_epoch_clears_it() {
         Err(TeamError::NeedsRekey)
     );
     // The rekey: epoch 1 for the remaining readers; c gets nothing.
-    t.act(&a, fkey(SUB, 1, &a)).unwrap();
+    t.act(&a, fkey_new(SUB, 1, &a)).unwrap();
     assert!(!t.state.needs_rekey(&SUB));
     assert_eq!(t.state.current_epoch(&SUB), Some(1));
     assert_eq!(t.act(&a, fkey(SUB, 1, &c)), Err(TeamError::BadRecipient));
@@ -910,7 +988,7 @@ fn losing_read_flags_a_rekey_and_a_new_epoch_clears_it() {
         "c holds no key of SUB's epoch 1"
     );
     // Demoting an admin who holds keys without explicit rights flags too.
-    t.act(&a, fkey(ROOT, 1, &a)).unwrap();
+    t.act(&a, fkey_new(ROOT, 1, &a)).unwrap();
     t.act(&a, fkey(ROOT, 1, &b)).unwrap();
     let d = key();
     t.run(&d, Action::AdminByCode, true).unwrap();
@@ -1340,6 +1418,7 @@ fn a_removed_member_cannot_read_new_objects() {
             parent: None,
             epoch: 0,
             name_sealed: seal_name(&k0, &ROOT, 0, "TOOC").unwrap(),
+            commit: Some(key_commitment(&k0, &fp, &ROOT, 0)),
         },
     )
     .unwrap();
@@ -1363,6 +1442,7 @@ fn a_removed_member_cannot_read_new_objects() {
                     epoch,
                     recipient: m,
                     wrapped,
+                    commit: None,
                 },
             )
             .unwrap();
@@ -1400,6 +1480,7 @@ fn a_removed_member_cannot_read_new_objects() {
             epoch: 1,
             recipient: id(&a),
             wrapped: first,
+            commit: Some(key_commitment(&k1, &fp, &ROOT, 1)),
         },
     )
     .unwrap();
@@ -1556,8 +1637,15 @@ fn storage_keys_and_lengths() {
     assert!(
         t.state.missing_keys(&ROOT).is_empty() || !t.state.missing_keys(&ROOT).contains(&id(&b))
     );
-    // A new storage key: the old wrapping is gone, b waits for a key again, but it still
-    // counts as a holder for the rekey rule.
+    // A new storage key: at most one replacement a day (review finding 4) ...
+    let next = Action::StorageKey {
+        kem_public: KemSecretKey::from_seed(&[44; 32]).public_key(),
+    };
+    t.now += STORAGE_KEY_INTERVAL - 1;
+    assert_eq!(t.act(&b, next.clone()), Err(TeamError::Limit));
+    t.now += 1;
+    // ... then the old wrapping is gone, b waits for a key again, but it still counts as a
+    // holder for the rekey rule.
     t.act(
         &b,
         Action::StorageKey {
@@ -1575,6 +1663,7 @@ fn storage_keys_and_lengths() {
         parent: None,
         epoch: 0,
         name_sealed: vec![0; SEALED_NAME_LEN - 1],
+        commit: Some([0; 32]),
     };
     assert_eq!(t.act(&a, short), Err(TeamError::Invalid));
     let long = Action::FolderKey {
@@ -1582,6 +1671,7 @@ fn storage_keys_and_lengths() {
         epoch: 1,
         recipient: id(&a),
         wrapped: vec![0; WRAPPED_KEY_LEN + 1],
+        commit: Some([0; 32]),
     };
     assert_eq!(t.act(&a, long), Err(TeamError::Invalid));
 }
@@ -1624,7 +1714,7 @@ fn writes_need_the_current_epoch_and_envelopes_a_current_writer() {
     // c is removed, the folder rekeyed: a stale writer at epoch 0 is refused, and c's
     // envelopes (even under the old epoch) no longer pass the client's check.
     t.act(&a, Action::Remove { member: id(&c) }).unwrap();
-    t.act(&a, fkey(ROOT, 1, &a)).unwrap();
+    t.act(&a, fkey_new(ROOT, 1, &a)).unwrap();
     t.act(&a, fkey(ROOT, 1, &b)).unwrap();
     assert_eq!(
         t.state.may_write(&id(&b), &ROOT, 0),
@@ -1655,4 +1745,113 @@ fn admin_code_equality_is_by_value() {
         AdminCode::parse("0000011111222223333344444")
     );
     assert_ne!(Some(c), AdminCode::parse("00000-11111-22222-33333-44445"));
+}
+
+// ---- review P29 regressions -----------------------------------------------------------
+
+#[test]
+fn only_holders_wrap_an_epoch_and_new_epochs_commit_to_their_key() {
+    let (mut t, a, b, c) = team3();
+    t.act(&a, folder(ROOT, None)).unwrap();
+    for k in [&a, &b, &c] {
+        t.act(k, skey()).unwrap();
+    }
+    t.act(&a, rights(ROOT, &b, Some(Rights::MANAGE))).unwrap();
+    t.act(&a, rights(ROOT, &c, Some(Rights::READ))).unwrap();
+    // The creation's commitment is in the state; the creator holds epoch 0.
+    assert_eq!(t.state.key_commit(&ROOT, 0), Some(&[0; 32]));
+    assert!(t.state.folder(&ROOT).unwrap().held[&0].contains(&id(&a)));
+    // b manages ROOT but never received epoch 0's key: it cannot hand one out (review
+    // finding 1/3: no substitution of a key under an existing epoch).
+    assert_eq!(t.act(&b, fkey(ROOT, 0, &c)), Err(TeamError::NotAuthorized));
+    // A wrap for an existing epoch carries no commitment.
+    let mut with_commit = fkey(ROOT, 0, &c);
+    if let Action::FolderKey { commit, .. } = &mut with_commit {
+        *commit = Some([1; 32]);
+    }
+    assert_eq!(t.act(&a, with_commit), Err(TeamError::Invalid));
+    t.act(&a, fkey(ROOT, 0, &b)).unwrap();
+    t.act(&b, fkey(ROOT, 0, &c)).unwrap();
+    // A new epoch needs a commitment; its starter holds it, and only holders wrap it.
+    assert_eq!(t.act(&b, fkey(ROOT, 1, &b)), Err(TeamError::Invalid));
+    t.act(&b, fkey_new(ROOT, 1, &b)).unwrap();
+    assert_eq!(t.state.key_commit(&ROOT, 1), Some(&[1; 32]));
+    assert!(t.state.folder(&ROOT).unwrap().held[&1].contains(&id(&b)));
+    assert_eq!(t.act(&a, fkey(ROOT, 1, &c)), Err(TeamError::NotAuthorized));
+    t.act(&b, fkey(ROOT, 1, &c)).unwrap();
+    // The operator's admin (no key) cannot slip a key of its own to a new reader either.
+    let op = key();
+    t.run(&op, Action::AdminByCode, true).unwrap();
+    let d = key();
+    t.act(
+        &a,
+        Action::Approve {
+            member: id(&d),
+            name: "dave".into(),
+        },
+    )
+    .unwrap();
+    t.act(&d, skey()).unwrap();
+    t.act(&a, rights(ROOT, &d, Some(Rights::READ))).unwrap();
+    assert_eq!(t.act(&op, fkey(ROOT, 1, &d)), Err(TeamError::NotAuthorized));
+    assert_eq!(t.act(&op, fkey(ROOT, 0, &d)), Err(TeamError::NotAuthorized));
+}
+
+#[test]
+fn key_commitments_bind_key_relay_folder_and_epoch() {
+    let fp = [7; 48];
+    let k = FolderKey::from_bytes(&[1; 32]);
+    let c = key_commitment(&k, &fp, &ROOT, 3);
+    assert!(key_matches(&k, &c, &fp, &ROOT, 3));
+    assert!(!key_matches(
+        &FolderKey::from_bytes(&[2; 32]),
+        &c,
+        &fp,
+        &ROOT,
+        3
+    ));
+    assert!(!key_matches(&k, &c, &[8; 48], &ROOT, 3));
+    assert!(!key_matches(&k, &c, &fp, &SUB, 3));
+    assert!(!key_matches(&k, &c, &fp, &ROOT, 4));
+    // Known answer: the label and the field order are part of the protocol.
+    let mut data = b"patina-team-key-commit-v1".to_vec();
+    data.extend_from_slice(&fp);
+    data.extend_from_slice(&ROOT);
+    data.extend_from_slice(&3u32.to_be_bytes());
+    data.extend_from_slice(&[1; 32]);
+    assert_eq!(c, crate::primitives::sha3_256(&data));
+}
+
+#[test]
+fn names_refuse_format_characters() {
+    for bad in [
+        "a\u{202E}gnp.exe",
+        "a\u{2066}b",
+        "a\u{200B}b",
+        "a\u{200D}b",
+        "a\u{200E}b",
+        "a\u{2060}b",
+        "a\u{FEFF}b",
+        "a\u{00AD}b",
+        "a\u{061C}b",
+        "a\u{E0041}b",
+    ] {
+        assert!(!valid_name(bad), "{bad:?}");
+        let p = Plaintext {
+            kind: Kind::Snippet,
+            name: bad.into(),
+            body: b"b".to_vec().into(),
+        };
+        assert!(p.encode().is_err(), "{bad:?}");
+    }
+    assert!(valid_name("Laptop Ä – 日本"));
+    assert!(!is_format_char('A') && !is_format_char('ä') && !is_format_char(' '));
+    // Decoding refuses them too (a writer cannot bypass `encode`).
+    let (mut t, a, ..) = team3();
+    let bad = Action::Approve {
+        member: MemberId([3; 32]),
+        name: "x\u{202E}y".into(),
+    };
+    assert!(Action::decode(&bad.encode()).is_err());
+    assert_eq!(t.act(&a, bad), Err(TeamError::Invalid));
 }

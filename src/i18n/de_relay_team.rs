@@ -30,12 +30,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     // Job limits, log quota, forwarding off, removing a member
     (
-        "The relay did not finish in time, so Patina stopped. Nothing unverified was used; try again later.",
-        "Das Relay ist nicht rechtzeitig fertig geworden, deshalb hat Patina abgebrochen. Nichts Ungeprüftes wurde übernommen; bitte später noch einmal versuchen.",
+        "The relay did not finish in time, so Patina stopped. Nothing unverified was used, and what verified is kept: the next sync continues there.",
+        "Das Relay ist nicht rechtzeitig fertig geworden, deshalb hat Patina abgebrochen. Nichts Ungeprüftes wurde übernommen, und das Geprüfte bleibt erhalten: Die nächste Synchronisierung macht dort weiter.",
     ),
     (
-        "The relay sent more than {mib} MiB of management log at once, so Patina stopped. Nothing of it was used; try again later or ask the relay's operator.",
-        "Das Relay hat auf einmal mehr als {mib} MiB Verwaltungsprotokoll geschickt, deshalb hat Patina abgebrochen. Nichts davon wurde übernommen; bitte später noch einmal versuchen oder den Betreiber des Relays fragen.",
+        "The relay sent more than {mib} MiB of management log at once, so Patina stopped. Nothing unverified was used, and what verified is kept: the next sync continues there.",
+        "Das Relay hat auf einmal mehr als {mib} MiB Verwaltungsprotokoll geschickt, deshalb hat Patina abgebrochen. Nichts Ungeprüftes wurde übernommen, und das Geprüfte bleibt erhalten: Die nächste Synchronisierung macht dort weiter.",
     ),
     (
         "The relay accepts no more changes from this device for now: its daily budget for log entries is used up, or the log is nearly full and only admins can still block, remove or change roles and features. Patina does not try again on its own; try tomorrow or ask an admin.",
