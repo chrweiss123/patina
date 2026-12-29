@@ -845,12 +845,22 @@ pub fn estimate(node: &Node, width: f32) -> f32 {
                 .map(|child| estimate(child, inner / count))
                 .fold(0.0, f32::max);
             let lines = if *wrap {
-                let natural: f32 = stack
-                    .children
-                    .iter()
-                    .map(|child| natural_width(child) + dim::scaled(stack.spacing))
-                    .sum();
-                (natural / inner.max(1.0)).ceil().max(1.0)
+                let natural = |children: &[Node]| -> f32 {
+                    children
+                        .iter()
+                        .map(|child| natural_width(child) + dim::scaled(stack.spacing))
+                        .sum()
+                };
+                // As in the view: with a fill spacer, what comes before it wraps in the room
+                // the part after it leaves.
+                let (start, room) = match stack.children.iter().position(fill_spacer) {
+                    Some(at) => (
+                        &stack.children[..at],
+                        inner - natural(&stack.children[at + 1..]),
+                    ),
+                    None => (&stack.children[..], inner),
+                };
+                (natural(start) / room.max(1.0)).ceil().max(1.0)
             } else {
                 1.0
             };

@@ -643,6 +643,25 @@ fn open_items_are_estimated_by_their_content() {
     });
 }
 
+#[test]
+fn a_wrapping_row_with_a_fill_spacer_is_estimated_as_laid_out() {
+    dim::with_ui_scale(100, || {
+        let chips: Vec<Node> = (0..4).map(|n| chip(&format!("filter-{n}"))).collect();
+        let tail = sized(chip("Group: Severity"), layout::Length::Fixed(200.0));
+        let width = chips.iter().map(natural_width).sum::<f32>() + 4.0 * 8.0 + 20.0;
+        // Without the spacer the chips fit in one line of `width`.
+        let mut plain = chips.clone();
+        plain.push(fill_spacer_node());
+        let one = estimate(&line(plain, true), width);
+        // The tail after the spacer takes 200 px of it: the chips wrap before it.
+        let mut pushed = chips;
+        pushed.push(fill_spacer_node());
+        pushed.push(tail);
+        let two = estimate(&line(pushed, true), width);
+        assert!(two > one * 1.5, "{two} vs {one}");
+    });
+}
+
 fn same(message: LayoutMsg) -> LayoutMsg {
     message
 }
