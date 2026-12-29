@@ -1377,6 +1377,7 @@ fn the_sdk_knows_the_limits_of_layouts() {
         (*MIN_COLUMN_WIDTH.start(), *MIN_COLUMN_WIDTH.end())
     );
     assert_eq!(sdk::MAX_LAYOUT_TEXT_BYTES, MAX_TEXT_BYTES);
+    assert_eq!(sdk::LAYOUT_PART_WEIGHT, PART_WEIGHT);
     assert_eq!(sdk::MAX_LAYOUT_KEY, ui::MAX_KEY);
     assert_eq!(sdk::MAX_LAYOUT_ID, ui::MAX_ID);
 }

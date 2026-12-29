@@ -146,8 +146,12 @@ pub const MAX_DEBOUNCE_MS: u32 = 5_000;
 /// The height of a closed list item (`item_height`), in logical pixels.
 pub const MIN_ITEM_HEIGHT: u16 = 24;
 pub const MAX_ITEM_HEIGHT: u16 = 400;
-/// The bytes of all texts of one layout tree together, also after updates.
+/// The weight of one layout tree, also after updates: the bytes of all its texts, ids and keys,
+/// plus [`LAYOUT_PART_WEIGHT`] for each part of a table or form.
 pub const MAX_LAYOUT_TEXT_BYTES: usize = 16 << 20;
+/// What each part of a table or form in a layout weighs besides its texts (a form field, an
+/// option, a list entry and each value in it, a table column, row, cell, detail line, row action).
+pub const LAYOUT_PART_WEIGHT: usize = 64;
 /// The longest key of a list item and the longest option value, in bytes.
 pub const MAX_LAYOUT_KEY: usize = 512;
 /// The longest id of a node, in bytes (letters, digits and `-_.:`).
