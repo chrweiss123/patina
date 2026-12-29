@@ -5568,6 +5568,37 @@ mod tests {
     }
 
     #[test]
+    fn the_keys_of_2_3_are_known_and_invalid_values_get_one_notice_each() {
+        // Valid values: read without a notice (no "unknown key"), and written back.
+        let text = "[terminal]\nlink_modifier = \"ctrl_shift\"\nfiles_follow = false\n\
+                    [notifications]\nagents = false\nagent_quiet_secs = 120\n";
+        let report = parse(text);
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        let s = &report.settings;
+        assert_eq!(s.terminal.link_modifier, LinkModifier::CtrlShift);
+        assert!(!s.terminal.files_follow && !s.notifications.agents);
+        assert_eq!(s.notifications.agent_quiet_secs, 120);
+        assert_eq!(parse(&serialize(s)).settings, report.settings);
+        // Invalid values: the default and one notice naming the key (what --check-config prints).
+        let text = "[terminal]\nlink_modifier = \"alt\"\nfiles_follow = \"yes\"\n\
+                    [notifications]\nagents = 1\n";
+        let report = parse(text);
+        assert_eq!(report.settings, Settings::default());
+        assert_eq!(report.notices.len(), 3, "{:?}", report.notices);
+        for key in [
+            "terminal.link_modifier",
+            "terminal.files_follow",
+            "notifications.agents",
+        ] {
+            assert!(
+                report.notices.iter().any(|n| n.contains(key)),
+                "{key}: {:?}",
+                report.notices
+            );
+        }
+    }
+
+    #[test]
     fn log_level_setting_is_read_and_defaults_to_info() {
         assert_eq!(parse("").settings.general.log_level, LogLevelSetting::Info);
         assert_eq!(
