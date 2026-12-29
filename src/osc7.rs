@@ -6,7 +6,8 @@
 //! browser follows it (see `files_follow.rs`). Like everything in the terminal's output it is
 //! untrusted: nothing in it is ever run, a host named in it is never connected to, and only a
 //! plain `file://` URL with a host name of ordinary characters and an absolute path that
-//! decodes to text without control characters is taken; anything else is ignored.
+//! decodes to text without control, bidi or other invisible format characters is taken;
+//! anything else is ignored.
 
 /// Longest body (after `7;`) that is looked at; longer ones are ignored.
 pub const MAX_BODY: usize = 2048;
@@ -31,23 +32,58 @@ impl Cwd {
     }
 }
 
-/// Whether two host names name the same host: equal without case, or equal in their first
-/// label (`web1` and `web1.example.org`). Empty names never match.
+/// Whether two host names name the same host, compared whole without case and without a
+/// trailing dot (`web1.example.org.` is `WEB1.example.org`). Only a name without any dot (a
+/// short name, as `hostname` often gives it) also matches a full one with that first label
+/// (`web1` and `web1.example.org`); two full names never match by their first label alone
+/// (`jump.corp.example` is not `jump.other.example`). IP addresses are compared whole only.
+/// Empty names never match.
 pub fn same_host(a: &str, b: &str) -> bool {
+    let (a, b) = (
+        a.strip_suffix('.').unwrap_or(a),
+        b.strip_suffix('.').unwrap_or(b),
+    );
     if a.is_empty() || b.is_empty() {
         return false;
     }
     if a.eq_ignore_ascii_case(b) {
         return true;
     }
-    // IP addresses are compared whole only.
     let is_ip = |name: &str| name.parse::<std::net::IpAddr>().is_ok() || name.starts_with('[');
     if is_ip(a) || is_ip(b) {
         return false;
     }
-    let short = |name: &str| name.split('.').next().unwrap_or_default().to_owned();
-    let (a, b) = (short(a), short(b));
-    !a.is_empty() && a.eq_ignore_ascii_case(&b)
+    let (short, full) = match (a.contains('.'), b.contains('.')) {
+        (false, true) => (a, b),
+        (true, false) => (b, a),
+        _ => return false,
+    };
+    full.split('.')
+        .next()
+        .is_some_and(|first| !first.is_empty() && first.eq_ignore_ascii_case(short))
+}
+
+/// Unicode format characters (category Cf) and the other characters a shown text loses
+/// (`cleantext::is_hidden`): with them a path can look like another (`/home/ann/\u{202E}…`).
+fn is_format(c: char) -> bool {
+    crate::cleantext::is_hidden(c)
+        || matches!(
+            c,
+            '\u{AD}'
+                | '\u{600}'..='\u{605}'
+                | '\u{6DD}'
+                | '\u{70F}'
+                | '\u{890}'..='\u{891}'
+                | '\u{8E2}'
+                | '\u{FFF9}'..='\u{FFFB}'
+                | '\u{110BD}'
+                | '\u{110CD}'
+                | '\u{13430}'..='\u{1343F}'
+                | '\u{1BCA0}'..='\u{1BCA3}'
+                | '\u{1D173}'..='\u{1D17A}'
+                | '\u{E0001}'
+                | '\u{E0020}'..='\u{E007F}'
+        )
 }
 
 /// The folder in the body of an OSC 7 sequence (what follows `7;`), `None` if it is none
@@ -65,7 +101,7 @@ pub fn parse(body: &[u8]) -> Option<Cwd> {
     let (host, path) = rest.split_at(slash);
     let host = parse_host(host)?;
     let path = decode(path)?;
-    if !path.starts_with('/') || path.chars().any(char::is_control) {
+    if !path.starts_with('/') || path.chars().any(is_format) {
         return None;
     }
     let path = match path.trim_end_matches('/') {
@@ -195,6 +231,29 @@ mod tests {
     }
 
     #[test]
+    fn rejects_bidi_and_invisible_format_characters() {
+        for bad in [
+            "file://box/home/ann/\u{202E}txt.exe",
+            "file://box/a%E2%80%AEb",
+            "file://box/a\u{200B}b",
+            "file://box/a%E2%80%8Bb",
+            "file://box/a\u{2066}b",
+            "file://box/a\u{FEFF}b",
+            "file://box/a\u{AD}b",
+            "file://box/a\u{E0041}b",
+            "file://box/a\u{FFF9}b",
+            "file://box/a\u{600}b",
+        ] {
+            assert_eq!(parse(bad.as_bytes()), None, "{bad:?}");
+        }
+        // Ordinary letters of other scripts stay.
+        assert_eq!(
+            parse("file://box/tmp/\u{05D0}\u{0628}".as_bytes()),
+            cwd("box", "/tmp/\u{05D0}\u{0628}")
+        );
+    }
+
+    #[test]
     fn caps_the_length() {
         let mut long = b"file://box/".to_vec();
         long.resize(MAX_BODY, b'a');
@@ -218,7 +277,7 @@ mod tests {
                     input[at] = byte;
                     if let Some(found) = parse(&input) {
                         assert!(found.path.starts_with('/'));
-                        assert!(!found.path.chars().any(char::is_control));
+                        assert!(!found.path.chars().any(is_format));
                     }
                     input.truncate(at);
                     let _ = parse(&input);
@@ -247,11 +306,31 @@ mod tests {
     fn host_names_match_by_short_name_but_addresses_only_whole() {
         assert!(same_host("web1", "WEB1"));
         assert!(same_host("web1", "web1.example.org"));
+        assert!(same_host("web1.example.org", "web1"));
         assert!(!same_host("web1", "web2.example.org"));
         assert!(!same_host("", ""));
         assert!(!same_host("10.0.0.1", "10.0.0.2"));
         assert!(!same_host("10.0.0.1", "10"));
         assert!(same_host("10.0.0.1", "10.0.0.1"));
         assert!(!same_host(".x", ".y"));
+    }
+
+    #[test]
+    fn full_host_names_are_compared_whole() {
+        // Two full names with the same first label are other hosts.
+        assert!(!same_host("jump.corp.com", "jump.other.net"));
+        assert!(!same_host("web1.example.org", "web1.evil.example"));
+        assert!(same_host("Web1.Example.ORG", "web1.example.org"));
+        // A trailing dot (a fully qualified name) changes nothing.
+        assert!(same_host("web1.example.org.", "web1.example.org"));
+        assert!(same_host("web1.", "web1.example.org"));
+        assert!(!same_host(".", "."));
+        assert!(!same_host("web1", "web1x.example.org"));
+        let at = |host: &str| Cwd {
+            host: host.to_owned(),
+            path: "/".to_owned(),
+        };
+        assert!(!at("box.evil.example").is_local("box.example.org"));
+        assert!(at("box.example.org.").is_local("box.example.org"));
     }
 }
