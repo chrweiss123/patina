@@ -1180,6 +1180,8 @@ impl App {
         for notice in failed {
             self.add_notice(notice);
         }
+        // Plugin views in panes read their views again (see `plugin_view_app.rs`).
+        self.plugin_views_loaded();
         // The snippets and the rule suggestions are asked for once now.
         let mut calls: Vec<(String, Call)> = Vec::new();
         for plugin in &mut self.plugins.list {
@@ -1496,7 +1498,7 @@ impl App {
         let pane = self.focused();
         let id = pane.id;
         // The console of an SSH tunnel is never handed to plugins (as rules leave it out).
-        let context = (reads && !pane.is_tunnel()).then(|| Context {
+        let context = (reads && !pane.is_tunnel() && !pane.is_plugin_view()).then(|| Context {
             screen: pane.session.screen_text(api::MAX_SCREEN),
             selection: pane.session.copy_text(false),
             live: pane.live,
@@ -2044,6 +2046,8 @@ impl App {
     /// The pane a send action goes to: `pane` itself, or the next pane of its tab in layout
     /// order (wrapping).
     fn plugin_target(&self, pane: PaneId, to: SendTo) -> Option<PaneId> {
+        // From a plugin view: the terminal focused last beside it.
+        let pane = self.plugin_view_terminal(pane)?;
         let (index, _) = self.locate(pane)?;
         let target = match to {
             SendTo::Active => Some(pane),
@@ -2058,9 +2062,9 @@ impl App {
                 order.get((at + 1) % order.len()).copied()
             }
         }?;
-        // Plugins never type into a tunnel console.
+        // Plugins never type into a tunnel console or a plugin view.
         self.pane_by_id(target)
-            .filter(|pane| !pane.is_tunnel())
+            .filter(|pane| !pane.is_tunnel() && !pane.is_plugin_view())
             .map(|pane| pane.id)
     }
 

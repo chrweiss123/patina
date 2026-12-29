@@ -1196,6 +1196,7 @@ fn check_pane(raw: RawPane) -> Result<PaneSnap, Fault> {
         profile,
         // A layout opens fresh shells: no agent is resumed from it.
         agent: None,
+        plugin_view: None,
     })
 }
 

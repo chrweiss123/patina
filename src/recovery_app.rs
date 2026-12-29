@@ -423,6 +423,7 @@ mod tests {
                     excluded: false,
                     profile: None,
                     agent: None,
+                    plugin_view: None,
                 },
                 group: None,
                 options: TabOptions::default(),
@@ -577,6 +578,7 @@ mod tests {
             excluded: false,
             profile: None,
             agent: None,
+            plugin_view: None,
         }
     }
 

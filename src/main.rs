@@ -143,6 +143,7 @@ mod plugin_net;
 mod plugin_panel_app;
 mod plugin_rt;
 mod plugin_tool;
+mod plugin_view_app;
 mod policy;
 mod portal;
 mod present;
@@ -726,6 +727,9 @@ struct Pane {
     /// The coding agent in its foreground, and after a restart the offer to resume one (see
     /// `agents_app.rs`).
     agent: agents::PaneAgent,
+    /// The plugin view it shows instead of a terminal (see `plugin_view_app.rs`): its session
+    /// is idle and never runs.
+    plugin_view: Option<Box<plugin_panel_app::Open>>,
 }
 
 /// What the app remembers of a recording: where it goes and the hint shown at its start.
@@ -903,6 +907,9 @@ struct Win {
     files: files_app::State,
     /// The plugin sidebar shown in this window (see `plugin_panel_app.rs`).
     plugin_panel: plugin_panel_app::State,
+    /// The terminal pane that had the focus last (plugin answers type there while a plugin
+    /// view has the focus, see `plugin_view_app.rs`).
+    terminal_focus: Option<PaneId>,
     /// The AI chat of the window (see `ai/chat_app.rs`).
     ai: ai::chat_app::State,
     /// The open card "Documentation from command blocks" (see `ai/docs_app.rs`).
@@ -1066,6 +1073,8 @@ struct App {
     meter: Option<meter::Meter>,
     /// The installed plugins and their runtime (see `plugin_app.rs`).
     plugins: plugin_app::Plugins,
+    /// The calls of the plugin views, shared by their instances (see `plugin_view_app.rs`).
+    plugin_channels: plugin_view_app::Channels,
     /// Last known keyboard modifier state.
     modifiers: Modifiers,
     /// File the layout is remembered in (`None`: do not remember).
@@ -1433,6 +1442,8 @@ enum Message {
     SnippetCard(snippet_card::Msg),
     /// Message of the sidebar and its panels (see `sidebar.rs`).
     Sidebar(sidebar::Msg),
+    /// Plugin views in panes, and the answers of all plugin views (see `plugin_view_app.rs`).
+    PluginView(plugin_view_app::Msg),
     LinkCard(linkcard::Msg),
     /// A confirmed `file://` link was checked and opened, or refused, on a background thread.
     FileLinkOpened(links::FileOpen),
@@ -1953,6 +1964,7 @@ impl App {
             logo: titlebar::Logo::new(),
             meter: None,
             plugins: plugin_app::Plugins::none(),
+            plugin_channels: plugin_view_app::Channels::default(),
             modifiers: Modifiers::empty(),
             state_file,
             last_saved: None,
@@ -2200,6 +2212,10 @@ impl App {
         if let Some(pane) = self.attach_next(size, &leaf) {
             return Some(pane);
         }
+        // A plugin view comes back and reads its view again (see `plugin_view_app.rs`).
+        if let Some(view) = leaf.plugin_view.as_ref().filter(|view| view.is_valid()) {
+            return self.plugin_view_restored(size, view, leaf.name.clone());
+        }
         let mut pane = match leaf.valid_launch() {
             Some(launch) => {
                 let launch = connection::Launch {
@@ -2335,6 +2351,13 @@ impl App {
             launch,
             excluded: pane.broadcast_excluded,
             profile: pane.profile.clone(),
+            plugin_view: pane
+                .plugin_view
+                .as_deref()
+                .map(|open| session_state::ViewSnap {
+                    plugin: open.plugin.clone(),
+                    panel: open.panel.clone(),
+                }),
         }
     }
 
@@ -2466,6 +2489,17 @@ impl App {
         if handle == tab.focus {
             return;
         }
+        // The terminal it leaves for a plugin view, or the one it comes to.
+        let terminal = [handle, tab.focus].into_iter().find_map(|h| {
+            tab.panes
+                .get(h)
+                .filter(|pane| !pane.is_plugin_view())
+                .map(|pane| pane.id)
+        });
+        if terminal.is_some() {
+            self.w.terminal_focus = terminal;
+        }
+        let tab = self.tab_mut();
         for h in [tab.focus, handle] {
             if let Some(pane) = tab.panes.get(h) {
                 pane.cache.clear();
@@ -3251,6 +3285,7 @@ impl App {
             self.ask_system_scheme_if_wanted(),
             self.rules_flush(),
             self.sharing_flush(),
+            self.plugin_views_due(),
         ]);
         let after = self.tab_view_state();
         if before == after {
@@ -3950,6 +3985,7 @@ impl App {
             Message::Library(message) => return self.library_message(message),
             Message::SnippetCard(message) => return self.snippet_card_message(message),
             Message::Sidebar(message) => return self.sidebar_message(message),
+            Message::PluginView(message) => return self.plugin_view_message(message),
             Message::WhatsNew(message) => return self.whats_new_message(message),
             Message::Failures(message) => return self.failures_message(message),
             Message::Guard(message) => return self.guard_message(message),
@@ -5127,6 +5163,11 @@ impl App {
         if let Some(task) = self.editor_key(key, modifiers, text) {
             return task;
         }
+        // A plugin view in the focused pane: its keys, only shortcuts pass, nothing reaches
+        // a session.
+        if let Some(task) = self.plugin_view_key(key, modifiers, text) {
+            return task;
+        }
         // A paste while an input field is open is dropped in `Message::Paste`.
         if let Some(action) = self
             .key_action(key, modifiers, text)
@@ -5746,6 +5787,10 @@ impl App {
 
     /// Opens the search bar in the focused pane (or puts the focus back into the input field).
     fn open_search(&mut self) -> Task<Message> {
+        // A plugin view has no terminal to search in.
+        if self.focused().is_plugin_view() {
+            return Task::none();
+        }
         self.w.input_line_focused = false;
         // Only one input field at a time.
         self.finish_tab_rename(true);
@@ -5813,6 +5858,10 @@ impl App {
 
     /// Opens the inline rename input in the focused pane (or puts the focus back into it).
     fn open_rename(&mut self) -> Task<Message> {
+        // A plugin view has no name row (its header shows the view's title).
+        if self.focused().is_plugin_view() {
+            return Task::none();
+        }
         self.w.input_line_focused = false;
         self.finish_tab_rename(true);
         let id = self.focused().id;
@@ -6103,7 +6152,9 @@ impl App {
             || tab
                 .panes
                 .iter()
-                .filter(|(_, pane)| pane.status == connection::Status::Disconnected)
+                .filter(|(_, pane)| {
+                    pane.status == connection::Status::Disconnected && !pane.is_plugin_view()
+                })
                 .count()
                 > 1;
         let now = Instant::now();
@@ -6310,6 +6361,11 @@ impl App {
         maximized: bool,
     ) -> pane_grid::Content<'a, Message> {
         let focused = handle == tab.focus;
+        // A plugin view: no terminal, nothing of a terminal's around it.
+        if let Some(open) = pane.plugin_view.as_deref() {
+            let content = self.plugin_view_content(tab, ctx, pane, open, focused);
+            return pane_grid::Content::new(self.with_drop_overlay(ctx, pane, content));
+        }
         let metrics = pane.metrics(self.metrics);
         // A profile with its own scheme paints its pane's text area (and the pane's surface) in it.
         let scheme = self.pane_scheme(pane);
@@ -6564,7 +6620,28 @@ impl App {
             }
             None => body,
         };
-        let content: Element<'_, Message> = match &ctx.dragged_name {
+        let content = self.with_drop_overlay(ctx, pane, content);
+        // Click mode of the broadcast selection: the click chooses the pane.
+        let content: Element<'_, Message> = match &self.pick_click {
+            Some(clicks) => {
+                let chosen = clicks.chosen.contains(&id);
+                let overlay = Element::from(broadcast_pick::click_overlay(id, chosen))
+                    .map(Message::BroadcastPick);
+                stack![content, overlay].into()
+            }
+            None => content,
+        };
+        pane_grid::Content::new(content)
+    }
+
+    /// `content` with the drop zones over it while a pane is moved by its name.
+    fn with_drop_overlay<'a>(
+        &self,
+        ctx: &PaneCtx,
+        pane: &Pane,
+        content: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        match &ctx.dragged_name {
             Some(label) => {
                 let overlay = panedrag::Overlay {
                     pane: pane.id,
@@ -6580,18 +6657,7 @@ impl App {
                 stack![content, overlay].into()
             }
             None => content,
-        };
-        // Click mode of the broadcast selection: the click chooses the pane.
-        let content: Element<'_, Message> = match &self.pick_click {
-            Some(clicks) => {
-                let chosen = clicks.chosen.contains(&id);
-                let overlay = Element::from(broadcast_pick::click_overlay(id, chosen))
-                    .map(Message::BroadcastPick);
-                stack![content, overlay].into()
-            }
-            None => content,
-        };
-        pane_grid::Content::new(content)
+        }
     }
 
     /// The labels of the tab strip of `win`.
@@ -10032,6 +10098,9 @@ impl App {
             }
             Command::Plugin { plugin, command } => self.run_plugin_command(&plugin, &command),
             Command::PluginPanel { plugin, panel } => self.toggle_plugin_panel(&plugin, &panel),
+            Command::PluginView { plugin, panel, tab } => {
+                self.open_plugin_view(&plugin, &panel, tab)
+            }
             // Only meaningful in the open palette (`palette_run` handles it there).
             Command::ShowHiddenSnippets(on) => {
                 self.w.snippets_show_hidden = on;
@@ -10981,6 +11050,7 @@ impl Pane {
             vpn: None,
             git: git_app::PaneGit::default(),
             agent: agents::PaneAgent::default(),
+            plugin_view: None,
         }
     }
 
@@ -10992,7 +11062,7 @@ impl Pane {
 
     /// Whether the pane runs a local shell: neither a host pane nor a tunnel's console.
     fn is_local_shell(&self) -> bool {
-        self.launch.is_none() && !self.is_tunnel()
+        self.launch.is_none() && !self.is_tunnel() && !self.is_plugin_view()
     }
 
     /// The cell size the pane is drawn in: its own (zoomed with Ctrl+mouse wheel), else the
@@ -15382,6 +15452,7 @@ mod tests {
             excluded: false,
             profile: None,
             agent: None,
+            plugin_view: None,
         };
         let nested = Layout::Split {
             axis: SplitAxis::Vertical,
@@ -22127,6 +22198,7 @@ mod tests {
                         excluded: false,
                         profile: None,
                         agent: None,
+                        plugin_view: None,
                     },
                 })
                 .collect(),
@@ -22154,6 +22226,7 @@ mod tests {
                 excluded: true,
                 profile: None,
                 agent: None,
+                plugin_view: None,
             }),
         };
         ops.tabs[0].focus = 1;
@@ -22330,6 +22403,7 @@ mod tests {
                     excluded: false,
                     profile: None,
                     agent: None,
+                    plugin_view: None,
                 },
                 group: None,
                 options: session_state::TabOptions {
@@ -22442,6 +22516,7 @@ mod tests {
                     excluded: false,
                     profile: None,
                     agent: None,
+                    plugin_view: None,
                 },
                 group: None,
                 options: session_state::TabOptions {

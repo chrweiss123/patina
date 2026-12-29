@@ -1,0 +1,586 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Plugin views as a pane or a tab ("Open as pane", "Open as tab"; plugin API 3 and later,
+//! right `panel`, nothing more than the sidebar needs).
+//!
+//! A plugin view (one sidebar a plugin declares) can be shown in any number of places at once:
+//! the plugin sidebar of each window and any number of panes. Each place is an instance
+//! (`plugin_panel_app::Open`): it keeps what the user did in it (scroll positions, the selected
+//! row, unfolded rows, filter and form texts), while the plugin's tree is shared: an answer to
+//! an event of one instance updates all of them, and a further instance shows what the others
+//! show at once. The calls are shared too ([`Channel`]): one queue per plugin view, so calls of
+//! one view never overlap, however many instances there are.
+//!
+//! Every new instance (and the sidebar each time it is shown, as before) sends `open`: for the
+//! plugin `open` means "show what you hold now", so the answer refreshes every instance, and a
+//! view shown in a pane after a long time is never stale. Calls of one view wait for each other,
+//! so the extra `open` costs one call, never a flood (a waiting `open` is not queued twice).
+//!
+//! A pane of a plugin view has no terminal: its session is idle (no process, no PTY, `write`
+//! does nothing) and never runs (`Status::Disconnected`), and the app keeps it out of what needs
+//! a terminal: keys go to the view's widgets and only shortcuts pass, nothing is ever written to
+//! a session, it is never part of a broadcast, search, recording, input editor or watch, and the
+//! actions of plugin answers that type into a pane or open a pane beside one use the terminal
+//! focused last instead. The session keeps it (`session_state::ViewSnap`) and brings it back;
+//! it then reads the view again, or shows why it cannot (plugin missing or switched off).
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+
+use iced::keyboard::key::Named;
+use iced::keyboard::{Key, Modifiers};
+use iced::widget::{column, container, mouse_area, row};
+use iced::{Element, Length, Padding, Task};
+
+use crate::i18n::tr;
+use crate::icons::Glyph;
+use crate::plugin::actlog::Outcome;
+use crate::plugin::ui::{Event, Tree};
+use crate::plugin::Right;
+use crate::plugin_panel_app::{self, panel_message, Open, MAX_QUEUE};
+use crate::present_view::text;
+use crate::session::Session;
+use crate::session_state::ViewSnap;
+use crate::theme::{self, dim, PaneKind};
+use crate::{
+    cell_pixels, connection, grid_size_of, sidebar, App, GridSize, Message, Pane, PaneCtx, PaneId,
+    Tab,
+};
+
+/// Where an instance of a plugin view is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// The plugin sidebar of the acting window.
+    Sidebar,
+    /// A pane (of the acting window).
+    Pane(PaneId),
+}
+
+impl Place {
+    /// `message` as a message of the instance at this place.
+    pub(crate) fn message(self, message: plugin_panel_app::Msg) -> Message {
+        match self {
+            Place::Sidebar => panel_message(message),
+            Place::Pane(pane) => Message::PluginView(Msg::Pane(pane, message)),
+        }
+    }
+}
+
+/// The calls of one plugin view, shared by all its instances.
+#[derive(Default)]
+pub(crate) struct Channel {
+    /// The call that runs (its number): answers of other calls are dropped.
+    pub calling: Option<u64>,
+    /// The event of that call was started by the user (`Event::user_started`).
+    pub calling_user: bool,
+    /// That event was a click in the view (`Event::clicked`): only then may it copy.
+    pub calling_click: bool,
+    /// The waiting `open` comes from an `open_panel` in an answer.
+    pub redirected: bool,
+    /// The call that runs is that `open`: its answer may not send the user on again.
+    pub calling_redirect: bool,
+    pub queue: VecDeque<Event>,
+    /// Tests: every event handed to the plugin.
+    #[cfg(test)]
+    pub sent: Vec<Event>,
+}
+
+impl Channel {
+    /// Queues `event` (it replaces a waiting one of the same kind, see `Event::replaces`).
+    pub(crate) fn push(&mut self, event: Event) {
+        self.queue.retain(|older| !event.replaces(older));
+        if self.queue.len() == MAX_QUEUE {
+            self.queue.pop_front();
+        }
+        self.queue.push_back(event);
+    }
+}
+
+/// The channels of all plugin views, by plugin and view.
+#[derive(Default)]
+pub(crate) struct Channels {
+    map: HashMap<(String, String), Channel>,
+    /// The number of the next call.
+    next_call: u64,
+}
+
+impl Channels {
+    pub(crate) fn get(&self, plugin: &str, panel: &str) -> Option<&Channel> {
+        self.map.get(&(plugin.to_owned(), panel.to_owned()))
+    }
+
+    pub(crate) fn get_mut(&mut self, plugin: &str, panel: &str) -> Option<&mut Channel> {
+        self.map.get_mut(&(plugin.to_owned(), panel.to_owned()))
+    }
+
+    pub(crate) fn entry(&mut self, plugin: &str, panel: &str) -> &mut Channel {
+        self.map
+            .entry((plugin.to_owned(), panel.to_owned()))
+            .or_default()
+    }
+
+    /// The number of a new call.
+    pub(crate) fn number(&mut self) -> u64 {
+        let number = self.next_call;
+        self.next_call += 1;
+        number
+    }
+
+    /// Whether a call of the view runs or one waits to be made.
+    pub(crate) fn calling(&self, plugin: &str, panel: &str) -> bool {
+        self.get(plugin, panel)
+            .is_some_and(|channel| channel.calling.is_some() || !channel.queue.is_empty())
+    }
+
+    /// The views with an event waiting and no call running.
+    fn due(&self) -> Vec<(String, String)> {
+        self.map
+            .iter()
+            .filter(|(_, channel)| channel.calling.is_none() && !channel.queue.is_empty())
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Msg {
+    /// A message of the plugin view in pane `PaneId`.
+    Pane(PaneId, plugin_panel_app::Msg),
+    /// A click into the plugin view of a pane: it gets the focus.
+    Focus(PaneId),
+    /// Close the pane of a plugin view (its header button).
+    Close(PaneId),
+    /// Show view `panel` of `plugin` in a new pane beside the focused one, or a new tab.
+    Open {
+        plugin: String,
+        panel: String,
+        tab: bool,
+    },
+}
+
+/// The buttons beside a plugin view's title in the sidebar: open it as a pane or a tab.
+pub(crate) fn header_buttons<'a>(open: &Open) -> Vec<Element<'a, Message>> {
+    let message = |tab| {
+        Message::PluginView(Msg::Open {
+            plugin: open.plugin.clone(),
+            panel: open.panel.clone(),
+            tab,
+        })
+    };
+    vec![
+        sidebar::header_button(Glyph::SplitBeside, tr("Open as pane"), message(false)),
+        sidebar::header_button(Glyph::Plus, tr("Open as tab"), message(true)),
+    ]
+}
+
+/// Maps the messages of a view (made for the sidebar) to those of the pane `pane`.
+fn to_pane(pane: PaneId, message: Message) -> Message {
+    match message {
+        Message::Sidebar(sidebar::Msg::PluginPanel(inner)) => {
+            Message::PluginView(Msg::Pane(pane, inner))
+        }
+        other => other,
+    }
+}
+
+impl Pane {
+    /// Whether the pane shows a plugin view (no terminal; see `plugin_view_app.rs`).
+    pub(crate) fn is_plugin_view(&self) -> bool {
+        self.plugin_view.is_some()
+    }
+}
+
+impl App {
+    /// The instance of a plugin view at `place` in the acting window.
+    pub(crate) fn plugin_open(&self, place: Place) -> Option<&Open> {
+        match place {
+            Place::Sidebar => self.w.plugin_panel.open.as_ref(),
+            Place::Pane(id) => self.w.pane_by_id(id)?.plugin_view.as_deref(),
+        }
+    }
+
+    pub(crate) fn plugin_open_mut(&mut self, place: Place) -> Option<&mut Open> {
+        match place {
+            Place::Sidebar => self.w.plugin_panel.open.as_mut(),
+            Place::Pane(id) => self.pane_mut(id)?.plugin_view.as_deref_mut(),
+        }
+    }
+
+    /// Every instance of view `panel` of `plugin`, in every window: the sidebars (also one
+    /// hidden for another panel of the sidebar) and the panes.
+    pub(crate) fn plugin_instances_mut(&mut self, plugin: &str, panel: &str) -> Vec<&mut Open> {
+        let mut found = Vec::new();
+        for win in std::iter::once(&mut self.w).chain(self.parked.iter_mut()) {
+            if let Some(open) = win
+                .plugin_panel
+                .open
+                .as_mut()
+                .filter(|open| open.is(plugin, panel))
+            {
+                found.push(open);
+            }
+            for tab in &mut win.tabs {
+                for (_, pane) in tab.panes.iter_mut() {
+                    if let Some(open) = pane
+                        .plugin_view
+                        .as_deref_mut()
+                        .filter(|open| open.is(plugin, panel))
+                    {
+                        found.push(open);
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// Every instance of a plugin view, in every window.
+    fn plugin_instances(&self) -> impl Iterator<Item = (&Open, bool)> {
+        self.windows().flat_map(|win| {
+            let sidebar = win.plugin_panel.open.iter().map(|open| (open, false));
+            let panes = win.tabs.iter().flat_map(|tab| {
+                tab.panes
+                    .iter()
+                    .filter_map(|(_, pane)| pane.plugin_view.as_deref().map(|open| (open, true)))
+            });
+            sidebar.chain(panes)
+        })
+    }
+
+    /// Whether view `panel` of `plugin` has an instance anywhere.
+    pub(crate) fn plugin_view_open_anywhere(&self, plugin: &str, panel: &str) -> bool {
+        self.plugin_instances()
+            .any(|(open, _)| open.is(plugin, panel))
+    }
+
+    /// A new instance of view `panel` of `plugin` (`scope`: its widget ids, see `Open::scope`)
+    /// showing at once what another instance shows.
+    pub(crate) fn plugin_view_instance(&self, plugin: &str, panel: &str, scope: String) -> Open {
+        let mut open = Open::new(plugin, panel);
+        open.scope = scope;
+        let shown: Option<(Option<Arc<Tree>>, Option<String>)> = self
+            .plugin_instances()
+            .find(|(other, _)| other.is(plugin, panel) && other.tree.is_some())
+            .map(|(other, _)| (other.tree.clone(), other.error.clone()));
+        if let Some((tree, error)) = shown {
+            if let Some(tree) = tree {
+                open.adopt(tree);
+            }
+            open.error = error;
+        }
+        open
+    }
+
+    /// A plugin view has the focus: the terminal focused last in the visible tab gets it
+    /// (otherwise the first terminal of the tab). False: the tab has no terminal; the focus
+    /// stays. True also when a terminal had the focus already.
+    pub(crate) fn plugin_view_to_terminal(&mut self) -> bool {
+        let focused = self.focused().id;
+        let Some(target) = self.plugin_view_terminal(focused) else {
+            return false;
+        };
+        if target != focused {
+            if let Some((_, handle)) = self.locate(target) {
+                self.set_focus(handle);
+            }
+        }
+        true
+    }
+
+    /// The terminal that stands for pane `pane` when plugins act on it: the pane itself, or for
+    /// a plugin view the terminal of its tab focused last (else the tab's first terminal).
+    pub(crate) fn plugin_view_terminal(&self, pane: PaneId) -> Option<PaneId> {
+        let (index, _) = self.locate(pane)?;
+        let tab = &self.w.tabs[index];
+        let terminal = |found: &&Pane| !found.is_plugin_view() && !found.is_tunnel();
+        if tab
+            .ordered_panes()
+            .any(|found| found.id == pane && !found.is_plugin_view())
+        {
+            return Some(pane);
+        }
+        let last = self.w.terminal_focus;
+        tab.ordered_panes()
+            .find(|found| Some(found.id) == last && terminal(found))
+            .or_else(|| tab.ordered_panes().find(terminal))
+            .map(|found| found.id)
+    }
+
+    /// A pane for view `panel` of `plugin`: an idle terminal that never runs, of `size`.
+    /// `None` at the limit of panes.
+    fn plugin_view_pane(&mut self, size: GridSize, plugin: &str, panel: &str) -> Option<Pane> {
+        // No process, no PTY: only the most panes in all count (see `recovery_app.rs`).
+        if self.idle_pane_limit_reached() {
+            return None;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let session = Session::idle(
+            id,
+            size,
+            cell_pixels(self.metrics),
+            self.tx.clone(),
+            self.fx.options.clone(),
+        );
+        let open = self.plugin_view_instance(plugin, panel, format!("pane-{id}-"));
+        let mut pane = Pane::new(id, session);
+        // Not a shell: nothing follows its foreground, nothing may type into it.
+        pane.launched = true;
+        pane.status = connection::Status::Disconnected;
+        pane.title = self.plugin_panel_title(&open);
+        pane.plugin_view = Some(Box::new(open));
+        Some(pane)
+    }
+
+    /// "Open as pane" and "Open as tab": shows view `panel` of `plugin` in a new pane beside the
+    /// focused one (`tab`: in a new tab), with the keyboard, and reads it again.
+    pub(crate) fn open_plugin_view(
+        &mut self,
+        plugin: &str,
+        panel: &str,
+        tab: bool,
+    ) -> Task<Message> {
+        if let Some(why) = self.plugin_panel_refusal(plugin, panel) {
+            self.plugins
+                .record(plugin, Right::Panel, None, Outcome::Refused);
+            self.show_toast(why);
+            return Task::none();
+        }
+        let size = grid_size_of(&self.focused().session);
+        let Some(pane) = self.plugin_view_pane(size, plugin, panel) else {
+            return Task::none();
+        };
+        let id = pane.id;
+        if tab {
+            let (panes, focus) = iced::widget::pane_grid::State::new(pane);
+            let tab = self.new_tab_of(panes, focus);
+            self.w.tabs.push(tab);
+            self.select_tab(self.w.tabs.len() - 1);
+        } else {
+            self.split_in(iced::widget::pane_grid::Axis::Vertical, pane);
+        }
+        // tmux keeps its tabs to itself: the pane may have gone to a tab of its own, or nowhere.
+        if self.locate(id).is_none() {
+            return Task::none();
+        }
+        self.w.sidebar.focused = false;
+        self.w.input_line_focused = false;
+        let call = self.plugin_panel_event_at(Place::Pane(id), Event::Open);
+        Task::batch([crate::focus::release_text(), call])
+    }
+
+    /// A pane as the session kept it (`view`), showing the plugin view again: its `open` goes
+    /// out once the plugin is there (see [`App::plugin_views_due`]); a plugin missing or
+    /// switched off is said in the pane.
+    pub(crate) fn plugin_view_restored(
+        &mut self,
+        size: GridSize,
+        view: &ViewSnap,
+        name: Option<String>,
+    ) -> Option<Pane> {
+        let mut pane = self.plugin_view_pane(size, &view.plugin, &view.panel)?;
+        pane.name = name.as_deref().and_then(crate::panename::sanitize_name);
+        // A known plugin's title (the list may not be loaded yet: then its ids).
+        if pane.title == tr("Plugin sidebar") {
+            pane.title = format!("{} · {}", view.panel, view.plugin);
+        }
+        self.plugin_channels
+            .entry(&view.plugin, &view.panel)
+            .push(Event::Open);
+        Some(pane)
+    }
+
+    /// The plugins were loaded (again): every plugin view in a pane reads its view again (a
+    /// plugin updated or switched on shows what it holds now). The sidebars stay as they were.
+    pub(crate) fn plugin_views_loaded(&mut self) {
+        let views: Vec<(String, String)> = self
+            .plugin_instances()
+            .filter(|(_, pane)| *pane)
+            .map(|(open, _)| (open.plugin.clone(), open.panel.clone()))
+            .collect();
+        for (plugin, panel) in views {
+            self.plugin_channels
+                .entry(&plugin, &panel)
+                .push(Event::Open);
+        }
+    }
+
+    /// Starts the calls of plugin views that wait with no call running (restored panes) once
+    /// their plugin is listed; after every message (cheap: a few views at most).
+    pub(crate) fn plugin_views_due(&mut self) -> Task<Message> {
+        let due = self.plugin_channels.due();
+        if due.is_empty() {
+            return Task::none();
+        }
+        let mut tasks = Vec::new();
+        for (plugin, panel) in due {
+            if self.plugins.find(&plugin).is_none() {
+                continue;
+            }
+            if !self.plugin_view_open_anywhere(&plugin, &panel) {
+                if let Some(channel) = self.plugin_channels.get_mut(&plugin, &panel) {
+                    channel.queue.clear();
+                }
+                continue;
+            }
+            tasks.push(self.plugin_panel_next(&plugin, &panel));
+        }
+        Task::batch(tasks)
+    }
+
+    pub(crate) fn plugin_view_message(&mut self, message: Msg) -> Task<Message> {
+        match message {
+            Msg::Open { plugin, panel, tab } => self.open_plugin_view(&plugin, &panel, tab),
+            Msg::Focus(id) => {
+                self.plugin_view_focus(id);
+                Task::none()
+            }
+            Msg::Close(id) => {
+                let Some((index, handle)) = self.locate(id) else {
+                    return Task::none();
+                };
+                if !self.w.tabs[index]
+                    .panes
+                    .get(handle)
+                    .is_some_and(Pane::is_plugin_view)
+                {
+                    return Task::none();
+                }
+                self.close_pane_at(index, handle)
+            }
+            Msg::Pane(id, message) => {
+                if self
+                    .pane_by_id(id)
+                    .is_none_or(|pane| !pane.is_plugin_view())
+                {
+                    return Task::none();
+                }
+                // What the user did in the view gives it the focus; the plugin's pauses do not.
+                let by_user = !matches!(
+                    message,
+                    plugin_panel_app::Msg::Answer { .. }
+                        | plugin_panel_app::Msg::FilterDue(..)
+                        | plugin_panel_app::Msg::FormDue(_)
+                        | plugin_panel_app::Msg::Scrolled(..)
+                );
+                if by_user {
+                    self.plugin_view_focus(id);
+                }
+                self.plugin_panel_message_at(Place::Pane(id), message)
+            }
+        }
+    }
+
+    /// The pane of a plugin view `id` gets the focus (in the visible tab), the sidebar loses it.
+    fn plugin_view_focus(&mut self, id: PaneId) {
+        let Some((index, handle)) = self.locate(id) else {
+            return;
+        };
+        if index != self.w.active {
+            return;
+        }
+        self.set_focus(handle);
+        self.w.sidebar.focused = false;
+        self.w.input_line_focused = false;
+    }
+
+    /// A key while the focused pane shows a plugin view: the view's keys (rows, F5, typing into
+    /// the filter); shortcuts pass (`None`), except those that type into a terminal; every
+    /// other key ends here, so nothing typed reaches a session.
+    pub(crate) fn plugin_view_key(
+        &mut self,
+        key: &Key,
+        modifiers: Modifiers,
+        text: Option<&str>,
+    ) -> Option<Task<Message>> {
+        let pane = self.focused();
+        if !pane.is_plugin_view() {
+            return None;
+        }
+        let id = pane.id;
+        if let Some(action) = self
+            .key_action(key, modifiers, text)
+            .filter(|action| self.shortcut_applies(*action))
+        {
+            // A key that types into a terminal has nothing to type into here.
+            return action.shell_bytes().map(|_| Task::none());
+        }
+        if let Some(task) = self.plugin_panel_key_at(Place::Pane(id), key, modifiers) {
+            return Some(task);
+        }
+        // The shortcut of a plugin command (API 4).
+        if !matches!(key, Key::Named(Named::Escape)) && self.open_field().is_none() {
+            if let Some(task) = self.plugin_shortcut_key(key, modifiers, text) {
+                return Some(task);
+            }
+        }
+        Some(Task::none())
+    }
+
+    /// The content of the pane of a plugin view: a small header (title, read again, close)
+    /// over the view's content, in the rounded pane frame.
+    pub(crate) fn plugin_view_content<'a>(
+        &'a self,
+        tab: &'a Tab,
+        ctx: &PaneCtx,
+        pane: &'a Pane,
+        open: &'a Open,
+        focused: bool,
+    ) -> Element<'a, Message> {
+        let id = pane.id;
+        let title = text(self.plugin_panel_title(open))
+            .size(dim::font_ui())
+            .font(crate::fonts::UI_SEMIBOLD)
+            .wrapping(iced::widget::text::Wrapping::None);
+        // The title moves the pane (as a terminal's name does) while there are others.
+        let press = if ctx.several && tab.panes.maximized().is_none() {
+            Message::PaneDragPress(id)
+        } else {
+            Message::PluginView(Msg::Focus(id))
+        };
+        let title = mouse_area(container(title).width(Length::Fill).clip(true)).on_press(press);
+        let header = row![
+            title,
+            sidebar::header_button(
+                Glyph::Clock,
+                tr("Read again"),
+                Message::PluginView(Msg::Pane(id, plugin_panel_app::Msg::Reload)),
+            ),
+            sidebar::header_button(
+                Glyph::Close,
+                tr("Close pane"),
+                Message::PluginView(Msg::Close(id))
+            ),
+        ]
+        .spacing(dim::space_xs())
+        .align_y(iced::Alignment::Center);
+        let body = self
+            .plugin_panel_body(open)
+            .map(move |message| to_pane(id, message));
+        let content = column![header, crate::overlay::divider(), body]
+            .spacing(dim::space_s())
+            .width(Length::Fill)
+            .height(Length::Fill);
+        let kind = if focused && ctx.several {
+            PaneKind::Active
+        } else {
+            PaneKind::Normal
+        };
+        let framed = container(content)
+            .padding(Padding {
+                top: crate::pane_padding_y(),
+                bottom: crate::pane_padding_y(),
+                left: crate::pane_padding_x(),
+                right: crate::pane_padding_x(),
+            })
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(theme::pane_style_in(kind, None));
+        // A click anywhere in it (not taken by a control) gives it the focus.
+        mouse_area(framed)
+            .on_press(Message::PluginView(Msg::Focus(id)))
+            .into()
+    }
+}
+
+#[cfg(test)]
+mod tests;

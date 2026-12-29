@@ -303,7 +303,29 @@ pub enum Layout {
             deserialize_with = "lenient"
         )]
         agent: Option<String>,
+        /// The plugin view the pane showed instead of a terminal (Patina 2.3.1; `None`: files of
+        /// older versions, a terminal). Older versions ignore it and start a shell there.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "lenient"
+        )]
+        plugin_view: Option<ViewSnap>,
     },
+}
+
+/// A plugin view in a pane (see `plugin_view_app.rs`): the plugin and its view, by name only.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewSnap {
+    pub plugin: String,
+    pub panel: String,
+}
+
+impl ViewSnap {
+    /// Both names as a manifest allows them (`[a-z0-9-]`, at most 40 bytes).
+    pub fn is_valid(&self) -> bool {
+        crate::plugin::valid_name(&self.plugin) && crate::plugin::valid_name(&self.panel)
+    }
 }
 
 /// Per-pane data of a snapshot.
@@ -319,6 +341,8 @@ pub struct PaneSnap {
     pub profile: Option<String>,
     /// The coding agent in the foreground of a local shell, by program name (see `agents.rs`).
     pub agent: Option<String>,
+    /// The plugin view the pane shows instead of a terminal.
+    pub plugin_view: Option<ViewSnap>,
 }
 
 impl PaneSnap {
@@ -502,6 +526,7 @@ impl From<PaneSnap> for Layout {
             excluded,
             profile,
             agent,
+            plugin_view,
         } = pane;
         Self::Pane {
             cwd,
@@ -510,6 +535,7 @@ impl From<PaneSnap> for Layout {
             excluded,
             profile,
             agent,
+            plugin_view,
         }
     }
 }
@@ -584,6 +610,7 @@ impl Layout {
                 excluded,
                 profile,
                 agent,
+                plugin_view,
             } => PaneSnap {
                 cwd: cwd.clone(),
                 name: name.clone(),
@@ -591,6 +618,7 @@ impl Layout {
                 excluded: *excluded,
                 profile: profile.clone(),
                 agent: agent.clone(),
+                plugin_view: plugin_view.clone(),
             },
             Self::Split { .. } => PaneSnap::default(),
         }
@@ -901,6 +929,11 @@ pub(crate) fn clean_pane(pane: PaneSnap) -> PaneSnap {
         .agent
         .filter(|_| pane.launch.is_none())
         .filter(|agent| crate::agents::by_program(agent).is_some());
+    // Only names a manifest allows (a pane with others comes back as a shell), never beside a
+    // connection.
+    let plugin_view = pane
+        .plugin_view
+        .filter(|view| pane.launch.is_none() && view.is_valid());
     PaneSnap {
         cwd: pane.cwd.and_then(valid_cwd),
         name: pane
@@ -914,6 +947,7 @@ pub(crate) fn clean_pane(pane: PaneSnap) -> PaneSnap {
             .as_deref()
             .and_then(crate::profiles::sanitize_name),
         agent,
+        plugin_view,
     }
 }
 
@@ -1262,6 +1296,7 @@ mod tests {
             excluded: false,
             profile: None,
             agent: None,
+            plugin_view: None,
         }
     }
 
@@ -1728,6 +1763,7 @@ mod tests {
                 excluded: false,
                 profile: None,
                 agent: None,
+                plugin_view: None,
             }
         );
         assert_eq!(
@@ -1739,6 +1775,7 @@ mod tests {
                 excluded: false,
                 profile: None,
                 agent: None,
+                plugin_view: None,
             }
         );
         let Layout::Pane { cwd, name, .. } = &**b else {
@@ -1896,6 +1933,7 @@ mod tests {
                 excluded: false,
                 profile: None,
                 agent: None,
+                plugin_view: None,
             }
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -1909,6 +1947,7 @@ mod tests {
             excluded,
             profile: None,
             agent: None,
+            plugin_view: None,
         }
     }
 
@@ -1980,6 +2019,7 @@ mod tests {
                     excluded: false,
                     profile: None,
                     agent: None,
+                    plugin_view: None,
                 },
                 pane("/tmp", Some("build"))
             )
@@ -2092,6 +2132,7 @@ mod tests {
                 excluded: true,
                 profile: None,
                 agent: None,
+                plugin_view: None,
             },
             pane("/", None),
         );
@@ -2142,6 +2183,7 @@ mod tests {
                 excluded: true,
                 profile: None,
                 agent: None,
+                plugin_view: None,
             }
         );
         assert_eq!(
@@ -2376,6 +2418,7 @@ mod tests {
             excluded: false,
             profile: Some("Work".into()),
             agent: None,
+            plugin_view: None,
         };
         let snapshot = Snapshot::new(
             0,
@@ -2435,6 +2478,7 @@ mod tests {
             excluded: false,
             profile: None,
             agent: Some("claude".into()),
+            plugin_view: None,
         };
         let snapshot = Snapshot::new(
             0,
@@ -2468,6 +2512,7 @@ mod tests {
                     excluded: false,
                     profile: None,
                     agent: None,
+                    plugin_view: None,
                 },
                 ..snapshot.tabs[0].clone()
             }],

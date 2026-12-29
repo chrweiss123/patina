@@ -337,6 +337,12 @@ impl App {
             | Message::Search(pane, _)
             | Message::Rename(pane, _)
             | Message::RecordingStop(pane) => Some(*pane),
+            // A plugin view in a pane (the answers of plugin views go to the current window).
+            Message::PluginView(
+                crate::plugin_view_app::Msg::Pane(pane, _)
+                | crate::plugin_view_app::Msg::Focus(pane)
+                | crate::plugin_view_app::Msg::Close(pane),
+            ) => Some(*pane),
             _ => None,
         };
         // A plugin's answer goes where its pane is now, and is never dropped: it also ends the

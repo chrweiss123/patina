@@ -1449,6 +1449,7 @@ mod tests {
             excluded: false,
             profile: None,
             agent: None,
+            plugin_view: None,
         };
         sources.settings.layouts.list.push(SavedLayout::new(
             "Morning".into(),

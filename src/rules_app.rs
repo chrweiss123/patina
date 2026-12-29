@@ -258,7 +258,9 @@ impl App {
         let (facts, firing, output) = match &event {
             Queued::CommandEnd { pane, info } => {
                 // Rules leave tunnel consoles alone.
-                let Some((tab, p)) = self.tab_and_pane(*pane).filter(|(_, p)| !p.is_tunnel())
+                let Some((tab, p)) = self
+                    .tab_and_pane(*pane)
+                    .filter(|(_, p)| !p.is_tunnel() && !p.is_plugin_view())
                 else {
                     return Task::none();
                 };

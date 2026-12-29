@@ -55,10 +55,19 @@ fn answer(app: &mut App, answer: &Value) {
     answer_bytes(app, Ok(serde_json::to_vec(answer).unwrap()));
 }
 
+/// The call of the open sidebar's view that runs (shared by all instances of the view).
+fn calling(app: &App) -> Option<u64> {
+    let open = open(app);
+    app.plugin_channels
+        .get(&open.plugin, &open.panel)
+        .and_then(|channel| channel.calling)
+}
+
 fn answer_bytes(app: &mut App, result: Result<Vec<u8>, CallError>) {
+    let call = calling(app).expect("a call runs");
     let open = open(app);
     let message = Msg::Answer {
-        call: open.calling.expect("a call runs"),
+        call,
         plugin: open.plugin.clone(),
         panel: open.panel.clone(),
         load: app.plugins.generation,
@@ -95,7 +104,11 @@ fn tree(rows: usize) -> Value {
 }
 
 fn sent(app: &App) -> Vec<Event> {
-    open(app).sent.clone()
+    let open = open(app);
+    app.plugin_channels
+        .get(&open.plugin, &open.panel)
+        .map(|channel| channel.sent.clone())
+        .unwrap_or_default()
 }
 
 #[test]
@@ -209,7 +222,7 @@ fn events_wait_for_the_running_call_and_newer_ones_replace_older() {
             }
         ]
     );
-    assert!(open(&app).calling.is_none());
+    assert!(calling(&app).is_none());
     // An answer without a tree keeps the tree and the selection.
     assert_eq!(open(&app).tables["alarms"].selected.as_deref(), Some("r3"));
     // Every answer is in the action log.
@@ -333,15 +346,15 @@ fn bad_trees_and_failures_show_why_and_never_break_the_sidebar() {
     let _ = app.view();
     // Answers of an older call or another sidebar are dropped.
     let _ = app.update(panel_message(Msg::Reload));
-    let calling = open(&app).calling.unwrap();
+    let running = calling(&app).unwrap();
     let _ = app.update(panel_message(Msg::Answer {
-        call: calling + 7,
+        call: running + 7,
         plugin: "alarms".into(),
         panel: "list".into(),
         load: app.plugins.generation,
         result: Arc::new(Ok(b"{}".to_vec())),
     }));
-    assert_eq!(open(&app).calling, Some(calling));
+    assert_eq!(calling(&app), Some(running));
 }
 
 #[test]
@@ -352,13 +365,13 @@ fn a_sidebar_of_a_removed_plugin_never_hangs_in_a_call() {
     // Removed while its sidebar is shown: reading it again is refused, nothing waits.
     app.plugins.list.clear();
     let _ = app.update(panel_message(Msg::Reload));
-    assert_eq!(open(&app).calling, None);
+    assert_eq!(calling(&app), None);
     assert!(open(&app).error.is_some());
     let _ = app.view();
     // Installed again: the sidebar is read again.
     app.plugins = Plugins::with(vec![fixtures::installed_from(MANIFEST)], Arc::new(Silent));
     let _ = app.open_plugin_panel("alarms", "list");
-    assert!(open(&app).calling.is_some());
+    assert!(calling(&app).is_some());
     assert_eq!(sent(&app).last(), Some(&Event::Open));
     answer(&mut app, &tree(1));
     assert!(open(&app).error.is_none());
@@ -473,7 +486,7 @@ fn a_selection_cannot_open_a_sidebar_whose_open_runs_what_only_the_user_may() {
         &json!({"actions": [{"open_panel": {"id": "filters"}}]}),
     );
     assert_eq!(open(&app).panel, "list");
-    assert_eq!(open(&app).calling, None);
+    assert_eq!(calling(&app), None);
 }
 
 #[test]
@@ -554,7 +567,7 @@ fn text_goes_into_the_input_editor_and_never_presses_enter() {
     // sidebar would ask again and again, and take the keyboard each time).
     let own = json!({"actions": [{"open_panel": {"id": "filters"}}]});
     answer(&mut app, &own);
-    assert_eq!(open(&app).calling, None);
+    assert_eq!(calling(&app), None);
     assert_eq!(sent(&app), [Event::Open]);
 }
 
@@ -579,7 +592,7 @@ fn sidebars_that_open_each_other_never_loop() {
     let back = json!({"panel": [{"type": "button", "id": "b", "label": "Back"}], "actions": [{"open_panel": {"id": "list"}}]});
     answer(&mut app, &back);
     assert_eq!(open(&app).panel, "filters");
-    assert_eq!(open(&app).calling, None);
+    assert_eq!(calling(&app), None);
     assert_eq!(refused(&app), before + 1);
     // A click of the user in B may open A again.
     let _ = app.update(panel_message(Msg::Click("b".into())));
@@ -1143,7 +1156,7 @@ fn api_4_tiles_badges_and_buttons_click_and_dimmed_ones_do_not() {
     layout(&app, &renderer());
     for id in ["critical", "only-open", "ack", "off", "nothing"] {
         let _ = app.update(panel_message(Msg::Click(id.into())));
-        if open(&app).calling.is_some() {
+        if calling(&app).is_some() {
             answer(&mut app, &json!({}));
         }
     }
@@ -1274,7 +1287,7 @@ fn api_4_a_chosen_row_below_unfolded_rows_is_scrolled_into_view() {
             "{key} at {top} is out of view at {}",
             state.offset
         );
-        if open(&app).calling.is_some() {
+        if calling(&app).is_some() {
             answer(&mut app, &json!({}));
         }
     }
@@ -1464,7 +1477,7 @@ fn api_4_typing_in_one_form_is_not_lost_to_a_change_in_another() {
     };
     let edit = |app: &mut App, form: &str, message: FormMsg| {
         let _ = app.update(panel_message(Msg::Form(form.into(), FormMessage(message))));
-        while open(app).calling.is_some() {
+        while calling(app).is_some() {
             answer(app, &json!({}));
         }
     };
@@ -1484,7 +1497,7 @@ fn api_4_typing_in_one_form_is_not_lost_to_a_change_in_another() {
     edit(&mut app, "f", FormMsg::Edit(vec![0], "db-1".into()));
     edit(&mut app, "g", FormMsg::Edit(vec![1], "x".into()));
     let _ = app.update(panel_message(Msg::FormDue(open(&app).form_edit)));
-    while open(&app).calling.is_some() {
+    while calling(&app).is_some() {
         answer(&mut app, &json!({}));
     }
     assert_eq!(changes(&app, "f").last(), Some(&json!({"q": "db-1"})));

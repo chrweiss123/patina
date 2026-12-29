@@ -1641,6 +1641,7 @@ pub(crate) mod tests {
             excluded: false,
             profile: None,
             agent: None,
+            plugin_view: None,
         }
     }
 

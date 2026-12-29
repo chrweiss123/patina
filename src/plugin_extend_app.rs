@@ -112,8 +112,9 @@ impl App {
         let Some(found) = self.pane_by_id(pane) else {
             return Vec::new();
         };
-        // The console of an SSH tunnel is never handed to plugins (as rules leave it out).
-        if found.is_tunnel() {
+        // The console of an SSH tunnel is never handed to plugins (as rules leave it out), nor
+        // a plugin view (it has no terminal).
+        if found.is_tunnel() || found.is_plugin_view() {
             return Vec::new();
         }
         let host = self

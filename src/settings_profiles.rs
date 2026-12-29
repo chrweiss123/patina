@@ -739,6 +739,7 @@ mod tests {
             excluded: false,
             profile: profile.map(str::to_owned),
             agent: None,
+            plugin_view: None,
         };
         let mut settings = settings_with(&["Work", "Play"]);
         let tree = Tree::Split {

@@ -647,7 +647,7 @@ impl App {
         let Some(found) = self.any_pane_mut(pane) else {
             return Task::none();
         };
-        if found.is_tunnel() {
+        if found.is_tunnel() || found.is_plugin_view() {
             return Task::none();
         }
         if found.editor.take().is_some() {
@@ -671,7 +671,7 @@ impl App {
     /// (`None` for the consoles of SSH tunnels).
     pub(crate) fn editor_menu_entry(&self, pane: PaneId) -> Option<(PaneId, bool)> {
         self.any_pane(pane)
-            .filter(|found| !found.is_tunnel())
+            .filter(|found| !found.is_tunnel() && !found.is_plugin_view())
             .map(|found| (pane, found.editor.is_some()))
     }
 
@@ -1476,7 +1476,7 @@ impl App {
         }
         for tab in crate::windows::all_tabs_mut(&mut self.w, &mut self.parked) {
             for (_, pane) in tab.panes.iter_mut() {
-                if pane.is_tunnel() || pane.editor.is_some() == enabled {
+                if pane.is_tunnel() || pane.is_plugin_view() || pane.editor.is_some() == enabled {
                     continue;
                 }
                 pane.editor = PaneEditor::for_new_pane(enabled);

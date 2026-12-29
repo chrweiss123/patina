@@ -22,7 +22,7 @@
 //! of presentation mode.
 
 use crate::present_view::{text, text_input};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -42,6 +42,7 @@ use crate::plugin::ui::{self, Align, ButtonStyle, Color, Event, Line, PanelActio
 use crate::plugin::{CallError, Right};
 use crate::plugin_app::{file, Kind, Plugin};
 use crate::plugin_display::{color_pill, color_text};
+use crate::plugin_view_app::Place;
 use crate::sidebar::{self, Content, Panel};
 use crate::theme::{self, dim, ButtonKind};
 use crate::{fonts, hosts, updater, App, Message, Win};
@@ -49,7 +50,7 @@ use crate::{fonts, hosts, updater, App, Message, Win};
 /// The pause after typing in a filter field before the plugin hears it.
 const DEBOUNCE: Duration = Duration::from_millis(300);
 /// Events that may wait while a call runs (more are dropped, the oldest first).
-const MAX_QUEUE: usize = 32;
+pub(crate) const MAX_QUEUE: usize = 32;
 /// Rows laid out above and below the visible ones.
 const OVERSCAN: usize = 8;
 /// The height assumed for a table before it reports its own.
@@ -84,29 +85,22 @@ pub struct State {
     pub open: Option<Open>,
     /// The plugin and sidebar opened last (for the shortcut).
     pub last: Option<(String, String)>,
-    /// The number of the next call.
-    next_call: u64,
 }
 
-/// One plugin sidebar and what the user did in it.
+/// One plugin sidebar and what the user did in it: one instance of the view (the sidebar of a
+/// window, or a pane; see `plugin_view_app.rs`). The calls are not the instance's: all
+/// instances of one plugin view share them (`plugin_view_app::Channel`) and show the same tree.
 #[derive(Default)]
 pub struct Open {
     pub plugin: String,
     pub panel: String,
-    pub tree: Option<Tree>,
+    /// The plugin's tree, shared with the other instances of the view.
+    pub tree: Option<Arc<Tree>>,
     /// Why the last answer was not used.
     pub error: Option<String>,
-    /// The call that runs (its number): answers of other calls are dropped.
-    pub calling: Option<u64>,
-    /// The event of that call was started by the user (`Event::user_started`).
-    pub calling_user: bool,
-    /// That event was a click in the sidebar (`Event::clicked`): only then may it copy.
-    calling_click: bool,
-    /// The waiting `open` comes from an `open_panel` in an answer.
-    redirected: bool,
-    /// The call that runs is that `open`: its answer may not send the user on again.
-    calling_redirect: bool,
-    pub queue: VecDeque<Event>,
+    /// Makes the ids of its widgets its own ("" for the sidebar), so that scrolling or focusing
+    /// in one instance never moves another.
+    pub(crate) scope: String,
     pub tables: HashMap<String, TableState>,
     pub forms: HashMap<String, FormState>,
     /// The number of the last filter edit (only the last one is sent after the pause).
@@ -115,13 +109,10 @@ pub struct Open {
     /// newer edit (its number) or another event of the form came first.
     form_typed: Option<(u64, Event)>,
     form_edit: u64,
-    /// Tests: every event handed to the plugin.
-    #[cfg(test)]
-    pub sent: Vec<Event>,
 }
 
 impl Open {
-    fn new(plugin: &str, panel: &str) -> Self {
+    pub(crate) fn new(plugin: &str, panel: &str) -> Self {
         Open {
             plugin: plugin.to_owned(),
             panel: panel.to_owned(),
@@ -129,21 +120,12 @@ impl Open {
         }
     }
 
-    fn is(&self, plugin: &str, panel: &str) -> bool {
+    pub(crate) fn is(&self, plugin: &str, panel: &str) -> bool {
         self.plugin == plugin && self.panel == panel
     }
 
-    /// Queues `event` (it replaces a waiting one of the same kind, see `Event::replaces`).
-    fn push(&mut self, event: Event) {
-        self.queue.retain(|older| !event.replaces(older));
-        if self.queue.len() == MAX_QUEUE {
-            self.queue.pop_front();
-        }
-        self.queue.push_back(event);
-    }
-
     /// Shows `tree`, keeping what the user did in its tables and forms.
-    fn adopt(&mut self, tree: Tree) {
+    pub(crate) fn adopt(&mut self, tree: Arc<Tree>) {
         let mut tables = HashMap::new();
         for table in tree.tables() {
             let mut state = self.tables.remove(&table.id).unwrap_or_default();
@@ -300,7 +282,7 @@ pub enum Msg {
     Form(String, FormMessage),
 }
 
-fn panel_message(message: Msg) -> Message {
+pub(crate) fn panel_message(message: Msg) -> Message {
     Message::Sidebar(sidebar::Msg::PluginPanel(message))
 }
 
@@ -331,7 +313,7 @@ impl App {
     }
 
     /// Why sidebar `panel` of `plugin` cannot be shown now, if it cannot.
-    fn plugin_panel_refusal(&self, plugin: &str, panel: &str) -> Option<String> {
+    pub(crate) fn plugin_panel_refusal(&self, plugin: &str, panel: &str) -> Option<String> {
         // A plugin removed meanwhile: its call would never be made, nor answered.
         let Some(found) = self.plugins.find(plugin) else {
             return Some(tr("This plugin is not installed.").to_owned());
@@ -373,18 +355,19 @@ impl App {
             return Task::none();
         }
         self.focus_sidebar(Panel::Plugin);
-        let state = &mut self.w.plugin_panel;
-        if !state
+        if !self
+            .w
+            .plugin_panel
             .open
             .as_ref()
             .is_some_and(|open| open.is(plugin, panel))
         {
-            state.open = Some(Open::new(plugin, panel));
+            // What another instance of the view shows is shown at once.
+            self.w.plugin_panel.open =
+                Some(self.plugin_view_instance(plugin, panel, String::new()));
         }
-        if let Some(open) = state.open.as_mut() {
-            open.redirected = redirect;
-        }
-        state.last = Some((plugin.to_owned(), panel.to_owned()));
+        self.plugin_channels.entry(plugin, panel).redirected = redirect;
+        self.w.plugin_panel.last = Some((plugin.to_owned(), panel.to_owned()));
         let call = self.plugin_panel_event(Event::Open);
         Task::batch([crate::focus::release_text(), call])
     }
@@ -444,82 +427,86 @@ impl App {
 
     /// Hands `event` to the plugin of the shown sidebar: now, or after the call that runs.
     fn plugin_panel_event(&mut self, event: Event) -> Task<Message> {
-        let Some(open) = self.w.plugin_panel.open.as_mut() else {
-            return Task::none();
-        };
-        open.push(event);
-        self.plugin_panel_next()
+        self.plugin_panel_event_at(Place::Sidebar, event)
     }
 
-    /// Starts the call for the next waiting event, unless one runs.
-    fn plugin_panel_next(&mut self) -> Task<Message> {
-        let Some(open) = self.w.plugin_panel.open.as_ref() else {
+    /// Hands `event` of the instance at `place` to the plugin: now, or after the call of the
+    /// view that runs (one queue for all instances of a view).
+    pub(crate) fn plugin_panel_event_at(&mut self, place: Place, event: Event) -> Task<Message> {
+        let Some((plugin, panel)) = self
+            .plugin_open(place)
+            .map(|open| (open.plugin.clone(), open.panel.clone()))
+        else {
             return Task::none();
         };
-        if open.calling.is_some() || open.queue.is_empty() {
+        self.plugin_channels.entry(&plugin, &panel).push(event);
+        self.plugin_panel_next(&plugin, &panel)
+    }
+
+    /// Starts the call for the next waiting event of view `panel` of `plugin`, unless one runs.
+    pub(crate) fn plugin_panel_next(&mut self, plugin: &str, panel: &str) -> Task<Message> {
+        let Some(channel) = self.plugin_channels.get(plugin, panel) else {
+            return Task::none();
+        };
+        if channel.calling.is_some() || channel.queue.is_empty() {
             return Task::none();
         }
-        let (plugin, panel) = (open.plugin.clone(), open.panel.clone());
-        if let Some(why) = self.plugin_panel_refusal(&plugin, &panel) {
-            if let Some(open) = self.w.plugin_panel.open.as_mut() {
-                open.queue.clear();
-                open.error = Some(why);
+        if let Some(why) = self.plugin_panel_refusal(plugin, panel) {
+            self.plugin_channels.entry(plugin, panel).queue.clear();
+            for open in self.plugin_instances_mut(plugin, panel) {
+                open.error = Some(why.clone());
             }
             return Task::none();
         }
-        let state = &mut self.w.plugin_panel;
-        let number = state.next_call;
-        state.next_call += 1;
-        let Some(open) = state.open.as_mut() else {
-            return Task::none();
-        };
-        let Some(event) = open.queue.pop_front() else {
+        let number = self.plugin_channels.number();
+        let channel = self.plugin_channels.entry(plugin, panel);
+        let Some(event) = channel.queue.pop_front() else {
             return Task::none();
         };
         #[cfg(test)]
-        open.sent.push(event.clone());
-        open.calling = Some(number);
-        open.calling_user = event.user_started();
-        open.calling_click = event.clicked();
-        open.calling_redirect =
-            matches!(event, Event::Open) && std::mem::take(&mut open.redirected);
+        channel.sent.push(event.clone());
+        channel.calling = Some(number);
+        channel.calling_user = event.user_started();
+        channel.calling_click = event.clicked();
+        channel.calling_redirect =
+            matches!(event, Event::Open) && std::mem::take(&mut channel.redirected);
         let call = Call::Panel {
-            panel: panel.clone(),
+            panel: panel.to_owned(),
             event,
         };
-        let Some(exchange) = self.plugin_exchange(&plugin, &call) else {
+        let Some(exchange) = self.plugin_exchange(plugin, &call) else {
             // No runtime (tests, or the plugins were switched off): the call stays "running"
             // for the tests to answer, and the view says so.
             return Task::none();
         };
-        let key = self.w.key;
         let load = self.plugins.generation;
+        let (plugin, panel) = (plugin.to_owned(), panel.to_owned());
+        // Not tied to a window: the instances of the view may be in any of them (and the
+        // window that asked may be gone), so the queue never hangs.
         Task::perform(exchange, move |result| {
-            Message::For(
-                key,
-                Box::new(panel_message(Msg::Answer {
-                    call: number,
-                    plugin: plugin.clone(),
-                    panel: panel.clone(),
-                    load,
-                    result: Arc::new(result),
-                })),
-            )
+            panel_message(Msg::Answer {
+                call: number,
+                plugin: plugin.clone(),
+                panel: panel.clone(),
+                load,
+                result: Arc::new(result),
+            })
         })
     }
 
-    /// A call of the open sidebar failed: its hint shows `message`, the next event goes out.
+    /// A call of a view failed: its instances show `message`, the next event goes out.
     fn plugin_panel_failed(
         &mut self,
         plugin: &str,
+        panel: &str,
         message: String,
         failure: bool,
     ) -> Task<Message> {
-        if let Some(open) = self.w.plugin_panel.open.as_mut() {
+        for open in self.plugin_instances_mut(plugin, panel) {
             open.error = Some(message.clone());
         }
         let failed = self.plugin_failed(plugin, Kind::Panel, None, &message, failure);
-        Task::batch([failed, self.plugin_panel_next()])
+        Task::batch([failed, self.plugin_panel_next(plugin, panel)])
     }
 
     fn plugin_panel_answer(
@@ -530,16 +517,25 @@ impl App {
         load: u64,
         result: &Result<Vec<u8>, CallError>,
     ) -> Task<Message> {
-        let Some(open) = self.w.plugin_panel.open.as_mut() else {
+        let Some(channel) = self
+            .plugin_channels
+            .get_mut(plugin, panel)
+            .filter(|channel| channel.calling == Some(call))
+        else {
             return Task::none();
         };
-        if !open.is(plugin, panel) || open.calling != Some(call) {
+        channel.calling = None;
+        let user = channel.calling_user;
+        let click = channel.calling_click;
+        let redirect = channel.calling_redirect;
+        // No instance shows the view any more: its answer is not wanted (as before, when the
+        // sidebar showed another one).
+        if !self.plugin_view_open_anywhere(plugin, panel) {
+            if let Some(channel) = self.plugin_channels.get_mut(plugin, panel) {
+                channel.queue.clear();
+            }
             return Task::none();
         }
-        open.calling = None;
-        let user = open.calling_user;
-        let click = open.calling_click;
-        let redirect = open.calling_redirect;
         let running = self.plugins.find_running(plugin);
         let Some((api, min)) = running
             .filter(|found| load == self.plugins.generation && found.may(Right::Panel))
@@ -548,7 +544,7 @@ impl App {
                 (manifest.api, manifest.timer_min_interval)
             })
         else {
-            return self.plugin_panel_next();
+            return self.plugin_panel_next(plugin, panel);
         };
         let parsed = match result {
             // A file to save or open (API 3) only from an event the user started.
@@ -565,26 +561,33 @@ impl App {
             Err(CallError::Cancelled) => {
                 self.plugins
                     .record(plugin, Right::Panel, None, Outcome::Refused);
-                return self.plugin_panel_next();
+                return self.plugin_panel_next(plugin, panel);
             }
             Err(error) => {
-                return self.plugin_panel_failed(plugin, error.message(), error.is_plugin_failure())
+                return self.plugin_panel_failed(
+                    plugin,
+                    panel,
+                    error.message(),
+                    error.is_plugin_failure(),
+                )
             }
         };
         let (answer, ask) = match parsed {
             Ok(parsed) => parsed,
             Err(error) => {
                 let failure = matches!(error, OutputError::Invalid(_));
-                return self.plugin_panel_failed(plugin, error.message(), failure);
+                return self.plugin_panel_failed(plugin, panel, error.message(), failure);
             }
         };
         if let Some(found) = self.plugins.find_mut(plugin) {
             found.failures.record(false);
         }
         self.plugins.record(plugin, Right::Panel, None, Outcome::Ok);
-        if let Some(open) = self.w.plugin_panel.open.as_mut() {
-            match answer.tree {
-                Some(tree) => open.adopt(tree),
+        // Every instance of the view shows the new tree (each keeps what the user did in it).
+        let tree = answer.tree.map(Arc::new);
+        for open in self.plugin_instances_mut(plugin, panel) {
+            match &tree {
+                Some(tree) => open.adopt(tree.clone()),
                 None => open.error = None,
             }
         }
@@ -593,7 +596,7 @@ impl App {
             Some(ask) => self.plugin_file_ask(plugin, None, ask),
             None => Task::none(),
         };
-        Task::batch([actions, ask, self.plugin_panel_next()])
+        Task::batch([actions, ask, self.plugin_panel_next(plugin, panel)])
     }
 
     /// Does what a sidebar's answer asks for; `user`: the answer is to an event the user
@@ -741,6 +744,10 @@ impl App {
             },
             connect,
         };
+        // Beside a terminal, never beside a plugin view (a tab of plugin views only: there).
+        if target != ui::Target::Tab {
+            self.plugin_view_to_terminal();
+        }
         let before = self.focused().id;
         let place = match target {
             ui::Target::Pane => Some(iced::widget::pane_grid::Axis::Vertical),
@@ -767,8 +774,10 @@ impl App {
     /// A line into the input editor of the focused pane (switched on for it if needed); never
     /// Enter, so nothing reaches the program before the user sends it with the editor's checks.
     fn plugin_panel_input(&mut self, plugin: &str, line: &str) -> Task<Message> {
+        // A plugin view has no input editor: the terminal focused last gets the line.
+        let terminal = self.plugin_view_to_terminal();
         let pane = self.focused().id;
-        if self.focused().is_tunnel() {
+        if !terminal || self.focused().is_tunnel() {
             self.plugins
                 .record(plugin, Right::Panel, Some(pane), Outcome::Refused);
             return Task::none();
@@ -786,6 +795,11 @@ impl App {
     }
 
     pub(crate) fn plugin_panel_message(&mut self, message: Msg) -> Task<Message> {
+        self.plugin_panel_message_at(Place::Sidebar, message)
+    }
+
+    /// A message of the instance at `place` (the plugin's answers go to all instances).
+    pub(crate) fn plugin_panel_message_at(&mut self, place: Place, message: Msg) -> Task<Message> {
         match message {
             Msg::Answer {
                 call,
@@ -794,21 +808,18 @@ impl App {
                 load,
                 result,
             } => return self.plugin_panel_answer(call, &plugin, &panel, load, &result),
-            Msg::Reload => return self.plugin_panel_event(Event::Open),
+            Msg::Reload => return self.plugin_panel_event_at(place, Event::Open),
             Msg::Click(id) => {
                 let known = self
-                    .w
-                    .plugin_panel
-                    .open
-                    .as_ref()
+                    .plugin_open(place)
                     .and_then(|open| open.tree.as_ref())
                     .is_some_and(|tree| tree.has_button(&id));
                 if known {
-                    return self.plugin_panel_event(Event::Click { id });
+                    return self.plugin_panel_event_at(place, Event::Click { id });
                 }
             }
             Msg::Sort(table, column) => {
-                let Some(open) = self.w.plugin_panel.open.as_mut() else {
+                let Some(open) = self.plugin_open_mut(place) else {
                     return Task::none();
                 };
                 if let Some(state) = open.tables.get_mut(&table) {
@@ -825,13 +836,10 @@ impl App {
                     open.rearrange(&table);
                 }
             }
-            Msg::Select(table, row) => return self.plugin_panel_select(table, row),
+            Msg::Select(table, row) => return self.plugin_panel_select(place, table, row),
             Msg::RowAction(table, row, action) => {
                 let offered = self
-                    .w
-                    .plugin_panel
-                    .open
-                    .as_ref()
+                    .plugin_open(place)
                     .and_then(|open| open.tree.as_ref()?.table(&table))
                     .and_then(|found| {
                         let row = found.row(&row)?;
@@ -844,11 +852,12 @@ impl App {
                     })
                     .unwrap_or(false);
                 if offered {
-                    return self.plugin_panel_event(Event::RowAction { table, row, action });
+                    return self
+                        .plugin_panel_event_at(place, Event::RowAction { table, row, action });
                 }
             }
             Msg::Filter(table, text) => {
-                let Some(open) = self.w.plugin_panel.open.as_mut() else {
+                let Some(open) = self.plugin_open_mut(place) else {
                     return Task::none();
                 };
                 // A late edit from the field of an older tree: this table has no field now.
@@ -864,7 +873,7 @@ impl App {
                 state.offset = 0.0;
                 open.rearrange(&table);
                 // The table itself to the top too: its rows are laid out from there now.
-                let top = scroll_table(&table, 0.0);
+                let top = scroll_table(&open.scope, &table, 0.0);
                 if events {
                     open.filter_edit += 1;
                     let edit = open.filter_edit;
@@ -872,14 +881,14 @@ impl App {
                         top,
                         Task::perform(
                             updater::blocking(|| std::thread::sleep(DEBOUNCE)),
-                            move |_| panel_message(Msg::FilterDue(table.clone(), edit)),
+                            move |_| place.message(Msg::FilterDue(table.clone(), edit)),
                         ),
                     ]);
                 }
                 return top;
             }
             Msg::FilterDue(table, edit) => {
-                let Some(open) = self.w.plugin_panel.open.as_ref() else {
+                let Some(open) = self.plugin_open(place) else {
                     return Task::none();
                 };
                 if open.filter_edit != edit {
@@ -888,10 +897,10 @@ impl App {
                 let Some(text) = open.tables.get(&table).map(|state| state.filter.clone()) else {
                     return Task::none();
                 };
-                return self.plugin_panel_event(Event::Filter { table, text });
+                return self.plugin_panel_event_at(place, Event::Filter { table, text });
             }
             Msg::Group(table, group) => {
-                let Some(open) = self.w.plugin_panel.open.as_mut() else {
+                let Some(open) = self.plugin_open_mut(place) else {
                     return Task::none();
                 };
                 if let Some(state) = open.tables.get_mut(&table) {
@@ -902,7 +911,7 @@ impl App {
                 }
             }
             Msg::Expand(table, row) => {
-                let Some(open) = self.w.plugin_panel.open.as_mut() else {
+                let Some(open) = self.plugin_open_mut(place) else {
                     return Task::none();
                 };
                 let known = open
@@ -917,7 +926,7 @@ impl App {
                 }
             }
             Msg::FormDue(edit) => {
-                let Some(open) = self.w.plugin_panel.open.as_mut() else {
+                let Some(open) = self.plugin_open_mut(place) else {
                     return Task::none();
                 };
                 if open
@@ -926,16 +935,13 @@ impl App {
                     .is_some_and(|(due, _)| *due == edit)
                 {
                     if let Some((_, event)) = open.form_typed.take() {
-                        return self.plugin_panel_event(event);
+                        return self.plugin_panel_event_at(place, event);
                     }
                 }
             }
             Msg::Scrolled(table, offset, height) => {
                 if let Some(state) = self
-                    .w
-                    .plugin_panel
-                    .open
-                    .as_mut()
+                    .plugin_open_mut(place)
                     .and_then(|open| open.tables.get_mut(&table))
                 {
                     state.offset = offset as f32;
@@ -943,7 +949,12 @@ impl App {
                 }
             }
             Msg::Form(id, FormMessage(message)) => {
-                let Some(open) = self.w.plugin_panel.open.as_mut() else {
+                let v4 = self.plugin_open(place).is_some_and(|open| {
+                    self.plugins
+                        .find(&open.plugin)
+                        .is_some_and(|plugin| plugin.installed.manifest.api >= 4)
+                });
+                let Some(open) = self.plugin_open_mut(place) else {
                     return Task::none();
                 };
                 let (Some(tree), Some(state)) = (open.tree.as_ref(), open.forms.get_mut(&id))
@@ -958,10 +969,6 @@ impl App {
                     return Task::none();
                 };
                 let event = Event::Form(event);
-                let v4 = self
-                    .plugins
-                    .find(&open.plugin)
-                    .is_some_and(|plugin| plugin.installed.manifest.api >= 4);
                 // API 4: typing reaches the plugin after a pause, not with every key.
                 let change = matches!(&event, Event::Form(value)
                     if value.get("event") == Some(&serde_json::Value::from("form_change")));
@@ -974,8 +981,9 @@ impl App {
                     .form_typed
                     .take_if(|(_, waiting)| form_of(waiting) != form_of(&event))
                     .map(|(_, waiting)| waiting);
-                let first = other.map_or_else(Task::none, |other| self.plugin_panel_event(other));
-                let Some(open) = self.w.plugin_panel.open.as_mut() else {
+                let first =
+                    other.map_or_else(Task::none, |other| self.plugin_panel_event_at(place, other));
+                let Some(open) = self.plugin_open_mut(place) else {
                     return first;
                 };
                 if v4 && typed && change {
@@ -986,21 +994,21 @@ impl App {
                         first,
                         Task::perform(
                             updater::blocking(|| std::thread::sleep(DEBOUNCE)),
-                            move |_| panel_message(Msg::FormDue(edit)),
+                            move |_| place.message(Msg::FormDue(edit)),
                         ),
                     ]);
                 }
                 // Anything else of the form says more than the typing before it.
                 open.form_typed = None;
-                return Task::batch([first, self.plugin_panel_event(event)]);
+                return Task::batch([first, self.plugin_panel_event_at(place, event)]);
             }
         }
         Task::none()
     }
 
     /// Selects `row` of `table` and tells the plugin (unless it was selected already).
-    fn plugin_panel_select(&mut self, table: String, row: String) -> Task<Message> {
-        let Some(open) = self.w.plugin_panel.open.as_mut() else {
+    fn plugin_panel_select(&mut self, place: Place, table: String, row: String) -> Task<Message> {
+        let Some(open) = self.plugin_open_mut(place) else {
             return Task::none();
         };
         let Some(found) = open
@@ -1018,10 +1026,10 @@ impl App {
             return Task::none();
         }
         state.selected = Some(row.clone());
-        let scroll = scroll_to_selected(found, state);
+        let scroll = scroll_to_selected(&open.scope, found, state);
         Task::batch([
             scroll,
-            self.plugin_panel_event(Event::Select { table, row }),
+            self.plugin_panel_event_at(place, Event::Select { table, row }),
         ])
     }
 
@@ -1033,22 +1041,33 @@ impl App {
         key: &Key,
         modifiers: Modifiers,
     ) -> Option<Task<Message>> {
+        self.plugin_panel_key_at(Place::Sidebar, key, modifiers)
+    }
+
+    /// [`App::plugin_panel_key`] for the instance at `place` (the sidebar or a pane).
+    pub(crate) fn plugin_panel_key_at(
+        &mut self,
+        place: Place,
+        key: &Key,
+        modifiers: Modifiers,
+    ) -> Option<Task<Message>> {
         if modifiers.control() || modifiers.alt() || modifiers.logo() {
             return None;
         }
         if matches!(key, Key::Named(Named::F5)) {
-            return Some(self.plugin_panel_event(Event::Open));
+            return Some(self.plugin_panel_event_at(place, Event::Open));
         }
-        let open = self.w.plugin_panel.open.as_ref()?;
+        let open = self.plugin_open(place)?;
         let table = open.tree.as_ref()?.tables().into_iter().next()?;
         let state = open.tables.get(&table.id)?;
         // Typing goes into the filter even when no row matches (any more).
         if let (Key::Character(typed), true) = (key, table.search) {
             let filter = format!("{}{typed}", state.filter);
             let id = table.id.clone();
+            let scope = open.scope.clone();
             return Some(Task::batch([
-                self.plugin_panel_message(Msg::Filter(id.clone(), filter)),
-                iced::widget::operation::focus(filter_id(&id)),
+                self.plugin_panel_message_at(place, Msg::Filter(id.clone(), filter)),
+                iced::widget::operation::focus(filter_id(&scope, &id)),
             ]));
         }
         let rows: Vec<usize> = state
@@ -1074,12 +1093,11 @@ impl App {
             _ => return None,
         };
         let (id, row) = (table.id.clone(), table.rows[rows[next]].key.clone());
-        Some(self.plugin_panel_select(id, row))
+        Some(self.plugin_panel_select(place, id, row))
     }
 
     /// What the sidebar shows for a plugin sidebar.
     pub(crate) fn plugin_panel_view<'a>(&'a self, win: &'a Win) -> Content<'a> {
-        let t = theme::tokens();
         let Some(open) = win.plugin_panel.open.as_ref() else {
             return Content {
                 title: tr("Plugin sidebar").to_owned(),
@@ -1088,9 +1106,25 @@ impl App {
                 hint: tr("Esc terminal").to_owned(),
             };
         };
-        let found = self.plugins.find(&open.plugin);
+        let mut buttons = vec![sidebar::header_button(
+            Glyph::Clock,
+            tr("Read again"),
+            panel_message(Msg::Reload),
+        )];
+        buttons.extend(crate::plugin_view_app::header_buttons(open));
+        Content {
+            title: self.plugin_panel_title(open),
+            buttons,
+            body: self.plugin_panel_body(open),
+            hint: tr("↑↓ choose · F5 read again · Esc terminal").to_owned(),
+        }
+    }
+
+    /// The title of a plugin view: its own, and its plugin's unless they are the same.
+    pub(crate) fn plugin_panel_title(&self, open: &Open) -> String {
         let lang = crate::i18n::language();
-        let title = found
+        self.plugins
+            .find(&open.plugin)
             .and_then(|plugin| {
                 let def = plugin
                     .installed
@@ -1106,7 +1140,15 @@ impl App {
                     format!("{panel} · {}", plugin.title())
                 })
             })
-            .unwrap_or_else(|| tr("Plugin sidebar").to_owned());
+            .unwrap_or_else(|| tr("Plugin sidebar").to_owned())
+    }
+
+    /// The content of one instance of a plugin view (the sidebar and panes draw the same); its
+    /// messages are the sidebar's (a pane maps them to its own).
+    pub(crate) fn plugin_panel_body<'a>(&'a self, open: &'a Open) -> Element<'a, Message> {
+        let t = theme::tokens();
+        let found = self.plugins.find(&open.plugin);
+        let calling = self.plugin_channels.calling(&open.plugin, &open.panel);
         let mut parts: Vec<Element<'a, Message>> = Vec::new();
         // A refused call already says the same.
         if let Some(why) =
@@ -1119,7 +1161,7 @@ impl App {
         }
         let mut fills = false;
         match &open.tree {
-            None if open.calling.is_some() => parts.push(overlay::hint(tr("Loading…"))),
+            None if calling => parts.push(overlay::hint(tr("Loading…"))),
             None => {}
             Some(tree) => {
                 fills = tree
@@ -1132,7 +1174,7 @@ impl App {
                     parts.push(match group {
                         [element @ ui::Element::Form { id, .. }] if fills => container(
                             scrollable(element_view(open, element, true))
-                                .id(form_scroll_id(id))
+                                .id(form_scroll_id(&open.scope, id))
                                 .direction(theme::scroll_vertical())
                                 .style(theme::scrollbar_style),
                         )
@@ -1145,7 +1187,7 @@ impl App {
         }
         let content = column(parts).spacing(dim::space_s()).width(Length::Fill);
         // Tables scroll themselves and share the height; anything else scrolls as a whole.
-        let body: Element<'a, Message> = if fills {
+        if fills {
             content.height(Length::Fill).into()
         } else {
             scrollable(content)
@@ -1153,23 +1195,13 @@ impl App {
                 .style(theme::scrollbar_style)
                 .height(Length::Fill)
                 .into()
-        };
-        Content {
-            title,
-            buttons: vec![sidebar::header_button(
-                Glyph::Clock,
-                tr("Read again"),
-                panel_message(Msg::Reload),
-            )],
-            body,
-            hint: tr("↑↓ choose · F5 read again · Esc terminal").to_owned(),
         }
     }
 }
 
 /// Why a shown sidebar of `plugin` (`None`: removed meanwhile) cannot be read now, if it cannot
 /// (the English text for `tr`).
-fn panel_unavailable(plugin: Option<&Plugin>) -> Option<&'static str> {
+pub(crate) fn panel_unavailable(plugin: Option<&Plugin>) -> Option<&'static str> {
     let Some(plugin) = plugin else {
         return Some("This plugin is not installed.");
     };
@@ -1187,7 +1219,7 @@ fn panel_unavailable(plugin: Option<&Plugin>) -> Option<&'static str> {
 
 /// Keeps the selected row of `table` in view (the scroll position is set here too, so the
 /// rows around it are laid out at once).
-fn scroll_to_selected(table: &ui::Table, state: &mut TableState) -> Task<Message> {
+fn scroll_to_selected(scope: &str, table: &ui::Table, state: &mut TableState) -> Task<Message> {
     let Some(key) = state.selected.as_deref() else {
         return Task::none();
     };
@@ -1213,13 +1245,13 @@ fn scroll_to_selected(table: &ui::Table, state: &mut TableState) -> Task<Message
         return Task::none();
     };
     state.offset = offset;
-    scroll_table(&table.id, offset)
+    scroll_table(scope, &table.id, offset)
 }
 
 /// Scrolls `table` so that `y` is at its top.
-fn scroll_table(table: &str, y: f32) -> Task<Message> {
+fn scroll_table(scope: &str, table: &str, y: f32) -> Task<Message> {
     iced::widget::operation::scroll_to(
-        scroll_id(table),
+        scroll_id(scope, table),
         iced::widget::operation::AbsoluteOffset {
             x: None,
             y: Some(y),
@@ -1227,16 +1259,16 @@ fn scroll_table(table: &str, y: f32) -> Task<Message> {
     )
 }
 
-fn filter_id(table: &str) -> iced::widget::Id {
-    iced::widget::Id::from(format!("plugin-panel-filter-{table}"))
+fn filter_id(scope: &str, table: &str) -> iced::widget::Id {
+    iced::widget::Id::from(format!("plugin-panel-filter-{scope}{table}"))
 }
 
-fn form_scroll_id(form: &str) -> iced::widget::Id {
-    iced::widget::Id::from(format!("plugin-panel-form-{form}"))
+fn form_scroll_id(scope: &str, form: &str) -> iced::widget::Id {
+    iced::widget::Id::from(format!("plugin-panel-form-{scope}{form}"))
 }
 
-fn scroll_id(table: &str) -> iced::widget::Id {
-    iced::widget::Id::from(format!("plugin-panel-table-{table}"))
+fn scroll_id(scope: &str, table: &str) -> iced::widget::Id {
+    iced::widget::Id::from(format!("plugin-panel-table-{scope}{table}"))
 }
 
 /// The colour of the theme for `color` (text).
@@ -1489,7 +1521,7 @@ fn table_view<'a>(open: &'a Open, table: &'a ui::Table, top: bool) -> Element<'a
                 table.placeholder.as_deref().unwrap_or(tr("Filter")),
                 &state.filter,
             )
-            .id(filter_id(&table.id))
+            .id(filter_id(&open.scope, &table.id))
             .on_input(move |value| panel_message(Msg::Filter(id.clone(), value)))
             .size(dim::font_ui())
             .padding([dim::space_s(), dim::space_m()])
@@ -1549,7 +1581,7 @@ fn table_view<'a>(open: &'a Open, table: &'a ui::Table, top: bool) -> Element<'a
     lines.push(Space::new().height(Length::Fixed(below)).into());
     let id = table.id.clone();
     let list = scrollable(column(lines))
-        .id(scroll_id(&table.id))
+        .id(scroll_id(&open.scope, &table.id))
         .direction(theme::scroll_vertical())
         .style(theme::scrollbar_style)
         .on_scroll(move |viewport| {

@@ -442,6 +442,7 @@ mod tests {
             excluded: false,
             profile: None,
             agent: None,
+            plugin_view: None,
         };
         let layout = |name: &str, tabs: usize| SavedLayout {
             windows: Vec::new(),

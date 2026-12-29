@@ -200,6 +200,12 @@ pub enum Command {
     Plugin { plugin: String, command: String },
     /// Show or hide the sidebar `panel` of the plugin `plugin`.
     PluginPanel { plugin: String, panel: String },
+    /// Show the sidebar `panel` of the plugin `plugin` in a new pane (`tab`: a new tab).
+    PluginView {
+        plugin: String,
+        panel: String,
+        tab: bool,
+    },
     /// List the snippets meant for other panes too (dimmed), or hide them again.
     ShowHiddenSnippets(bool),
     /// Open the saved layout of this name: its tabs are added (host panes open disconnected).
@@ -1308,6 +1314,26 @@ fn plugin_commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
                     panel: command.id.clone(),
                 },
             });
+            // The same view in a pane or a tab of its own (see `plugin_view_app.rs`).
+            for (tab, kind, text) in [
+                (false, "pane", tr("Open “{view}” as pane")),
+                (true, "tab", tr("Open “{view}” as tab")),
+            ] {
+                out.push(PaletteEntry {
+                    dimmed: false,
+                    id: format!("plugin-{kind}:{}:{}", command.plugin, command.id),
+                    kind: Kind::Plugin,
+                    title: fill(text, &[("view", &plain(&command.title))]),
+                    alt_title: None,
+                    hint: Some(fill(tr("Plugin sidebar: {plugin}"), &[("plugin", &plugin)])),
+                    shortcut: None,
+                    command: Command::PluginView {
+                        plugin: command.plugin.clone(),
+                        panel: command.id.clone(),
+                        tab,
+                    },
+                });
+            }
             continue;
         }
         let hint = fill(
