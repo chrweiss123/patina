@@ -199,13 +199,13 @@ fn sharing_round_trip_conflict_copy_rekey_and_a_cache_without_plaintext() {
         &entry,
         Op::CreateFolder {
             parent: None,
-            name: "Ops".into(),
+            name: "Operations-Team".into(),
         },
     );
     assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
-    let ops_folder = folder(&done, "Ops").id;
+    let ops_folder = folder(&done, "Operations-Team").id;
     let mut sod: FolderId = [0; 16];
-    for name in ["SOD", "NOC", "SOC"] {
+    for name in ["SOD-Shift", "NOC-Shift", "SOC-Shift"] {
         let done = admin.share(
             &entry,
             Op::CreateFolder {
@@ -215,7 +215,7 @@ fn sharing_round_trip_conflict_copy_rekey_and_a_cache_without_plaintext() {
         );
         let f = folder(&done, name);
         assert_eq!((f.parent, f.depth), (Some(ops_folder), 1));
-        if name == "SOD" {
+        if name == "SOD-Shift" {
             sod = f.id;
         }
     }
@@ -296,14 +296,14 @@ fn sharing_round_trip_conflict_copy_rekey_and_a_cache_without_plaintext() {
     );
     assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
     let done = laptop.share(&entry, Op::Sync);
-    assert_eq!(folder(&done, "SOD").status, SyncStatus::Changes(1));
+    assert_eq!(folder(&done, "SOD-Shift").status, SyncStatus::Changes(1));
     let items = opened(&done);
     assert_eq!(items.len(), 1, "{done:?}");
     assert_eq!((items[0].0.as_str(), items[0].1), ("Disk check", 1));
     assert!(items[0].2.contains(secret));
     let object = done.library.as_ref().unwrap().items[0].object;
     let again = laptop.share(&entry, Op::Sync);
-    assert_eq!(folder(&again, "SOD").status, SyncStatus::InSync);
+    assert_eq!(folder(&again, "SOD-Shift").status, SyncStatus::InSync);
 
     // Both change version 1: the laptop is first, the admin's change becomes a copy.
     let done = laptop.share(
@@ -360,7 +360,7 @@ fn sharing_round_trip_conflict_copy_rekey_and_a_cache_without_plaintext() {
         let mode = std::fs::metadata(&objects.0).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         for (path, bytes) in &files {
-            for plain in [secret, "df -hT", "Disk check", "Ops", "SOD"] {
+            for plain in [secret, "df -hT", "Disk check", "Operations-Team", "SOD-Shift"] {
                 assert!(!contains(bytes, plain), "{plain} in {path:?}");
             }
         }
