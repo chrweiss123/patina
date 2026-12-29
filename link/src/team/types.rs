@@ -368,8 +368,9 @@ pub enum Action {
         /// The public hybrid KEM key.
         kem_public: KemPublicKey,
     },
-    /// Creates a folder (root: Admin; subfolder: MANAGE on the parent) or, for an existing
-    /// id with the same parent, renames it (MANAGE on the folder).
+    /// Creates a folder (root: Admin; subfolder: MANAGE on the parent and counting there) or,
+    /// for an existing id with the same parent, renames it (MANAGE on the folder, counting
+    /// there with a counted key of the current epoch).
     Folder {
         /// The folder's id.
         id: FolderId,
@@ -377,7 +378,11 @@ pub enum Action {
         parent: Option<FolderId>,
         /// The epoch of the key that seals the name (0 when created).
         epoch: u32,
-        /// The name, sealed with the folder key of `epoch` (see `crypto::seal_name`).
+        /// The name's revision: 0 when created, the folder's current one + 1 on a rename. It
+        /// is part of the name's key and AAD, so an older sealed name cannot come back.
+        name_rev: u32,
+        /// The name, sealed with the folder key of `epoch` for `name_rev` (see
+        /// `crypto::seal_name`).
         name_sealed: Vec<u8>,
         /// The commitment to the key of epoch 0 (`crypto::key_commitment`): required when the
         /// folder is created, absent on a rename.
@@ -527,6 +532,7 @@ impl Action {
                 id,
                 parent,
                 epoch,
+                name_rev,
                 name_sealed,
                 commit,
             } => {
@@ -534,7 +540,7 @@ impl Action {
                 write_opt(w, parent.as_ref(), |w, p| {
                     w.raw(p);
                 });
-                w.u32(*epoch).raw(name_sealed);
+                w.u32(*epoch).u32(*name_rev).raw(name_sealed);
                 write_opt(w, commit.as_ref(), |w, c| {
                     w.raw(c);
                 });
@@ -636,6 +642,7 @@ impl Action {
                 id: r.array::<16>("folder")?,
                 parent: read_opt(r, "parent", |r| r.array::<16>("parent"))?,
                 epoch: r.u32("epoch")?,
+                name_rev: r.u32("name revision")?,
                 name_sealed: r.raw(SEALED_NAME_LEN, "folder name")?.to_vec(),
                 commit: read_opt(r, "key commitment", |r| r.array::<32>("key commitment"))?,
             },

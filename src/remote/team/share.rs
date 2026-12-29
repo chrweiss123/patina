@@ -862,12 +862,14 @@ impl Run<'_, '_> {
         }
         let id = *patina_relay::codes::random::<16>();
         let key = FolderKey::generate().map_err(|_| ShareError::Crypto)?;
-        let name_sealed = crypto::seal_name(&key, &id, 0, name).map_err(|_| ShareError::Crypto)?;
+        let name_sealed =
+            crypto::seal_name(&key, &id, 0, 0, name).map_err(|_| ShareError::Crypto)?;
         let commit = crypto::key_commitment(&key, self.state()?.relay_fp(), &id, 0);
         self.act(Action::Folder {
             id,
             parent,
             epoch: 0,
+            name_rev: 0,
             name_sealed,
             commit: Some(commit),
         })?;
@@ -886,7 +888,7 @@ impl Run<'_, '_> {
         plaintext: Plaintext,
     ) -> Result<(String, bool)> {
         match self.put_once(folder, base, &plaintext)? {
-            None => Ok((plaintext.name, false)),
+            None => Ok((plaintext.name.clone(), false)),
             Some(_) => {
                 let name = conflict_name(&plaintext.name, self.ctx.now);
                 let copy = Plaintext {
@@ -1128,7 +1130,14 @@ impl Run<'_, '_> {
             .filter_map(|id| {
                 let folder = state.folder(&id)?;
                 let name = self.key(&id, folder.name_epoch).and_then(|k| {
-                    crypto::open_name(&k, &id, folder.name_epoch, &folder.name_sealed).ok()
+                    crypto::open_name(
+                        &k,
+                        &id,
+                        folder.name_epoch,
+                        folder.name_rev,
+                        &folder.name_sealed,
+                    )
+                    .ok()
                 });
                 let rights = state.effective_rights(me, &id);
                 let status = if state.may_read(me, &id).is_err() {

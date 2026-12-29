@@ -2231,7 +2231,8 @@ fn a_manager_that_does_not_count_in_a_folder_makes_no_subfolder_in_it() {
         id,
         parent: Some(kims),
         epoch: 0,
-        name_sealed: crypto::seal_name(&k_s, &id, 0, "Inbox").unwrap(),
+        name_rev: 0,
+        name_sealed: crypto::seal_name(&k_s, &id, 0, 0, "Inbox").unwrap(),
         commit: Some(crypto::key_commitment(&k_s, state.relay_fp(), &id, 0)),
     };
     let snap = admin.job(&entry, Job::Act(action.clone()));

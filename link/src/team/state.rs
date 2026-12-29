@@ -176,10 +176,12 @@ pub struct Folder {
     pub parent: Option<FolderId>,
     /// The current key epoch.
     pub epoch: u32,
-    /// The sealed name and the epoch of the key that sealed it.
+    /// The sealed name (`crypto::seal_name`).
     pub name_sealed: Vec<u8>,
     /// Epoch of the key of `name_sealed`.
     pub name_epoch: u32,
+    /// The revision `name_sealed` was sealed for: 0 from the creation, + 1 per rename.
+    pub name_rev: u32,
     /// Explicit rights (absent = inherit).
     pub rights: BTreeMap<MemberId, Rights>,
     /// Somebody who holds the current key lost READ: writes wait for a new epoch.
@@ -219,6 +221,17 @@ pub struct Folder {
     /// count only from a key got this way after the writer's last loss
     /// ([`State::check_envelope`]).
     pub counted_keys: BTreeMap<(u32, MemberId), u64>,
+}
+
+impl Folder {
+    /// Whether `member` got the key of `epoch` in a counting way ([`Folder::counted_keys`])
+    /// later in the log than its last loss of READ here, if it had one.
+    fn counted_key_since_loss(&self, epoch: u32, member: &MemberId) -> bool {
+        let lost = self.lost.get(member);
+        self.counted_keys
+            .get(&(epoch, *member))
+            .is_some_and(|at| lost.is_none_or(|l| at > l))
+    }
 }
 
 /// An invitation as the log knows it.
@@ -547,6 +560,7 @@ impl State {
                 id,
                 parent,
                 epoch,
+                name_rev,
                 name_sealed,
                 commit,
             } => {
@@ -555,15 +569,22 @@ impl State {
                 }
                 if let Some(existing) = self.folders.get(id) {
                     // Rename: same parent, MANAGE on the folder, sealed with the current key
-                    // (never with one a former reader still holds), and no key commitment
-                    // (epoch 0's is in the log).
+                    // (never with one a former reader still holds) for the next revision of
+                    // the name, and no key commitment (epoch 0's is in the log).
                     if existing.parent != *parent {
                         return Err(FolderExists);
                     }
                     if commit.is_some() {
                         return Err(Invalid);
                     }
-                    if !self.effective_rights(actor, id).contains(Rights::MANAGE) {
+                    // Only a member that holds a genuine key renames: it counts here and got
+                    // the current key in a counting way since its last loss of READ (as a
+                    // writer of objects must). A manager nobody confirmed here (an admin by
+                    // code) holds no key; it could only put an older sealed name back.
+                    if !self.effective_rights(actor, id).contains(Rights::MANAGE)
+                        || !existing.counting.contains(actor)
+                        || !existing.counted_key_since_loss(existing.epoch, actor)
+                    {
                         return Err(NotAuthorized);
                     }
                     if existing.needs_rekey {
@@ -572,10 +593,18 @@ impl State {
                     if *epoch != existing.epoch {
                         return Err(BadEpoch);
                     }
+                    // The revision is part of the name's key and AAD: one sealed for an
+                    // earlier place in the history no longer opens.
+                    if Some(*name_rev) != existing.name_rev.checked_add(1) {
+                        return Err(Invalid);
+                    }
                     return Ok(());
                 }
                 if *epoch != 0 {
                     return Err(BadEpoch);
+                }
+                if *name_rev != 0 {
+                    return Err(Invalid);
                 }
                 // The creation commits to the key of epoch 0.
                 if commit.is_none() {
@@ -824,12 +853,14 @@ impl State {
                 id,
                 parent,
                 epoch,
+                name_rev,
                 name_sealed,
                 commit,
             } => match self.folders.get_mut(id) {
                 Some(f) => {
                     f.name_sealed = name_sealed.clone();
                     f.name_epoch = *epoch;
+                    f.name_rev = *name_rev;
                 }
                 None => {
                     self.folders.insert(
@@ -839,6 +870,7 @@ impl State {
                             epoch: *epoch,
                             name_sealed: name_sealed.clone(),
                             name_epoch: *epoch,
+                            name_rev: *name_rev,
                             rights: BTreeMap::new(),
                             needs_rekey: false,
                             keys: BTreeMap::new(),
@@ -1333,12 +1365,7 @@ impl State {
         // access since (a block undone by an Unblock, rights taken and given back) or that
         // holds the key only from an epoch it or another non-counting member started (the
         // operator, a member never confirmed here) wrote outside its access.
-        let lost = f.lost.get(&env.writer);
-        let counts = f
-            .counted_keys
-            .get(&(env.epoch, env.writer))
-            .is_some_and(|at| lost.is_none_or(|l| at > l));
-        if !counts {
+        if !f.counted_key_since_loss(env.epoch, &env.writer) {
             return Err(TeamError::BadEpoch);
         }
         self.member_key(&env.writer).ok_or(TeamError::UnknownMember)
