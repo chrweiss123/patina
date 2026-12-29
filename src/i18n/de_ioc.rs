@@ -33,7 +33,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Defanged", "Entschärft"),
     ("{ticked} ticked", "{ticked} angehakt"),
     ("Tick all shown", "Alle gezeigten anhaken"),
-    ("Untick all", "Alle abhaken"),
+    ("Untick all", "Alle Haken entfernen"),
     (
         "The first {drawn} of {count} values are shown; copies and saves cover all of them.",
         "Die ersten {drawn} von {count} Werten werden gezeigt; Kopieren und Speichern umfassen alle.",

@@ -21,8 +21,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Noch keine Befehle: Blöcke erscheinen mit der Shell-Integration oder einem user@host-Prompt, Protokolle, solange ein Nachweis-Protokoll läuft.",
     ),
     ("Nothing matches the filter.", "Nichts passt zum Filter."),
-    ("Tick all shown", "Alle angezeigten ankreuzen"),
-    ("Untick all", "Alle Kreuze entfernen"),
     ("Export as", "Exportieren als"),
     ("File (absolute or ~/…)", "Datei (absolut oder ~/ …)"),
     ("row", "Zeile"),
