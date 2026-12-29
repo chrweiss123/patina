@@ -4,17 +4,18 @@
 //! folder keys, objects, conflicts, rekey after a removal, the encrypted cache, Admins made
 //! by an admin code. Keyring in memory, cache in a temporary folder, no other network.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use patina_link::team::crypto::{self, Envelope, FolderKey, Kind, Plaintext};
 use patina_link::team::wire::{Membership, Reply, ReplyError, Request};
 use patina_link::team::{Action, FolderId, MemberId, Rights, TeamError};
-use patina_link::AccessKey;
+use patina_link::{AccessKey, DeviceIdentity};
 use zeroize::Zeroizing;
 
 use super::app::{Job, Manager};
 use super::share::{self, Body, Content, Done, FolderView, Keys, Op, ShareError, SyncStatus, Work};
 use super::share_page::{self, FormKind};
+use super::trust::{Anchor, Anchors, Trust};
 use super::view::Snapshot;
 use crate::remote::paths::access::{AccessStore, MemoryStore};
 use crate::remote::paths::relay::tests::{join, start, TestRelay};
@@ -27,6 +28,19 @@ struct Device {
     store: Arc<MemoryStore>,
     keys: Keys,
     cache: TempDir,
+    /// This device's identity and the paired devices that count for trust.
+    anchors: Anchors,
+}
+
+/// Device identities for the tests, made once (each holds a FrodoKEM key: keep them few).
+fn identity(n: usize) -> Arc<DeviceIdentity> {
+    static IDS: OnceLock<Vec<Arc<DeviceIdentity>>> = OnceLock::new();
+    IDS.get_or_init(|| {
+        (0..3)
+            .map(|_| Arc::new(DeviceIdentity::generate(1_800_000_000).unwrap()))
+            .collect()
+    })[n]
+        .clone()
 }
 
 impl Device {
@@ -41,6 +55,7 @@ impl Device {
             store,
             keys: Keys::new(),
             cache,
+            anchors: Anchors::default(),
         }
     }
 
@@ -60,12 +75,28 @@ impl Device {
         let work = Work {
             op,
             keys: self.keys.clone(),
+            anchors: Arc::new(self.anchors.clone()),
             out: Arc::clone(&out),
         };
         self.job(entry, Job::Share(work));
         let done = out.lock().unwrap().take().expect("a result");
         self.keys = done.keys.clone();
         done
+    }
+
+    /// This device is the device of identity `n` (it signs its binding with it).
+    fn is(&mut self, n: usize) {
+        self.anchors.own = Some(identity(n));
+    }
+
+    /// Paired (Own/Trusted) with the device of identity `n`.
+    fn pair(&mut self, n: usize, name: &str) {
+        let id = identity(n);
+        self.anchors.devices.push(Anchor {
+            name: name.into(),
+            fingerprint: id.fingerprint(),
+            key: id.public().device.signing_key.clone(),
+        });
     }
 
     fn id(&self, entry: &Relay) -> MemberId {
@@ -157,6 +188,11 @@ fn contains(hay: &[u8], needle: &str) -> bool {
 fn sharing_round_trip_conflict_copy_rekey_and_a_cache_without_plaintext() {
     let (_relay, entry, mut admin, mut laptop) = team();
     let laptop_id = laptop.id(&entry);
+    // The admin's desktop and the laptop are paired (Own), so each recognises the other.
+    admin.is(0);
+    admin.pair(1, "Laptop");
+    laptop.is(1);
+    laptop.pair(0, "Desktop");
 
     // Folders: TOOC with SOD, NOC and SOC; names sealed, keys wrapped.
     let done = admin.share(
@@ -192,7 +228,8 @@ fn sharing_round_trip_conflict_copy_rekey_and_a_cache_without_plaintext() {
         .all(|f| f.name.is_none() && f.status == SyncStatus::NoAccess));
     assert!(!lib.admin);
 
-    // WRITE on TOOC: inherited by SOD, keys handed over for the whole subtree.
+    // WRITE on TOOC, inherited by SOD: no key goes out on its own, the folders show the new
+    // device with its fingerprint, recognised as the paired laptop.
     let done = admin.share(
         &entry,
         Op::Rights {
@@ -203,6 +240,44 @@ fn sharing_round_trip_conflict_copy_rekey_and_a_cache_without_plaintext() {
     );
     assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
     let state = admin.state(&entry);
+    assert!(state.wrapped_key(&tooc, 0, &laptop_id).is_none());
+    assert!(state.wrapped_key(&sod, 0, &laptop_id).is_none());
+    let lib = done.library.as_ref().unwrap();
+    let paired = Trust::Paired {
+        name: "Laptop".into(),
+        fingerprint: identity(1).fingerprint().short(),
+    };
+    assert_eq!(lib.trust.of(&laptop_id), paired);
+    assert!(!lib.pair_hint);
+    let new: Vec<_> = lib
+        .new_devices
+        .iter()
+        .filter(|d| d.member == laptop_id)
+        .collect();
+    assert_eq!(new.len(), 4, "TOOC and its three subfolders: {new:?}");
+    assert!(new
+        .iter()
+        .all(|d| d.can_confirm && !d.has_key && d.trust == paired));
+    assert_eq!(
+        new[0].fingerprint,
+        super::trust::short_fingerprint(&laptop_id)
+    );
+    // "Confirm device": a vouch, then the keys of the whole subtree.
+    let done = admin.share(
+        &entry,
+        Op::Confirm {
+            folder: tooc,
+            member: laptop_id,
+        },
+    );
+    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert!(done.library.as_ref().unwrap().new_devices.is_empty());
+    let state = admin.state(&entry);
+    assert!(state
+        .member(&laptop_id)
+        .unwrap()
+        .vouches
+        .contains_key(&admin.id(&entry)));
     assert!(state.wrapped_key(&tooc, 0, &laptop_id).is_some());
     assert!(state.wrapped_key(&sod, 0, &laptop_id).is_some());
     let rows = share::rights_rows(&state, &admin.id(&entry), &sod);
@@ -364,11 +439,369 @@ fn sharing_round_trip_conflict_copy_rekey_and_a_cache_without_plaintext() {
     assert!(snap.error.is_some(), "{snap:?}");
 }
 
+/// Appends `action` as `device` (raw: what a modified client or the operator could send).
+fn raw_act(device: &mut Device, entry: &Relay, action: Action) {
+    let snap = device.job(entry, Job::Act(action));
+    assert_eq!(snap.error, None);
+}
+
+/// The `FolderKey` of `key` for `member`, as anybody with MANAGE could append it.
+fn wrap_for(
+    state: &patina_link::team::State,
+    key: &FolderKey,
+    f: FolderId,
+    epoch: u32,
+    member: MemberId,
+) -> Action {
+    // The entry that starts an epoch carries the key commitment.
+    let starts = state.current_epoch(&f).is_some_and(|e| epoch > e);
+    Action::FolderKey {
+        folder: f,
+        epoch,
+        recipient: member,
+        wrapped: crypto::wrap_folder_key(
+            key,
+            state.storage_key_of(&member).unwrap(),
+            state.relay_fp(),
+            &f,
+            epoch,
+            &member,
+        )
+        .unwrap(),
+        commit: starts.then(|| crypto::key_commitment(key, state.relay_fp(), &f, epoch)),
+    }
+}
+
+fn library(done: &Done) -> &share::Library {
+    done.library.as_ref().expect("a library")
+}
+
+/// The review's attacks (P29 findings 1 and 2) and the trust rules end to end: the
+/// operator's admin-by-code device and a device it brings in get no keys without a
+/// confirmation, an epoch the operator starts is never written with, objects it writes stay
+/// unverified, and a vouch chain works and breaks with its voucher.
+#[test]
+fn the_operator_gets_no_key_and_its_epoch_is_never_used() {
+    let (relay, entry, mut admin, mut laptop) = team();
+    let (admin_id, laptop_id) = (admin.id(&entry), laptop.id(&entry));
+    admin.is(0);
+    laptop.is(1);
+    // Before pairing, the admin trusts nobody but itself: the hint to pair devices.
+    let done = admin.share(
+        &entry,
+        Op::CreateFolder {
+            parent: None,
+            name: "TOOC".into(),
+        },
+    );
+    let tooc = folder(&done, "TOOC").id;
+    assert!(library(&done).pair_hint);
+    admin.pair(1, "Laptop");
+    laptop.pair(0, "Desktop");
+    // The laptop's first sharing job publishes its binding.
+    laptop.share(&entry, Op::Sync);
+    // A colleague paired only with the laptop, READ on TOOC: the laptop vouches for it on its
+    // own (the pairing was the end-to-end check), so the admin trusts it – but no key goes
+    // to it before somebody clicks "Confirm device" for it in a folder.
+    let mut colleague = Device::join(&relay, &entry);
+    colleague.is(2);
+    colleague.pair(1, "Laptop");
+    laptop.pair(2, "Colleague");
+    colleague.job(&entry, Job::Sync);
+    let colleague_id = colleague.id(&entry);
+    admin.job(
+        &entry,
+        Job::Act(Action::Approve {
+            member: colleague_id,
+            name: "Colleague".into(),
+        }),
+    );
+    colleague.share(&entry, Op::Sync);
+    admin.share(
+        &entry,
+        Op::Rights {
+            folder: tooc,
+            member: colleague_id,
+            rights: Some(Rights::READ),
+        },
+    );
+    laptop.share(&entry, Op::Sync);
+
+    // The operator makes a device of its own Admin with a new admin code, and brings in a
+    // second device that it approves, promotes and gives READ.
+    let mut ops = Device::join(&relay, &entry);
+    assert_eq!(
+        ops.job(&entry, Job::Activate(relay.admin_code().into()))
+            .error,
+        None
+    );
+    let ops_id = ops.id(&entry);
+    let mut proxy = Device::join(&relay, &entry);
+    proxy.job(&entry, Job::Sync);
+    let proxy_id = proxy.id(&entry);
+    raw_act(
+        &mut ops,
+        &entry,
+        Action::Approve {
+            member: proxy_id,
+            name: "Laptop".into(),
+        },
+    );
+    raw_act(
+        &mut ops,
+        &entry,
+        Action::SetRole {
+            member: proxy_id,
+            role: patina_link::team::Role::Admin,
+        },
+    );
+    proxy.job(&entry, Job::Sync);
+    // The laptop gets WRITE (the honest admin's click).
+    admin.share(
+        &entry,
+        Op::Rights {
+            folder: tooc,
+            member: laptop_id,
+            rights: Some(Rights::WRITE),
+        },
+    );
+    // Syncs and new folders of the key holder hand neither of them a key; both show as new
+    // devices, not confirmed, and cannot be confirmed (no end-to-end check).
+    admin.share(&entry, Op::Sync);
+    let done = admin.share(
+        &entry,
+        Op::CreateFolder {
+            parent: Some(tooc),
+            name: "SOD".into(),
+        },
+    );
+    let sod = folder(&done, "SOD").id;
+    let state = admin.state(&entry);
+    for (who, f) in [
+        (ops_id, tooc),
+        (proxy_id, tooc),
+        (ops_id, sod),
+        (proxy_id, sod),
+    ] {
+        assert!(state.storage_key_of(&who).is_some());
+        assert!(state.wrapped_key(&f, 0, &who).is_none());
+        let d = library(&done)
+            .new_devices
+            .iter()
+            .find(|d| d.member == who && d.folder == f)
+            .unwrap_or_else(|| panic!("{who:?} listed"));
+        assert_eq!(d.trust, Trust::Unconfirmed);
+        assert!(!d.can_confirm);
+    }
+    let done = admin.share(
+        &entry,
+        Op::Confirm {
+            folder: tooc,
+            member: proxy_id,
+        },
+    );
+    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(true), "{done:?}");
+    assert!(admin
+        .state(&entry)
+        .wrapped_key(&tooc, 0, &proxy_id)
+        .is_none());
+    // The operator's device holds no key, and from its side nobody it trusts started the
+    // folder's key either.
+    let done = ops.share(&entry, Op::Sync);
+    assert_eq!(folder_status(&done, tooc), SyncStatus::UntrustedKey);
+    assert!(library(&done).folders.iter().all(|f| f.name.is_none()));
+
+    // The paired laptop is confirmed with a click and opens the folder.
+    let done = admin.share(
+        &entry,
+        Op::Confirm {
+            folder: tooc,
+            member: laptop_id,
+        },
+    );
+    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    let done = laptop.share(&entry, Op::Sync);
+    assert_eq!(folder(&done, "TOOC").status, SyncStatus::InSync);
+    // Seen from the laptop, the admin is its paired desktop; the operator's devices are not.
+    let lib = library(&done);
+    // Every client shows the colleague as a new device with its fingerprint; only managers
+    // holding the key may confirm it.
+    let shown = lib
+        .new_devices
+        .iter()
+        .find(|d| d.member == colleague_id && d.folder == tooc)
+        .expect("listed on the laptop");
+    assert!(
+        !shown.can_confirm && shown.fingerprint == super::trust::short_fingerprint(&colleague_id)
+    );
+    assert!(matches!(lib.trust.of(&admin_id), Trust::Paired { .. }));
+    assert_eq!(lib.trust.of(&ops_id), Trust::Unconfirmed);
+    assert_eq!(lib.trust.of(&proxy_id), Trust::Unconfirmed);
+
+    let done = admin.share(&entry, Op::Sync);
+    assert!(matches!(
+        library(&done).trust.of(&colleague_id),
+        Trust::Vouched { by, .. } if by == laptop_id
+    ));
+    let shown = library(&done)
+        .new_devices
+        .iter()
+        .find(|d| d.member == colleague_id && d.folder == tooc)
+        .expect("listed on the admin's side");
+    assert!(shown.can_confirm && !shown.has_key);
+    assert!(admin
+        .state(&entry)
+        .wrapped_key(&tooc, 0, &colleague_id)
+        .is_none());
+
+    // Finding 1: the operator starts its own epoch and wraps its key for everybody.
+    let k_op = FolderKey::generate().unwrap();
+    ops.job(&entry, Job::Sync);
+    for who in [ops_id, admin_id, laptop_id, proxy_id, colleague_id] {
+        let state = ops.state(&entry);
+        raw_act(&mut ops, &entry, wrap_for(&state, &k_op, tooc, 1, who));
+    }
+    // The laptop (no MANAGE) does not use it: a clear problem, nothing written.
+    let done = laptop.share(&entry, Op::Sync);
+    assert_eq!(folder(&done, "TOOC").status, SyncStatus::UntrustedKey);
+    let done = laptop.share(
+        &entry,
+        Op::Put {
+            folder: tooc,
+            base: None,
+            kind: Kind::Snippet,
+            name: "Leak".into(),
+            body: snippet("Leak", "secret"),
+        },
+    );
+    assert_eq!(
+        done.notice.as_ref().map(|n| n.0.clone()),
+        Some(share::ShareError::UntrustedEpoch.message())
+    );
+    // The admin manages TOOC: its write renews the key first – for itself and the trusted
+    // laptop that held the operator's epoch, never for the operator's devices.
+    let secret = "rotation-marker-91c2";
+    let done = admin.share(
+        &entry,
+        Op::Put {
+            folder: tooc,
+            base: None,
+            kind: Kind::Snippet,
+            name: "Uptime".into(),
+            body: snippet("Uptime", secret),
+        },
+    );
+    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    let state = admin.state(&entry);
+    assert_eq!(state.current_epoch(&tooc), Some(2));
+    assert_eq!(state.epoch_starter(&tooc, 2), Some(&admin_id));
+    assert!(state.wrapped_key(&tooc, 2, &laptop_id).is_some());
+    assert!(state.wrapped_key(&tooc, 2, &ops_id).is_none());
+    assert!(state.wrapped_key(&tooc, 2, &proxy_id).is_none());
+    assert!(
+        state.wrapped_key(&tooc, 2, &colleague_id).is_none(),
+        "trusted and holding the operator's key, but never confirmed here: no key"
+    );
+    let done = laptop.share(&entry, Op::Sync);
+    assert_eq!(folder(&done, "TOOC").status, SyncStatus::Changes(1));
+    assert!(opened(&done).iter().any(|i| i.2.contains(secret)));
+
+    // An object the operator writes under an epoch of its own stays unverified.
+    ops.job(&entry, Job::Sync);
+    let state = ops.state(&entry);
+    raw_act(&mut ops, &entry, wrap_for(&state, &k_op, tooc, 3, ops_id));
+    use crate::remote::team::transport::Connector as _;
+    let key = ops.access_key(&entry);
+    let mut link = super::transport::RelayConnector.open(&entry, &key).unwrap();
+    let env = Envelope::seal(
+        &key,
+        &k_op,
+        state.relay_fp(),
+        tooc,
+        [7; 16],
+        1,
+        3,
+        &Plaintext {
+            kind: Kind::Snippet,
+            name: "Uptime".into(),
+            body: Zeroizing::new(b"evil".to_vec()),
+        },
+    )
+    .unwrap();
+    let reply = link
+        .request(&Request::Put {
+            envelope: env,
+            base_version: 0,
+        })
+        .unwrap();
+    assert!(matches!(reply, Reply::Stored { .. }), "{reply:?}");
+    let done = laptop.share(&entry, Op::Sync);
+    let item = library(&done)
+        .items
+        .iter()
+        .find(|i| i.object == [7; 16])
+        .expect("listed");
+    assert_eq!(item.content, Content::Unverified);
+    assert!(!opened(&done).iter().any(|i| i.2.contains("evil")));
+
+    // A vouch chain: a colleague paired only with the laptop; the laptop manages SOD and
+    // confirms it; the admin then trusts it as "confirmed by" the laptop.
+    admin.share(
+        &entry,
+        Op::Rights {
+            folder: sod,
+            member: laptop_id,
+            rights: Some(Rights::MANAGE),
+        },
+    );
+    let done = laptop.share(
+        &entry,
+        Op::Confirm {
+            folder: sod,
+            member: colleague_id,
+        },
+    );
+    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    let done = admin.share(&entry, Op::Sync);
+    assert!(matches!(
+        library(&done).trust.of(&colleague_id),
+        Trust::Vouched { by, .. } if by == laptop_id
+    ));
+    let done = colleague.share(&entry, Op::Sync);
+    assert_eq!(folder(&done, "SOD").status, SyncStatus::InSync);
+    // Blocked, the laptop takes the colleague out of the admin's trust set: the rekey that
+    // follows leaves both out.
+    admin.job(&entry, Job::Act(Action::Block { member: laptop_id }));
+    let done = admin.share(
+        &entry,
+        Op::Put {
+            folder: sod,
+            base: None,
+            kind: Kind::Snippet,
+            name: "Df".into(),
+            body: snippet("Df", "df"),
+        },
+    );
+    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert_eq!(library(&done).trust.of(&colleague_id), Trust::Unconfirmed);
+    let state = admin.state(&entry);
+    assert_eq!(state.current_epoch(&sod), Some(1));
+    assert!(state.wrapped_key(&sod, 1, &colleague_id).is_none());
+    assert!(state.wrapped_key(&sod, 1, &laptop_id).is_none());
+}
+
 #[test]
 fn a_key_that_does_not_match_its_epochs_commitment_is_never_used() {
     // Review finding 3: a key holder (a co-manager, or the relay ordering entries) wraps a
     // different key under the current epoch for a new reader.
     let (_relay, entry, mut admin, mut laptop) = team();
+    // Paired, so the laptop takes keys the admin wraps (the trust rules); the commitment
+    // check comes on top.
+    admin.is(0);
+    admin.pair(1, "Laptop");
+    laptop.is(1);
+    laptop.pair(0, "Desktop");
+    laptop.share(&entry, Op::Sync);
     let done = admin.share(
         &entry,
         Op::CreateFolder {
@@ -432,109 +865,13 @@ fn a_key_that_does_not_match_its_epochs_commitment_is_never_used() {
     assert!(state.wrapped_key(&ops, 0, &laptop_id).is_some());
 }
 
-#[test]
-fn an_admin_made_by_code_gets_no_folder_key_without_an_explicit_click() {
-    let relay = start("tls");
-    let entry = relay.entry("home", Mode::Tls);
-    let mut admin = Device::join(&relay, &entry);
-    admin.job(&entry, Job::Activate(relay.admin_code().into()));
-    let done = admin.share(
-        &entry,
-        Op::CreateFolder {
-            parent: None,
-            name: "TOOC".into(),
-        },
-    );
-    let tooc = folder(&done, "TOOC").id;
-    // Whoever holds a new admin code (possibly the operator) becomes Admin.
-    let mut ops = Device::join(&relay, &entry);
-    let snap = ops.job(&entry, Job::Activate(relay.admin_code().into()));
-    assert_eq!(snap.error, None);
-    let ops_id = ops.id(&entry);
-    // Syncs and folder changes of the key holder hand it no key.
-    admin.share(&entry, Op::Sync);
-    admin.share(
-        &entry,
-        Op::CreateFolder {
-            parent: Some(tooc),
-            name: "SOD".into(),
-        },
-    );
-    let state = admin.state(&entry);
-    assert!(state.member(&ops_id).unwrap().admin_by_code.is_some());
-    assert!(state.storage_key_of(&ops_id).is_some());
-    assert!(state.wrapped_key(&tooc, 0, &ops_id).is_none());
-    let done = ops.share(&entry, Op::Sync);
-    let f = &done.library.as_ref().unwrap().folders[0];
-    assert_eq!(
-        (f.name.clone(), f.status),
-        (None, SyncStatus::WaitingForKey)
-    );
-    assert!(
-        share_page::offered(f) == vec![FormKind::Rights],
-        "no sharing without the key"
-    );
-    // The page offers the explicit click, with the warning.
-    let rows = share::rights_rows(&state, &admin.id(&entry), &tooc);
-    assert!(rows
+fn folder_status(done: &Done, id: FolderId) -> SyncStatus {
+    library(done)
+        .folders
         .iter()
-        .any(|r| r.member == ops_id && r.by_code_without_key));
-    // The click.
-    let done = admin.share(
-        &entry,
-        Op::GiveKey {
-            folder: tooc,
-            member: ops_id,
-        },
-    );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
-    let state = admin.state(&entry);
-    assert!(state.wrapped_key(&tooc, 0, &ops_id).is_some());
-    let done = ops.share(&entry, Op::Sync);
-    assert!(folder(&done, "TOOC").status == SyncStatus::InSync);
-    assert!(folder(&done, "SOD").name.is_some());
-
-    // A rekey (a reader removed) does not hand the new key to the Admin by code either.
-    let mut laptop = Device::join(&relay, &entry);
-    laptop.job(&entry, Job::Sync);
-    let laptop_id = laptop.id(&entry);
-    admin.job(
-        &entry,
-        Job::Act(Action::Approve {
-            member: laptop_id,
-            name: "Laptop".into(),
-        }),
-    );
-    laptop.job(&entry, Job::Sync);
-    admin.share(
-        &entry,
-        Op::Rights {
-            folder: tooc,
-            member: laptop_id,
-            rights: Some(Rights::READ),
-        },
-    );
-    assert!(admin
-        .state(&entry)
-        .wrapped_key(&tooc, 0, &laptop_id)
-        .is_some());
-    admin.job(&entry, Job::Act(Action::Remove { member: laptop_id }));
-    let done = admin.share(
-        &entry,
-        Op::Put {
-            folder: tooc,
-            base: None,
-            kind: Kind::Snippet,
-            name: "Uptime".into(),
-            body: snippet("Uptime", "uptime"),
-        },
-    );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
-    let state = admin.state(&entry);
-    assert_eq!(state.current_epoch(&tooc), Some(1));
-    assert!(state.wrapped_key(&tooc, 1, &admin.id(&entry)).is_some());
-    assert!(state.wrapped_key(&tooc, 1, &ops_id).is_none());
-    assert!(state.wrapped_key(&tooc, 1, &laptop_id).is_none());
+        .find(|f| f.id == id)
+        .expect("listed")
+        .status
 }
 
 fn view(rights: Rights, status: SyncStatus) -> FolderView {
@@ -667,6 +1004,7 @@ fn taking_an_item_adds_an_own_snippet_or_runbook_and_the_page_renders() {
             },
         ],
         admin: true,
+        ..Library::default()
     };
     app.library.relay.set_library("home", library.clone());
     let _ = app.relay_library_request(Request::Take {
@@ -731,6 +1069,7 @@ fn folder_item_and_member_names_are_hidden_in_presentation_mode() {
             },
         }],
         admin: true,
+        ..Library::default()
     };
     let state = share_page::State {
         relays: vec![RelayRow {

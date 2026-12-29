@@ -345,6 +345,10 @@ fn log_row(state: &State, e: &Entry, me: Option<MemberId>) -> LogRow {
             tr("handed a folder key to {who}"),
             &[("who", &w(recipient))],
         ),
+        Action::Bind { .. } => tr("bound itself to its paired device").to_owned(),
+        Action::Vouch { member, .. } => {
+            fill(tr("confirmed the device {who}"), &[("who", &w(member))])
+        }
     };
     LogRow {
         seq: e.seq,

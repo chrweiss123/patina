@@ -8,7 +8,7 @@ use crate::error::{Error, Result};
 use crate::kem::{KemPublicKey, KEM_CIPHERTEXT_LEN, KEM_PUBLIC_LEN};
 use crate::primitives::{TAG_LEN, XNONCE_LEN};
 use crate::relay::access_verifier;
-use crate::sign::VerifyingKey;
+use crate::sign::{Signature, VerifyingKey, HYBRID_SIG_LEN};
 use crate::wire::{Reader, Writer};
 
 /// Longest name (member, invitation, folder) in bytes of UTF-8.
@@ -410,6 +410,23 @@ pub enum Action {
         /// log already).
         commit: Option<KeyCommit>,
     },
+    /// The actor's binding to a paired device (any Active member with a storage key, for
+    /// itself; replaces its previous one): a signature by the device key of the device's
+    /// identity (`link::identity`) over this relay, the member and its storage key (see
+    /// `trust::binding_message`). Only peers that paired with that device hold the key that
+    /// verifies it; the relay and everybody else learn nothing from it.
+    Bind {
+        /// The device key's hybrid signature.
+        sig: Signature,
+    },
+    /// The actor confirms another member's device for its current storage key (any Active
+    /// member). Clients that trust the actor trust the member too (see `trust`).
+    Vouch {
+        /// Who is confirmed.
+        member: MemberId,
+        /// `trust::storage_key_hash` of the member's storage key that was confirmed.
+        storage_key: Hash,
+    },
 }
 
 mod tag {
@@ -428,6 +445,8 @@ mod tag {
     pub const FOLDER: u8 = 13;
     pub const RIGHTS: u8 = 14;
     pub const FOLDER_KEY: u8 = 15;
+    pub const BIND: u8 = 16;
+    pub const VOUCH: u8 = 17;
 }
 
 fn write_opt<T>(w: &mut Writer, v: Option<T>, f: impl FnOnce(&mut Writer, T)) {
@@ -555,6 +574,15 @@ impl Action {
                     w.raw(c);
                 });
             }
+            Action::Bind { sig } => {
+                w.u8(tag::BIND).raw(sig.as_bytes());
+            }
+            Action::Vouch {
+                member,
+                storage_key,
+            } => {
+                w.u8(tag::VOUCH).raw(&member.0).raw(storage_key);
+            }
         }
     }
 
@@ -638,6 +666,13 @@ impl Action {
                 wrapped: r.raw(WRAPPED_KEY_LEN, "wrapped key")?.to_vec(),
                 commit: read_opt(r, "key commitment", |r| r.array::<32>("key commitment"))?,
             },
+            tag::BIND => Action::Bind {
+                sig: Signature::from_bytes(r.raw(HYBRID_SIG_LEN, "binding")?)?,
+            },
+            tag::VOUCH => Action::Vouch {
+                member: member(r)?,
+                storage_key: r.array::<48>("vouch")?,
+            },
             _ => return Err(Error::Malformed("action tag")),
         })
     }
@@ -660,6 +695,8 @@ impl Action {
             Action::Folder { .. } => "folder",
             Action::Rights { .. } => "rights",
             Action::FolderKey { .. } => "folder-key",
+            Action::Bind { .. } => "bind",
+            Action::Vouch { .. } => "vouch",
         }
     }
 }

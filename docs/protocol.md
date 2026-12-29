@@ -566,8 +566,10 @@ its current storage key. A client
   "Confirm device" in that folder: the client appends a `Vouch` unless a member of its set
   vouched for the member's current storage key already, then the `FolderKey`s of the folder
   and of its subfolders where the member reads and the client manages. A new epoch goes to the
-  members of the set that held the previous one, nobody new; automatic re-wraps (after a new
-  storage key of a confirmed member) cover only the current epoch;
+  members of the set that held the previous one and were confirmed in this folder before (they
+  hold or held a key of it wrapped by a member of the set, for an epoch a member of the set
+  started), nobody new; automatic re-wraps (after a new storage key of such a member) cover
+  only the current epoch;
 - unwraps only keys wrapped by a member of its set, and uses an epoch only if a member of its
   set started it; an unwrapped key that does not match its epoch's commitment is refused and
   never kept;

@@ -1677,9 +1677,11 @@ folders (that hands over the keys), and they pair with and confirm others. The s
   for others. So neither a co-manager nor the relay, by ordering entries,
   can hand a reader a different key under an existing epoch.
 - **Keys only after a confirmation.** Wrapping a key for a new recipient,
-  also for a paired one, needs "Confirm device" in that folder. Automatic
-  re-wraps (when a confirmed member gets a new storage key) cover only the
-  current epoch; older keys only on "Confirm device".
+  also for a paired or vouched-for one, needs "Confirm device" in that
+  folder. Only members confirmed in a folder before (they hold or held a key
+  of it from a trusted member, for an epoch a trusted member started) get
+  its keys without a click: in a rekey, and again after a new storage key,
+  then only the current epoch; older keys only on "Confirm device".
 - **Objects and names.** XChaCha20-Poly1305 with a random 192-bit nonce per
   encryption and per-folder keys from HKDF-SHA-512; the associated data binds
   folder, object, version, epoch and writer, and the writer signs the whole

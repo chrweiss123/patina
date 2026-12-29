@@ -11,7 +11,7 @@ use super::types::{
     Settings, Status, MAX_DEPTH, MAX_FOLDERS, MAX_MEMBERS, SEALED_NAME_LEN, WRAPPED_KEY_LEN,
 };
 use crate::kem::KemPublicKey;
-use crate::sign::{SigningKey, VerifyingKey};
+use crate::sign::{Signature, SigningKey, VerifyingKey};
 
 /// Why an entry was refused. Stable codes (they travel in `wire::Reply`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -164,6 +164,12 @@ pub struct Member {
     /// (possibly the operator). [`State::missing_keys`] leaves such members out, so no client
     /// hands them folder keys without a person deciding to (see the module docs).
     pub admin_by_code: Option<u64>,
+    /// Its newest binding to a paired device (`Action::Bind`); only clients that paired with
+    /// that device can verify it (`trust`).
+    pub binding: Option<Signature>,
+    /// Who confirmed this member's device (`Action::Vouch`), with the storage key hash each
+    /// confirmed: voucher → hash.
+    pub vouches: BTreeMap<MemberId, Hash>,
 }
 
 /// A folder as the log knows it.
@@ -190,6 +196,12 @@ pub struct Folder {
     /// The key commitment of every epoch (`crypto::key_commitment`), from the entry that
     /// started it. Clients refuse an unwrapped key that does not match.
     pub commits: BTreeMap<u32, KeyCommit>,
+    /// Who started each epoch: the creator for epoch 0, else the actor of the first
+    /// `FolderKey` of that epoch. Clients use an epoch only when they trust its starter.
+    pub started_by: BTreeMap<u32, MemberId>,
+    /// Who wrapped each key: (epoch, recipient) → actor. Clients unwrap only keys wrapped by
+    /// members they trust.
+    pub wrapped_by: BTreeMap<(u32, MemberId), MemberId>,
 }
 
 /// An invitation as the log knows it.
@@ -505,6 +517,35 @@ impl State {
                 }
                 Ok(())
             }
+            Action::Bind { sig } => {
+                if me.storage_key.is_none() {
+                    return Err(Invalid);
+                }
+                if me.binding.as_ref() == Some(sig) {
+                    return Err(NoChange);
+                }
+                Ok(())
+            }
+            Action::Vouch {
+                member,
+                storage_key,
+            } => {
+                if member == actor {
+                    return Err(Invalid);
+                }
+                let t = target(member)?;
+                if t.status != Status::Active {
+                    return Err(UnknownMember);
+                }
+                let current = t.storage_key.as_ref().map(super::trust::storage_key_hash);
+                if current.as_ref() != Some(storage_key) {
+                    return Err(Invalid);
+                }
+                if t.vouches.get(actor) == Some(storage_key) {
+                    return Err(NoChange);
+                }
+                Ok(())
+            }
             Action::Folder {
                 id,
                 parent,
@@ -677,6 +718,8 @@ impl State {
             storage_key_time: None,
             since: seq,
             admin_by_code: None,
+            binding: None,
+            vouches: BTreeMap::new(),
         };
         // Who might lose READ (checked for rekeying afterwards).
         let mut affected: Option<MemberId> = None;
@@ -793,6 +836,8 @@ impl State {
                             // The creator made the key of epoch 0.
                             held: BTreeMap::from([(*epoch, BTreeSet::from([*actor]))]),
                             commits: commit.iter().map(|c| (*epoch, *c)).collect(),
+                            started_by: BTreeMap::from([(*epoch, *actor)]),
+                            wrapped_by: BTreeMap::new(),
                         },
                     );
                 }
@@ -826,12 +871,27 @@ impl State {
                         if let Some(c) = commit {
                             f.commits.insert(*epoch, *c);
                         }
+                        f.started_by.insert(*epoch, *actor);
                     }
+                    f.wrapped_by.insert((*epoch, *recipient), *actor);
                     f.keys
                         .entry(*epoch)
                         .or_default()
                         .insert(*recipient, wrapped.clone());
                     f.held.entry(*epoch).or_default().insert(*recipient);
+                }
+            }
+            Action::Bind { sig } => {
+                if let Some(m) = self.members.get_mut(actor) {
+                    m.binding = Some(sig.clone());
+                }
+            }
+            Action::Vouch {
+                member,
+                storage_key,
+            } => {
+                if let Some(m) = self.members.get_mut(member) {
+                    m.vouches.insert(*actor, *storage_key);
                 }
             }
         }
@@ -1079,6 +1139,31 @@ impl State {
                     && !holders.is_some_and(|h| h.contains_key(m))
             })
             .collect()
+    }
+
+    /// Who started the folder's `epoch` (see [`Folder::started_by`]).
+    pub fn epoch_starter(&self, folder: &FolderId, epoch: u32) -> Option<&MemberId> {
+        self.folders.get(folder)?.started_by.get(&epoch)
+    }
+
+    /// Who wrapped the key of `epoch` that `recipient` holds now (see [`Folder::wrapped_by`]).
+    pub fn wrapper_of(
+        &self,
+        folder: &FolderId,
+        epoch: u32,
+        recipient: &MemberId,
+    ) -> Option<&MemberId> {
+        let f = self.folders.get(folder)?;
+        f.keys.get(&epoch)?.get(recipient)?;
+        f.wrapped_by.get(&(epoch, *recipient))
+    }
+
+    /// Whether `member` ever received the key of `epoch` (also for a replaced storage key).
+    pub fn held(&self, folder: &FolderId, epoch: u32, member: &MemberId) -> bool {
+        self.folders
+            .get(folder)
+            .and_then(|f| f.held.get(&epoch))
+            .is_some_and(|h| h.contains(member))
     }
 
     /// A member's published storage key.
