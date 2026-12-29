@@ -1951,3 +1951,232 @@ fn a_cached_key_is_dropped_once_its_wrapper_is_unpaired() {
     assert_eq!(folder_status(&done, ops_folder), SyncStatus::UntrustedKey);
     assert!(!laptop.keys.contains_key(&(ops_folder, 0)));
 }
+
+use super::transport::{Connector as _, Transport as _};
+
+/// A relay that holds the log back from one device at `cut` (seq of the next entry, head)
+/// until that device's first `Append`, which goes to the real relay (and gets `Stale` there:
+/// the log moved). What a malicious relay may do: the device's pin is older than the cut.
+struct Holding {
+    cut: (u64, patina_link::team::Hash),
+    holding: Arc<std::sync::atomic::AtomicBool>,
+}
+
+struct HeldLink {
+    inner: Box<dyn super::transport::Transport>,
+    cut: (u64, patina_link::team::Hash),
+    holding: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl super::transport::Connector for Holding {
+    fn open(
+        &self,
+        relay: &Relay,
+        access_key: &AccessKey,
+    ) -> Result<Box<dyn super::transport::Transport>, crate::remote::paths::client::LinkError> {
+        let inner = super::transport::RelayConnector.open(relay, access_key)?;
+        Ok(Box::new(HeldLink {
+            inner,
+            cut: self.cut,
+            holding: Arc::clone(&self.holding),
+        }))
+    }
+}
+
+impl super::transport::Transport for HeldLink {
+    fn relay_key(&self) -> &patina_link::sign::VerifyingKey {
+        self.inner.relay_key()
+    }
+
+    fn request(
+        &mut self,
+        request: &Request,
+    ) -> Result<Reply, crate::remote::paths::client::LinkError> {
+        use std::sync::atomic::Ordering;
+        if matches!(request, Request::Append { .. }) {
+            self.holding.store(false, Ordering::SeqCst);
+        }
+        let reply = self.inner.request(request)?;
+        if !self.holding.load(Ordering::SeqCst) {
+            return Ok(reply);
+        }
+        Ok(match reply {
+            Reply::Status(mut s) => {
+                (s.next_seq, s.head) = self.cut;
+                Reply::Status(s)
+            }
+            Reply::LogPage { entries, .. } => Reply::LogPage {
+                entries: entries.into_iter().filter(|e| e.seq < self.cut.0).collect(),
+                more: false,
+            },
+            other => other,
+        })
+    }
+}
+
+/// Lets the relay hold the log back from `device` at its verified state now, until its
+/// next `Append`.
+fn hold_back(device: &mut Device, entry: &Relay) {
+    let state = device.state(entry);
+    device.manager.connector = Arc::new(Holding {
+        cut: (state.next_seq(), state.head()),
+        holding: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    });
+}
+
+/// Review P29-5, finding 1: a revoked device whose access the operator gives back does not
+/// count again through an honest member's decision made on a log the relay held back. Kim's
+/// write renews the key on a state where the laptop still counts; the relay answers its
+/// entry `Stale`, the laptop's loss and the Unblock are in the log by then, and Kim signs
+/// again on the new head: for itself, not for the laptop. A click whose base is older than
+/// a loss does not confirm either; a new click does.
+#[test]
+fn a_stale_decision_does_not_bring_a_revoked_device_back() {
+    let (relay, entry, mut admin, mut laptop) = team();
+    let (admin_id, laptop_id) = (admin.id(&entry), laptop.id(&entry));
+    let (mut kim, kim_id, kims) = kims_folder(&relay, &entry, &mut admin, &mut laptop);
+    // An epoch of the admin's own: Kim holds no usable current key, so its next write
+    // renews the key (`must_rekey`) for the members that count, the laptop among them.
+    admin.job(&entry, Job::Sync);
+    let k_x = FolderKey::generate().unwrap();
+    let state = admin.state(&entry);
+    raw_act(
+        &mut admin,
+        &entry,
+        wrap_for(&state, &k_x, kims, 1, admin_id),
+    );
+    kim.share(&entry, Op::Sync);
+    assert!(kim.state(&entry).counts(&kims, &laptop_id));
+
+    // The laptop loses access and gets it back (blocked, unblocked by the admin by code);
+    // the relay holds both entries back from Kim.
+    raw_act(&mut admin, &entry, Action::Block { member: laptop_id });
+    raw_act(&mut admin, &entry, Action::Unblock { member: laptop_id });
+    hold_back(&mut kim, &entry);
+    put(&mut kim, &entry, kims, "One");
+    let state = kim.state(&entry);
+    assert_eq!(state.current_epoch(&kims), Some(2));
+    assert_eq!(state.epoch_starter(&kims, 2), Some(&kim_id));
+    assert!(
+        state.wrapped_key(&kims, 2, &laptop_id).is_none(),
+        "no key for the revoked laptop"
+    );
+    assert!(!state.counts(&kims, &laptop_id));
+    let done = laptop.share(&entry, Op::Sync);
+    assert!(!opened(&done).iter().any(|i| i.0 == "One"));
+
+    // A click based on a state before a new loss confirms nothing.
+    kim.manager.connector = Arc::new(super::transport::RelayConnector);
+    let done = kim.share(&entry, Op::Sync);
+    assert!(listed(&done, kims, laptop_id));
+    raw_act(&mut admin, &entry, Action::Block { member: laptop_id });
+    raw_act(&mut admin, &entry, Action::Unblock { member: laptop_id });
+    kim.share(
+        &entry,
+        Op::Confirm {
+            folder: kims,
+            member: laptop_id,
+        },
+    );
+    let state = kim.state(&entry);
+    assert!(state.wrapped_key(&kims, 2, &laptop_id).is_none());
+    assert!(!state.counts(&kims, &laptop_id));
+
+    // A new click (on a state that shows the loss) brings it back.
+    let done = kim.share(
+        &entry,
+        Op::Confirm {
+            folder: kims,
+            member: laptop_id,
+        },
+    );
+    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert!(kim.state(&entry).counts(&kims, &laptop_id));
+    let done = laptop.share(&entry, Op::Sync);
+    assert!(opened(&done).iter().any(|i| i.0 == "One"));
+}
+
+/// Review P29-5, finding 2: a manager that does not count in a folder (the admin by code,
+/// paired with Kim but never confirmed in Kim's folder) makes no subfolder in it, neither
+/// through its client nor by a raw entry: the relay refuses it, so there is no key of such a
+/// subfolder for anybody to accept and nowhere to put content the admin reads. A member that
+/// counts there makes subfolders as before.
+#[test]
+fn a_manager_that_does_not_count_in_a_folder_makes_no_subfolder_in_it() {
+    let (relay, entry, mut admin, mut laptop) = team();
+    let admin_id = admin.id(&entry);
+    let (mut kim, _kim_id, kims) = kims_folder(&relay, &entry, &mut admin, &mut laptop);
+    let done = admin.share(
+        &entry,
+        Op::CreateFolder {
+            parent: Some(kims),
+            name: "Inbox".into(),
+        },
+    );
+    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(true), "{done:?}");
+    // The raw entry, with a key the admin made and wraps for Kim.
+    let state = admin.state(&entry);
+    assert!(!state.counts(&kims, &admin_id));
+    let k_s = FolderKey::generate().unwrap();
+    let id: FolderId = *patina_relay::codes::random::<16>();
+    let action = Action::Folder {
+        id,
+        parent: Some(kims),
+        epoch: 0,
+        name_sealed: crypto::seal_name(&k_s, &id, 0, "Inbox").unwrap(),
+        commit: Some(crypto::key_commitment(&k_s, state.relay_fp(), &id, 0)),
+    };
+    let snap = admin.job(&entry, Job::Act(action.clone()));
+    assert!(snap.error.is_some(), "refused by the client");
+    // Past the client's own check: the relay runs the same rule.
+    let state = admin.state(&entry);
+    let proposal = patina_link::team::Proposal::sign_as_actor(
+        &admin.access_key(&entry),
+        state.relay_fp(),
+        state.next_seq(),
+        state.head(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+        action,
+    )
+    .unwrap();
+    let mut link = super::transport::RelayConnector
+        .open(&entry, &admin.access_key(&entry))
+        .unwrap();
+    let reply = link
+        .request(&Request::Append {
+            proposal,
+            admin_code: None,
+        })
+        .unwrap();
+    assert!(
+        matches!(
+            reply,
+            Reply::Error(ReplyError::Rejected(TeamError::NotAuthorized))
+        ),
+        "{reply:?}"
+    );
+    let done = kim.share(&entry, Op::Sync);
+    let state = kim.state(&entry);
+    assert!(state.folder(&id).is_none());
+    assert_eq!(state.subtree(&kims), vec![kims]);
+    assert!(!library(&done)
+        .folders
+        .iter()
+        .any(|f| f.name.as_deref() == Some("Inbox")));
+
+    // Kim counts in its folder: its subfolder is made, and Kim holds its key.
+    let done = kim.share(
+        &entry,
+        Op::CreateFolder {
+            parent: Some(kims),
+            name: "Inbox".into(),
+        },
+    );
+    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    let inbox = folder(&done, "Inbox").id;
+    assert!(kim.state(&entry).counts(&inbox, &kim.id(&entry)));
+    put(&mut kim, &entry, inbox, "Note");
+}
