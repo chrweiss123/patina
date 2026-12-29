@@ -359,6 +359,8 @@ pub enum Change {
     NotifyAfterSecs(u32),
     /// Watch coding agents in panes (see `agents.rs`).
     NotifyAgents(bool),
+    /// Seconds of silence after which an agent counts as waiting (0: never).
+    NotifyAgentQuietSecs(u32),
     /// Folder for recordings (empty: the default).
     RecordingFolder(String),
     /// Days old recordings are kept (0: forever).
@@ -472,6 +474,9 @@ impl Change {
             Change::NotifyDesktop(value) => settings.notifications.desktop = value,
             Change::NotifyAfterSecs(value) => settings.notifications.finished_after_secs = value,
             Change::NotifyAgents(value) => settings.notifications.agents = value,
+            Change::NotifyAgentQuietSecs(value) => {
+                settings.notifications.agent_quiet_secs = value;
+            }
             Change::RecordingFolder(value) => settings.recording.folder = value,
             Change::RecordingKeepDays(value) => settings.recording.keep_days = value,
             Change::RecordingAutoHosts(value) => settings.recording.auto_hosts = value,
@@ -2275,6 +2280,10 @@ mod tests {
                 Box::new(|s| s.notifications.agents = false),
             ),
             (
+                Change::NotifyAgentQuietSecs(0),
+                Box::new(|s| s.notifications.agent_quiet_secs = 0),
+            ),
+            (
                 Change::RecordingFolder("/tmp/x".into()),
                 Box::new(|s| s.recording.folder = "/tmp/x".into()),
             ),
@@ -3498,14 +3507,15 @@ mod tests {
         let terminal = slots_of(&mut state, Category::Terminal, &settings);
         assert_eq!(
             count(&terminal, focus::Kind::Adjust),
-            2,
-            "scrollback and the commands the input history keeps per host"
+            3,
+            "scrollback, the commands the input history keeps per host and the coding agents' \
+             silence delay"
         );
         state.advanced.insert(Category::Terminal);
         let terminal = slots_of(&mut state, Category::Terminal, &settings);
         assert_eq!(
             count(&terminal, focus::Kind::Adjust),
-            4,
+            5,
             "and the notification delay and the days evidence logs are kept in the \"Advanced\" \
              block"
         );

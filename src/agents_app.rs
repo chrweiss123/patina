@@ -6,8 +6,9 @@
 //! * The foreground program is looked at on new output, like the ssh connection of
 //!   `Pane::watch_foreground` (at most `agents::MAX_LOOKS` times per program). Only local
 //!   shells: a host pane, a pane started with its own program and a tmux pane never.
-//! * While an agent works, a timer (`TICK`) looks whether it went quiet; the bottom rows are
-//!   read only in the short time a question could make it wait sooner.
+//! * While an agent works, a timer (`TICK`) looks whether it waits: the bottom rows are read
+//!   once each time the screen went still (a question there is the main signal), and silence
+//!   alone counts after `[notifications] agent_quiet_secs` (0: never).
 //! * When it starts to wait ([`decide`]): a mark on its tab while that tab is in the background
 //!   (`TabMark::Waiting`), a notice in the window the user works in while the pane is not on its
 //!   screen (a click shows the pane), and a desktop notification only when desktop
@@ -169,6 +170,7 @@ impl App {
         if !self.settings.notifications.agents {
             return;
         }
+        let quiet = agents::quiet_delay(self.settings.notifications.agent_quiet_secs);
         let mut waiting = Vec::new();
         for win in self.windows_mut() {
             for tab in &mut win.tabs {
@@ -176,9 +178,10 @@ impl App {
                     let Some(tracker) = &mut pane.agent.tracker else {
                         continue;
                     };
-                    let prompt = tracker.wants_screen(now)
-                        && agents::waiting_prompt(&pane.session.screen_text(SCREEN_BYTES));
-                    if tracker.tick(now, prompt) {
+                    let prompt = tracker
+                        .wants_screen(now)
+                        .then(|| agents::waiting_prompt(&pane.session.screen_text(SCREEN_BYTES)));
+                    if tracker.tick(now, prompt, quiet) {
                         waiting.push(pane.id);
                     }
                 }
@@ -479,6 +482,36 @@ mod tests {
         agents::by_program("claude").unwrap()
     }
 
+    /// The default delay after which silence alone makes an agent wait.
+    fn quiet() -> Duration {
+        Duration::from_secs(crate::config::DEFAULT_AGENT_QUIET_SECS.into())
+    }
+
+    #[test]
+    fn a_question_on_the_screen_makes_it_wait_and_zero_keeps_silence_out() {
+        let mut app = app();
+        app.settings.notifications.agent_quiet_secs = 0;
+        let first = app.focused().id;
+        let t0 = Instant::now();
+        app.any_pane_mut(first).unwrap().agent.tracker = Some(Tracker::new(claude(), t0));
+        app.new_tab();
+        // Silent for an hour without a question: still working.
+        app.agents_tick(t0 + Duration::from_secs(2));
+        app.agents_tick(t0 + Duration::from_secs(3600));
+        assert_eq!(app.w.tabs[0].finished, None);
+        // The agent asks.
+        let later = t0 + Duration::from_secs(3601);
+        let pane = app.any_pane_mut(first).unwrap();
+        crate::blocks::tests::feed_session(
+            &pane.session,
+            "\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n",
+        );
+        pane.agent.tracker.as_mut().unwrap().output(later);
+        app.agents_tick(later + agents::PROMPT_QUIET);
+        assert_eq!(app.w.tabs[0].finished, Some(TabMark::Waiting));
+        assert_eq!(app.agent_infos()[0].state, State::Waiting);
+    }
+
     #[test]
     fn an_agent_in_a_background_tab_that_waits_marks_it_and_tells() {
         let mut app = app();
@@ -488,12 +521,14 @@ mod tests {
         let t0 = Instant::now();
         app.any_pane_mut(first).unwrap().agent.tracker = Some(Tracker::new(claude(), t0));
         app.new_tab();
-        // Still working.
+        // Still working: no question on the screen, and silence alone counts much later.
         app.agents_tick(t0 + Duration::from_secs(2));
+        app.agents_tick(t0 + Duration::from_secs(5));
         assert_eq!(app.w.tabs[0].finished, None);
         assert!(app.w.toast.is_none());
-        // Quiet: it waits. Mark and notice; desktop notifications are off by default.
-        app.agents_tick(t0 + agents::QUIET);
+        // Quiet for the delay: it waits. Mark and notice; desktop notifications are off by
+        // default.
+        app.agents_tick(t0 + quiet());
         assert_eq!(app.w.tabs[0].finished, Some(TabMark::Waiting));
         let toast = app.w.toast.as_ref().expect("a notice");
         assert!(
@@ -516,7 +551,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .output(later);
-        app.agents_tick(later + agents::QUIET);
+        app.agents_tick(later + quiet());
         assert_eq!(recorder.sent().len(), 1);
         // Switched off: nothing is listed or looked at.
         app.settings.notifications.agents = false;

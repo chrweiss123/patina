@@ -73,6 +73,7 @@ enabled = true             # notice in Patina + tab mark when a long command end
 desktop = false            # also a desktop notification (notify-send)
 finished_after_secs = 10   # 1 to 3600; also from when on the job overview lists a command
 agents = true              # mark coding agents (claude, codex, ...) that wait for input, offer to resume them; see coding-agents.md
+agent_quiet_secs = 60      # a question on the agent's screen is the main signal; silence alone counts after this (10 to 3600; 0 = never)
 
 [recording]                # the evidence log, see evidence-log.md
 folder = ""                # empty = $XDG_DOCUMENTS_DIR/patina-protokolle; or an absolute path / ~/...

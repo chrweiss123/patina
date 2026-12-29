@@ -11,13 +11,16 @@ Patina is a private project. This roadmap shows direction, not dates.
 
 ## 2.3
 
+- [x] Support for coding agents in panes: waiting ones are marked (a question on their screen first, silence after a delay you set), resuming them after a restart
+- [x] A tool check: which programs Patina's features use are found
+- [x] The file browser follows the focused pane's folder
 - Relay management in Patina: a one-time admin code, roles (admin, approver, member), optional approval by members, a queue, blocks, invitations, activations, a signed log
 - Sharing over the relay: end-to-end encrypted storage, folders, write rights per folder (inherited)
 
 ## 2.4
 
 - Connection checks for SoD/NOC (opt-in, read-only over a second ssh channel): Linux checks; network devices (Juniper, Cisco, Aruba, HPE, VyOS, UniFi) with vendor profiles as data files; a notice with an enhancement issue for devices not supported
-- Compare outputs
+- [x] Compare outputs
 
 ## 2.5
 

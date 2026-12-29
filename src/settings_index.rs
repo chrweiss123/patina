@@ -302,6 +302,13 @@ pub const ENTRIES: &[Entry] = &[
     row(
         Terminal,
         Some("Notifications"),
+        "Also count silence as waiting after",
+    )
+    .key("notifications.agent_quiet_secs")
+    .keywords(&["agent", "quiet", "silence", "stille", "timeout"]),
+    row(
+        Terminal,
+        Some("Notifications"),
         "Also as a desktop notification",
     )
     .at(Anchor::Row(NOTIFY))

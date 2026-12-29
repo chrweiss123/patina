@@ -379,6 +379,7 @@ pub(crate) mod tests {
             desktop: true,
             finished_after_secs: 10,
             agents: true,
+            agent_quiet_secs: crate::config::DEFAULT_AGENT_QUIET_SECS,
         }
     }
 

@@ -61,6 +61,11 @@ pub const MAX_FINISHED_AFTER_SECS: u32 = 3600;
 /// Most days old recordings can be kept before the clean-up deletes them (0: never deleted).
 pub const MAX_RECORDING_KEEP_DAYS: u32 = 3650;
 pub const DEFAULT_FINISHED_AFTER_SECS: u32 = 10;
+/// Seconds of silence after which a coding agent counts as waiting even without a question on
+/// its screen (`notifications.agent_quiet_secs`; 0: silence never counts, see `agents.rs`).
+pub const MIN_AGENT_QUIET_SECS: u32 = 10;
+pub const MAX_AGENT_QUIET_SECS: u32 = 3600;
+pub const DEFAULT_AGENT_QUIET_SECS: u32 = 60;
 pub const DEFAULT_LIVE_PATTERN: &str = "-live-";
 /// Most entries kept from `broadcast.confirm_commands`.
 pub const MAX_CONFIRM_COMMANDS: usize = 100;
@@ -530,6 +535,15 @@ pub(crate) fn vpn_pattern_ok(pattern: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-' | b'*' | b'?'))
 }
 
+/// `notifications.agent_quiet_secs` within its limits: 0 (silence never counts) stays 0.
+pub(crate) fn clamp_agent_quiet_secs(secs: u32) -> u32 {
+    if secs == 0 {
+        0
+    } else {
+        secs.clamp(MIN_AGENT_QUIET_SECS, MAX_AGENT_QUIET_SECS)
+    }
+}
+
 /// A display name the meter can show: 1 to [`MAX_VPN_NAME_CHARS`] characters after trimming,
 /// none that is a control character or hides or reorders text.
 pub(crate) fn vpn_name_ok(name: &str) -> bool {
@@ -558,6 +572,10 @@ pub struct Notifications {
     /// waits for input, and the offer to resume it after a restart (see `agents.rs`). On by
     /// default; independent of `enabled`.
     pub agents: bool,
+    /// Silence alone makes an agent count as waiting after this many seconds (a question on its
+    /// screen is the main signal); 0: never, otherwise
+    /// `MIN_AGENT_QUIET_SECS..=MAX_AGENT_QUIET_SECS`.
+    pub agent_quiet_secs: u32,
 }
 
 impl Default for Notifications {
@@ -567,6 +585,7 @@ impl Default for Notifications {
             desktop: false,
             finished_after_secs: DEFAULT_FINISHED_AFTER_SECS,
             agents: true,
+            agent_quiet_secs: DEFAULT_AGENT_QUIET_SECS,
         }
     }
 }
@@ -1018,6 +1037,8 @@ impl Settings {
             .notifications
             .finished_after_secs
             .clamp(MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS);
+        self.notifications.agent_quiet_secs =
+            clamp_agent_quiet_secs(self.notifications.agent_quiet_secs);
         self.recording.keep_days = self.recording.keep_days.min(MAX_RECORDING_KEEP_DAYS);
         self.extras.dim_strength = self
             .extras
@@ -2020,6 +2041,18 @@ impl Reader<'_> {
             ("notifications", "agents") => {
                 self.out.notifications.agents =
                     self.boolean(&name, &value, base.notifications.agents);
+                true
+            }
+            ("notifications", "agent_quiet_secs") => {
+                self.out.notifications.agent_quiet_secs = match value {
+                    Value::Int(0) => 0,
+                    _ => self.int_in(
+                        &name,
+                        &value,
+                        (MIN_AGENT_QUIET_SECS, MAX_AGENT_QUIET_SECS),
+                        base.notifications.agent_quiet_secs,
+                    ),
+                };
                 true
             }
             ("notifications", "finished_after_secs") => {
@@ -3112,7 +3145,11 @@ pub fn serialize(settings: &Settings) -> String {
             .finished_after_secs
             .clamp(MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS)
     ));
-    out.push_str(&format!("agents = {}\n\n", notifications.agents));
+    out.push_str(&format!("agents = {}\n", notifications.agents));
+    out.push_str(&format!(
+        "agent_quiet_secs = {}\n\n",
+        clamp_agent_quiet_secs(notifications.agent_quiet_secs)
+    ));
 
     out.push_str("[recording]\n");
     out.push_str(&format!("folder = {}\n", quote(&settings.recording.folder)));
@@ -4262,6 +4299,7 @@ mod tests {
             desktop: true,
             finished_after_secs: 75,
             agents: false,
+            agent_quiet_secs: 0,
         };
         settings.recording.folder = "/home/me/Logs \"term\"".to_owned();
         settings
@@ -5422,6 +5460,7 @@ mod tests {
                 desktop: true,
                 finished_after_secs: 90,
                 agents: true,
+                agent_quiet_secs: 120,
             },
             ..Settings::default()
         };
@@ -5436,6 +5475,58 @@ mod tests {
         settings.notifications.finished_after_secs = 0;
         assert!(serialize(&settings).contains("finished_after_secs = 1\n"));
         assert_eq!(settings.clamped().notifications.finished_after_secs, 1);
+    }
+
+    #[test]
+    fn agent_quiet_secs_is_zero_or_within_its_limits() {
+        assert_eq!(
+            Settings::default().notifications.agent_quiet_secs,
+            DEFAULT_AGENT_QUIET_SECS
+        );
+        let report = parse("[notifications]\nagent_quiet_secs = 0\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert_eq!(report.settings.notifications.agent_quiet_secs, 0);
+        let report = parse("[notifications]\nagent_quiet_secs = 300\n");
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        assert_eq!(report.settings.notifications.agent_quiet_secs, 300);
+        // Too short or too long: limited, with a notice.
+        let report = parse("[notifications]\nagent_quiet_secs = 2\n");
+        assert_eq!(
+            report.settings.notifications.agent_quiet_secs,
+            MIN_AGENT_QUIET_SECS
+        );
+        assert_eq!(report.notices.len(), 1, "{:?}", report.notices);
+        assert!(report.notices[0].contains("notifications.agent_quiet_secs"));
+        let report = parse("[notifications]\nagent_quiet_secs = -5\n");
+        assert_eq!(
+            report.settings.notifications.agent_quiet_secs,
+            MIN_AGENT_QUIET_SECS
+        );
+        let report = parse("[notifications]\nagent_quiet_secs = 99999\n");
+        assert_eq!(
+            report.settings.notifications.agent_quiet_secs,
+            MAX_AGENT_QUIET_SECS
+        );
+        // A wrong type: the default.
+        let report = parse("[notifications]\nagent_quiet_secs = \"soon\"\n");
+        assert_eq!(
+            report.settings.notifications.agent_quiet_secs,
+            DEFAULT_AGENT_QUIET_SECS
+        );
+        assert_eq!(report.notices.len(), 1);
+        // Written and clamped values keep 0 and stay in range.
+        let mut settings = Settings::default();
+        settings.notifications.agent_quiet_secs = 0;
+        assert!(serialize(&settings).contains("agents = true\nagent_quiet_secs = 0\n"));
+        assert_eq!(settings.clone().clamped().notifications.agent_quiet_secs, 0);
+        settings.notifications.agent_quiet_secs = 3;
+        assert!(serialize(&settings).contains("agent_quiet_secs = 10\n"));
+        assert_eq!(
+            settings.clone().clamped().notifications.agent_quiet_secs,
+            10
+        );
+        settings.notifications.agent_quiet_secs = u32::MAX;
+        assert_eq!(settings.clamped().notifications.agent_quiet_secs, 3600);
     }
 
     #[test]

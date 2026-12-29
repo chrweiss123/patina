@@ -13,9 +13,13 @@ Switch it off with **Settings → Terminal → Notifications → Watch coding ag
 
 An agent counts as running while its program is the foreground program of a local shell
 (also when it is started through `node`, `bun` or `python`). It counts as **waiting** when
-its output has been quiet for about five seconds, or for a second while its bottom rows show
-a typical question ("Do you want to proceed?", "(y/n)", "[Y/n]", "❯ 1. Yes", "Allow …?",
-"Press Enter to continue"). What you type yourself is not counted as its work.
+its bottom rows show a typical question and its output has been quiet for a second ("Do you
+want to proceed?", "(y/n)", "[Y/n]", "❯ 1. Yes", "Allow …?", "Press Enter to continue",
+"Waiting for user confirmation"). That is the main signal.
+
+Silence alone counts only in addition, after a longer delay: **Also count silence as waiting
+after** (`[notifications] agent_quiet_secs`, default 60 seconds, 10 to 3600; 0 or **Off**:
+silence never counts). What you type yourself is not counted as its work.
 
 When it starts to wait:
 
@@ -63,5 +67,6 @@ Patina's own table:
 ## Limits
 
 - Agents inside an ssh session or tmux are not seen (only the local foreground program is).
-- "Quiet" is a guess: an agent that thinks for a long time without printing anything counts
-  as waiting.
+- The question list is short on purpose. An agent that asks in other words is only seen
+  through the silence delay; one that thinks longer than that without printing anything
+  counts as waiting.

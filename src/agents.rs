@@ -7,10 +7,12 @@
 //!
 //! * [`detect`]: the foreground program's command line against [`AGENTS`] (also through a
 //!   `node`/`bun`/`python` wrapper);
-//! * [`Tracker`]: working or waiting. Waiting means its output has been quiet for [`QUIET`]
-//!   after activity, or for [`PROMPT_QUIET`] while the bottom rows show a question
-//!   ([`waiting_prompt`]). Output right after the user typed in the pane (the echo) is no
-//!   activity. The output is untrusted: the result only drives a marker and a notice;
+//! * [`Tracker`]: working or waiting. The main signal is a typical question or approval prompt
+//!   in the bottom rows ([`waiting_prompt`]) once the output has been quiet for
+//!   [`PROMPT_QUIET`]. Silence alone counts only in addition, after a much longer delay that the
+//!   user sets (`[notifications] agent_quiet_secs`, see [`quiet_delay`]; 0: never). Output
+//!   right after the user typed in the pane (the echo) is no activity. The output is
+//!   untrusted: the result only drives a marker and a notice;
 //! * [`resume_offer`]: after a restart, a local pane that had a known agent in the foreground
 //!   gets the offer to resume it with the command of the table; it is typed only on a click.
 
@@ -196,7 +198,7 @@ fn clean_row(row: &str) -> String {
 
 /// One (lower-case, cleaned) row against the phrases.
 fn prompt_row(row: &str) -> bool {
-    const ANYWHERE: [&str; 8] = [
+    const ANYWHERE: [&str; 9] = [
         "(y/n)",
         "[y/n]",
         "(yes/no)",
@@ -205,6 +207,7 @@ fn prompt_row(row: &str) -> bool {
         "do you want to proceed?",
         "press enter to continue",
         "press enter to confirm",
+        "waiting for user confirmation",
     ];
     if ANYWHERE.iter().any(|phrase| row.contains(phrase)) {
         return true;
@@ -226,10 +229,21 @@ fn prompt_row(row: &str) -> bool {
             .any(|start| question.starts_with(start))
 }
 
-/// Output quiet this long after activity: the agent waits.
-pub const QUIET: Duration = Duration::from_secs(5);
 /// Output quiet this long while the bottom rows show a question: the agent waits.
 pub const PROMPT_QUIET: Duration = Duration::from_secs(1);
+
+/// The delay after which silence alone makes an agent wait, from `[notifications]
+/// agent_quiet_secs`: `None` for 0 (silence never counts). The config keeps the value at 0 or
+/// in `MIN_AGENT_QUIET_SECS..=MAX_AGENT_QUIET_SECS`; a smaller value here is raised to
+/// the minimum all the same, so silence never decides quickly.
+pub fn quiet_delay(secs: u32) -> Option<Duration> {
+    (secs > 0).then(|| {
+        Duration::from_secs(u64::from(secs.clamp(
+            crate::config::MIN_AGENT_QUIET_SECS,
+            crate::config::MAX_AGENT_QUIET_SECS,
+        )))
+    })
+}
 /// Output this soon after the user typed in the pane is the echo, not the agent's work.
 pub const ECHO: Duration = Duration::from_millis(800);
 
@@ -247,7 +261,12 @@ pub struct Tracker {
     state: State,
     /// When `state` began.
     since: Instant,
+    /// The agent's own last output (the echo of typing is not).
     last_output: Instant,
+    /// The last change of the screen (any output, also the echo).
+    last_change: Instant,
+    /// The bottom rows were read after `last_change`: reading them again tells nothing new.
+    screened: bool,
     last_typed: Option<Instant>,
 }
 
@@ -259,6 +278,8 @@ impl Tracker {
             state: State::Working,
             since: now,
             last_output: now,
+            last_change: now,
+            screened: false,
             last_typed: None,
         }
     }
@@ -280,6 +301,9 @@ impl Tracker {
     /// Output arrived at `now`. The echo of typed keys does not count. True when it went from
     /// waiting back to working.
     pub fn output(&mut self, now: Instant) -> bool {
+        // Whatever it is, the screen changed: the bottom rows are worth a new look.
+        self.last_change = now;
+        self.screened = false;
         if self
             .last_typed
             .is_some_and(|typed| now.saturating_duration_since(typed) < ECHO)
@@ -295,19 +319,29 @@ impl Tracker {
         false
     }
 
-    /// Whether a look at the bottom rows could change the state now (worth reading the screen).
+    /// Whether a look at the bottom rows could change the state now (worth reading the screen):
+    /// working, the screen has been still for [`PROMPT_QUIET`], and it was not read since it
+    /// last changed (an unchanged screen is read once, not on every tick).
     pub fn wants_screen(&self, now: Instant) -> bool {
         self.state == State::Working
-            && now.saturating_duration_since(self.last_output) >= PROMPT_QUIET
+            && !self.screened
+            && now.saturating_duration_since(self.last_change) >= PROMPT_QUIET
     }
 
-    /// Time passed (`prompt`: the bottom rows show a question). True when it just began to wait.
-    pub fn tick(&mut self, now: Instant, prompt: bool) -> bool {
+    /// Time passed. `prompt`: the bottom rows were read (see [`Self::wants_screen`]) and do
+    /// (`Some(true)`) or do not show a question; `None`: not read. `quiet`: the delay after
+    /// which silence alone counts ([`quiet_delay`]; `None`: never). True when it just began to
+    /// wait.
+    pub fn tick(&mut self, now: Instant, prompt: Option<bool>, quiet: Option<Duration>) -> bool {
         if self.state == State::Waiting {
             return false;
         }
-        let quiet = now.saturating_duration_since(self.last_output);
-        if quiet >= QUIET || (prompt && quiet >= PROMPT_QUIET) {
+        if prompt.is_some() {
+            self.screened = true;
+        }
+        let silent = now.saturating_duration_since(self.last_output);
+        let asks = prompt == Some(true) && silent >= PROMPT_QUIET;
+        if asks || quiet.is_some_and(|quiet| silent >= quiet) {
             self.state = State::Waiting;
             self.since = now;
             return true;
@@ -528,6 +562,7 @@ mod tests {
             "Allow execution of: 'ls'?",
             "Press Enter to continue",
             "  › 1. Yes, proceed\n    2. No",
+            "⠏ Waiting for user confirmation...",
         ] {
             assert!(waiting_prompt(screen), "{screen:?}");
         }
@@ -563,17 +598,27 @@ mod tests {
         by_program("claude").unwrap()
     }
 
+    /// The default delay of `[notifications] agent_quiet_secs`.
+    fn default_quiet() -> Option<Duration> {
+        quiet_delay(crate::config::DEFAULT_AGENT_QUIET_SECS)
+    }
+
     #[test]
-    fn quiet_output_makes_it_wait_and_output_makes_it_work() {
+    fn a_question_makes_it_wait_quickly_and_output_makes_it_work() {
         let t0 = Instant::now();
         let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let quiet = default_quiet();
         let mut tracker = Tracker::new(claude(), t0);
         assert_eq!(tracker.state(), State::Working);
-        assert!(!tracker.tick(at(4_900), false));
-        assert!(tracker.tick(at(5_000), false), "quiet for five seconds");
+        // Still printing: the screen is not read, a question does not count yet.
+        assert!(!tracker.wants_screen(at(500)));
+        assert!(!tracker.tick(at(500), None, quiet), "still printing");
+        assert!(tracker.wants_screen(at(1_000)));
+        assert!(tracker.tick(at(1_000), Some(true), quiet), "a question");
         assert_eq!(tracker.state(), State::Waiting);
-        assert_eq!(tracker.since(), at(5_000));
-        assert!(!tracker.tick(at(9_000), false), "told once");
+        assert_eq!(tracker.since(), at(1_000));
+        assert!(!tracker.wants_screen(at(2_000)), "already waiting");
+        assert!(!tracker.tick(at(9_000), Some(true), quiet), "told once");
         // The echo of typing is no work.
         tracker.typed(at(10_000));
         assert!(!tracker.output(at(10_100)));
@@ -583,23 +628,81 @@ mod tests {
         assert_eq!(tracker.state(), State::Working);
         assert_eq!(tracker.since(), at(12_000));
         assert!(!tracker.output(at(12_500)), "already working");
-        // Spinner output keeps it working.
-        for ms in (13_000..30_000).step_by(500) {
+        // Spinner output keeps it working, also for longer than the silence delay.
+        for ms in (13_000..130_000).step_by(500) {
             tracker.output(at(ms));
-            assert!(!tracker.tick(at(ms + 100), false));
+            assert!(!tracker.wants_screen(at(ms + 100)));
+            assert!(!tracker.tick(at(ms + 100), None, quiet));
         }
     }
 
     #[test]
-    fn a_question_makes_it_wait_sooner() {
+    fn silence_alone_counts_only_after_the_configured_delay() {
+        let t0 = Instant::now();
+        let at = |secs: u64| t0 + Duration::from_secs(secs);
+        let mut tracker = Tracker::new(claude(), t0);
+        let quiet = default_quiet();
+        assert_eq!(quiet, Some(Duration::from_secs(60)));
+        // The screen is read once after it went still, and shows no question.
+        assert!(tracker.wants_screen(at(1)));
+        assert!(!tracker.tick(at(1), Some(false), quiet));
+        // An unchanged screen is not read again.
+        assert!(!tracker.wants_screen(at(2)));
+        // Five seconds of silence are no longer enough, nor 59.
+        assert!(!tracker.tick(at(5), None, quiet));
+        assert!(!tracker.tick(at(59), None, quiet));
+        assert!(tracker.tick(at(60), None, quiet), "quiet for the delay");
+        assert_eq!(tracker.state(), State::Waiting);
+        // Another delay.
+        let mut tracker = Tracker::new(claude(), t0);
+        let quiet = quiet_delay(300);
+        assert!(!tracker.tick(at(299), None, quiet));
+        assert!(tracker.tick(at(300), None, quiet));
+    }
+
+    #[test]
+    fn zero_means_silence_never_counts_but_a_question_still_does() {
+        assert_eq!(quiet_delay(0), None);
+        let t0 = Instant::now();
+        let at = |secs: u64| t0 + Duration::from_secs(secs);
+        let mut tracker = Tracker::new(claude(), t0);
+        assert!(!tracker.tick(at(1), Some(false), None));
+        assert!(!tracker.tick(at(24 * 3600), None, None), "silent for a day");
+        assert_eq!(tracker.state(), State::Working);
+        // The question appears (new output changes the screen): read again, it waits.
+        tracker.output(at(24 * 3600 + 1));
+        assert!(!tracker.wants_screen(at(24 * 3600 + 1)));
+        assert!(tracker.wants_screen(at(24 * 3600 + 2)));
+        assert!(tracker.tick(at(24 * 3600 + 2), Some(true), None));
+    }
+
+    #[test]
+    fn a_question_that_arrives_with_the_echo_is_still_read() {
         let t0 = Instant::now();
         let at = |ms: u64| t0 + Duration::from_millis(ms);
         let mut tracker = Tracker::new(claude(), t0);
-        assert!(!tracker.wants_screen(at(500)));
-        assert!(!tracker.tick(at(500), true), "still printing");
-        assert!(tracker.wants_screen(at(1_000)));
-        assert!(tracker.tick(at(1_000), true));
-        assert!(!tracker.wants_screen(at(2_000)), "already waiting");
+        assert!(!tracker.tick(at(1_000), Some(false), None));
+        // The user presses Enter; the agent answers with a question inside the echo window.
+        tracker.typed(at(5_000));
+        assert!(!tracker.output(at(5_300)));
+        assert!(!tracker.wants_screen(at(5_800)), "the screen just changed");
+        assert!(tracker.wants_screen(at(6_300)));
+        assert!(tracker.tick(at(6_300), Some(true), None));
+    }
+
+    #[test]
+    fn the_silence_delay_is_never_short() {
+        use crate::config::{MAX_AGENT_QUIET_SECS, MIN_AGENT_QUIET_SECS};
+        assert_eq!(
+            quiet_delay(1),
+            Some(Duration::from_secs(MIN_AGENT_QUIET_SECS.into()))
+        );
+        assert_eq!(
+            quiet_delay(u32::MAX),
+            Some(Duration::from_secs(MAX_AGENT_QUIET_SECS.into()))
+        );
+        assert_eq!(quiet_delay(90), Some(Duration::from_secs(90)));
+        assert!(Duration::from_secs(MIN_AGENT_QUIET_SECS.into()) > PROMPT_QUIET * 5);
     }
 
     #[test]

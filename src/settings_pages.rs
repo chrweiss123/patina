@@ -2393,6 +2393,49 @@ fn notify_delay_row<'a>(settings: &Settings) -> Element<'a, Message> {
     )
 }
 
+/// The seconds of silence after which a coding agent counts as waiting: 0 (never) and round
+/// values within the limits.
+const AGENT_QUIET_STEPS: [u32; 15] = [
+    0, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600, 900, 1800, 3600,
+];
+
+/// The values the "−" and "+" buttons of the coding agents' silence delay lead to.
+pub(crate) fn agent_quiet_steps(secs: u32) -> (Option<u32>, Option<u32>) {
+    let down = AGENT_QUIET_STEPS
+        .iter()
+        .rev()
+        .find(|step| **step < secs)
+        .copied();
+    let up = AGENT_QUIET_STEPS.iter().find(|step| **step > secs).copied();
+    (down, up)
+}
+
+/// After how long silence alone makes a coding agent count as waiting (0: "Off").
+fn agent_quiet_row<'a>(settings: &Settings) -> Element<'a, Message> {
+    let secs = settings.notifications.agent_quiet_secs;
+    let (down, up) = agent_quiet_steps(secs);
+    let shown = if secs == 0 {
+        tr("Off").to_owned()
+    } else {
+        secs.to_string()
+    };
+    let delay = stepper(
+        stepper_value(shown, VALUE_WIDTH - 20.0),
+        (secs > 0).then_some("s"),
+        down.map(|value| Message::Set(Change::NotifyAgentQuietSecs(value))),
+        up.map(|value| Message::Set(Change::NotifyAgentQuietSecs(value))),
+        false,
+    );
+    setting(
+        tr("Also count silence as waiting after").to_owned(),
+        Some(
+            tr("A question or approval prompt at the bottom of the agent's screen is the main sign that it waits. Silence alone counts only after this time; Off: never.")
+                .to_owned(),
+        ),
+        delay,
+    )
+}
+
 fn notification_rows<'a>(settings: &'a Settings) -> Vec<Element<'a, Message>> {
     let mut rows = vec![setting(
         tr("Notify when long commands finish").to_owned(),
@@ -2421,6 +2464,8 @@ fn notification_rows<'a>(settings: &'a Settings) -> Vec<Element<'a, Message>> {
         ),
         switch(settings.notifications.agents, Change::NotifyAgents),
     ));
+    // Always shown, so the settings search can lead to it.
+    rows.push(agent_quiet_row(settings));
     rows
 }
 
@@ -2564,10 +2609,13 @@ mod tests {
     #[test]
     fn the_desktop_switch_is_shown_only_while_notices_are_on() {
         let mut settings = Settings::default();
-        // The delay is in the page's "Advanced" block; the coding agents' switch is always there.
-        assert_eq!(notification_rows(&settings).len(), 3);
+        // The delay is in the page's "Advanced" block; the coding agents' switch and their
+        // silence delay are always there.
+        assert_eq!(notification_rows(&settings).len(), 4);
         settings.notifications.enabled = false;
-        assert_eq!(notification_rows(&settings).len(), 2);
+        assert_eq!(notification_rows(&settings).len(), 3);
+        settings.notifications.agents = false;
+        assert_eq!(notification_rows(&settings).len(), 3);
         let applied = Change::NotifyDesktop(true).applied_to(&Settings::default());
         assert!(applied.notifications.desktop);
         assert!(!Settings::default().notifications.desktop);
@@ -2589,6 +2637,24 @@ mod tests {
             NOTIFY_STEPS[NOTIFY_STEPS.len() - 1],
             crate::config::MAX_FINISHED_AFTER_SECS
         );
+    }
+
+    #[test]
+    fn agent_silence_steps_through_off_and_round_values() {
+        use crate::config::{DEFAULT_AGENT_QUIET_SECS, MAX_AGENT_QUIET_SECS, MIN_AGENT_QUIET_SECS};
+        assert_eq!(agent_quiet_steps(0), (None, Some(MIN_AGENT_QUIET_SECS)));
+        assert_eq!(agent_quiet_steps(MIN_AGENT_QUIET_SECS), (Some(0), Some(15)));
+        assert_eq!(
+            agent_quiet_steps(DEFAULT_AGENT_QUIET_SECS),
+            (Some(45), Some(90))
+        );
+        assert_eq!(agent_quiet_steps(MAX_AGENT_QUIET_SECS), (Some(1800), None));
+        assert_eq!(agent_quiet_steps(70), (Some(60), Some(90)));
+        assert!(AGENT_QUIET_STEPS.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(AGENT_QUIET_STEPS.contains(&DEFAULT_AGENT_QUIET_SECS));
+        assert!(AGENT_QUIET_STEPS
+            .iter()
+            .all(|step| crate::config::clamp_agent_quiet_secs(*step) == *step));
     }
 
     #[test]
