@@ -25,6 +25,7 @@
 - [Host info](host-info.md)
 - [user@host in the prompt](user-host.md)
 - [Live hosts](live-hosts.md)
+- [Check profiles](check-profiles.md)
 - [SSH tunnels](tunnels.md)
 - [VPN for a pane](vpn.md)
 - [Remote access: pairing and devices](remote-devices.md)

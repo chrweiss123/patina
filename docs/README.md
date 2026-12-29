@@ -31,6 +31,7 @@ for writing plugins.
 - [Hosts](hosts.md): quick picker, host lists, host notes
 - [user@host in the prompt](user-host.md)
 - [Live hosts](live-hosts.md): marks and the confirmation of dangerous commands
+- [Check profiles](check-profiles.md): how the connection checks recognise a device and read its read-only commands; your own profiles
 - [SSH tunnels](tunnels.md): local, SOCKS and remote forwards, jump hosts, Reconnect
 - [VPN for a pane](vpn.md): one pane's shell reaches the network only through a WireGuard tunnel
 - [Remote access: pairing and devices](remote-devices.md): this device's keys, pairing with a code (on a relay or directly), trust levels, a security key per device, blocking devices, kept shells of a paired device

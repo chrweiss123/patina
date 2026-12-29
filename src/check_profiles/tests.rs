@@ -1692,3 +1692,44 @@ fn versions_are_cleaned() {
         assert_eq!(clean_version(bad), None, "{bad}");
     }
 }
+
+#[test]
+fn the_example_of_the_handbook_loads_and_works() {
+    let page = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/check-profiles.md"),
+    )
+    .unwrap();
+    let start = page.find("```toml\n").expect("example") + "```toml\n".len();
+    let example = &page[start..start + page[start..].find("```").unwrap()];
+    let (profiles, warnings, _dir) = load_dir(&[("acme.toml", example)]);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let probes = [(
+        "show version",
+        net("Acme OS Software, Version 4.1.2\nsw uptime is 3 hours\n"),
+    )];
+    assert_eq!(
+        detected(&profiles, &probes),
+        profile("acme-os", Some("4.1.2"))
+    );
+    let r = report(
+        &profiles,
+        "acme-os",
+        &[
+            (
+                "show interfaces brief",
+                net("Port   State    Link\nport1  enabled  up\nport2  enabled  down\n"),
+            ),
+            (
+                "show interfaces counters",
+                net("Interface port1\n 3 input errors, 200 output errors\nInterface port2\n 0 input errors, 0 output errors\n"),
+            ),
+            ("show system cpu", net("CPU utilization: 85.5%\n")),
+            ("show version", net("Acme OS Software, Version 4.1.2\nsw uptime is 3 hours\n")),
+        ],
+    );
+    assert_eq!(r.version.as_deref(), Some("4.1.2"));
+    expect(&r, "interfaces", Status::Bad, "1 found: port2");
+    expect(&r, "errors", Status::Warn, "port1: 203 errors");
+    expect(&r, "cpu", Status::Warn, "85.5 %");
+    expect(&r, "uptime", Status::Warn, "3 hours");
+}
