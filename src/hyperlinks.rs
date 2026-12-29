@@ -283,8 +283,8 @@ fn comparable(host: &str) -> Option<String> {
 
 /// [`decide`] for a link whose own cells show `text` inside the visible word `word` (see
 /// [`Span::word`]): a host claimed by either counts. Both are judged on their own, so text
-/// glued to the link can add a claim but never hide one (`x@` before `paypal.com` makes
-/// the word an e-mail address, which claims nothing).
+/// glued to the link can add a claim but never hide one (for a web link, `x@` before
+/// `paypal.com` makes the word an e-mail address, which claims nothing there).
 pub fn decide_in_word(text: &str, word: &str, uri: &str) -> Verdict {
     match decide(word, uri) {
         Verdict::Ask(why @ (Why::TextDiffers | Why::LongText | Why::Scheme)) => Verdict::Ask(why),
