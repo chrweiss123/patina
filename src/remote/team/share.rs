@@ -497,6 +497,28 @@ impl Run<'_, '_> {
         Ok(())
     }
 
+    /// Whether `member` was confirmed for `folder` before: it holds or held a key of the folder
+    /// that a trusted member wrapped, for an epoch a trusted member started. Only such members
+    /// get keys without a new "Confirm device" (rekeys, re-wraps after a new storage key) –
+    /// being trusted (paired, vouched) is not enough on its own.
+    fn confirmed_here(&mut self, folder: &FolderId, member: &MemberId) -> bool {
+        let trust = self.trust();
+        let Some(f) = self
+            .slot
+            .ledger
+            .as_ref()
+            .and_then(|l| l.state().folder(folder))
+        else {
+            return false;
+        };
+        trust.contains(member)
+            && f.wrapped_by.iter().any(|((epoch, recipient), wrapper)| {
+                recipient == member
+                    && trust.contains(wrapper)
+                    && f.started_by.get(epoch).is_some_and(|s| trust.contains(s))
+            })
+    }
+
     /// Wraps the current key again for trusted members that held it already but published a
     /// new storage key since (no new recipients), where this device manages.
     fn rewrap_holders(&mut self, folder: FolderId) -> Result<()> {
@@ -525,6 +547,10 @@ impl Run<'_, '_> {
                     && state.status_of(m) == Some(Status::Active)
             })
             .collect();
+        let again: Vec<MemberId> = again
+            .into_iter()
+            .filter(|m| self.confirmed_here(&folder, m))
+            .collect();
         if again.is_empty() || self.key(&folder, epoch).is_none() {
             return Ok(());
         }
@@ -535,15 +561,17 @@ impl Run<'_, '_> {
     }
 
     /// A new key (epoch + 1): for this device first, then for the trusted readers that held
-    /// the previous epoch (and `extra`, a member just confirmed) – nobody else: a new
-    /// recipient needs "Confirm device", whatever its role.
+    /// the previous epoch and were confirmed for this folder before ([`Self::confirmed_here`]),
+    /// and `extra`, a member just confirmed – nobody else: a new recipient needs "Confirm
+    /// device", whatever its role, and also when it is trusted already.
     fn rekey(&mut self, folder: FolderId, extra: Option<MemberId>) -> Result<()> {
         let trust = self.trust();
         let state = self.state()?;
         let me = self.me();
         let old = state.current_epoch(&folder).ok_or(ShareError::NoKey)?;
         let new = old + 1;
-        let mut readers: Vec<MemberId> = state
+        let relay_fp = *state.relay_fp();
+        let readers: Vec<MemberId> = state
             .readers_of(&folder)
             .into_iter()
             .filter(|m| {
@@ -553,6 +581,10 @@ impl Run<'_, '_> {
                         || (trust.contains(m)
                             && (state.held(&folder, old, m) || Some(*m) == extra)))
             })
+            .collect();
+        let mut readers: Vec<MemberId> = readers
+            .into_iter()
+            .filter(|m| *m == me || Some(*m) == extra || self.confirmed_here(&folder, m))
             .collect();
         readers.sort_by_key(|m| *m != me);
         if readers.first() != Some(&me) {
@@ -568,7 +600,7 @@ impl Run<'_, '_> {
         // split the folder). The key is kept only once its epoch is in the log.
         let mut start = self.wrap(&key, folder, new, first)?;
         if let Action::FolderKey { commit, .. } = &mut start {
-            *commit = Some(crypto::key_commitment(&key, state.relay_fp(), &folder, new));
+            *commit = Some(crypto::key_commitment(&key, &relay_fp, &folder, new));
         }
         if !self.act_if(start, |s| s.current_epoch(&folder) == Some(old))? {
             return Ok(());
