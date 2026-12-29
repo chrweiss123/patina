@@ -955,13 +955,18 @@ impl Run<'_, '_> {
                 Some(b) => b,
                 None => (*patina_relay::codes::random::<16>(), 0),
             };
+            // A version at the end of the range (only a writer could have stored it) has no
+            // successor: the relay would refuse any.
+            let version = base_version
+                .checked_add(1)
+                .ok_or(ShareError::Team(Problem::Protocol))?;
             let envelope = Envelope::seal(
                 self.ctx.access_key,
                 &key,
                 &relay_fp,
                 folder,
                 object,
-                base_version + 1,
+                version,
                 epoch,
                 plaintext,
             )
