@@ -989,6 +989,7 @@ fn natural_width(node: &Node) -> f32 {
             .sum(),
         Kind::Icon { size, .. } => icon_size(*size),
         Kind::Since { .. } => dim::scaled(48.0),
+        Kind::Spacer => 0.0,
         _ => dim::scaled(120.0),
     }
 }
@@ -1147,6 +1148,11 @@ fn fills(state: &LayoutState, item: Option<(&str, &str)>, node: &Node) -> bool {
     }
 }
 
+/// Whether `node` is a spacer that pushes (a `fill` or `{"fill": n}` width).
+fn fill_spacer(node: &Node) -> bool {
+    matches!(node.kind, Kind::Spacer) && matches!(node.size.width, layout::Length::Fill(_))
+}
+
 /// Whether nodes of `kind` fill the width by default.
 fn wide_by_default(kind: &Kind) -> bool {
     matches!(
@@ -1211,17 +1217,37 @@ fn node_view<'a, M: Clone + 'a, H: Host<'a, M>>(
                 room: cx.room / stack.children.len().max(1) as f32,
                 ..cx
             };
-            let line = row(stack.children.iter().map(|child| node_view(row_cx, child)))
-                .spacing(dim::scaled(stack.spacing))
-                .align_y(alignment(stack.align))
-                .width(width)
-                .height(height);
-            let line: Element<'a, M> = if *wrap {
-                line.wrap()
-                    .vertical_spacing(dim::scaled(stack.spacing))
-                    .into()
-            } else {
-                line.into()
+            let spacing = dim::scaled(stack.spacing);
+            let align = alignment(stack.align);
+            let line_of = |children: &'a [Node]| {
+                row(children.iter().map(|child| node_view(row_cx, child)))
+                    .spacing(spacing)
+                    .align_y(align)
+            };
+            let line: Element<'a, M> = match stack.children.iter().position(fill_spacer) {
+                // A fill spacer in a wrapping row: what comes before it wraps in the room the
+                // part after it leaves, the part after it stays at the end of the line (iced's
+                // wrapping row would give the spacer a whole line of its own).
+                Some(at) if *wrap => {
+                    let (start, end) = (&stack.children[..at], &stack.children[at + 1..]);
+                    let start = line_of(start)
+                        .width(Length::Fill)
+                        .wrap()
+                        .vertical_spacing(spacing);
+                    row![start, line_of(end)]
+                        .spacing(spacing)
+                        .align_y(align)
+                        .width(width)
+                        .height(height)
+                        .into()
+                }
+                _ if *wrap => line_of(&stack.children)
+                    .width(width)
+                    .height(height)
+                    .wrap()
+                    .vertical_spacing(spacing)
+                    .into(),
+                _ => line_of(&stack.children).width(width).height(height).into(),
             };
             framed(line, stack, width, height)
         }
@@ -1317,8 +1343,7 @@ fn node_view<'a, M: Clone + 'a, H: Host<'a, M>>(
         Kind::Separator => separator(cx.in_row),
         Kind::Text(content) => text_view(content, width),
         Kind::Badge { text: label, color } => {
-            let badge = overlay::chip(label.as_str(), color_pill(*color));
-            clickable(&cx, badge, node.id.as_deref())
+            clickable(&cx, badge_view(label, *color, width), node.id.as_deref())
         }
         Kind::Chip {
             label,
@@ -1334,6 +1359,7 @@ fn node_view<'a, M: Clone + 'a, H: Host<'a, M>>(
             *active,
             *dashed,
             *removable,
+            width,
         ),
         Kind::Tile {
             label,
@@ -1747,6 +1773,24 @@ fn spans_widget<'a, M: 'a>(
         .into()
 }
 
+/// A badge: a pill as wide as its text, or as `width` (pixels, a share) with the text centred.
+fn badge_view<'a, M: 'a>(label: &'a str, color: Color, width: Length) -> Element<'a, M> {
+    if width == Length::Shrink {
+        return overlay::chip(label, color_pill(color));
+    }
+    let label = text(label)
+        .size(dim::font_small())
+        .font(fonts::UI_MEDIUM)
+        .wrapping(text::Wrapping::None);
+    container(label)
+        .padding([dim::space_xs(), dim::scaled(10.0)])
+        .width(width)
+        .align_x(Alignment::Center)
+        .clip(true)
+        .style(theme::pill_style(color_pill(color)))
+        .into()
+}
+
 #[allow(clippy::too_many_arguments, reason = "the keys of one chip")]
 fn chip_view<'a, M: Clone + 'a, H>(
     cx: &Cx<'a, M, H>,
@@ -1756,6 +1800,7 @@ fn chip_view<'a, M: Clone + 'a, H>(
     active: bool,
     dashed: bool,
     removable: bool,
+    width: Length,
 ) -> Element<'a, M> {
     let t = theme::tokens();
     let (soft, strong) = theme::pill_colors(color_pill(color));
@@ -1786,6 +1831,8 @@ fn chip_view<'a, M: Clone + 'a, H>(
     }
     button(content)
         .padding([dim::space_xs(), dim::scaled(10.0)])
+        .width(width)
+        .clip(true)
         .on_press_maybe(id.map(|id| cx.send(LayoutMsg::Click(cx.slot(id)))))
         .style(move |_, status| {
             let t = theme::tokens();
@@ -1859,12 +1906,32 @@ fn tile_view<'a, M: Clone + 'a, H>(
     if color != Color::Default {
         head = head.push(dot(theme::with_alpha(color_text(color), alpha)));
     }
-    head = head.push(
-        text(label)
+    let faint = theme::with_alpha(t.text_tertiary, alpha);
+    let caption = move |shown: String| {
+        text(shown)
             .size(dim::font_small())
-            .color(theme::with_alpha(t.text_tertiary, alpha))
-            .wrapping(text::Wrapping::None),
-    );
+            .color(faint)
+            .wrapping(text::Wrapping::None)
+    };
+    // A tile as wide as its label shows it whole; a narrower one cuts it with "…" where the
+    // room ends (masked first, so a cut never shows a part of a host name).
+    head = if width == Length::Shrink {
+        head.push(caption(label.to_owned()))
+    } else {
+        let masked = present_view::shown(label).into_owned();
+        head.push(
+            responsive(move |size| {
+                caption(crate::titlebar::fit_title(
+                    &masked,
+                    size.width,
+                    dim::font_small(),
+                ))
+                .into()
+            })
+            .width(Length::Fill)
+            .height(Length::Shrink),
+        )
+    };
     let body = column![
         head,
         text(value)
@@ -2020,17 +2087,23 @@ fn local_time(unix: i64) -> String {
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}")
 }
 
+/// The age after its prefix, with a space between them: the text check trims the space a
+/// plugin ends its prefix with ("· updated ").
+fn with_prefix(prefix: Option<&str>, shown: String) -> String {
+    match prefix {
+        Some(prefix) if prefix.ends_with(char::is_whitespace) => format!("{prefix}{shown}"),
+        Some(prefix) if !prefix.is_empty() => format!("{prefix} {shown}"),
+        _ => shown,
+    }
+}
+
 fn since_view<'a, M: 'a, H>(
     cx: &Cx<'a, M, H>,
     at: i64,
     prefix: Option<&'a str>,
     style: &Style,
 ) -> Element<'a, M> {
-    let shown = age(cx.now.saturating_sub(at), cx.lang);
-    let shown = match prefix {
-        Some(prefix) => format!("{prefix}{shown}"),
-        None => shown,
-    };
+    let shown = with_prefix(prefix, age(cx.now.saturating_sub(at), cx.lang));
     let label = text(shown)
         .size(font_size(style))
         .font(font_of(style))
@@ -2130,7 +2203,13 @@ fn select_view<'a, M: Clone + 'a, H>(
         ))
     })
     .placeholder(present_view::shown(placeholder.unwrap_or_default()).into_owned())
-    .width(Length::Fill)
+    // As wide as its widest option where the node is `content` wide (a filling pick list in a
+    // shrinking container collapses to its padding), else filling the node's width.
+    .width(if width == Length::Shrink {
+        Length::Shrink
+    } else {
+        Length::Fill
+    })
     .text_size(dim::font_ui())
     .padding([dim::scaled(7.0), dim::space_l()])
     .style(crate::settings_pages::pick_style)
@@ -2298,7 +2377,10 @@ fn list_view<'a, M: Clone + 'a, H: Host<'a, M>>(
         (state.offset, state.view_height())
     });
     let spacing = dim::scaled(list.spacing);
-    let room = cx.room;
+    // The items leave room for the scrollbar at their right (it would cover their ends).
+    let bar = theme::scrollbar_width();
+    let room = cx.room - bar;
+    let cx = Cx { room, ..cx };
     // Looked up once: a long list asks for every item's height on every frame.
     let opened = open_items(cx.state, id, list);
     let open = |index: usize| opened.binary_search(&index).is_ok();
@@ -2327,7 +2409,13 @@ fn list_view<'a, M: Clone + 'a, H: Host<'a, M>>(
     let wrap = cx.wrap;
     let list_id = id.to_owned();
     let keys = list_child_keys(id, list, first, last);
-    let items = crate::keyed_state::keyed(keys, column(parts).width(Length::Fill));
+    let items = crate::keyed_state::keyed(
+        keys,
+        column(parts).width(Length::Fill).padding(Padding {
+            right: bar,
+            ..Padding::ZERO
+        }),
+    );
     let scroll = scrollable(items)
         .id(list_scroll_id(&cx.state.scope, id))
         .direction(theme::scroll_vertical())

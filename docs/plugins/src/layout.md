@@ -46,7 +46,7 @@ Every node is an object with `type`. On every node:
 
 | type | keys |
 |---|---|
-| `row` | `children`, `spacing` (0-64, default 8), `padding`, `align` (vertical: `start`, `center` (default), `end`), `wrap` (children flow onto further lines when the room runs out), `frame` |
+| `row` | `children`, `spacing` (0-64, default 8), `padding`, `align` (vertical: `start`, `center` (default), `end`), `wrap` (children flow onto further lines when the room runs out; with a `fill` spacer, what comes after it stays at the end of the line and the part before it flows), `frame` |
 | `column` | `children`, `spacing` (default 8), `padding`, `align` (horizontal, default `start`), `frame` |
 | `grid` | `children` (cells row by row), `columns` (1-12, default 2), `min_column_width` (40-1200: fewer columns when narrower), `spacing`, `frame` |
 | `scroll` | `child` (one node), scrolled vertically |
@@ -68,7 +68,7 @@ Every node is an object with `type`. On every node:
 | `tile` | `label`, `value` (shown large), `color` (a dot before the label), `active`, `dim` | `click` with an `id` |
 | `icon` | `name`, `color`, `size` (`small`, `normal`, `large`) | – |
 | `button` | `label` (may be left out with an `icon`), `icon`, `style` (`secondary`, `primary`, `danger`), `color`, `variant` (`solid`, `soft`, `ghost`), `disabled` | `click` |
-| `since` | `at` (Unix seconds), `prefix`, and `bold`, `dim`, `small`, `color` | – |
+| `since` | `at` (Unix seconds), `prefix` (a space follows it), and `bold`, `dim`, `small`, `color` | – |
 | `input` | `value`, `placeholder`, `icon`, `debounce_ms` (0-5000, default 300) | `change` |
 | `select` | `options` (1-1000 of `{"value", "label", "color"}`), `value`, `placeholder` | `change` |
 | `multi` | `options`, `value` (a list of option values; with `"tristate": true` an object `{"value": "on" or "off"}`, missing ones neutral); shown as a chip group | `change` |

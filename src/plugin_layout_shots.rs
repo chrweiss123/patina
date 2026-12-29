@@ -3,10 +3,10 @@
 //! same answer with the first item open) is what the alarm-list example sends for its 40
 //! invented alarms (a test in the example keeps the files current). Here the answer goes
 //! through the real parser (API 5) into a plugin sidebar of an [`App`] with the sidebar width
-//! set through the width state, and into a pane, and is laid out at 340, 560 and 900 px:
-//! nothing is laid out past the body, the tiles stay in one row, the grid of an open item has
-//! its columns, and the list builds only what is in view. API 3 and 4 trees are laid out at the
-//! same widths (regression).
+//! set through the width state (360, the example's least, 560 and 900 px), and into a pane
+//! (340, 560 and 900 px), and is laid out: nothing is laid out past the body, the tiles stay
+//! in one row, the grid of an open item has its columns, and the list builds only what is in
+//! view. API 3 and 4 trees are laid out at 340, 560 and 900 px (regression).
 //!
 //! The ignored test `shots` draws whole windows with the software renderer into PNG files in
 //! the folder named by `PATINA_SCREENS_DIR`, for looking at.
@@ -31,6 +31,8 @@ const OPEN: &str = include_str!("../testdata/plugins/alarm-list-layout-open.json
 const PLUGIN: &str = "alarm-list";
 const PANEL: &str = "alarms";
 const WIDTHS: [f32; 3] = [340.0, 560.0, 900.0];
+/// The example's sidebar is at least 360 px wide (its manifest's `min_width`).
+const SIDEBAR_WIDTHS: [f32; 3] = [360.0, 560.0, 900.0];
 const WINDOW: Size = Size::new(1440.0, 900.0);
 
 /// Never answers by itself: the tests hand the answers in.
@@ -262,12 +264,28 @@ const FIELDS: [&str; 6] = [
     "Since",
 ];
 
+/// The bounds of the texts that show tile label `label`, whole or cut with "…".
+fn tile_labels(seen: &Seen, label: &str) -> Vec<Rectangle> {
+    seen.shown
+        .iter()
+        .filter(|shown| {
+            shown.text.as_deref().is_some_and(|text| {
+                text == label
+                    || text
+                        .strip_suffix('…')
+                        .is_some_and(|cut| label.starts_with(cut))
+            })
+        })
+        .map(|shown| shown.bounds)
+        .collect()
+}
+
 /// The tiles: once each, inside the body; with `one_row` on one line from left to right.
 fn tiles(seen: &Seen, one_row: bool, what: &str) {
     let tiles: Vec<Rectangle> = TILES
         .iter()
         .map(|label| {
-            let found = seen.texts(label);
+            let found = tile_labels(seen, label);
             assert_eq!(found.len(), 1, "{what}: tile {label}: {found:?}");
             found[0]
         })
@@ -342,7 +360,7 @@ fn scrolled(app: &mut App, offset: u32, height: f32) {
 
 #[test]
 fn the_example_sidebar_lays_out_inside_its_body_at_every_width() {
-    for sidebar in WIDTHS {
+    for sidebar in SIDEBAR_WIDTHS {
         let what = format!("sidebar {sidebar}");
         let mut app = sidebar_showing(&fixture(CLOSED), sidebar);
         let (seen, size) = sidebar_body(&app);
@@ -373,32 +391,20 @@ fn the_example_sidebar_lays_out_inside_its_body_at_every_width() {
                 "{what}: {shown:?}"
             );
         }
-        assert_eq!(window.texts("Emergency").len(), 1, "{what}");
+        assert_eq!(tile_labels(&window, "Emergency").len(), 1, "{what}");
     }
 }
 
 #[test]
 fn an_open_item_shows_its_fields_in_three_columns_where_they_fit() {
-    for sidebar in WIDTHS {
-        let what = format!("sidebar {sidebar}");
-        let app = sidebar_showing(&fixture(OPEN), sidebar);
-        let (seen, size) = sidebar_body(&app);
-        inside(&seen, Rectangle::with_size(size), &what);
-        // The example's grid asks for 3 columns and no minimum width: 3 at every width.
-        assert_eq!(field_columns(&seen, &what), 3, "{what}");
-        for button in ["Connect", "Insert host", "All fields"] {
-            assert_eq!(seen.texts(button).len(), 1, "{what}: {button}");
-        }
-        only_visible_items(&seen, &sidebar_open(&app).scope, &what);
-    }
-
-    // With a minimum column width the narrow sidebar takes fewer columns.
-    let mut value = fixture(OPEN);
-    let grid = &mut value["layout"]["children"][4]["items"][0]["expand"]["children"][0];
+    // The example's grid asks for 3 columns of at least 140 px: 3 where they fit, fewer in the
+    // narrow sidebar.
+    let value = fixture(OPEN);
+    let grid = &value["layout"]["children"][4]["items"][0]["expand"]["children"][0];
     assert_eq!(grid["type"], "grid");
-    grid["min_column_width"] = json!(140);
-    for sidebar in WIDTHS {
-        let what = format!("sidebar {sidebar}, min_column_width 140");
+    assert_eq!(grid["min_column_width"], 140);
+    for sidebar in SIDEBAR_WIDTHS {
+        let what = format!("sidebar {sidebar}");
         let app = sidebar_showing(&value, sidebar);
         let (seen, size) = sidebar_body(&app);
         inside(&seen, Rectangle::with_size(size), &what);
@@ -408,7 +414,41 @@ fn an_open_item_shows_its_fields_in_three_columns_where_they_fit() {
         } else {
             assert!((1..3).contains(&columns), "{what}: {columns}");
         }
+        for button in ["Connect", "Insert host", "All fields"] {
+            assert_eq!(seen.texts(button).len(), 1, "{what}: {button}");
+        }
+        only_visible_items(&seen, &sidebar_open(&app).scope, &what);
     }
+
+    // Without the minimum width: 3 columns at every width.
+    let mut value = fixture(OPEN);
+    let grid = &mut value["layout"]["children"][4]["items"][0]["expand"]["children"][0];
+    grid.as_object_mut().unwrap().remove("min_column_width");
+    for sidebar in SIDEBAR_WIDTHS {
+        let what = format!("sidebar {sidebar}, no min_column_width");
+        let app = sidebar_showing(&value, sidebar);
+        let (seen, size) = sidebar_body(&app);
+        inside(&seen, Rectangle::with_size(size), &what);
+        assert_eq!(field_columns(&seen, &what), 3, "{what}");
+    }
+}
+
+/// The example's header row and its texts: the age keeps the space after its prefix, and the
+/// row starts with the count (the title is the sidebar's).
+#[test]
+fn the_example_header_says_how_old_the_list_is() {
+    let app = sidebar_showing(&fixture(CLOSED), SIDEBAR_WIDTHS[0]);
+    let (seen, _) = sidebar_body(&app);
+    assert!(seen.texts("Alarms").is_empty(), "no second title");
+    assert_eq!(seen.texts("40 of 40").len(), 1);
+    let ages: Vec<&str> = seen
+        .shown
+        .iter()
+        .filter_map(|shown| shown.text.as_deref())
+        .filter(|text| text.starts_with("· updated"))
+        .collect();
+    assert_eq!(ages.len(), 1, "{ages:?}");
+    assert!(ages[0].starts_with("· updated "), "{ages:?}");
 }
 
 #[test]
@@ -423,7 +463,12 @@ fn the_example_as_a_pane_lays_out_inside_its_room() {
             inside(&seen, Rectangle::with_size(size), &what);
             tiles(&seen, width >= 560.0, &what);
             if unfolded {
-                assert_eq!(field_columns(&seen, &what), 3, "{what}");
+                let columns = field_columns(&seen, &what);
+                if width >= 560.0 {
+                    assert_eq!(columns, 3, "{what}");
+                } else {
+                    assert!((1..3).contains(&columns), "{what}: {columns}");
+                }
             }
             only_visible_items(&seen, &open.scope, &what);
         }
@@ -435,7 +480,11 @@ fn the_example_as_a_pane_lays_out_inside_its_room() {
                 Rectangle::with_size(window),
                 &format!("window {window:?}"),
             );
-            assert_eq!(seen.texts("Emergency").len(), 1, "window {window:?}");
+            assert_eq!(
+                tile_labels(&seen, "Emergency").len(),
+                1,
+                "window {window:?}"
+            );
         }
     }
 }
@@ -608,7 +657,7 @@ fn shots() {
     };
     let dir = std::path::PathBuf::from(dir);
     std::fs::create_dir_all(&dir).unwrap();
-    for sidebar in [340.0, 560.0] {
+    for sidebar in [SIDEBAR_WIDTHS[0], 560.0] {
         let app = sidebar_showing(&fixture(CLOSED), sidebar);
         terminal_lines(&app);
         shot(&app, WINDOW, &dir, &format!("sidebar-{sidebar}"));
