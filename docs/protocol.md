@@ -512,7 +512,9 @@ what the rules forbid):
 - Folders: root folders by Admins, subfolders and renames with `MANAGE` on the parent / the
   folder; at most 4096 folders, depth 32. Effective rights: Admin all; not Active none; else the
   explicit entry of the nearest folder on the way up. A `Rights` change needs `MANAGE` on the
-  folder, and on every folder below, whatever the member gains must be held by the actor there.
+  folder, and on every folder below, whatever the member gains must be held by the actor there;
+  only Admins change the rights of someone who manages that level already (`MANAGE` on the
+  parent, or on the root folder itself). Renames seal the name with the current key.
 - `FolderKey` needs `MANAGE`; the recipient must be Active, have `READ` and a published
   `StorageKey`. Its epoch is the current one (a new reader), current + 1 (a new key), or older
   (history for a new reader).

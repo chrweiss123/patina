@@ -717,8 +717,20 @@ fn folders_and_rights_inherit_and_override() {
     t.act(&a, rights(SUB, &b, None)).unwrap();
     assert_eq!(t.state.effective_rights(&id(&b), &SUBSUB), Rights::MANAGE);
     assert_eq!(t.act(&a, rights(SUB, &b, None)), Err(TeamError::NoChange));
-    // Renaming keeps the parent.
+    // Renaming keeps the parent and uses the current epoch.
     t.act(&b, folder(SUB, Some(ROOT))).unwrap();
+    assert_eq!(
+        t.act(
+            &b,
+            Action::Folder {
+                id: SUB,
+                parent: Some(ROOT),
+                epoch: 1,
+                name_sealed: vec![0; SEALED_NAME_LEN],
+            }
+        ),
+        Err(TeamError::BadEpoch)
+    );
     assert_eq!(t.act(&b, folder(SUB, None)), Err(TeamError::FolderExists));
     // New folders start at epoch 0.
     assert_eq!(
@@ -772,11 +784,49 @@ fn no_privilege_escalation_through_rights() {
         t.act(&b, rights(ROOT, &c, Some(Rights::MANAGE))),
         Err(TeamError::NotAuthorized)
     );
-    // A member cannot touch folders it has no MANAGE on.
+    // A blocked member cannot act at all.
     assert_eq!(
         t.act(&c, folder([4; 16], Some(ROOT))),
         Err(TeamError::NotActive)
     );
+}
+
+#[test]
+fn managers_cannot_lock_out_peers_or_superiors() {
+    let (mut t, a, b, c) = team3();
+    t.act(&a, folder(ROOT, None)).unwrap();
+    t.act(&a, folder(SUB, Some(ROOT))).unwrap();
+    t.act(&a, rights(ROOT, &b, Some(Rights::MANAGE))).unwrap();
+    t.act(&a, rights(ROOT, &c, Some(Rights::MANAGE))).unwrap();
+    // Peers on ROOT: neither restricts the other, on ROOT or below.
+    assert_eq!(
+        t.act(&b, rights(ROOT, &c, Some(Rights::READ))),
+        Err(TeamError::NotAuthorized)
+    );
+    assert_eq!(
+        t.act(&b, rights(SUB, &c, Some(Rights::NONE))),
+        Err(TeamError::NotAuthorized)
+    );
+    // Nobody but an Admin touches an Admin's entries.
+    assert_eq!(
+        t.act(&b, rights(SUB, &a, Some(Rights::NONE))),
+        Err(TeamError::NotAuthorized)
+    );
+    // A manager of ROOT may restrict somebody who manages only SUB.
+    let d = key();
+    t.act(
+        &a,
+        Action::Approve {
+            member: id(&d),
+            name: "dave".into(),
+        },
+    )
+    .unwrap();
+    t.act(&b, rights(SUB, &d, Some(Rights::MANAGE))).unwrap();
+    t.act(&b, rights(SUB, &d, Some(Rights::READ))).unwrap();
+    // Lowering one's own rights is fine; the Admin may restrict anyone.
+    t.act(&c, rights(SUB, &c, Some(Rights::WRITE))).unwrap();
+    t.act(&a, rights(ROOT, &b, Some(Rights::READ))).unwrap();
 }
 
 #[test]

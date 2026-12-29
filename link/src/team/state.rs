@@ -435,14 +435,18 @@ impl State {
                 id, parent, epoch, ..
             } => {
                 if let Some(existing) = self.folders.get(id) {
-                    // Rename: same parent, MANAGE on the folder, a key epoch that exists.
+                    // Rename: same parent, MANAGE on the folder, sealed with the current key
+                    // (never with one a former reader still holds).
                     if existing.parent != *parent {
                         return Err(FolderExists);
                     }
                     if !self.effective_rights(actor, id).contains(Rights::MANAGE) {
                         return Err(NotAuthorized);
                     }
-                    if *epoch > existing.epoch {
+                    if existing.needs_rekey {
+                        return Err(NeedsRekey);
+                    }
+                    if *epoch != existing.epoch {
                         return Err(BadEpoch);
                     }
                     return Ok(());
@@ -481,9 +485,23 @@ impl State {
                 {
                     return Err(NotAuthorized);
                 }
-                target(member)?;
+                let t = target(member)?;
                 if f.rights.get(member).copied() == *rights {
                     return Err(NoChange);
+                }
+                // Nobody but an Admin changes the rights of someone who manages this level
+                // already (MANAGE on the parent, or on a root folder itself): no locking out
+                // of peers or superiors. Lowering one's own rights is always allowed.
+                if !admin && member != actor {
+                    let level = f.parent.as_ref().unwrap_or(folder);
+                    let held = if t.role == Role::Admin {
+                        Rights::MANAGE
+                    } else {
+                        self.path_rights(member, level, None)
+                    };
+                    if held.contains(Rights::MANAGE) {
+                        return Err(NotAuthorized);
+                    }
                 }
                 // Nobody grants more than they hold: on every folder of the subtree, whatever
                 // the member's explicit rights gain must be held by the actor there. (Explicit
