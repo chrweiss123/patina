@@ -463,8 +463,8 @@ fn member_label(snap: &Snapshot, m: &MemberRow, i: usize) -> String {
     }
     parts.push(shown_id(&m.short));
     // The trust state ("this device" is said already).
-    if let Some(trust) = snap.trust.get(&m.id).filter(|_| !m.me) {
-        parts.push(super::trust_page::label(trust));
+    if let Some(trust) = snap.trust.as_ref().filter(|_| !m.me) {
+        parts.push(super::trust_page::label(&trust.of(&m.id)));
     }
     parts.push(role_name(m.role).to_owned());
     if m.status == Status::Blocked {

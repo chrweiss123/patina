@@ -21,8 +21,9 @@
 //!   `State::wrapped_key`,
 //! - changes (folders, rights, folder keys): [`ledger::act`] with the `Action`,
 //! - other requests (List/Get/Put/Delete) go over the same [`transport::Transport`]; check
-//!   envelopes with `State::check_envelope` before `Envelope::open`, and never wrap folder keys
-//!   automatically for Admins made by code (`Member::admin_by_code`).
+//!   envelopes with `State::check_envelope` before `Envelope::open`, and hand out, take and
+//!   trust folder keys only along this device's end-to-end trust set ([`trust`]) – the
+//!   relay's roles never count.
 
 pub mod app;
 pub mod cache;
@@ -33,6 +34,7 @@ pub mod share;
 pub mod share_app;
 pub mod share_page;
 pub mod transport;
+pub mod trust;
 pub mod trust_page;
 pub mod view;
 

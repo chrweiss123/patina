@@ -24,16 +24,19 @@
 //! ([`verify_chain_pinned`]) so a shortened or forked log fails. A removed member keeps what it
 //! already decrypted and old folder keys; it cannot read anything written after the rekey.
 //!
-//! **The operator and folder keys.** An Admin made with an admin code (`AdminByCode`) has
-//! READ everywhere by the rules, but it holds no folder key: only a member who has the key can
-//! wrap it. [`State::missing_keys`] never lists such Admins, so clients must not hand them keys
-//! without a person confirming (they are flagged in [`Member::admin_by_code`]). Otherwise the
-//! operator could make himself Admin and collect every folder key.
+//! **The operator and folder keys.** Roles at the relay never decide who gets a folder key:
+//! the operator can always make a device Admin (`AdminByCode`, flagged in
+//! [`Member::admin_by_code`]) or bring in devices of its own. Clients hand keys only to, take
+//! keys only from, and trust objects only of members in their own trust set ([`trust`]):
+//! itself, members bound to its paired Own/Trusted devices (`Bind`), and members confirmed by
+//! those (`Vouch`). A new recipient gets a key only after a person on a trusted device clicked
+//! "Confirm device"; an epoch started by a member outside the set is not used for writing.
 
 mod code;
 pub mod crypto;
 mod entry;
 mod state;
+pub mod trust;
 mod types;
 pub mod wire;
 

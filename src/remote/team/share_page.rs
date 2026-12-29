@@ -6,7 +6,7 @@
 //! Everything the page cannot do itself goes to the application as a [`Request`]
 //! (`share_app.rs`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use iced::widget::{column, row, space};
 use iced::{Alignment, Element, Length};
@@ -14,7 +14,8 @@ use patina_link::team::crypto::Kind;
 use patina_link::team::{FolderId, MemberId, ObjectId, Rights, Role};
 
 use super::share::{rights_label, Content, FolderView, ItemView, Library, Op, RightsRow};
-use super::trust_page::{self, NewDevice, TrustView};
+use super::trust::{NewDevice, TrustSet};
+use super::trust_page;
 use crate::i18n::{count_text, fill, tr};
 use crate::present_view::text;
 use crate::settings_library::Msg as LibraryMsg;
@@ -52,7 +53,7 @@ pub struct RelayRow {
     /// The rights editor of the open folder (when one is open for this relay).
     pub rights: Vec<RightsRow>,
     /// How this device sees each member (the end-to-end trust anchor).
-    pub trust: BTreeMap<MemberId, TrustView>,
+    pub trust: TrustSet,
     /// Members not checked by this device that may read a folder (not hidden by "Not now").
     pub new_devices: Vec<NewDevice>,
     /// This device is an Admin and trusts no other member yet: the first-steps hint.
@@ -117,9 +118,6 @@ pub enum Request {
     Take { relay: String, object: ObjectId },
     /// The own items are needed (the share form opened).
     Candidates,
-    /// Confirm a new device after its fingerprint was compared: vouch for it and hand it the
-    /// keys of the folders this device manages.
-    ConfirmDevice { relay: String, member: MemberId },
     /// Hide a new device's banners until Patina restarts.
     NotNow { relay: String, member: MemberId },
 }
@@ -205,7 +203,7 @@ impl State {
                 if !self.may_confirm_device(&relay, &folder, &member) {
                     return None;
                 }
-                return Some(Request::ConfirmDevice { relay, member });
+                return Some(Request::Op(relay, Op::Confirm { folder, member }));
             }
             Msg::Do(Request::NotNow { relay, member }) => {
                 if self
@@ -223,21 +221,17 @@ impl State {
     }
 
     /// Whether "Confirm device" is offered for `member` in `folder`: it is a new device there
-    /// and this device manages the folder and holds its key.
+    /// that this device may confirm (trusted end to end, this device manages the folder and
+    /// holds its key) and no job runs.
     pub fn may_confirm_device(&self, relay: &str, folder: &FolderId, member: &MemberId) -> bool {
-        let Some(row) = self.relay(relay) else {
-            return false;
-        };
-        let listed = row
-            .new_devices
-            .iter()
-            .any(|d| d.folder == *folder && d.member == *member);
-        let folder = row
-            .library
-            .as_ref()
-            .filter(|_| row.access == Access::Ready)
-            .and_then(|l| l.folders.iter().find(|f| f.id == *folder));
-        listed && !row.busy && folder.is_some_and(trust_page::may_confirm)
+        self.relay(relay).is_some_and(|row| {
+            !row.busy
+                && row.access == Access::Ready
+                && row
+                    .new_devices
+                    .iter()
+                    .any(|d| d.folder == *folder && d.member == *member && d.can_confirm)
+        })
     }
 
     /// Keeps the page's own choices valid after the application's data changed.
@@ -422,7 +416,7 @@ fn relay_rows<'a>(state: &'a State, relay: &'a RelayRow) -> Vec<Element<'a, Mess
             rows.push(share_form(state, relay, folder.id, idle));
         }
         if open(Some(folder.id), FormKind::Rights) {
-            rows.push(rights_form(relay, folder, idle));
+            rows.push(rights_form(relay, folder));
         }
         let items: Vec<&ItemView> = library
             .items
@@ -453,13 +447,19 @@ fn banners<'a>(
     relay
         .new_devices
         .iter()
-        .enumerate()
-        .filter(|(_, d)| d.folder == folder.id)
-        .map(|(index, device)| {
+        .filter(|d| d.folder == folder.id)
+        .map(|device| {
+            // The same number for the same device in every folder (presentation mode).
+            let index = relay
+                .new_devices
+                .iter()
+                .position(|d| d.member == device.member)
+                .unwrap_or_default();
             let key = (relay.name.clone(), folder.id, device.member);
             let asking = state.confirm_device.as_ref() == Some(&key);
             let actions = trust_page::Actions {
-                ask: trust_page::may_confirm(folder)
+                ask: device
+                    .can_confirm
                     .then(|| msg(Msg::AskConfirmDevice(key.0.clone(), key.1, key.2))),
                 not_now: act(Request::NotNow {
                     relay: relay.name.clone(),
@@ -638,11 +638,7 @@ pub fn rights_choices(mine: Rights) -> Vec<(Option<Rights>, String)> {
     out
 }
 
-fn rights_form<'a>(
-    relay: &'a RelayRow,
-    folder: &'a FolderView,
-    idle: bool,
-) -> Element<'a, Message> {
+fn rights_form<'a>(relay: &'a RelayRow, folder: &'a FolderView) -> Element<'a, Message> {
     let mut rows = column![muted(
         tr("Rights are inherited by the subfolders unless set there. Who loses read access keeps what they already fetched; new objects get a new key.").to_owned()
     )]
@@ -666,10 +662,10 @@ fn rights_form<'a>(
                 &[("rights", &rights_label(member.inherited))],
             ),
         };
-        let detail = match relay.trust.get(&member.member) {
-            Some(trust) => format!("{detail} · {}", trust_page::label(trust)),
-            None => detail,
-        };
+        let detail = format!(
+            "{detail} · {}",
+            trust_page::label(&relay.trust.of(&member.member))
+        );
         let mut line = row![column![text(shown).size(dim::font_ui()), muted(detail)]
             .spacing(dim::space_xxs())
             .width(Length::Fill)]
@@ -700,24 +696,6 @@ fn rights_form<'a>(
             rows = rows.push(note_hint(
                 tr("Made admin with the relay's admin code — the relay's operator can do that. Patina never hands such an admin the folder key on its own: give it only if you know who this is.").to_owned(),
             ));
-            let give: Element<'a, Message> = row![
-                space::horizontal(),
-                button_of(
-                    tr("Give folder key"),
-                    ButtonKind::Danger,
-                    idle.then(|| {
-                        act(Request::Op(
-                            relay.name.clone(),
-                            Op::GiveKey {
-                                folder: folder.id,
-                                member: member.member,
-                            },
-                        ))
-                    }),
-                )
-            ]
-            .into();
-            rows = rows.push(give);
         }
     }
     row![indent(folder.depth + 1), rows].into()

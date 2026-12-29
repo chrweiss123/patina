@@ -6,70 +6,18 @@
 //! nobody yet. Folder keys go out only after such a confirmation, never on their own; the
 //! rules themselves live in `trust.rs` and `share.rs`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use iced::widget::{column, row, space};
 use iced::{Alignment, Element, Length};
-use patina_link::team::{FolderId, MemberId, Rights};
+use patina_link::team::MemberId;
 
-use super::ledger::Slot;
-use super::share::{FolderView, SyncStatus};
+use super::trust::{NewDevice, Trust};
 use crate::i18n::{fill, tr};
 use crate::present_view::text;
 use crate::settings_pages::{button_of, muted, note_hint};
 use crate::settings_ui::Message;
 use crate::theme::{dim, ButtonKind};
-
-/// How this device sees a member, with the names resolved for the page.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TrustView {
-    ThisDevice,
-    /// Paired with this device (CPace, 8-digit comparison); the pairing's name.
-    Paired {
-        name: String,
-    },
-    /// Confirmed by a checked member; that member's name (or short fingerprint).
-    Confirmed {
-        by: String,
-    },
-    Unconfirmed,
-}
-
-impl TrustView {
-    /// Whether the member counts as checked (in this device's trust set).
-    pub fn checked(&self) -> bool {
-        !matches!(self, TrustView::Unconfirmed)
-    }
-}
-
-/// A member that may read a folder but is not checked by this device.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NewDevice {
-    pub folder: FolderId,
-    pub member: MemberId,
-    /// The name from the log (empty for Admins by code and the first Admin).
-    pub name: String,
-    /// The fingerprint to compare out of band.
-    pub fingerprint: String,
-}
-
-/// What the pages show of one relay's trust, made from its slot.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Seen {
-    /// How this device sees each Active member.
-    pub trust: BTreeMap<MemberId, TrustView>,
-    /// Per folder, the members not checked by this device that may read it.
-    pub new_devices: Vec<NewDevice>,
-    /// This device is an Admin and trusts no other member yet.
-    pub first_steps: bool,
-}
-
-impl Seen {
-    pub fn of(slot: &Slot) -> Self {
-        let _ = slot;
-        Seen::default()
-    }
-}
 
 /// The members whose banners "Not now" hid, per relay: for this run of Patina only, so they
 /// come back after a restart.
@@ -99,16 +47,6 @@ impl NotNow {
     }
 }
 
-/// Whether "Confirm device" is offered on `folder`: this device manages it (only managers may
-/// wrap its key) and holds its current key.
-pub fn may_confirm(folder: &FolderView) -> bool {
-    folder.rights.contains(Rights::MANAGE)
-        && !matches!(
-            folder.status,
-            SyncStatus::WaitingForKey | SyncStatus::NoAccess
-        )
-}
-
 /// A member's name in presentation mode: hidden like the neighbouring rows.
 pub fn shown_name(name: &str, index: usize) -> String {
     if crate::present_view::active() {
@@ -130,22 +68,15 @@ pub fn shown_fingerprint(fingerprint: &str) -> String {
 }
 
 /// The trust state as a label ("this device", "paired device …", "confirmed by …", "not
-/// confirmed"); names are hidden in presentation mode.
-pub fn label(trust: &TrustView) -> String {
-    let hidden = |name: &str| {
-        if crate::present_view::active() {
-            "…".to_owned()
-        } else {
-            name.to_owned()
-        }
-    };
+/// confirmed"); the names in it are hidden in presentation mode.
+pub fn label(trust: &Trust) -> String {
+    if !crate::present_view::active() {
+        return trust.label();
+    }
     match trust {
-        TrustView::ThisDevice => tr("this device").to_owned(),
-        TrustView::Paired { name } => fill(tr("paired device {name}"), &[("name", &hidden(name))]),
-        TrustView::Confirmed { by } => {
-            fill(tr("confirmed by {member}"), &[("member", &hidden(by))])
-        }
-        TrustView::Unconfirmed => tr("not confirmed").to_owned(),
+        Trust::Paired { .. } => fill(tr("paired device “{name}”"), &[("name", "…")]),
+        Trust::Vouched { .. } => fill(tr("confirmed by {who}"), &[("who", "…")]),
+        Trust::ThisDevice | Trust::Unconfirmed => trust.label(),
     }
 }
 
@@ -180,6 +111,7 @@ pub fn banner<'a>(
         let title = fill(tr("Confirm “{name}”?"), &[("name", &name)]);
         return column![
             text(title).size(dim::font_ui()),
+            muted(label(&device.trust)),
             muted(tr("Compare this fingerprint with the device's owner out of band, by phone or in person, never over the relay or a message it could change:").to_owned()),
             text(fingerprint).size(dim::font_ui()),
             muted(tr("Confirm only if it matches. Patina then hands this device the keys of the folders you manage, and other members see that you confirmed it.").to_owned()),
@@ -199,14 +131,17 @@ pub fn banner<'a>(
         .width(Length::Fill)
         .into();
     }
+    let who = format!("{name} · {fingerprint}");
     let headline = fill(
-        tr("New device with access: {name} · {fingerprint}"),
-        &[("name", &name), ("fingerprint", &fingerprint)],
+        tr("New device with access: {who} ({trust})"),
+        &[("who", &who), ("trust", &label(&device.trust))],
     );
-    let explain = if actions.ask.is_some() {
-        tr("It gets no folder key until a checked member confirms it.")
+    let explain = if !device.trust.is_trusted() {
+        tr("It gets no folder key from this device. Pair with it first (Remote access → Devices, 8-digit comparison), or ask a member who did to confirm it.")
+    } else if actions.ask.is_some() {
+        tr("Confirm it to hand it the folder key. Keys never go out on their own.")
     } else {
-        tr("It gets no folder key until a checked member confirms it. Only a member who manages this folder and holds its key can do that.")
+        tr("Only a member who manages this folder and holds its key can hand it the key.")
     };
     let mut buttons = row![space::horizontal()]
         .spacing(dim::space_m())

@@ -125,7 +125,8 @@ pub struct Snapshot {
     /// The invitation line just made (shown once).
     pub invitation: Option<SecretLine>,
     /// How this device sees each member (the end-to-end trust anchor).
-    pub trust: std::collections::BTreeMap<MemberId, super::trust_page::TrustView>,
+    /// (`None`: not known yet; then no labels are shown.)
+    pub trust: Option<super::trust::TrustSet>,
 }
 
 impl Snapshot {
@@ -213,7 +214,6 @@ impl Snapshot {
             .rev()
             .map(|e| log_row(state, e, me))
             .collect();
-        snap.trust = super::trust_page::Seen::of(slot).trust;
         snap
     }
 }
@@ -348,6 +348,10 @@ fn log_row(state: &State, e: &Entry, me: Option<MemberId>) -> LogRow {
             tr("handed a folder key to {who}"),
             &[("who", &w(recipient))],
         ),
+        Action::Bind { .. } => tr("bound itself to its paired device").to_owned(),
+        Action::Vouch { member, .. } => {
+            fill(tr("confirmed the device {who}"), &[("who", &w(member))])
+        }
     };
     LogRow {
         seq: e.seq,

@@ -6,8 +6,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Too large for the relay.", "Zu groß für das Relay."),
     ("The relay's storage is full.", "Der Speicher des Relays ist voll."),
     (
-        "This device has no key for this folder yet: somebody who manages the folder has to sync once to hand it over.",
-        "Dieses Gerät hat noch keinen Schlüssel für diesen Ordner: Jemand, der den Ordner verwaltet, muss einmal synchronisieren, um ihn zu übergeben.",
+        "This device has no key for this folder yet: somebody who manages the folder has to confirm this device.",
+        "Dieses Gerät hat noch keinen Schlüssel für diesen Ordner: Jemand, der den Ordner verwaltet, muss dieses Gerät bestätigen.",
     ),
     (
         "A member lost access to this folder: somebody who manages it has to renew its key before anything can be written.",
@@ -32,7 +32,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("No access", "Kein Zugriff"),
     ("Folder “{name}” created.", "Ordner „{name}“ angelegt."),
     ("Rights changed.", "Rechte geändert."),
-    ("The folder key was handed over.", "Der Ordnerschlüssel wurde übergeben."),
     ("Shared “{name}”.", "„{name}“ geteilt."),
     (
         "“{name}” was changed by somebody else meanwhile. Nothing was overwritten: yours was stored as “{copy}”.",
@@ -92,7 +91,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Made admin with the relay's admin code — the relay's operator can do that. Patina never hands such an admin the folder key on its own: give it only if you know who this is.",
         "Mit dem Admin-Code des Relays zum Admin gemacht – das kann der Betreiber des Relays. Patina gibt einem solchen Admin den Ordnerschlüssel nie von selbst: Gib ihn nur, wenn du weißt, wer das ist.",
     ),
-    ("Give folder key", "Ordnerschlüssel geben"),
     (
         "Delete it for everybody in this folder?",
         "Für alle in diesem Ordner löschen?",
@@ -103,35 +101,4 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("No key for this object yet.", "Noch kein Schlüssel für dieses Objekt."),
     ("Take into mine", "In meine übernehmen"),
-    // The end-to-end trust anchor (`trust_page.rs`).
-    ("unnamed device", "Gerät ohne Namen"),
-    ("paired device {name}", "gekoppeltes Gerät {name}"),
-    ("confirmed by {member}", "bestätigt von {member}"),
-    ("not confirmed", "nicht bestätigt"),
-    (
-        "To share with others, pair your other devices or your colleagues' devices (Remote access → Devices, 8-digit comparison), then confirm them here.",
-        "Um mit anderen zu teilen, kopple deine anderen Geräte oder die Geräte deiner Kolleginnen und Kollegen (Fernzugriff → Geräte, 8-stelliger Vergleich) und bestätige sie dann hier.",
-    ),
-    ("Confirm “{name}”?", "„{name}“ bestätigen?"),
-    (
-        "Compare this fingerprint with the device's owner out of band, by phone or in person, never over the relay or a message it could change:",
-        "Vergleiche diesen Fingerabdruck mit der Person, der das Gerät gehört, auf einem anderen Weg – am Telefon oder persönlich, nie über das Relay oder eine Nachricht, die es verändern könnte:",
-    ),
-    (
-        "Confirm only if it matches. Patina then hands this device the keys of the folders you manage, and other members see that you confirmed it.",
-        "Bestätige nur, wenn er übereinstimmt. Patina gibt diesem Gerät dann die Schlüssel der Ordner, die du verwaltest, und andere Mitglieder sehen, dass du es bestätigt hast.",
-    ),
-    ("Confirm device", "Gerät bestätigen"),
-    (
-        "New device with access: {name} · {fingerprint}",
-        "Neues Gerät mit Zugriff: {name} · {fingerprint}",
-    ),
-    (
-        "It gets no folder key until a checked member confirms it.",
-        "Es bekommt keinen Ordnerschlüssel, bis ein geprüftes Mitglied es bestätigt.",
-    ),
-    (
-        "It gets no folder key until a checked member confirms it. Only a member who manages this folder and holds its key can do that.",
-        "Es bekommt keinen Ordnerschlüssel, bis ein geprüftes Mitglied es bestätigt. Das kann nur ein Mitglied, das diesen Ordner verwaltet und seinen Schlüssel hat.",
-    ),
 ];

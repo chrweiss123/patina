@@ -16,6 +16,7 @@ use zeroize::Zeroizing;
 use super::app::{Job, Returned};
 use super::share::{self, Body, Content, Done, Keys, Library, Op, Work};
 use super::share_page::{Access, Candidate, FormKind, RelayRow, Request};
+use super::trust::{Anchors, TrustSet};
 use super::trust_page::NotNow;
 use crate::i18n::{fill, tr};
 use crate::library::layout::Kind as ItemKind;
@@ -27,6 +28,16 @@ pub struct Shares {
     relays: BTreeMap<String, RelayShare>,
     /// New devices whose banners "Not now" hid (until Patina restarts).
     not_now: NotNow,
+    /// The trust set per relay for the pages, with the log head and the anchors it was
+    /// computed for (computing verifies signatures, so not on every refresh).
+    trust: BTreeMap<String, TrustMemo>,
+}
+
+/// A trust set computed for the pages.
+struct TrustMemo {
+    head: patina_link::team::Hash,
+    anchors: Vec<String>,
+    set: TrustSet,
 }
 
 #[derive(Default)]
@@ -107,11 +118,6 @@ impl App {
             Request::NotNow { relay, member } => {
                 self.library.relay.not_now.hide(&relay, member);
                 self.relay_library_refresh();
-                Task::none()
-            }
-            Request::ConfirmDevice { relay, member } => {
-                // TODO(f2): the share Op that vouches and wraps.
-                let _ = (relay, member);
                 Task::none()
             }
             Request::Share {
@@ -218,6 +224,7 @@ impl App {
         let work = Work {
             op,
             keys: share.keys.clone(),
+            anchors: Arc::new(super::trust::Anchors::of(self.remote_devices.registry())),
             out: Arc::clone(&out),
         };
         let store = Arc::clone(&self.remote_paths.store);
@@ -258,6 +265,37 @@ impl App {
         self.relay_library_refresh();
     }
 
+    /// How this device sees the members of `relay` now (`None`: no verified log or no
+    /// membership yet). Computed again only when the log head or the paired devices that
+    /// count changed.
+    pub(crate) fn relay_trust(&mut self, relay: &str) -> Option<TrustSet> {
+        let slot = self.remote_paths.team.slot(relay)?;
+        let (ledger, me) = (slot.ledger.as_ref()?, slot.me?);
+        let state = ledger.state();
+        let anchors = Anchors::of(self.remote_devices.registry());
+        let prints: Vec<String> = anchors
+            .devices
+            .iter()
+            .map(|a| a.fingerprint.short())
+            .collect();
+        let memo = &mut self.library.relay.trust;
+        if let Some(m) = memo.get(relay) {
+            if m.head == state.head() && m.anchors == prints {
+                return Some(m.set.clone());
+            }
+        }
+        let set = TrustSet::compute(state, &me, &anchors);
+        memo.insert(
+            relay.to_owned(),
+            TrustMemo {
+                head: state.head(),
+                anchors: prints,
+                set: set.clone(),
+            },
+        );
+        Some(set)
+    }
+
     /// The "Relay library" sections show the relays as they are now.
     pub(crate) fn relay_library_refresh(&mut self) {
         let names: Vec<String> = crate::policy::current()
@@ -274,6 +312,17 @@ impl App {
             .relay
             .not_now
             .retain(|name| names.iter().any(|n| n == name));
+        self.library
+            .relay
+            .trust
+            .retain(|name, _| names.contains(name));
+        if self.settings_dialog.is_none() {
+            return;
+        }
+        let trust: BTreeMap<String, TrustSet> = names
+            .iter()
+            .filter_map(|n| self.relay_trust(n).map(|t| (n.clone(), t)))
+            .collect();
         let Some(dialog) = &mut self.settings_dialog else {
             return;
         };
@@ -308,12 +357,19 @@ impl App {
                 }
                 _ => Vec::new(),
             };
-            let seen = slot.map(super::trust_page::Seen::of).unwrap_or_default();
-            let new_devices = self.library.relay.not_now.filter(&name, seen.new_devices);
+            let library = share.and_then(|s| s.library.as_ref());
+            let new_devices = self.library.relay.not_now.filter(
+                &name,
+                library.map(|l| l.new_devices.clone()).unwrap_or_default(),
+            );
             rows.push(RelayRow {
-                trust: seen.trust,
+                trust: trust
+                    .get(&name)
+                    .cloned()
+                    .or_else(|| library.map(|l| l.trust.clone()))
+                    .unwrap_or_default(),
                 new_devices,
-                first_steps: seen.first_steps,
+                first_steps: library.is_some_and(|l| l.pair_hint && l.admin),
                 busy: slot.is_some_and(|s| s.busy),
                 access,
                 notice: share.and_then(|s| s.notice.clone()),
