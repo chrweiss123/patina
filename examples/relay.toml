@@ -45,10 +45,12 @@ brake_base_secs = 1
 brake_max_secs = 300
 
 [storage]
-# Limits of the end-to-end encrypted team storage (the relay sees only ciphertext).
-# Largest object in bytes: at most 102400 (an object travels in one frame).
+# Limits of the end-to-end encrypted team storage (the relay sees only ciphertext). A write
+# beyond them is refused; nothing is dropped.
+# Largest encrypted object in bytes: at most 102400 (an object travels in one frame).
 max_object_bytes = 65536
-# All objects together, bytes (256 MiB).
+# All stored objects together, in bytes (256 MiB); each counts with its envelope (about 4.8 KB
+# more, mostly the writer's signature).
 max_total_bytes = 268435456
 max_objects_per_folder = 10000
 

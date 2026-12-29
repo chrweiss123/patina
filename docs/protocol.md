@@ -510,7 +510,9 @@ action ‖ actor_sig[4691] ‖ relay_sig[4691]` (at most 96 KiB, strict decoding
 what the rules forbid):
 - `Genesis` and `AdminByCode` need the relay's authorization: the request carried the valid
   one-time admin code (25 Crockford base32 characters, 125 bits; the relay keeps
-  `SHA-384("patina-relay-admin-code-v1" ‖ code)` and compares in constant time). Clients accept
+  `SHA-384("patina-relay admin code v1\0" ‖ code)` of the canonical code — upper case, without
+  spaces and dashes, `O` → `0`, `I`/`L` → `1` — and compares in constant time; a wrong code
+  counts for the brake). Clients accept
   them because the relay countersigned them: the operator can always make a device Admin, and
   every member sees it in the log. Such an Admin holds no folder key, and clients never wrap
   keys for it automatically, only when a person decides to.
@@ -552,11 +554,18 @@ what the rules forbid):
 **Frames.** `Team { id, body }` and `TeamReply { id, body }`, bodies at most 120 KiB:
 requests `Status` 1, `GetLog` 2, `Append` 3, `Pending` 4, `List` 5 (paged), `Get` 6, `Put` 7,
 `Delete` 8, `AppendInvite` 9 (an `Invite` entry with the invitation code the Admin's device
-made; the relay keeps only its hash); replies `Status` 1, `LogPage` 2, `Appended` 3, `PendingList` 4, `Objects` 5,
+made, printable ASCII, at most 64 bytes; the relay keeps only its hash); replies `Status` 1, `LogPage` 2, `Appended` 3, `PendingList` 4, `Objects` 5,
 `Object` 6, `Stored` 7, `Deleted` 8, `Error` 9 (typed: not authorized, stale, conflict, too
 large, quota, needs rekey, blocked, pending, not active, malformed, internal, not found,
 rejected by rule, bad code, throttled, no team). A `Put` must carry `version = base + 1`
 (`base` 0 = new); otherwise `Conflict`, and the client keeps its text as a conflict copy.
+
+**Relay gate.** Once the team exists, a blocked or removed key is refused at `Auth` (error 8,
+*blocked*). Every other authenticated key may send `Status` and `GetLog`, and `Append` with an
+admin code; anything else needs an Active member (else `Pending`). `Register` and `Send` need
+the feature `REMOTE` or `SHARE_SESSION` (else error 9, *pending*, for a waiting key and *access
+denied* for a member without them); the relay cannot tell the two uses apart. Each member may
+append 600 entries at once, then 10 per second (`Throttled`).
 
 ## Error handling
 
