@@ -6,7 +6,7 @@ use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use alacritty_terminal::event::{Event, EventListener, Notify, OnResize, WindowSize};
@@ -147,7 +147,10 @@ pub struct Signals {
     /// The pane's progress (see `progress.rs`) and whether it changed since the GUI looked.
     progress: Mutex<(Option<crate::progress::Progress>, bool)>,
     /// The folder the shell reported last (`OSC 7`, see `osc7.rs`).
-    cwd: Mutex<Option<crate::osc7::Cwd>>,
+    cwd: Mutex<Option<crate::osc7::Reported>>,
+    /// The session's own process (the shell), once started; [`NO_PROCESS`] before and for a
+    /// session without one. Tells whether a report came while the shell was in front.
+    shell_pid: AtomicU32,
     /// A title change the GUI has not taken yet (`Some(None)`: the title was reset). While one
     /// waits, newer changes replace it without another event (see `Session::take_title`).
     title: Mutex<Option<Option<String>>>,
@@ -218,13 +221,19 @@ impl Listener {
     }
 
     /// The shell reported its folder: kept for the GUI, which looks when it needs it (the file
-    /// browser's following, see `files_follow.rs`), so no event.
+    /// browser's following, see `files_follow.rs`), so no event. Kept with whether the shell
+    /// itself was in front of the terminal ([`shell_leads`]): a folder reported while ssh, mosh
+    /// or any other program runs in the shell (or in a replay of kept output) replaces the last
+    /// one but is never taken for a folder of this computer, also after that program ended.
     pub fn report_cwd(&self, cwd: crate::osc7::Cwd) {
+        let pid = self.signals.shell_pid.load(Ordering::Acquire);
+        let from_shell = !self.replaying() && shell_leads(pid);
         *self
             .signals
             .cwd
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(cwd);
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some(crate::osc7::Reported { cwd, from_shell });
     }
 
     /// `len` bytes of input were written to the PTY (see `tap::TapWriter`).
@@ -580,6 +589,7 @@ impl Session {
         } = started;
         images.set_child(child_pid);
         images.set_cell(cell.0, cell.1);
+        signals.shell_pid.store(child_pid, Ordering::Release);
 
         let blocks = blocks::shared();
         blocks::lock(&blocks).set_scrollback(scrollback_lines);
@@ -1353,8 +1363,8 @@ impl Session {
     }
 
     /// The folder the shell reported last with `OSC 7`, if it ever did (untrusted, like all
-    /// output: see `osc7.rs`).
-    pub fn reported_cwd(&self) -> Option<crate::osc7::Cwd> {
+    /// output: see `osc7.rs`), and whether the shell itself was in front then.
+    pub fn reported_cwd(&self) -> Option<crate::osc7::Reported> {
         self.signals
             .cwd
             .lock()
@@ -1363,13 +1373,15 @@ impl Session {
     }
 
     #[cfg(test)]
-    /// Tests: the shell reported `cwd` with OSC 7.
-    pub fn report_cwd_for_test(&self, cwd: crate::osc7::Cwd) {
+    /// Tests: `cwd` was reported with OSC 7, by the shell itself in front (`from_shell`) or
+    /// by a program run in it.
+    pub fn report_cwd_for_test(&self, cwd: crate::osc7::Cwd, from_shell: bool) {
         *self
             .signals
             .cwd
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(cwd);
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some(crate::osc7::Reported { cwd, from_shell });
     }
 
     /// Forgets the progress (the command ended, or the extra was switched off).
@@ -1947,6 +1959,16 @@ fn stat_pgrp(stat: &str) -> Option<u32> {
     let rest = &stat[stat.rfind(')')? + 1..];
     // After the name: state ppid pgrp ...
     rest.split_whitespace().nth(2)?.parse().ok()
+}
+
+/// Whether the process `pid` (a session's shell) is the foreground process group of its
+/// terminal, read from `/proc/<pid>/stat`; `false` for [`NO_PROCESS`] or when it cannot be read.
+fn shell_leads(pid: u32) -> bool {
+    pid != NO_PROCESS
+        && std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|stat| foreground_pgid(&stat))
+            == Some(pid)
 }
 
 /// The `tpgid` field (foreground process group of the controlling terminal) of a
@@ -3420,6 +3442,24 @@ mod foreground_tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         done()
+    }
+
+    #[test]
+    fn a_folder_is_trusted_only_when_the_shell_itself_reported_it() {
+        let session = running_shell();
+        let reported = |path: &str| {
+            session
+                .reported_cwd()
+                .filter(|report| report.cwd.path == path)
+        };
+        // The shell's own printf (a builtin): the shell is in front.
+        session.write(b"printf '\\033]7;file:///from-shell\\007'\n".as_slice());
+        assert!(wait_for(|| reported("/from-shell").is_some()));
+        assert!(reported("/from-shell").unwrap().from_shell);
+        // A program run from the shell (as ssh would be) reports: kept, but not trusted.
+        session.write(b"sh -c 'printf \"\\033]7;file:///from-child\\007\"; sleep 2'\n".as_slice());
+        assert!(wait_for(|| reported("/from-child").is_some()));
+        assert!(!reported("/from-child").unwrap().from_shell);
     }
 
     #[test]

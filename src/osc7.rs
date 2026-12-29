@@ -32,6 +32,17 @@ impl Cwd {
     }
 }
 
+/// A folder a shell reported, as the session keeps it (see `session.rs`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reported {
+    pub cwd: Cwd,
+    /// Whether the session's own process (the shell) was in front of the terminal when the
+    /// report came: not ssh or any other program run from the shell (whose output names
+    /// folders of other computers or none at all), not a replay of kept output. Only such a
+    /// report may be taken for a folder of this computer.
+    pub from_shell: bool,
+}
+
 /// Whether two host names name the same host, compared whole without case and without a
 /// trailing dot (`web1.example.org.` is `WEB1.example.org`). Only a name without any dot (a
 /// short name, as `hostname` often gives it) also matches a full one with that first label
