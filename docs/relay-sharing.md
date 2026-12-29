@@ -144,7 +144,10 @@ away (rights, block) gets its keys again only after a new **Confirm device** the
 who checked it and counts, whoever gives the access back (possibly the relay's operator), and
 also when it starts a new key of its own. That holds also if the relay holds log entries back:
 before Patina hands over a key it checks the recipient again on the newest log, and a
-**Confirm device** click covers only losses that the page already showed. A folder whose current
+**Confirm device** click carries the log position of the page it was shown on: a loss of access
+after that position (also one a refresh under Management brought in since) voids the click, and
+Patina says "Not confirmed: the device's access changed in the meantime. Check it again." – the
+notice stays, check the device again and confirm it anew. A folder whose current
 key comes from a device you did not check ("Key from an unconfirmed device") is not written
 to until somebody who manages it renews the key.
 
