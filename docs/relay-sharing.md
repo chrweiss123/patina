@@ -113,8 +113,8 @@ offered to members who manage the folder.
 
 Every folder has its own random key. Patina wraps it for each confirmed reader's storage key (a
 post-quantum hybrid key, its secret part in your keyring). Only a device that holds a key can
-hand it on. A confirmed member whose storage key changed gets the current key again
-automatically; older keys only through "Confirm device". A device changes its storage key at
+hand it on. A member confirmed in the folder whose storage key changed gets the current key
+again automatically; older keys only through "Confirm device". A device changes its storage key at
 most once a day.
 
 Each key is recorded in the log by a fingerprint (a commitment) when it is made. A device
@@ -123,8 +123,8 @@ somebody who manages the folder takes the device's access away and grants it aga
 renews the key.
 
 When a member loses read access (removed, blocked, rights changed), the folder gets a new
-key before anything new is written to it. It goes to the confirmed readers who had the old
-one; the member who lost access does not get it, and nobody new does. A folder whose current
+key before anything new is written to it. It goes to the readers confirmed in this folder who had the
+old one; the member who lost access does not get it, and nobody new does. A folder whose current
 key comes from a device nobody here confirmed ("Key from an unconfirmed device") is not
 written to until somebody who manages it renews the key.
 
