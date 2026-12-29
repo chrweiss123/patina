@@ -15,7 +15,8 @@ types, colours and actions are unknown (as before).
   line, found by the filter too). A table with a `sub` anywhere has lines two high.
 - **Unfolding rows**: with `"expandable": true` a row with `detail` or actions gets ▸; it
   unfolds its details in `detail_columns` columns (1 to 4, default 2) and its actions in place,
-  instead of below the table.
+  instead of below the table. Each detail shows its label small and dimmed above its value; a
+  long value wraps (up to 6 lines). Actions that do not fit on one line wrap onto the next.
 - **Forms**: new field types and `inline` ([Forms](forms.md)); typing in a `live` form reaches
   you 300 ms after the last key, not with every key.
 
