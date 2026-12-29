@@ -419,20 +419,6 @@ pub enum Action {
         /// The device key's hybrid signature.
         sig: Signature,
     },
-    /// The actor confirms another member's device for its current storage key (any Active
-    /// member). Clients that trust the actor trust the member too (see `trust`).
-    Vouch {
-        /// Who is confirmed.
-        member: MemberId,
-        /// `trust::storage_key_hash` of the member's storage key that was confirmed.
-        storage_key: Hash,
-    },
-    /// The actor withdraws its own vouch for `member` (any Active member that vouched for it;
-    /// nobody withdraws another member's vouch). A later `Vouch` counts again.
-    Unvouch {
-        /// Whose confirmation is withdrawn.
-        member: MemberId,
-    },
 }
 
 mod tag {
@@ -452,8 +438,6 @@ mod tag {
     pub const RIGHTS: u8 = 14;
     pub const FOLDER_KEY: u8 = 15;
     pub const BIND: u8 = 16;
-    pub const VOUCH: u8 = 17;
-    pub const UNVOUCH: u8 = 18;
 }
 
 fn write_opt<T>(w: &mut Writer, v: Option<T>, f: impl FnOnce(&mut Writer, T)) {
@@ -584,15 +568,6 @@ impl Action {
             Action::Bind { sig } => {
                 w.u8(tag::BIND).raw(sig.as_bytes());
             }
-            Action::Vouch {
-                member,
-                storage_key,
-            } => {
-                w.u8(tag::VOUCH).raw(&member.0).raw(storage_key);
-            }
-            Action::Unvouch { member } => {
-                w.u8(tag::UNVOUCH).raw(&member.0);
-            }
         }
     }
 
@@ -679,11 +654,6 @@ impl Action {
             tag::BIND => Action::Bind {
                 sig: Signature::from_bytes(r.raw(HYBRID_SIG_LEN, "binding")?)?,
             },
-            tag::VOUCH => Action::Vouch {
-                member: member(r)?,
-                storage_key: r.array::<48>("vouch")?,
-            },
-            tag::UNVOUCH => Action::Unvouch { member: member(r)? },
             _ => return Err(Error::Malformed("action tag")),
         })
     }
@@ -707,8 +677,6 @@ impl Action {
             Action::Rights { .. } => "rights",
             Action::FolderKey { .. } => "folder-key",
             Action::Bind { .. } => "bind",
-            Action::Vouch { .. } => "vouch",
-            Action::Unvouch { .. } => "unvouch",
         }
     }
 }

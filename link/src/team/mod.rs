@@ -27,10 +27,10 @@
 //! **The operator and folder keys.** Roles at the relay never decide who gets a folder key:
 //! the operator can always make a device Admin (`AdminByCode`, flagged in
 //! [`Member::admin_by_code`]) or bring in devices of its own. Clients hand keys only to, take
-//! keys only from, and trust objects only of members in their own trust set ([`trust`]):
-//! itself, members bound to its paired Own/Trusted devices (`Bind`), and members confirmed by
-//! those (`Vouch`). A new recipient gets a key only after a person on a trusted device clicked
-//! "Confirm device"; an epoch started by a member outside the set is not used for writing.
+//! keys only from, and trust objects only of members they checked themselves ([`trust`]):
+//! itself and members bound to its paired Own/Trusted devices (`Bind`); nobody confirms
+//! devices for others. A new recipient gets a key only after a person on a device that checked
+//! it clicked "Confirm device".
 
 mod code;
 pub mod crypto;

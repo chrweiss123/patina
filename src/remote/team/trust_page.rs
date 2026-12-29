@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The end-to-end trust anchor on the pages: whether a member counts as checked by this
-//! device (this device, a paired device, confirmed by a checked member, or not confirmed),
+//! device (this device, a paired device, or not checked),
 //! the "New device with access" banners of the Relay library, the confirmation that asks to
 //! compare the fingerprint out of band, and the first-steps hint for an admin who trusts
 //! nobody yet. Folder keys go out only after such a confirmation, never on their own; the
@@ -67,15 +67,14 @@ pub fn shown_fingerprint(fingerprint: &str) -> String {
     }
 }
 
-/// The trust state as a label ("this device", "paired device …", "confirmed by …", "not
-/// confirmed"); the names in it are hidden in presentation mode.
+/// The trust state as a label ("this device", "paired device …", "not checked by you"); the
+/// name in it is hidden in presentation mode.
 pub fn label(trust: &Trust) -> String {
     if !crate::present_view::active() {
         return trust.label();
     }
     match trust {
         Trust::Paired { .. } => fill(tr("paired device “{name}”"), &[("name", "…")]),
-        Trust::Vouched { .. } => fill(tr("confirmed by {who}"), &[("who", "…")]),
         Trust::ThisDevice | Trust::Unconfirmed => trust.label(),
     }
 }
@@ -137,7 +136,7 @@ pub fn banner<'a>(
         &[("who", &who), ("trust", &label(&device.trust))],
     );
     let explain = if !device.trust.is_trusted() {
-        tr("It gets no folder key from this device. Pair with it first (Remote access → Devices, 8-digit comparison), or ask a member who did to confirm it.")
+        tr("It gets no folder key from this device. Pair with it to confirm it (Remote access → Devices, 8-digit comparison).")
     } else if actions.ask.is_some() {
         tr("Confirm it to hand it the folder key. Keys never go out on their own.")
     } else {

@@ -234,11 +234,6 @@ fn every_action() -> Vec<Action> {
         Action::Bind {
             sig: crate::sign::Signature::from_bytes(&[7; crate::sign::HYBRID_SIG_LEN]).unwrap(),
         },
-        Action::Vouch {
-            member: m,
-            storage_key: [8; 48],
-        },
-        Action::Unvouch { member: m },
     ]
 }
 
@@ -1771,13 +1766,6 @@ fn binding(device: &SigningKey, t: &Team, member: &AccessKey) -> Action {
     }
 }
 
-fn vouch(t: &Team, member: &AccessKey) -> Action {
-    Action::Vouch {
-        member: id(member),
-        storage_key: trust::storage_key_hash(t.state.storage_key_of(&id(member)).unwrap()),
-    }
-}
-
 #[test]
 fn a_binding_names_the_paired_device_and_nothing_else() {
     let (mut t, a, b, c) = team3();
@@ -1849,67 +1837,37 @@ fn a_binding_names_the_paired_device_and_nothing_else() {
 }
 
 #[test]
-fn a_vouch_chain_works_and_breaks_with_its_voucher() {
+fn a_binding_counts_only_for_an_active_member_and_its_current_storage_key() {
     let (mut t, a, b, c) = team3();
     let device_b = SigningKey::generate().unwrap();
     for k in [&a, &b, &c] {
         t.act(k, skey()).unwrap();
     }
     t.act(&b, binding(&device_b, &t, &b)).unwrap();
-    // A vouch names the current storage key, and nobody vouches for itself.
-    assert_eq!(
-        t.act(
-            &b,
-            Action::Vouch {
-                member: id(&c),
-                storage_key: [0; 48]
-            }
-        ),
-        Err(TeamError::Invalid)
-    );
-    assert_eq!(t.act(&b, vouch(&t, &b)), Err(TeamError::Invalid));
-    t.act(&b, vouch(&t, &c)).unwrap();
-    assert_eq!(t.act(&b, vouch(&t, &c)), Err(TeamError::NoChange));
     let anchors = [device_b.verifying_key()];
     let set = trust::trusted(&t.state, &id(&a), &anchors);
-    assert_eq!(set.get(&id(&c)), Some(&trust::Why::Vouched(id(&b))));
-    // Without the anchor (b's device unpaired or blocked), c falls out with b.
-    assert!(!trust::trusted(&t.state, &id(&a), &[]).contains_key(&id(&c)));
-    // A blocked voucher takes c out. The block voids b's binding and its vouches: an Unblock
-    // alone (any Admin may append one, also an admin by code) brings neither back; b binds
-    // again (its paired device signs, an end-to-end check), then vouches again.
+    assert_eq!(set.get(&id(&b)), Some(&trust::Why::Paired(0)));
+    // Trust is direct: c is in nobody's set but its own, whatever b or a role says.
+    assert!(!set.contains_key(&id(&c)));
+    assert_eq!(trust::trusted(&t.state, &id(&c), &[]).len(), 1);
+    // Without the anchor (b's device unpaired, blocked or expired), b is out.
+    assert!(!trust::trusted(&t.state, &id(&a), &[]).contains_key(&id(&b)));
+    // Blocked at the relay: out; unblocked: its own paired device's binding counts again
+    // (an end-to-end check), but a loss of access still voids its confirmations (below).
     t.act(&a, Action::Block { member: id(&b) }).unwrap();
-    let set = trust::trusted(&t.state, &id(&a), &anchors);
-    assert!(!set.contains_key(&id(&b)) && !set.contains_key(&id(&c)));
-    let op = key();
-    t.run(&op, Action::AdminByCode, true).unwrap();
-    t.act(&op, Action::Unblock { member: id(&b) }).unwrap();
-    let set = trust::trusted(&t.state, &id(&a), &anchors);
-    assert!(!set.contains_key(&id(&b)) && !set.contains_key(&id(&c)));
-    assert!(t.state.member(&id(&b)).unwrap().binding.is_none());
-    t.act(&b, binding(&device_b, &t, &b)).unwrap();
-    let set = trust::trusted(&t.state, &id(&a), &anchors);
-    assert!(set.contains_key(&id(&b)) && !set.contains_key(&id(&c)));
-    t.act(&b, vouch(&t, &c)).unwrap();
-    assert!(trust::trusted(&t.state, &id(&a), &anchors).contains_key(&id(&c)));
-    // A blocked member's vouches for others are void as well.
-    t.act(&a, Action::Block { member: id(&c) }).unwrap();
-    assert!(t.state.member(&id(&c)).unwrap().vouches.is_empty());
-    t.act(&a, Action::Unblock { member: id(&c) }).unwrap();
-    t.act(&b, vouch(&t, &c)).unwrap();
-    // A vouch by a member outside the set counts for nothing; c's own view trusts c only.
-    let set = trust::trusted(&t.state, &id(&c), &[]);
-    assert_eq!(set.len(), 1);
-    // A new storage key needs a new vouch.
+    assert!(!trust::trusted(&t.state, &id(&a), &anchors).contains_key(&id(&b)));
+    t.act(&a, Action::Unblock { member: id(&b) }).unwrap();
+    assert!(trust::trusted(&t.state, &id(&a), &anchors).contains_key(&id(&b)));
+    // A new storage key needs a new binding.
     let other = KemSecretKey::from_seed(&[43; 32]).public_key();
     t.now += STORAGE_KEY_INTERVAL;
-    t.act(&c, Action::StorageKey { kem_public: other }).unwrap();
-    assert!(!trust::trusted(&t.state, &id(&a), &anchors).contains_key(&id(&c)));
-    t.act(&b, vouch(&t, &c)).unwrap();
-    assert!(trust::trusted(&t.state, &id(&a), &anchors).contains_key(&id(&c)));
+    t.act(&b, Action::StorageKey { kem_public: other }).unwrap();
+    assert!(!trust::trusted(&t.state, &id(&a), &anchors).contains_key(&id(&b)));
+    t.act(&b, binding(&device_b, &t, &b)).unwrap();
+    assert!(trust::trusted(&t.state, &id(&a), &anchors).contains_key(&id(&b)));
+    // Removed: out for good.
     t.act(&a, Action::Remove { member: id(&b) }).unwrap();
-    let set = trust::trusted(&t.state, &id(&a), &anchors);
-    assert!(!set.contains_key(&id(&b)) && !set.contains_key(&id(&c)));
+    assert!(!trust::trusted(&t.state, &id(&a), &anchors).contains_key(&id(&b)));
 }
 
 #[test]
@@ -2046,7 +2004,7 @@ fn names_refuse_format_characters() {
     assert_eq!(t.act(&a, bad), Err(TeamError::Invalid));
 }
 
-// ---- review P29-3: losses of access, unvouching ------------------------------------------
+// ---- review P29-3: losses of access --------------------------------------------------------
 
 /// Whether `m` is confirmed in `f` for a client that trusts exactly `set`.
 fn confirmed(t: &Team, f: FolderId, m: &AccessKey, set: &[&AccessKey]) -> bool {
@@ -2139,53 +2097,4 @@ fn objects_count_only_from_keys_wrapped_after_the_writers_last_loss() {
     let new = Envelope::seal(&b, &k1, &fp, ROOT, [2; 16], 1, 1, &p).unwrap();
     t.state.check_envelope(&new).unwrap();
     assert!(t.state.check_envelope(&by_b).is_err());
-}
-
-#[test]
-fn a_member_withdraws_only_its_own_vouch_and_its_own_vouches_never_count_for_itself() {
-    let (mut t, a, b, c) = team3();
-    let device_b = SigningKey::generate().unwrap();
-    for k in [&a, &b, &c] {
-        t.act(k, skey()).unwrap();
-    }
-    t.act(&b, binding(&device_b, &t, &b)).unwrap();
-    t.act(&a, vouch(&t, &c)).unwrap();
-    t.act(&b, vouch(&t, &c)).unwrap();
-    // a's own vouch does not put c into a's set (a's trust is its anchors); b's does.
-    assert!(!trust::trusted(&t.state, &id(&a), &[]).contains_key(&id(&c)));
-    let anchors = [device_b.verifying_key()];
-    assert_eq!(
-        trust::trusted(&t.state, &id(&a), &anchors).get(&id(&c)),
-        Some(&trust::Why::Vouched(id(&b)))
-    );
-    // b's vouch makes c trusted for whoever trusts b – until b withdraws it. Nobody withdraws
-    // another member's vouch, and withdrawing twice changes nothing.
-    assert_eq!(
-        t.act(&c, Action::Unvouch { member: id(&b) }),
-        Err(TeamError::NoChange)
-    );
-    t.act(&b, Action::Unvouch { member: id(&c) }).unwrap();
-    assert_eq!(
-        t.act(&b, Action::Unvouch { member: id(&c) }),
-        Err(TeamError::NoChange)
-    );
-    assert!(t
-        .state
-        .member(&id(&c))
-        .unwrap()
-        .vouches
-        .contains_key(&id(&a)));
-    assert!(!trust::trusted(&t.state, &id(&a), &anchors).contains_key(&id(&c)));
-    assert_eq!(
-        t.act(
-            &b,
-            Action::Unvouch {
-                member: MemberId([9; 32])
-            }
-        ),
-        Err(TeamError::UnknownMember)
-    );
-    // A later vouch counts again.
-    t.act(&b, vouch(&t, &c)).unwrap();
-    assert!(trust::trusted(&t.state, &id(&a), &anchors).contains_key(&id(&c)));
 }

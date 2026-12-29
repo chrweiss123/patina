@@ -167,9 +167,6 @@ pub struct Member {
     /// Its newest binding to a paired device (`Action::Bind`); only clients that paired with
     /// that device can verify it (`trust`).
     pub binding: Option<Signature>,
-    /// Who confirmed this member's device (`Action::Vouch`), with the storage key hash each
-    /// confirmed: voucher → hash.
-    pub vouches: BTreeMap<MemberId, Hash>,
 }
 
 /// A folder as the log knows it.
@@ -206,7 +203,7 @@ pub struct Folder {
     pub wrapped_at: BTreeMap<(u32, MemberId), u64>,
     /// The seq of each member's last loss of READ on this folder (rights taken or inherited
     /// away, a demotion, a block, a removal). Wraps from before it no longer confirm the
-    /// member ([`super::trust::confirmed_in`]) and no longer vouch for its objects
+    /// member ([`super::trust::confirmed_in`]) and no longer make its objects count
     /// ([`State::check_envelope`]).
     pub lost: BTreeMap<MemberId, u64>,
 }
@@ -533,33 +530,6 @@ impl State {
                 }
                 Ok(())
             }
-            Action::Vouch {
-                member,
-                storage_key,
-            } => {
-                if member == actor {
-                    return Err(Invalid);
-                }
-                let t = target(member)?;
-                if t.status != Status::Active {
-                    return Err(UnknownMember);
-                }
-                let current = t.storage_key.as_ref().map(super::trust::storage_key_hash);
-                if current.as_ref() != Some(storage_key) {
-                    return Err(Invalid);
-                }
-                if t.vouches.get(actor) == Some(storage_key) {
-                    return Err(NoChange);
-                }
-                Ok(())
-            }
-            // Any member withdraws its own vouch, and only that.
-            Action::Unvouch { member } => {
-                if !target(member)?.vouches.contains_key(actor) {
-                    return Err(NoChange);
-                }
-                Ok(())
-            }
             Action::Folder {
                 id,
                 parent,
@@ -733,7 +703,6 @@ impl State {
             since: seq,
             admin_by_code: None,
             binding: None,
-            vouches: BTreeMap::new(),
         };
         // Who might lose READ (checked for rekeying afterwards), and where it reads now.
         let mut affected: Option<MemberId> = None;
@@ -771,7 +740,6 @@ impl State {
                 if let Some(m) = self.members.get_mut(member) {
                     m.status = Status::Blocked;
                 }
-                self.void_trust(member);
                 affected = Some(*member);
             }
             Action::Unblock { member } => {
@@ -911,19 +879,6 @@ impl State {
                     m.binding = Some(sig.clone());
                 }
             }
-            Action::Vouch {
-                member,
-                storage_key,
-            } => {
-                if let Some(m) = self.members.get_mut(member) {
-                    m.vouches.insert(*actor, *storage_key);
-                }
-            }
-            Action::Unvouch { member } => {
-                if let Some(m) = self.members.get_mut(member) {
-                    m.vouches.remove(actor);
-                }
-            }
         }
         if let Some(m) = affected {
             for id in reading {
@@ -944,20 +899,6 @@ impl State {
             .filter(|id| self.effective_rights(member, id).contains(Rights::READ))
             .copied()
             .collect()
-    }
-
-    /// A block voids the member's binding, the vouches for it and the vouches it made: after
-    /// an Unblock (which any Admin may append, also one made by the relay's admin code) it
-    /// counts for no client's trust set until it binds again and is vouched for again.
-    fn void_trust(&mut self, member: &MemberId) {
-        for (id, m) in self.members.iter_mut() {
-            if id == member {
-                m.binding = None;
-                m.vouches.clear();
-            } else {
-                m.vouches.remove(member);
-            }
-        }
     }
 
     /// The rekey rule: every folder whose *current* key `member` holds but which it can no
