@@ -1145,10 +1145,7 @@ fn the_texts_of_a_tree_stay_within_16_mib_after_updates() {
             &mut tree,
             update(json!([{"list": "l", "upsert": items(round * 1000)}])),
         ) {
-            assert_eq!(
-                error,
-                "the texts of the layout are larger than 16 MiB (at update)"
-            );
+            assert_eq!(error, format!("{} (at update)", too_heavy()));
             refused_at = Some(round);
             break;
         }
@@ -1449,4 +1446,414 @@ fn tables_and_forms_go_by_the_node_id() {
         apply(&mut tree, vec![Patch::Replace(wrong)]),
         Err("the element needs an id (at update)".into())
     );
+}
+
+// ---------------------------------------------------------------------------
+// What an update may cost (it runs on the GUI thread) and what a tree may keep
+// ---------------------------------------------------------------------------
+
+fn list_passes() -> usize {
+    LIST_PASSES.with(std::cell::Cell::get)
+}
+
+/// A list of `count` items with keys of 150 bytes (the review's case: well within the limits).
+fn long_list(count: usize) -> (Layout, Vec<String>) {
+    let keys: Vec<String> = (0..count).map(|key| format!("{key:0>150}")).collect();
+    let items: Vec<Value> = keys
+        .iter()
+        .map(|key| json!({"key": key, "node": {"type": "spacer"}}))
+        .collect();
+    (
+        layout(json!({"type": "list", "id": "l", "items": items})),
+        keys,
+    )
+}
+
+#[test]
+fn list_ops_cost_the_size_of_the_op_not_of_the_list() {
+    let count = 99_990;
+    let (mut tree, names) = long_list(count);
+    // 1000 ops that remove a key the list does not have: no pass through the list at all.
+    let nothing = update(Value::Array(
+        (0..MAX_UPDATES)
+            .map(|_| json!({"list": "l", "remove": ["nope"]}))
+            .collect(),
+    ));
+    let (passes, started) = (list_passes(), std::time::Instant::now());
+    apply(&mut tree, nothing).unwrap();
+    assert_eq!(list_passes() - passes, 0);
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    // 1000 ops that remove a key and add it again: the list is compacted once, at the end.
+    let first = &names[0];
+    let churn = update(Value::Array(
+        (0..MAX_UPDATES)
+            .map(|_| json!({"list": "l", "remove": [first], "upsert": [{"key": first, "node": {"type": "spacer"}}]}))
+            .collect(),
+    ));
+    let (passes, started) = (list_passes(), std::time::Instant::now());
+    apply(&mut tree, churn).unwrap();
+    assert_eq!(list_passes() - passes, 1);
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    let list = list_of(&tree, "l");
+    assert_eq!(list.items.len(), count);
+    assert_eq!(keys(&list).last(), Some(&first.as_str()));
+    assert_eq!(list.item(first).map(|item| &item.key), Some(first));
+    // An order costs one pass (its own size).
+    let mut reversed = names.clone();
+    reversed.reverse();
+    let passes = list_passes();
+    apply(&mut tree, update(json!([{"list": "l", "order": reversed}]))).unwrap();
+    assert_eq!(list_passes() - passes, 1);
+    assert_eq!(list_of(&tree, "l").items[0].key, names[count - 1]);
+}
+
+#[test]
+fn removed_items_stay_out_through_later_ops_of_the_same_update() {
+    let mut tree = base();
+    apply(
+        &mut tree,
+        update(json!([
+            {"list": "alarms", "remove": ["a", "nope"]},
+            // `a` is new again: appended; `b` keeps its open state.
+            {"list": "alarms", "upsert": [alarm("a", "back"), {"key": "b", "node": {"type": "text", "text": "b2"}}]},
+            {"list": "alarms", "remove": ["c"]},
+        ])),
+    )
+    .unwrap();
+    let list = list_of(&tree, "alarms");
+    assert_eq!(keys(&list), ["b", "a"]);
+    assert_eq!(list.item("b").unwrap().open, Some(true));
+    assert_eq!(text_of_node(&list.item("a").unwrap().node), "back");
+    // An order counts only the items that are left.
+    let before = tree.clone();
+    assert_eq!(
+        apply(
+            &mut tree,
+            update(json!([
+                {"list": "alarms", "remove": ["a"]},
+                {"list": "alarms", "order": ["a", "b"]}
+            ]))
+        ),
+        Err("order names every key of the list exactly once (at update[1].order)".into())
+    );
+    assert_eq!(tree, before);
+    apply(
+        &mut tree,
+        update(json!([
+            {"list": "alarms", "remove": ["b"], "upsert": [alarm("c", "c"), alarm("b", "b")]},
+            {"list": "alarms", "order": ["b", "a", "c"]}
+        ])),
+    )
+    .unwrap();
+    assert_eq!(keys(&list_of(&tree, "alarms")), ["b", "a", "c"]);
+}
+
+#[test]
+fn an_id_may_stand_twice_while_the_ops_run() {
+    let tree = layout(column(vec![
+        json!({"type": "column", "id": "a", "children": [{"type": "text", "id": "x", "text": "in a"}]}),
+        json!({"type": "column", "id": "b"}),
+    ]));
+    // `x` moves from `a` to `b`: for one op it stands twice; a replace takes the first one
+    // in tree order (as a walk through the tree would).
+    let mut moved = tree.clone();
+    apply(
+        &mut moved,
+        update(json!([
+            {"replace": {"type": "column", "id": "b", "children": [{"type": "text", "id": "x", "text": "in b"}]}},
+            {"replace": {"type": "text", "id": "x", "text": "first"}},
+            {"replace": {"type": "column", "id": "a"}},
+        ])),
+    )
+    .unwrap();
+    assert_eq!(text_of_node(moved.find("x").unwrap()), "in b");
+    assert!(children_of(moved.find("a").unwrap()).is_empty());
+    // What stands twice at the end is refused.
+    let mut twice = tree.clone();
+    assert_eq!(
+        apply(
+            &mut twice,
+            update(
+                json!([{"replace": {"type": "column", "id": "b", "children": [{"type": "text", "id": "x", "text": "x"}]}}])
+            )
+        ),
+        Err("two elements have the same id (at update)".into())
+    );
+    assert_eq!(twice, tree);
+    // A node gone with its parent is not found any more.
+    let mut gone = tree.clone();
+    assert_eq!(
+        apply(
+            &mut gone,
+            update(json!([
+                {"replace": {"type": "column", "id": "a"}},
+                {"replace": {"type": "text", "id": "x", "text": "x"}}
+            ]))
+        ),
+        Err("no node outside list items has this id (at update[1].replace.id)".into())
+    );
+    // The root can be replaced, and the new nodes are found by later ops.
+    let mut root = layout(json!({"type": "column", "id": "r"}));
+    apply(
+        &mut root,
+        update(json!([
+            {"replace": {"type": "row", "id": "r", "children": [{"type": "scroll", "child": {"type": "list", "id": "l"}}]}},
+            {"list": "l", "upsert": [alarm("k", "k")]},
+        ])),
+    )
+    .unwrap();
+    assert_eq!(keys(&list_of(&root, "l")), ["k"]);
+}
+
+fn chain(k: usize) -> Value {
+    let mut inner = json!({"type": "column", "id": format!("a{}", k + 1)});
+    for _ in 0..22 {
+        inner = json!({"type": "column", "children": [inner]});
+    }
+    json!({"type": "column", "id": format!("a{k}"), "children": [inner]})
+}
+
+#[test]
+fn replaces_into_replaces_never_build_a_deep_tree() {
+    // Each op replaces the deepest node of the one before with a chain of 24 levels. The
+    // second op is refused at once, so nothing deep is built (or dropped): this holds on a
+    // small thread stack too.
+    let mut tree = layout(json!({"type": "column", "id": "a0"}));
+    let patches = update(Value::Array(
+        (0..MAX_UPDATES)
+            .map(|k| json!({"replace": chain(k)}))
+            .collect(),
+    ));
+    let before = tree.clone();
+    let result = std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || {
+            let result = apply(&mut tree, patches);
+            (result, tree)
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(
+        result.0,
+        Err("the layout nests deeper than 24 levels (at update[1].replace)".into())
+    );
+    assert_eq!(result.1, before);
+    // The first op alone fits exactly.
+    let mut tree = before;
+    apply(&mut tree, update(json!([{"replace": chain(0)}]))).unwrap();
+    // A list item may not nest past the limit either.
+    let mut deep = json!({"type": "list", "id": "l"});
+    for _ in 0..22 {
+        deep = json!({"type": "column", "children": [deep]});
+    }
+    let mut tree = layout(deep);
+    let mut item = json!({"type": "spacer"});
+    apply(
+        &mut tree,
+        update(json!([{"list": "l", "upsert": [{"key": "k", "node": item}]}])),
+    )
+    .unwrap();
+    item = json!({"type": "column", "children": [item]});
+    assert_eq!(
+        apply(
+            &mut tree,
+            update(json!([{"list": "l", "upsert": [{"key": "j", "node": item}]}]))
+        ),
+        Err("the layout nests deeper than 24 levels (at update[0].upsert[0])".into())
+    );
+}
+
+/// A form of `fields` labels.
+fn labels(id: &str, fields: usize) -> String {
+    format!(
+        r#"{{"type":"form","id":"{id}","fields":[{}]}}"#,
+        vec![r#"{"type":"label"}"#; fields].join(",")
+    )
+}
+
+#[test]
+fn tables_and_forms_weigh_their_parts() {
+    let form = |fields: usize| -> usize {
+        match &layout(serde_json::from_str(&labels("f", fields)).unwrap())
+            .root
+            .kind
+        {
+            Kind::Form(form) => form_weight(form),
+            _ => panic!("no form"),
+        }
+    };
+    assert_eq!(form(4) - form(3), PART_WEIGHT);
+    let table = |rows: usize| -> usize {
+        let rows: Vec<Value> = (0..rows)
+            .map(|row| json!({"key": format!("r{row}"), "cells": ["", ""]}))
+            .collect();
+        let tree = layout(json!({"type": "table", "id": "t",
+            "columns": [{"id": "a"}, {"id": "b"}], "rows": rows}));
+        match &tree.root.kind {
+            Kind::Table(table) => table_weight(table),
+            _ => panic!("no table"),
+        }
+    };
+    // A row and its two cells, besides the key and the filter text.
+    assert!(table(11) - table(10) >= 3 * PART_WEIGHT);
+    assert!(table(0) >= 2 * PART_WEIGHT);
+}
+
+#[test]
+fn forms_over_the_weight_are_refused_while_they_are_read() {
+    // 530 forms of 500 labels: 265,000 fields, one node each form. Before, they weighed about
+    // 2 KB; now 64 bytes a field: over 16 MiB at the 525th.
+    let forms: Vec<String> = (0..530)
+        .map(|form| labels(&format!("f{form}"), 500))
+        .collect();
+    let tree = format!(r#"{{"type":"column","children":[{}]}}"#, forms.join(","));
+    let problem = refused(serde_json::from_str(&tree).unwrap());
+    assert_eq!(
+        problem,
+        format!("{} (at layout.children[524])", too_heavy())
+    );
+    // The same in an update.
+    let ops = format!(
+        r#"[{{"replace":{{"type":"column","id":"slot","children":[{}]}}}}]"#,
+        forms.join(",")
+    );
+    assert_eq!(
+        refused_update(serde_json::from_str(&ops).unwrap()),
+        format!("{} (at update[0].replace.children[524])", too_heavy())
+    );
+}
+
+#[test]
+fn tables_cannot_pile_up_through_updates() {
+    // Each update adds a table of 3000 rows of 32 empty cells (about 6.4 MB of weight, 100 KB
+    // of nodes before): two fit, the third is refused, the tree stays as it was.
+    let table = |round: usize| -> Value {
+        let columns: Vec<Value> = (0..32)
+            .map(|column| json!({"id": format!("c{column}")}))
+            .collect();
+        let rows: Vec<Value> = (0..3000)
+            .map(|row| json!({"key": format!("r{row}"), "cells": vec![""; 32]}))
+            .collect();
+        json!({"type": "column", "id": format!("slot{round}"), "children": [
+            {"type": "table", "id": format!("t{round}"), "columns": columns, "rows": rows},
+            {"type": "column", "id": format!("slot{}", round + 1)}]})
+    };
+    let mut tree = layout(json!({"type": "column", "id": "slot0"}));
+    apply(&mut tree, update(json!([{"replace": table(0)}]))).unwrap();
+    apply(&mut tree, update(json!([{"replace": table(1)}]))).unwrap();
+    let before = tree.clone();
+    assert_eq!(
+        apply(&mut tree, update(json!([{"replace": table(2)}]))),
+        Err(format!("{} (at update)", too_heavy()))
+    );
+    assert_eq!(tree, before);
+}
+
+#[test]
+fn multi_values_are_checked_against_a_set() {
+    let options: Vec<Value> = (0..MAX_OPTIONS)
+        .map(|option| json!({"value": format!("{option:0>500}")}))
+        .collect();
+    let values: Vec<String> = (0..MAX_OPTIONS)
+        .map(|option| format!("{option:0>500}"))
+        .collect();
+    let tree = layout(json!({"type": "multi", "id": "m", "options": options, "value": values}));
+    assert!(
+        matches!(&tree.root.kind, Kind::Multi { value: MultiValue::Set(set), .. } if set.len() == MAX_OPTIONS)
+    );
+    let mut twice = values.clone();
+    twice[MAX_OPTIONS - 1] = twice[0].clone();
+    assert_eq!(
+        refused(json!({"type": "multi", "id": "m", "options": options, "value": twice})),
+        "a value is named twice (at layout.value[999])"
+    );
+}
+
+/// The worst updates within the limits, timed (`cargo test --release --bin patina layout --
+/// --ignored --nocapture`): `apply` runs on the GUI thread.
+#[test]
+#[ignore = "a timing, run by hand in release"]
+fn apply_worst_cases_timed() {
+    let time = |name: &str, tree: &mut Layout, patches: Vec<Patch>| {
+        let started = std::time::Instant::now();
+        let result = apply(tree, patches);
+        eprintln!(
+            "apply: {name}: {:?} ({:?})",
+            started.elapsed(),
+            result.err()
+        );
+    };
+    // The largest list, 1000 ops on it.
+    let (mut tree, names) = long_list(MAX_ITEMS - 10);
+    let nothing = (0..MAX_UPDATES).map(|_| json!({"list": "l", "remove": ["nope"]}));
+    time(
+        "1000 x remove nothing, 99,990 items",
+        &mut tree,
+        update(Value::Array(nothing.collect())),
+    );
+    let churn: Vec<Value> = (0..MAX_UPDATES)
+        .map(|op| {
+            let some: Vec<&String> = names[op * 90..op * 90 + 90].iter().collect();
+            let items: Vec<Value> = some
+                .iter()
+                .map(|key| json!({"key": key, "node": {"type": "text", "text": "x"}}))
+                .collect();
+            json!({"list": "l", "remove": some, "upsert": items})
+        })
+        .collect();
+    time(
+        "1000 x (remove 90 + upsert 90), 99,990 items",
+        &mut tree,
+        update(Value::Array(churn)),
+    );
+    let mut reversed = names.clone();
+    reversed.reverse();
+    let orders: Vec<Value> = (0..10)
+        .map(|_| json!({"list": "l", "order": reversed}))
+        .collect();
+    time(
+        "10 x order of 99,990 keys",
+        &mut tree,
+        update(Value::Array(orders)),
+    );
+    // A tree of 99,990 nodes with ids: 1000 replaces of single nodes, then the whole subtree.
+    let nodes = |prefix: &str| -> Vec<Value> {
+        (0..99_990)
+            .map(|node| json!({"type": "spacer", "id": format!("{prefix}{node}")}))
+            .collect()
+    };
+    let mut tree = layout(json!({"type": "column", "children": [
+        {"type": "column", "id": "big", "children": nodes("n")}]}));
+    let leaves = (0..MAX_UPDATES)
+        .map(|op| json!({"replace": {"type": "separator", "id": format!("n{}", 99_989 - op)}}));
+    time(
+        "1000 x replace a leaf, 99,990 nodes",
+        &mut tree,
+        update(Value::Array(leaves.collect())),
+    );
+    let whole = json!([{"replace": {"type": "column", "id": "big", "children": nodes("m")}}]);
+    time(
+        "replace a subtree of 99,990 nodes by one as big",
+        &mut tree,
+        update(whole),
+    );
+    // A table and forms at the weight limit, replaced.
+    let columns: Vec<Value> = (0..32)
+        .map(|column| json!({"id": format!("c{column}")}))
+        .collect();
+    let rows: Vec<Value> = (0..7_000)
+        .map(|row| json!({"key": format!("r{row}"), "cells": vec!["x"; 32]}))
+        .collect();
+    let mut tree =
+        layout(json!({"type": "column", "children": [{"type": "column", "id": "slot"}]}));
+    let table = json!([{"replace": {"type": "column", "id": "slot", "children": [
+        {"type": "table", "id": "t", "columns": columns, "rows": rows}]}}]);
+    time(
+        "a table of 7000 x 32 cells into the tree",
+        &mut tree,
+        update(table),
+    );
+    let small = json!([{"replace": {"type": "column", "id": "slot"}}]);
+    time("the table out again", &mut tree, update(small));
 }

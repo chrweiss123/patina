@@ -21,8 +21,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "das Layout ist tiefer als 24 Ebenen verschachtelt",
     ),
     (
-        "the texts of the layout are larger than 16 MiB",
-        "die Texte des Layouts sind größer als 16 MiB",
+        "the layout weighs more than 16 MiB (its texts, plus 64 bytes for each part of a table or form)",
+        "das Layout wiegt mehr als 16 MiB (seine Texte, dazu 64 Bytes je Teil einer Tabelle oder eines Formulars)",
     ),
     (
         "two nodes of one list item have the same id",
