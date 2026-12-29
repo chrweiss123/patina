@@ -546,12 +546,19 @@ what the rules forbid):
   previous binding, and an identical repeat is refused (`NoChange`). The relay cannot check a
   binding and gives it no meaning: it counts only in the clients' checked sets.
 - Losses: the state records per folder the seq of each member's last loss of `READ` there
-  (`Rights`, also inherited, `SetRole`, `Block`, `Remove`) and the seq of every `FolderKey`.
+  (`Rights`, also inherited, `SetRole`, `Block`, `Remove`).
+- Counting (`Folder::counting`, folded in log order; it never refuses an entry): the folder's
+  creator counts from the `Folder` entry, and so does its epoch. An epoch started later counts
+  only if its starter counts at that entry. A `FolderKey` *counts* if its actor counts at that
+  entry and its epoch counts; it then makes its recipient count (a self-wrap changes nothing).
+  A loss of `READ` takes the member out. The state keeps, per (epoch, member), whether the
+  newest wrap counts and the seq of the newest counting way the member got that epoch's key
+  (the creation, starting a counting epoch while counting, a counting wrap).
 - Rekey: when a member that holds a folder's current key loses `READ` (removed, blocked,
   demoted, rights changed), the folder needs a new epoch; the relay refuses writes to it until a
   manager hands out a new random key to the remaining readers. A `Put` must use the current
   epoch. Clients (and the relay on `Put`) accept an object only if its writer is Active with
-  `WRITE` now and held the key of its epoch through a wrap later than its last loss of `READ`
+  `WRITE` now and got the key of its epoch in a counting way later than its last loss of `READ`
   on the folder; clients also require the writer in their checked set (display only).
 
 **Trust anchor** (`patina_link::team::trust`, clients only). Roles never decide who gets or
@@ -561,23 +568,27 @@ the verified log: itself, and every Active member whose binding verifies against
 of one of its paired devices with the level Own device or Trusted now (not blocked, not
 expired, with a security key if the policy asks for one; guests never count), for the member's
 current storage key. A member is *confirmed* in a folder (`trust::confirmed_in`) when it is in
-the set and got a key of the folder wrapped by a member of the set (the client included), later
-in the log than its last loss of `READ` there. A client
+the set and counts in the folder. A client
 - publishes its own `Bind` on each sharing job when the log has none that verifies;
 - wraps a key for a new recipient only for a member of its set with `READ`, and only after the
   user's "Confirm device" in that folder: the `FolderKey`s of the folder and of its subfolders
   where the member reads and the client manages and holds the key;
 - wraps a new epoch (rekey) for itself and the readers of its set confirmed in the folder,
-  nobody new (who held the previous epoch does not count); on each sync, where it manages, it
+  nobody new (who held the previous epoch does not count), and only where it counts itself; on
+  each sync, where it manages and counts, it
   wraps the current key for the readers of its set confirmed in the folder that hold no wrap of
   it (after a new storage key, or after another manager's rekey that left them out because it
   did not check them), so a new epoch reaches every confirmed reader along the pairings;
-- accepts a key only if itself or a member of its set wrapped it and it matches its epoch's
-  commitment (a refused key is never kept), and hands on only keys it accepted; before writing,
-  a manager without such a key of the current epoch but with one of an older epoch rekeys;
-- shows every member with `READ` on a folder that is outside its set, or in it without a key of
-  the current epoch, as "new device with access" with its fingerprint (the short member id);
-  "Confirm device" is offered only for members of its set.
+- accepts a key only if itself or a member of its set wrapped it, that wrap counts (so the
+  wrapper counted at the wrap and the epoch's starter when it started it) and the key matches
+  its epoch's commitment (a refused key is never kept); it keeps the wrapper with a cached key
+  and checks it again on every use, and caches a key it made only once the log carries its
+  commitment. It hands on only keys it accepted; before writing, a manager that counts, without
+  such a key of the current epoch but with one of an older epoch, rekeys;
+- shows every member with `READ` on a folder that is outside its set, does not count there, or
+  has no key of the current epoch, as "new device with access" with its fingerprint (the short
+  member id); "Confirm device" is offered only for members of its set, where the client manages
+  and counts.
 
 Unpairing, blocking or the end of a pairing, a block or removal at the relay, or a new storage
 key without a new binding takes a member out of the set at once.
