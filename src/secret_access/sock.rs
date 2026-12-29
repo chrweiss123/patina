@@ -226,7 +226,11 @@ fn accept_loop(listener: &UnixListener, hooks: &Hooks) {
     let mut refused_logged = false;
     let mut busy_logged: Option<Instant> = None;
     for stream in listener.incoming() {
-        let Ok(stream) = stream else { continue };
+        let Ok(stream) = stream else {
+            // Out of descriptors or the like: no busy loop while it lasts.
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        };
         let pid = match peer::admit(peer::peer_cred(&stream), uid) {
             Ok(pid) => pid,
             Err(reason) => {

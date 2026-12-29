@@ -55,16 +55,32 @@ fn inbox() -> &'static Inbox {
 static SERVING: Mutex<Option<crate::instance::SocketGuard>> = Mutex::new(None);
 
 /// Serves the secrets socket unless this Patina does already; another Patina may serve it
-/// (then this one tries again later). Nothing in tests.
+/// (then this one tries again later). On a thread of its own: looking whether another Patina
+/// serves connects to its socket, which can wait when that one hangs. Nothing in tests.
 pub fn serve() {
-    if cfg!(test) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static CLAIMING: AtomicBool = AtomicBool::new(false);
+    if cfg!(test) || CLAIMING.swap(true, Ordering::SeqCst) {
         return;
     }
+    let spawned = std::thread::Builder::new()
+        .name("secrets-claim".to_owned())
+        .spawn(|| {
+            claim_and_serve();
+            CLAIMING.store(false, Ordering::SeqCst);
+        });
+    if spawned.is_err() {
+        CLAIMING.store(false, Ordering::SeqCst);
+    }
+}
+
+fn claim_and_serve() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static REFUSED: AtomicBool = AtomicBool::new(false);
     let mut serving = SERVING.lock().unwrap_or_else(|e| e.into_inner());
     if serving.as_ref().is_some_and(|guard| guard.still_ours()) {
         return;
     }
-    static REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let claimed = crate::instance::socket_dir(std::env::var_os("XDG_RUNTIME_DIR"))
         .and_then(|dir| sock::claim(&dir));
     match claimed {
@@ -80,16 +96,19 @@ pub fn serve() {
             ::log::info!("secrets: scripts ask this Patina for secrets");
         }
         Err(reason) => {
-            if !REFUSED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            if !REFUSED.swap(true, Ordering::Relaxed) {
                 ::log::info!("secrets: scripts are not served by this Patina ({reason})");
             }
         }
     }
 }
 
-/// Stops serving (Patina ends): the socket is removed.
+/// Stops serving (Patina ends): the socket is removed. Never waits for a claim in progress
+/// (a socket it leaves behind is cleared by the next Patina).
 pub fn stop() {
-    SERVING.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Ok(mut serving) = SERVING.try_lock() {
+        serving.take();
+    }
 }
 
 /// The requests of scripts, for the app (taken once).
