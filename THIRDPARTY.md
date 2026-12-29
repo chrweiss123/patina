@@ -253,8 +253,8 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | owned_ttf_parser | 0.25.3 | Apache-2.0 |
 | parking_lot | 0.12.5 | MIT OR Apache-2.0 |
 | parking_lot_core | 0.9.12 | MIT OR Apache-2.0 |
-| patina-link | 2.1.0 | GPL-3.0-or-later |
-| patina-relay | 2.1.0 | GPL-3.0-or-later |
+| patina-link | 2.2.0 | GPL-3.0-or-later |
+| patina-relay | 2.2.0 | GPL-3.0-or-later |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 |
 | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT |
 | pkcs8 | 0.11.0 | Apache-2.0 OR MIT |

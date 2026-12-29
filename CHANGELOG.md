@@ -8,6 +8,70 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [2.2.0] - 2026-12-29
+
+### Highlights
+
+- Plugin API 4: tiles, rows that unfold in place, richer forms, context menu entries, hover cards on host names, pane badges, shortcuts, copy and header bar entries, each a right of its own. Plugins of API 1–3 run unchanged.
+- Settings → Plugins with tabs per plugin (Overview, Settings, Rights, Log) and better plugin sidebars.
+- AI agent rights per session (read only up to autonomous for 15 minutes), its reach (this pane, chosen panes, all panes) and a progress line.
+
+### Added
+
+- Plugin API 4. Plugins can add entries to the pane context menu (for the pane, a selection or a host name), show hover cards on detected host names and put badges in the pane header. Each kind is a right of its own and shows in the review.
+- Plugin commands can bring a shortcut. You can change it in Settings → Keyboard, and conflicts are shown.
+- Plugin API 4 sidebars: tiles, clickable badges, coloured/soft/ghost/dimmed buttons, yellow/orange/purple, bold/dim/mono cells with a second line, rows that unfold in place with a detail grid and buttons; header counters with their own colour.
+- Plugin forms of API 4: multiple choice, segments with colour dots, fields side by side, typing reaches the plugin after 300 ms; plugin settings with sections, units and up to 64 fields.
+- Plugin actions open_settings, copy (new right `clipboard`), publish from sidebars and manual commands, open_host with target tab/pane/split and live; SDK 0.7.
+- Plugins with the right `status.bar` can show up to two short entries in the header bar beside the meter, also while the meter is off; hide them per plugin in Settings → Performance meter (`[meter] hidden_plugins`).
+- AI agent rights: read only, suggest, run after approval, allow list, and autonomous for 15 minutes after a warning, with a red mark on the panes; `[ai] agent_forbid` in the system policy forbids levels.
+- AI agent reach: this pane, chosen panes or all panes of the window; a progress line (what it does, requests, about how many tokens); "AI assistance for this pane" in the pane context menu; AI answers show their Markdown (links as text); a "possible prompt injection" notice.
+- The example plugin alarm-list uses plugin API 4: tiles, unfolding rows, header counters, a header bar entry, and a card and a context menu entry on host names.
+- Plugin book: migration from API 3 to API 4; SDK 0.7 with `Header::counter`.
+- `patina --check-config` also checks host-info.toml, serial.toml, ai-levels.toml, the stored data of every plugin and the team libraries, still without changing a file.
+
+### Changed
+
+- Settings → Plugins: Install from file and the repositories come first; the page of a plugin has the tabs Overview, Settings, Rights and Log; the action log scrolls in a view of its own.
+- Errors under plugin settings fields no longer move the page; repo entries of API 4 need Patina 2.2.0.
+- Upgrade tests with the files of Patina 2.1.0; the CI upgrade job also upgrades from the 2.1.0 packages.
+
+### Fixed
+
+- Plugin sidebars: a sidebar named like its plugin shows the name once; forms and nested tables take their content height instead of a fixed share; badges never wrap; table columns fit their content, the last text column takes the rest, and long texts end in "…"; buttons that follow each other stand side by side.
+- Patina could abort (SIGABRT) on quit, or when plugins were switched off just before quitting: the plugin runtime no longer registers native unwind info that had to be removed again while the process exits.
+- In presentation mode a host card masks the plugin's title too.
+- Hiding a plugin's header bar entries could silently fail once many removed plugins had been hidden.
+- After output or scrolling moved a host name away from a resting pointer, a right click no longer hands the old host to a plugin's menu entry, and its card disappears.
+- Plugin sidebars: typing in one form is no longer lost when another form changes within the pause.
+- Plugin sidebars: choosing a row below unfolded rows scrolls it into view; a row with nothing left to unfold no longer shifts the table; in tables whose rows unfold, the columns stay below their titles.
+- Plugin page: a sidebar's `open_settings` keeps unsaved edits on that page; why a plugin does not run (load failure, stopped after errors, blocked by policy) shows above its tabs.
+- Header: plugin elements with counters get the room they take, so the tabs are no longer squeezed.
+- Plugin forms: segment dots have the same colours as those names in sidebars (purple is no longer blue).
+- AI agent: opened from the palette or the chat, "This pane" is the focused pane, not the pane of an earlier context menu.
+- AI agent: a run that stops at its limits ends autonomous mode.
+- AI agent: a note when the reach would take more than 8 panes; the pane checkboxes work with the keyboard and show a focus ring.
+- AI: login banners such as "You are now logged in" no longer count as a prompt injection.
+- Patina could crash on quit when a background thread (a web request, an incoming device connection waiting for the security key) took its first random number at that moment: Patina now ends without the exit handlers of its C libraries, after saving everything.
+
+### Security
+
+- Plugin API 4 hands the selection only to selection entries and the host name only to host entries. Cards, badges and entries are plain text with length limits and are masked in presentation mode. Hover calls are cached and rate-limited and never block the UI.
+- Plugin copy only after a click, through the clipboard history that keeps no secrets; open_host `live` can only add live protection, never remove it; plugins of API 1–3 parse exactly as before.
+- AI: pane text, files and command output go to the model in a fence they cannot close, marked as untrusted data; after a possible prompt injection no agent command runs without the dialog; live hosts and broadcasts always need the dialog; the allow list never matches commands with shell operators; autonomous mode never outlasts 15 minutes, also across a suspend.
+- Plugins with `hover.host` got host names under the pointer in an SSH tunnel's console; tunnel consoles hand nothing to plugins.
+- A plugin's default shortcut must use Ctrl together with Shift or Alt. Alt+letter, F-keys and Ctrl+arrows stay with terminal programs unless you assign them in Settings → Keyboard.
+- Plugins that combine `menu.selection` or `hover.host` with network, `pane.send` or `channel.publish` are marked powerful, like those with `screen.read`.
+- A plugin sidebar may copy to the clipboard only after a click in it (a button, tile or badge, a row action, a submit), as the right's consent text says; copying in the answer to opening the sidebar or to typing is refused and logged.
+- AI agent: the read-only check refuses tabs; a shell without bracketed paste completed at them and joined words (`find . -<tab>delete` ran as `find . -delete`).
+- AI agent and rules: no command is typed at a continuation prompt (PS2 after an open quote).
+- AI agent: a command with letters beyond ASCII goes only to a shell with bracketed paste (older readline in a C locale reads such bytes as editing keys).
+- AI agent: the read-only check refuses `sort /O` and `/T` (Windows cmd.exe), zsh extended_glob patterns, and paths that may lead to a device (`/dev`, `../dev`, `dev/`, globs that could reach it), and any operand while the pane's shell is in /dev.
+- AI agent: with `[rules] allow_automatic = false` the rights levels "Allow list" and "Autonomous" are not offered.
+- AI agent: a command only takes its output from the end of its own block.
+- AI: the prompt injection check sees instructions hidden with invisible characters or lookalike letters, and German ones.
+- Rule runs, runbook steps, snippets and plugins sent into a shell without bracketed paste carry no tabs, and text with letters beyond ASCII is held back with a notice.
+
 ## [2.1.0] - 2026-12-28
 
 ### Highlights

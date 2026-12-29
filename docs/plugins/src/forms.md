@@ -36,6 +36,20 @@ value cannot be submitted) and `value` (what the field starts with).
 | `time` | none; typed as `HH:MM` or `HH:MM:SS` | string |
 | `datetime` | none; typed as `YYYY-MM-DDTHH:MM[:SS]` (local time, no offset) | string |
 | `list` | `item` or `fields`, `toggle`, `invert`, `max_items`, `add_label` | array of entries |
+| `multiselect` (API 4) | `options` as in `select` | array of the chosen values |
+| `segment` (API 4) | `options` as in `select`; an object option may add `"color"` | the option's value or `null` |
+
+API 4 adds two field types and one key:
+
+- `multiselect`: any number of the options, drawn as chips the user turns on and off. With
+  `required`, at least one must be on.
+- `segment`: one option, drawn as buttons side by side. `"color"` names a theme colour for a
+  dot in front of the label: `default` (no dot), `dim`, `accent`, `success`, `warning`,
+  `danger`, `info`, `yellow`, `orange`, `purple`.
+- `"inline": true` on any field puts it beside the field before it, for example a search text
+  next to a segment. Fields in one line share the width.
+
+An API 3 plugin cannot use them: the two types refuse its form, `inline` is ignored.
 
 Patina checks the values while the user types and shows what is wrong below the field: a
 number that is no number or outside `min`/`max`, a date that is not in the format or does not

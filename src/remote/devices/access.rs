@@ -245,6 +245,9 @@ struct Inner {
     security_keys: Arc<dyn fido::Keys>,
     /// Held while a security key is asked: one touch at a time.
     touching: Arc<Mutex<()>>,
+    /// The threads that ask the key for waiting incoming connections (see
+    /// [`Registry::touch_incoming`]); finished ones are dropped when the next one starts.
+    touches: Vec<std::thread::JoinHandle<()>>,
     /// Held while this device's identity is renewed: one renewal at a time, so none builds on
     /// keys another one just replaced.
     renewing: Arc<Mutex<()>>,
@@ -439,6 +442,7 @@ impl Registry {
                 notices: Vec::new(),
                 security_keys: fido::system(),
                 touching: Arc::new(Mutex::new(())),
+                touches: Vec::new(),
                 renewing: Arc::new(Mutex::new(())),
             })),
         }
@@ -1186,9 +1190,27 @@ impl Registry {
                     registry.with_keys(|keys| fido::confirm(keys, &key, TOUCH_TIMEOUT, &waiting));
                 registry.touched(id, result);
             });
-        if spawned.is_err() {
-            self.touched(id, Err(KeyError::Failed));
+        match spawned {
+            Ok(handle) => {
+                let mut inner = self.lock();
+                inner.touches.retain(|touch| !touch.is_finished());
+                inner.touches.push(handle);
+            }
+            Err(_) => self.touched(id, Err(KeyError::Failed)),
         }
+    }
+
+    /// Waits until every touch thread has ended; how many there were. A test must not end
+    /// while one runs: a thread that takes its first random number from AWS-LC while the
+    /// process exits (after AWS-LC's exit destructors) aborts it.
+    #[cfg(test)]
+    pub(crate) fn join_touches(&self) -> usize {
+        let touches = std::mem::take(&mut self.lock().touches);
+        let count = touches.len();
+        for touch in touches {
+            touch.join().expect("the touch thread does not panic");
+        }
+        count
     }
 
     /// The touch for a waiting incoming connection came, or did not: an own device is let in,
@@ -1886,6 +1908,26 @@ pub(crate) mod tests {
             .into_iter()
             .find(|row| row.fingerprint == own);
         assert_eq!(row.unwrap().allowed_level, None);
+        // Every touch thread ends before the test does (see `join_touches`).
+        registry.join_touches();
+    }
+
+    #[test]
+    fn a_touch_nobody_waits_for_ends_and_is_waited_for() {
+        use crate::remote::devices::fido::tests::SoftKey;
+        let registry = registry();
+        registry.set_security_keys(Arc::new(SoftKey::plugged(1)));
+        let own = pair(&registry, 1, TrustLevel::Own);
+        registry.set_security_key(&own, true).unwrap();
+        let Admission::Ask(ticket) = registry.admit(b"a", admitted(1, 10, Rights::VIEW)) else {
+            panic!("an own device with a key waits for the touch");
+        };
+        // Denied at once: the ticket is answered before the touch thread may even have run.
+        registry.answer(ticket.id, None);
+        assert_eq!(ticket.wait(Duration::from_secs(20)), None);
+        // Its thread is still known and ends on its own; afterwards nothing is left.
+        assert_eq!(registry.join_touches(), 1);
+        assert_eq!(registry.join_touches(), 0);
     }
 
     #[test]

@@ -25,7 +25,11 @@ pane.
   several panes asks first, like a multi-line paste; in a live pane a dangerous
   command asks as it does when typed or pasted (the question shows the text
   including the Enter). The text uses bracketed paste if the program asked for
-  it, Enter follows outside of it.
+  it, Enter follows outside of it. A text that runs (with Enter or a line break)
+  into a shell without bracketed paste goes with spaces for its tabs (a tab would
+  complete there), and not at all if it holds letters beyond ASCII (an older line
+  editor in a C locale may read them as editing keys); a notice says so. The same
+  holds for rule runs, runbook steps and plugins.
 * Manage them under **Settings → Snippets**: add, duplicate, move up or down,
   delete (asks first), name, optional description, text (several lines),
   "Send Enter". The page lists the placeholders it found. A name must be

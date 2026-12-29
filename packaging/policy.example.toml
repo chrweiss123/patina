@@ -31,7 +31,11 @@ enabled = true
 #   palette, status, hosts, snippets, screen.read, pane.send, network,
 #   channel.publish, channel.read, rule.events, rule.suggest, pane.git,
 #   notify, panel (plugin API 3: desktop notifications, sidebars), files, programs
-#   (files and programs are refused in this version anyway)
+#   (files and programs are refused in this version anyway),
+#   menu.pane, menu.selection, menu.host, hover.host, pane.badge, shortcut,
+#   clipboard, status.bar
+#   (plugin API 4: menu entries, host cards, pane badges, shortcuts, copying
+#   from a sidebar, header bar entries)
 # Example: deny_rights = ["screen.read", "network"]
 deny_rights = []
 
@@ -55,7 +59,8 @@ trusted_sources = true
 # store_mib = 16
 
 [rules]
-# false: rules never run a command without asking, whatever the user chooses.
+# false: rules never run a command without asking, whatever the user chooses; the AI
+# agent's rights levels "Allow list" and "Autonomous" are not offered either.
 allow_automatic = true
 
 # false: plugins cannot suggest rules, and rules that came from a plugin do not run.
@@ -170,6 +175,10 @@ user_repos = true
 #
 # false: no agent mode (the chat stays).
 # agent = true
+#
+# Rights levels of the agent that may not be chosen: read, suggest, confirm, allowlist,
+# autonomous (Patina 2.2). "read" in the list forbids the agent mode.
+# agent_forbid = ["autonomous"]
 #
 # Requests go only to providers at these hosts (name, name:port, *.suffix, an IP address).
 # providers = ["ai.example.org", "localhost:11434"]

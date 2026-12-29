@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Example plugin "alarm-list": the open alarms of a monitoring server in a sidebar, with a
-//! filter editor (plugin API 3). It is meant as a template for real plugins: copy the folder,
+//! filter editor (plugin API 4). It is meant as a template for real plugins: copy the folder,
 //! change [`SERVER`], the manifest and `alarms.rs`, and keep the rest.
 //!
 //! The flow:
@@ -16,6 +16,11 @@
 //! - The sidebar `filters` is the filter editor (a form). "Apply" keeps the filters in the store,
 //!   shows the list and sets the header for the new filters. "Export…" and "Import…" save and
 //!   open the filters as a JSON file through Patina's dialog.
+//!
+//! - API 4 adds to Patina's own interface: an entry in the header bar with the time of the last
+//!   fetch (right `status.bar`), a card on host names in panes with the host's open alarms
+//!   (right `hover.host`) and an entry in the context menu of host names (right `menu.host`).
+//!   The sidebar shows tiles and rows that unfold in place; the header element has counters.
 //!
 //! What is kept in the store: the filters ([`FILTERS_KEY`]), the last list ([`CACHE`]) and the
 //! ids of the critical alarms already seen ([`SEEN`]), so a restart of Patina does not announce
@@ -48,6 +53,8 @@ const INTERVAL: u32 = 60;
 const MIN_INTERVAL: u32 = 15;
 /// The palette command that fetches now.
 const REFRESH: &str = "refresh";
+/// The context menu entry of the manifest (on host names).
+const HOST_MENU: &str = "host-alarms";
 /// The sidebars of the manifest.
 pub const LIST: &str = "alarms";
 pub const FILTERS: &str = "filters";
@@ -72,6 +79,14 @@ pub fn handle(request: &Request) -> Response {
         Call::Panel(LIST) => list_event(request),
         Call::Panel(FILTERS) => filters_event(request),
         Call::File(result) => file(request, result),
+        Call::Menu(HOST_MENU) => host_menu(request),
+        Call::Hover(host) => {
+            let cx = context(request);
+            let cache = load_cache();
+            let alarms = view::of_host(&cache, &load_filters(), host, cx.now);
+            // `{}`: no card for a host without alarms.
+            view::card(&alarms, host, cx.german).map_or_else(Response::empty, Response::card)
+        }
         // A timer of an older version, or a call of a newer Patina.
         _ => Response::empty(),
     }
@@ -106,7 +121,19 @@ fn background(request: &Request) -> Response {
     }
     // Every time: the same interval keeps the timer's schedule, a new one from the settings
     // takes effect at once.
-    Response::actions(actions).timer(TIMER, interval(request))
+    Response::actions(actions)
+        .timer(TIMER, interval(request))
+        .status_bar(vec![view::fetch_entry(&cache, &cx)])
+}
+
+/// "Alarms of this host" in the context menu of a host name: how many, and a button that opens
+/// the list. A `menu` call makes no requests, so it answers from the store.
+fn host_menu(request: &Request) -> Response {
+    let cx = context(request);
+    let host = request.host.as_deref().unwrap_or_default();
+    let count = view::of_host(&load_cache(), &load_filters(), host, cx.now).len();
+    let text = format!("{host}: {}", view::open_alarms(count, cx.german));
+    Response::notice(Notice::new(&text, Level::Info).panel(t(cx.german, "Show", "Anzeigen"), LIST))
 }
 
 /// Reads the response into the cache and keeps it in the store. A failed fetch keeps the alarms
@@ -191,6 +218,8 @@ fn row_action(request: &Request, row: &str, action: &str) -> Response {
             name: alarm.host.clone(),
             user: view::user_ok(cx.user).then(|| cx.user.to_owned()),
             connect: None,
+            target: None,
+            live: false,
         },
         view::TO_INPUT => match view::input_line(cx.input, alarm) {
             Some(text) => Action::Input { text },

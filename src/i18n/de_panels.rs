@@ -167,4 +167,25 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Drawn by Patina in its own style. Hosts open the usual way (a live pane asks first), text goes to the input line without Enter.",
         "Von Patina im eigenen Stil gezeichnet. Hosts öffnen auf dem üblichen Weg (ein Live-Pane fragt vorher), Text kommt ohne Enter in die Eingabezeile.",
     ),
+    // API 4
+    ("an unknown variant", "eine unbekannte Variante"),
+    ("more than 200 tiles", "mehr als 200 Kacheln"),
+    (
+        "a number from 1 to 4 was expected",
+        "eine Zahl von 1 bis 4 wurde erwartet",
+    ),
+    (
+        "a target is pane, split or tab",
+        "ein Ziel ist pane, split oder tab",
+    ),
+    (
+        "the text to copy is empty, larger than 64 KiB or holds control characters",
+        "der Text zum Kopieren ist leer, größer als 64 KiB oder enthält Steuerzeichen",
+    ),
+    ("Copy text to the clipboard", "Text in die Zwischenablage kopieren"),
+    ("Clipboard", "Zwischenablage"),
+    (
+        "Only after a click in its sidebar, through the clipboard history (which keeps no secrets).",
+        "Nur nach einem Klick in seiner Seitenleiste, über den Zwischenablage-Verlauf (der keine Geheimnisse behält).",
+    ),
 ];

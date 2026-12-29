@@ -33,6 +33,15 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "a desktop notification without a title",
         "eine Desktop-Benachrichtigung ohne Titel",
     ),
+    // API 4: counters
+    (
+        "a header element has at most 4 counters",
+        "ein Kopfleisten-Element hat höchstens 4 Zähler",
+    ),
+    (
+        "a counter has a count and a colour",
+        "ein Zähler hat eine Zahl und eine Farbe",
+    ),
 ];
 
 #[cfg(test)]

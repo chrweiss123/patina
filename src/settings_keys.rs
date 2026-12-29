@@ -35,6 +35,10 @@ pub struct State {
     error: Option<(Action, String)>,
     /// Where the list is scrolled to (only the rows near the visible part are built).
     view: listwindow::View,
+    /// The plugin command (an index into `Keymap::plugin_commands`) whose chord is being
+    /// captured, and the error of its last rejected chord.
+    capturing_plugin: Option<u16>,
+    plugin_error: Option<(u16, String)>,
 }
 
 /// Messages of the page.
@@ -46,11 +50,14 @@ pub enum Msg {
     ResetAll,
     /// The list was scrolled.
     Scrolled(listwindow::View),
+    /// The same for the shortcut of plugin command `u16` (`Keymap::plugin_commands`, API 4).
+    StartPlugin(u16),
+    ResetPlugin(u16),
 }
 
 /// True while a chord field waits for a key press.
 pub fn capturing(state: &State) -> bool {
-    state.capturing.is_some()
+    state.capturing.is_some() || state.capturing_plugin.is_some()
 }
 
 /// Handles a page message. `Some(map)` = the new override map to store in
@@ -61,6 +68,8 @@ pub fn update(state: &mut State, msg: Msg, keymap: &Keymap) -> Option<BTreeMap<S
         return None;
     }
     state.error = None;
+    state.plugin_error = None;
+    state.capturing_plugin = None;
     match msg {
         Msg::Scrolled(_) => None,
         Msg::StartCapture(action) => {
@@ -70,6 +79,17 @@ pub fn update(state: &mut State, msg: Msg, keymap: &Keymap) -> Option<BTreeMap<S
         Msg::CancelCapture => {
             state.capturing = None;
             None
+        }
+        Msg::StartPlugin(index) => {
+            state.capturing = None;
+            state.capturing_plugin = Some(index);
+            None
+        }
+        Msg::ResetPlugin(index) => {
+            state.capturing = None;
+            let mut next = keymap.clone();
+            next.reset_plugin(usize::from(index));
+            (next != *keymap).then(|| next.overrides())
         }
         Msg::Reset(action) => {
             state.capturing = None;
@@ -94,6 +114,9 @@ pub fn handle_key(
     key: &Key,
     modifiers: Modifiers,
 ) -> Option<BTreeMap<String, String>> {
+    if let Some(index) = state.capturing_plugin {
+        return handle_plugin_key(state, keymap, usize::from(index), key, modifiers);
+    }
     let action = state.capturing?;
     if matches!(key, Key::Named(Named::Escape))
         && !modifiers.control()
@@ -128,6 +151,41 @@ pub fn handle_key(
         Ok(()) => {
             state.capturing = None;
             state.error = None;
+            (next != *keymap).then(|| next.overrides())
+        }
+    }
+}
+
+/// [`handle_key`] for the shortcut of plugin command `index`.
+fn handle_plugin_key(
+    state: &mut State,
+    keymap: &Keymap,
+    index: usize,
+    key: &Key,
+    modifiers: Modifiers,
+) -> Option<BTreeMap<String, String>> {
+    let plain = !modifiers.control() && !modifiers.alt() && !modifiers.shift();
+    if matches!(key, Key::Named(Named::Escape)) && plain {
+        state.capturing_plugin = None;
+        state.plugin_error = None;
+        return None;
+    }
+    let mut next = keymap.clone();
+    if matches!(key, Key::Named(Named::Backspace | Named::Delete)) && plain && !modifiers.logo() {
+        state.capturing_plugin = None;
+        state.plugin_error = None;
+        next.remove_plugin(index);
+        return (next != *keymap).then(|| next.overrides());
+    }
+    let chord = Chord::from_event(key, modifiers)?;
+    match next.set_plugin(index, chord) {
+        Err(conflict) => {
+            state.plugin_error = Some((index as u16, conflict.message()));
+            None
+        }
+        Ok(()) => {
+            state.capturing_plugin = None;
+            state.plugin_error = None;
             (next != *keymap).then(|| next.overrides())
         }
     }
@@ -178,8 +236,27 @@ pub fn view<'a>(state: &'a State, keymap: &'a Keymap) -> Element<'a, Msg> {
     // Up and Down move between the chord fields.
     let group = focus::new_group();
     let error_row = state.error.as_ref().map(|(failed, _)| *failed);
-    let pitch = move |i: usize| {
-        let extra = if error_row == Some(Action::ALL[i]) {
+    let actions = Action::ALL.len();
+    let shortcuts = keymap.plugin_shortcuts();
+    let plugin_hint = |index: usize| {
+        state
+            .plugin_error
+            .as_ref()
+            .filter(|(failed, _)| usize::from(*failed) == index)
+            .map(|(_, message)| message.clone())
+            .or_else(|| {
+                shortcuts[index].taken_by.as_ref().map(|holder| {
+                    crate::i18n::fill(
+                        tr("Taken by “{holder}”: this command has no shortcut."),
+                        &[("holder", holder)],
+                    )
+                })
+            })
+    };
+    let pitch = |i: usize| {
+        let extra = if (i < actions && error_row == Some(Action::ALL[i]))
+            || (i >= actions && plugin_hint(i - actions).is_some())
+        {
             ROW_ERROR_HEIGHT
         } else {
             0.0
@@ -188,12 +265,24 @@ pub fn view<'a>(state: &'a State, keymap: &'a Keymap) -> Element<'a, Msg> {
     };
     let list = listwindow::list(
         LIST_ID,
-        Action::ALL.len(),
+        actions + shortcuts.len(),
         state.view,
         Length::Fill,
         pitch,
         |i| {
-            let row = action_row(group, state, keymap, Action::ALL[i]);
+            let row = if i < actions {
+                action_row(group, state, keymap, Action::ALL[i])
+            } else {
+                let index = i - actions;
+                plugin_row(
+                    group,
+                    state,
+                    keymap,
+                    index,
+                    &shortcuts[index],
+                    plugin_hint(index),
+                )
+            };
             if i == 0 {
                 row
             } else {
@@ -201,8 +290,12 @@ pub fn view<'a>(state: &'a State, keymap: &'a Keymap) -> Element<'a, Msg> {
             }
         },
         |i| {
-            let action = Action::ALL[i];
-            let (chord, reset) = row_stops(state, action, !keymap.is_default(action));
+            let (chord, reset) = if i < actions {
+                let action = Action::ALL[i];
+                row_stops(state, action, !keymap.is_default(action))
+            } else {
+                plugin_stops(state, keymap, i - actions)
+            };
             let _ = focus::register_with_id(Spec::list_row(group, Some(chord)));
             if let Some(reset) = reset {
                 let _ = focus::register_with_id(Spec::press(Some(reset)));
@@ -243,38 +336,78 @@ fn row_stops(state: &State, action: Action, modified: bool) -> (Msg, Option<Msg>
     (press, modified.then_some(Msg::Reset(action)))
 }
 
-fn action_row<'a>(
+/// [`row_stops`] for the row of plugin command `index`.
+fn plugin_stops(state: &State, keymap: &Keymap, index: usize) -> (Msg, Option<Msg>) {
+    let number = index as u16;
+    let press = if state.capturing_plugin == Some(number) {
+        Msg::CancelCapture
+    } else {
+        Msg::StartPlugin(number)
+    };
+    (
+        press,
+        (!keymap.plugin_is_default(index)).then_some(Msg::ResetPlugin(number)),
+    )
+}
+
+/// The row of plugin command `index`: like an action's, with `hint` under it (why it has no
+/// shortcut, or the last rejected chord).
+fn plugin_row<'a>(
     group: u32,
     state: &'a State,
     keymap: &'a Keymap,
-    action: Action,
+    index: usize,
+    shortcut: &crate::keymap::PluginShortcut,
+    hint: Option<String>,
+) -> Element<'a, Msg> {
+    let waiting = state.capturing_plugin == Some(index as u16);
+    let modified = !keymap.plugin_is_default(index);
+    let label = shortcut
+        .chord
+        .map(|chord| chord.display_localized())
+        .unwrap_or_default();
+    let (press, reset) = plugin_stops(state, keymap, index);
+    let title = keymap
+        .plugin_commands()
+        .get(index)
+        .map(|command| crate::present_view::shown(command.label.as_str()).into_owned())
+        .unwrap_or_default();
+    shortcut_row(
+        group,
+        (title, modified, waiting),
+        &label,
+        (press, reset),
+        hint,
+    )
+}
+
+/// A row of the list: the label, the chord field (`label` of the chord; waiting for keys)
+/// and "Reset shortcut", with `hint` under it.
+fn shortcut_row<'a>(
+    group: u32,
+    (title, modified, waiting): (String, bool, bool),
+    label: &str,
+    (press, reset): (Msg, Option<Msg>),
+    hint: Option<String>,
 ) -> Element<'a, Msg> {
     let t = theme::tokens();
-    let waiting = state.capturing == Some(action);
-    let modified = !keymap.is_default(action);
-
     let caps: Element<'a, Msg> = if waiting {
         text(tr("Press the new shortcut (Backspace: none)…"))
             .size(dim::font_ui())
             .color(t.verdigris_text)
             .into()
-    } else {
-        // The label outlives the row's build, so the caps copy their parts.
-        let label = keymap.shortcut_label(action);
-        if label.is_empty() {
-            text(tr("No shortcut"))
-                .size(dim::font_ui())
-                .color(t.text_weak)
-                .into()
-        } else {
-            row(key_parts(&label)
-                .into_iter()
-                .map(|part| key_cap(part, modified)))
-            .spacing(dim::space_xs())
+    } else if label.is_empty() {
+        text(tr("No shortcut"))
+            .size(dim::font_ui())
+            .color(t.text_weak)
             .into()
-        }
+    } else {
+        row(key_parts(label)
+            .into_iter()
+            .map(|part| key_cap(part, modified)))
+        .spacing(dim::space_xs())
+        .into()
     };
-    let (press, reset) = row_stops(state, action, modified);
     let chord_field = button(caps)
         .on_press(press)
         .padding([dim::space_s(), dim::space_m()])
@@ -284,7 +417,6 @@ fn action_row<'a>(
         Spec::list_row(group, Some(press)),
         dim::radius_button(),
     );
-
     let reset: Element<'a, Msg> = if let Some(reset) = reset {
         focus::control(
             overlay::compact_action(tr("Reset shortcut"), ButtonKind::Ghost, Some(reset)),
@@ -294,9 +426,8 @@ fn action_row<'a>(
     } else {
         space::horizontal().width(Length::Fixed(0.0)).into()
     };
-
     let main = row![
-        text(action.label())
+        text(title)
             .size(dim::font_ui())
             .color(if modified { t.verdigris_text } else { t.text })
             .width(Length::Fill),
@@ -305,10 +436,9 @@ fn action_row<'a>(
     ]
     .spacing(dim::space_m())
     .align_y(Alignment::Center);
-
     let mut content = column![main].spacing(dim::space_xxs());
-    if let Some((_, message)) = state.error.as_ref().filter(|(failed, _)| *failed == action) {
-        content = content.push(overlay::hint_colored(message.clone(), t.live_text));
+    if let Some(message) = hint {
+        content = content.push(overlay::hint_colored(message, t.live_text));
     }
     container(content)
         .padding([dim::space_s(), 0.0])
@@ -316,6 +446,28 @@ fn action_row<'a>(
         .height(Length::Fill)
         .center_y(Length::Fill)
         .into()
+}
+
+fn action_row<'a>(
+    group: u32,
+    state: &'a State,
+    keymap: &'a Keymap,
+    action: Action,
+) -> Element<'a, Msg> {
+    let waiting = state.capturing == Some(action);
+    let modified = !keymap.is_default(action);
+    let error = state
+        .error
+        .as_ref()
+        .filter(|(failed, _)| *failed == action)
+        .map(|(_, message)| message.clone());
+    shortcut_row(
+        group,
+        (action.label().to_owned(), modified, waiting),
+        &keymap.shortcut_label(action),
+        row_stops(state, action, modified),
+        error,
+    )
 }
 
 /// The button around the key caps: invisible at rest, a frame while waiting for the new keys.
@@ -356,6 +508,55 @@ mod tests {
     fn ctrl_alt() -> Modifiers {
         Modifiers::CTRL | Modifiers::ALT
     }
+    #[test]
+    fn plugin_commands_have_rows_whose_shortcut_the_user_changes() {
+        let mut keymap = Keymap::default();
+        keymap.set_plugin_commands(vec![crate::keymap::PluginCommand {
+            id: crate::keymap::plugin_id("alarms", "refresh"),
+            label: "Alarms: Refresh".into(),
+            default: chord("ctrl+shift+t"),
+        }]);
+        let mut state = State::default();
+        // Taken by "New tab": the row says so; the page builds with it.
+        assert!(keymap.plugin_shortcuts()[0].taken_by.is_some());
+        let _ = view(&state, &keymap);
+        assert_eq!(update(&mut state, Msg::StartPlugin(0), &keymap), None);
+        assert!(capturing(&state));
+        // A chord an action has is refused and the capture goes on.
+        let taken = handle_key(
+            &mut state,
+            &keymap,
+            &key("t"),
+            Modifiers::CTRL | Modifiers::SHIFT,
+        );
+        assert_eq!(taken, None);
+        assert!(capturing(&state) && state.plugin_error.is_some());
+        let _ = view(&state, &keymap);
+        let saved = handle_key(&mut state, &keymap, &key("j"), ctrl_alt()).expect("saved");
+        assert_eq!(
+            saved.get("plugin.alarms.refresh").map(String::as_str),
+            Some("ctrl+alt+j")
+        );
+        assert!(!capturing(&state));
+        let (mut changed, _) = Keymap::from_overrides(&saved);
+        changed.set_plugin_commands(keymap.plugin_commands().to_vec());
+        let reset = update(&mut state, Msg::ResetPlugin(0), &changed).expect("reset");
+        assert!(!reset.contains_key("plugin.alarms.refresh"));
+        // Backspace: none.
+        let _ = update(&mut state, Msg::StartPlugin(0), &changed);
+        let none = handle_key(
+            &mut state,
+            &changed,
+            &Key::Named(Named::Backspace),
+            Modifiers::empty(),
+        )
+        .expect("removed");
+        assert_eq!(
+            none.get("plugin.alarms.refresh").map(String::as_str),
+            Some("")
+        );
+    }
+
     fn capturing_state(action: Action) -> State {
         let mut state = State::default();
         assert_eq!(

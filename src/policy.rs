@@ -290,6 +290,8 @@ pub struct AiPolicy {
     pub enabled: bool,
     /// `[ai] agent`: agent mode (`ai/agent/`) may be used.
     pub agent: bool,
+    /// `[ai] agent_forbid`: the agent's rights levels that may not be chosen (`ai::rights`).
+    pub agent_forbid: Vec<crate::ai::rights::Rights>,
     /// `[ai] providers`: `None` any approved provider; `Some(list)` only providers whose URL
     /// has one of these hosts (`name`, `name:port`, `*.suffix`, as `allowed_servers`).
     pub providers: Option<Vec<Server>>,
@@ -308,6 +310,7 @@ impl AiPolicy {
         Self {
             enabled: true,
             agent: true,
+            agent_forbid: Vec::new(),
             providers: None,
             levels: None,
             level_names: None,
@@ -321,12 +324,18 @@ impl AiPolicy {
         Self {
             enabled: false,
             agent: false,
+            agent_forbid: Self::all_but_read(),
             providers: Some(Vec::new()),
             levels: Some(true),
             level_names: None,
             redact: Some(true),
             redact_categories: Some(crate::evidence::redact::Category::ALL.to_vec()),
         }
+    }
+
+    /// Every rights level of the agent but reading.
+    fn all_but_read() -> Vec<crate::ai::rights::Rights> {
+        crate::ai::rights::Rights::ALL[1..].to_vec()
     }
 
     /// Whether a request may go to a provider at `host` (lower case) and `port`.
@@ -350,6 +359,17 @@ impl AiPolicy {
                     }
                 }
                 self.providers = Some(list);
+            }
+            ("agent_forbid", Value::Array(ids)) => {
+                let mut forbid = Vec::new();
+                for id in &ids {
+                    match crate::ai::rights::Rights::from_id(id) {
+                        Some(rights) if !forbid.contains(&rights) => forbid.push(rights),
+                        Some(_) => {}
+                        None => return false,
+                    }
+                }
+                self.agent_forbid = forbid;
             }
             ("levels", Value::Bool(on)) => self.levels = Some(on),
             ("level_names", Value::Array(names)) => match crate::ai::levels::clean_names(&names) {
@@ -380,6 +400,7 @@ impl AiPolicy {
         let strictest = AiPolicy::strictest();
         match key {
             "enabled" => self.enabled = false,
+            "agent_forbid" => self.agent_forbid = strictest.agent_forbid,
             "providers" => self.providers = strictest.providers,
             // Names that cannot be used: the levels stay on with their usual names.
             "levels" | "level_names" => self.levels = Some(true),
@@ -573,12 +594,32 @@ impl Policy {
 
     /// The AI agent mode may be used (`[ai] agent`, and the assistant is allowed at all).
     pub fn ai_agent_allowed(&self) -> bool {
-        self.ai.enabled && self.ai.agent
+        self.ai.enabled
+            && self.ai.agent
+            && !self
+                .ai
+                .agent_forbid
+                .contains(&crate::ai::rights::Rights::Read)
     }
 
     /// Rules may run a command without asking (if the user allows it too).
     pub fn automatic_allowed(&self) -> bool {
         self.automatic
+    }
+
+    /// The AI agent's rights levels that may not be chosen: `[ai] agent_forbid`, and "Allow
+    /// list" and "Autonomous" while no command may run without asking (`allow_automatic`).
+    pub fn agent_forbidden(&self) -> Vec<crate::ai::rights::Rights> {
+        use crate::ai::rights::Rights;
+        let mut forbidden = self.ai.agent_forbid.clone();
+        if !self.automatic {
+            for rights in [Rights::AllowList, Rights::Autonomous] {
+                if !forbidden.contains(&rights) {
+                    forbidden.push(rights);
+                }
+            }
+        }
+        forbidden
     }
 
     /// The most a plugin's key-value store may hold, in bytes (0: plugins have no store).
@@ -807,6 +848,11 @@ impl Policy {
             tr("AI agent mode").to_owned(),
             allowed(self.ai_agent_allowed()),
         ));
+        let forbidden = self.agent_forbidden();
+        if !forbidden.is_empty() {
+            let names: Vec<&str> = forbidden.iter().map(|r| r.label()).collect();
+            rows.push((tr("Forbidden agent rights").to_owned(), names.join(", ")));
+        }
         // Classification levels
         rows.extend(self.ai_level_summary());
         // Pane VPN
@@ -3786,6 +3832,48 @@ mod tests {
         assert!(!policy_of("[ai]\nenabled = false\n").ai_agent_allowed());
         // Not understood: as strict as possible.
         assert!(!parse("[ai]\nagent = 1\n").policy.ai_agent_allowed());
+    }
+
+    #[test]
+    fn the_policy_can_forbid_rights_levels_of_the_agent() {
+        use crate::ai::rights::Rights;
+        let policy = policy_of("[ai]\nagent_forbid = [\"autonomous\", \"allowlist\"]\n");
+        assert_eq!(
+            policy.ai.agent_forbid,
+            [Rights::Autonomous, Rights::AllowList]
+        );
+        assert!(policy.ai_agent_allowed());
+        assert!(policy
+            .summary()
+            .iter()
+            .any(|(key, value)| key == "Forbidden agent rights" && value.contains("Autonomous")));
+        // "read" forbids the agent mode itself.
+        assert!(!policy_of("[ai]\nagent_forbid = [\"read\"]\n").ai_agent_allowed());
+        // Not understood (and a file that cannot be used): every level but reading.
+        let strict = parse("[ai]\nagent_forbid = [\"root\"]\n").policy;
+        assert_eq!(strict.ai.agent_forbid, Rights::ALL[1..]);
+        assert!(strict.ai_agent_allowed());
+        assert_eq!(Policy::strictest().ai.agent_forbid, Rights::ALL[1..]);
+        assert!(Policy::unrestricted().ai.agent_forbid.is_empty());
+        // Without automatic rule runs nothing runs alone for the agent either.
+        let held = policy_of("[rules]\nallow_automatic = false\n");
+        assert_eq!(
+            held.agent_forbidden(),
+            [Rights::AllowList, Rights::Autonomous]
+        );
+        assert!(held
+            .summary()
+            .iter()
+            .any(|(key, value)| key == "Forbidden agent rights"
+                && value.contains("Allow list")
+                && value.contains("Autonomous")));
+        let both =
+            policy_of("[rules]\nallow_automatic = false\n[ai]\nagent_forbid = [\"autonomous\"]\n");
+        assert_eq!(
+            both.agent_forbidden(),
+            [Rights::Autonomous, Rights::AllowList]
+        );
+        assert!(Policy::unrestricted().agent_forbidden().is_empty());
     }
 
     #[test]

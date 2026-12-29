@@ -17,7 +17,7 @@ use crate::focus::{self, Spec};
 use crate::fonts;
 use crate::i18n::{fill, language, tr};
 use crate::overlay;
-use crate::plugin::settings::{self, Invalid, Kind, SettingDef, Value, Values, MAX_SETTINGS};
+use crate::plugin::settings::{self, Invalid, Kind, SettingDef, Value, Values, MAX_SETTINGS_V4};
 use crate::settings_pages::{
     choice_pick, error_hint, muted, note_hint, section, segmented_of, setting, stepper,
     switch_with, text_area,
@@ -26,7 +26,7 @@ use crate::settings_ui::Message;
 use crate::theme::{dim, ButtonKind};
 
 /// The keyboard ids of the fields, by position in the manifest (focus ids are `'static`).
-pub const FIELD_IDS: [&str; MAX_SETTINGS] = [
+pub const FIELD_IDS: [&str; MAX_SETTINGS_V4] = [
     "plugin-setting-0",
     "plugin-setting-1",
     "plugin-setting-2",
@@ -43,6 +43,54 @@ pub const FIELD_IDS: [&str; MAX_SETTINGS] = [
     "plugin-setting-13",
     "plugin-setting-14",
     "plugin-setting-15",
+    "plugin-setting-16",
+    "plugin-setting-17",
+    "plugin-setting-18",
+    "plugin-setting-19",
+    "plugin-setting-20",
+    "plugin-setting-21",
+    "plugin-setting-22",
+    "plugin-setting-23",
+    "plugin-setting-24",
+    "plugin-setting-25",
+    "plugin-setting-26",
+    "plugin-setting-27",
+    "plugin-setting-28",
+    "plugin-setting-29",
+    "plugin-setting-30",
+    "plugin-setting-31",
+    "plugin-setting-32",
+    "plugin-setting-33",
+    "plugin-setting-34",
+    "plugin-setting-35",
+    "plugin-setting-36",
+    "plugin-setting-37",
+    "plugin-setting-38",
+    "plugin-setting-39",
+    "plugin-setting-40",
+    "plugin-setting-41",
+    "plugin-setting-42",
+    "plugin-setting-43",
+    "plugin-setting-44",
+    "plugin-setting-45",
+    "plugin-setting-46",
+    "plugin-setting-47",
+    "plugin-setting-48",
+    "plugin-setting-49",
+    "plugin-setting-50",
+    "plugin-setting-51",
+    "plugin-setting-52",
+    "plugin-setting-53",
+    "plugin-setting-54",
+    "plugin-setting-55",
+    "plugin-setting-56",
+    "plugin-setting-57",
+    "plugin-setting-58",
+    "plugin-setting-59",
+    "plugin-setting-60",
+    "plugin-setting-61",
+    "plugin-setting-62",
+    "plugin-setting-63",
 ];
 
 /// Choices up to this many are a segmented control, more a pick list.
@@ -332,7 +380,7 @@ fn field_rows<'a>(
     def: &'a SettingDef,
 ) -> Vec<Element<'a, Message>> {
     let lang = language();
-    let id = FIELD_IDS[index.min(MAX_SETTINGS - 1)];
+    let id = FIELD_IDS[index.min(MAX_SETTINGS_V4 - 1)];
     let key = def.key.clone();
     let value = form.values.0.get(&def.key);
     let error = form.errors.get(&def.key).copied();
@@ -355,6 +403,13 @@ fn field_rows<'a>(
             };
             let shown = form.edits.get(&def.key).map_or("", String::as_str);
             let control = number_field(id, &def.key, shown, current, (*min, *max), error.is_some());
+            let control = match def.unit_in(lang) {
+                Some(unit) => row![control, muted(unit.to_owned())]
+                    .spacing(dim::space_s())
+                    .align_y(Alignment::Center)
+                    .into(),
+                None => control,
+            };
             rows.push(setting(label, hint, control));
         }
         Kind::Switch { .. } => {
@@ -387,6 +442,11 @@ fn field_rows<'a>(
         }
         Kind::Secret(_) => return rows,
     }
+    // Fields that can be invalid keep the line of the message, so typing never moves the page.
+    let checked = matches!(
+        def.kind,
+        Kind::Text { .. } | Kind::Number { .. } | Kind::List { .. }
+    );
     if let Some(invalid) = error {
         rows.push(error_hint(invalid.message(def)));
     } else if row
@@ -398,8 +458,24 @@ fn field_rows<'a>(
         rows.push(note_hint(
             tr("The saved value was not valid; the default is used.").to_owned(),
         ));
+    } else if checked {
+        rows.push(error_hint(" ".to_owned()));
     }
     rows
+}
+
+/// A card of the fields of one section, below its title.
+fn section_card<'a>(title: &str, items: Vec<Element<'a, Message>>) -> Element<'a, Message> {
+    let body = column(items).spacing(dim::space_m()).width(Length::Fill);
+    column![
+        overlay::section_label(title),
+        overlay::inset(body)
+            .padding(dim::space_m())
+            .width(Length::Fill),
+    ]
+    .spacing(dim::space_xs())
+    .width(Length::Fill)
+    .into()
 }
 
 /// The page of plugin `row`: Back, its settings fields and tokens, the buttons.
@@ -436,28 +512,38 @@ pub(super) fn settings_section<'a>(
             tr("The saved settings could not be read; the defaults are used.").to_owned(),
         ));
     }
+    // Consecutive fields of one section (API 4) share a card with its title.
+    let lang = language();
+    let mut card: Option<(&str, Vec<Element<'a, Message>>)> = None;
     for (index, def) in row.settings.iter().enumerate() {
-        if def.is_secret() {
+        let item: Element<'a, Message> = if def.is_secret() {
             let secret = row
                 .secret_settings
                 .iter()
                 .find(|(key, _)| *key == def.key)
                 .map(|(_, secret)| secret);
-            if let Some(secret) = secret {
-                fields.push(
-                    column(token_rows(state, Some(&def.key), secret, &secret.label))
-                        .spacing(dim::space_m())
-                        .into(),
-                );
-            }
-            continue;
-        }
-        fields.push(
+            let Some(secret) = secret else {
+                continue;
+            };
+            column(token_rows(state, Some(&def.key), secret, &secret.label))
+                .spacing(dim::space_m())
+                .into()
+        } else {
             column(field_rows(form, row, index, def))
                 .spacing(dim::space_xs())
-                .into(),
-        );
+                .into()
+        };
+        let section = def.section_in(lang);
+        if card.as_ref().map(|(title, _)| *title) != section {
+            fields.extend(card.take().map(|(title, items)| section_card(title, items)));
+        }
+        match (section, card.as_mut()) {
+            (Some(_), Some((_, items))) => items.push(item),
+            (Some(title), None) => card = Some((title, vec![item])),
+            (None, _) => fields.push(item),
+        }
     }
+    fields.extend(card.map(|(title, items)| section_card(title, items)));
     if let Some(secret) = &row.secret {
         fields.push(
             column(token_rows(state, None, secret, tr("Token")))

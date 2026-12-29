@@ -842,6 +842,25 @@ pub enum PillKind {
     Copper,
     Live,
     Info,
+    /// The plugin colours of API 4 that have no token of their own (`hue_text`).
+    Yellow,
+    Orange,
+    Purple,
+}
+
+/// The text colour of a hue without a token (plugin colours of API 4): fixed values for dark and
+/// light schemes, each readable (4.5:1) on the surfaces of its kind.
+pub fn hue_text(kind: PillKind) -> Color {
+    let light = colors::scheme().light();
+    match (kind, light) {
+        (PillKind::Yellow, false) => hex(0xe2c25e),
+        (PillKind::Yellow, true) => hex(0x665100),
+        (PillKind::Orange, false) => hex(0xf2a05c),
+        (PillKind::Orange, true) => hex(0x8a3c00),
+        (PillKind::Purple, false) => hex(0xc3a3ef),
+        (PillKind::Purple, true) => hex(0x5f339c),
+        _ => pill_colors(kind).1,
+    }
 }
 
 /// Background and text color of a pill.
@@ -853,6 +872,10 @@ pub fn pill_colors(kind: PillKind) -> (Color, Color) {
         PillKind::Copper => (t.copper_soft, t.copper_text_strong),
         PillKind::Live => (t.live_soft, t.live_text),
         PillKind::Info => (t.info_soft, t.info_text),
+        PillKind::Yellow | PillKind::Orange | PillKind::Purple => {
+            let text = hue_text(kind);
+            (Color { a: 0.16, ..text }, text)
+        }
     }
 }
 

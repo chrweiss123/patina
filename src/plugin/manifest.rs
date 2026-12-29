@@ -12,18 +12,25 @@
 //! (`[[channel]]`, with the right `channel.publish`) and the channels of other plugins it reads
 //! (`reads`, with the right `channel.read`). An API 1 manifest is read exactly as before and may
 //! not use them. Settings fields (`[[setting]]`, see `settings.rs`) are API 2 only as well.
+//!
+//! API 4 adds what a plugin puts into Patina's own interface (`extend.rs`): context menu
+//! entries (`[[menu]]`), cards on host names, badges in pane headers and default shortcuts of
+//! its commands (`shortcut`), each with a right of its own. An older manifest does not know
+//! these rights and keys, so an API 3 plugin is read exactly as before.
 
 use std::collections::BTreeSet;
 
+use super::extend::{self, MenuDef, On};
 use super::net::{self, HostEntry};
 use super::settings::{self, ChoiceOption, Kind, Pattern, SettingDef};
 use super::{valid_name, Right};
 use crate::config::{parse_line, scan_array, Line, Value};
 use crate::i18n::{fill, tr, Lang};
 
-/// The newest plugin API this version speaks (1, 2 and 3 are read; API 3 adds the features of
-/// Patina 2.0.0, each gated with `api >= 3`, while API 1 and 2 plugins run unchanged).
-pub const API: u32 = 3;
+/// The newest plugin API this version speaks (1 to 4 are read; API 3 adds the features of
+/// Patina 2.0.0, each gated with `api >= 3`, API 4 those of 2.2.0, gated with `api >= 4`, while
+/// older plugins run unchanged).
+pub const API: u32 = 4;
 pub const MAX_TITLE: usize = 60;
 pub const MAX_AUTHOR: usize = 80;
 pub const MAX_DESCRIPTION: usize = 200;
@@ -97,6 +104,8 @@ pub struct Manifest {
     /// Its sidebars, in the order of the manifest (API 3, `[[panel]]`, with the right
     /// `panel`): an id and a title each, like a command.
     pub panels: Vec<CommandDef>,
+    /// Its context menu entries, in the order of the manifest (API 4, `[[menu]]`).
+    pub menus: Vec<MenuDef>,
 }
 
 /// A channel a plugin publishes. Its full name is `<plugin>.<name>`: plugin names have no dots,
@@ -140,6 +149,9 @@ pub struct CommandDef {
     pub id: String,
     pub title: String,
     pub title_de: Option<String>,
+    /// Its default shortcut as the config writes it (API 4, with the right `shortcut`; never a
+    /// sidebar's). The user can change it in the keyboard settings.
+    pub shortcut: Option<String>,
 }
 
 impl CommandDef {
@@ -282,6 +294,7 @@ struct CommandDraft {
     id: Option<String>,
     title: Option<String>,
     title_de: Option<String>,
+    shortcut: Option<String>,
     seen: BTreeSet<String>,
 }
 
@@ -306,6 +319,7 @@ enum Section {
     Channel,
     Setting,
     Panel,
+    Menu,
 }
 
 /// The keys of the top level.
@@ -328,6 +342,8 @@ const TOP_KEYS: &[&str] = &[
 const NETWORK_KEYS: &[&str] = &["hosts", "max_response_mib", "timeout", "connect_timeout"];
 /// The keys of `[secret]`.
 const SECRET_KEYS: &[&str] = &["label", "label_de", "header", "prefix", "hosts"];
+/// The keys of a `[[menu]]`.
+const MENU_KEYS: &[&str] = &["id", "title", "title_de", "on"];
 /// The keys of a `[[channel]]`.
 const CHANNEL_KEYS: &[&str] = &["name", "description", "description_de"];
 /// The keys every `[[setting]]` may have.
@@ -338,7 +354,11 @@ const SETTING_COMMON: &[&str] = &[
     "label_de",
     "description",
     "description_de",
+    "section",
+    "section_de",
 ];
+/// The keys of a `[[setting]]` that API 4 adds.
+const SETTING_V4: &[&str] = &["section", "section_de", "unit", "unit_de"];
 /// Every other key a `[[setting]]` may have (which of them its type allows: `setting_keys`).
 const SETTING_KEYS: &[&str] = &[
     "default",
@@ -354,6 +374,8 @@ const SETTING_KEYS: &[&str] = &[
     "header",
     "prefix",
     "hosts",
+    "unit",
+    "unit_de",
 ];
 
 /// The keys a `[[setting]]` of type `kind` may have besides [`SETTING_COMMON`] (`None`: an
@@ -361,7 +383,7 @@ const SETTING_KEYS: &[&str] = &[
 fn setting_keys(kind: &str) -> Option<&'static [&'static str]> {
     Some(match kind {
         "text" => &["default", "required", "max_length", "pattern"],
-        "number" => &["default", "min", "max"],
+        "number" => &["default", "min", "max", "unit", "unit_de"],
         "switch" => &["default"],
         "choice" => &["options", "option_labels", "option_labels_de", "default"],
         "list" => &["default", "required", "max_items", "max_length", "pattern"],
@@ -398,6 +420,7 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
     let mut network: Option<TableDraft> = None;
     let mut secret: Option<TableDraft> = None;
     let mut channels: Vec<TableDraft> = Vec::new();
+    let mut menus: Vec<TableDraft> = Vec::new();
     let mut setting_drafts: Vec<SettingDraft> = Vec::new();
     let mut section = Section::Top;
     let mut index = 0;
@@ -423,6 +446,14 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
                 section = Section::Panel;
                 continue;
             }
+            Line::TableArray(name) if name == "menu" => {
+                if menus.len() == extend::MAX_MENUS {
+                    return Err(ManifestError::Invalid("menu"));
+                }
+                menus.push(TableDraft::default());
+                section = Section::Menu;
+                continue;
+            }
             Line::TableArray(name) if name == "channel" => {
                 if channels.len() == MAX_CHANNELS {
                     return Err(ManifestError::Invalid("channel"));
@@ -432,7 +463,8 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
                 continue;
             }
             Line::TableArray(name) if name == "setting" => {
-                if setting_drafts.len() == settings::MAX_SETTINGS {
+                // The limit of the manifest's API is checked once the API is known.
+                if setting_drafts.len() == settings::MAX_SETTINGS_V4 {
                     return Err(ManifestError::Invalid("setting"));
                 }
                 setting_drafts.push(SettingDraft::default());
@@ -483,6 +515,7 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
                     "id" => &mut command.id,
                     "title" => &mut command.title,
                     "title_de" => &mut command.title_de,
+                    "shortcut" if matches!(section, Section::Command) => &mut command.shortcut,
                     _ => return Err(ManifestError::Unknown(number, key)),
                 };
                 let Value::Str(text) = value else {
@@ -508,6 +541,12 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
                 };
                 table_key(&mut table.values, SECRET_KEYS, number, key, value)?;
             }
+            Section::Menu => {
+                let Some(table) = menus.last_mut() else {
+                    return Err(ManifestError::Syntax(number));
+                };
+                table_key(&mut table.values, MENU_KEYS, number, key, value)?;
+            }
             Section::Channel => {
                 let Some(table) = channels.last_mut() else {
                     return Err(ManifestError::Syntax(number));
@@ -532,7 +571,65 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
     }
     let mut manifest = build(top, commands, network, secret, channels, setting_drafts)?;
     manifest.panels = panel_defs(&manifest, panels)?;
+    manifest.menus = menu_defs(&manifest, menus)?;
     Ok(manifest)
+}
+
+/// The rights of API 4: an older manifest does not know them (as before).
+const API4_RIGHTS: [Right; 8] = [
+    Right::MenuPane,
+    Right::MenuSelection,
+    Right::MenuHost,
+    Right::HoverHost,
+    Right::PaneBadge,
+    Right::Shortcut,
+    Right::Clipboard,
+    Right::StatusBar,
+];
+
+/// The `[[menu]]` tables (API 4): an id (a command name's rules, each once), a title and what
+/// the entry is for. Each kind comes with its right, and a right with entries of its kind.
+fn menu_defs(manifest: &Manifest, drafts: Vec<TableDraft>) -> Result<Vec<MenuDef>, ManifestError> {
+    if manifest.api < 4 && !drafts.is_empty() {
+        return Err(ManifestError::Invalid("api"));
+    }
+    let mut menus: Vec<MenuDef> = Vec::with_capacity(drafts.len());
+    for mut draft in drafts {
+        let id = match take(&mut draft.values, "id") {
+            None => return Err(ManifestError::Missing("menu.id")),
+            Some(Value::Str(id))
+                if valid_name(&id) && !menus.iter().any(|known| known.id == id) =>
+            {
+                id
+            }
+            Some(_) => return Err(ManifestError::Invalid("menu.id")),
+        };
+        let title = required_line(take(&mut draft.values, "title"), "menu.title", MAX_TITLE)?;
+        let title_de = one_line_text(
+            take(&mut draft.values, "title_de"),
+            "menu.title_de",
+            MAX_TITLE,
+        )?;
+        let on = match take(&mut draft.values, "on") {
+            None => return Err(ManifestError::Missing("menu.on")),
+            Some(Value::Str(on)) => On::from_id(&on).ok_or(ManifestError::Invalid("menu.on"))?,
+            Some(_) => return Err(ManifestError::Invalid("menu.on")),
+        };
+        menus.push(MenuDef {
+            id,
+            title,
+            title_de,
+            on,
+        });
+    }
+    for on in On::ALL {
+        if manifest.api >= 4
+            && manifest.rights.contains(&on.right()) != menus.iter().any(|menu| menu.on == on)
+        {
+            return Err(ManifestError::Invalid("menu"));
+        }
+    }
+    Ok(menus)
 }
 
 /// The `[[panel]]` tables: API 3 only, and they come with the right `panel`.
@@ -559,6 +656,7 @@ fn panel_defs(
             id,
             title,
             title_de,
+            shortcut: None,
         });
     }
     Ok(panels)
@@ -903,7 +1001,11 @@ fn setting_kind(
 fn setting_defs(
     drafts: Vec<SettingDraft>,
     network: &[HostEntry],
+    api: u32,
 ) -> Result<Vec<SettingDef>, ManifestError> {
+    if drafts.len() > settings::max_settings(api) {
+        return Err(ManifestError::Invalid("setting"));
+    }
     let mut defs: Vec<SettingDef> = Vec::with_capacity(drafts.len());
     for draft in drafts {
         let kind = match draft.values.iter().find(|(key, ..)| key == "type") {
@@ -914,6 +1016,7 @@ fn setting_defs(
         let allowed = setting_keys(&kind).ok_or(ManifestError::Invalid("setting.type"))?;
         if let Some((key, _, line)) = draft.values.iter().find(|(key, ..)| {
             !SETTING_COMMON.contains(&key.as_str()) && !allowed.contains(&key.as_str())
+                || api < 4 && SETTING_V4.contains(&key.as_str())
         }) {
             return Err(ManifestError::Unknown(*line, key.clone()));
         }
@@ -951,6 +1054,13 @@ fn setting_defs(
             "setting.description_de",
             settings::MAX_DESCRIPTION,
         )?;
+        let mut text = |key: &str, error: &'static str, max: usize| {
+            one_line_text(take(&mut values, key), error, max)
+        };
+        let section = text("section", "setting.section", settings::MAX_SECTION)?;
+        let section_de = text("section_de", "setting.section_de", settings::MAX_SECTION)?;
+        let unit = text("unit", "setting.unit", settings::MAX_UNIT)?;
+        let unit_de = text("unit_de", "setting.unit_de", settings::MAX_UNIT)?;
         let kind = setting_kind(&kind, &mut values, network, &label, label_de.as_deref())?;
         let def = SettingDef {
             key,
@@ -958,6 +1068,10 @@ fn setting_defs(
             label_de,
             description,
             description_de,
+            section,
+            section_de,
+            unit,
+            unit_de,
             kind,
         };
         if let Some(default) = def.default_value() {
@@ -1130,6 +1244,12 @@ fn build(
     if api < 3 && rights.contains(&Right::Notify) {
         return Err(ManifestError::UnknownRight(Right::Notify.id().to_owned()));
     }
+    if let Some(right) = API4_RIGHTS
+        .iter()
+        .find(|right| api < 4 && rights.contains(right))
+    {
+        return Err(ManifestError::UnknownRight(right.id().to_owned()));
+    }
     let reads = reads.unwrap_or_default();
     let channels = channel_defs(channel_drafts)?;
     // API 2: a right to publish comes with channels, a right to read with channels to read.
@@ -1158,7 +1278,7 @@ fn build(
         Some(table) => Some(secret_spec(table, &network)?),
         None => None,
     };
-    let settings = setting_defs(setting_drafts, &network)?;
+    let settings = setting_defs(setting_drafts, &network, api)?;
     let mut commands: Vec<CommandDef> = Vec::with_capacity(drafts.len());
     for draft in drafts {
         let id = draft.id.ok_or(ManifestError::Missing("command.id"))?;
@@ -1171,11 +1291,23 @@ fn build(
             "command.title_de",
             MAX_TITLE,
         )?;
+        let shortcut = match draft.shortcut {
+            None => None,
+            Some(text) if api >= 4 => Some(shortcut(&text)?),
+            Some(_) => return Err(ManifestError::Invalid("api")),
+        };
         commands.push(CommandDef {
             id,
             title,
             title_de,
+            shortcut,
         });
+    }
+    // API 4: the right `shortcut` comes with commands that have one.
+    if api >= 4
+        && rights.contains(&Right::Shortcut) != commands.iter().any(|c| c.shortcut.is_some())
+    {
+        return Err(ManifestError::Invalid("command.shortcut"));
     }
     Ok(Manifest {
         api,
@@ -1198,7 +1330,20 @@ fn build(
         transfer,
         timer_min_interval,
         panels: Vec::new(),
+        menus: Vec::new(),
     })
+}
+
+/// A command's default shortcut: a chord the user could set (`keymap::Chord`), in the form the
+/// config writes it. It needs Ctrl with Shift or Alt: Alt+letter, F-keys and Ctrl+arrows belong
+/// to terminal programs, and a plugin may not take them unasked (the user may, in the settings).
+fn shortcut(text: &str) -> Result<String, ManifestError> {
+    crate::keymap::Chord::parse(text)
+        .ok()
+        .filter(|chord| chord.ctrl && (chord.shift || chord.alt))
+        .filter(|chord| chord.check_assignable().is_ok())
+        .map(|chord| chord.to_config_string())
+        .ok_or(ManifestError::Invalid("command.shortcut"))
 }
 
 #[cfg(test)]
@@ -1264,7 +1409,7 @@ title_de = "Auswahl an das nächste Pane senden"
     #[test]
     fn anything_wrong_refuses_the_manifest() {
         let cases: &[(&str, &str)] = &[
-            ("api = 1", "api = 4"),
+            ("api = 1", "api = 5"),
             ("api = 1", "api = 0"),
             ("api = 1", "api = \"1\""),
             ("api = 1\n", ""),
@@ -1354,6 +1499,190 @@ title_de = "Auswahl an das nächste Pane senden"
         );
     }
 
+    /// An API 4 manifest with every extension of the interface.
+    const FOUR: &str = r#"api = 4
+name = "alarms"
+version = "1.0.0"
+author = "Example"
+description = "Alarms of the monitoring."
+rights = ["palette", "menu.pane", "menu.selection", "menu.host", "hover.host", "pane.badge", "shortcut", "status.bar"]
+
+[[command]]
+id = "refresh"
+title = "Refresh alarms"
+shortcut = "Ctrl+Alt+J"
+
+[[command]]
+id = "plain"
+title = "Without a shortcut"
+
+[[menu]]
+id = "pane-alarms"
+title = "Alarms of this pane"
+title_de = "Alarme dieses Panes"
+on = "pane"
+
+[[menu]]
+id = "look-up"
+title = "Look up the selection"
+on = "selection"
+
+[[menu]]
+id = "host-alarms"
+title = "Alarms of this host"
+on = "host"
+"#;
+
+    #[test]
+    fn api_four_declares_menu_entries_cards_badges_and_shortcuts() {
+        let manifest = parse(FOUR).unwrap();
+        assert_eq!(manifest.api, 4);
+        let ons: Vec<On> = manifest.menus.iter().map(|menu| menu.on).collect();
+        assert_eq!(ons, [On::Pane, On::Selection, On::Host]);
+        assert_eq!(manifest.menus[0].title_in(Lang::De), "Alarme dieses Panes");
+        assert_eq!(
+            manifest.commands[0].shortcut.as_deref(),
+            Some("ctrl+alt+j"),
+            "kept the way the config writes it"
+        );
+        assert_eq!(manifest.commands[1].shortcut, None);
+        // The clipboard is not asked for here (its test is in `plugin_panel_app`).
+        for right in API4_RIGHTS
+            .into_iter()
+            .filter(|right| *right != Right::Clipboard)
+        {
+            assert!(manifest.grantable(right), "{right:?}");
+        }
+        assert!(Right::MenuSelection.sensitive() && Right::HoverHost.sensitive());
+        assert!(!Right::MenuPane.sensitive() && !Right::PaneBadge.sensitive());
+        // Each menu right comes with entries of its kind, and entries with their right.
+        let no_host_right = FOUR.replace(", \"menu.host\"", "");
+        assert_eq!(parse(&no_host_right), Err(ManifestError::Invalid("menu")));
+        let host_entry_gone = FOUR.replace("on = \"host\"", "on = \"pane\"");
+        assert_eq!(parse(&host_entry_gone), Err(ManifestError::Invalid("menu")));
+        // The same for shortcuts.
+        let no_shortcut_right = FOUR.replace(", \"shortcut\"", "");
+        assert_eq!(
+            parse(&no_shortcut_right),
+            Err(ManifestError::Invalid("command.shortcut"))
+        );
+        // Strict: unknown kinds, keys, reserved chords, ids twice, too many entries.
+        for (broken, error) in [
+            (
+                FOUR.replace("on = \"selection\"", "on = \"tab\""),
+                ManifestError::Invalid("menu.on"),
+            ),
+            (
+                FOUR.replace("\"Ctrl+Alt+J\"", "\"ctrl+c\""),
+                ManifestError::Invalid("command.shortcut"),
+            ),
+            (
+                FOUR.replace("\"Ctrl+Alt+J\"", "\"j\""),
+                ManifestError::Invalid("command.shortcut"),
+            ),
+            // Keys terminal programs use: a default needs Ctrl with Shift or Alt.
+            (
+                FOUR.replace("\"Ctrl+Alt+J\"", "\"alt+b\""),
+                ManifestError::Invalid("command.shortcut"),
+            ),
+            (
+                FOUR.replace("\"Ctrl+Alt+J\"", "\"f5\""),
+                ManifestError::Invalid("command.shortcut"),
+            ),
+            (
+                FOUR.replace("\"Ctrl+Alt+J\"", "\"shift+f5\""),
+                ManifestError::Invalid("command.shortcut"),
+            ),
+            (
+                FOUR.replace("\"Ctrl+Alt+J\"", "\"ctrl+left\""),
+                ManifestError::Invalid("command.shortcut"),
+            ),
+            (
+                FOUR.replace("id = \"look-up\"", "id = \"pane-alarms\""),
+                ManifestError::Invalid("menu.id"),
+            ),
+            (
+                FOUR.replace("title = \"Look up the selection\"\n", ""),
+                ManifestError::Missing("menu.title"),
+            ),
+            (
+                FOUR.replace("title = \"Alarms of this host\"", "title = \"a\u{202e}b\""),
+                ManifestError::Invalid("menu.title"),
+            ),
+        ] {
+            assert_eq!(parse(&broken), Err(error), "{broken}");
+        }
+        let shifted = FOUR.replace("\"Ctrl+Alt+J\"", "\"ctrl+shift+f5\"");
+        assert_eq!(
+            parse(&shifted).unwrap().commands[0].shortcut.as_deref(),
+            Some("ctrl+shift+f5")
+        );
+        let unknown = FOUR.replace("on = \"pane\"", "on = \"pane\"\nicon = \"x\"");
+        assert!(matches!(parse(&unknown), Err(ManifestError::Unknown(_, _))));
+        let many: String = (0..extend::MAX_MENUS)
+            .map(|n| format!("\n[[menu]]\nid = \"m{n}\"\ntitle = \"M\"\non = \"pane\"\n"))
+            .collect();
+        assert_eq!(
+            parse(&format!("{FOUR}{many}")),
+            Err(ManifestError::Invalid("menu"))
+        );
+        // A sidebar has no shortcut of its own.
+        let panel = FOUR.replace("\"shortcut\"]", "\"shortcut\", \"panel\"]")
+            + "\n[[panel]]\nid = \"p\"\ntitle = \"P\"\nshortcut = \"ctrl+alt+k\"\n";
+        assert!(matches!(parse(&panel), Err(ManifestError::Unknown(_, _))));
+    }
+
+    /// Mandatory: an API 3 manifest is read exactly as before, and the keys and rights of API 4
+    /// are unknown to it.
+    #[test]
+    fn api_three_manifests_run_unchanged_and_know_nothing_of_api_four() {
+        let three = r#"api = 3
+name = "alarms"
+version = "1.0.0"
+author = "Example"
+description = "Alarms of the monitoring."
+rights = ["palette", "status", "panel", "notify"]
+
+[[command]]
+id = "refresh"
+title = "Refresh alarms"
+
+[[panel]]
+id = "alarms"
+title = "Alarms"
+"#;
+        let manifest = parse(three).unwrap();
+        assert_eq!(manifest.api, 3);
+        assert_eq!(
+            manifest.rights,
+            [Right::Palette, Right::Status, Right::Panel, Right::Notify]
+        );
+        assert!(manifest.menus.is_empty());
+        assert_eq!(manifest.commands[0].shortcut, None);
+        for right in API4_RIGHTS {
+            let asks = three.replace("\"notify\"]", &format!("\"notify\", \"{}\"]", right.id()));
+            assert_eq!(
+                parse(&asks),
+                Err(ManifestError::UnknownRight(right.id().to_owned())),
+                "{right:?}"
+            );
+        }
+        let menu = format!("{three}\n[[menu]]\nid = \"m\"\ntitle = \"M\"\non = \"pane\"\n");
+        assert_eq!(parse(&menu), Err(ManifestError::Invalid("api")));
+        let shortcut = three.replace(
+            "title = \"Refresh alarms\"",
+            "title = \"Refresh alarms\"\nshortcut = \"ctrl+alt+j\"",
+        );
+        assert_eq!(parse(&shortcut), Err(ManifestError::Invalid("api")));
+        // The same text as API 4 reads the same, plus nothing.
+        let four = parse(&three.replace("api = 3", "api = 4")).unwrap();
+        assert_eq!(
+            Manifest { api: 3, ..four },
+            manifest,
+            "API 4 changes nothing an API 3 manifest says"
+        );
+    }
+
     #[test]
     fn a_newer_api_or_right_says_so() {
         let three = parse(&GOOD.replace("api = 1", "api = 3"));
@@ -1363,8 +1692,8 @@ title_de = "Auswahl an das nächste Pane senden"
             "API 3 is this one"
         );
         assert_eq!(
-            parse(&GOOD.replace("api = 1", "api = 4")),
-            Err(ManifestError::NewerApi(4))
+            parse(&GOOD.replace("api = 1", "api = 5")),
+            Err(ManifestError::NewerApi(5))
         );
         let err = parse(&GOOD.replace("\"pane.send\"", "\"pane.read\"")).unwrap_err();
         assert_eq!(err, ManifestError::UnknownRight("pane.read".into()));
@@ -2044,6 +2373,57 @@ hosts = ["tickets.example.com"]
         // API 1 knows none of it.
         let old = format!("{GOOD}{}", field(0));
         assert_eq!(parse(&old), Err(ManifestError::Invalid("api")));
+    }
+
+    #[test]
+    fn api_4_settings_have_sections_units_and_up_to_64_fields() {
+        let field =
+            |i: usize| format!("\n[[setting]]\nkey = \"f{i}\"\ntype = \"switch\"\nlabel = \"F\"\n");
+        let base = GOOD.replace("api = 1", "api = 4");
+        let many: String = (0..settings::MAX_SETTINGS_V4).map(field).collect();
+        assert_eq!(parse(&format!("{base}{many}")).unwrap().settings.len(), 64);
+        let too_many: String = (0..=settings::MAX_SETTINGS_V4).map(field).collect();
+        assert_eq!(
+            parse(&format!("{base}{too_many}")),
+            Err(ManifestError::Invalid("setting"))
+        );
+        // API 3 keeps its 16.
+        let three = GOOD.replace("api = 1", "api = 3");
+        let seventeen: String = (0..=settings::MAX_SETTINGS).map(field).collect();
+        assert_eq!(
+            parse(&format!("{three}{seventeen}")),
+            Err(ManifestError::Invalid("setting"))
+        );
+        let number = "\n[[setting]]\nkey = \"wait\"\ntype = \"number\"\nlabel = \"Wait\"\n\
+            min = 0\nmax = 60\ndefault = 5\nunit = \"s\"\nunit_de = \"Sek.\"\n\
+            section = \"Timing\"\nsection_de = \"Zeiten\"\n";
+        let manifest = parse(&format!("{base}{number}{}", field(1))).unwrap();
+        let def = &manifest.settings[0];
+        assert_eq!(def.unit_in(Lang::En), Some("s"));
+        assert_eq!(def.unit_in(Lang::De), Some("Sek."));
+        assert_eq!(def.section_in(Lang::De), Some("Zeiten"));
+        assert_eq!(manifest.settings[1].section_in(Lang::En), None);
+        // Before API 4 the keys are unknown; a unit only fits a number; both have limits.
+        assert!(matches!(
+            parse(&format!("{three}{number}")),
+            Err(ManifestError::Unknown(_, key)) if key == "unit"
+        ));
+        let switch = format!("{}section = \"S\"\n", field(2));
+        assert!(matches!(
+            parse(&format!("{three}{switch}")),
+            Err(ManifestError::Unknown(_, key)) if key == "section"
+        ));
+        assert!(parse(&format!("{base}{switch}")).is_ok());
+        let unit = format!("{}unit = \"s\"\n", field(3));
+        assert!(matches!(
+            parse(&format!("{base}{unit}")),
+            Err(ManifestError::Unknown(_, key)) if key == "unit"
+        ));
+        let long = number.replace("unit = \"s\"", &format!("unit = \"{}\"", "s".repeat(13)));
+        assert_eq!(
+            parse(&format!("{base}{long}")),
+            Err(ManifestError::Invalid("setting.unit"))
+        );
     }
 
     #[test]

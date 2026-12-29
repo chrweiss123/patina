@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Forms of plugin sidebars (API 3): the JSON tree of a form and what the user does in it.
+//! Forms of plugin sidebars (API 3 and 4): the JSON tree of a form and what the user does in it.
 
 use serde_json::Value as Json;
 
@@ -29,8 +29,11 @@ fn check_values(fields: &[Field], values: &[Value]) {
             (Kind::Label, Value::None)
             | (Kind::Switch, Value::Switch(_))
             | (Kind::Text { .. } | Kind::Number { .. } | Kind::Date(_), Value::Text(_)) => {}
-            (Kind::Select { options }, Value::Select(chosen)) => {
+            (Kind::Select { options } | Kind::Segment { options, .. }, Value::Select(chosen)) => {
                 assert!(chosen.is_none_or(|index| index < options.len()));
+            }
+            (Kind::Multi { options }, Value::Multi(chosen)) => {
+                assert_eq!(chosen.len(), options.len());
             }
             (
                 Kind::List {
@@ -71,7 +74,10 @@ pub fn plugin_form(data: &[u8]) {
     let Ok(tree) = serde_json::from_slice::<Json>(tree) else {
         return;
     };
-    let Ok(form) = form::parse(&tree) else {
+    // API 4 only adds to API 3: what API 3 reads, API 4 reads too.
+    let three = form::parse(&tree, 3);
+    let Ok(form) = form::parse(&tree, 4) else {
+        assert!(three.is_err());
         return;
     };
     assert!(count(&form.fields, 0) <= form::MAX_FIELDS);
@@ -86,7 +92,7 @@ pub fn plugin_form(data: &[u8]) {
             .cloned()
             .unwrap_or_default();
         let small = pick % 4;
-        let message = match step[0] % 12 {
+        let message = match step[0] % 13 {
             0 => FormMsg::Edit(path, "1.5".repeat(small)),
             1 => FormMsg::Step(path, small % 2 == 0),
             2 => FormMsg::Switch(path, small % 2 == 0),
@@ -98,6 +104,7 @@ pub fn plugin_form(data: &[u8]) {
             8 => FormMsg::Invert(path, small, small % 2 == 0),
             9 => FormMsg::Submit,
             10 => FormMsg::Cancel,
+            11 => FormMsg::Toggle(path, small),
             _ => FormMsg::Edit(path, "2026-12-27".into()),
         };
         let cancel = message == FormMsg::Cancel;

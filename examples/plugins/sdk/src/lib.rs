@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! A small SDK for Patina plugins (plugin API version 3; plugins of API 1 and 2 work as before).
+//! A small SDK for Patina plugins (plugin API version 4; plugins of API 1 to 3 work as before).
 //!
 //! A plugin is a WebAssembly module. Patina calls it with one JSON request and reads one JSON
 //! answer; this crate has the types for both and, with [`patina_plugin!`], the two exported
@@ -46,11 +46,15 @@
 //!   [`Response::open_file`], [`Call::File`]);
 //! - larger answers and responses, own timeouts per request ([`Fetch::timeout`]) and gzip.
 //!
+//! API 4 (Patina 2.2) adds what a plugin puts into Patina's interface ([`extend`]): context
+//! menu entries ([`Call::Menu`]), cards on host names ([`Call::Hover`], [`Response::card`]),
+//! badges in pane headers ([`Response::pane_badges`]) and default shortcuts of commands.
+//!
 //! The manifest's `api` decides what Patina sends and accepts, not this crate: a plugin built
-//! with this version may keep `api = 2` (or 1) in its manifest and simply not use what API 3
-//! added. Patina then sends requests of that version, and refuses an answer with anything of
-//! API 3 in it. The [`store`] functions are the only imports of a module, and only an `api = 3`
-//! plugin may use them.
+//! with this version may keep an older `api` (3, 2 or 1) in its manifest and simply not use what
+//! later versions added. Patina then sends requests of that version, and refuses (or ignores)
+//! anything of a later version in an answer. The [`store`] functions are the only imports of a
+//! module, and only a plugin of API 3 or later may use them.
 //!
 //! What Patina does with the answer depends on the rights the user granted: everything is checked
 //! again on Patina's side, so the limits ([`limits`]) are there to help, not to trust.
@@ -61,6 +65,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 pub mod display;
+pub mod extend;
 mod file;
 pub mod form;
 mod hidden;
@@ -74,8 +79,8 @@ pub use limits::*;
 pub use rules::RuleSuggestion;
 
 /// The highest plugin API version this crate speaks (`api` in the manifest and in every request).
-/// Requests of API 1 and 2 are handled too.
-pub const API: u32 = 3;
+/// Requests of API 1 to 3 are handled too.
+pub const API: u32 = 4;
 
 /// What Patina asks for.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -148,6 +153,18 @@ pub struct Request {
     /// The local time zone of the user's computer (API 3, every request).
     #[serde(default)]
     pub tz: Option<TimeZone>,
+    /// The entry of a `menu` call (API 4, from the manifest's `[[menu]]`) and what it is for:
+    /// `pane`, `selection` or `host`.
+    #[serde(default)]
+    pub menu: Option<String>,
+    #[serde(default)]
+    pub on: Option<String>,
+    /// Whether the pane of a `menu` call is live (API 4).
+    #[serde(default)]
+    pub live: Option<bool>,
+    /// The host name of a host entry's `menu` call or of a `hover` call (API 4, never the user).
+    #[serde(default)]
+    pub host: Option<String>,
 }
 
 /// The local time zone (API 3).
@@ -316,6 +333,14 @@ pub enum Call<'a> {
     /// Sidebar `id` was opened or the user did something in it (API 3, right `panel`): see
     /// [`Request::panel_event`]; answer with [`Response::panel`] and actions.
     Panel(&'a str),
+    /// The user clicked the context menu entry with this id (API 4, rights `menu.pane`,
+    /// `menu.selection`, `menu.host`): [`Request::on`] says what it is for, a selection entry
+    /// carries [`Request::selection`], a host entry [`Request::host`]. Answer as for a command;
+    /// it makes no requests.
+    Menu(&'a str),
+    /// The pointer rests on this host name (API 4, right `hover.host`): answer with
+    /// [`Response::card`] (or [`Response::empty`] for none). It makes no requests.
+    Hover(&'a str),
     /// A call this crate does not know (a newer Patina): answer with [`Response::empty`].
     Other,
 }
@@ -341,6 +366,8 @@ impl Request {
             "start" => Call::Start,
             "timer" => Call::Timer(self.timer.as_deref().unwrap_or_default()),
             "panel" => Call::Panel(self.panel.as_deref().unwrap_or_default()),
+            "menu" => Call::Menu(self.menu.as_deref().unwrap_or_default()),
+            "hover" => Call::Hover(self.host.as_deref().unwrap_or_default()),
             _ => Call::Other,
         }
     }
@@ -517,7 +544,8 @@ pub enum Action {
     /// Data for the plugin's channel `channel` (its short name from the manifest; right
     /// `channel.publish`, API 2): at most [`MAX_CHANNEL_DATA`] bytes of JSON, one value per
     /// channel in [`PUBLISH_SECONDS`] seconds, only from `status` and `refresh` calls (never from
-    /// a command).
+    /// a command). API 4: also from `panel` calls, and from commands of a plugin without the
+    /// right `screen.read`.
     Publish {
         channel: String,
         data: serde_json::Value,
@@ -529,7 +557,8 @@ pub enum Action {
     /// A desktop notification (API 3, right `notify`).
     Notify(display::Desktop),
     /// Open a pane to a host the way of Patina's host picker (only in answers to `panel` calls,
-    /// API 3): ssh, or `tsh` as `connect`.
+    /// API 3): ssh, or `tsh` as `connect`. API 4: where it opens (`target`), and `live` protects
+    /// the pane as a live host whatever its name.
     #[serde(rename = "open_host")]
     OpenHost {
         name: String,
@@ -537,7 +566,19 @@ pub enum Action {
         user: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         connect: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        target: Option<panel::HostTarget>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        live: bool,
     },
+    /// The plugin's own page in Patina's settings (API 4, only in answers to `panel` calls the
+    /// user started).
+    #[serde(rename = "open_settings")]
+    OpenSettings {},
+    /// Text to the clipboard, through Patina's clipboard history (API 4, right `clipboard`,
+    /// only in answers to a click in the sidebar: a button, tile or badge, a row action or a
+    /// submit, never to `open`): at most 64 KiB, no control characters but line breaks and tabs.
+    Copy { text: String },
     /// Put one line into the input editor of the focused pane, never Enter (only in answers to
     /// `panel` calls, API 3): no control characters, at most [`MAX_SEND`] bytes.
     Input { text: String },
@@ -692,6 +733,17 @@ pub struct Response {
     /// Timers to start, change or stop (API 3; at most [`MAX_TIMERS`]): see [`Response::timer`].
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub timers: Vec<Timer>,
+    /// The badges for the panes of hosts (API 4, right `pane.badge`; `None`: the old ones stay,
+    /// empty: none): see [`Response::pane_badges`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pane_badges: Option<Vec<extend::Badge>>,
+    /// The card for a `hover` call (API 4): see [`Response::card`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card: Option<extend::Card>,
+    /// Its entries in the header bar (API 4, right `status.bar`; `None`: the old ones stay,
+    /// empty: none): see [`Response::status_bar`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_bar: Option<Vec<extend::StatusEntry>>,
 }
 
 /// A timer of the plugin (API 3): every `every_secs` seconds Patina calls the plugin with a
@@ -771,6 +823,28 @@ impl Response {
     /// Sets the header element, or takes it away with `None` (API 3).
     pub fn header(header: Option<display::Header>) -> Self {
         Self::actions(vec![Action::Header(header)])
+    }
+
+    /// The badges for the panes of hosts (API 4, right `pane.badge`), replacing the ones named
+    /// before; an empty list takes them away.
+    pub fn pane_badges(mut self, badges: Vec<extend::Badge>) -> Self {
+        self.pane_badges = Some(badges);
+        self
+    }
+
+    /// The card for a `hover` call (API 4, right `hover.host`).
+    pub fn card(card: extend::Card) -> Self {
+        Self {
+            card: Some(card),
+            ..Self::default()
+        }
+    }
+
+    /// Its entries in Patina's header bar (API 4, right `status.bar`; at most
+    /// [`extend::MAX_STATUS`]), replacing the ones before; an empty list takes them away.
+    pub fn status_bar(mut self, entries: Vec<extend::StatusEntry>) -> Self {
+        self.status_bar = Some(entries);
+        self
     }
 
     /// Also starts or changes the timer `name` (API 3): a `timer` call every `every_secs`
@@ -943,8 +1017,89 @@ mod tests {
                 }
                 _ => Response::panel(vec![panel::Element::title(id)]),
             },
+            Call::Menu(id) => Response::status(id, 5),
+            Call::Hover(host) => Response::card(extend::Card::new(host).line("2 alarms")),
             Call::Status | Call::File(_) | Call::Other => Response::empty(),
         }
+    }
+
+    #[test]
+    fn menu_and_hover_calls_of_api_four() {
+        let menu: Request = serde_json::from_str(
+            r#"{"api":4,"call":"menu","menu":"look-up","on":"selection","live":false,"selection":"err 42","lang":"en"}"#,
+        )
+        .unwrap();
+        assert_eq!(menu.call(), Call::Menu("look-up"));
+        assert_eq!(
+            (menu.on.as_deref(), menu.selection()),
+            (Some("selection"), Some("err 42"))
+        );
+        let hover: Request =
+            serde_json::from_str(r#"{"api":4,"call":"hover","host":"web01","lang":"en"}"#).unwrap();
+        assert_eq!(hover.call(), Call::Hover("web01"));
+        let card = serde_json::to_value(echo_command(&hover)).unwrap();
+        assert_eq!(
+            card,
+            serde_json::json!({"card": {"title": "web01", "lines": ["2 alarms"], "level": "info"}})
+        );
+        let badges = Response::empty().pane_badges(vec![extend::Badge::new(
+            "web01",
+            "2 alarms",
+            display::Tone::Warning,
+        )]);
+        assert_eq!(
+            serde_json::to_value(badges).unwrap(),
+            serde_json::json!({"pane_badges": [{"host": "web01", "text": "2 alarms", "level": "warning"}]})
+        );
+        let bar = Response::empty().status_bar(vec![
+            extend::StatusEntry::new("3 open", display::Tone::Warning).tip("Open alarms"),
+            extend::StatusEntry::new("ok", display::Tone::Ok),
+        ]);
+        assert_eq!(
+            serde_json::to_value(bar).unwrap(),
+            serde_json::json!({"status_bar": [
+                {"text": "3 open", "level": "warning", "tip": "Open alarms"},
+                {"text": "ok", "level": "ok"}
+            ]})
+        );
+        let host: Request = serde_json::from_str(
+            r#"{"api":4,"call":"menu","menu":"ping","on":"host","live":true,"host":"web01","lang":"en"}"#,
+        )
+        .unwrap();
+        assert_eq!(host.call(), Call::Menu("ping"));
+        assert_eq!(
+            (host.on.as_deref(), host.host.as_deref(), host.live),
+            (Some("host"), Some("web01"), Some(true))
+        );
+        let mut long = extend::Card::new("web01");
+        for _ in 0..=extend::MAX_CARD_LINES {
+            long = long.line("x");
+        }
+        assert_eq!(long.lines.len(), extend::MAX_CARD_LINES);
+    }
+
+    #[test]
+    fn header_counters_and_publish_of_api_four() {
+        let mut header = display::Header::new("", display::Tone::Error)
+            .counter(2, panel::Color::Danger)
+            .counter(1, panel::Color::Orange);
+        assert_eq!(
+            serde_json::to_value(Response::header(Some(header.clone()))).unwrap(),
+            serde_json::json!({"actions": [{"header": {"text": "", "level": "error",
+                "counters": [{"count": 2, "color": "danger"}, {"count": 1, "color": "orange"}]}}]})
+        );
+        for count in 0..10 {
+            header = header.counter(count, panel::Color::Default);
+        }
+        assert_eq!(header.counters.len(), display::MAX_COUNTERS);
+        let publish = Response::panel(Vec::new()).with_actions(vec![Action::Publish {
+            channel: "alerts".into(),
+            data: serde_json::json!({"open": 3}),
+        }]);
+        assert_eq!(
+            serde_json::to_value(publish).unwrap(),
+            serde_json::json!({"panel": [], "actions": [{"publish": {"channel": "alerts", "data": {"open": 3}}}]})
+        );
     }
 
     #[test]
@@ -1002,6 +1157,8 @@ mod tests {
             name: "db-1".into(),
             user: Some("ops".into()),
             connect: None,
+            target: None,
+            live: false,
         };
         assert_eq!(
             serde_json::to_value(vec![host, Action::OpenPanel { id: "x".into() }]).unwrap(),
@@ -1245,7 +1402,7 @@ mod tests {
     #[test]
     fn unreadable_requests_get_an_error_answer() {
         assert!(run("not json")["error"].is_string());
-        assert!(run(r#"{"api":4,"call":"hosts"}"#)["error"].is_string());
+        assert!(run(r#"{"api":5,"call":"hosts"}"#)["error"].is_string());
         assert!(run(r#"{"api":3,"call":"hosts"}"#)["hosts"].is_array());
         assert!(run(r#"{"api":0,"call":"hosts"}"#)["error"].is_string());
         assert!(run(r#"{"api":2,"call":"hosts"}"#)["hosts"].is_array());

@@ -60,10 +60,11 @@ pub fn official_key() -> &'static str {
 }
 
 /// The version of this Patina for `min_patina`. A build with this module has repositories, so it
-/// counts as at least [`MIN_PATINA`] (also while the version number of a development build still
-/// names the release before).
+/// counts as at least [`MIN_PATINA`], and a build that speaks plugin API [`manifest::API`] as at
+/// least the release that brought it (also while the version number of a development build
+/// still names the release before).
 pub fn running_version() -> (u64, u64, u64) {
-    version_for_min_patina(env!("CARGO_PKG_VERSION"))
+    version_for_min_patina(env!("CARGO_PKG_VERSION")).max(api_min_patina(manifest::API))
 }
 
 /// `version` (this Patina's) as `min_patina` compares it: a pre-release `X.Y.Z-alpha.N`,
@@ -873,13 +874,23 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 /// The oldest Patina a plugin from a repository needs: [`MIN_PATINA`] (repositories exist since
 /// then); a later manifest feature raises it here: the right `pane.git` and plugin API 3 (and
-/// with it the right `notify`) came with 2.0.0. Pre-releases count as their release; an older
-/// 2.0.0 pre-release refuses an API 3 manifest itself.
+/// with it the right `notify`) came with 2.0.0, plugin API 4 with 2.2.0. Pre-releases count as
+/// their release; an older pre-release refuses a newer manifest itself.
 pub fn min_patina(manifest: &Manifest) -> (u64, u64, u64) {
-    if manifest.api >= 3 || manifest.requests(super::Right::PaneGit) {
+    let git = if manifest.requests(super::Right::PaneGit) {
         (2, 0, 0)
     } else {
         MIN_PATINA
+    };
+    api_min_patina(manifest.api).max(git)
+}
+
+/// The release that brought plugin API `api`.
+fn api_min_patina(api: u32) -> (u64, u64, u64) {
+    match api {
+        4.. => (2, 2, 0),
+        3 => (2, 0, 0),
+        _ => MIN_PATINA,
     }
 }
 
@@ -1417,6 +1428,8 @@ mod tests {
         let api3 = super::super::fixtures::manifest("three", &["status"], &[])
             .replace("api = 1", "api = 3");
         assert_eq!(min_patina(&manifest::parse(&api3).unwrap()), (2, 0, 0));
+        let api4 = api3.replace("api = 3", "api = 4");
+        assert_eq!(min_patina(&manifest::parse(&api4).unwrap()), (2, 2, 0));
         // An API 1 manifest cannot ask for it.
         let old = super::super::fixtures::manifest("old", &["pane.git"], &[]);
         assert!(manifest::parse(&old).is_err());
@@ -1440,10 +1453,9 @@ mod tests {
             assert_eq!(running, (2, 0, 0), "{version}");
             assert!((2, 0, 1) > running, "{version}");
         }
-        assert_eq!(
-            running_version(),
-            version_for_min_patina(env!("CARGO_PKG_VERSION"))
-        );
+        assert!(running_version() >= version_for_min_patina(env!("CARGO_PKG_VERSION")));
+        // A build that speaks API 4 takes plugins for 2.2.0, whatever its version number says.
+        assert!(running_version() >= (2, 2, 0));
     }
 
     #[test]
@@ -2093,7 +2105,7 @@ mod tests {
         };
         assert_eq!(offer(&future, None), Offer::NeedsPatina("99.0.0".into()));
         let newer_api = IndexEntry {
-            api: 4,
+            api: manifest::API + 1,
             ..entry.clone()
         };
         assert_eq!(offer(&newer_api, Some("0.1.0")), Offer::NeedsNewer);

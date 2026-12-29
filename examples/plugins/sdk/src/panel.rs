@@ -4,7 +4,8 @@
 //! back as a `panel` call with a [`PanelEvent`] ([`Request::panel_event`](crate::Request)); the
 //! answer is a new tree ([`Response::panel`](crate::Response::panel)), actions
 //! ([`Action::OpenHost`](crate::Action::OpenHost), `Input`, `Command`, `OpenPanel`, and
-//! `Notice`, `Header`, `Notify` as in other answers), or both; timers
+//! `Notice`, `Header`, `Notify` as in other answers; API 4: `OpenSettings`, `Copy`, `Publish`),
+//! or both; timers
 //! ([`Response::timer`](crate::Response::timer)) as in any answer.
 //! The chapter "Sidebars" of the plugin book describes every key.
 //!
@@ -33,6 +34,73 @@ pub enum Color {
     Warning,
     Danger,
     Info,
+    /// API 4.
+    Yellow,
+    Orange,
+    Purple,
+}
+
+/// How a button is filled (API 4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Variant {
+    #[default]
+    Solid,
+    Soft,
+    Ghost,
+}
+
+/// The look of a button or row action beyond its style (API 4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Look {
+    /// A colour of its own instead of the style's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<Color>,
+    #[serde(skip_serializing_if = "is_default")]
+    pub variant: Variant,
+    /// Shown dimmed; a click does nothing.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
+}
+
+impl Look {
+    pub fn color(color: Color) -> Self {
+        Look {
+            color: Some(color),
+            ..Look::default()
+        }
+    }
+
+    pub fn variant(mut self, variant: Variant) -> Self {
+        self.variant = variant;
+        self
+    }
+
+    pub fn disabled(mut self) -> Self {
+        self.disabled = true;
+        self
+    }
+}
+
+/// A style of a cell's text (API 4); a cell may have several.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CellStyle {
+    Bold,
+    Dim,
+    Mono,
+}
+
+/// Where [`crate::Action::OpenHost`] opens its pane (API 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HostTarget {
+    /// Beside the focused pane (as without a target).
+    Pane,
+    /// Below the focused pane.
+    Split,
+    /// In a new tab.
+    Tab,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -96,6 +164,13 @@ pub enum Element {
         label: String,
         #[serde(skip_serializing_if = "is_default")]
         style: ButtonStyle,
+        /// API 4.
+        #[serde(flatten)]
+        look: Look,
+    },
+    /// Tiles side by side, each a value with its label (API 4).
+    Tiles {
+        items: Vec<Tile>,
     },
     Table(Table),
     /// A form ([`crate::form`]), as its JSON: see [`Element::form`].
@@ -125,6 +200,17 @@ impl Element {
             id: id.to_owned(),
             label: label.to_owned(),
             style: ButtonStyle::Secondary,
+            look: Look::default(),
+        }
+    }
+
+    /// A button with a look of API 4 (a colour, a variant, dimmed).
+    pub fn button_with(id: &str, label: &str, look: Look) -> Self {
+        Element::Button {
+            id: id.to_owned(),
+            label: label.to_owned(),
+            style: ButtonStyle::Secondary,
+            look,
         }
     }
 
@@ -138,6 +224,9 @@ pub struct Badge {
     pub text: String,
     #[serde(skip_serializing_if = "is_default")]
     pub color: Color,
+    /// A click on it comes back as [`PanelEvent::Click`] with this id (API 4).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 impl Badge {
@@ -145,7 +234,14 @@ impl Badge {
         Badge {
             text: text.to_owned(),
             color,
+            id: None,
         }
+    }
+
+    /// Clicked like a button (API 4).
+    pub fn id(mut self, id: &str) -> Self {
+        self.id = Some(id.to_owned());
+        self
     }
 }
 
@@ -217,6 +313,12 @@ pub struct Cell {
     pub badge: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sort: Option<serde_json::Value>,
+    /// API 4.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub style: Vec<CellStyle>,
+    /// A second, dimmed line (API 4).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub: Option<String>,
 }
 
 impl Cell {
@@ -244,6 +346,49 @@ impl Cell {
     /// Sorted by `key` (a number or a text) instead of the text.
     pub fn sort(mut self, key: impl Into<serde_json::Value>) -> Self {
         self.sort = Some(key.into());
+        self
+    }
+
+    /// In a style of API 4 too (several may be on).
+    pub fn style(mut self, style: CellStyle) -> Self {
+        if !self.style.contains(&style) {
+            self.style.push(style);
+        }
+        self
+    }
+
+    /// A second, dimmed line (API 4).
+    pub fn second_line(mut self, text: &str) -> Self {
+        self.sub = Some(text.to_owned());
+        self
+    }
+}
+
+/// A tile (API 4): a value, large in its colour, with a label below it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Tile {
+    /// A click on it comes back as [`PanelEvent::Click`] with this id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub label: String,
+    pub value: String,
+    #[serde(skip_serializing_if = "is_default")]
+    pub color: Color,
+}
+
+impl Tile {
+    pub fn new(label: &str, value: &str, color: Color) -> Self {
+        Tile {
+            id: None,
+            label: label.to_owned(),
+            value: value.to_owned(),
+            color,
+        }
+    }
+
+    /// Clicked like a button.
+    pub fn id(mut self, id: &str) -> Self {
+        self.id = Some(id.to_owned());
         self
     }
 }
@@ -318,6 +463,9 @@ pub struct RowAction {
     pub label: String,
     #[serde(skip_serializing_if = "is_default")]
     pub style: ButtonStyle,
+    /// API 4.
+    #[serde(flatten)]
+    pub look: Look,
 }
 
 impl RowAction {
@@ -326,11 +474,17 @@ impl RowAction {
             id: id.to_owned(),
             label: label.to_owned(),
             style: ButtonStyle::Secondary,
+            look: Look::default(),
         }
     }
 
     pub fn style(mut self, style: ButtonStyle) -> Self {
         self.style = style;
+        self
+    }
+
+    pub fn look(mut self, look: Look) -> Self {
+        self.look = look;
         self
     }
 }
@@ -367,6 +521,12 @@ pub struct Table {
     /// The text of the filter field while it is empty.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub placeholder: Option<String>,
+    /// Rows unfold their details and actions in place (API 4, [`Table::expandable`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub expandable: bool,
+    /// The columns of an unfolded row's details, 1 to 4 (default 2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail_columns: Option<u16>,
 }
 
 impl Table {
@@ -382,7 +542,17 @@ impl Table {
             selected: None,
             empty: None,
             placeholder: None,
+            expandable: false,
+            detail_columns: None,
         }
+    }
+
+    /// Rows unfold their details in `columns` columns (1 to 4) and their actions in place (API 4).
+    pub fn expandable(mut self, columns: u16) -> Self {
+        self.expandable = true;
+        // Patina refuses the whole tree for a value out of range.
+        self.detail_columns = Some(columns.clamp(1, 4));
+        self
     }
 
     pub fn rows(mut self, rows: Vec<Row>) -> Self {
@@ -491,6 +661,78 @@ mod tests {
         );
         assert_eq!(tree[2]["sort"], json!({"column": "a", "descending": true}));
         assert_eq!(tree[3], json!({"type": "form", "id": "f", "fields": []}));
+    }
+
+    #[test]
+    fn api_4_parts_read_as_patina_expects() {
+        let tree = serde_json::to_value(vec![
+            Element::Tiles {
+                items: vec![Tile::new("Critical", "3", Color::Orange).id("crit")],
+            },
+            Element::Badges {
+                items: vec![Badge::new("open", Color::Purple).id("open")],
+            },
+            Element::button_with(
+                "ack",
+                "Ack",
+                Look::color(Color::Yellow).variant(Variant::Soft).disabled(),
+            ),
+            Element::Table(
+                Table::new("t", vec![Column::new("a", "A")])
+                    .expandable(3)
+                    .actions(vec![
+                        RowAction::new("go", "Go").look(Look::color(Color::Accent))
+                    ])
+                    .rows(vec![Row::new(
+                        "1",
+                        vec![Cell::text("db-1")
+                            .style(CellStyle::Bold)
+                            .style(CellStyle::Mono)
+                            .second_line("10.0.0.1")],
+                    )]),
+            ),
+        ])
+        .unwrap();
+        assert_eq!(
+            tree[0],
+            json!({"type": "tiles", "items": [{"id": "crit", "label": "Critical", "value": "3", "color": "orange"}]})
+        );
+        assert_eq!(
+            tree[1]["items"][0],
+            json!({"text": "open", "color": "purple", "id": "open"})
+        );
+        assert_eq!(
+            tree[2],
+            json!({"type": "button", "id": "ack", "label": "Ack", "color": "yellow", "variant": "soft", "disabled": true})
+        );
+        assert_eq!(tree[3]["expandable"], true);
+        assert_eq!(tree[3]["detail_columns"], 3);
+        let wide = Table::new("w", vec![Column::new("a", "A")]).expandable(9);
+        assert_eq!(wide.detail_columns, Some(4));
+        assert_eq!(
+            tree[3]["actions"][0],
+            json!({"id": "go", "label": "Go", "color": "accent"})
+        );
+        assert_eq!(
+            tree[3]["rows"][0]["cells"][0],
+            json!({"text": "db-1", "style": ["bold", "mono"], "sub": "10.0.0.1"})
+        );
+        let actions = serde_json::to_value(vec![
+            crate::Action::OpenSettings {},
+            crate::Action::Copy { text: "x".into() },
+            crate::Action::OpenHost {
+                name: "db-1".into(),
+                user: None,
+                connect: None,
+                target: Some(HostTarget::Tab),
+                live: true,
+            },
+        ])
+        .unwrap();
+        assert_eq!(
+            actions,
+            json!([{"open_settings": {}}, {"copy": {"text": "x"}}, {"open_host": {"name": "db-1", "target": "tab", "live": true}}])
+        );
     }
 
     #[test]

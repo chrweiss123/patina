@@ -7,7 +7,7 @@ or key in the message. `patina --check-plugin` shows the same message.
 ## A complete example
 
 ```toml
-api = 3                                   # plugin API version: 1, 2 or 3
+api = 3                                   # plugin API version: 1, 2, 3 or 4
 name = "alarm-feed"                       # id and folder name
 version = "0.2.0"
 title = "Alarm feed"                      # optional, default: name
@@ -36,7 +36,7 @@ description = "Open alarms: count and affected hosts"
 
 | Key | Required | Rules |
 |---|---|---|
-| `api` | yes | `1`, `2` or `3` (API 3: Patina 2.0). A higher number: "needs a newer Patina". |
+| `api` | yes | `1` to `4` (API 3: Patina 2.0, API 4: Patina 2.2). A higher number: "needs a newer Patina". |
 | `name` | yes | `[a-z0-9][a-z0-9-]{0,39}`: letters, digits and `-`, starting with a letter or digit. It is the folder name and the id everywhere. |
 | `version` | yes | at most 20 characters of `A-Z a-z 0-9 . + -`. A [repository](repository.md) needs a plain `X.Y.Z`. |
 | `title` | no | at most 60 characters; default: the name |
@@ -65,6 +65,11 @@ is German and falls back to the English ones.
 | `[[channel]]` | at most 4 | 2 | a channel it publishes: `name` (like a name), `description` (at most 120), `description_de`; needs `channel.publish`, and the right needs a channel |
 | `[[setting]]` | at most 16 | 2 | a settings field ([Settings fields](settings.md)) |
 | `[[panel]]` | at most 8 | 3 | a sidebar: `id` (like a name), `title` (at most 60), `title_de`; needs the right `panel`, and the right needs a sidebar ([Sidebars](panels.md)) |
+| `[[menu]]` | at most 8 | 4 | a context menu entry: `id` (like a name), `title` (at most 60), `title_de`, `on` (`pane`, `selection` or `host`); needs the right of its kind, and the right needs an entry ([Menu entries](extensions.md)) |
+
+API 4 adds `shortcut` to a `[[command]]`: its default shortcut (`ctrl+alt+j`; Ctrl with Shift
+or Alt), with the right `shortcut`, and the right needs a command with one
+([Shortcuts](extensions.md#shortcuts)).
 
 A command:
 
@@ -75,10 +80,15 @@ title = "Send selection to the next pane"
 title_de = "Auswahl an das nächste Pane senden"
 ```
 
-## API 1, 2 or 3?
+## Which API?
 
-Use `api = 3` for new plugins that need Patina 2.0 anyway, and `api = 2` for a plugin
-that should also run on older versions. An `api = 2` manifest with anything of API 3
+Use `api = 4` for a plugin that needs what Patina 2.2 adds ([API versions](changes.md)), `api =
+3` for new plugins that need Patina 2.0 anyway, and `api = 2` for a plugin that should also run
+on older versions. An `api = 3` manifest with anything of API 4 (`[[menu]]`, `shortcut` in a
+`[[command]]`, one of the rights `menu.pane`, `menu.selection`, `menu.host`, `hover.host`,
+`pane.badge`, `shortcut`, `clipboard`, `status.bar`, settings sections or units, or more than 16
+settings fields) is refused; what API 4 changes is in [Migration from API 3 to
+API 4](migration-v4.md). An `api = 2` manifest with anything of API 3
 (`timer_min_interval`, `[[panel]]`, the `[network]` keys `max_response_mib`, `timeout`,
 `connect_timeout`, or one of the rights `notify`, `panel`) is refused; what API 3 changes is in
 [Migration from API 2 to API 3](migration-v3.md).
@@ -106,5 +116,6 @@ supported.
 | `api = 1` with `[[setting]]` | settings fields need API 2 |
 | `api = 2` with `[[panel]]` | sidebars need API 3 |
 | `rights = ["panel"]` without `[[panel]]` | the right and the sidebars come together |
+| `api = 3` with `[[menu]]` | menu entries need API 4 |
 | `colour = "blue"` | unknown key |
 | `rights = ["palette", "palette"]` | a right twice |

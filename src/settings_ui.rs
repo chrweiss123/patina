@@ -1651,7 +1651,7 @@ impl State {
             Category::Terminal => {
                 settings_pages::terminal(settings, &self.edits, &self.hosts, &self.editor, keymap)
             }
-            Category::Meter => settings_meter::view(&self.meter, settings),
+            Category::Meter => settings_meter::view(&self.meter, settings, &self.plugins.data.rows),
             Category::Profiles => settings_profiles::view(&self.profiles, settings),
             Category::Snippets => settings_snippets::view(&self.snippets, settings),
             Category::Layouts => settings_layouts::view(
@@ -3572,7 +3572,7 @@ mod tests {
     }
 
     /// The pages with an "Advanced" block.
-    const ADVANCED_PAGES: [Category; 10] = [
+    const ADVANCED_PAGES: [Category; 9] = [
         Category::Appearance,
         Category::Terminal,
         Category::Meter,
@@ -3582,7 +3582,6 @@ mod tests {
         Category::Tunnels,
         Category::Extras,
         Category::Rules,
-        Category::Plugins,
     ];
 
     /// Shows `category`, with a new item selected on the list pages whose block belongs to the
@@ -3654,8 +3653,8 @@ mod tests {
                     .any(|seen| seen.advanced),
                 "{category:?}: rows inside"
             );
-            // The rule log and "Install from file" may have nothing to press here.
-            if !matches!(category, Category::Rules | Category::Plugins) {
+            // The rule log may have nothing to press here.
+            if category != Category::Rules {
                 assert!(open.len() > closed.len(), "{category:?}: controls inside");
             }
             // Closing scrolls nothing and leaves the page as it was.

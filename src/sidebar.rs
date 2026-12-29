@@ -26,7 +26,7 @@ use crate::theme::{self, dim, ButtonKind};
 use crate::{App, Message, Win};
 
 /// Width of the sidebar (unscaled pixels).
-const WIDTH: f32 = 340.0;
+pub(crate) const WIDTH: f32 = 340.0;
 
 /// What the sidebar can show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -256,7 +256,7 @@ impl App {
             Panel::Hosts => self.cockpit_key(key, modifiers),
             Panel::Files => self.files_key(key, modifiers),
             Panel::Ai => self.ai_key(key, modifiers),
-            Panel::Agent => None,
+            Panel::Agent => self.agent_key(key, modifiers),
             Panel::Search => self.semsearch_key(key, modifiers),
             Panel::Plugin => self.plugin_panel_key(key, modifiers),
             Panel::Remote => None,

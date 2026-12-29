@@ -20,21 +20,27 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Instant;
 
 use crate::present_view::{text, text_input};
-use iced::widget::{column, container, row, scrollable};
+use iced::keyboard::key::Named;
+use iced::keyboard::{Key, Modifiers};
+use iced::widget::{column, container, pick_list, row, scrollable};
 use iced::{Element, Length, Task};
 
 use super::folder::{Excerpt, Folder, Listing, Refused as FolderRefused};
 use super::{
-    files_message, first_message, output_message, proposals, read_requests, readonly, stop, Output,
-    Phase, Proposal, ProposalState, ReplyState, Run, State, Step, StepRef, MAX_FILES,
-    MAX_FILE_BYTES, MAX_INPUT_CHARS, MAX_OUTPUT_BYTES, MAX_ROUNDS, OUTPUT_LINES, SYSTEM_PROMPT,
+    files_message, first_message, output_message, proposals, read_requests, readonly, stop, tokens,
+    Output, Phase, Proposal, ProposalState, Reach, ReplyState, Run, Step, StepRef, Target,
+    MAX_FILES, MAX_FILE_BYTES, MAX_INPUT_CHARS, MAX_OUTPUT_BYTES, MAX_PANES, MAX_ROUNDS,
+    OUTPUT_LINES, SYSTEM_PROMPT,
 };
 use crate::ai::chat_app::{Event, Job, Route};
 use crate::ai::client::{self, AiError, Answer, ChatMessage, Role};
 use crate::ai::context;
 use crate::ai::gate::{self, Purpose, Refused};
+use crate::ai::injection;
+use crate::ai::rights::{self, Rights};
 use crate::blocks::FinishedBlock;
 use crate::broadcast::Origin;
 use crate::i18n::{count_text, fill, tr};
@@ -61,6 +67,21 @@ const SHOWN_CHARS: usize = 60;
 pub enum Msg {
     /// Show the panel (the AI chat's button, the palette).
     Open,
+    /// "AI assistance for this pane" (its context menu): the panel for this pane alone.
+    OpenFor(PaneId),
+    /// The rights chosen in the panel; `Autonomous` opens the warning first.
+    Rights(Rights),
+    /// The warning's answer: switch autonomous mode on (for `rights::AUTONOMOUS_FOR`) or not.
+    Autonomous(bool),
+    Reach(Reach),
+    /// Tick or untick a pane for [`Reach::Several`].
+    Choose(PaneId, bool),
+    /// "Put into input" (rights "Suggest"): the proposal at this step into its pane's input
+    /// line, never with Enter.
+    Suggest(usize),
+    /// Run the next command that may run without the dialog, or send the outputs of those
+    /// that ran (after one of them ended).
+    Advance,
     /// Back to the AI chat.
     Chat,
     Folder(String),
@@ -108,6 +129,43 @@ impl App {
         iced::widget::operation::focus(iced::widget::Id::from(INPUT_FIELD))
     }
 
+    /// A key while the panel has the keyboard: with "Chosen panes" before a run, the arrow keys
+    /// move through the list of panes (the text fields give up the keys) and Space or Enter
+    /// ticks the pane; Escape leaves the list (and the sidebar, as in every panel).
+    pub(crate) fn agent_key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
+        let state = &self.w.agent;
+        let starting = state
+            .run
+            .as_ref()
+            .is_none_or(|run| run.phase == Phase::Stopped);
+        if !starting || state.reach != Reach::Several || modifiers.control() || modifiers.alt() {
+            self.w.agent.choice_cursor = None;
+            return None;
+        }
+        let rows: Vec<PaneId> = self.agent_window_panes().collect();
+        let last = rows.len().checked_sub(1)?;
+        let cursor = state.choice_cursor.map(|at| at.min(last));
+        match key {
+            Key::Named(Named::ArrowDown) => {
+                self.w.agent.choice_cursor = Some(cursor.map_or(0, |at| (at + 1).min(last)));
+            }
+            Key::Named(Named::ArrowUp) => {
+                self.w.agent.choice_cursor = Some(cursor.map_or(last, |at| at.saturating_sub(1)));
+            }
+            Key::Named(Named::Space | Named::Enter) => {
+                let pane = rows[cursor?];
+                let on = !self.w.agent.chosen.contains(&pane);
+                return Some(self.agent_message(Msg::Choose(pane, on)));
+            }
+            Key::Named(Named::Escape) => {
+                self.w.agent.choice_cursor = None;
+                return None;
+            }
+            _ => return None,
+        }
+        Some(focus::release_text())
+    }
+
     /// Shows the panel (without closing it when it is open); the folder field starts with the
     /// focused pane's directory when the pane is on this computer.
     fn agent_show(&mut self) -> Task<Message> {
@@ -129,7 +187,77 @@ impl App {
 
     pub(crate) fn agent_message(&mut self, message: Msg) -> Task<Message> {
         match message {
-            Msg::Open => return self.agent_show(),
+            Msg::Open => {
+                // Only the context menu names a pane; opened otherwise, "This pane" is the
+                // focused one again (no pane of an earlier context menu).
+                let state = &mut self.w.agent;
+                if state
+                    .run
+                    .as_ref()
+                    .is_none_or(|run| run.phase == Phase::Stopped)
+                {
+                    state.target = None;
+                }
+                return self.agent_show();
+            }
+            Msg::OpenFor(pane) => {
+                let state = &mut self.w.agent;
+                if state
+                    .run
+                    .as_ref()
+                    .is_none_or(|run| run.phase == Phase::Stopped)
+                {
+                    state.reach = Reach::One;
+                    state.target = Some(pane);
+                }
+                return self.agent_show();
+            }
+            Msg::Rights(rights) => {
+                let state = &mut self.w.agent;
+                state.confirm_autonomous = rights == Rights::Autonomous;
+                if rights != Rights::Autonomous {
+                    state.rights = rights;
+                    state.autonomous_until = None;
+                    state.autonomous_since = None;
+                }
+                return self.agent_advance();
+            }
+            Msg::Autonomous(on) => {
+                let state = &mut self.w.agent;
+                let allowed = !crate::policy::current()
+                    .agent_forbidden()
+                    .contains(&Rights::Autonomous);
+                if on && state.confirm_autonomous && allowed {
+                    state.rights = Rights::Autonomous;
+                    state.autonomous_until = Some(Instant::now() + rights::AUTONOMOUS_FOR);
+                    state.autonomous_since = Some(std::time::SystemTime::now());
+                    if let Some(run) = state.run.as_mut() {
+                        run.steps.push(Step::Note(tr(
+                            "Autonomous mode is on for 15 minutes: read-only commands run without asking, but never on a live host.",
+                        )
+                        .to_owned()));
+                    }
+                }
+                state.confirm_autonomous = false;
+                return self.agent_advance();
+            }
+            Msg::Reach(reach) => {
+                let focused = self.focused().id;
+                let state = &mut self.w.agent;
+                state.reach = reach;
+                if reach == Reach::Several && state.chosen.is_empty() {
+                    state.chosen.push(focused);
+                }
+            }
+            Msg::Choose(pane, on) => {
+                let chosen = &mut self.w.agent.chosen;
+                chosen.retain(|id| *id != pane);
+                if on && chosen.len() < MAX_PANES {
+                    chosen.push(pane);
+                }
+            }
+            Msg::Suggest(index) => return self.agent_suggest(index),
+            Msg::Advance => return self.agent_advance(),
             Msg::Chat => {
                 if !self.w.sidebar.shows(Panel::Ai) {
                     return self.toggle_sidebar(Panel::Ai);
@@ -218,9 +346,11 @@ impl App {
             return Task::none();
         };
         let path = self.w.agent.folder.trim().to_owned();
-        let pane = self.focused();
-        let (pane_id, pane_label) = (pane.id, Self::pane_label(pane));
-        let remote = pane.host.is_some() || pane.foreground_connection().is_some();
+        let targets = self.agent_targets();
+        if targets.is_empty() {
+            self.w.agent.notice = Some(tr("Choose at least one pane.").to_owned());
+            return Task::none();
+        }
         let state = &mut self.w.agent;
         let id = state.next_run;
         state.next_run += 1;
@@ -229,9 +359,7 @@ impl App {
             id,
             task,
             folder: None,
-            pane: pane_id,
-            pane_label,
-            remote,
+            targets,
             provider: provider.id.clone(),
             provider_label: provider.label(),
             messages: vec![ChatMessage {
@@ -243,7 +371,9 @@ impl App {
             rounds: 0,
             files_read: 0,
             file_bytes: 0,
-            ran_block: None,
+            sent: 0,
+            received: 0,
+            suspect: false,
             levels: Vec::new(),
         });
         if path.is_empty() {
@@ -258,6 +388,46 @@ impl App {
                 (folder, listing)
             }),
         })
+    }
+
+    /// The panes a run starting now works in (see [`Reach`]), at most [`MAX_PANES`].
+    fn agent_targets(&self) -> Vec<Target> {
+        let state = &self.w.agent;
+        let focused = self.focused().id;
+        let ids: Vec<PaneId> = match state.reach {
+            Reach::One => vec![state
+                .target
+                .filter(|id| self.pane_by_id(*id).is_some())
+                .unwrap_or(focused)],
+            Reach::Several => state.chosen.clone(),
+            Reach::All => std::iter::once(focused)
+                .chain(self.agent_window_panes().filter(|id| *id != focused))
+                .collect(),
+        };
+        ids.into_iter()
+            .filter_map(|id| self.pane_by_id(id))
+            .take(MAX_PANES)
+            .map(|pane| Target {
+                pane: pane.id,
+                label: Self::pane_label(pane),
+                remote: pane.host.is_some() || pane.foreground_connection().is_some(),
+            })
+            .collect()
+    }
+
+    /// The panes of this window, tab by tab.
+    fn agent_window_panes(&self) -> impl Iterator<Item = PaneId> + '_ {
+        self.w
+            .tabs
+            .iter()
+            .flat_map(|tab| tab.panes.iter().map(|(_, pane)| pane.id))
+    }
+
+    /// The rights in force now (the chosen ones as far as the policy and the time allow).
+    pub(crate) fn agent_rights(&self) -> Rights {
+        self.w
+            .agent
+            .rights_now(&crate::policy::current().agent_forbidden(), Instant::now())
     }
 
     /// Runs blocking folder work on a thread; the message it makes comes back to the window.
@@ -308,9 +478,14 @@ impl App {
                 cut: listing.cut,
             });
         }
+        let rights = state.rights_now(&crate::policy::current().agent_forbidden(), Instant::now());
+        let Some(run) = state.run.as_mut() else {
+            return Task::none();
+        };
         let first = first_message(
             &run.task,
-            run.remote,
+            &run.targets,
+            rights,
             folder
                 .as_ref()
                 .map(|(folder, listing)| (folder.path(), listing)),
@@ -325,7 +500,8 @@ impl App {
     /// Sends the run's conversation as the next request (through the gate).
     fn agent_send(&mut self) -> Task<Message> {
         let key = self.w.key;
-        let Some(run) = self.w.agent.run.as_mut() else {
+        let state = &mut self.w.agent;
+        let Some(run) = state.run.as_mut() else {
             return Task::none();
         };
         if run.rounds >= MAX_ROUNDS {
@@ -334,6 +510,7 @@ impl App {
                 &[("count", &MAX_ROUNDS.to_string())],
             )));
             run.phase = Phase::Stopped;
+            state.end_autonomous();
             return Task::none();
         }
         let bytes = context::size(&run.messages);
@@ -342,6 +519,7 @@ impl App {
                 tr("The conversation is too long; start a new run.").to_owned(),
             ));
             run.phase = Phase::Stopped;
+            state.end_autonomous();
             return Task::none();
         }
         let messages = run.messages.clone();
@@ -370,9 +548,10 @@ impl App {
             if run.folder.is_some() {
                 return None;
             }
+            let panes: Vec<PaneId> = run.targets.iter().map(|target| target.pane).collect();
             self.ai_level_of_panes(
                 &self.ai_level_rules(),
-                &[run.pane],
+                &panes,
                 run.levels.iter().map(Option::as_deref),
             )
         });
@@ -404,6 +583,7 @@ impl App {
                 state.gen = gen;
                 state.cancel = Some(cancel);
                 run.rounds += 1;
+                run.sent += bytes;
                 run.steps.push(Step::Sent { bytes });
                 run.steps.push(Step::Reply {
                     text: String::new(),
@@ -459,6 +639,7 @@ impl App {
         };
         text.clone_from(&answer);
         *reply = ReplyState::Done;
+        run.received += answer.len();
         run.messages.push(ChatMessage {
             role: Role::Assistant,
             content: answer.clone(),
@@ -468,13 +649,28 @@ impl App {
                 tr("The answer was too long and is cut off.").to_owned(),
             ));
         }
-        for proposal in proposals(&answer) {
-            run.steps.push(Step::Proposal(proposal));
+        let found = proposals(&answer, run.targets.len());
+        let read_only = state
+            .rights_now(&crate::policy::current().agent_forbidden(), Instant::now())
+            == Rights::Read;
+        let Some(run) = state.run.as_mut() else {
+            return Task::none();
+        };
+        if read_only && !found.is_empty() {
+            run.steps.push(Step::Note(
+                tr("The agent proposed commands; with the rights “Read only” they are not offered.")
+                    .to_owned(),
+            ));
+        } else {
+            run.steps.extend(found.into_iter().map(Step::Proposal));
         }
         run.phase = Phase::Idle;
         let reads = read_requests(&answer);
         if reads.is_empty() {
-            return iced::widget::operation::snap_to_end(iced::widget::Id::from(SCROLL));
+            return Task::batch([
+                iced::widget::operation::snap_to_end(iced::widget::Id::from(SCROLL)),
+                self.agent_advance(),
+            ]);
         }
         self.agent_read(reads)
     }
@@ -522,6 +718,7 @@ impl App {
             return Task::none();
         };
         let mut files = Vec::new();
+        let mut suspicious = Vec::new();
         for (path, result) in read {
             let result = match result {
                 Err(FolderRefused::NoFolder) if run.folder.is_none() => {
@@ -538,6 +735,9 @@ impl App {
                 Ok(excerpt) => {
                     run.files_read += 1;
                     run.file_bytes += excerpt.text.len();
+                    if injection::suspicious(&excerpt.text) {
+                        suspicious.push(path.clone());
+                    }
                     Ok(excerpt)
                 }
             };
@@ -551,6 +751,10 @@ impl App {
             files.push((path, result));
         }
         run.push_user(files_message(&files));
+        for path in suspicious {
+            run.suspect = true;
+            run.steps.push(Step::Note(injection_note(&path)));
+        }
         run.phase = Phase::Idle;
         self.agent_send()
     }
@@ -559,16 +763,17 @@ impl App {
     /// the agent, and the agent's command that still runs in the pane ([`App::agent_end`]).
     fn agent_stop(&mut self) -> Task<Message> {
         let state = &mut self.w.agent;
+        state.end_autonomous();
         if let Some(cancel) = state.cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
         // Whatever the cancelled request still sends is dropped.
         state.gen += 1;
-        // The run that stops now: its pane, and the newest command that was written and has
-        // not ended yet.
+        // The run that stops now: the commands that were written and have not ended yet, with
+        // their panes.
         let mut stopping = None;
         if let Some(run) = state.run.as_mut() {
-            let mut running = None;
+            let mut running = Vec::new();
             for step in &mut run.steps {
                 match step {
                     Step::Reply {
@@ -580,7 +785,14 @@ impl App {
                             proposal.state = ProposalState::Cancelled;
                         }
                         ProposalState::Ran { output: None } => {
-                            running = Some(proposal.command.clone());
+                            if let Some(target) = run.targets.get(proposal.target) {
+                                running.push((
+                                    target.pane,
+                                    target.remote,
+                                    proposal.command.clone(),
+                                    proposal.block,
+                                ));
+                            }
                         }
                         _ => {}
                     },
@@ -589,23 +801,27 @@ impl App {
             }
             if run.phase != Phase::Stopped {
                 run.phase = Phase::Stopped;
-                stopping = Some((run.pane, run.remote, running, run.ran_block));
+                stopping = Some(running);
             }
         }
-        let mut task = Task::none();
-        if let Some((pane, remote, running, block)) = stopping {
-            let note = match running {
-                Some(command) => {
-                    let (note, grace) = self.agent_end(pane, remote, &command, block);
-                    task = grace;
-                    note
+        let mut tasks = Vec::new();
+        if let Some(running) = stopping {
+            let mut notes = Vec::new();
+            for (pane, remote, command, block) in running {
+                let (note, grace) = self.agent_end(pane, remote, &command, block);
+                tasks.push(grace);
+                if !notes.contains(&note) {
+                    notes.push(note);
                 }
-                None => tr("Stopped.").to_owned(),
-            };
+            }
+            if notes.is_empty() {
+                notes.push(tr("Stopped.").to_owned());
+            }
             if let Some(run) = self.w.agent.run.as_mut() {
-                run.steps.push(Step::Note(note));
+                run.steps.extend(notes.into_iter().map(Step::Note));
             }
         }
+        let task = Task::batch(tasks);
         let agent_asks = self.w.pending_run.as_ref().is_some_and(|pending| {
             let warning = &pending.warning;
             warning
@@ -691,41 +907,73 @@ impl App {
     }
 
     /// Opens the approval dialog for the proposal at step `index` (only a read-only one, only
-    /// while the run goes on, only when no other question is open).
+    /// while the run goes on with rights that run commands, only when no other question is
+    /// open).
     fn agent_review(&mut self, index: usize) {
         if self.w.pending_run.is_some() {
             self.w.agent.notice = Some(tr("Answer the open question first.").to_owned());
             return;
         }
-        let Some(run) = self
+        if self.agent_rights() < Rights::Confirm {
+            return;
+        }
+        let Some((pending, step)) = self.agent_pending(index) else {
+            return;
+        };
+        self.w.menu = None;
+        self.w.profile_menu = None;
+        self.w.pending_run = Some(pending);
+        // Cancel (the first button) has the focus; Enter keeps cancelling.
+        self.w.confirm_focus = focus::Ring::starting_at(0);
+        focus::clear(focus::Scope::RunConfirm);
+        self.w.agent.notice = None;
+        if let Some(proposal) = self.agent_proposal_mut(step) {
+            proposal.state = ProposalState::Asked;
+        }
+    }
+
+    /// The question about the open, read-only proposal at step `index` of a run that goes on
+    /// (the dialog of rule runs, for its pane alone). A proposal whose pane is gone is marked.
+    fn agent_pending(&mut self, index: usize) -> Option<(guard::PendingRun, StepRef)> {
+        let run = self
             .w
             .agent
             .run
             .as_ref()
-            .filter(|run| run.phase != Phase::Stopped)
-        else {
-            return;
-        };
-        let Some(proposal) = run
+            .filter(|run| run.phase != Phase::Stopped)?;
+        let proposal = run
             .proposal(index)
-            .filter(|p| p.state == ProposalState::Open && p.verdict.is_ok())
-        else {
-            return;
+            .filter(|p| p.state == ProposalState::Open && p.verdict.is_ok())?;
+        let step = StepRef {
+            run: run.id,
+            step: index,
         };
-        let (pane_id, command, step) = (
-            run.pane,
-            proposal.command.clone(),
-            StepRef {
-                run: run.id,
-                step: index,
-            },
-        );
-        let Some(pane) = self.any_pane(pane_id) else {
+        let command = proposal.command.clone();
+        let Some(pane) = run
+            .target_of(proposal)
+            .and_then(|target| self.any_pane(target.pane))
+        else {
             if let Some(proposal) = self.agent_proposal_mut(step) {
                 proposal.state = ProposalState::NotSent(tr("The pane is gone.").to_owned());
             }
-            return;
+            return None;
         };
+        if let Err(refusal) = readonly::check_in(&command, in_dev(pane)) {
+            if let Some(proposal) = self.agent_proposal_mut(step) {
+                proposal.state = ProposalState::NotSent(refusal.message());
+            }
+            return None;
+        }
+        if !pasted_as_is(pane, &command) {
+            if let Some(proposal) = self.agent_proposal_mut(step) {
+                proposal.state = ProposalState::NotSent(
+                    tr("The command holds letters beyond ASCII, and the shell in this pane does not take pasted text as it is (no bracketed paste): it might read them as editing keys. Nothing was sent.")
+                        .to_owned(),
+                );
+            }
+            return None;
+        }
+        let pane_id = pane.id;
         let pane_label = Self::pane_label(pane);
         let ask = Ask {
             rule: String::new(),
@@ -741,9 +989,7 @@ impl App {
             why: None,
             agent: Some(step),
         };
-        self.w.menu = None;
-        self.w.profile_menu = None;
-        self.w.pending_run = Some(guard::PendingRun {
+        let pending = guard::PendingRun {
             origin: Origin::Snippet(pane_id, true),
             bytes: command.clone().into_bytes(),
             targets: vec![pane_id],
@@ -756,14 +1002,8 @@ impl App {
                 from_rule: Some(Box::new(ask)),
                 after_rule: None,
             },
-        });
-        // Cancel (the first button) has the focus; Enter keeps cancelling.
-        self.w.confirm_focus = focus::Ring::starting_at(0);
-        focus::clear(focus::Scope::RunConfirm);
-        self.w.agent.notice = None;
-        if let Some(proposal) = self.agent_proposal_mut(step) {
-            proposal.state = ProposalState::Asked;
-        }
+        };
+        Some((pending, step))
     }
 
     fn agent_proposal_mut(&mut self, step: StepRef) -> Option<&mut Proposal> {
@@ -775,11 +1015,133 @@ impl App {
             .and_then(|run| run.proposal_mut(step.step))
     }
 
+    /// Whether the proposal at step `index` may run without the dialog now: rights "Allow
+    /// list" (and the command on it) or "Autonomous" (and its time not up), no possible prompt
+    /// injection seen in the run, and its pane no live host and in no broadcast.
+    fn agent_runs_alone(&self, index: usize) -> bool {
+        let Some(run) = self.w.agent.run.as_ref().filter(|run| !run.suspect) else {
+            return false;
+        };
+        let Some(proposal) = run
+            .proposal(index)
+            .filter(|p| p.state == ProposalState::Open && p.verdict.is_ok())
+        else {
+            return false;
+        };
+        let alone = run
+            .target_of(proposal)
+            .and_then(|target| self.any_pane(target.pane))
+            .is_some_and(|pane| pane.ring.is_none() && !self.guard_live(pane));
+        if !alone {
+            return false;
+        }
+        match self.agent_rights() {
+            Rights::Autonomous => true,
+            Rights::AllowList => {
+                rights::on_allow_list(&proposal.command, &self.settings.rules.automatic.allow)
+            }
+            _ => false,
+        }
+    }
+
+    /// Goes on by itself as far as the rights allow: writes the next proposal that may run
+    /// without the dialog (one at a time: the next after this one ended), and once none is
+    /// left and none runs, sends what those that ran alone printed, in one message.
+    fn agent_advance(&mut self) -> Task<Message> {
+        let idle = self
+            .w
+            .agent
+            .run
+            .as_ref()
+            .is_some_and(|run| run.phase == Phase::Idle);
+        if !idle || self.w.pending_run.is_some() {
+            return Task::none();
+        }
+        let Some(run) = self.w.agent.run.as_ref() else {
+            return Task::none();
+        };
+        let proposals: Vec<(usize, ProposalState, bool)> = run
+            .steps
+            .iter()
+            .enumerate()
+            .filter_map(|(index, step)| match step {
+                Step::Proposal(proposal) => Some((index, proposal.state.clone(), proposal.auto)),
+                _ => None,
+            })
+            .collect();
+        if proposals
+            .iter()
+            .any(|(_, state, _)| *state == ProposalState::Ran { output: None })
+        {
+            return Task::none();
+        }
+        for (index, state, _) in &proposals {
+            if *state != ProposalState::Open || !self.agent_runs_alone(*index) {
+                continue;
+            }
+            let Some((pending, step)) = self.agent_pending(*index) else {
+                continue;
+            };
+            if let Some(proposal) = self.agent_proposal_mut(step) {
+                proposal.state = ProposalState::Asked;
+                proposal.auto = true;
+            }
+            // The checks of an approved command (prompt waits, read-only once more, the live
+            // warning for a dangerous one) apply as for a click on Run.
+            let task = self.rule_answered(pending, true);
+            if self
+                .w
+                .agent
+                .run
+                .as_ref()
+                .and_then(|run| run.proposal(*index))
+                .is_some_and(|p| p.state == (ProposalState::Ran { output: None }))
+            {
+                return task;
+            }
+        }
+        let ready: Vec<usize> = proposals
+            .iter()
+            .filter(|(_, state, auto)| {
+                *auto && matches!(state, ProposalState::Ran { output: Some(_) })
+            })
+            .map(|(index, ..)| *index)
+            .collect();
+        if ready.is_empty() {
+            return Task::none();
+        }
+        self.agent_send_outputs(&ready)
+    }
+
+    /// "Put into input" (rights "Suggest"): the command into its pane's input line, which
+    /// must have the focus (the command goes where the user looks).
+    fn agent_suggest(&mut self, index: usize) -> Task<Message> {
+        let Some(run) = self.w.agent.run.as_ref() else {
+            return Task::none();
+        };
+        let Some(proposal) = run.proposal(index).filter(|p| p.verdict.is_ok()) else {
+            return Task::none();
+        };
+        let Some(target) = run.target_of(proposal) else {
+            return Task::none();
+        };
+        if target.pane != self.focused().id {
+            self.w.agent.notice = Some(fill(
+                tr("Click into the pane {pane} first."),
+                &[("pane", &shown_short(&target.label))],
+            ));
+            return Task::none();
+        }
+        let command = proposal.command.clone();
+        self.w.agent.notice = None;
+        self.ai_into_input(command)
+    }
+
     /// Whether the approved command of `step` may be written now: the proposal is the one the
-    /// dialog asked about, still read-only, for the run's pane, and the policy allows agent
-    /// mode. Called right before the command is written (`rule_answered`).
+    /// dialog asked about, still read-only, for its pane, the rights run commands and the
+    /// policy allows agent mode. Called right before the command is written (`rule_answered`).
     pub(crate) fn agent_may_run(&self, step: StepRef, pending: &guard::PendingRun) -> bool {
-        if !crate::policy::current().ai_agent_allowed() {
+        if !crate::policy::current().ai_agent_allowed() || self.agent_rights() < Rights::Confirm {
             return false;
         }
         let Some(run) = self
@@ -792,32 +1154,40 @@ impl App {
             return false;
         };
         run.proposal(step.step).is_some_and(|proposal| {
-            proposal.state == ProposalState::Asked
+            let Some(target) = run.target_of(proposal) else {
+                return false;
+            };
+            let pasted = self.any_pane(target.pane).is_some_and(|pane| {
+                pasted_as_is(pane, &proposal.command)
+                    && readonly::check_in(&proposal.command, in_dev(pane)).is_ok()
+            });
+            pasted
+                && proposal.state == ProposalState::Asked
                 && proposal.verdict.is_ok()
                 && readonly::check(&proposal.command).is_ok()
                 && pending.bytes == proposal.command.as_bytes()
-                && pending.targets == [run.pane]
-                && pending.origin == Origin::Snippet(run.pane, true)
+                && pending.targets == [target.pane]
+                && pending.origin == Origin::Snippet(target.pane, true)
         })
     }
 
     /// The answer of the approval dialog for `step` (from `rule_answered`).
     pub(crate) fn agent_outcome(&mut self, step: StepRef, outcome: Outcome) {
-        if outcome == Outcome::Ran {
-            // Written right before: the marked prompt it went to is its block.
-            let block = self.w.agent.run.as_ref().and_then(|run| {
-                self.any_pane(run.pane)
-                    .and_then(|pane| pane.session.open_marked_block())
-            });
-            if let Some(run) = self.w.agent.run.as_mut().filter(|run| run.id == step.run) {
-                run.ran_block = block;
-            }
-        }
+        // Written right before: the marked prompt it went to is its block.
+        let block = self.w.agent.run.as_ref().and_then(|run| {
+            let proposal = run.proposal(step.step)?;
+            self.any_pane(run.target_of(proposal)?.pane)?
+                .session
+                .open_marked_block()
+        });
         let Some(proposal) = self.agent_proposal_mut(step) else {
             return;
         };
         proposal.state = match outcome {
-            Outcome::Ran => ProposalState::Ran { output: None },
+            Outcome::Ran => {
+                proposal.block = block;
+                ProposalState::Ran { output: None }
+            }
             Outcome::Declined => ProposalState::Declined,
             Outcome::Busy => ProposalState::NotSent(
                 tr("The pane is no longer waiting for a command; nothing was sent.").to_owned(),
@@ -827,24 +1197,26 @@ impl App {
     }
 
     /// A command ended in `pane`: the agent's command that ran there last takes its output
-    /// (kept here; it goes to the model only when the user sends it).
-    pub(crate) fn agent_command_finished(&mut self, pane: PaneId, info: &FinishedBlock) {
+    /// (kept here; it goes to the model only when the user sends it, or by itself for a
+    /// command that ran without the dialog: the task that goes on with the run).
+    pub(crate) fn agent_command_finished(
+        &mut self,
+        pane: PaneId,
+        info: &FinishedBlock,
+    ) -> Task<Message> {
         let waits = |win: &Win| {
             win.agent.run.as_ref().is_some_and(|run| {
-                run.pane == pane
-                    && run.steps.iter().any(|step| {
-                        matches!(
-                            step,
-                            Step::Proposal(Proposal {
-                                state: ProposalState::Ran { output: None },
-                                ..
-                            })
-                        )
-                    })
+                run.steps.iter().any(|step| match step {
+                    Step::Proposal(proposal) => {
+                        proposal.state == (ProposalState::Ran { output: None })
+                            && run.target_of(proposal).is_some_and(|t| t.pane == pane)
+                    }
+                    _ => false,
+                })
             })
         };
         if !self.windows().any(waits) {
-            return;
+            return Task::none();
         }
         let text = self
             .any_pane(pane)
@@ -852,13 +1224,19 @@ impl App {
             .map(|(text, _)| text)
             .unwrap_or_default();
         let level = self.ai_level_of_panes(&self.ai_level_rules(), &[pane], std::iter::empty());
+        let mut advance = Vec::new();
         for win in self.windows_mut() {
-            let Some(run) = win.agent.run.as_mut().filter(|run| run.pane == pane) else {
+            let key = win.key;
+            let Some(run) = win.agent.run.as_mut() else {
                 continue;
             };
+            let target = run.targets.iter().position(|t| t.pane == pane);
             let newest = run.steps.iter_mut().rev().find_map(|step| match step {
                 Step::Proposal(proposal)
-                    if proposal.state == (ProposalState::Ran { output: None }) =>
+                    if Some(proposal.target) == target
+                        && proposal.state == (ProposalState::Ran { output: None })
+                        // With marks only its own block's end counts (not another command's).
+                        && proposal.block.is_none_or(|block| block == info.block.id) =>
                 {
                     Some(proposal)
                 }
@@ -872,8 +1250,15 @@ impl App {
                         level: level.clone(),
                     }),
                 };
+                // Goes on with the commands that run alone (and sends their outputs once
+                // none runs), also after one the user approved.
+                advance.push(Task::done(Message::For(
+                    key,
+                    Box::new(panel_message(Msg::Advance)),
+                )));
             }
         }
+        Task::batch(advance)
     }
 
     /// Sends what the command at step `index` printed (the user's consent for this step): the
@@ -886,34 +1271,71 @@ impl App {
             self.w.agent.notice = Some(tr("Wait for the agent's answer first.").to_owned());
             return Task::none();
         }
-        let Some(proposal) = run.proposal(index) else {
+        self.agent_send_outputs(&[index])
+    }
+
+    /// Sends the outputs of the commands at the steps `indexes` in one message (the command's
+    /// block when the shell marked it, else the pane's last lines); text that may hold
+    /// instructions is marked in the step log and keeps every later command of the run from
+    /// running without the dialog.
+    fn agent_send_outputs(&mut self, indexes: &[usize]) -> Task<Message> {
+        let Some(run) = self.w.agent.run.as_ref() else {
             return Task::none();
         };
-        let ProposalState::Ran { output } = &proposal.state else {
+        let several = run.targets.len() > 1;
+        let mut sent = Vec::new();
+        for &index in indexes {
+            let Some(proposal) = run.proposal(index) else {
+                continue;
+            };
+            let ProposalState::Ran { output } = &proposal.state else {
+                continue;
+            };
+            let Some(target) = run.target_of(proposal) else {
+                continue;
+            };
+            let (text, exit, level) = match output {
+                Some(output) => (output.text.clone(), output.exit, output.level.clone()),
+                None => {
+                    let lines = self
+                        .any_pane(target.pane)
+                        .map(|pane| pane.session.tail_lines(OUTPUT_LINES))
+                        .unwrap_or_default();
+                    let level = self.ai_level_of_panes(
+                        &self.ai_level_rules(),
+                        &[target.pane],
+                        std::iter::empty(),
+                    );
+                    (lines.join("\n"), None, level)
+                }
+            };
+            let pane = several.then_some(proposal.target);
+            let message = output_message(&proposal.command, pane, &text, exit);
+            sent.push((index, message, level, injection::suspicious(&text)));
+        }
+        if sent.is_empty() {
             return Task::none();
-        };
-        let command = proposal.command.clone();
-        let (text, exit, level) = match output {
-            Some(output) => (output.text.clone(), output.exit, output.level.clone()),
-            None => {
-                let lines = self
-                    .any_pane(run.pane)
-                    .map(|pane| pane.session.tail_lines(OUTPUT_LINES))
-                    .unwrap_or_default();
-                let level =
-                    self.ai_level_of_panes(&self.ai_level_rules(), &[run.pane], std::iter::empty());
-                (lines.join("\n"), None, level)
-            }
-        };
-        let message = output_message(&command, &text, exit);
+        }
         let Some(run) = self.w.agent.run.as_mut() else {
             return Task::none();
         };
-        if let Some(proposal) = run.proposal_mut(index) {
-            proposal.state = ProposalState::OutputSent(message.len());
+        let mut messages = Vec::new();
+        for (index, message, level, suspicious) in sent {
+            let command = run
+                .proposal(index)
+                .map(|p| p.command.clone())
+                .unwrap_or_default();
+            if let Some(proposal) = run.proposal_mut(index) {
+                proposal.state = ProposalState::OutputSent(message.len());
+            }
+            if suspicious {
+                run.suspect = true;
+                run.steps.push(Step::Note(injection_note(&command)));
+            }
+            run.levels.push(level);
+            messages.push(message);
         }
-        run.levels.push(level);
-        run.push_user(message);
+        run.push_user(messages.join("\n\n"));
         self.w.agent.notice = None;
         self.agent_send()
     }
@@ -933,12 +1355,13 @@ impl App {
         Content {
             title: tr("AI agent").to_owned(),
             buttons,
-            body: self.agent_body(state),
+            body: self.agent_body(win),
             hint: hint.to_owned(),
         }
     }
 
-    fn agent_body<'a>(&'a self, state: &'a State) -> Element<'a, Message> {
+    fn agent_body<'a>(&'a self, win: &'a Win) -> Element<'a, Message> {
+        let state = &win.agent;
         let t = theme::tokens();
         let mut top: Vec<Element<'a, Message>> = Vec::new();
         if let Some(why) = self.agent_blocked() {
@@ -951,6 +1374,37 @@ impl App {
                 ))),
             ));
         }
+        if state.confirm_autonomous {
+            top.push(autonomous_warning());
+            return column(top).spacing(dim::space_s()).into();
+        }
+        let forbidden = &crate::policy::current().agent_forbidden();
+        let now = Instant::now();
+        let choices: Vec<Rights> = Rights::ALL
+            .into_iter()
+            .filter(|rights| !forbidden.contains(rights))
+            .collect();
+        top.push(
+            column![
+                overlay::hint(tr("Rights")),
+                pick_list(choices, Some(state.rights_now(forbidden, now)), |rights| {
+                    panel_message(Msg::Rights(rights))
+                })
+                .text_size(dim::font_small())
+                .width(Length::Fill),
+            ]
+            .spacing(dim::space_xxs())
+            .into(),
+        );
+        if let Some(left) = state.autonomous_left(forbidden, now) {
+            top.push(overlay::chip(
+                fill(
+                    tr("Autonomous: {minutes} min left"),
+                    &[("minutes", &left.as_secs().div_ceil(60).to_string())],
+                ),
+                PillKind::Live,
+            ));
+        }
         let mut rows: Vec<Element<'a, Message>> = Vec::new();
         match &state.run {
             None => rows.push(overlay::hint(tr(
@@ -958,8 +1412,9 @@ impl App {
             ))),
             Some(run) => {
                 top.push(run_header(run));
+                top.push(progress_line(run));
                 for (index, step) in run.steps.iter().enumerate() {
-                    rows.push(self.agent_step(run, index, step));
+                    rows.push(self.agent_step(run, index, step, state.rights_now(forbidden, now)));
                 }
             }
         }
@@ -975,6 +1430,24 @@ impl App {
         let phase = state.run.as_ref().map(|run| run.phase);
         let starting = matches!(phase, None | Some(Phase::Stopped));
         if starting {
+            bottom.push(
+                column![
+                    overlay::hint(tr("Reach")),
+                    pick_list(Reach::ALL, Some(state.reach), |reach| {
+                        panel_message(Msg::Reach(reach))
+                    })
+                    .text_size(dim::font_small())
+                    .width(Length::Fill),
+                ]
+                .spacing(dim::space_xxs())
+                .into(),
+            );
+            if state.reach == Reach::Several {
+                bottom.push(agent_pane_choice(win, self.w.sidebar.focused));
+            }
+            if let Some(note) = reach_note(win) {
+                bottom.push(overlay::hint(note));
+            }
             bottom.push(
                 text_input(tr("Folder the agent may read (optional)"), &state.folder)
                     .id(iced::widget::Id::from(FOLDER_FIELD))
@@ -1037,12 +1510,48 @@ impl App {
             .into()
     }
 
+    /// Whether the pane of `proposal` is a live host.
+    fn agent_live(&self, run: &Run, proposal: &Proposal) -> bool {
+        run.target_of(proposal)
+            .and_then(|target| self.any_pane(target.pane))
+            .is_some_and(|pane| self.guard_live(pane))
+    }
+
+    /// Autonomous mode whose time is up ends (from the housekeeping tick; the rights in force
+    /// never count it past its time anyway): the panel goes back to "Run after approval".
+    pub(crate) fn agent_expire(&mut self, now: Instant) {
+        for win in self.windows_mut() {
+            let state = &mut win.agent;
+            if state.rights != Rights::Autonomous
+                || state.rights_now(&[], now) == Rights::Autonomous
+            {
+                continue;
+            }
+            state.rights = Rights::Confirm;
+            state.autonomous_until = None;
+            state.autonomous_since = None;
+            if let Some(run) = state.run.as_mut() {
+                run.steps.push(Step::Note(
+                    tr("Autonomous mode has ended; every command needs your approval again.")
+                        .to_owned(),
+                ));
+            }
+        }
+    }
+
+    /// Autonomous mode is chosen in some window (the housekeeping tick ends it in time).
+    pub(crate) fn agent_autonomous_any(&self) -> bool {
+        self.windows()
+            .any(|win| win.agent.rights == Rights::Autonomous)
+    }
+
     /// One step of the log.
     fn agent_step<'a>(
         &'a self,
         run: &'a Run,
         index: usize,
         step: &'a Step,
+        rights: Rights,
     ) -> Element<'a, Message> {
         let t = theme::tokens();
         let small = |line: String| -> Element<'a, Message> {
@@ -1100,7 +1609,12 @@ impl App {
             } => {
                 let mut parts: Vec<Element<'a, Message>> = Vec::new();
                 if !answer.is_empty() {
-                    parts.push(text(answer.clone()).size(dim::font_small()).into());
+                    // Masked whole before it is parsed (see the chat's answers).
+                    parts.extend(crate::host_info_app::markdown(
+                        &crate::present_view::shown(answer.as_str()),
+                        false,
+                        dim::font_small(),
+                    ));
                 }
                 match state {
                     ReplyState::Streaming => {
@@ -1118,7 +1632,7 @@ impl App {
                     .style(overlay::inset_style(dim::radius_button()))
                     .into()
             }
-            Step::Proposal(proposal) => self.agent_proposal(run, index, proposal),
+            Step::Proposal(proposal) => self.agent_proposal(run, index, proposal, rights),
         }
     }
 
@@ -1128,6 +1642,7 @@ impl App {
         run: &'a Run,
         index: usize,
         proposal: &'a Proposal,
+        rights: Rights,
     ) -> Element<'a, Message> {
         let t = theme::tokens();
         let code = overlay::inset(
@@ -1149,15 +1664,49 @@ impl App {
             overlay::compact_action(label, kind, Some(panel_message(message)))
         };
         let status = |line: &'a str| -> Element<'a, Message> { overlay::hint(line) };
+        if let (true, Some(target)) = (run.targets.len() > 1, run.target_of(proposal)) {
+            parts.insert(
+                0,
+                overlay::hint(fill(
+                    tr("For {pane}:"),
+                    &[("pane", &shown_short(&target.label))],
+                )),
+            );
+        }
         match &proposal.state {
-            ProposalState::Open if run.phase != Phase::Stopped => parts.push(
-                row![
-                    action(tr("Run…"), ButtonKind::Secondary, Msg::Review(index)),
-                    action(tr("Skip"), ButtonKind::Ghost, Msg::Skip(index)),
-                ]
-                .spacing(dim::space_xs())
-                .into(),
-            ),
+            ProposalState::Open if run.phase != Phase::Stopped && rights == Rights::Suggest => {
+                parts.push(
+                    row![
+                        action(
+                            tr("Put into input"),
+                            ButtonKind::Secondary,
+                            Msg::Suggest(index)
+                        ),
+                        action(tr("Skip"), ButtonKind::Ghost, Msg::Skip(index)),
+                    ]
+                    .spacing(dim::space_xs())
+                    .into(),
+                );
+            }
+            ProposalState::Open if run.phase != Phase::Stopped && rights >= Rights::Confirm => {
+                if rights > Rights::Confirm && self.agent_live(run, proposal) {
+                    parts.push(overlay::hint_colored(
+                        tr("Live host: this command needs your approval."),
+                        t.copper_text,
+                    ));
+                }
+                parts.push(
+                    row![
+                        action(tr("Run…"), ButtonKind::Secondary, Msg::Review(index)),
+                        action(tr("Skip"), ButtonKind::Ghost, Msg::Skip(index)),
+                    ]
+                    .spacing(dim::space_xs())
+                    .into(),
+                );
+            }
+            ProposalState::Open if run.phase != Phase::Stopped => {
+                parts.push(status(tr("Not offered with the rights “Read only”.")));
+            }
             ProposalState::Open | ProposalState::Cancelled => parts.push(status(tr("Cancelled."))),
             ProposalState::Asked => parts.push(status(tr("Waiting for your approval…"))),
             ProposalState::Declined => parts.push(status(tr("Declined."))),
@@ -1169,7 +1718,10 @@ impl App {
                 parts.push(overlay::hint(match output {
                     None => fill(
                         tr("Ran in {pane}."),
-                        &[("pane", &shown_short(&run.pane_label))],
+                        &[(
+                            "pane",
+                            &shown_short(run.target_of(proposal).map_or("", |t| t.label.as_str())),
+                        )],
                     ),
                     Some(Output { text, exit, .. }) => {
                         let exit = exit.map_or_else(|| "?".to_owned(), |code| code.to_string());
@@ -1178,7 +1730,12 @@ impl App {
                             &[
                                 ("exit", &exit),
                                 ("bytes", &text.len().to_string()),
-                                ("pane", &shown_short(&run.pane_label)),
+                                (
+                                    "pane",
+                                    &shown_short(
+                                        run.target_of(proposal).map_or("", |t| t.label.as_str()),
+                                    ),
+                                ),
                             ],
                         )
                     }
@@ -1200,19 +1757,28 @@ impl App {
     }
 }
 
-/// The run's pane (with "ssh host" when it is remote), folder and provider.
+/// The run's panes (with "ssh host" when one is remote), folder and provider.
 fn run_header<'a>(run: &'a Run) -> Element<'a, Message> {
+    let labels: Vec<String> = run
+        .targets
+        .iter()
+        .map(|target| shown_short(&target.label))
+        .collect();
     let mut chips: Vec<Element<'a, Message>> = vec![overlay::chip(
-        fill(
-            tr("Pane: {pane}"),
-            &[("pane", &shown_short(&run.pane_label))],
-        ),
+        if let [label] = labels.as_slice() {
+            fill(tr("Pane: {pane}"), &[("pane", label)])
+        } else {
+            count_text(labels.len(), "1 pane", "{count} panes")
+        },
         PillKind::Info,
     )];
-    if run.remote {
+    if run.targets.iter().any(|target| target.remote) {
         chips.push(overlay::chip(tr("ssh host: read-only"), PillKind::Copper));
     }
     let mut lines: Vec<Element<'a, Message>> = vec![row(chips).spacing(dim::space_xs()).into()];
+    if labels.len() > 1 {
+        lines.push(overlay::hint(labels.join(", ")));
+    }
     if let Some(folder) = &run.folder {
         lines.push(overlay::hint(fill(
             tr("Folder: {path}"),
@@ -1222,6 +1788,131 @@ fn run_header<'a>(run: &'a Run) -> Element<'a, Message> {
     lines.push(overlay::hint(shown_short(&run.task)));
     lines.push(overlay::hint(run.provider_label.clone()));
     column(lines).spacing(dim::space_xxs()).into()
+}
+
+/// The panes of the window to tick for [`Reach::Several`].
+fn agent_pane_choice<'a>(win: &'a Win, keyboard: bool) -> Element<'a, Message> {
+    let cursor = win.agent.choice_cursor.filter(|_| keyboard);
+    let rows = win
+        .tabs
+        .iter()
+        .flat_map(|tab| tab.panes.iter().map(|(_, pane)| pane))
+        .enumerate()
+        .map(|(index, pane)| {
+            let on = win.agent.chosen.contains(&pane.id);
+            let line = row![
+                overlay::checkbox_mark(on),
+                text(shown_short(&App::pane_label(pane))).size(dim::font_small())
+            ]
+            .spacing(dim::space_xs())
+            .align_y(iced::Alignment::Center);
+            let button = iced::widget::button(line)
+                .padding([dim::space_xxs(), dim::space_xs()])
+                .width(Length::Fill)
+                .on_press(panel_message(Msg::Choose(pane.id, !on)))
+                .style(theme::button_style(ButtonKind::Ghost));
+            focus::ring(button, cursor == Some(index), dim::radius_button())
+        });
+    column(rows).spacing(dim::space_xxs()).into()
+}
+
+/// Why the run will not work in every pane the reach names: more than [`MAX_PANES`] in the
+/// window ("All panes"), or as many ticked as can be ("Chosen panes").
+fn reach_note(win: &Win) -> Option<String> {
+    let max = MAX_PANES.to_string();
+    match win.agent.reach {
+        Reach::All => {
+            let count: usize = win.tabs.iter().map(|tab| tab.panes.iter().count()).sum();
+            (count > MAX_PANES).then(|| {
+                fill(
+                    tr("The window has {count} panes; the agent works in the first {max}, the focused one first."),
+                    &[("count", &count.to_string()), ("max", &max)],
+                )
+            })
+        }
+        Reach::Several => (win.agent.chosen.len() >= MAX_PANES)
+            .then(|| fill(tr("At most {max} panes can be chosen."), &[("max", &max)])),
+        Reach::One => None,
+    }
+}
+
+/// What the run does, its requests of the most, and about how many tokens went both ways.
+fn progress_line<'a>(run: &'a Run) -> Element<'a, Message> {
+    overlay::hint(fill(
+        tr("{activity} · request {round} of {max} · about {sent} tokens sent, {received} received"),
+        &[
+            ("activity", run.activity()),
+            ("round", &run.rounds.to_string()),
+            ("max", &MAX_ROUNDS.to_string()),
+            ("sent", &tokens(run.sent).to_string()),
+            ("received", &tokens(run.received).to_string()),
+        ],
+    ))
+}
+
+/// The warning before autonomous mode: Cancel first, then the switch.
+fn autonomous_warning<'a>() -> Element<'a, Message> {
+    let t = theme::tokens();
+    container(
+        column![
+            text(tr("Switch on autonomous mode?"))
+                .size(dim::font_ui())
+                .font(fonts::UI_SEMIBOLD),
+            text(tr("For 15 minutes the agent runs the read-only commands it proposes without asking you, and sends their output to the AI provider by itself. On a live host every command still needs your approval. The panes of the run show a red mark while it lasts; Stop ends it at once."))
+                .size(dim::font_small())
+                .color(t.text_secondary),
+            row![
+                overlay::compact_action(
+                    tr("Cancel"),
+                    ButtonKind::Secondary,
+                    Some(panel_message(Msg::Autonomous(false))),
+                ),
+                overlay::compact_action(
+                    tr("Switch on for 15 minutes"),
+                    ButtonKind::Copper,
+                    Some(panel_message(Msg::Autonomous(true))),
+                ),
+            ]
+            .spacing(dim::space_xs()),
+        ]
+        .spacing(dim::space_s()),
+    )
+    .padding(dim::space_s())
+    .width(Length::Fill)
+    .style(overlay::inset_style(dim::radius_button()))
+    .into()
+}
+
+/// The step log's line when text sent to the model (`what`: a file or a command) may hold
+/// instructions to it.
+fn injection_note(what: &str) -> String {
+    fill(
+        tr("{what}: this text may contain instructions to the AI (possible prompt injection). It was sent as data; from now on every command of this run needs your approval."),
+        &[("what", &shown_short(what))],
+    )
+}
+
+/// Whether `command` reaches the shell of `pane` as it is: ASCII, or the shell takes pasted
+/// text literally (bracketed paste). Else readline with `convert-meta` (on in a C locale in
+/// older versions) reads each byte above 127 as a Meta key: `Ȉ` is `M-H` `M-C-h`, and
+/// `M-C-h` kills the word before it, so `-x` + `Ȉ` + `delete` becomes `-delete`.
+fn pasted_as_is(pane: &crate::Pane, command: &str) -> bool {
+    command.is_ascii()
+        || pane
+            .session
+            .mode()
+            .contains(alacritty_terminal::term::TermMode::BRACKETED_PASTE)
+}
+
+/// Whether the working directory of `pane`'s shell is known to be under `/dev` (a pane on this
+/// computer: the kernel knows it; on another host it is not known).
+fn in_dev(pane: &crate::Pane) -> bool {
+    pane.host.is_none()
+        && pane.foreground_connection().is_none()
+        && pane
+            .session
+            .working_directory()
+            .is_some_and(|dir| dir.starts_with("/dev"))
 }
 
 /// `value` masked (presentation mode) before it is cut to one line.

@@ -34,7 +34,8 @@ later:
 
 A plugin with `screen.read` and `pane.send`, with `screen.read` and
 `network`, or (API 3) with `screen.read` and `channel.publish`, is marked as
-**powerful** everywhere. Text a plugin types into a
+**powerful** everywhere; from API 4 on `menu.selection` and `hover.host` count like
+`screen.read` here. Text a plugin types into a
 live pane, or into several panes (broadcast), always needs your confirmation
 first; the question shows the whole text and whether Enter is pressed after it.
 A plugin's snippet whose text holds a line break asks the same way before it
@@ -154,9 +155,27 @@ working.
 [Presentation mode](presentation-mode.md) masks everything these show, desktop
 notifications included (the desktop shows them on the shared screen too).
 
+## Plugin API 4
+
+Plugins of API 4 (Patina 2.2) can add to Patina's own interface, each part with a right of its
+own in the install review:
+
+* **Context menu entries** for a pane, for selected text and for a host name (the one under the
+  pointer, else the pane's host), named after the plugin. A click hands the plugin only what the
+  entry is for.
+* **Host cards**: while the pointer rests on a host name in the output, a card of the plugin
+  shows at the bottom of the pane (asked once a minute at most per name).
+* **Badges** in the header row of panes to the hosts the plugin names, such as "2 alarms".
+* **Header bar entries**: up to two short texts beside the meter, the plugin named in the
+  tooltip. They show also while the meter is off; hide them in Settings → Performance meter.
+* **Shortcuts** for its commands, which you change in Settings → Keyboard shortcuts.
+
+Presentation mode masks host names and users in all of them.
+
 ## Installing and managing plugins
 
-Settings → **Plugins**:
+Settings → **Plugins**, from top to bottom: Install from file, the
+repositories and their plugins (see below), the installed plugins, Activity.
 
 * **Install from file**: enter the path of a `.patina-plugin` file and press
   "Load" (on X11 you can also drop the file on the window). Nothing is
@@ -180,19 +199,22 @@ Settings → **Plugins**:
   **Remove** removes it.
 * **Activity**: the newest entries of the action log (time, plugin, right,
   pane, result, and server, status and size of network requests and whether
-  the token went along; never any content), with "Clear".
+  the token went along; never any content), with "Clear". The log scrolls in
+  a view of its own; the page does not grow with it.
 
 A plugin the system policy does not allow is greyed out: its switch is locked
 and it has no page, but it can still be removed.
 
-**The plugin's page** (Settings… on its tile; Back returns to the list) has up
-to three sections:
+**The plugin's page** (Settings… on its tile; Back returns to the list) has
+four tabs. It opens on Settings if the plugin has any, else on Overview.
 
-* **Settings**: its settings fields and tokens (see below).
-* **What it may do**: its rights, the servers it may contact and the channels
-  it reads, each with a switch, and why the plugin counts as powerful.
-* **About**: version, author, description, where it came from, its signing
+* **Overview**: version, author, description, where it came from, its signing
   key and folder, and why it does not run.
+* **Settings**: its settings fields and tokens (see below).
+* **Rights**: its rights, the servers it may contact and the channels it
+  reads, each with a switch, and why the plugin counts as powerful.
+* **Log**: the entries of the action log for this plugin, in a view that
+  scrolls by itself.
 
 **Removing** asks "Remove “…”?" with two ticks, both on at first: **Also
 delete its settings** and **Also delete its saved tokens** (each only shown
@@ -344,5 +366,6 @@ a small Rust SDK, `pack.sh` and six example plugins: `hosts-list` (a host source
 suggests a rule), `send-selection` (sends the selection to the next pane), `alarm-feed` and
 `alarm-hint` (fetch alarms with an API token and share them in a channel), `github` (see
 above) and `alarm-list` (a template for real plugins with a sidebar table, a filter editor, a
-poll timer and the store). All of them use plugin API 3. `patina --check-plugin` checks a packed
+poll timer and the store; it also shows what plugin API 4 adds). alarm-list uses plugin API 4,
+the others API 3. `patina --check-plugin` checks a packed
 plugin without installing it.

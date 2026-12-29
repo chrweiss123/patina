@@ -24,6 +24,14 @@ refused and written to the action log as "refused".
 | `pane.git` | 2 (Patina 2.0) | **off** | the Git repository of the focused local pane: branch, upstream, remote host and path |
 | `notify` | 3 | on | desktop notifications, named with the plugin ([Desktop notifications](display.md#desktop-notifications)) |
 | `panel` | 3 | on | sidebars of its own (`[[panel]]`), drawn by Patina; see [Sidebars](panels.md) |
+| `menu.pane` | 4 | on | entries of its own in a pane's context menu ([Menu entries](extensions.md#context-menu-entries)) |
+| `menu.selection` | 4 | **off** | context menu entries for selected text; a click hands it the selection |
+| `menu.host` | 4 | on | context menu entries for a host name; a click hands it the name |
+| `hover.host` | 4 | **off** | the host name under the pointer, answered with a card ([Cards](extensions.md#cards-on-host-names)) |
+| `pane.badge` | 4 | on | badges in the header row of panes to the hosts it names |
+| `shortcut` | 4 | on | default shortcuts of its commands, which the user can change |
+| `clipboard` | 4 | on | text to the clipboard from a sidebar, after a click ([Building blocks](blocks.md#actions)) |
+| `status.bar` | 4 | on | up to two short entries in the header bar beside the meter ([Header bar](extensions.md#entries-in-the-header-bar)) |
 | `files` | – | never | known, always refused in this version (a save or open dialog needs no right: [Files](files.md)) |
 | `programs` | – | never | known, always refused in this version |
 
@@ -133,6 +141,14 @@ Patina draws them; their answers may open a pane to a host, put a line into the 
 run one of the plugin's commands (with that command's rights) or show another of its sidebars.
 See [Sidebars](panels.md).
 
+### `clipboard`
+
+API 4: a sidebar's answer may put a text into the clipboard (`copy`), only after a click in the
+sidebar: a button, a tile or badge with an `id`, a row action or a form submit. In the answer to
+the sidebar's `open` (also one an `open_panel` led to), a selection, a filter text or typing it is
+refused and logged. It goes through Patina's clipboard history, which keeps no secrets, and
+presentation mode masks it.
+
 ### `pane.git`
 
 `command`, `status` and `refresh` calls carry `git`: the Git repository of the focused pane's
@@ -168,7 +184,9 @@ A plugin with `screen.read` and `pane.send` (it can read a terminal and type int
 `screen.read` and `network` (it can send what it read to its servers), or with API 3 with
 `screen.read` and `channel.publish` (what a command read can stay in its
 [store](storage.md) until a background call publishes it), is marked **powerful**
-everywhere: in the review, on its tile and in its palette commands. Ask for this combination
+everywhere: in the review, on its tile and in its palette commands. From API 4 on,
+`menu.selection` (the selection of a menu entry) and `hover.host` (the host names under the
+pointer, without a click) count as reading here like `screen.read`. Ask for this combination
 only if your plugin cannot work without it; many users will not grant it.
 
 ## Design for missing rights

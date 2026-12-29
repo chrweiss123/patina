@@ -379,15 +379,16 @@ fn ui_death_leaves_shells_running() {
         persist_proto::decode_from_daemon(&buf[..len]).unwrap(),
         FromDaemon::Ready { .. }
     ));
+    // A shell that has not printed yet sends it live after the replay (the read timeout ends a
+    // wait that never comes true).
     let mut replay = Vec::new();
-    loop {
+    while !String::from_utf8_lossy(&replay).contains("started") {
         match receive(&pane) {
             FromDaemon::Output(bytes) => replay.extend(bytes),
-            FromDaemon::ReplayEnd => break,
+            FromDaemon::ReplayEnd => {}
             other => panic!("unexpected {other:?}"),
         }
     }
-    assert!(String::from_utf8_lossy(&replay).contains("started"));
 
     // Private: the folder 700, the socket 600, both ours.
     let folder = std::fs::metadata(runtime.join("patina")).unwrap();

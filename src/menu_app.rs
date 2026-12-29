@@ -8,7 +8,7 @@ use crate::{menu, App};
 impl App {
     /// Fills in what the app knows for a menu of `pane` about to open: the tunnels entry, what
     /// is set up (for the entries left out without it), and what the user hid.
-    pub(crate) fn finish_menu(&self, pane: PaneId, state: &mut menu::State) {
+    pub(crate) fn finish_menu(&mut self, pane: PaneId, state: &mut menu::State) {
         if !state.block_only {
             state.tunnels = self.tunnel_menu_entry(pane);
             state.editor = self.editor_menu_entry(pane);
@@ -29,6 +29,7 @@ impl App {
             .block
             .is_some_and(|block| self.block_table(block).is_some());
         state.hidden = menu::Hidden::from_ids(self.settings.menu.hidden.iter().map(String::as_str));
+        self.finish_plugin_menu(pane, state);
     }
 }
 

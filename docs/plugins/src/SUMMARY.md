@@ -33,6 +33,12 @@
 - [Forms](forms.md)
 - [Files](files.md)
 
+# API 4
+
+- [Migration from API 3 to API 4](migration-v4.md)
+- [Menu entries, host cards, badges, header bar entries and shortcuts](extensions.md)
+- [Sidebar and form building blocks](blocks.md)
+
 # Shipping
 
 - [Testing locally](testing.md)

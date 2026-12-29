@@ -129,6 +129,7 @@ mod plugin;
 mod plugin_app;
 mod plugin_display;
 mod plugin_display_app;
+mod plugin_extend_app;
 mod plugin_form_view;
 mod plugin_net;
 mod plugin_panel_app;
@@ -567,7 +568,24 @@ fn main() -> iced::Result {
     if !recorder::wait_for_writers(EXIT_WAIT_FOR_RECORDINGS) {
         log::warn!("a recording was still being written when Patina ended");
     }
-    result
+    end_now(result)
+}
+
+/// Ends the process without the exit destructors of the C libraries in it. Detached threads
+/// (requests, plugins, devices, the meter) may still run and would meet libraries torn down
+/// under them: AWS-LC aborts a thread that takes its first random number after its
+/// destructor, unloaded GPU or NVML code faults. Everything of Patina is saved by now.
+fn end_now(result: iced::Result) -> ! {
+    use std::io::Write;
+    let code = i32::from(result.is_err());
+    if let Err(error) = result {
+        eprintln!("Error: {error:?}");
+    }
+    log::logger().flush();
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    // SAFETY: `_exit` only ends the process; nothing of it runs afterwards.
+    unsafe { libc::_exit(code) }
 }
 
 /// `content` on the window colour where the window itself is cleared to nothing (see-through
@@ -826,6 +844,10 @@ struct Win {
     active: usize,
     /// Open context menu (right click), otherwise `None`.
     menu: Option<menu::State>,
+    /// The plugins' entries of the open context menu (`menu::Message::Plugin` indexes them).
+    menu_plugins: Vec<plugin_extend_app::MenuEntry>,
+    /// The host name under the pointer and its pane, while a plugin may want it (API 4).
+    hover_host: Option<(PaneId, String)>,
     /// The menu of profiles at the "+" button while it is open.
     profile_menu: Option<profile_menu::State>,
     /// The broadcast menu at the broadcast button while it is open.
@@ -2358,6 +2380,7 @@ impl App {
     ) -> Vec<String> {
         let (keymap, notices) = Keymap::from_overrides(overrides);
         self.keymap = keymap;
+        self.sync_plugin_keys();
         notices
     }
 
@@ -3960,7 +3983,7 @@ impl App {
             Message::CommandFinished { pane, info } => {
                 self.progress_ended(pane);
                 self.git_command_finished(pane);
-                self.agent_command_finished(pane, &info);
+                let agent = self.agent_command_finished(pane, &info);
                 self.rules.queue(rules_app::Queued::CommandEnd {
                     pane,
                     info: info.clone(),
@@ -3968,7 +3991,7 @@ impl App {
                 // A guessed block's end is no report of the shell: the watch of the done
                 // notice reports such commands (no second notice, no desktop notification).
                 if info.block.estimated {
-                    return Task::none();
+                    return agent;
                 }
                 // The shell reported the end of its command: a watch left from an unmarked
                 // prompt inside it (a remote shell that ended with it) is over too.
@@ -3983,6 +4006,7 @@ impl App {
                     };
                     self.long_command_ended(pane, ended, Some(&info));
                 }
+                return agent;
             }
             Message::BlockHeader { pane, block, op } => {
                 return self.block_header_op(pane, block, op);
@@ -4000,6 +4024,7 @@ impl App {
             }
             Message::Housekeeping => {
                 self.clip_expire();
+                self.agent_expire(Instant::now());
                 self.expire_progress(Instant::now());
                 self.sweep_recordings_if_due(Instant::now());
                 self.auto_record_panes();
@@ -4171,10 +4196,12 @@ impl App {
                 self.sharing_message(sshmux_app::Msg::Disconnect(pane))
             }
             menu::Message::PluginCommands => self.open_palette(Some(palette_entries::Kind::Plugin)),
+            menu::Message::Plugin(index) => self.run_plugin_menu(index),
             menu::Message::ResetTerminal(id) => self.reset_terminal(id),
             menu::Message::Watch(pane) => self.watch_menu(pane),
             menu::Message::AskAi(pane) => self.ai_message(ai::chat_app::Msg::AskSelection(pane)),
             menu::Message::AiLevel(pane) => self.ai_message(ai::chat_app::Msg::ChooseLevel(pane)),
+            menu::Message::AiAssist(pane) => self.agent_message(ai::agent::app::Msg::OpenFor(pane)),
             menu::Message::SaveScrollback(_)
             | menu::Message::ViewScrollback(_)
             | menu::Message::ToggleBookmark(..) => self.scrollback_menu(message),
@@ -5057,6 +5084,12 @@ impl App {
             }
             return self.run_action(action);
         }
+        // The shortcut of a plugin command (API 4), only while no input field is open.
+        if self.open_field().is_none() {
+            if let Some(task) = self.plugin_shortcut_key(key, modifiers, text) {
+                return task;
+            }
+        }
         // While an input field is open, nothing reaches the shell. If the field lost
         // the focus (a click on the title bar or a search button, another pane), the
         // key puts it back. Keys a field does not take (Ctrl+D, Tab, Up) end here too.
@@ -5133,6 +5166,8 @@ impl App {
         apply_language(self.settings.general.language);
         self.remote_devices_log_folder();
         self.sync_meter();
+        // The user may have hidden a plugin's header bar entries.
+        self.sync_plugin_items(std::time::Instant::now());
         self.sync_git_info();
         self.sync_history_file(true);
         logging::set_setting(self.settings.general.log_level);
@@ -5838,6 +5873,7 @@ impl App {
                 self.block_hovered(id, block);
                 return Task::none();
             }
+            ViewEvent::HostHover(host) => return self.plugin_hover(id, host),
             ViewEvent::CopyMatch(text) => {
                 let end = self.update_view(id, ViewEvent::Select(Selecting::End));
                 return Task::batch([end, self.copy_log_match(text)]);
@@ -5984,6 +6020,7 @@ impl App {
             ViewEvent::PointerEntered
             | ViewEvent::Zoom(_)
             | ViewEvent::BlockHover(_)
+            | ViewEvent::HostHover(_)
             | ViewEvent::CopyMatch(_) => {}
         }
         Task::none()
@@ -6252,6 +6289,8 @@ impl App {
             loghl: self.log_highlighter(pane),
             present: self.present_masker(),
             time_hover: self.settings.terminal.time_hover,
+            host_watch: self.plugins_watch_hosts(),
+            host_cards: self.plugin_cards(pane.id),
         };
         let id = pane.id;
         let canvas = Element::from(
@@ -6307,6 +6346,7 @@ impl App {
                         .is_some_and(|l| l.connect.unencrypted()),
                     git: pane.git_info().map(git_app::header),
                     vpn: pane.vpn.as_ref().map(vpn_app::header),
+                    badges: self.pane_badges_view(pane.host.as_deref()),
                 },
                 move |msg| Message::Rename(id, msg),
             );
@@ -6560,6 +6600,10 @@ impl App {
                     &self.keymap,
                     appear(anim::Key::Menu),
                     win.menu_highlight,
+                    win.menu_plugins
+                        .iter()
+                        .map(|entry| entry.label.clone())
+                        .collect(),
                 )
                 .map(Message::Menu),
             );
@@ -7112,6 +7156,7 @@ impl App {
             || self.auto_record_wanted()
             || self.net_watch_wanted()
             || !self.clips.borrow().is_empty()
+            || self.agent_autonomous_any()
     }
 
     /// A pane whose event loop has ended without an exit (a bug, or a PTY that failed, see
@@ -8050,6 +8095,19 @@ impl App {
         chosen: Vec<hosts::Host>,
         user: Option<String>,
     ) -> Task<Message> {
+        self.open_hosts_to(name, chosen, user, Some(Axis::Vertical), false)
+    }
+
+    /// [`App::open_hosts`]; a single host opens in a new pane split off along `axis` (`None`:
+    /// in a new tab), and `live` protects every new pane as a live host whatever its name.
+    fn open_hosts_to(
+        &mut self,
+        name: String,
+        chosen: Vec<hosts::Host>,
+        user: Option<String>,
+        axis: Option<Axis>,
+        live: bool,
+    ) -> Task<Message> {
         let user = user
             .as_deref()
             .map(str::trim)
@@ -8084,7 +8142,7 @@ impl App {
                 Some(shown) => format!("{shown}@{}", host.name),
                 None => host.name.clone(),
             };
-            let live = guard::is_live(&host.name, &self.settings.broadcast.live_pattern);
+            let live = live || guard::is_live(&host.name, &self.settings.broadcast.live_pattern);
             members.push(group::Member {
                 title,
                 program,
@@ -8101,9 +8159,9 @@ impl App {
         if let Some(hint) = missing {
             self.add_notice(hint);
         }
-        if members.len() == 1 {
+        if let (1, Some(axis)) = (members.len(), axis) {
             if let Some(member) = members.pop() {
-                self.split_with_member(Axis::Vertical, member);
+                self.split_with_member(axis, member);
             }
             return Task::none();
         }
@@ -8112,7 +8170,8 @@ impl App {
             config::GroupLayout::Distributed => group::Layout::Distributed,
             config::GroupLayout::SingleTab => group::Layout::SingleTab,
         };
-        let broadcast = self.settings.broadcast.groups_default;
+        // A single host in a tab of its own has nobody to broadcast to.
+        let broadcast = self.settings.broadcast.groups_default && members.len() > 1;
         self.open_group(name, members, per_tab, layout, broadcast)
     }
 
@@ -8273,6 +8332,17 @@ impl App {
         let mut reached = Vec::new();
         // A key the classic bytes read as another (see `kitty_app::remapped`).
         let remapped = stroke.is_some_and(kitty_app::remapped);
+        // Text a rule, runbook, snippet or plugin sends that runs (Enter, or a line break in
+        // it) into a shell without bracketed paste: a tab would complete and join words (it
+        // goes as a space, as "Run again" does), and a line editor in a C locale may read
+        // bytes above 127 as Meta keys that edit the line (nothing goes; `held_back`).
+        let runs_unseen = match origin {
+            Origin::Snippet(_, enter) | Origin::Plugin(_, enter) => {
+                enter || bytes.contains(&b'\n') || bytes.contains(&b'\r')
+            }
+            _ => false,
+        };
+        let mut held_back = false;
         for id in targets {
             let Some(pane) = self
                 .any_pane_mut(*id)
@@ -8280,6 +8350,15 @@ impl App {
             else {
                 continue;
             };
+            let unbracketed = runs_unseen
+                && !pane
+                    .session
+                    .mode()
+                    .contains(alacritty_terminal::term::TermMode::BRACKETED_PASTE);
+            if unbracketed && !bytes.is_ascii() {
+                held_back = true;
+                continue;
+            }
             let kitty = match (origin, stroke) {
                 (Origin::Typed(_), Some(stroke)) => {
                     match kitty_keys::encode(stroke, pane.session.mode()) {
@@ -8308,8 +8387,11 @@ impl App {
                 }
                 // The text is pasted (bracketed if the program asked for it); Enter follows outside of it.
                 Origin::Snippet(_, enter) | Origin::Plugin(_, enter) => {
-                    let mut data =
-                        keys::prepare_paste(&String::from_utf8_lossy(bytes), pane.session.mode());
+                    let mut text = String::from_utf8_lossy(bytes);
+                    if unbracketed {
+                        text = text.replace('\t', " ").into();
+                    }
+                    let mut data = keys::prepare_paste(&text, pane.session.mode());
                     if enter {
                         data.push(b'\r');
                     }
@@ -8348,6 +8430,12 @@ impl App {
             pane.session.scroll_to_bottom();
             pane.session.write(kitty.unwrap_or(data));
             pane.cache.clear();
+        }
+        if held_back {
+            self.show_toast(
+                tr("Not sent: the text holds letters beyond ASCII, and the shell does not take pasted text as it is (no bracketed paste), so it might read them as editing keys.")
+                    .to_owned(),
+            );
         }
         // The input line's commands go into the broadcast history once they really went out.
         if input_line && !secret {
@@ -11151,6 +11239,44 @@ mod tests {
     use crate::test_env::{app, app_with_config};
 
     use crate::test_env::key_press as press;
+
+    #[test]
+    fn the_end_skips_the_exit_destructors_of_c_libraries() {
+        const CHILD: &str = "PATINA_TEST_END";
+        extern "C" fn destructor() {
+            let text = b"exit destructor ran";
+            // SAFETY: writes a static buffer to stderr.
+            unsafe { libc::write(2, text.as_ptr().cast(), text.len()) };
+        }
+        if let Some(how) = std::env::var_os(CHILD) {
+            // SAFETY: registers a function without state; it only writes to stderr.
+            unsafe { libc::atexit(destructor) };
+            if how == "exit" {
+                std::process::exit(0);
+            }
+            end_now(Ok(()));
+        }
+        let run = |how: &str| {
+            let exe = std::env::current_exe().expect("the path of the test binary");
+            std::process::Command::new(exe)
+                .args([
+                    "tests::the_end_skips_the_exit_destructors_of_c_libraries",
+                    "--exact",
+                    "--test-threads=1",
+                    "--nocapture",
+                ])
+                .env(CHILD, how)
+                .output()
+                .expect("the test binary runs")
+        };
+        // The check sees a destructor: a plain exit runs it.
+        let plain = run("exit");
+        assert!(String::from_utf8_lossy(&plain.stderr).contains("exit destructor ran"));
+        let end = run("end");
+        let stderr = String::from_utf8_lossy(&end.stderr);
+        assert_eq!(end.status.code(), Some(0), "{stderr}");
+        assert!(!stderr.contains("exit destructor ran"), "{stderr}");
+    }
 
     fn type_text(app: &mut App, text: &str) {
         for c in text.chars() {

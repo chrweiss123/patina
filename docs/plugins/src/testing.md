@@ -110,9 +110,9 @@ keyring.
 
 While you test:
 
-- **Activity** at the bottom of Settings → Plugins shows each action of the plugin with its
-  outcome (`ok`, `refused`, `failed`, `rate-limited`, …). The same log is in
-  `$XDG_STATE_HOME/patina/plugins.log`.
+- **Activity** at the bottom of Settings → Plugins (and the **Log** tab of the plugin's page)
+  shows each action of the plugin with its outcome (`ok`, `refused`, `failed`, `rate-limited`,
+  …). The same log is in `$XDG_STATE_HOME/patina/plugins.log`.
 - A failing call shows its reason in the log; Patina's own log (Settings → General → Log level
   `debug`) has more.
 - After three failures in a row the plugin is suspended: fix it and switch it on again.

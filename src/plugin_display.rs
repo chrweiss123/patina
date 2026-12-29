@@ -37,6 +37,8 @@ pub enum Msg {
 pub struct HeaderItem {
     pub plugin: String,
     pub text: String,
+    /// Longest text shown, in characters (cut after the masking).
+    pub text_chars: usize,
     pub icon: Option<Glyph>,
     pub tone: Tone,
     /// The tooltip: the plugin's name, then on a line of its own the element's tooltip or its
@@ -44,6 +46,34 @@ pub struct HeaderItem {
     pub tip: String,
     pub tip_chars: usize,
     pub clickable: bool,
+    /// Numbers after the text, each in its colour (API 4).
+    pub counters: Vec<(u32, crate::plugin::ui::Color)>,
+}
+
+/// The theme's text colour for a plugin colour (sidebars, header counters).
+pub fn color_text(color: crate::plugin::ui::Color) -> iced::Color {
+    use crate::plugin::ui::Color;
+    let t = theme::tokens();
+    match color {
+        Color::Default => t.text,
+        Color::Dim => t.text_tertiary,
+        _ => theme::hue_text(color_pill(color)),
+    }
+}
+
+/// The theme's pill colours for a plugin colour (badges, tiles).
+pub fn color_pill(color: crate::plugin::ui::Color) -> PillKind {
+    use crate::plugin::ui::Color;
+    match color {
+        Color::Default | Color::Dim => PillKind::Neutral,
+        Color::Accent | Color::Success => PillKind::Verdigris,
+        Color::Warning => PillKind::Copper,
+        Color::Danger => PillKind::Live,
+        Color::Info => PillKind::Info,
+        Color::Yellow => PillKind::Yellow,
+        Color::Orange => PillKind::Orange,
+        Color::Purple => PillKind::Purple,
+    }
 }
 
 /// What a toast of a plugin notice has besides its text.
@@ -104,6 +134,11 @@ pub fn tone_kind(tone: Tone) -> PillKind {
     }
 }
 
+/// The text colour of a level drawn without a pill (the head of a plugin's card).
+pub fn tone_color(tone: Tone) -> iced::Color {
+    theme::pill_colors(tone_kind(tone)).1
+}
+
 /// The theme's colours for a notice's level.
 pub fn level_kind(level: Level) -> PillKind {
     match level {
@@ -116,7 +151,10 @@ pub fn level_kind(level: Level) -> PillKind {
 /// The text of a header element as the header shows it: masked while presenting (before it is
 /// cut, so a cut name is still found), then cut.
 pub fn item_label(item: &HeaderItem) -> String {
-    crate::plugin::shown(&crate::present_view::shown(item.text.as_str()), ITEM_CHARS)
+    crate::plugin::shown(
+        &crate::present_view::shown(item.text.as_str()),
+        item.text_chars,
+    )
 }
 
 /// Side of a header element's icon.
@@ -138,6 +176,15 @@ pub fn item_view<'a, M: Clone + 'a>(item: &HeaderItem, on_press: M) -> Element<'
         content = content.push(
             text(label)
                 .size(dim::font_caption())
+                .wrapping(iced::widget::text::Wrapping::None),
+        );
+    }
+    for (count, color) in &item.counters {
+        content = content.push(
+            text(count.to_string())
+                .size(dim::font_caption())
+                .font(crate::fonts::UI_SEMIBOLD)
+                .color(color_text(*color))
                 .wrapping(iced::widget::text::Wrapping::None),
         );
     }
@@ -235,16 +282,62 @@ mod tests {
         assert_eq!(glyph("nope"), None);
     }
 
+    /// The header gives an element the room it takes, counters (API 4) included: else the
+    /// elements push the tabs out of the room kept for them.
     #[test]
-    fn the_views_build() {
+    fn the_header_keeps_room_for_the_counters_too() {
+        use crate::plugin::ui::Color;
+        use crate::titlebar::{items_space, text_width};
         let item = HeaderItem {
             plugin: "alarms".into(),
             text: "2 alarms".into(),
+            text_chars: ITEM_CHARS,
             icon: Some(Glyph::Bell),
             tone: Tone::Error,
             tip: "Plugin: Alarms".into(),
             tip_chars: 300,
             clickable: true,
+            counters: Vec::new(),
+        };
+        let counted = HeaderItem {
+            counters: vec![(4_000_000_000, Color::Purple), (7, Color::Danger)],
+            ..item.clone()
+        };
+        let room = |item: &HeaderItem| items_space(std::slice::from_ref(item), 4000.0, 0.0).1;
+        // Each counter with its gap, in semibold.
+        let digits =
+            text_width("4000000000", dim::font_caption()) + text_width("7", dim::font_caption());
+        assert!(room(&counted) - room(&item) >= digits + 2.0 * dim::space_xs());
+        // The narrowest window the plain element fits in has no room for the counted one.
+        let narrowest = (200..4000)
+            .map(|width| width as f32)
+            .find(|width| items_space(std::slice::from_ref(&item), *width, 0.0).0 == 1)
+            .expect("it fits somewhere");
+        assert_eq!(
+            items_space(std::slice::from_ref(&counted), narrowest, 0.0).0,
+            0
+        );
+        // Counters alone: no gap before the first.
+        let only = HeaderItem {
+            text: String::new(),
+            icon: None,
+            ..counted.clone()
+        };
+        assert!(room(&only) < room(&counted));
+    }
+
+    #[test]
+    fn the_views_build() {
+        let item = HeaderItem {
+            plugin: "alarms".into(),
+            text: "2 alarms".into(),
+            text_chars: ITEM_CHARS,
+            icon: Some(Glyph::Bell),
+            tone: Tone::Error,
+            tip: "Plugin: Alarms".into(),
+            tip_chars: 300,
+            clickable: true,
+            counters: vec![(3, crate::plugin::ui::Color::Purple)],
         };
         let _: Element<'_, u8> = item_view(&item, 1);
         let quiet = HeaderItem {

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! What a plugin of API 3 shows: notices at the bottom of the window ([`Notice`]), its own
-//! element in the header ([`Header`], right `status`) and desktop notifications ([`Desktop`],
-//! right `notify`). Patina draws them in its own style: a plugin names a level and an icon from
-//! [`ICONS`], never a colour or an image. Patina cuts every text to the limits in `limits.rs`.
+//! element in the header ([`Header`], right `status`; counters API 4) and desktop notifications
+//! ([`Desktop`], right `notify`). Patina draws them in its own style: a plugin names a level and
+//! an icon from [`ICONS`], never a colour or an image. Patina cuts every text to the limits in
+//! `limits.rs`.
 
 use serde::Serialize;
 
@@ -140,6 +141,19 @@ pub struct Header {
     pub click: Option<Click>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub secs: Option<u32>,
+    /// Numbers after the text, each in a colour of its own (API 4, at most [`MAX_COUNTERS`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub counters: Vec<Counter>,
+}
+
+/// Counters of one header element (API 4; Patina refuses an element with more).
+pub const MAX_COUNTERS: usize = 4;
+
+/// A counter of the header element (API 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Counter {
+    pub count: u32,
+    pub color: super::panel::Color,
 }
 
 impl Header {
@@ -169,6 +183,15 @@ impl Header {
 
     pub fn secs(mut self, secs: u32) -> Self {
         self.secs = Some(secs);
+        self
+    }
+
+    /// One more counter after the text (API 4); past [`MAX_COUNTERS`] it is left out, since
+    /// Patina would refuse the whole element.
+    pub fn counter(mut self, count: u32, color: super::panel::Color) -> Self {
+        if self.counters.len() < MAX_COUNTERS {
+            self.counters.push(Counter { count, color });
+        }
         self
     }
 }

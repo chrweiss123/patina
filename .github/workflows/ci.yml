@@ -9,7 +9,7 @@
 #                    "4 · All checks green" collects every check the release waits for
 #   5 · Release      release.yml: signed and published (v* tags only), after that job alone
 # Pull requests and main run one smoke image per kind of package; tags, the release dry run
-# and the nightly run every image and the upgrade from 1.x. Nightly also the three-hour soak
+# and the nightly run every image and the upgrades from 1.x and 2.1. Nightly also the three-hour soak
 # test and 15 minutes of fuzzing per target.
 # "Packages" (job package) is a required check of the rulesets (pull requests into release/*):
 # keep its name; the other three are in checks.yml.
@@ -1192,13 +1192,13 @@ jobs:
           grep -qx 'patina' /var/lib/pacman/local/patina-*/desc
           grep -qx 'usr/bin/patina' /var/lib/pacman/local/patina-*/files
 
-  # The upgrade from 1.x as users do it: the last 1.x release installed from the project's own
-  # package repositories (the README's commands, the key of the checkout), the files of
-  # testdata/upgrade/1.0.1/ (what Patina 1.0.1 wrote) in a home folder, then the package of
+  # The upgrades from 1.x and 2.1 as users do them: the old release installed from the project's
+  # own package repositories (the README's commands, the key of the checkout), the files of
+  # testdata/upgrade/<files>/ (what that Patina wrote) in a home folder, then the package of
   # this run installed over it (ci/upgrade-check.sh: it must read those files without a problem
   # and change none). Tags, the release dry run and the nightly run (extra 'upgrade' by hand).
   upgrade:
-    name: 4 · Upgrade from 1.x ${{ matrix.image }}
+    name: 4 · Upgrade from ${{ matrix.old }} ${{ matrix.image }}
     if: ${{ inputs.nightly || inputs.release_dry_run || github.ref_type == 'tag' || contains(inputs.extra, 'upgrade') }}
     needs: [package, arch-package]
     runs-on: ubuntu-latest
@@ -1208,16 +1208,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Every image with each old release (`include` adds kind and files to the cells).
+        # The old releases must be in the repositories (publish.sh keeps the last three plain
+        # releases): the last 1.x and the last 2.1; raise them with each such release, and
+        # once one has left the repositories.
+        image: ['ubuntu:24.04', 'debian:12', 'fedora:latest', 'almalinux:9', 'archlinux:latest']
+        old: ['1.0.0', '2.1.0']
         include:
           - {image: 'ubuntu:24.04', kind: apt}
           - {image: 'debian:12', kind: apt}
           - {image: 'fedora:latest', kind: dnf}
           - {image: 'almalinux:9', kind: dnf}
           - {image: 'archlinux:latest', kind: pacman}
+          - {old: '1.0.0', files: '1.0.1'}
+          - {old: '2.1.0', files: '2.1.0'}
     env:
-      # The last 1.x release in the repositories (publish.sh keeps the last three plain
-      # releases; raise it with each 1.x release, and once it has left the repositories).
-      OLD: '1.0.0'
+      OLD: ${{ matrix.old }}
+      FILES: ${{ matrix.files }}
       VERSION: ${{ needs.package.outputs.version }}
       REPO: https://chrweiss123.github.io/patina
     steps:

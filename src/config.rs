@@ -425,6 +425,8 @@ pub struct MeterSettings {
     pub gpu_card: String,
     /// Thresholds set by the user: item id, warn, critical (only those differing from the defaults).
     pub thresholds: Vec<(String, f32, f32)>,
+    /// Plugins (by name) whose header bar entries the user hid (plugin API 4).
+    pub hidden_plugins: Vec<String>,
 }
 
 /// The VPN interfaces the meter looks for unless the user set others: Cisco AnyConnect
@@ -465,9 +467,13 @@ impl Default for MeterSettings {
             temp_sensor: String::new(),
             gpu_card: String::new(),
             thresholds: Vec::new(),
+            hidden_plugins: Vec::new(),
         }
     }
 }
+
+/// Plugins whose header bar entries can be hidden (as many as can be installed).
+pub const MAX_HIDDEN_PLUGINS: usize = crate::plugin::MAX_INSTALLED;
 
 impl MeterSettings {
     fn clamped(mut self) -> Self {
@@ -479,6 +485,7 @@ impl MeterSettings {
         self.vpn_names.retain(VpnName::usable);
         self.vpn_names.truncate(MAX_VPN_NAMES);
         self.thresholds.truncate(crate::meter::Item::ALL.len());
+        self.hidden_plugins.truncate(MAX_HIDDEN_PLUGINS);
         self
     }
 }
@@ -2366,6 +2373,13 @@ impl Reader<'_> {
                 self.out.meter.vpn_names = names;
                 true
             }
+            "hidden_plugins" => {
+                let list = self
+                    .meter_list(name, value, MAX_HIDDEN_PLUGINS)
+                    .unwrap_or_else(|| base.hidden_plugins.clone());
+                self.out.meter.hidden_plugins = list;
+                true
+            }
             "vpn_interfaces" | "net_interfaces" => {
                 let fallback = if key == "vpn_interfaces" {
                     base.vpn_interfaces.clone()
@@ -3190,7 +3204,11 @@ pub fn serialize(settings: &Settings) -> String {
         .iter()
         .map(|(id, warn, crit)| format!("{id}={},{}", float(*warn), float(*crit)))
         .collect();
-    out.push_str(&format!("thresholds = {}\n\n", array(&thresholds)));
+    out.push_str(&format!("thresholds = {}\n", array(&thresholds)));
+    out.push_str(&format!(
+        "hidden_plugins = {}\n\n",
+        array(&meter.hidden_plugins)
+    ));
 
     let hosts = &settings.hosts;
     out.push_str("[hosts]\n");
@@ -4734,10 +4752,12 @@ mod tests {
             "[meter]\nenabled = true\ninterval_ms = 500\nitems = [\"ram\", \"net:wlan0\", \"ram\", \"clock_other\"]\n\
              clock = \"local\"\nvpn_interfaces = [\"wg*\"]\nvpn_by_type = false\nnet_interfaces = [\"en*\"]\ndisk_device = \"nvme0n1\"\n\
              mount = \"/home\"\ntemp_sensor = \"coretemp/Package id 0\"\ngpu_card = \"card1\"\n\
-             thresholds = [\"cpu=60,85\", \"battery=25,10\"]\n",
+             thresholds = [\"cpu=60,85\", \"battery=25,10\"]\nhidden_plugins = [\"alarms\"]\n",
         );
         assert!(report.notices.is_empty(), "{:?}", report.notices);
         let meter = &report.settings.meter;
+        assert_eq!(meter.hidden_plugins, ["alarms"]);
+        assert_eq!(parse(&serialize(&report.settings)).settings.meter, *meter);
         assert!(meter.enabled);
         assert_eq!(meter.interval_ms, 500);
         assert_eq!(

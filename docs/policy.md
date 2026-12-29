@@ -39,7 +39,8 @@ enabled = true            # false: no plugin is installed or loaded
 # Rights no plugin gets, whatever the user allows. Known rights: palette,
 # status, hosts, snippets, screen.read, pane.send, network, channel.publish,
 # channel.read, rule.events, rule.suggest, pane.git, notify, panel, files,
-# programs
+# programs, menu.pane, menu.selection, menu.host, hover.host, pane.badge,
+# shortcut, clipboard, status.bar
 deny_rights = ["screen.read"]
 # Servers plugins may reach (without the line: any the user approves)
 allowed_servers = ["api.example.com", "*.corp.example.com"]
@@ -56,7 +57,7 @@ key = "RWQ..."
 | Key | What it does |
 |---|---|
 | `enabled` | `false` switches plugins off (also repositories and trusted sources) |
-| `deny_rights` | rights no plugin gets; a denied right is never ticked in the review and never granted from a trusted source. Includes the rights of plugin API 3: `notify` (desktop notifications) and `panel` ([plugin sidebars](plugin-sidebars.md)); `status` covers the header element too. `files` and `programs` are refused in this version anyway; a plugin's save or open dialog needs no right (the user picks each file) |
+| `deny_rights` | rights no plugin gets; a denied right is never ticked in the review and never granted from a trusted source. Includes the rights of plugin API 3: `notify` (desktop notifications) and `panel` ([plugin sidebars](plugin-sidebars.md)); `status` covers the header element too. The rights of plugin API 4: `menu.pane`, `menu.selection`, `menu.host`, `hover.host`, `pane.badge`, `shortcut`, `status.bar` ([extensions](plugins.md#plugin-api-4)), `clipboard` (copying from a sidebar). `files` and `programs` are refused in this version anyway; a plugin's save or open dialog needs no right (the user picks each file) |
 | `allowed_servers` | the servers plugins may reach; an empty list allows none |
 | `trusted_sources`, `trusted_repos`, `trusted_keys` | whether and which repositories and signing keys users may trust ([below](#trusted-plugin-sources)) |
 | `store_mib` | the size of the plugins' key-value stores ([below](#plugin-stores)) |
@@ -152,7 +153,9 @@ mode = "auto"               # "auto", "notice" (shown; the administrator install
 ```
 
 - `allow_automatic = false` holds every rule run behind its question, whatever
-  the user chose ([Rules](rules.md)).
+  the user chose ([Rules](rules.md)). The [AI agent](ai-agent.md#rights) then
+  does not offer its rights levels "Allow list" and "Autonomous" either: no command
+  runs without asking.
 - `mode = "notice"` shows new versions but Patina installs nothing; `"off"`
   does not check at all ([Updates](updates.md)).
 - A value that is not understood counts as `false` (rules) or `"off"`
@@ -266,6 +269,7 @@ More in [Clipboard history](clipboard-history.md).
 [ai]
 enabled = true        # false: the AI assistant sends no request
 agent = true          # false: no agent mode (the chat stays)
+agent_forbid = ["autonomous", "allowlist"]   # rights levels of the agent not offered
 providers = ["ai.example.org", "localhost:11434", "*.corp.example"]
 levels = true         # classification levels held on (false: held off)
 level_names = ["public", "internal", "confidential", "secret"]   # lowest first
@@ -278,6 +282,10 @@ redact_categories = ["ip", "host", "user", "secret", "email", "custom"]
 - With `agent = false` the [agent mode](ai-agent.md) cannot start and sends
   nothing; the chat is not affected. Without the assistant there is no agent
   mode either.
+- `agent_forbid`: the [rights levels](ai-agent.md#rights) of the agent that
+  cannot be chosen (`read`, `suggest`, `confirm`, `allowlist`, `autonomous`); the
+  agent uses the next lower allowed level. `"read"` forbids the agent mode. A
+  value that is not understood forbids every level but `read`.
 - A value that is not understood counts as `false`. The policy can only switch
   the assistant off, never force it on.
 - `providers`: requests go only to providers whose URL has one of these hosts:

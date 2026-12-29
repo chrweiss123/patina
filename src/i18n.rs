@@ -11,8 +11,10 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
 mod de_agent;
+mod de_agent_rights;
 mod de_agent_stop;
 mod de_ai;
+mod de_ai_markdown;
 mod de_allsearch;
 mod de_alpha2_fixes;
 mod de_blocks;
@@ -70,6 +72,7 @@ mod de_panes;
 mod de_password;
 mod de_picker;
 mod de_plugin_display;
+mod de_plugin_extend;
 mod de_plugin_files;
 mod de_plugin_net;
 mod de_plugin_repos;
@@ -109,12 +112,14 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 98] = [
+const TABLES: [&[(&str, &str)]; 101] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
     de_agent_stop::ENTRIES,
     de_ai::ENTRIES,
+    de_ai_markdown::ENTRIES,
+    de_agent_rights::ENTRIES,
     de_docs::ENTRIES,
     de_confluence::ENTRIES,
     de_levels::ENTRIES,
@@ -202,6 +207,7 @@ const TABLES: [&[(&str, &str)]; 98] = [
     de_remote_shells::ENTRIES,
     de_library::ENTRIES,
     de_plugin_display::ENTRIES,
+    de_plugin_extend::ENTRIES,
     de_hostinfo::ENTRIES,
     de_hostnotes::ENTRIES,
     de_runtime::ENTRIES,

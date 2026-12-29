@@ -14,7 +14,7 @@ what a plugin in another language reads and writes.
 
 | Member | In which calls | What it is |
 |---|---|---|
-| `api` | all | the manifest's API version (1, 2 or 3) |
+| `api` | all | the manifest's API version (1 to 4) |
 | `call` | all | `command`, `hosts`, `snippets`, `status`, with API 2 `refresh`, `fetched`, `rule_event`, `rules`, with API 3 `start`, `timer`, `panel`, `file` |
 | `lang` | all | the user's language: `en` or `de` |
 | `command` | `command` (and its `fetched`) | the command's `id` |

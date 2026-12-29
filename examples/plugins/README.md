@@ -12,13 +12,13 @@ workspace of its own (not part of Patina's build):
 
 | Folder            | What it is |
 |-------------------|------------|
-| `sdk/`            | `patina-plugin-sdk` 0.6: the request and answer types (API 1 to 3: settings fields, the pane's Git repository, timers, the store, notices, header element, sidebars, forms, files) and the `patina_plugin!` macro |
+| `sdk/`            | `patina-plugin-sdk` 0.7: the request and answer types (API 1 to 4: settings fields, the pane's Git repository, timers, the store, notices, header element, sidebars, forms, files; API 4: menu entries, host cards, pane badges, header bar entries, the building blocks) and the `patina_plugin!` macro |
 | `hosts-list/`     | a host source: three hosts for quick connect with subtitles and a badge, and a suggested rule for them (API 3; rights `hosts`, `rule.suggest`) |
 | `send-selection/` | a palette command that types the selection into the next pane, or the active one as its settings field says; a notice when nothing is selected (API 3; rights `palette`, `screen.read`, `pane.send`; a *powerful* plugin) |
 | `alarm-feed/`     | fetches the open alarms from a server on its own timer with an API token and publishes them in a channel; remembers the alarms it has seen in its store and announces new ones with a notice and a desktop notification; settings fields for the path, the severity, the hosts and the interval (API 3; rights `network`, `channel.publish`, `notify`) |
 | `alarm-hint/`     | reads that channel: its own header element coloured by the worst alarm, and the hosts with alarms in quick connect with a badge; settings fields for when it shows (API 3; rights `channel.read`, `status`, `hosts`) |
 | `github/`         | the pull request and CI status of the focused pane's branch from api.github.com in its own header element, with an optional token (API 3; rights `status`, `palette`, `network`, `pane.git`) |
-| `alarm-list/`     | a template for real plugins of API 3: the open alarms of a server in a sidebar table with a filter editor, a poll timer, the store, a header element, notices, export and import (rights `network`, `panel`, `status`, `palette`; see its README) |
+| `alarm-list/`     | a template for real plugins of API 4: the open alarms of a server in a sidebar with tiles and a table with unfolding rows, a filter editor, a poll timer, the store, a header element with counters, notices, export and import, a header bar entry, a card and a menu entry on host names (rights `network`, `panel`, `status`, `palette`, `status.bar`, `hover.host`, `menu.host`; see its README) |
 | `pack.sh`         | packs (and optionally signs) a plugin into a `.patina-plugin` file |
 
 ## Build
@@ -99,6 +99,9 @@ README does not repeat it:
   [sidebars](../../docs/plugins/src/panels.md),
   [forms](../../docs/plugins/src/forms.md),
   [files](../../docs/plugins/src/files.md)
+- API 4: [migration](../../docs/plugins/src/migration-v4.md),
+  [menu entries, host cards, badges and shortcuts](../../docs/plugins/src/extensions.md),
+  [building blocks](../../docs/plugins/src/blocks.md)
 - [Limits](../../docs/plugins/src/limits.md),
   [the module (ABI, other languages)](../../docs/plugins/src/module.md),
   [signing and the plugin file](../../docs/plugins/src/signing.md),

@@ -95,6 +95,10 @@ pub(crate) enum Kind {
     Panel,
     /// A host source's call (`plugin::source`; its answers take their own way).
     Hosts,
+    /// A click on one of its context menu entries (API 4, `plugin_extend_app.rs`).
+    Menu(crate::plugin::extend::On),
+    /// A card for a host name under the pointer (API 4; its answers take their own way).
+    Hover,
 }
 
 impl Kind {
@@ -107,6 +111,8 @@ impl Kind {
             Kind::Rules => Right::RuleSuggest,
             Kind::Panel => Right::Panel,
             Kind::Hosts => Right::Hosts,
+            Kind::Menu(on) => on.right(),
+            Kind::Hover => Right::HoverHost,
         }
     }
 
@@ -128,6 +134,16 @@ impl Kind {
                 event: plugin::ui::Event::Open,
             },
             Kind::Hosts => Call::Hosts,
+            Kind::Menu(on) => Call::Menu {
+                id: String::new(),
+                on,
+                live: false,
+                selection: None,
+                host: None,
+            },
+            Kind::Hover => Call::Hover {
+                host: String::new(),
+            },
         }
     }
 }
@@ -182,6 +198,14 @@ pub(crate) enum Msg {
     RepoTick,
     /// The save or open dialog of a plugin (API 3, `plugin_app/file.rs`).
     File(file::Msg),
+    /// The answer of plugin `plugin` to a `hover` call for `host` (API 4,
+    /// `plugin_extend_app.rs`), started under load `load`.
+    Hovered {
+        plugin: String,
+        load: u64,
+        host: String,
+        result: Arc<Result<Vec<u8>, CallError>>,
+    },
 }
 
 /// What loading found, made on a background thread.
@@ -275,7 +299,7 @@ pub(crate) struct Plugin {
     sends: RateLimit,
     status: RateLimit,
     /// A command is running (one at a time per plugin).
-    busy: bool,
+    pub(crate) busy: bool,
     /// The running command is the `file` call of a dialog the user cancelled: its answer may
     /// not ask for a file again.
     pub(crate) file_declined: bool,
@@ -306,6 +330,8 @@ pub(crate) struct Plugin {
     /// Its timers (API 3) and whether a timer's call (or the start call) is out.
     pub(crate) timers: crate::plugin::timer::Timers,
     timer_busy: bool,
+    /// What it adds to the interface (API 4: cards, badges).
+    pub(crate) ext: crate::plugin_extend_app::PluginExt,
 }
 
 impl Plugin {
@@ -333,6 +359,7 @@ impl Plugin {
             display: Default::default(),
             timers: Default::default(),
             timer_busy: false,
+            ext: Default::default(),
         }
     }
 
@@ -914,6 +941,12 @@ impl App {
 
     fn plugin_message_inner(&mut self, message: Msg) -> Task<Message> {
         match message {
+            Msg::Hovered {
+                plugin,
+                load,
+                host,
+                result,
+            } => self.plugin_hovered(&plugin, load, host, &result),
             Msg::ReposLoaded(cached) => {
                 self.repos_loaded(&cached);
                 Task::none()
@@ -1170,7 +1203,12 @@ impl App {
 
     /// Calls plugin `name` in the background; the answer comes back as `Msg::Reply`. A command,
     /// status or refresh call of an API 2 plugin runs as a fetch exchange.
-    fn call_plugin(&self, name: &str, call: Call, pane: Option<PaneId>) -> Task<Message> {
+    pub(crate) fn call_plugin(
+        &self,
+        name: &str,
+        call: Call,
+        pane: Option<PaneId>,
+    ) -> Task<Message> {
         let kind = match &call {
             Call::Command { .. } => Kind::Command,
             Call::Snippets => Kind::Snippets,
@@ -1179,6 +1217,8 @@ impl App {
             Call::Rules => Kind::Rules,
             Call::Timer { .. } | Call::Start => Kind::Timer,
             Call::Panel { .. } => Kind::Panel,
+            Call::Menu { on, .. } => Kind::Menu(*on),
+            Call::Hover { .. } => Kind::Hover,
             // Hosts are asked for by the host source, and `fetched` by the exchange, never here.
             Call::Status | Call::Hosts | Call::Fetched { .. } => Kind::Status,
         };
@@ -1488,12 +1528,12 @@ impl App {
         };
         let declined = kind == Kind::Command && std::mem::take(&mut plugin.file_declined);
         match kind {
-            Kind::Command => plugin.busy = false,
+            Kind::Command | Kind::Menu(_) => plugin.busy = false,
             Kind::Status => plugin.status_busy = false,
             Kind::Refresh => plugin.refresh_busy = false,
             Kind::RuleEvent => plugin.rule_busy = false,
             Kind::Timer => plugin.timer_busy = false,
-            Kind::Snippets | Kind::Rules | Kind::Panel | Kind::Hosts => {}
+            Kind::Snippets | Kind::Rules | Kind::Panel | Kind::Hosts | Kind::Hover => {}
         }
         // Suspended or switched off meanwhile: the answer is dropped.
         if plugin.state != State::Running {
@@ -1503,6 +1543,7 @@ impl App {
         let right = plugin.log_right(kind);
         let plugin_api = plugin.installed.manifest.api;
         let min = plugin.installed.manifest.timer_min_interval;
+        let screen = plugin.may(Right::ScreenRead);
         let answer = match result {
             Ok(bytes) => file::ask_of(plugin_api, kind, false, &bytes).and_then(|ask| {
                 if declined && ask.is_some() {
@@ -1511,7 +1552,8 @@ impl App {
                             .to_owned(),
                     ));
                 }
-                let output = api::parse_output(&kind.call(), &bytes, name, &title, plugin_api)?;
+                let output =
+                    api::parse_output_with(&kind.call(), &bytes, name, &title, plugin_api, screen)?;
                 // API 3: the timers it starts, changes or stops (an answer that gets them wrong is
                 // refused whole, as any other).
                 if plugin_api >= 3 {
@@ -1520,7 +1562,17 @@ impl App {
                         plugin.timers.apply(specs, Instant::now())?;
                     }
                 }
-                Ok((output, ask))
+                // API 4: the badges it names for hosts (a broken one refuses the answer).
+                // and its entries for the title bar.
+                let (badges, status_bar) = if plugin_api >= 4 {
+                    (
+                        crate::plugin::extend::parse_badges(&bytes)?,
+                        crate::plugin::extend::parse_status_bar(&bytes)?,
+                    )
+                } else {
+                    (None, None)
+                };
+                Ok((output, ask, badges, status_bar))
             }),
             // The user took back a server or the token meanwhile: no failure, nothing to tell.
             Err(CallError::Cancelled) => {
@@ -1534,11 +1586,17 @@ impl App {
             }
         };
         match answer {
-            Ok((output, ask)) => {
+            Ok((output, ask, badges, status_bar)) => {
                 if let Some(plugin) = self.plugins.find_mut(name) {
                     plugin.failures.record(false);
                 }
                 self.plugin_output(name, kind, pane, output);
+                if let Some(badges) = badges {
+                    self.plugin_badges(name, badges);
+                }
+                if let Some(entries) = status_bar {
+                    self.plugin_status_bar(name, entries);
+                }
                 match ask {
                     Some(ask) => self.plugin_file_ask(name, pane, ask),
                     None => Task::none(),
@@ -1595,7 +1653,9 @@ impl App {
                 tr("Plugin “{plugin}” was stopped after repeated errors: {error}"),
                 &[("plugin", &title), ("error", error)],
             ));
-        } else if kind == Kind::Command && plugin.installed.manifest.api >= 3 {
+        } else if matches!(kind, Kind::Command | Kind::Menu(_))
+            && plugin.installed.manifest.api >= 3
+        {
             // API 3 shows notices on their own: an error stays an error, marked as one.
             self.plugin_error_notice(name, &title, error);
         } else if kind == Kind::Command {
@@ -1640,8 +1700,8 @@ impl App {
             // Hosts are only asked for by the host source.
             Output::Hosts { .. } => {}
             Output::Actions(actions) => {
-                if kind == Kind::Command {
-                    self.plugins.record(name, Right::Palette, pane, Outcome::Ok);
+                if matches!(kind, Kind::Command | Kind::Menu(_)) {
+                    self.plugins.record(name, kind.right(), pane, Outcome::Ok);
                 }
                 for action in actions {
                     match action {
@@ -1782,7 +1842,7 @@ impl App {
 
     /// Keeps what plugin `name` published in its channel `channel` (its short name), with the
     /// right `channel.publish`, at most one value in ten seconds per channel. Logged with its size.
-    fn plugin_publish(&mut self, name: &str, channel: &str, data: serde_json::Value) {
+    pub(crate) fn plugin_publish(&mut self, name: &str, channel: &str, data: serde_json::Value) {
         let Some(plugin) = self
             .plugins
             .find(name)
@@ -3589,12 +3649,13 @@ fn check_report(bytes: &[u8], runtime: &Runtime) -> (bool, Vec<String>) {
                 }
             }
         }
-        match api::parse_output(
+        match api::parse_output_with(
             &call,
             &answer,
             &manifest.name,
             &manifest.title,
             manifest.api,
+            manifest.rights.contains(&Right::ScreenRead),
         ) {
             Ok(Output::Hosts { hosts, dropped, .. }) => lines.push(format!(
                 "{label}: {} host(s), {dropped} left out",
@@ -4626,12 +4687,14 @@ mod tests {
             ),
             (
                 include_str!("../examples/plugins/alarm-list/manifest.toml"),
-                r#"{"actions":[{"header":{"text":"2 critical","level":"error","icon":"bell","click":{"panel":"alarms"}}}],"timers":[{"name":"poll","every_secs":60}]}"#,
-                false,
+                r#"{"actions":[{"header":{"text":"Alarms","level":"error","icon":"bell","click":{"panel":"alarms"},"counters":[{"count":2,"color":"danger"},{"count":2,"color":"orange"}]}}],"timers":[{"name":"poll","every_secs":60}],"status_bar":[{"text":"fetched 02:00","level":"ok"}]}"#,
+                // Host names without a click (hover.host) and the network: powerful.
+                true,
             ),
         ] {
             let parsed = crate::plugin::manifest::parse(manifest).expect("a valid manifest");
-            assert_eq!(parsed.api, 3, "the examples show the current API");
+            // alarm-list shows what API 4 adds; the others stay on API 3, which runs unchanged.
+            assert!(matches!(parsed.api, 3 | 4), "{}", parsed.name);
             assert_eq!(
                 crate::plugin::powerful(parsed.api, &parsed.rights),
                 powerful
@@ -5149,6 +5212,31 @@ mod tests {
         );
     }
 
+    /// API 4: a command the user started publishes too, unless the plugin may read the screen.
+    #[test]
+    fn api_4_commands_publish_when_the_plugin_cannot_read_the_screen() {
+        let four = FEED.replace("api = 2", "api = 4");
+        let reader = four
+            .replace("name = \"feed\"", "name = \"reader\"")
+            .replace("\"palette\"]", "\"palette\", \"screen.read\"]");
+        let mut app = crate::test_env::app();
+        app.plugins = Plugins::with(
+            vec![
+                fixtures::installed_from(&four),
+                fixtures::installed_from(&reader),
+            ],
+            Arc::new(Fake::default()),
+        );
+        reply_of(&mut app, "feed", Kind::Command, &publish("alarms", 4));
+        assert_eq!(channels_of(&app, "feed")["feed.alarms"]["data"]["count"], 4);
+        reply_of(&mut app, "reader", Kind::Command, &publish("alarms", 5));
+        assert_eq!(channels_of(&app, "reader"), serde_json::Value::Null);
+        assert_eq!(
+            fixtures::outcomes(&app, Right::Palette),
+            [Outcome::Ok, Outcome::Failed]
+        );
+    }
+
     #[test]
     fn channels_carry_what_a_plugin_publishes_to_the_plugins_allowed_to_read_it() {
         let mut app = crate::test_env::app();
@@ -5634,7 +5722,7 @@ mod tests {
         assert_eq!(server.seen().len(), 2, "nothing sent without the token");
     }
 
-    /// The example plugin alarm-list (API 3) as built from examples/plugins: the start call
+    /// The example plugin alarm-list (API 4) as built from examples/plugins: the start call
     /// fetches about a megabyte of alarms (gzip, with the token), keeps them in the plugin's store,
     /// sets the header element and announces the critical alarms once; its sidebar shows all of
     /// them from the store. Run by the CI job Tests, which builds the module.
@@ -5651,7 +5739,7 @@ mod tests {
         let runtime = Runtime::start().unwrap();
         let kv = crate::plugin::store::Store::memory("alarm-list", crate::plugin::store::MAX_TOTAL);
         runtime
-            .load_with("alarm-list", wasm, super::LOAD_TIMEOUT, 3, Some(kv.clone()))
+            .load_with("alarm-list", wasm, super::LOAD_TIMEOUT, 4, Some(kv.clone()))
             .unwrap();
         let server = Server::start(Leaf::Trusted);
         let timeouts = crate::updater::Timeouts {
@@ -5716,10 +5804,12 @@ mod tests {
         // Header, notice and timer; Patina takes all of it.
         let parsed: serde_json::Value = serde_json::from_str(&answer).unwrap();
         let quarter = ALARM_LIST / 4;
+        assert_eq!(parsed["actions"][0]["header"]["text"], "Alarms");
         assert_eq!(
-            parsed["actions"][0]["header"]["text"],
-            format!("{quarter} critical · {quarter} major")
+            parsed["actions"][0]["header"]["counters"],
+            serde_json::json!([{"count": quarter, "color": "danger"}, {"count": quarter, "color": "orange"}])
         );
+        assert_eq!(parsed["status_bar"][0]["level"], "ok");
         assert!(parsed["actions"][1]["notice"]["text"]
             .as_str()
             .unwrap()
@@ -5729,14 +5819,16 @@ mod tests {
             serde_json::json!({"name": "poll", "every_secs": 60})
         );
         reply_of(&mut app, "alarm-list", Kind::Timer, &answer);
-        assert_eq!(
-            app.w
-                .plugin_items
-                .iter()
-                .map(|item| item.text.as_str())
-                .collect::<Vec<_>>(),
-            [format!("{quarter} critical · {quarter} major")],
-            "the header element is set"
+        let items: Vec<&str> = app
+            .w
+            .plugin_items
+            .iter()
+            .map(|item| item.text.as_str())
+            .collect();
+        assert_eq!(items[0], "Alarms", "the header element is set");
+        assert!(
+            items.len() == 2 && items[1].starts_with("fetched "),
+            "and the header bar entry: {items:?}"
         );
         assert!(app.w.toast.is_some(), "the notice shows");
         // The store holds the list and the critical alarms seen.
@@ -5747,7 +5839,7 @@ mod tests {
             panel: "alarms".to_owned(),
             event: crate::plugin::ui::Event::Open,
         };
-        let tree = crate::plugin::ui::parse_answer(&run(&app, &panel))
+        let tree = crate::plugin::ui::parse_answer(&run(&app, &panel), 4)
             .expect("a valid sidebar")
             .tree
             .expect("a tree");
@@ -6430,6 +6522,25 @@ mod tests {
         let publish = rights(&[Right::ScreenRead, Right::ChannelPublish]);
         assert_eq!(Powerful::of(2, &publish), Powerful::No);
         assert_eq!(Powerful::of(3, &publish), Powerful::Channels);
+        // API 4: the selection of a menu entry and the host name under the pointer are reads too.
+        for read in [Right::MenuSelection, Right::HoverHost] {
+            assert_eq!(
+                Powerful::of(4, &rights(&[read, Right::Network])),
+                Powerful::Network
+            );
+            assert_eq!(
+                Powerful::of(4, &rights(&[read, Right::PaneSend])),
+                Powerful::Sends
+            );
+            assert_eq!(
+                Powerful::of(4, &rights(&[read, Right::ChannelPublish])),
+                Powerful::Channels
+            );
+            assert_eq!(
+                Powerful::of(4, &rights(&[read, Right::Palette])),
+                Powerful::No
+            );
+        }
         // Screen reading and an approved server: the command names that, not typing.
         let manifest = NET.replace("\"status\"", "\"screen.read\"");
         let mut app = crate::test_env::app();

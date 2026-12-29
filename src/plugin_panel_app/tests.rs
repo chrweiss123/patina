@@ -667,6 +667,29 @@ pub(crate) fn show_sample(app: &mut App, sample: &str) {
     let _ = app.update(panel_message(Msg::Filter("t".into(), String::new())));
 }
 
+/// [`show_sample`] with the parts of API 4: tiles, clickable badges, coloured buttons, cells
+/// with a second line, an unfolded row and the choices of API 4 forms.
+pub(crate) fn show_sample_4(app: &mut App, sample: &str) {
+    app.plugins = Plugins::with(vec![fixtures::installed_from(MANIFEST_4)], Arc::new(Silent));
+    let _ = app.open_plugin_panel("alarms", "list");
+    let value = json!({"panel": [
+        {"type": "tiles", "items": [{"id": "t1", "label": sample, "value": sample, "color": "purple"}]},
+        {"type": "badges", "items": [{"text": sample, "id": "b1", "color": "orange"}]},
+        {"type": "button", "id": "b2", "label": sample, "color": "yellow", "variant": "soft"},
+        {"type": "form", "id": "f", "fields": [
+            {"id": "s", "type": "segment", "options": [{"value": "a", "label": sample, "color": "danger"}]},
+            {"id": "m", "type": "multiselect", "inline": true, "options": [{"value": "a", "label": sample}], "value": ["a"]},
+        ]},
+        {"type": "table", "id": "t", "expandable": true,
+            "columns": [{"id": "a", "title": sample}, {"id": "b", "title": "State"}],
+            "actions": [{"id": "x", "label": sample, "color": "purple"}],
+            "rows": [{"key": "k", "cells": [{"text": sample, "style": "mono", "sub": sample}, {"text": sample, "badge": true}],
+                "detail": [{"label": sample, "value": sample, "color": "yellow"}]}]},
+    ]});
+    answer(app, &value);
+    let _ = app.update(panel_message(Msg::Expand("t".into(), "k".into())));
+}
+
 /// Lays out the whole window once.
 fn layout(app: &App, renderer: &iced::Renderer) {
     let mut element = app.view();
@@ -816,7 +839,48 @@ fn sidebar_answers_show_notices_header_and_notifications_and_set_timers() {
 
 /// The scrollables of a laid-out window: their id, height and content height.
 #[derive(Default)]
-struct Scrollables(Vec<(Option<iced::advanced::widget::Id>, f32, f32)>);
+pub(crate) struct Scrollables(pub Vec<(Option<iced::advanced::widget::Id>, f32, f32)>);
+
+impl Scrollables {
+    /// Lays `element` out in `limits` and collects its scrollables.
+    pub(crate) fn of<M>(
+        element: &mut iced::Element<'_, M>,
+        renderer: &iced::Renderer,
+        limits: Limits,
+    ) -> (Self, Size) {
+        let mut widgets = WidgetTree::new(&*element);
+        let node = element
+            .as_widget_mut()
+            .layout(&mut widgets, renderer, &limits);
+        let mut found = Scrollables::default();
+        element.as_widget_mut().operate(
+            &mut widgets,
+            iced::advanced::Layout::new(&node),
+            renderer,
+            &mut found,
+        );
+        (found, node.size())
+    }
+
+    /// The height and content height of the scrollable `id`.
+    pub(crate) fn get(&self, id: &str) -> Option<(f32, f32)> {
+        let id = iced::advanced::widget::Id::from(id.to_owned());
+        self.0
+            .iter()
+            .find(|(found, ..)| found.as_ref() == Some(&id))
+            .map(|(_, height, content)| (*height, *content))
+    }
+}
+
+/// A renderer for layouts without a GPU.
+pub(crate) fn renderer() -> iced::Renderer {
+    iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+        Font::DEFAULT,
+        Pixels(14.0),
+        Some("tiny-skia"),
+    ))
+    .expect("a renderer without a GPU")
+}
 
 impl iced::advanced::widget::Operation for Scrollables {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
@@ -838,12 +902,7 @@ impl iced::advanced::widget::Operation for Scrollables {
 
 #[test]
 fn a_tall_form_beside_a_table_scrolls() {
-    let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
-        Font::DEFAULT,
-        Pixels(14.0),
-        Some("tiny-skia"),
-    ))
-    .expect("a renderer without a GPU");
+    let renderer = renderer();
     let mut app = app();
     let _ = app.open_plugin_panel("alarms", "list");
     let fields: Vec<Value> = (0..60)
@@ -856,23 +915,771 @@ fn a_tall_form_beside_a_table_scrolls() {
         .push(json!({"type": "form", "id": "edit", "fields": fields}));
     answer(&mut app, &value);
     let mut element = app.view();
+    let limits = Limits::new(Size::ZERO, Size::new(1400.0, 900.0));
+    let (found, _) = Scrollables::of(&mut element, &renderer, limits);
+    let (height, content) = found
+        .get("plugin-panel-form-edit")
+        .expect("the form scrolls");
+    assert!(
+        content > height,
+        "taller than its place: {height} for {content}"
+    );
+    // It leaves the table room.
+    assert!(height <= crate::theme::dim::scaled(super::FORM_MAX_HEIGHT) + 0.5);
+    let (table, _) = found.get("plugin-panel-table-alarms").expect("the table");
+    assert!(table > 100.0, "{table}");
+}
+
+#[test]
+fn a_sidebar_named_like_its_plugin_says_the_name_once() {
+    let manifest = MANIFEST.replace("version = ", "title = \"Alarms\"\nversion = ");
+    let mut app = app_with(&manifest);
+    let _ = app.open_plugin_panel("alarms", "list");
+    assert_eq!(app.plugin_panel_view(&app.w).title, "Alarms");
+    let _ = app.open_plugin_panel("alarms", "filters");
+    assert_eq!(app.plugin_panel_view(&app.w).title, "Filters · Alarms");
+}
+
+#[test]
+fn short_forms_and_nested_tables_take_their_own_height() {
+    let renderer = renderer();
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    let mut value = tree(20);
+    let panel = value["panel"].as_array_mut().unwrap();
+    panel.push(json!({"type": "form", "id": "edit", "fields": [
+        {"id": "a", "type": "text", "label": "Name"},
+        {"id": "b", "type": "switch", "label": "Loud"},
+    ]}));
+    let mut nested = table(2);
+    nested["id"] = json!("few");
+    panel.push(json!({"type": "section", "title": "Few", "children": [nested]}));
+    answer(&mut app, &value);
+    let mut element = app.view();
+    let limits = Limits::new(Size::ZERO, Size::new(1400.0, 900.0));
+    let (found, _) = Scrollables::of(&mut element, &renderer, limits);
+    // The form as high as its fields: no room below them that the table could use.
+    let (height, content) = found.get("plugin-panel-form-edit").expect("the form");
+    assert!((height - content).abs() < 1.0, "{height} for {content}");
+    assert!(height < crate::theme::dim::scaled(super::FORM_MAX_HEIGHT));
+    // Two rows in two groups: the nested table is four lines high, not the most it may take.
+    let (height, _) = found
+        .get("plugin-panel-table-few")
+        .expect("the nested table");
+    assert_eq!(open(&app).tables["few"].lines.len(), 4);
+    let lines = 4.0 * super::line_height();
+    assert!((height - lines).abs() < 1.0, "{height} for {lines}");
+    // The top-level table takes the rest.
+    let (height, _) = found.get("plugin-panel-table-alarms").expect("the table");
+    assert!(height > 200.0, "{height}");
+}
+
+/// Lays `element` out at most `width` wide; its size.
+fn size_in<M>(element: iced::Element<'_, M>, renderer: &iced::Renderer, width: f32) -> Size {
+    let mut element = element;
+    let limits = Limits::new(Size::ZERO, Size::new(width, 10_000.0));
+    Scrollables::of(&mut element, renderer, limits).1
+}
+
+#[test]
+fn a_badge_never_wraps() {
+    use crate::theme::PillKind;
+    let renderer = renderer();
+    let one = size_in(
+        crate::overlay::chip::<()>("open", PillKind::Live),
+        &renderer,
+        300.0,
+    );
+    let long = size_in(
+        crate::overlay::chip::<()>("acknowledged by the night shift", PillKind::Live),
+        &renderer,
+        60.0,
+    );
+    assert_eq!(one.height, long.height, "one line, cut where the room ends");
+}
+
+#[test]
+fn buttons_flow_side_by_side_and_wrap_only_without_room() {
+    let renderer = renderer();
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    let button = |id: &str| json!({"type": "button", "id": id, "label": "Go"});
+    answer(
+        &mut app,
+        &json!({"panel": [button("a"), button("b"), button("c"), {"type": "divider"}, button("d")]}),
+    );
+    let open = open(&app);
+    let elements = &open.tree.as_ref().unwrap().elements;
+    let groups: Vec<usize> = elements
+        .chunk_by(super::both_buttons)
+        .map(<[_]>::len)
+        .collect();
+    assert_eq!(groups, [3, 1, 1]);
+    let one = size_in(
+        super::group_view(open, &elements[4..], false),
+        &renderer,
+        300.0,
+    );
+    let three = size_in(
+        super::group_view(open, &elements[..3], false),
+        &renderer,
+        300.0,
+    );
+    assert_eq!(three.height, one.height, "one line");
+    assert!(three.width > 2.0 * one.width);
+    let narrow = size_in(
+        super::group_view(open, &elements[..3], false),
+        &renderer,
+        one.width * 1.5,
+    );
+    assert!(narrow.height > 2.0 * one.height, "one per line: {narrow:?}");
+}
+
+fn column(width: u16, align: crate::plugin::ui::Align) -> crate::plugin::ui::Column {
+    crate::plugin::ui::Column {
+        id: String::new(),
+        title: String::new(),
+        width,
+        sortable: false,
+        align,
+    }
+}
+
+#[test]
+fn short_columns_take_what_they_need_and_the_last_text_column_the_rest() {
+    use crate::plugin::ui::Align::{Left, Right};
+    let columns = [column(3, Left), column(2, Left), column(1, Right)];
+    // Host names, badges only, small numbers.
+    let widths = super::widths_in(
+        &columns,
+        &[400.0, 50.0, 20.0],
+        &[true, false, true],
+        300.0,
+        40.0,
+    );
+    assert_eq!(widths.rest, 0, "the badge column is no text column");
+    assert_eq!(widths.px, [210.0, 50.0, 40.0], "at least the minimum");
+    // Wide cells in a short column get its share of the room at most.
+    let widths = super::widths_in(
+        &columns,
+        &[100.0, 500.0, 20.0],
+        &[true, true, true],
+        300.0,
+        40.0,
+    );
+    assert_eq!(widths.rest, 1, "the last left-aligned text column");
+    assert_eq!(widths.px, [100.0, 160.0, 40.0]);
+    // Too many columns: the others shrink evenly, the rest column keeps the minimum.
+    let many: Vec<_> = (0..8).map(|_| column(1, Left)).collect();
+    let widths = super::widths_in(&many, &[100.0; 8], &[true; 8], 300.0, 40.0);
+    assert_eq!(widths.rest, 7);
+    assert!(
+        (widths.px.iter().sum::<f32>() - 300.0).abs() < 0.01,
+        "{widths:?}"
+    );
+    assert_eq!(widths.px[7], 40.0);
+    assert!(super::widths_in(&[], &[], &[], 300.0, 40.0).px.is_empty());
+}
+
+#[test]
+fn cells_are_cut_with_an_ellipsis_at_their_end_only() {
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    let long = "db-0001.a-very-long-subdomain.of-a-data-centre.example.com";
+    let mut value = tree(3);
+    value["panel"][1]["rows"][1]["cells"][0] = json!(long);
+    answer(&mut app, &value);
+    crate::present_view::start_recording();
+    drop(app.view());
+    let shown = crate::present_view::take_shown();
+    // A name that fits stays whole, a long one keeps its start and ends in "…".
+    assert!(
+        shown.iter().any(|text| text == "db-0000.example.com"),
+        "{shown:?}"
+    );
+    let cut = shown
+        .iter()
+        .find(|text| text.starts_with("db-0001.a-very") && text.ends_with('…'))
+        .expect("the long name cut");
+    assert!(cut.len() < long.len());
+    assert!(!shown.iter().any(|text| text == long));
+    assert_eq!(super::fit_shown("short", 300.0), "short");
+    assert_eq!(super::fit_shown(long, 0.0), "…");
+}
+
+/// A plugin of API 4 with a sidebar, the clipboard and a channel.
+const MANIFEST_4: &str = "api = 4\nname = \"alarms\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"Alarms.\"\nrights = [\"panel\", \"palette\", \"clipboard\", \"channel.publish\"]\n\n[[command]]\nid = \"sync\"\ntitle = \"Sync\"\n\n[[panel]]\nid = \"list\"\ntitle = \"Alarms\"\n\n[[channel]]\nname = \"alarms\"\ndescription = \"Open alarms\"\n";
+
+/// A tree with the parts of API 4 that the view draws.
+fn tree_4(rows: usize) -> Value {
+    let rows: Vec<Value> = (0..rows)
+        .map(|index| {
+            json!({
+                "key": format!("r{index}"),
+                "cells": [{"text": format!("db-{index:04}.example.com"), "style": ["bold"], "sub": format!("10.0.{}.{}", index / 250, index % 250)}, {"text": "open", "color": "orange", "badge": true}],
+                "detail": [{"label": "Since", "value": "10:42"}, {"label": "Rack", "value": "4", "color": "purple"}, {"label": "Owner", "value": "ops"}],
+            })
+        })
+        .collect();
+    json!({"panel": [
+        {"type": "tiles", "items": [{"id": "critical", "label": "Critical", "value": 3, "color": "orange"}, {"label": "Minor", "value": 12, "color": "yellow"}]},
+        {"type": "badges", "items": [{"text": "only open", "id": "only-open", "color": "purple"}]},
+        {"type": "row", "children": [
+            {"type": "button", "id": "ack", "label": "Ack all", "color": "purple", "variant": "soft"},
+            {"type": "button", "id": "off", "label": "Off", "disabled": true},
+        ]},
+        {"type": "table", "id": "alarms", "expandable": true, "detail_columns": 2,
+            "columns": [{"id": "host", "title": "Host", "width": 3}, {"id": "state", "title": "State"}],
+            "actions": [{"id": "connect", "label": "Connect", "color": "accent"}, {"id": "ack", "label": "Ack", "disabled": true}],
+            "rows": rows},
+    ]})
+}
+
+#[test]
+fn api_4_tiles_badges_and_buttons_click_and_dimmed_ones_do_not() {
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree_4(3));
+    layout(&app, &renderer());
+    for id in ["critical", "only-open", "ack", "off", "nothing"] {
+        let _ = app.update(panel_message(Msg::Click(id.into())));
+        if open(&app).calling.is_some() {
+            answer(&mut app, &json!({}));
+        }
+    }
+    let clicks: Vec<String> = sent(&app)
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Click { id } => Some(id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(clicks, ["critical", "only-open", "ack"]);
+    // A dimmed row action does nothing either.
+    let _ = app.update(panel_message(Msg::RowAction(
+        "alarms".into(),
+        "r0".into(),
+        "ack".into(),
+    )));
+    let _ = app.update(panel_message(Msg::RowAction(
+        "alarms".into(),
+        "r0".into(),
+        "connect".into(),
+    )));
+    assert!(matches!(
+        sent(&app).last(),
+        Some(Event::RowAction { action, .. }) if action == "connect"
+    ));
+    assert_eq!(
+        sent(&app)
+            .iter()
+            .filter(|event| matches!(event, Event::RowAction { .. }))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn api_4_rows_unfold_in_place_and_the_table_still_lays_out_only_what_is_in_view() {
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree_4(2_000));
+    for key in ["r1", "r5", "r1999"] {
+        let _ = app.update(panel_message(Msg::Expand("alarms".into(), key.into())));
+    }
+    let _ = app.update(panel_message(Msg::Expand("alarms".into(), "r5".into())));
+    let _ = app.update(panel_message(Msg::Expand("alarms".into(), "nope".into())));
+    let state = &open(&app).tables["alarms"];
+    let mut expanded: Vec<&str> = state.expanded.iter().map(String::as_str).collect();
+    expanded.sort_unstable();
+    assert_eq!(expanded, ["r1", "r1999"]);
+    let renderer = renderer();
+    layout(&app, &renderer);
+    // The room above and below and the lines laid out add up to the whole table, wherever it
+    // is scrolled to.
+    let table = open(&app)
+        .tree
+        .as_ref()
+        .and_then(|shown| shown.table("alarms"))
+        .unwrap()
+        .clone();
+    let table = &table;
+    let height = super::row_height(table);
+    assert!(table.tall && height > super::line_height());
+    let unfolded = super::unfolded_height(table, &table.rows[1]);
+    let whole = 2_000.0 * height + 2.0 * unfolded;
+    for offset in [0, 600, 40_000, 200_000] {
+        let _ = app.update(panel_message(Msg::Scrolled("alarms".into(), offset, 700)));
+        layout(&app, &renderer);
+        let state = &open(&app).tables["alarms"];
+        let (first, last, above, below) = super::window(table, state, height);
+        assert!(first <= last && last - first < 100, "{first}..{last}");
+        let shown: f32 = state.lines[first..last]
+            .iter()
+            .map(|line| match line {
+                Line::Row(index) if state.expanded.contains(&table.rows[*index].key) => {
+                    height + unfolded
+                }
+                _ => height,
+            })
+            .sum();
+        assert!(
+            (above + shown + below - whole).abs() < 0.5,
+            "{offset}: {above} + {shown} + {below} != {whole}"
+        );
+    }
+    // Rows that are gone are folded; a table that no longer unfolds forgets them all.
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(&mut app, &tree_4(3));
+    assert_eq!(
+        open(&app).tables["alarms"]
+            .expanded
+            .iter()
+            .collect::<Vec<_>>(),
+        [&"r1".to_owned()]
+    );
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(&mut app, &tree(3));
+    assert!(open(&app).tables["alarms"].expanded.is_empty());
+}
+
+#[test]
+fn api_4_a_chosen_row_below_unfolded_rows_is_scrolled_into_view() {
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree_4(100));
+    for index in 0..10 {
+        let _ = app.update(panel_message(Msg::Expand(
+            "alarms".into(),
+            format!("r{index}"),
+        )));
+    }
+    let _ = app.update(panel_message(Msg::Scrolled("alarms".into(), 0, 300)));
+    let table = open(&app)
+        .tree
+        .as_ref()
+        .and_then(|shown| shown.table("alarms"))
+        .unwrap()
+        .clone();
+    let height = super::row_height(&table);
+    let unfolded = super::unfolded_height(&table, &table.rows[0]);
+    for (key, top) in [
+        ("r12", 12.0 * height + 10.0 * unfolded),
+        ("r3", 3.0 * height + 3.0 * unfolded),
+    ] {
+        let _ = app.update(panel_message(Msg::Select("alarms".into(), key.into())));
+        let state = &open(&app).tables["alarms"];
+        assert!(
+            state.offset <= top && top + height <= state.offset + 300.0,
+            "{key} at {top} is out of view at {}",
+            state.offset
+        );
+        if open(&app).calling.is_some() {
+            answer(&mut app, &json!({}));
+        }
+    }
+}
+
+/// The texts of a laid-out window with their left edges.
+#[derive(Default)]
+struct Placed(Vec<(String, f32)>);
+
+impl iced::advanced::widget::Operation for Placed {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+        operate(self);
+    }
+
+    fn text(
+        &mut self,
+        _: Option<&iced::advanced::widget::Id>,
+        bounds: iced::Rectangle,
+        text: &str,
+    ) {
+        self.0.push((text.to_owned(), bounds.x));
+    }
+}
+
+#[test]
+fn api_4_columns_stand_below_their_titles_in_rows_that_unfold_and_rows_that_do_not() {
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    // The first row unfolds (▸), the second has nothing to unfold.
+    answer(
+        &mut app,
+        &json!({"panel": [{"type": "table", "id": "t", "expandable": true,
+        "columns": [{"id": "host", "title": "Host", "width": 3}, {"id": "state", "title": "State"}],
+        "rows": [
+            {"key": "a", "cells": ["db-1", {"text": "open", "badge": true}], "detail": [{"label": "Rack", "value": "4"}]},
+            {"key": "b", "cells": ["db-2", {"text": "done", "badge": true}]},
+        ]}]}),
+    );
+    let renderer = renderer();
+    let mut element = app.view();
     let mut widgets = WidgetTree::new(&element);
     let limits = Limits::new(Size::ZERO, Size::new(1400.0, 900.0));
     let node = element
         .as_widget_mut()
         .layout(&mut widgets, &renderer, &limits);
-    let mut found = Scrollables::default();
+    let mut placed = Placed::default();
     element.as_widget_mut().operate(
         &mut widgets,
         iced::advanced::Layout::new(&node),
         &renderer,
-        &mut found,
+        &mut placed,
     );
-    let form = iced::advanced::widget::Id::from("plugin-panel-form-edit");
-    let scroll = found
-        .0
+    let x = |wanted: &str| {
+        placed
+            .0
+            .iter()
+            .find(|(text, _)| text == wanted)
+            .map(|(_, x)| *x)
+            .unwrap_or_else(|| panic!("{wanted} in {:?}", placed.0))
+    };
+    let dim = crate::theme::dim::scaled;
+    assert!((x("open") - x("done")).abs() < 0.5, "the rows agree");
+    let title = x("State") - crate::theme::dim::space_xs();
+    let badge = x("open") - dim(super::BADGE_PADDING);
+    assert!(
+        (title - badge).abs() < 0.5,
+        "title at {title}, cells at {badge}"
+    );
+}
+
+#[test]
+fn api_4_a_row_with_nothing_to_unfold_any_more_takes_no_room_for_it() {
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree_4(100));
+    for index in 0..10 {
+        let _ = app.update(panel_message(Msg::Expand(
+            "alarms".into(),
+            format!("r{index}"),
+        )));
+    }
+    // The first row stays unfolded, but it has no details and the table no actions any more.
+    let mut bare = tree_4(100);
+    bare["panel"][3]["rows"][0]["detail"] = json!([]);
+    bare["panel"][3]["actions"] = json!([]);
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(&mut app, &bare);
+    // Scrolled past it: the room above the lines laid out holds it.
+    let _ = app.update(panel_message(Msg::Scrolled("alarms".into(), 3_000, 300)));
+    let table = open(&app)
+        .tree
+        .as_ref()
+        .and_then(|shown| shown.table("alarms"))
+        .unwrap()
+        .clone();
+    let height = super::row_height(&table);
+    let state = &open(&app).tables["alarms"];
+    let unfolded = super::unfolded_height(&table, &table.rows[1]);
+    let (first, last, above, below) = super::window(&table, state, height);
+    let shown = state.lines.len() as f32 * height + 9.0 * unfolded;
+    let laid: f32 = state.lines[first..last]
         .iter()
-        .find(|(id, ..)| id.as_ref() == Some(&form))
-        .expect("the form scrolls");
-    assert!(scroll.2 > scroll.1, "taller than its place: {scroll:?}");
+        .map(|line| match line {
+            Line::Row(index)
+                if state.expanded.contains(&table.rows[*index].key)
+                    && super::unfolds(&table, &table.rows[*index]) =>
+            {
+                height + unfolded
+            }
+            _ => height,
+        })
+        .sum();
+    assert!(
+        (above + laid + below - shown).abs() < 0.5,
+        "{above} + {laid} + {below} != {shown}"
+    );
+}
+
+#[test]
+fn api_4_typing_reaches_the_plugin_after_a_pause() {
+    let form = json!({"panel": [{"type": "form", "id": "f", "live": true, "fields": [
+        {"id": "q", "type": "text", "label": "Search"},
+        {"id": "state", "type": "select", "label": "State", "inline": true, "options": [{"value": "open", "label": "Open"}, {"value": "all", "label": "All"}]},
+    ]}]});
+    let changes = |app: &App| {
+        sent(app)
+            .iter()
+            .filter(|event| matches!(event, Event::Form(value) if value["event"] == "form_change"))
+            .count()
+    };
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &form);
+    for typed in ["d", "db", "db-"] {
+        let _ = app.update(panel_message(Msg::Form(
+            "f".into(),
+            FormMessage(FormMsg::Edit(vec![0], typed.into())),
+        )));
+    }
+    assert_eq!(changes(&app), 0, "nothing while typing");
+    // Only the pause after the last key counts.
+    let last = open(&app).form_edit;
+    let _ = app.update(panel_message(Msg::FormDue(last - 1)));
+    assert_eq!(changes(&app), 0);
+    let _ = app.update(panel_message(Msg::FormDue(last)));
+    assert_eq!(changes(&app), 1);
+    answer(&mut app, &json!({}));
+    let Some(Event::Form(event)) = sent(&app).last().cloned() else {
+        panic!("no form event");
+    };
+    assert_eq!(event["values"]["q"], "db-");
+    let _ = app.update(panel_message(Msg::FormDue(last)));
+    assert_eq!(changes(&app), 1, "once");
+    // A choice goes out at once and takes the place of the typing before it.
+    let _ = app.update(panel_message(Msg::Form(
+        "f".into(),
+        FormMessage(FormMsg::Edit(vec![0], "db-1".into())),
+    )));
+    let _ = app.update(panel_message(Msg::Form(
+        "f".into(),
+        FormMessage(FormMsg::Select(vec![1], 1)),
+    )));
+    assert_eq!(changes(&app), 2);
+    let _ = app.update(panel_message(Msg::FormDue(open(&app).form_edit)));
+    assert_eq!(changes(&app), 2, "the typing went out with the choice");
+}
+
+#[test]
+fn api_4_typing_in_one_form_is_not_lost_to_a_change_in_another() {
+    let forms = json!({"panel": [
+        {"type": "form", "id": "f", "live": true, "fields": [{"id": "q", "type": "text", "label": "Search"}]},
+        {"type": "form", "id": "g", "live": true, "fields": [
+            {"id": "on", "type": "switch", "label": "On"},
+            {"id": "name", "type": "text", "label": "Name"},
+        ]},
+    ]});
+    let changes = |app: &App, form: &str| -> Vec<Value> {
+        sent(app)
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Form(value) if value["event"] == "form_change" && value["form"] == form => {
+                    Some(value["values"].clone())
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let edit = |app: &mut App, form: &str, message: FormMsg| {
+        let _ = app.update(panel_message(Msg::Form(form.into(), FormMessage(message))));
+        while open(app).calling.is_some() {
+            answer(app, &json!({}));
+        }
+    };
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &forms);
+    // Typing in one form, then a switch in the other before the pause is over.
+    edit(&mut app, "f", FormMsg::Edit(vec![0], "db-".into()));
+    edit(&mut app, "g", FormMsg::Switch(vec![0], true));
+    assert_eq!(
+        changes(&app, "f"),
+        [json!({"q": "db-"})],
+        "the typing still goes out"
+    );
+    assert_eq!(changes(&app, "g"), [json!({"on": true, "name": ""})]);
+    // Typing in one form, then in the other: each form's last typing reaches the plugin.
+    edit(&mut app, "f", FormMsg::Edit(vec![0], "db-1".into()));
+    edit(&mut app, "g", FormMsg::Edit(vec![1], "x".into()));
+    let _ = app.update(panel_message(Msg::FormDue(open(&app).form_edit)));
+    while open(&app).calling.is_some() {
+        answer(&mut app, &json!({}));
+    }
+    assert_eq!(changes(&app, "f").last(), Some(&json!({"q": "db-1"})));
+    assert_eq!(
+        changes(&app, "g").last(),
+        Some(&json!({"on": true, "name": "x"}))
+    );
+}
+
+/// API 1 to 3 plugins run as before: the keys of API 4 in a tree are not read, its colours and
+/// actions are refused, and typing in a live form goes out at once.
+#[test]
+fn an_api_3_sidebar_renders_and_runs_unchanged() {
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    let old = json!({"panel": [
+        {"type": "badges", "items": [{"text": "open", "id": "x", "color": "danger"}]},
+        {"type": "button", "id": "b", "label": "B", "disabled": true, "color": "nope"},
+        {"type": "table", "id": "alarms", "expandable": true,
+            "columns": [{"id": "a", "title": "A"}],
+            "actions": [{"id": "go", "label": "Go", "disabled": true}],
+            "rows": [{"key": "k", "cells": [{"text": "x", "style": "bold", "sub": "y"}], "detail": [{"label": "L", "value": "V"}]}]},
+        {"type": "form", "id": "f", "live": true, "fields": [{"id": "q", "type": "text", "inline": true}]},
+    ]});
+    answer(&mut app, &old);
+    assert!(open(&app).error.is_none());
+    layout(&app, &renderer());
+    let tree = open(&app).tree.as_ref().unwrap();
+    let table = tree.table("alarms").unwrap();
+    assert!(!table.expandable && !table.tall);
+    // The "dimmed" button is a button, the badge is no button, the row action works.
+    let _ = app.update(panel_message(Msg::Click("x".into())));
+    let _ = app.update(panel_message(Msg::Click("b".into())));
+    answer(&mut app, &json!({}));
+    let _ = app.update(panel_message(Msg::RowAction(
+        "alarms".into(),
+        "k".into(),
+        "go".into(),
+    )));
+    answer(&mut app, &json!({}));
+    let _ = app.update(panel_message(Msg::Expand("alarms".into(), "k".into())));
+    assert!(open(&app).tables["alarms"].expanded.is_empty());
+    let _ = app.update(panel_message(Msg::Form(
+        "f".into(),
+        FormMessage(FormMsg::Edit(vec![0], "d".into())),
+    )));
+    let events = sent(&app);
+    assert!(
+        matches!(&events[1], Event::Click { id } if id == "b"),
+        "{events:?}"
+    );
+    assert!(matches!(&events[2], Event::RowAction { action, .. } if action == "go"));
+    assert!(matches!(&events[3], Event::Form(value) if value["event"] == "form_change"));
+    assert_eq!(events.len(), 4);
+    // Colours and actions of API 4 are unknown to it: the answer is refused whole.
+    for refused in [
+        json!({"panel": [{"type": "text", "text": "x", "color": "purple"}]}),
+        json!({"panel": [{"type": "tiles", "items": []}]}),
+        json!({"actions": [{"copy": {"text": "x"}}]}),
+        json!({"actions": [{"open_host": {"name": "db-1.example.com", "target": "tab"}}]}),
+    ] {
+        let mut app = super::tests::app();
+        let _ = app.open_plugin_panel("alarms", "list");
+        answer(&mut app, &refused);
+        assert!(open(&app).error.is_some(), "{refused}");
+    }
+}
+
+/// The clipboard only after a click in the sidebar, as the consent text says: not in the answer
+/// to its opening (also one an `open_panel` led to), a selection, a filter or typing.
+#[test]
+fn api_4_copies_only_after_a_click_a_row_action_or_a_submit() {
+    let mut app = app_with(MANIFEST_4);
+    let copy = json!({"actions": [{"copy": {"text": "db-1.example.com"}}]});
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &copy);
+    assert!(app.present.copies.borrow().is_empty(), "not when it opens");
+    assert_eq!(
+        fixtures::outcomes(&app, Right::Clipboard),
+        [Outcome::Refused]
+    );
+    let form = json!({"panel": [{"type": "form", "id": "f", "live": true, "fields": [{"id": "q", "type": "text"}]}],
+        "actions": [{"copy": {"text": "db-1.example.com"}}]});
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(&mut app, &form);
+    // Typing (after its pause) copies nothing; the submit does.
+    let _ = app.update(panel_message(Msg::Form(
+        "f".into(),
+        FormMessage(FormMsg::Edit(vec![0], "db".into())),
+    )));
+    let _ = app.update(panel_message(Msg::FormDue(open(&app).form_edit)));
+    answer(&mut app, &copy);
+    assert!(app.present.copies.borrow().is_empty(), "not after typing");
+    let _ = app.update(panel_message(Msg::Form(
+        "f".into(),
+        FormMessage(FormMsg::Submit),
+    )));
+    answer(&mut app, &copy);
+    assert_eq!(app.present.copies.borrow().len(), 1, "after the submit");
+    // A row action copies too.
+    answer_tree_then(&mut app, &tree_4(3));
+    let _ = app.update(panel_message(Msg::RowAction(
+        "alarms".into(),
+        "r0".into(),
+        "connect".into(),
+    )));
+    answer(&mut app, &copy);
+    assert_eq!(app.present.copies.borrow().len(), 2, "after a row action");
+    assert_eq!(
+        fixtures::outcomes(&app, Right::Clipboard),
+        [
+            Outcome::Refused,
+            Outcome::Refused,
+            Outcome::Refused,
+            Outcome::Ok,
+            Outcome::Ok
+        ]
+    );
+}
+
+/// Reads the sidebar again and answers with `tree`.
+fn answer_tree_then(app: &mut App, tree: &Value) {
+    let _ = app.update(panel_message(Msg::Reload));
+    answer(app, tree);
+}
+
+#[test]
+fn api_4_answers_copy_open_the_settings_publish_and_place_hosts() {
+    let dir = TempDir::sub("plugin-panel-v4-actions");
+    let mut app = crate::test_env::app_with_config(&dir);
+    app.plugins = Plugins::with(vec![fixtures::installed_from(MANIFEST_4)], Arc::new(Silent));
+    app.launch_program = Some(crate::Shell::new(
+        "sh".to_owned(),
+        vec!["-c".into(), "sleep 60".into()],
+    ));
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree_4(3));
+    let copy = json!({"actions": [{"copy": {"text": "db-1.example.com"}}]});
+    // Only after a click: a selection copies nothing.
+    let _ = app.update(panel_message(Msg::Select("alarms".into(), "r1".into())));
+    answer(&mut app, &copy);
+    assert!(app.present.copies.borrow().is_empty());
+    assert_eq!(
+        fixtures::outcomes(&app, Right::Clipboard),
+        [Outcome::Refused]
+    );
+    let _ = app.update(panel_message(Msg::Click("ack".into())));
+    answer(&mut app, &copy);
+    assert_eq!(*app.present.copies.borrow(), ["db-1.example.com"]);
+    // Without the right nothing is copied.
+    app.plugins
+        .find_mut("alarms")
+        .expect("installed")
+        .installed
+        .grants
+        .rights
+        .remove(&Right::Clipboard);
+    let _ = app.update(panel_message(Msg::Click("ack".into())));
+    answer(&mut app, &copy);
+    assert_eq!(app.present.copies.borrow().len(), 1);
+    // Publishing from a sidebar: with the right and the rate of every publish.
+    let _ = app.update(panel_message(Msg::Click("ack".into())));
+    answer(
+        &mut app,
+        &json!({"actions": [{"publish": {"channel": "alarms", "data": {"count": 3}}}]}),
+    );
+    assert_eq!(
+        fixtures::outcomes(&app, Right::ChannelPublish),
+        [Outcome::Ok]
+    );
+    // A host in a tab of its own, protected as live although its name is not.
+    let (tabs, panes) = (app.w.tabs.len(), app.tab().panes.len());
+    let _ = app.update(panel_message(Msg::Click("ack".into())));
+    answer(
+        &mut app,
+        &json!({"actions": [{"open_host": {"name": "db-1.example.com", "target": "tab", "live": true}}]}),
+    );
+    assert_eq!(app.w.tabs.len(), tabs + 1);
+    assert!(app.focused().live, "protected as a live host");
+    // Below the focused pane, not live.
+    let panes_before = app.tab().panes.len();
+    let _ = app.update(panel_message(Msg::Click("ack".into())));
+    answer(
+        &mut app,
+        &json!({"actions": [{"open_host": {"name": "db-2.example.com", "target": "split"}}]}),
+    );
+    assert_eq!(app.tab().panes.len(), panes_before + 1);
+    assert!(!app.focused().live);
+    assert!(panes >= 1);
+    // Its own settings page, after a click only.
+    let _ = app.update(panel_message(Msg::Select("alarms".into(), "r2".into())));
+    answer(&mut app, &json!({"actions": [{"open_settings": {}}]}));
+    assert!(app.settings_dialog.is_none());
+    let _ = app.update(panel_message(Msg::Click("ack".into())));
+    answer(&mut app, &json!({"actions": [{"open_settings": {}}]}));
+    let dialog = app.settings_dialog.as_ref().expect("the settings are open");
+    assert!(dialog.plugins.form.is_some(), "on the plugin's own page");
 }

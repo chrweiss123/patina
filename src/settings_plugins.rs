@@ -18,7 +18,7 @@ use crate::present_view::{text, text_input};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use iced::widget::{column, container, row, space};
+use iced::widget::{column, container, row, scrollable, space};
 use iced::{Alignment, Background, Border, Element, Length};
 
 use crate::config::Settings;
@@ -34,10 +34,11 @@ use crate::plugin::trust::Trust;
 use crate::plugin::{self, Right};
 use crate::policy::{self, Locked, PluginAccess};
 use crate::settings_pages::{
-    advanced, button_of, confirm_row, error_hint, field_button, locked_switch, muted, note_hint,
-    page, path_field_padding_y, path_row, policy_hint, section, setting, switch, switch_with, tick,
+    button_of, confirm_row, error_hint, field_button, locked_switch, muted, note_hint, page,
+    path_field_padding_y, path_row, policy_hint, section, segmented_of, setting, switch,
+    switch_with, tick,
 };
-use crate::settings_ui::{Category, Change, Message};
+use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind, PillKind};
 
 mod form;
@@ -58,6 +59,10 @@ pub const EXTENSION: &str = "patina-plugin";
 pub const LOG_SHOWN: usize = 200;
 /// The id of the review section (the page scrolls to it when a review opens).
 pub const REVIEW_ID: &str = "plugins-review";
+/// The scroll view of the action log (on the page and in the Log tab of a plugin).
+pub const LOG_ID: &str = "plugins-log";
+/// The most the action log takes on a page before it scrolls (unscaled pixels).
+const LOG_HEIGHT: f32 = 240.0;
 /// The plugin documentation (how plugins work, writing one, running a repository).
 pub const DOCS_URL: &str = "https://chrweiss123.github.io/patina/docs/plugins/";
 
@@ -187,6 +192,8 @@ pub enum Msg {
     OpenSettings(String),
     /// "Back" on the page of a plugin.
     CloseSettings,
+    /// A tab of the page of a plugin.
+    Tab(Tab),
     /// A change on the page of a plugin.
     Form(Edit),
     /// "Remove" on a plugin's tile, the ticks of the question, then the answer.
@@ -514,6 +521,8 @@ pub struct AvailableRow {
 pub struct State {
     /// The page of a plugin, while it is open (it replaces the rest of the page).
     pub form: Option<Form>,
+    /// The tab shown on that page.
+    pub tab: Tab,
     /// The token the open token field or the question is for (`Some`: a secret settings field).
     token_setting: Option<String>,
     /// The text of the path field.
@@ -548,6 +557,16 @@ pub struct State {
     /// The source whose "Trust…" waits for the answer.
     pub trust_ask: Option<trust::Ask>,
     pub data: Snapshot,
+}
+
+/// The tabs of the page of a plugin.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Overview,
+    Settings,
+    Rights,
+    Log,
 }
 
 /// The review's choices when there is no review.
@@ -866,10 +885,25 @@ impl State {
                 if row.blocked {
                     return None;
                 }
-                let form = Form::new(row);
+                // Its page open already (its sidebar asks for it): what was typed stays.
+                let form = match self.form.as_ref().filter(|form| form.plugin == name) {
+                    Some(open) => open.clone(),
+                    None => Form::new(row),
+                };
+                // "Settings…" leads to the settings, if the plugin has any.
+                self.tab = if row.settings.is_empty() && row.secret.is_none() {
+                    Tab::Overview
+                } else {
+                    Tab::Settings
+                };
                 self.close_token();
                 self.confirm_remove = None;
                 self.form = Some(form);
+                None
+            }
+            Msg::Tab(tab) => {
+                self.tab = tab;
+                self.close_token();
                 None
             }
             Msg::CloseSettings => {
@@ -1150,6 +1184,33 @@ fn right_hint(right: Right) -> Option<String> {
             tr("Drawn by Patina in its own style. Hosts open the usual way (a live pane asks first), text goes to the input line without Enter.")
                 .to_owned(),
         ),
+        Right::MenuSelection => Some(
+            tr("A click on its entry hands it the selected text.").to_owned(),
+        ),
+        Right::MenuHost => Some(
+            tr("A click on its entry hands it the host name under the pointer or the pane's host.")
+                .to_owned(),
+        ),
+        Right::HoverHost => Some(
+            tr("While the pointer rests on a host name in the output, the plugin gets that name. Presentation mode masks the card.")
+                .to_owned(),
+        ),
+        Right::PaneBadge => Some(
+            tr("Patina puts them on the panes to the hosts the plugin names; the plugin does not learn which panes are open.")
+                .to_owned(),
+        ),
+        Right::StatusBar => Some(
+            tr("Up to two short entries beside the meter, the plugin named in the tooltip. You can hide them in Settings → Performance meter.")
+                .to_owned(),
+        ),
+        Right::Shortcut => Some(
+            tr("You can change or remove them in Settings → Keyboard shortcuts; Patina's own shortcuts win.")
+                .to_owned(),
+        ),
+        Right::Clipboard => Some(
+            tr("Only after a click in its sidebar, through the clipboard history (which keeps no secrets).")
+                .to_owned(),
+        ),
         Right::PaneGit => Some(
             tr("Branch and remote (host and repository path, never a password) of a local pane's folder, from the Git info. With network access the plugin can send them to its servers.")
                 .to_owned(),
@@ -1351,7 +1412,12 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
     if let (Some(form), Some(row)) = (&state.form, state.form_row()) {
         return plugin_page(state, form, row);
     }
-    let mut sections = vec![master_section(state, settings)];
+    // A file and the repositories first: that is where plugins come from.
+    let mut sections = vec![master_section(state, settings), install_section(state)];
+    // A file that could not be loaded (also one dropped on the window) says so here.
+    if let Some(error) = install_error(state) {
+        sections.push(error_hint(error.clone()));
+    }
     if let Some(review) = &state.data.review {
         // Named, so the page can scroll to it when it opens.
         sections.push(
@@ -1360,28 +1426,48 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
                 .into(),
         );
     }
-    sections.push(tiles::tiles_section(state));
-    sections.extend(repos::available_section(state));
     sections.push(repos::repos_section(state));
-    // A file that could not be loaded (also one dropped on the window) says so here, also
-    // while "Install from file" is folded away.
-    if let Some(error) = install_error(state) {
-        sections.push(error_hint(error.clone()));
-    }
+    sections.extend(repos::available_section(state));
+    sections.push(tiles::tiles_section(state));
     sections.push(log_section(state));
-    sections.push(advanced(Category::Plugins, 0, || {
-        vec![install_section(state)]
-    }));
     page(sections)
 }
 
-/// The page of one plugin: "Back" and its name, its settings and tokens (if it has any), what
-/// it may do, and where it came from.
+/// The page of one plugin: "Back" and its name, then its tabs: where it came from, its settings
+/// and tokens, what it may do, and what it did.
 fn plugin_page<'a>(state: &'a State, form: &'a Form, row: &'a Row) -> Element<'a, Message> {
+    let tabs = vec![
+        (Tab::Overview, tr("Overview").to_owned()),
+        (Tab::Settings, tr("Settings").to_owned()),
+        (Tab::Rights, tr("Rights").to_owned()),
+        (Tab::Log, tr("Log").to_owned()),
+    ];
+    // Built in reading order: the keyboard's stops follow the order the controls are made in.
     let mut sections = vec![form::head(row)];
-    sections.extend(form::settings_section(state, form, row));
-    sections.push(rights_section(row));
-    sections.push(about_section(state, row));
+    // Why it does not run, seen from every tab.
+    sections.extend(state_hints(row));
+    sections.push(segmented_of(tabs, state.tab, |tab| msg(Msg::Tab(tab))));
+    sections.push(match state.tab {
+        Tab::Overview => about_section(state, row),
+        Tab::Settings => form::settings_section(state, form, row).unwrap_or_else(|| {
+            section(
+                Some(tr("Settings")),
+                vec![muted(tr("This plugin has no settings.").to_owned())],
+            )
+        }),
+        Tab::Rights => rights_section(row),
+        Tab::Log => section(
+            Some(tr("Log")),
+            vec![log_view(
+                state
+                    .data
+                    .log
+                    .iter()
+                    .filter(|entry| entry.plugin == row.name),
+                None,
+            )],
+        ),
+    });
     page(sections)
 }
 
@@ -1779,7 +1865,6 @@ fn about_section<'a>(state: &State, row: &'a Row) -> Element<'a, Message> {
         )),
         text(row.description.clone()).size(dim::font_ui()).into(),
     ];
-    rows.extend(state_hints(row));
     rows.push(muted(fill(
         tr("Source: {source}"),
         &[("source", &row.source.label())],
@@ -1990,41 +2075,55 @@ fn size_text(bytes: u32) -> String {
 }
 
 fn log_section(state: &State) -> Element<'_, Message> {
-    let mut rows: Vec<Element<'_, Message>> = vec![muted(
-        tr("What plugins did and what was refused, without any content: no text, no screen, no ssh hosts; network requests with server, status and size. Times in UTC.")
-            .to_owned(),
-    )];
-    if state.data.log.is_empty() {
-        rows.push(muted(tr("Nothing yet.").to_owned()));
-    }
-    for entry in state.data.log.iter().take(LOG_SHOWN) {
-        rows.push(
+    let clear = row![
+        space::horizontal(),
+        action_button(
+            tr("Clear"),
+            (!state.data.log.is_empty()).then_some(Msg::ClearLog),
+            ButtonKind::Secondary
+        )
+    ];
+    section(
+        Some(tr("Activity")),
+        vec![log_view(state.data.log.iter(), Some(clear.into()))],
+    )
+}
+
+/// The explanation, the lines of `entries` in a view of their own that scrolls (the page does
+/// not grow with the log) and `below` it.
+fn log_view<'a>(
+    entries: impl Iterator<Item = &'a Entry>,
+    below: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let lines: Vec<Element<'a, Message>> = entries
+        .take(LOG_SHOWN)
+        .map(|entry| {
             text(log_line(entry))
                 .size(dim::font_small())
                 .font(fonts::TERMINAL_FONT)
                 .wrapping(text::Wrapping::None)
-                .into(),
-        );
+                .into()
+        })
+        .collect();
+    let mut rows: Vec<Element<'a, Message>> = vec![muted(
+        tr("What plugins did and what was refused, without any content: no text, no screen, no ssh hosts; network requests with server, status and size. Times in UTC.")
+            .to_owned(),
+    )];
+    if lines.is_empty() {
+        rows.push(muted(tr("Nothing yet.").to_owned()));
+    } else {
+        let list = scrollable(column(lines).spacing(dim::space_xs()))
+            .id(LOG_ID)
+            .direction(theme::scroll_vertical())
+            .style(theme::scrollbar_style);
+        rows.push(container(list).max_height(dim::scaled(LOG_HEIGHT)).into());
     }
-    rows.push(
-        row![
-            space::horizontal(),
-            action_button(
-                tr("Clear"),
-                (!state.data.log.is_empty()).then_some(Msg::ClearLog),
-                ButtonKind::Secondary
-            )
-        ]
-        .into(),
-    );
-    section(
-        Some(tr("Activity")),
-        vec![column(rows).spacing(dim::space_xs()).into()],
-    )
+    rows.extend(below);
+    column(rows).spacing(dim::space_xs()).into()
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::plugin::actlog::Outcome;
 
@@ -2070,7 +2169,7 @@ mod tests {
         }
     }
 
-    fn row(name: &str) -> Row {
+    pub(crate) fn row(name: &str) -> Row {
         Row {
             name: name.into(),
             api: 2,
@@ -2620,7 +2719,10 @@ mod tests {
                 crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
                 let _ = state.update(Msg::OpenSettings(name.into()));
                 assert!(state.form.is_some());
-                crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
+                for tab in [Tab::Overview, Tab::Settings, Tab::Rights, Tab::Log] {
+                    let _ = state.update(Msg::Tab(tab));
+                    crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
+                }
                 let _ = state.update(Msg::CloseSettings);
             }
         }
@@ -2899,6 +3001,81 @@ hosts = ["tickets.example.com"]
 
     fn edit(state: &mut State, edit: Edit) -> Option<Request> {
         state.update(Msg::Form(edit))
+    }
+
+    /// The settings section of the open plugin page, laid out 900 pixels wide: the texts
+    /// it shows and its height.
+    fn lay_out_settings(state: &State) -> (Vec<String>, f32) {
+        use iced::advanced::layout::Limits;
+        use iced::advanced::renderer::Headless;
+        use iced::advanced::widget::Tree;
+        let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            iced::Font::DEFAULT,
+            iced::Pixels(14.0),
+            Some("tiny-skia"),
+        ))
+        .expect("a renderer without a GPU");
+        let row = state.form_row().unwrap();
+        crate::present_view::start_recording();
+        let mut element = form::settings_section(state, state.form.as_ref().unwrap(), row).unwrap();
+        let mut tree = Tree::new(&element);
+        let limits = Limits::new(iced::Size::ZERO, iced::Size::new(900.0, f32::INFINITY));
+        let node = element
+            .as_widget_mut()
+            .layout(&mut tree, &renderer, &limits);
+        (crate::present_view::take_shown(), node.size().height)
+    }
+
+    #[test]
+    fn api_4_settings_show_sections_and_units_and_errors_do_not_move_the_page() {
+        let manifest = crate::plugin::manifest::parse(
+            r#"api = 4
+name = "timing"
+version = "1.0.0"
+author = "Jane"
+description = "Waits."
+rights = ["status"]
+
+[[setting]]
+key = "wait"
+type = "number"
+label = "Wait"
+min = 0
+max = 60
+default = 5
+unit = "s"
+section = "Timing"
+
+[[setting]]
+key = "retry"
+type = "switch"
+label = "Retry"
+section = "Timing"
+
+[[setting]]
+key = "name"
+type = "text"
+label = "Name"
+"#,
+        )
+        .unwrap();
+        let mut timing = row("timing");
+        timing.values = crate::plugin::settings::defaults(&manifest.settings);
+        timing.settings = manifest.settings;
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            rows: vec![timing],
+            ..Snapshot::default()
+        });
+        let _ = state.update(Msg::OpenSettings("timing".into()));
+        let (shown, before) = lay_out_settings(&state);
+        for label in ["TIMING", "Wait", "s", "Retry", "Name"] {
+            assert!(shown.iter().any(|text| text == label), "{label}: {shown:?}");
+        }
+        let _ = edit(&mut state, Edit::Number("wait".into(), "99".into()));
+        let (shown, after) = lay_out_settings(&state);
+        assert!(shown.iter().any(|text| text.contains("60")), "{shown:?}");
+        assert_eq!(before, after, "the message takes the line kept for it");
     }
 
     #[test]
@@ -3574,8 +3751,6 @@ hosts = ["tickets.example.com"]
         let mut ui = UiState::with_hosts(crate::settings_hosts::State::with_paths(None, None));
         ui.category = Category::Plugins;
         ui.plugins = repos_page();
-        // The "Advanced" block open: "Install from file" has the path field.
-        ui.advanced.insert(Category::Plugins);
         ui.rebuild(&settings, &keymap);
         // Something sends it, and every control that does is a Tab stop.
         let reachable = |wanted: &dyn Fn(&Msg) -> bool| {
@@ -3624,5 +3799,190 @@ hosts = ["tickets.example.com"]
         );
         assert!(reachable(&|msg| *msg == Msg::AddCheck));
         assert!(reachable(&|msg| *msg == Msg::AddCancel));
+    }
+
+    fn log_entry(plugin: &str, time: u64) -> Entry {
+        Entry {
+            time,
+            plugin: plugin.into(),
+            right: Right::Palette,
+            pane: None,
+            outcome: Outcome::Ok,
+            count: None,
+            net: None,
+            repo: None,
+            trusted: None,
+        }
+    }
+
+    #[test]
+    fn a_file_and_the_repositories_come_first_and_the_log_scrolls_in_its_own_view() {
+        let settings = Settings::default();
+        let mut state = repos_page();
+        let mut data = state.data.clone();
+        data.log = (0..LOG_SHOWN as u64)
+            .map(|time| log_entry("feed", time))
+            .collect();
+        state.set_data(data);
+        crate::present_view::start_recording();
+        drop(view(&state, &settings));
+        let shown = crate::present_view::take_shown();
+        let at = |wanted: &str| {
+            shown
+                .iter()
+                .position(|text| text.eq_ignore_ascii_case(wanted))
+                .unwrap_or_else(|| panic!("{wanted} in {shown:?}"))
+        };
+        assert!(at(tr("Install from file")) < at(tr("Repositories")));
+        assert!(at(tr("Repositories")) < at("FEED"), "before the tiles");
+        assert!(at("FEED") < at(tr("Activity")));
+        // The page is as high with 200 lines of log as with 3: the log scrolls by itself.
+        let renderer = crate::plugin_panel_app::tests::renderer();
+        let limits = iced::advanced::layout::Limits::new(
+            iced::Size::ZERO,
+            iced::Size::new(900.0, 100_000.0),
+        );
+        let laid_out = |state: &State| {
+            let mut element = view(state, &settings);
+            crate::plugin_panel_app::tests::Scrollables::of(&mut element, &renderer, limits)
+        };
+        let (found, long) = laid_out(&state);
+        let (height, content) = found.get(LOG_ID).expect("the log scrolls");
+        assert!(content > height, "{height} for {content}");
+        assert!(height <= dim::scaled(LOG_HEIGHT) + 0.5);
+        let mut short = state.clone();
+        let mut data = short.data.clone();
+        data.log.truncate(20);
+        short.set_data(data);
+        let (_, page) = laid_out(&short);
+        assert_eq!(long.height, page.height);
+    }
+
+    #[test]
+    fn why_a_plugin_does_not_run_shows_on_every_tab_of_its_page() {
+        let settings = Settings::default();
+        let mut failed = fields_row();
+        failed.state = RowState::Failed("broken".into());
+        let mut suspended = row("halted");
+        suspended.state = RowState::Suspended;
+        let mut blocked = row("banned");
+        blocked.blocked = true;
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            rows: vec![failed, suspended],
+            ..Snapshot::default()
+        });
+        let shown = |state: &State| {
+            crate::present_view::start_recording();
+            drop(view(state, &settings));
+            crate::present_view::take_shown()
+        };
+        let hints = [
+            (
+                "feed",
+                fill(tr("Could not be loaded: {error}"), &[("error", "broken")]),
+            ),
+            (
+                "halted",
+                tr("Stopped after repeated errors. Switch it off and on again to restart it.")
+                    .to_owned(),
+            ),
+        ];
+        for (name, hint) in hints {
+            let _ = state.update(Msg::OpenSettings(name.into()));
+            for tab in [Tab::Overview, Tab::Settings, Tab::Rights, Tab::Log] {
+                let _ = state.update(Msg::Tab(tab));
+                let texts = shown(&state);
+                let count = texts.iter().filter(|text| **text == hint).count();
+                assert_eq!(count, 1, "{name} on {tab:?}: {texts:?}");
+            }
+        }
+        // A plugin the policy does not allow has no page; its tile says why.
+        state.set_data(Snapshot {
+            rows: vec![blocked],
+            ..Snapshot::default()
+        });
+        let _ = state.update(Msg::CloseSettings);
+        let _ = state.update(Msg::OpenSettings("banned".into()));
+        assert!(state.form.is_none());
+    }
+
+    #[test]
+    fn asking_for_the_open_page_again_keeps_what_was_typed() {
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            rows: vec![fields_row()],
+            ..Snapshot::default()
+        });
+        let _ = state.update(Msg::OpenSettings("feed".into()));
+        let _ = edit(&mut state, Edit::Number("min-count".into(), "4".into()));
+        let typed = state.form.clone();
+        let _ = state.update(Msg::Tab(Tab::Rights));
+        // The plugin's sidebar asks for its page (`open_settings`) while it is open.
+        let _ = state.update(Msg::OpenSettings("feed".into()));
+        assert_eq!(state.form, typed, "not saved yet, and not lost");
+        assert_eq!(state.tab, Tab::Settings);
+    }
+
+    #[test]
+    fn the_page_of_a_plugin_has_tabs_and_shows_only_its_own_log() {
+        let settings = Settings::default();
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            available: true,
+            rows: vec![row("a"), fields_row()],
+            log: vec![
+                log_entry("a", 0),
+                log_entry("feed", 60),
+                log_entry("a", 120),
+            ],
+            ..Snapshot::default()
+        });
+        // "Settings…" leads to the settings of a plugin that has some, else to its overview.
+        let _ = state.update(Msg::OpenSettings("a".into()));
+        assert_eq!(state.tab, Tab::Overview);
+        let _ = state.update(Msg::OpenSettings("feed".into()));
+        assert_eq!(state.tab, Tab::Settings);
+        let shown = |state: &State| {
+            crate::present_view::start_recording();
+            drop(view(state, &settings));
+            crate::present_view::take_shown()
+        };
+        for (tab, title) in [
+            (Tab::Overview, tr("About")),
+            (Tab::Settings, tr("Settings")),
+            (Tab::Rights, tr("What it may do")),
+            (Tab::Log, tr("Log")),
+        ] {
+            let _ = state.update(Msg::Tab(tab));
+            let texts = shown(&state);
+            let sections = [tr("About"), tr("What it may do")];
+            for other in sections.iter().filter(|other| **other != title) {
+                assert!(
+                    !texts.iter().any(|text| text.eq_ignore_ascii_case(other)),
+                    "{other} on {tab:?}"
+                );
+            }
+            assert!(
+                texts
+                    .iter()
+                    .filter(|text| text.eq_ignore_ascii_case(title))
+                    .count()
+                    >= 1,
+                "{title} on {tab:?}"
+            );
+        }
+        // The Log tab of "feed": its line, not those of "a".
+        let texts = shown(&state);
+        let lines: Vec<_> = texts
+            .iter()
+            .filter(|text| text.starts_with("1970"))
+            .collect();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("feed"));
+        // A tab closes an open token field.
+        state.token_form = Some(SecretText::default());
+        let _ = state.update(Msg::Tab(Tab::Overview));
+        assert!(state.token_form.is_none());
     }
 }

@@ -103,8 +103,13 @@ fn fields<'a>(
     path: &[usize],
 ) -> Element<'a, FormMsg> {
     let mut list = Column::new().spacing(dim::space_l()).width(Length::Fill);
+    // A field with `inline` joins the line of the one before it (API 4).
+    let mut line: Vec<Element<'a, FormMsg>> = Vec::new();
     for (index, (field, value)) in fields.iter().zip(values).enumerate() {
-        list = list.push(field_view(
+        if !field.inline && !line.is_empty() {
+            list = list.push(form_line(std::mem::take(&mut line)));
+        }
+        line.push(field_view(
             form,
             field,
             value,
@@ -112,7 +117,21 @@ fn fields<'a>(
             at(path, index),
         ));
     }
+    if !line.is_empty() {
+        list = list.push(form_line(line));
+    }
     list.into()
+}
+
+/// Fields side by side, each with an equal share of the width.
+fn form_line(mut fields: Vec<Element<'_, FormMsg>>) -> Element<'_, FormMsg> {
+    if fields.len() == 1 {
+        return fields.remove(0);
+    }
+    iced::widget::Row::with_children(fields)
+        .spacing(dim::space_m())
+        .width(Length::Fill)
+        .into()
 }
 
 /// One field: label, control, hint and problem.
@@ -263,8 +282,97 @@ fn control<'a>(
                 dim::radius_button_large(),
             )
         }
+        (Kind::Segment { options, colors }, Value::Select(chosen)) => {
+            let previous = chosen
+                .and_then(|index| index.checked_sub(1))
+                .map(|index| FormMsg::Select(path.clone(), index));
+            let next = chosen.map_or(0, |index| index + 1);
+            let next = (next < options.len()).then(|| FormMsg::Select(path.clone(), next));
+            let parts =
+                options
+                    .iter()
+                    .zip(colors)
+                    .enumerate()
+                    .map(|(index, ((_, label), color))| {
+                        let on = *chosen == Some(index);
+                        let mut content =
+                            row![].spacing(dim::space_xs()).align_y(Alignment::Center);
+                        if let Some(color) = dot_color(color) {
+                            content = content.push(dot(color));
+                        }
+                        content = content.push(text(label.as_str()).size(dim::font_small()));
+                        let kind = if on {
+                            ButtonKind::Soft
+                        } else {
+                            ButtonKind::Secondary
+                        };
+                        button(content)
+                            .padding([dim::space_xs(), dim::space_m()])
+                            .on_press(FormMsg::Select(path.clone(), index))
+                            .style(theme::button_style_with_radius(kind, dim::radius_button()))
+                            .into()
+                    });
+            let segment = iced::widget::Row::with_children(parts)
+                .spacing(dim::space_xxs())
+                .wrap();
+            // Like a select: with the keyboard the arrow keys step through.
+            focus::control(
+                container(segment).width(Length::Fill),
+                Spec::adjust(previous, next),
+                dim::radius_button(),
+            )
+        }
+        (Kind::Multi { options }, Value::Multi(chosen)) => {
+            let chips = options
+                .iter()
+                .zip(chosen)
+                .enumerate()
+                .map(|(index, ((_, label), on))| {
+                    let kind = if *on {
+                        ButtonKind::Soft
+                    } else {
+                        ButtonKind::Secondary
+                    };
+                    let mark = if *on { "✓ " } else { "" };
+                    let message = FormMsg::Toggle(path.clone(), index);
+                    let chip = button(text(format!("{mark}{label}")).size(dim::font_small()))
+                        .padding([dim::space_xs(), dim::space_m()])
+                        .on_press(message.clone())
+                        .style(theme::button_style_with_radius(kind, dim::radius_button()));
+                    focus::control(chip, Spec::press(Some(message)), dim::radius_button())
+                });
+            iced::widget::Row::with_children(chips)
+                .spacing(dim::space_xs())
+                .wrap()
+                .into()
+        }
         _ => space::horizontal().into(),
     }
+}
+
+/// The theme colour of a segment's dot (`form::COLORS`), as the colour of that name looks in
+/// sidebars; `None`: no dot.
+fn dot_color(name: &str) -> Option<iced::Color> {
+    match crate::plugin::ui::Color::from_name(name, true)? {
+        crate::plugin::ui::Color::Default => None,
+        color => Some(crate::plugin_display::color_text(color)),
+    }
+}
+
+fn dot<'a>(color: iced::Color) -> Element<'a, FormMsg> {
+    let size = dim::scaled(8.0);
+    container(space::horizontal())
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
+        .style(move |_| container::Style {
+            background: Some(iced::Background::Color(color)),
+            border: iced::Border {
+                radius: (size / 2.0).into(),
+                ..iced::Border::default()
+            },
+            ..container::Style::default()
+        })
+        .into()
 }
 
 /// A list: its entries, each in an inset with its buttons, and the add button.
@@ -419,9 +527,11 @@ mod tests {
                 field
             })
             .collect();
-        let form =
-            form::parse(&json!({"type": "form", "id": "big", "cancel": true, "fields": fields}))
-                .unwrap();
+        let form = form::parse(
+            &json!({"type": "form", "id": "big", "cancel": true, "fields": fields}),
+            3,
+        )
+        .unwrap();
         let mut state = FormState::new(&form);
         state.update(&form, FormMsg::Submit);
         let (shown, height) = lay_out(&form, &state);
@@ -436,6 +546,52 @@ mod tests {
         assert!(
             shown.iter().any(|text| text == "Save") && shown.iter().any(|text| text == "Cancel")
         );
+    }
+
+    #[test]
+    fn segment_dots_have_the_colours_of_their_names_elsewhere() {
+        use crate::plugin::ui::Color;
+        use crate::plugin_display::color_text;
+        for (name, color) in [
+            ("dim", Color::Dim),
+            ("accent", Color::Accent),
+            ("success", Color::Success),
+            ("warning", Color::Warning),
+            ("danger", Color::Danger),
+            ("info", Color::Info),
+            ("yellow", Color::Yellow),
+            ("orange", Color::Orange),
+            ("purple", Color::Purple),
+        ] {
+            assert_eq!(dot_color(name), Some(color_text(color)), "{name}");
+        }
+        assert_eq!(dot_color("default"), None);
+        assert_eq!(dot_color(""), None);
+        assert_eq!(form::COLORS.len(), 10);
+    }
+
+    #[test]
+    fn api_4_fields_lay_out_side_by_side() {
+        let tree = json!({"type": "form", "id": "v4", "submit": false, "fields": [
+            {"id": "q", "type": "text", "label": "Search"},
+            {"id": "state", "type": "segment", "label": "State", "inline": true, "options": [
+                {"value": "open", "label": "Open", "color": "orange"}, "done"
+            ]},
+            {"id": "kinds", "type": "multiselect", "label": "Kinds", "options": ["fire", "water"],
+             "value": ["water"]}
+        ]});
+        let form = form::parse(&tree, 4).unwrap();
+        let state = FormState::new(&form);
+        let (shown, beside) = lay_out(&form, &state);
+        for label in ["Search", "State", "Open", "done", "fire", "✓ water"] {
+            assert!(shown.iter().any(|text| text == label), "{label}: {shown:?}");
+        }
+        // Without `inline` the segment gets a line of its own.
+        let mut below = tree.clone();
+        below["fields"][1]["inline"] = json!(false);
+        let form = form::parse(&below, 4).unwrap();
+        let (_, stacked) = lay_out(&form, &FormState::new(&form));
+        assert!(stacked > beside, "{stacked} <= {beside}");
     }
 
     #[test]
@@ -456,7 +612,7 @@ mod tests {
                  ]},
                 {"id": "tags", "type": "list", "item": {"type": "select", "options": ["db-1.example.net"]}, "value": ["db-1.example.net"]}
             ]
-        }))
+        }), 3)
         .unwrap();
         let state = FormState::new(&form);
         let (plain, _) = lay_out(&form, &state);

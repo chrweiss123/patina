@@ -142,6 +142,9 @@ pub enum Msg {
     Name(String, String),
     /// "Look again": read the tunnels anew.
     Rescan,
+    /// Show or hide the header bar entries of a plugin (by its name); the names of the installed
+    /// plugins (the others leave the list).
+    ShowPlugin(String, bool, std::sync::Arc<[String]>),
     /// Timer while a text edit waits to be applied.
     Tick(Instant),
 }
@@ -294,6 +297,9 @@ impl State {
             Msg::Move(id, up) => change(&|m| move_item(m, &id, up), self),
             Msg::Threshold(id, warn, crit) => change(&|m| set_threshold(m, &id, warn, crit), self),
             Msg::VpnByType(on) => change(&|m| m.vpn_by_type = on, self),
+            Msg::ShowPlugin(name, on, installed) => {
+                change(&|m| show_plugin(m, &name, on, &installed), self)
+            }
             Msg::Name(pattern, text) => {
                 if let Some(row) = self.names.iter_mut().find(|row| row.pattern == pattern) {
                     row.text = text;
@@ -455,6 +461,16 @@ fn show(settings: &mut MeterSettings, id: &str, on: bool) {
     settings.items = ids;
 }
 
+fn show_plugin(settings: &mut MeterSettings, name: &str, on: bool, installed: &[String]) {
+    // Names of removed plugins go, so they never fill the list.
+    settings
+        .hidden_plugins
+        .retain(|hidden| hidden != name && installed.contains(hidden));
+    if !on && settings.hidden_plugins.len() < crate::config::MAX_HIDDEN_PLUGINS {
+        settings.hidden_plugins.push(name.to_owned());
+    }
+}
+
 fn move_item(settings: &mut MeterSettings, id: &str, up: bool) {
     let mut ids = shown_ids(settings);
     if let Some(index) = ids.iter().position(|shown| shown == id) {
@@ -510,11 +526,16 @@ fn msg(msg: Msg) -> Message {
     Message::Meter(msg)
 }
 
-pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
+/// `plugins`: the installed plugins (their header bar entries can be hidden here).
+pub fn view<'a>(
+    state: &'a State,
+    settings: &'a Settings,
+    plugins: &'a [crate::settings_plugins::Row],
+) -> Element<'a, Message> {
     let meter = &settings.meter;
-    let sections = vec![
-        general_section(state, meter),
-        items_section(state, meter),
+    let mut sections = vec![general_section(state, meter), items_section(state, meter)];
+    sections.extend(plugins_section(meter, plugins));
+    sections.extend([
         muted(
             tr("Only this computer is measured: Patina reads /proc and /sys and starts no programs. The meter pauses while Patina is minimised and samples every 5 s at most while no Patina window has the focus. On Wayland, minimising from the desktop is not reported; there the meter keeps the 5 s pace.")
                 .to_owned(),
@@ -531,8 +552,44 @@ pub fn view<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message
             sections.push(names_section(state, meter));
             sections
         }),
-    ];
+    ]);
     page(sections)
+}
+
+/// The plugins with header bar entries (right `status.bar`), each with a switch; none: no section.
+fn plugins_section<'a>(
+    meter: &'a MeterSettings,
+    plugins: &'a [crate::settings_plugins::Row],
+) -> Option<Element<'a, Message>> {
+    let installed: std::sync::Arc<[String]> = plugins.iter().map(|row| row.name.clone()).collect();
+    let rows: Vec<Element<'a, Message>> = plugins
+        .iter()
+        .filter(|row| row.api >= 4 && row.granted.contains(&crate::plugin::Right::StatusBar))
+        .map(|row| {
+            let shown = !meter.hidden_plugins.contains(&row.name);
+            let name = row.name.clone();
+            let installed = installed.clone();
+            setting(
+                row.title.clone(),
+                None,
+                switch_with(shown, move |on| {
+                    msg(Msg::ShowPlugin(name.clone(), on, installed.clone()))
+                }),
+            )
+        })
+        .collect();
+    (!rows.is_empty()).then(|| {
+        section(
+            Some(tr("Plugin entries")),
+            vec![muted(
+                tr("Entries of plugins beside the meter; they show also while the meter is off.")
+                    .to_owned(),
+            )]
+            .into_iter()
+            .chain(rows)
+            .collect(),
+        )
+    })
 }
 
 /// How many options of the page's "Advanced" block differ from the default: the interval,
@@ -1176,7 +1233,7 @@ mod tests {
         );
         let _ = state.update(Msg::Name("wg0".into(), String::new()), &settings);
         let _ = state.update(Msg::Name("ppp9".into(), "x".repeat(17)), &settings);
-        crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
+        crate::settings_pages::with_all_open(|| drop(view(&state, &settings, &[])));
         let later = Instant::now() + std::time::Duration::from_secs(60);
         let applied = state.update(Msg::Tick(later), &settings).expect("applied");
         assert_eq!(
@@ -1274,10 +1331,10 @@ mod tests {
                         let mut state = State::new();
                         state.open_with(&settings, &fs);
                         assert_eq!(state.interfaces, ["eth0"]);
-                        crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
+                        crate::settings_pages::with_all_open(|| drop(view(&state, &settings, &[])));
                         let _ = state.update(Msg::Text(Field::Mount, "x".into()), &settings);
                         crate::settings_pages::with_all_open(|| {
-                            drop(view(&state, &Settings::default()))
+                            drop(view(&state, &Settings::default(), &[]))
                         });
                     });
                 }
@@ -1285,5 +1342,54 @@ mod tests {
         }
         colors::set_scheme(Scheme::PatinaDark);
         crate::i18n::set_language(crate::i18n::Lang::En);
+    }
+
+    #[test]
+    fn plugin_entries_can_be_hidden_and_shown_again() {
+        let mut state = State::default();
+        let settings = Settings::default();
+        let installed: std::sync::Arc<[String]> = vec!["alarms".to_owned()].into();
+        let hidden = state
+            .update(
+                Msg::ShowPlugin("alarms".into(), false, installed.clone()),
+                &settings,
+            )
+            .expect("changed");
+        assert_eq!(hidden.meter.hidden_plugins, ["alarms"]);
+        assert!(!hidden.meter.enabled, "the meter itself stays off");
+        let again = state.update(
+            Msg::ShowPlugin("alarms".into(), false, installed.clone()),
+            &hidden,
+        );
+        assert_eq!(again, None, "hidden once");
+        let shown = state
+            .update(
+                Msg::ShowPlugin("alarms".into(), true, installed.clone()),
+                &hidden,
+            )
+            .expect("changed");
+        assert!(shown.meter.hidden_plugins.is_empty());
+        // Plugins no longer installed leave the list when it is written: a full list of them
+        // never keeps the user from hiding one.
+        let mut full = Settings::default();
+        full.meter.hidden_plugins = (0..crate::config::MAX_HIDDEN_PLUGINS)
+            .map(|n| format!("gone{n}"))
+            .collect();
+        let pruned = state
+            .update(
+                Msg::ShowPlugin("alarms".into(), false, installed.clone()),
+                &full,
+            )
+            .expect("changed");
+        assert_eq!(pruned.meter.hidden_plugins, ["alarms"]);
+        // Only plugins of API 4 with the right get a switch.
+        let mut entries = crate::settings_plugins::tests::row("alarms");
+        entries.api = 4;
+        entries.granted.insert(crate::plugin::Right::StatusBar);
+        let plain = crate::settings_plugins::tests::row("plain");
+        assert!(plugins_section(&hidden.meter, std::slice::from_ref(&plain)).is_none());
+        let rows = [entries, plain];
+        assert!(plugins_section(&hidden.meter, &rows).is_some());
+        crate::settings_pages::with_all_open(|| drop(view(&state, &hidden, &rows)));
     }
 }

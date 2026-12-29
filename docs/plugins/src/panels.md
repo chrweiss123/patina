@@ -67,7 +67,7 @@ Besides these, the answer may start, change or stop timers (`timers`, see [Timer
 ask for requests (`fetch` and `state`, see above) and, after an event the user started (`open`,
 `click`, `row_action`, `form_submit`), for a save or open dialog (`file`, see
 [Files](files.md)). Other members are ignored; an action of another kind (`send`, `status`,
-`publish`) in `actions` refuses the answer.
+and before API 4 `publish`) in `actions` refuses the answer.
 
 An answer `{"error": "…"}` shows your message in the sidebar. A tree that breaks a rule is
 refused whole with a message that names the place (`panel[1].rows[17].cells[2]: an unknown
@@ -96,6 +96,10 @@ Every element is an object with a `type`. The sidebar shows them from top to bot
 
 Colours (`color`): `default`, `dim`, `accent`, `success`, `warning`, `danger`, `info`. Patina
 maps them to its theme, light or dark.
+
+Every element is as high as its content. Buttons that follow each other stand side by side and
+wrap only when the room runs out; a badge never wraps. A table inside a `row` or `section` is as
+high as its rows, up to 320 px; a form beside a top-level table up to 360 px, then it scrolls.
 
 Ids (of buttons, tables and forms) have 1 to 64 letters, digits or `-_.:` and are unique in the
 tree. Texts are one line (except `text` and property values) with hidden characters removed.
@@ -128,7 +132,9 @@ tree. Texts are one line (except `text` and property values) with hidden charact
 ```
 
 - **Columns**: `id` (unique in the table), `title`, `width` (a share of 1 to 12, default 1),
-  `align` (`left`, `right`), `sortable` (default `true`). 1 to 32 columns.
+  `align` (`left`, `right`), `sortable` (default `true`). 1 to 32 columns. A column is as wide
+  as its widest cell and title (at least 48 px, at most its `width` share); the last left-aligned
+  column with text takes the rest. A text that does not fit is cut at its end with "…".
 - **Rows**: `key` (unique in the table, 1 to 512 bytes: the events name the row by it), `cells`
   (one per column, missing ones are empty; a cell is a text, a number, or `{"text", "color",
   "badge", "sort"}`), `color` (a mark at the row's start), `group`, `detail` (properties shown
@@ -159,6 +165,11 @@ thousand rows stay smooth.
 | `{"command": {"id": "sync"}}` | runs one of your `[[command]]`s, with its rights (`palette`, and `screen.read` / `pane.send` if it uses them); only in answers to `open`, `click`, `row_action` and `form_submit` (what the user started), otherwise refused |
 | `{"open_panel": {"id": "filters"}}` | shows another of your sidebars, only in answers to `open`, `click`, `row_action` and `form_submit` (its `open` counts as the user's); in the answer to the `open` of a sidebar shown this way, a further `open_panel` is not followed (so two sidebars never open each other without end) |
 | `{"notice": {...}}`, `{"header": {...}}`, `{"notify": {...}}` | a notice, the header element (right `status`), a desktop notification (right `notify`), exactly as in the answers of other calls ([Notices, header element and desktop notifications](display.md)) |
+
+## API 4
+
+Plugins of API 4 get tiles, coloured and dimmed buttons, cell styles, rows that unfold and
+more actions: [Sidebar and form building blocks](blocks.md).
 
 ## Forms
 

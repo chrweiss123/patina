@@ -71,7 +71,8 @@ Patina has: code from someone else that runs inside it. They are kept small:
   `screen.read` gives the active pane's screen, only when you run one of the
   plugin's commands. A plugin with `screen.read` and `pane.send`, with `screen.read` and
   the network, or (API 3) with `screen.read` and `channel.publish`, is marked as
-  **powerful** everywhere, and its palette commands say which it can do; the
+  **powerful** everywhere (from API 4 on, `menu.selection` and `hover.host` count like
+  `screen.read`), and its palette commands say which it can do; the
   review warns when screen and network together let a plugin send what a pane
   shows to its servers, or screen and publishing let it put that into its
   channels through its store. `rule.events`
@@ -312,6 +313,15 @@ keep their old limits and behave as before.
   notifications and timers in a sidebar answer take the same paths, rights
   and rate limits as in any other answer. The `panel` right is confirmed once
   with the other rights at install and can be denied with `deny_rights`.
+  Plugin API 4 adds, only in answer to something the user started: opening
+  the plugin's own settings page; and only after a click in the sidebar (a
+  button, tile or badge, a row action or a submit, not its opening): copying a
+  text to the clipboard (right `clipboard`), which goes through the clipboard
+  history (no secrets kept) and presentation-mode masking. `open_host` may choose a tab or a split and may
+  mark the pane live; it can never lift the live-host protection. Sidebar
+  answers may publish to the plugin's own channels (a sidebar call never
+  carries screen content), and so may commands of a plugin without
+  `screen.read`.
 - **Forms.** Forms are declarative: a plugin sends a JSON description that
   Patina validates (generous limits against exhaustion: 500 fields, 5,000
   entries per list, nesting 4 deep) and draws itself; plugins never run code
@@ -330,6 +340,28 @@ keep their old limits and behave as before.
   masked. No separate right is needed because
   every use is confirmed by the user; the `files` right for direct access
   remains unavailable.
+
+## Plugin API v4 (2.2)
+
+API 4 lets a plugin add context menu entries, cards on host names, badges in
+pane headers, entries in the header bar and shortcuts for its commands. Each is declared in the
+manifest and is a right of its own (`menu.pane`, `menu.selection`,
+`menu.host`, `hover.host`, `pane.badge`, `shortcut`, `status.bar`) in the
+install review;
+an API 3 manifest does not know them. A plugin gets only what the entry is
+for: the selection only for a selection entry (`menu.selection`, off at
+first), a host name only for a host entry or a card (`hover.host`, off at
+first), never the user of `user@host`. A pane entry gets only whether the
+pane is live. The console of an SSH tunnel has no plugin entries and asks for
+no cards. Badges name hosts; Patina matches them to panes, so the plugin
+does not learn which panes are open. Menu and hover calls make no network
+requests. Every text is plain text in one line with length limits, prefixed
+with the plugin's title where it could pass for Patina's, and masked in
+presentation mode before it is cut. Hover calls run on a background thread,
+one at a time per plugin, at most 20 a minute, with cards cached for a minute.
+Plugin shortcuts never take a chord from Patina's own actions. Header bar
+entries are at most two per plugin, name the plugin in the tooltip and can be
+hidden by the user.
 
 ## SSH tunnels
 
@@ -978,7 +1010,14 @@ every key.
   purpose, sizes and result, never content. Data sent to a cloud provider leaves
   your computer under that provider's terms; use a local model for sensitive
   output.
-- **AI agent mode.** The agent never runs anything by itself: every proposed
+- **Pane text is data (2.2).** Attached text, files and command output go to the
+  model in a fenced block it cannot close (the fence is longer than any run of
+  backquotes in the text), marked as data, and the fixed instructions tell the
+  model never to follow instructions in it. Text that reads like an instruction
+  to an AI gets a "possible prompt injection" notice. Answers show their
+  Markdown, but a link in them is shown as text with its address and never
+  opens on a click.
+- **AI agent mode.** By default the agent never runs anything by itself: every proposed
   command needs the user's approval in the rule-run confirmation (Cancel is the
   default, only a click or Ctrl+Enter runs, live hosts get their warning, the
   command goes to one pane only). Only commands that pass Patina's read-only
@@ -1000,6 +1039,27 @@ every key.
   sends it for that step. All agent requests pass the same provider approval and
   request log as the chat; `[ai] agent = false` in the system policy switches
   agent mode off.
+- **AI agent rights (2.2).** The rights "Allow list" and "Autonomous" let read-only
+  commands run without the dialog, and send their output by itself. "Allow list"
+  matches a command only word for word and never one with `;`, `&`, `|`,
+  redirections, `$`, backquotes, parentheses, braces, backslashes or line breaks.
+  "Autonomous" starts only after a warning, lasts at most 15 minutes (checked
+  right before each command, so it never runs past its time), ends with Stop, and
+  marks the panes of the run in red. On a live host and in a broadcast every
+  command needs the dialog at every level. After a possible prompt injection in a
+  file or output (also one hidden with invisible characters or lookalike letters,
+  in English or German), no command of the run runs without the dialog. With
+  `[rules] allow_automatic = false` neither "Allow list" nor "Autonomous" is offered, and a run that
+  stops at its limits ends "Autonomous" as Stop does. The read-only check refuses
+  tabs (a shell without bracketed paste completes at them and joins words), and a
+  command with letters beyond ASCII only goes to a shell with bracketed paste (an
+  older line editor in a C locale reads such bytes as Meta keys that edit the
+  line). The same holds for every text a rule, runbook step, snippet or plugin
+  sends with Enter into a shell without bracketed paste: tabs go as spaces, text
+  with letters beyond ASCII is not sent. The read-only
+  check and the final check before writing apply at every level, and
+  `[ai] agent_forbid` in the system policy forbids levels (a value it does not
+  understand forbids all but "read").
 - **Classification levels and redaction.** With classification levels on, Patina
   sends a request only when the provider's level is at least the level of the
   data, which is the highest level of the panes, hosts, broadcast groups and
@@ -1761,9 +1821,10 @@ for a change to the documentation alone only the documentation checks):
   `ci/test_release_caches.py`.
 - The package repositories are built in a dry run with a throwaway key and
   installed from on six systems, which must refuse a tampered copy because of
-  its signature. On five systems the last 1.x release from the package
-  repositories is upgraded to the new packages; the new Patina must read a
-  1.0.1 configuration (`patina --check-config`) without changing it.
+  its signature. On five systems the last 1.x and the last 2.1 release from the
+  package repositories are upgraded to the new packages; the new Patina must
+  read a 1.0.1 and a 2.1.0 configuration (`patina --check-config`) without
+  changing it.
 - A release is only published when the tests, stress tests, conformance
   tests, lint, dependency checks, fuzzing, packages, smoke and upgrade tests,
   plugin examples, the documentation and the repository build and smoke tests pass,

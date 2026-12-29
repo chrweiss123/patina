@@ -860,6 +860,7 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                 text,
                 cut: false,
                 level: None,
+                suspicious: false,
             };
             app.w.ai.question = format!("why does {SAMPLE} fail?");
             app.w.ai.chat.pending = vec![attachment(format!("ping {SAMPLE}"))];
@@ -886,11 +887,14 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
         (Panel::Agent, 0) => {
             app.w.agent.folder = "/home/alice/10.20.30.40".into();
             app.w.agent.input = format!("why does {SAMPLE} fail?");
+            // The panes to tick show their names.
+            app.w.agent.reach = crate::ai::agent::Reach::Several;
+            app.w.agent.chosen = vec![app.focused().id];
             let _ = app.toggle_sidebar(panel);
         }
         (Panel::Agent, 1) => {
             use crate::ai::agent::{folder, readonly, Output, Phase, Proposal, ProposalState};
-            use crate::ai::agent::{ReplyState, Run, Step};
+            use crate::ai::agent::{ReplyState, Run, Step, Target};
             let _ = app.toggle_sidebar(panel);
             let dir = crate::test_dir::TempDir::new();
             let root = dir.join("10.20.30.40");
@@ -900,6 +904,9 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                     command,
                     verdict,
                     state,
+                    target: 1,
+                    auto: false,
+                    block: None,
                 })
             };
             app.w.agent.input = format!("and {SAMPLE}?");
@@ -908,9 +915,18 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                 id: 0,
                 task: format!("analyse {SAMPLE}"),
                 folder: Some(folder::Folder::open(&root.to_string_lossy()).expect("open")),
-                pane: app.focused().id,
-                pane_label: "alice@bastion".into(),
-                remote: true,
+                targets: vec![
+                    Target {
+                        pane: app.focused().id,
+                        label: "alice@bastion".into(),
+                        remote: true,
+                    },
+                    Target {
+                        pane: app.focused().id,
+                        label: format!("{SAMPLE}.example.org"),
+                        remote: true,
+                    },
+                ],
                 provider: "p1".into(),
                 provider_label: "bastion/llama3".into(),
                 messages: Vec::new(),
@@ -965,7 +981,9 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
                 rounds: 1,
                 files_read: 1,
                 file_bytes: 12,
-                ran_block: None,
+                sent: 1200,
+                received: 300,
+                suspect: false,
                 levels: Vec::new(),
             });
             // The folder goes with the test (the panel only shows its path).
@@ -1003,6 +1021,7 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
             ];
         }
         (Panel::Plugin, 0) => crate::plugin_panel_app::tests::show_sample(app, SAMPLE),
+        (Panel::Plugin, 1) => crate::plugin_panel_app::tests::show_sample_4(app, SAMPLE),
         (Panel::Remote, 0) => crate::remote::share::app::tests::show_sample(app, SAMPLE),
         _ => return None,
     }
@@ -1061,7 +1080,7 @@ type Surface = (&'static str, fn(&mut App, BlockRef) -> bool);
 fn presentation_mode_masks_bars_headers_menus_and_notices() {
     use crate::view::ViewEvent;
     crate::i18n::set_language(crate::i18n::Lang::En);
-    let surfaces: [Surface; 18] = [
+    let surfaces: [Surface; 19] = [
         ("notice", |app, _| {
             app.show_toast(format!("Command finished in {SAMPLE}"));
             true
@@ -1092,11 +1111,28 @@ fn presentation_mode_masks_bars_headers_menus_and_notices() {
             app.w.plugin_items = vec![crate::plugin_display::HeaderItem {
                 plugin: "alarms".into(),
                 text: SAMPLE.into(),
+                text_chars: crate::plugin_display::ITEM_CHARS,
                 icon: Some(crate::icons::Glyph::Bell),
                 tone: crate::plugin::display::Tone::Error,
                 tip: format!("Plugin: Alarms\n{SAMPLE}"),
                 tip_chars: crate::plugin::display::MAX_TIP_CHARS,
                 clickable: true,
+                counters: Vec::new(),
+            }];
+            true
+        }),
+        ("plugin header bar entry", |app, _| {
+            app.w.window_width = 3000.0;
+            app.w.plugin_items = vec![crate::plugin_display::HeaderItem {
+                plugin: "alarms".into(),
+                text: SAMPLE.into(),
+                text_chars: crate::plugin::extend::MAX_STATUS_CHARS,
+                icon: None,
+                tone: crate::plugin::display::Tone::Warning,
+                tip: format!("Plugin: Alarms\n{SAMPLE}"),
+                tip_chars: crate::plugin::display::MAX_TIP_CHARS,
+                clickable: false,
+                counters: Vec::new(),
             }];
             true
         }),

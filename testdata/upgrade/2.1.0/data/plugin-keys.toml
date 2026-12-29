@@ -1,0 +1,7 @@
+# Signing keys of plugins, remembered when a plugin was first installed (Patina).
+version = 1
+
+[[key]]
+plugin = "alarm-feed"
+key = "RWQHBwcHBwcHB+pKbGPinFIKvvVQexMuxfmVR3auvr57kkIe6mkURtIs"
+added = 1780000000

@@ -17,6 +17,7 @@ pub mod archive;
 pub mod channels;
 pub mod display;
 pub mod exchange;
+pub mod extend;
 pub mod file;
 pub mod form;
 pub mod install;
@@ -83,6 +84,26 @@ pub enum Right {
     /// Sidebars of its own, drawn by Patina from the elements it describes (API 3; see
     /// `ui.rs`).
     Panel,
+    /// Entries of its own in a pane's context menu; a click hands it whether the pane is live
+    /// (API 4, `[[menu]]` with `on = "pane"`; see `extend.rs`).
+    MenuPane,
+    /// Entries in the context menu while text is selected; a click hands it the selection
+    /// (API 4, `on = "selection"`).
+    MenuSelection,
+    /// Entries in the context menu for a host name: the one under the pointer, else the pane's
+    /// host; a click hands it that name (API 4, `on = "host"`).
+    MenuHost,
+    /// A card while the pointer rests on a host name in the output: the plugin gets that name
+    /// and answers with the card's text (API 4).
+    HoverHost,
+    /// Badges in the header row of panes to the hosts it names (API 4).
+    PaneBadge,
+    /// Default shortcuts for its commands, which the user can change (API 4).
+    Shortcut,
+    /// Text to the clipboard, from a sidebar after a click (API 4, see `ui.rs`).
+    Clipboard,
+    /// Up to two short entries in the title bar, beside the meter (API 4).
+    StatusBar,
     /// Known, never granted in this version.
     Files,
     /// Known, never granted in this version.
@@ -90,7 +111,7 @@ pub enum Right {
 }
 
 impl Right {
-    pub const ALL: [Right; 16] = [
+    pub const ALL: [Right; 24] = [
         Right::Palette,
         Right::Status,
         Right::Hosts,
@@ -105,6 +126,14 @@ impl Right {
         Right::PaneGit,
         Right::Notify,
         Right::Panel,
+        Right::MenuPane,
+        Right::MenuSelection,
+        Right::MenuHost,
+        Right::HoverHost,
+        Right::PaneBadge,
+        Right::Shortcut,
+        Right::Clipboard,
+        Right::StatusBar,
         Right::Files,
         Right::Programs,
     ];
@@ -126,6 +155,14 @@ impl Right {
             Right::PaneGit => "pane.git",
             Right::Notify => "notify",
             Right::Panel => "panel",
+            Right::MenuPane => "menu.pane",
+            Right::MenuSelection => "menu.selection",
+            Right::MenuHost => "menu.host",
+            Right::HoverHost => "hover.host",
+            Right::PaneBadge => "pane.badge",
+            Right::Shortcut => "shortcut",
+            Right::Clipboard => "clipboard",
+            Right::StatusBar => "status.bar",
             Right::Files => "files",
             Right::Programs => "programs",
         }
@@ -151,6 +188,17 @@ impl Right {
                 | Right::Network
                 | Right::RuleEvents
                 | Right::PaneGit
+                | Right::MenuSelection
+                | Right::HoverHost
+        )
+    }
+
+    /// Rights that hand the plugin what a pane shows: the screen and selection, the selection of
+    /// a menu entry, the host names under the pointer (`powerful` with a way out).
+    pub fn reads_panes(self) -> bool {
+        matches!(
+            self,
+            Right::ScreenRead | Right::MenuSelection | Right::HoverHost
         )
     }
 
@@ -176,6 +224,14 @@ impl Right {
             Right::PaneGit => tr("Git branch and remote of the active pane"),
             Right::Notify => tr("Desktop notifications"),
             Right::Panel => tr("Sidebars of its own"),
+            Right::MenuPane => tr("Entries in the context menu of a pane"),
+            Right::MenuSelection => tr("Entries in the context menu for the selection"),
+            Right::MenuHost => tr("Entries in the context menu for a host name"),
+            Right::HoverHost => tr("Cards on host names under the pointer"),
+            Right::PaneBadge => tr("Badges in the header of panes"),
+            Right::Shortcut => tr("Shortcuts for its commands"),
+            Right::Clipboard => tr("Copy text to the clipboard"),
+            Right::StatusBar => tr("Entries in the header bar beside the meter"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Run programs"),
         }
@@ -198,19 +254,27 @@ impl Right {
             Right::PaneGit => tr("Git"),
             Right::Notify => tr("Notify"),
             Right::Panel => tr("Sidebars"),
+            Right::MenuPane => tr("Pane menu"),
+            Right::MenuSelection => tr("Selection menu"),
+            Right::MenuHost => tr("Host menu"),
+            Right::HoverHost => tr("Host cards"),
+            Right::PaneBadge => tr("Badges"),
+            Right::Shortcut => tr("Shortcuts"),
+            Right::Clipboard => tr("Clipboard"),
+            Right::StatusBar => tr("Header bar"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Programs"),
         }
     }
 }
 
-/// A plugin of manifest API `api` that may read a terminal and type into one, or send what it
-/// read to its servers, or (API 3) publish it in a channel through its store: marked as
-/// "powerful" everywhere.
+/// A plugin of manifest API `api` that may read a terminal ([`Right::reads_panes`]) and type
+/// into one, or send what it read to its servers, or (API 3) publish it in a channel through its
+/// store: marked as "powerful" everywhere.
 pub fn powerful<'a>(api: u32, rights: impl IntoIterator<Item = &'a Right>) -> bool {
     let (mut read, mut send, mut network, mut publish) = (false, false, false, false);
     for right in rights {
-        read |= *right == Right::ScreenRead;
+        read |= right.reads_panes();
         send |= *right == Right::PaneSend;
         network |= *right == Right::Network;
         publish |= *right == Right::ChannelPublish;
@@ -377,6 +441,17 @@ mod tests {
         // API 3: the store carries what a command read into a call that publishes.
         assert!(powerful(3, &[Right::ScreenRead, Right::ChannelPublish]));
         assert!(!powerful(2, &[Right::ScreenRead, Right::ChannelPublish]));
+        // API 4: the selection of a menu entry and the host name under the pointer are reads.
+        for read in [Right::MenuSelection, Right::HoverHost] {
+            assert!(powerful(4, &[read, Right::Network]));
+            assert!(powerful(4, &[read, Right::PaneSend]));
+            assert!(powerful(4, &[read, Right::ChannelPublish]));
+            assert!(!powerful(4, &[read, Right::Palette]));
+        }
+        assert!(
+            !powerful(4, &[Right::MenuHost, Right::Network]),
+            "only on a click"
+        );
     }
 
     #[test]

@@ -7,10 +7,7 @@ Patina is a private project. This roadmap shows direction, not dates.
 - 1.0: rule engine and admin policy, plugin management, SSH tunnels, evidence log, input editor.
 - 2.0 (2026-12-28): VPN per pane, persistent sessions, tmux, remote access and live sharing over your own relay (post-quantum), runbooks, watch mode, tables, case files, AI assistant, team library, plugin API 3 with sidebars, host cockpit. See the [changelog](CHANGELOG.md).
 - 2.1 (2026-12-28): settings with a sidebar, search and reset per option; host info with documentation links; clocks for more time zones and timestamps in UTC and local time; a clipboard history of Patina's own copies; the CI in stages.
-
-## 2.2
-
-- Plugin API v4, declarative: context menu entries, detections in the pane with hover cards, badges in the pane header, status bar, command palette and shortcuts
+- 2.2 (2026-12-29): plugin API 4 with tiles, rows that unfold, richer forms, context menu entries, hover cards, pane badges, header bar entries, shortcuts and copy, each a right of its own, SDK 0.7; the plugin page with tabs; AI agent rights from read only to autonomous, its reach and progress.
 
 ## 2.3
 
@@ -46,7 +43,7 @@ Deliberately five big features, above the [release scope guideline](#release-sco
 
 ## Small candidates
 
-Ed448, hybrid relay certificates, HQC, the crypto crates from 1.0 on.
+Ed448, hybrid relay certificates, HQC, the crypto crates from 1.0 on. Plugin table columns measured instead of estimated. CI: the fast checks once per push while a pull request is open.
 
 ## Release scope guideline
 

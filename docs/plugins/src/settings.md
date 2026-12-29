@@ -1,6 +1,6 @@
 # Settings fields
 
-A plugin can have up to 16 settings fields (API 2, Patina 0.12). You describe them in the
+A plugin can have up to 16 settings fields (API 2, Patina 0.12; 64 from API 4). You describe them in the
 manifest; Patina builds the plugin's settings page from them (Settings → Plugins → the tile's
 **Settings…**), checks every value and sends the saved values in every request.
 
@@ -26,6 +26,10 @@ label = "Show from"
 default = 1                               # required
 min = 1                                   # required
 max = 1000                                # required; min ≤ default ≤ max
+unit = "alarms"                           # optional (API 4): after the field, at most 12 characters
+unit_de = "Alarme"                        # optional (API 4)
+section = "Display"                       # optional (API 4): see Sections
+section_de = "Anzeige"
 
 [[setting]]
 key = "show-zero"
@@ -63,19 +67,24 @@ hosts = ["tickets.example.com"]
 | Type | Extra keys | Value in the request |
 |---|---|---|
 | `text` | `default`, `required`, `max_length`, `pattern` | string |
-| `number` | `default`, `min`, `max` | whole number |
+| `number` | `default`, `min`, `max`, `unit`, `unit_de` (API 4) | whole number |
 | `switch` | `default` | `true` / `false` |
 | `choice` | `options`, `option_labels`, `option_labels_de`, `default` | string (one of `options`) |
 | `list` | `default`, `required`, `max_items`, `max_length`, `pattern` | array of strings |
 | `secret` | `header`, `prefix`, `hosts` | never sent ([Secrets](secrets.md)) |
 
 Every field has `key`, `type`, `label` and optionally `label_de`, `description`,
-`description_de`. A key that does not belong to the type (such as `min` on a text) refuses the
-manifest.
+`description_de` and (API 4) `section`, `section_de`. A key that does not belong to the type
+(such as `min` on a text) refuses the manifest, as do the API 4 keys in an older manifest.
+
+## Sections
+
+From API 4 on, `section` (at most 60 characters) groups fields: fields in a row with the same
+section share a card with the section as its title. Fields without one stand on their own.
 
 ## Rules
 
-- At most 16 fields, at most 3 of them secret.
+- At most 16 fields (API 4: 64), at most 3 of them secret.
 - Texts and list entries are one line, without control or invisible characters; lengths count
   characters.
 - `pattern` is a regular expression of at most 200 characters, matched against the whole value

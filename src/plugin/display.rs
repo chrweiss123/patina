@@ -31,6 +31,8 @@ pub const MAX_HEADER_CHARS: usize = 120;
 pub const MAX_TIP_CHARS: usize = 300;
 /// How long a header element with `secs` stays (without: until the plugin changes it).
 pub const HEADER_SECS: RangeInclusive<u32> = 1..=86_400;
+/// Counters of one header element (API 4).
+pub const MAX_COUNTERS: usize = 4;
 /// Longest title and body of a desktop notification, in characters.
 pub const MAX_NOTIFY_TITLE: usize = 60;
 pub const MAX_NOTIFY_BODY: usize = 200;
@@ -121,6 +123,8 @@ pub struct Header {
     pub click: Option<Click>,
     /// Seconds it stays; `None`: until the plugin changes it or stops.
     pub secs: Option<u32>,
+    /// Numbers after the text, each in a colour of its own (API 4).
+    pub counters: Vec<(u32, super::ui::Color)>,
 }
 
 /// A desktop notification (right `notify`).
@@ -170,6 +174,17 @@ pub(super) struct RawHeader {
     click: Option<RawClick>,
     #[serde(default)]
     secs: Option<u32>,
+    /// Read only for an API 4 plugin (an older one's are ignored, whatever they hold).
+    #[serde(default)]
+    counters: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCounter {
+    count: u32,
+    #[serde(default)]
+    color: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -220,17 +235,35 @@ pub(super) fn notice(raw: RawNotice) -> Result<Notice, &'static str> {
     })
 }
 
-/// The header element (`None` for `null`: the plugin takes its element away).
-pub(super) fn header(raw: Option<RawHeader>) -> Result<Option<Header>, &'static str> {
+/// The header element (`None` for `null`: the plugin takes its element away); `v4`: the
+/// plugin is of API 4 and may have counters (an older one's are not read, as before).
+pub(super) fn header(raw: Option<RawHeader>, v4: bool) -> Result<Option<Header>, &'static str> {
     let Some(raw) = raw else {
         return Ok(None);
     };
+    let raw_counters: Vec<RawCounter> = match raw.counters.filter(|_| v4) {
+        None => Vec::new(),
+        Some(value) => {
+            serde_json::from_value(value).map_err(|_| "a counter has a count and a colour")?
+        }
+    };
+    if raw_counters.len() > MAX_COUNTERS {
+        return Err("a header element has at most 4 counters");
+    }
+    let mut counters = Vec::with_capacity(raw_counters.len());
+    for counter in raw_counters {
+        let color = match counter.color.as_deref() {
+            None => super::ui::Color::Default,
+            Some(name) => super::ui::Color::from_name(name, true).ok_or("an unknown colour")?,
+        };
+        counters.push((counter.count, color));
+    }
     let text = super::shown(&raw.text, MAX_HEADER_CHARS * RAW_FACTOR);
     // An unknown icon is left out (a newer plugin on an older Patina still shows its text).
     let icon = raw
         .icon
         .and_then(|name| ICONS.iter().copied().find(|known| *known == name));
-    if text.is_empty() && icon.is_none() {
+    if text.is_empty() && icon.is_none() && counters.is_empty() {
         return Err("a header element needs a text or a known icon");
     }
     let tone = match raw.level.as_deref() {
@@ -255,6 +288,7 @@ pub(super) fn header(raw: Option<RawHeader>) -> Result<Option<Header>, &'static 
         secs: raw
             .secs
             .map(|secs| secs.clamp(*HEADER_SECS.start(), *HEADER_SECS.end())),
+        counters,
     }))
 }
 
@@ -318,23 +352,23 @@ mod tests {
 
     #[test]
     fn header_elements_need_a_text_or_a_known_icon() {
-        assert_eq!(header(None), Ok(None), "null takes it away");
+        assert_eq!(header(None, false), Ok(None), "null takes it away");
         let h = header(Some(raw(
             r#"{"text":"2 alarms","icon":"bell","level":"error","tip":"Open alarms: 2","click":{"command":"show"},"secs":0}"#,
-        )))
+        )), false)
         .unwrap()
         .unwrap();
         assert_eq!(h.icon, Some("bell"));
         assert_eq!(h.tone, Tone::Error);
         assert_eq!(h.click, Some(Click::Command("show".into())));
         assert_eq!(h.secs, Some(1), "at least a second");
-        let unknown = header(Some(raw(r#"{"text":"x","icon":"/etc/passwd"}"#)))
+        let unknown = header(Some(raw(r#"{"text":"x","icon":"/etc/passwd"}"#)), false)
             .unwrap()
             .unwrap();
         assert_eq!(unknown.icon, None);
         assert_eq!(unknown.tone, Tone::Info);
         assert_eq!(unknown.secs, None, "stays");
-        let icon_only = header(Some(raw(r#"{"icon":"server","level":"ok"}"#)))
+        let icon_only = header(Some(raw(r#"{"icon":"server","level":"ok"}"#)), false)
             .unwrap()
             .unwrap();
         assert!(icon_only.text.is_empty() && icon_only.tone == Tone::Ok);
@@ -344,7 +378,35 @@ mod tests {
             r#"{"text":"x","level":"red"}"#,
             r#"{"text":"x","click":{}}"#,
         ] {
-            assert!(header(Some(raw(bad))).is_err(), "{bad}");
+            assert!(header(Some(raw(bad)), false).is_err(), "{bad}");
+        }
+        // API 4: counters in colours of their own, also without a text; an older plugin's are
+        // not read.
+        let counters = r#"{"counters":[{"count":3,"color":"purple"},{"count":0}]}"#;
+        assert!(header(Some(raw(counters)), false).is_err());
+        let h = header(Some(raw(counters)), true).unwrap().unwrap();
+        assert_eq!(
+            h.counters,
+            vec![
+                (3, super::super::ui::Color::Purple),
+                (0, super::super::ui::Color::Default)
+            ]
+        );
+        let old = header(Some(raw(r#"{"text":"x","counters":[{"count":1}]}"#)), false);
+        assert!(old.unwrap().unwrap().counters.is_empty());
+        let junk = header(Some(raw(r#"{"text":"x","counters":"junk"}"#)), false);
+        assert!(
+            junk.is_ok(),
+            "an older plugin's are ignored, whatever they hold"
+        );
+        for bad in [
+            r#"{"counters":[{"count":-1}]}"#,
+            r#"{"counters":{"count":1}}"#,
+            r#"{"counters":[{"count":1,"color":"pink"}]}"#,
+            r#"{"counters":[{"count":1,"tip":"x"}]}"#,
+            r#"{"counters":[{"count":1},{"count":2},{"count":3},{"count":4},{"count":5}]}"#,
+        ] {
+            assert!(header(Some(raw(bad)), true).is_err(), "{bad}");
         }
         let mut sorted = ICONS;
         sorted.sort_unstable();

@@ -196,8 +196,11 @@ A short tour: [First steps](docs/getting-started.md). More in
   with your team through a git repository, fetched and published only on your
   click, every change reviewed before it applies – [Team library](docs/team-library.md)
 - **AI assistant** (2.0, off by default): [chat](docs/ai-assistant.md)
-  with Ollama or an OpenAI-compatible API, [agent mode](docs/ai-agent.md) with
-  approval, [classification levels](docs/ai-assistant.md#classification-levels),
+  with Ollama or an OpenAI-compatible API, answers in Markdown, a
+  [prompt injection](docs/ai-assistant.md#prompt-injection) notice, [agent
+  mode](docs/ai-agent.md) with [rights](docs/ai-agent.md#rights) from read only
+  to a time-limited autonomous mode, for one, several or all panes,
+  [classification levels](docs/ai-assistant.md#classification-levels),
   [semantic search](docs/semantic-search.md) and [runbooks or wiki pages from
   sessions](docs/ai-docs.md) for BookStack and Confluence
 - **Remote access** (2.0): reach this Patina from your other devices,
@@ -283,7 +286,9 @@ More in [Security](docs/security.md), the [system policy](docs/policy.md) and
 ## Plugins
 
 Plugins add palette commands, hosts, snippets, hints, rules, sidebars with
-tables and forms, notices and header elements; they run as
+tiles, tables that unfold, buttons and forms, notices and header elements
+with counters, context menu entries, host cards, pane badges, header bar
+entries and shortcuts; they run as
 WebAssembly in a sandbox and only get the rights you grant. Install them from a
 file or from signed plugin repositories, such as the official one with the
 examples ([Plugins](docs/plugins.md)); to write your own, see the

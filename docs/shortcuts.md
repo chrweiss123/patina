@@ -105,6 +105,11 @@ Settings → Keyboard shortcuts: press the new keys on a row (Backspace: no shor
 conflicts are reported, one or all can be reset. In `config.toml` the `[keys]` table maps the
 ids above to chords (see [Configuration file](configuration.md)).
 
+Commands of plugins with a default shortcut (plugin API 4, right `shortcut`) are listed at the
+end, named after the plugin. Patina's own shortcuts always win: a row whose shortcut another
+action or plugin command has says so and has none until you give it another one. Their ids in
+`[keys]` are `plugin.<plugin>.<command>`.
+
 A shortcut must include Ctrl or Alt (F1 to F12 are exempt). Not assignable:
 Escape, Enter, Alt+C (search bar) and, without Shift/Alt, Ctrl plus a letter,
 Space, 2 to 8 or one of `@ [ \ ] ^ / ?` (terminal control codes such as

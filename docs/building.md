@@ -51,6 +51,6 @@ CI runs in stages (`.github/workflows/`):
   `gh workflow run ci.yml --ref <branch>` (`-f quick=true` only the fast checks and the
   dependencies, `-f extra='perf soak'` adds groups, `-f release_dry_run=true` everything a
   tag runs plus the release job without signing or publishing);
-- every night: `nightly.yml`, the full run with every smoke image, the upgrade from 1.x,
+- every night: `nightly.yml`, the full run with every smoke image, the upgrades from 1.x and 2.1,
   the three-hour soak test and longer fuzzing;
 - signing and publishing: `release.yml`, called by `ci.yml` for a tag.

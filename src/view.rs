@@ -350,6 +350,9 @@ pub enum ViewEvent {
     /// The pointer moved onto another command block whose command runs or ran (`None`: off
     /// any): its header shows (see `block_header.rs`).
     BlockHover(Option<BlockId>),
+    /// The pointer moved onto another host name in the output (`None`: off any), only with
+    /// `host_watch` (API 4 plugins, see `plugin_extend_app.rs`). Without the user.
+    HostHover(Option<String>),
     /// The pointer came into the pane (only with "Focus follows the mouse").
     PointerEntered,
     /// Ctrl+mouse wheel over the pane (only with "Zoom panes with Ctrl+mouse wheel"): whole
@@ -433,6 +436,12 @@ pub struct TerminalView<'a> {
     pub present: Option<&'a crate::present::Masker>,
     /// A timestamp under the pointer shows in UTC and local time ("terminal.time_hover").
     pub time_hover: bool,
+    /// Report the host name under the pointer (`ViewEvent::HostHover`): a plugin may want it
+    /// (API 4, a card or a host entry of the context menu).
+    pub host_watch: bool,
+    /// The cards plugins gave for the host name under the pointer (API 4): drawn while the
+    /// pointer stays on that name.
+    pub host_cards: Option<(String, Vec<crate::plugin::extend::ShownCard>)>,
 }
 
 #[derive(Default)]
@@ -470,6 +479,8 @@ pub struct ViewState {
     inside: bool,
     /// The command block under the pointer, as last published (`ViewEvent::BlockHover`).
     hover_block: Option<BlockId>,
+    /// The host name under the pointer, as last published (`ViewEvent::HostHover`).
+    hover_host: Option<String>,
     /// The cell of a plain single click while log highlighting is on: a release on the same
     /// cell copies the highlighted text there.
     copy_press: Option<GridPoint>,
@@ -534,6 +545,27 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 return Some(Action::request_redraw());
             }
             return None;
+        }
+        // Output or scrolling changed what lies under a resting pointer: the host name there is
+        // looked up again, so no card or menu entry names one that is gone.
+        if let Event::Window(iced::window::Event::RedrawRequested(_)) = event {
+            if state.hover_host.is_none() || cursor.is_levitating() {
+                return None;
+            }
+            let host = match cursor.position_in(bounds) {
+                Some(position) => {
+                    let term = self.term.try_lock_unfair()?;
+                    (!self.owns_mouse_in(Modes::of(&*term), state))
+                        .then(|| self.watched_host_in(&term, position))
+                        .flatten()
+                }
+                None => None,
+            };
+            if host == state.hover_host {
+                return None;
+            }
+            state.hover_host = host.clone();
+            return Some(Action::publish(ViewEvent::HostHover(host)));
         }
         let Event::Mouse(mouse_event) = event else {
             return None;
@@ -649,19 +681,27 @@ impl Program<ViewEvent> for TerminalView<'_> {
                 // program's link up to date (redraw only while one is or was under it), and
                 // the command block whose header shows.
                 // (While the terminal is busy the pointer does not wait for it: the hover stays as it was.)
-                let (over, block, stamp) = match cursor.position_in(bounds) {
+                let (over, block, stamp, host) = match cursor.position_in(bounds) {
                     // Over the block's header (a layer above the canvas): it stays.
-                    None if cursor.is_levitating() => (None, state.hover_block, None),
-                    None => (None, None, None),
+                    None if cursor.is_levitating() => {
+                        (None, state.hover_block, None, state.hover_host.clone())
+                    }
+                    None => (None, None, None, None),
                     Some(position) => match self.term.try_lock_unfair() {
-                        Some(term) => (
-                            self.hyperlink_cell_in(&term, position),
-                            self.block_at_position(&term, position, state.shift),
-                            (!self.owns_mouse_in(Modes::of(&*term), state))
-                                .then(|| self.stamp_under_in(&term, position))
-                                .flatten()
-                                .map(|(row, range, _)| (row, range.start)),
-                        ),
+                        Some(term) => {
+                            let owns = self.owns_mouse_in(Modes::of(&*term), state);
+                            (
+                                self.hyperlink_cell_in(&term, position),
+                                self.block_at_position(&term, position, state.shift),
+                                (!owns)
+                                    .then(|| self.stamp_under_in(&term, position))
+                                    .flatten()
+                                    .map(|(row, range, _)| (row, range.start)),
+                                (!owns)
+                                    .then(|| self.watched_host_in(&term, position))
+                                    .flatten(),
+                            )
+                        }
                         None => return state.ctrl.then(Action::request_redraw),
                     },
                 };
@@ -671,6 +711,10 @@ impl Program<ViewEvent> for TerminalView<'_> {
                     state.hover_block = block;
                     return Some(Action::publish(ViewEvent::BlockHover(block)));
                 }
+                if host != state.hover_host {
+                    state.hover_host = host.clone();
+                    return Some(Action::publish(ViewEvent::HostHover(host)));
+                }
                 if changed || state.ctrl {
                     return Some(Action::request_redraw());
                 }
@@ -678,6 +722,10 @@ impl Program<ViewEvent> for TerminalView<'_> {
             mouse::Event::CursorLeft if state.hover_block.is_some() => {
                 state.hover_block = None;
                 return Some(Action::publish(ViewEvent::BlockHover(None)));
+            }
+            mouse::Event::CursorLeft if state.hover_host.is_some() => {
+                state.hover_host = None;
+                return Some(Action::publish(ViewEvent::HostHover(None)));
             }
             mouse::Event::ButtonPressed(mouse::Button::Middle) if cursor.is_over(bounds) => {
                 return Some(Action::publish(ViewEvent::PastePrimary).and_capture());
@@ -924,6 +972,14 @@ impl Program<ViewEvent> for TerminalView<'_> {
             );
             paint_stamp_pill(&mut frame, &stamp, Some(pointer));
             geometries.push(frame.into_geometry());
+        } else if let Some((_, cards)) = self
+            .host_cards
+            .as_ref()
+            .filter(|(host, _)| state.hover_host.as_ref() == Some(host))
+        {
+            let mut frame = Frame::new(renderer, bounds.size());
+            self.paint_cards(&mut frame, cards, pointer);
+            geometries.push(frame.into_geometry());
         }
         geometries
     }
@@ -957,6 +1013,37 @@ impl Program<ViewEvent> for TerminalView<'_> {
             mouse::Interaction::default()
         }
     }
+}
+
+/// The rows of plugin cards: each card's head (the plugin's title, the card's title) in its
+/// tone, then its lines, masked in presentation mode before they are cut.
+fn card_rows(
+    cards: &[crate::plugin::extend::ShownCard],
+    present: Option<&crate::present::Masker>,
+) -> Vec<(String, Option<crate::plugin::display::Tone>)> {
+    use crate::plugin::extend::{MAX_CARD_LINE, MAX_CARD_TITLE};
+    let shown = |text: &str, max: usize| {
+        let text = match present {
+            Some(masker) => masker.text(text),
+            None => text.to_owned(),
+        };
+        crate::plugin::shown(&text, max)
+    };
+    let mut rows = Vec::new();
+    for shown_card in cards {
+        let card = &shown_card.card;
+        let plugin = shown(&shown_card.plugin, crate::plugin::manifest::MAX_TITLE);
+        let head = if card.title.is_empty() {
+            plugin
+        } else {
+            format!("{plugin} · {}", shown(&card.title, MAX_CARD_TITLE))
+        };
+        rows.push((head, Some(card.tone)));
+        for line in card.lines.iter().filter(|line| !line.is_empty()) {
+            rows.push((shown(line, MAX_CARD_LINE), None));
+        }
+    }
+    rows
 }
 
 impl Modes {
@@ -1398,6 +1485,99 @@ impl TerminalView<'_> {
         let offset = term.grid().display_offset() as i32;
         let (row, column) = self.screen_cell(term, position)?;
         hostlinks::link_or_host_at(term, row as i32 - offset, column, self.host_links)
+    }
+
+    /// The host name under a position in the canvas, without the user, while plugins watch
+    /// for it (`host_watch`; URLs win as for Ctrl+click).
+    fn watched_host_in(&self, term: &Term<Listener>, position: Point) -> Option<String> {
+        if !self.host_watch {
+            return None;
+        }
+        let offset = term.grid().display_offset() as i32;
+        let (row, column) = self.screen_cell(term, position)?;
+        let (_, target) = hostlinks::link_or_host_at(term, row as i32 - offset, column, true)?;
+        let target = target?;
+        Some(match target.rsplit_once('@') {
+            Some((_, host)) => host.to_owned(),
+            None => target,
+        })
+    }
+
+    /// The cards of plugins for the host name under the pointer, stacked at the bottom edge
+    /// of the pane like the link pill: each with the plugin's title in front, as plain text,
+    /// masked in presentation mode before it is cut.
+    fn paint_cards(
+        &self,
+        frame: &mut Frame,
+        cards: &[crate::plugin::extend::ShownCard],
+        pointer: Point,
+    ) {
+        let t = theme::tokens();
+        let (size, margin, pad, _) = pill_metrics();
+        let rows: Vec<(String, iced::Color)> = card_rows(cards, self.present)
+            .into_iter()
+            .map(|(text, tone)| {
+                let color = tone.map_or(t.text, crate::plugin_display::tone_color);
+                (text, color)
+            })
+            .collect();
+        let line = size * 1.3;
+        let room = frame.width() - 2.0 * (margin + pad.width);
+        let width = rows
+            .iter()
+            .map(|(text, _)| ui_text_width(text, size))
+            .fold(0.0, f32::max)
+            .min(room)
+            + 2.0 * pad.width;
+        let height = rows.len() as f32 * line + 2.0 * pad.height;
+        if room < size * 4.0 || height + 2.0 * margin > frame.height() {
+            return;
+        }
+        let on_left = hyperlinks::pill_on_left(
+            pointer.x,
+            pointer.y,
+            frame.width(),
+            frame.height(),
+            width,
+            height,
+        );
+        let origin = Point::new(
+            if on_left {
+                margin
+            } else {
+                frame.width() - margin - width
+            },
+            frame.height() - margin - height,
+        );
+        let path = canvas::Path::rounded_rectangle(
+            origin,
+            Size::new(width, height),
+            theme::dim::radius_button().into(),
+        );
+        frame.fill(&path, t.card);
+        frame.stroke(
+            &path,
+            canvas::Stroke::default()
+                .with_color(t.line)
+                .with_width(theme::dim::border_width()),
+        );
+        for (index, (content, color)) in rows.into_iter().enumerate() {
+            frame.fill_text(Text {
+                content,
+                position: Point::new(
+                    origin.x + pad.width,
+                    origin.y + pad.height + (index as f32 + 0.5) * line,
+                ),
+                max_width: width - 2.0 * pad.width,
+                color,
+                size: Pixels(size),
+                line_height: LineHeight::default(),
+                font: crate::fonts::UI_FONT,
+                align_x: Alignment::Left,
+                align_y: Vertical::Center,
+                shaping: Shaping::Advanced,
+            });
+        }
     }
 
     /// The pill for a host under Ctrl: where the quick connect will be prefilled to.
@@ -2325,6 +2505,31 @@ impl RowPainter {
 mod tests {
     use super::*;
 
+    #[test]
+    fn card_rows_mask_the_plugin_title_too() {
+        use crate::evidence::redact::Category;
+        use crate::plugin::display::Tone;
+        use crate::plugin::extend::{Card, ShownCard};
+        let cards = [ShownCard {
+            plugin: "Alarms 10.0.0.1".into(),
+            card: Card {
+                title: "db 10.0.0.2".into(),
+                lines: vec!["disk 10.0.0.3".into(), String::new()],
+                tone: Tone::Warning,
+            },
+        }];
+        let masker = crate::present::Masker::new(&[Category::Ip], &[], Vec::new(), Vec::new());
+        let rows = card_rows(&cards, Some(&masker));
+        assert_eq!(rows.len(), 2, "an empty line is left out");
+        assert_eq!(rows[0].1, Some(Tone::Warning));
+        assert_eq!(rows[1].1, None);
+        for (text, _) in &rows {
+            assert!(!text.contains("10.0.0"), "{text}");
+        }
+        let plain = card_rows(&cards, None);
+        assert_eq!(plain[0].0, "Alarms 10.0.0.1 · db 10.0.0.2");
+    }
+
     thread_local! {
         /// The texts drawn in this thread while a test records them: (row, column, text).
         static DRAWN: std::cell::RefCell<Option<Vec<(i32, usize, String)>>> =
@@ -2616,8 +2821,20 @@ mod tests {
         session: &Session,
         state: &mut ViewState,
         running: bool,
-        (putty, host_links): (bool, bool),
+        extras: (bool, bool),
         event: mouse::Event,
+        cursor: mouse::Cursor,
+    ) -> Option<(Option<ViewEvent>, bool)> {
+        event_with(session, state, running, extras, Event::Mouse(event), cursor)
+    }
+
+    /// What the canvas does with any event (see [`mouse_event_with`]).
+    fn event_with(
+        session: &Session,
+        state: &mut ViewState,
+        running: bool,
+        (putty, host_links): (bool, bool),
+        event: Event,
         cursor: mouse::Cursor,
     ) -> Option<(Option<ViewEvent>, bool)> {
         let cache = Cache::new();
@@ -2652,8 +2869,11 @@ mod tests {
             loghl: None,
             present: None,
             time_hover: true,
+            // A plugin watching host names (API 4) goes with the Ctrl+click extra here.
+            host_watch: host_links,
+            host_cards: None,
         };
-        let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
+        let action = view.update(state, &event, BOUNDS, cursor)?;
         let (message, _, status) = action.into_inner();
         Some((message, status == iced::event::Status::Captured))
     }
@@ -2725,6 +2945,8 @@ mod tests {
             loghl: Some(lit),
             present: None,
             time_hover: true,
+            host_watch: false,
+            host_cards: None,
         };
         view.update(state, &Event::Mouse(event), BOUNDS, cursor)?
             .into_inner()
@@ -3002,6 +3224,8 @@ mod tests {
             loghl: None,
             present: None,
             time_hover: true,
+            host_watch: false,
+            host_cards: None,
         };
         let renderer = software_renderer();
         DRAWN.with(|drawn| *drawn.borrow_mut() = Some(Vec::new()));
@@ -3095,6 +3319,8 @@ mod tests {
             loghl: None,
             present: None,
             time_hover: true,
+            host_watch: false,
+            host_cards: None,
         };
         let mut st = state();
         st.ctrl = true;
@@ -3190,6 +3416,8 @@ mod tests {
             loghl: None,
             present: None,
             time_hover: true,
+            host_watch: false,
+            host_cards: None,
         };
         let action = view.update(state, &Event::Mouse(event), BOUNDS, cursor)?;
         let (message, redraw, status) = action.into_inner();
@@ -3368,6 +3596,75 @@ mod tests {
             panic!("{result:?}");
         };
         assert_eq!(url, "https://plain.example/x");
+    }
+
+    #[test]
+    fn host_names_under_the_pointer_are_reported_only_while_plugins_watch() {
+        let pane = pane_with("ping root@web01.example.com https://www.example.org/\r\n");
+        let hover = |state: &mut ViewState, watch, x| {
+            mouse_event_with(
+                &pane,
+                state,
+                true,
+                (false, watch),
+                moved(at(x, 10.0)),
+                at(x, 10.0),
+            )
+            .and_then(|(event, _)| match event {
+                Some(ViewEvent::HostHover(host)) => Some(host),
+                _ => None,
+            })
+        };
+        let mut state = super::tests::state();
+        // Without the user, which no plugin gets.
+        assert_eq!(
+            hover(&mut state, true, 105.0),
+            Some(Some("web01.example.com".to_owned()))
+        );
+        // Another position on the same name: nothing new.
+        assert_eq!(hover(&mut state, true, 115.0), None);
+        // A host inside a URL is none.
+        assert_eq!(hover(&mut state, true, 335.0), Some(None));
+        assert_eq!(hover(&mut state, true, 590.0), None);
+        // Nobody watches: nothing is reported.
+        let mut state = super::tests::state();
+        assert_eq!(hover(&mut state, false, 105.0), None);
+    }
+
+    #[test]
+    fn a_host_name_that_output_moves_away_from_a_resting_pointer_is_dropped() {
+        let pane = pane_with("ping web01.example.com\r\n");
+        let mut state = super::tests::state();
+        let frame = |pane: &Session, state: &mut ViewState| {
+            let redraw = Event::Window(iced::window::Event::RedrawRequested(
+                std::time::Instant::now(),
+            ));
+            event_with(pane, state, true, (false, true), redraw, at(65.0, 10.0)).map(
+                |(event, _)| match event {
+                    Some(ViewEvent::HostHover(host)) => host,
+                    other => panic!("{other:?}"),
+                },
+            )
+        };
+        let moved_on = mouse_event_with(
+            &pane,
+            &mut state,
+            true,
+            (false, true),
+            moved(at(65.0, 10.0)),
+            at(65.0, 10.0),
+        );
+        assert!(matches!(
+            moved_on,
+            Some((Some(ViewEvent::HostHover(Some(_))), _))
+        ));
+        // The same picture: nothing new.
+        assert_eq!(frame(&pane, &mut state), None);
+        // Output clears the screen under the resting pointer: the name is gone.
+        let mut parser: Processor<StdSyncHandler> = Processor::new();
+        parser.advance(&mut *pane.term.lock(), b"\x1b[2J\x1b[Hdone\r\n");
+        assert_eq!(frame(&pane, &mut state), Some(None));
+        assert_eq!(frame(&pane, &mut state), None);
     }
 
     #[test]
@@ -3572,6 +3869,8 @@ mod tests {
             loghl: None,
             present,
             time_hover,
+            host_watch: false,
+            host_cards: None,
         };
         let term = session.term.lock();
         let position = Point::new(cell.1 as f32 * 10.0 + 5.0, cell.0 as f32 * 20.0 + 5.0);

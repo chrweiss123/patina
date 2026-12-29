@@ -1,0 +1,22 @@
+# Patina's classification levels and redaction for the AI assistant (see the
+# documentation, "AI assistant"). Level names lowest first.
+levels = true
+names = ["public", "internal", "confidential", "secret"]
+redact = true
+redact_categories = ["ip", "secret", "email"]
+
+[[provider]]
+id = "ollamalab"
+level = "confidential"
+
+[[host]]
+host = "db-1.example.org"
+level = "secret"
+
+[[group]]
+name = "DNS live"
+level = "internal"
+
+[[workspace]]
+name = "Lab west"
+level = "confidential"
