@@ -159,7 +159,11 @@ fn restores_control(action: &Action) -> bool {
 /// `folder` and `object`. What fails this is damaged: [`Team::open`] serves no such file and a
 /// backup leaves it out (so that every backup can be restored), both with a warning.
 /// The size cap is checked by the reader ([`crate::config::MAX_OBJECT_BYTES_CAP`]).
-pub fn stored_envelope(folder: &FolderId, object: &ObjectId, bytes: &[u8]) -> Option<Envelope> {
+pub(crate) fn stored_envelope(
+    folder: &FolderId,
+    object: &ObjectId,
+    bytes: &[u8],
+) -> Option<Envelope> {
     Envelope::decode(bytes)
         .ok()
         .filter(|e| e.folder == *folder && e.object == *object)

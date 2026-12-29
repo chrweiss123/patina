@@ -749,7 +749,7 @@ mod tests {
 
     /// The stored bytes of a real envelope (sealed and signed by a throwaway key) of exactly
     /// `folder` and `object`, as `Team::open` serves and a backup takes them.
-    pub(crate) fn sealed(folder: teamstore::Id, object: teamstore::Id, body: &[u8]) -> Vec<u8> {
+    fn sealed(folder: teamstore::Id, object: teamstore::Id, body: &[u8]) -> Vec<u8> {
         use patina_link::team::crypto::{Envelope, FolderKey, Kind, Plaintext};
         let plain = Plaintext {
             kind: Kind::Snippet,
@@ -922,18 +922,27 @@ mod tests {
             target.join(crate::identity::IDENTITY_FILE),
         )
         .unwrap();
-        // The objects: 3, 3 and 5000 bytes; two in folder 1.
+        // The objects: two small ones in folder 1, one larger in folder 2.
+        let team = TeamStore::open(&state).unwrap();
+        let sizes: Vec<u64> = [[1; 16], [2; 16]]
+            .iter()
+            .flat_map(|f| team.list(f).unwrap())
+            .map(|(_, size)| size)
+            .collect();
+        let largest = *sizes.iter().max().unwrap();
+        let total: u64 = sizes.iter().sum();
+        let largest = usize::try_from(largest).unwrap();
         for (limits, what) in [
             (
                 Storage {
-                    max_object_bytes: 4999,
+                    max_object_bytes: largest - 1,
                     ..Storage::default()
                 },
                 "max_object_bytes",
             ),
             (
                 Storage {
-                    max_total_bytes: 5005,
+                    max_total_bytes: total - 1,
                     ..Storage::default()
                 },
                 "max_total_bytes",
@@ -951,8 +960,8 @@ mod tests {
             assert!(TeamStore::open(&target).unwrap().is_empty().unwrap());
         }
         let exact = Storage {
-            max_object_bytes: 5000,
-            max_total_bytes: 5006,
+            max_object_bytes: largest,
+            max_total_bytes: total,
             max_objects_per_folder: 2,
             ..Storage::default()
         };
