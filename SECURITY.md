@@ -24,6 +24,10 @@ beta and release candidate versions (`X.Y.Z-alpha.N`, `-beta.N`, `-rc.N`) are
 not releases: they are for testing. An installed pre-release of 2.0 is
 offered 2.0.0 by the update check: update to 2.0.x.
 
+Patina 2.3 and patina-relay 2.3 speak relay protocol 2, which is not
+compatible with 2.0–2.2: relays and clients of those versions are refused
+both ways. Update Patina and the relay together.
+
 ## Reporting a vulnerability
 
 Please report vulnerabilities privately through GitHub: open the
@@ -1548,6 +1552,109 @@ the network.
   device) or put another key in; with the policy's `require_security_key`
   some key is still needed.
 
+## Relay management and sharing (2.3)
+
+With the one-time admin code a relay gets a team: devices are approved,
+blocked or given roles, rights and features, and members share snippets and
+runbooks in end-to-end encrypted folders on the relay
+([relay](docs/relay.md), [protocol](docs/protocol.md#relay-management-and-shared-storage)).
+A member is a device's access key at that relay; no device identity reaches
+the relay. Every change is an entry in a signed, append-only team log that the
+relay and every Patina client check with the same rules.
+
+### Threat model of the team
+
+- **The relay operator sees** folder ids and the shape of the folder tree,
+  member verifiers (hashes of access keys), the display names of approved
+  devices and of invitations, roles, rights, features and settings, object ids,
+  versions, padded sizes and times of every change, traffic volume and timing,
+  and IP addresses while devices are connected. **It does not see** folder or
+  object names, contents, folder keys, storage keys or any plaintext.
+- **The operator can** withhold log entries or objects, serve an older version
+  of a single object, drop traffic and deny service. It can issue an admin
+  code (`patina-relay admin-code`) and make a device of its own Admin: the log
+  shows such an admin as `admin-by-code`, so every member sees it, and Patina
+  never hands folder keys to such an admin automatically (a member decides).
+  It can show a client that has never connected another branch of the log
+  (trust on first use); a client that knows the log refuses a rollback or a
+  fork, because it pins the first entry and the newest head it verified.
+- **The operator cannot** forge a member's action, read shared content, get a
+  folder key unless a member wraps one for it, or change the history a client
+  has seen without that client noticing.
+- **A member that turns malicious** can do only what its role, rights and
+  features allow; the same rules run on the relay and in every client, so an
+  entry that breaks them is refused on both sides. Nobody grants more than
+  they hold, the last Admin cannot be demoted, blocked or removed, and only
+  Admins change the rights of someone who already manages that level.
+- **A removed or blocked member** is refused by the relay at once (open
+  connections end within two seconds) and gets no key of a later epoch.
+
+### How the team is protected
+
+- **Signed hash chain.** Each entry carries the SHA-384 of the one before. The
+  member signs it with its access key, committing to the head it saw, and the
+  relay countersigns it with its identity key; both are hybrid signatures
+  (Ed25519 + ML-DSA-87, both must verify). The relay verifies the whole log
+  when it starts and does not start on a damaged one; every client verifies
+  the whole log with the same `State::apply` and pins the first entry and the
+  newest head per relay. The relay accepts an entry only from the
+  connection's own access key and within ±600 s of its clock.
+- **Folder keys.** 32 random bytes per folder and epoch, wrapped for each
+  reader's storage key (a fresh key per relay, its secret in the device's
+  keyring) with the hybrid KEM (ML-KEM-1024 + FrodoKEM-1344 + X25519) and
+  HKDF-SHA-512 bound to the relay, folder, epoch and recipient.
+- **Objects and names.** XChaCha20-Poly1305 with a random 192-bit nonce per
+  encryption and per-folder keys from HKDF-SHA-512; the associated data binds
+  folder, object, version, epoch and writer, and the writer signs the whole
+  envelope with its access key. Folder names are padded to 64 bytes and
+  contents to multiples of 256 bytes. Clients open an object only if its
+  writer is Active with write access now and held that epoch's key.
+- **Epochs and rekey.** When a member who held a folder's key loses read
+  access (removed, blocked, demoted, rights changed), the relay refuses writes
+  to that folder until a manager hands a new random key (the next epoch) to
+  the remaining readers.
+- **Admin code.** 25 Crockford base32 characters (125 random bits), shown
+  once, used once; the relay stores only its SHA-384 hash and compares in
+  constant time. Wrong codes go through the brake of failed attempts.
+  Invitations made in Patina keep only the code's hash on the relay, like
+  `patina-relay invite`.
+- **Limits.** Appends are rate limited per member (a burst of 600, then 10
+  per second), the log is capped at 256 MiB, the approval queue at 1000 keys,
+  and shared storage has quotas (`[storage]`: object size, total, objects per
+  folder). Entries, requests and replies are decoded strictly with size caps
+  and are fuzzed.
+- **Operator tools.** The command line reads the team only (`team status`,
+  `team log --verify`, `team pending`); the only way it changes the team is a
+  new admin code. `backup` leaves out the identity key, and `restore` verifies
+  the backup's log against the relay's identity key before it changes
+  anything.
+
+### Accepted limits of the team
+
+- **What a member already had stays with it.** A removed or blocked member
+  keeps the old local copies it downloaded or decrypted and the keys of old
+  epochs; a rekey protects only what is written afterwards.
+- **Names are visible to the operator.** The display names of approved
+  devices and of invitations are in the log in clear text: choose names that
+  reveal nothing you want to hide from the operator.
+- **Withholding.** The relay can withhold entries or objects and serve an
+  older version of a single object; clients see the versions, not what is
+  missing.
+- **Remote access or live sharing.** Both are end to end, so the relay cannot
+  tell them apart: it lets a member forward with either feature, and Patina
+  clients keep the two apart.
+- **`approval_required = false`** is recorded in the log, but the relay still
+  queues new devices: only a member can sign an approval.
+- **A full log.** An Active member can fill the 256 MiB log with valid
+  entries within some ten minutes despite the rate limit; then no change,
+  including a block, can be appended. The log never shrinks.
+- **Backups and restore.** A backup is checked against damage, not signed:
+  `restore` verifies its team log against the identity key, but not
+  `store.json` (invitations and access keys), so keep backups as safe as the
+  state folder. `restore` does not notice a running relay: stop it first.
+- **XChaCha subkey.** libcrux's XChaCha20-Poly1305 does not wipe the HChaCha
+  subkey it derives on the stack (a library limitation).
+
 ## Other protections
 
 See also the [Security](docs/security.md) page of the documentation.
@@ -1763,6 +1870,9 @@ See also the [Security](docs/security.md) page of the documentation.
 - A relay and the network see the sizes and timing of remote access and
   live sharing (frames are not padded); a relay can drop frames. Register
   several relays to route around one.
+- In a relay team, a removed member keeps what it already downloaded, and
+  the operator sees device names and the folder tree (see "Accepted limits
+  of the team").
 - GitHub turns off the nightly CI run after 60 days without activity
   in the repository; new advisories then only show up with the next change.
 
