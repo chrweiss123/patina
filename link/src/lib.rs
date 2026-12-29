@@ -14,6 +14,8 @@
 //! - [`pairing`]: one-time code / QR, CPace, short authentication string.
 //! - [`frame`], [`relay`]: end-to-end frames and the device ↔ relay protocol.
 //! - [`grants`]: trust levels, rights and their control messages.
+//! - [`team`]: relay management (signed team log, roles, rights) and the end-to-end
+//!   encrypted shared storage.
 //!
 //! The specification is `docs/protocol.md` in the repository.
 
@@ -35,6 +37,7 @@ pub mod session;
 pub mod sign;
 pub mod suite;
 mod symmetric;
+pub mod team;
 mod wire;
 
 pub use error::{Error, Result};
