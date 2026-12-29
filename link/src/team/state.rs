@@ -1328,11 +1328,11 @@ impl State {
         // holds the key only from an epoch it or another non-counting member started (the
         // operator, a member never confirmed here) wrote outside its access.
         let lost = f.lost.get(&env.writer);
-        if !f
+        let counts = f
             .counted_keys
             .get(&(env.epoch, env.writer))
-            .is_some_and(|at| lost.is_none_or(|l| at > l))
-        {
+            .is_some_and(|at| lost.is_none_or(|l| at > l));
+        if !counts {
             return Err(TeamError::BadEpoch);
         }
         self.member_key(&env.writer).ok_or(TeamError::UnknownMember)
