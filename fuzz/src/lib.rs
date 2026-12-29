@@ -169,6 +169,9 @@ mod patina {
     pub mod schemes;
     pub mod search;
     pub mod search_index;
+    // The KDBX reader and the providers that need no keyring (`secret_service` is left out
+    // under `cfg(fuzzing)`: it needs the D-Bus keyring).
+    pub mod secret_providers;
     pub mod selection_text;
     pub mod semsearch;
     pub mod serial;
@@ -250,6 +253,7 @@ mod export;
 mod files;
 mod images;
 mod input;
+mod kdbx_files;
 mod ioc_lists;
 mod keyboard;
 mod library_files;
@@ -315,6 +319,7 @@ pub use shell_messages::shell_messages;
 pub use stream::terminal;
 pub use table_view::table_parser;
 pub use team::{team_entry, team_wire};
+pub use kdbx_files::kdbx;
 pub use times::{timestamp, tzif};
 pub use tmux::tmux_control;
 pub use tunnel_files::tunnels_toml;

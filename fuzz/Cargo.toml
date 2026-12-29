@@ -61,6 +61,10 @@ patina-relay = { path = "../relay", default-features = false }
 # The pairing code as a QR code and wiped secrets (remote/devices/), as in Patina.
 qrcode = { version = "0.14.1", default-features = false }
 zeroize = "1.9.2"
+# The KDBX reader of the read-only secret providers (secret_providers/kdbx/), as in Patina.
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "zeroize"] }
+chacha20 = { version = "0.9.1", default-features = false, features = ["zeroize"] }
+quick-xml = { version = "0.41.0", default-features = false }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
@@ -547,6 +551,13 @@ bench = false
 [[bin]]
 name = "tzif"
 path = "fuzz_targets/tzif.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "kdbx"
+path = "fuzz_targets/kdbx.rs"
 test = false
 doc = false
 bench = false

@@ -232,6 +232,11 @@ fn tzif() {
 }
 
 #[test]
+fn kdbx() {
+    run("kdbx", patina_fuzz::kdbx);
+}
+
+#[test]
 fn instance() {
     run("instance", patina_fuzz::instance_request);
 }
