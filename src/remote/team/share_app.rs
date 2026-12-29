@@ -316,13 +316,6 @@ impl App {
             .relay
             .trust
             .retain(|name, _| names.contains(name));
-        if self.settings_dialog.is_none() {
-            return;
-        }
-        let trust: BTreeMap<String, TrustSet> = names
-            .iter()
-            .filter_map(|n| self.relay_trust(n).map(|t| (n.clone(), t)))
-            .collect();
         let Some(dialog) = &mut self.settings_dialog else {
             return;
         };
@@ -363,11 +356,9 @@ impl App {
                 library.map(|l| l.new_devices.clone()).unwrap_or_default(),
             );
             rows.push(RelayRow {
-                trust: trust
-                    .get(&name)
-                    .cloned()
-                    .or_else(|| library.map(|l| l.trust.clone()))
-                    .unwrap_or_default(),
+                // The set the library's banners were made with, so both agree (Sync brings
+                // them up to date).
+                trust: library.map(|l| l.trust.clone()).unwrap_or_default(),
                 new_devices,
                 first_steps: library.is_some_and(|l| l.pair_hint && l.admin),
                 busy: slot.is_some_and(|s| s.busy),
