@@ -47,8 +47,12 @@ impl Pending {
         }
     }
 
-    /// The host of the target for display (punycode for internationalised names).
+    /// The host of the target for display (punycode for internationalised names); for a
+    /// `mailto:` link the domains of its addresses.
     pub fn host(&self) -> String {
+        if crate::links::classify(&self.uri) == Ok(crate::links::Kind::Mail) {
+            return crate::hyperlinks::mail_hosts_shown(&self.uri);
+        }
         let host = urlhost::split(&self.uri).host;
         let shown = urlhost::ascii_host(host).unwrap_or_else(|| urlhost::printable(host));
         urlhost::printable(&shown)
@@ -56,13 +60,14 @@ impl Pending {
 
     /// The target for display. A web link: the host (in its ASCII form) is always whole, user
     /// information is shown as `…@`, the path is shortened in the middle. Any other target
-    /// (`file://`, `ssh:`, …, at most 2048 characters): whole, made printable, as it has no
-    /// host to keep and a cut could hide the part that matters.
+    /// (`mailto:`, `file://`, `ssh:`, …, at most 2048 characters): whole, made printable, mail
+    /// domains in their ASCII form, as it has no host to keep and a cut could hide the part
+    /// that matters.
     pub fn target(&self) -> String {
         if crate::links::classify(&self.uri) == Ok(crate::links::Kind::Web) {
             crate::hyperlinks::pill_text(&self.uri, TARGET_CHARS)
         } else {
-            urlhost::printable(&self.uri)
+            crate::hyperlinks::target_shown(&self.uri)
         }
     }
 
@@ -274,6 +279,31 @@ mod tests {
             !question(&pending).contains('а'),
             "the look-alike letters are not shown"
         );
+    }
+
+    #[test]
+    fn a_mail_link_names_its_domains_in_ascii() {
+        let spoof = Pending::new(
+            "support@yourbank.com",
+            "mailto:support@evil.example",
+            Why::TextDiffers,
+        );
+        assert_eq!(
+            question(&spoof),
+            "This link shows “support@yourbank.com” but leads to evil.example. Open anyway?"
+        );
+        let idn = Pending::new("Contact us", "mailto:help@p\u{430}ypal.com", Why::IdnHost);
+        assert_eq!(idn.host(), "xn--pypal-4ve.com");
+        assert_eq!(idn.target(), "mailto:help@xn--pypal-4ve.com");
+        assert!(question(&idn).contains("xn--pypal-4ve.com"));
+        assert!(!question(&idn).contains('\u{430}') && !idn.target().contains('\u{430}'));
+        let two = Pending::new(
+            "a@x.example",
+            "mailto:a@x.example,b@y.example",
+            Why::TextDiffers,
+        );
+        assert_eq!(two.host(), "x.example, y.example");
+        let _ = dialog(&idn, 1.0, None);
     }
 
     #[test]

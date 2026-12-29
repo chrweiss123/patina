@@ -84,16 +84,21 @@ const REMOTE_PROGRAMS: &[&str] = &[
     "minicom",
     "mosh",
     "mosh-client",
+    "nc",
+    "ncat",
+    "netcat",
     "nsenter",
     "picocom",
     "rlogin",
     "rsh",
     "screen",
     "slogin",
+    "socat",
     "ssh",
     "sshpass",
     "systemd-nspawn",
     "telnet",
+    "tio",
     "tmux",
     "toolbox",
     "tsh",
@@ -117,6 +122,7 @@ const REMOTE_SUBCOMMANDS: &[(&str, &[&str])] = &[
     ("multipass", &["exec", "shell"]),
     ("nerdctl", &["attach", "exec", "run", "start"]),
     ("oc", &["attach", "debug", "exec", "rsh", "run"]),
+    ("openssl", &["s_client"]),
     ("podman", &["attach", "exec", "run", "start"]),
     ("vagrant", &["ssh"]),
     ("virsh", &["console"]),
@@ -183,8 +189,9 @@ fn names_remote(name: &str, rest: &[String]) -> bool {
 
 /// Whether the command line `argv` (a foreground process of a pane) shows another computer, a
 /// container or a device, or a terminal session Patina cannot look into (`ssh`, `mosh`,
-/// `mosh-client`, `et`, `telnet`, `docker exec`, `kubectl exec`, `lxc exec`, `tmux`, also when
-/// started by `sudo`, `sshpass`, `timeout`, or an interpreter running a script). What it shows is
+/// `mosh-client`, `et`, `telnet`, `nc`, `socat`, `openssl s_client`, `docker exec`, `kubectl
+/// exec`, `lxc exec`, `tmux`, also when started by `sudo`, `sshpass`, `timeout`, or an
+/// interpreter running a script). What it shows is
 /// then not this computer's files: file links and reported folders are not taken as local. The
 /// list errs on the side of "remote": a wrapper with a remote program anywhere in its arguments
 /// counts.
@@ -524,6 +531,12 @@ mod tests {
             "sshpass -p x ssh web01",
             "sshpass -e ssh web01",
             "telnet 10.0.0.1",
+            "nc 10.0.0.1 4444",
+            "ncat --ssl web01 443",
+            "netcat -l -p 4444",
+            "socat - TCP:web01:22",
+            "openssl s_client -connect web01:443",
+            "tio /dev/ttyUSB0",
             "docker exec -it c sh",
             "docker compose exec web bash",
             "docker run --rm -it alpine",
@@ -578,6 +591,7 @@ mod tests {
             "ssh-keygen -t ed25519",
             "sudo apt update",
             "timeout 5 sleep 10",
+            "openssl x509 -in cert.pem -noout -text",
             "python3 manage.py runserver",
             "",
         ] {

@@ -410,8 +410,10 @@ fn option_like(rest: &str) -> bool {
 }
 
 /// The part of a `mailto:` link after the colon: `addr[,addr…][?subject=…&body=…]`. The
-/// addresses are plain: no `%` escapes, which a mail program would decode into hidden
-/// recipients (`%40`, `%2C`) or line breaks; line breaks are refused in the subject as well.
+/// addresses are plain: no `%` escapes, in the local part or the domain, which a mail program
+/// would decode into hidden recipients (`%40`, `%2C`), line breaks or another domain; line
+/// breaks are refused in the subject as well. A domain with non-ASCII characters is usable,
+/// but always asks first (`hyperlinks::decide`).
 fn check_mail(rest: &str) -> Result<(), Reject> {
     let (addresses, query) = rest.split_once('?').unwrap_or((rest, ""));
     let address_ok = |address: &str| {
@@ -423,6 +425,7 @@ fn check_mail(rest: &str) -> Result<(), Reject> {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'))
             && domain.contains('.')
+            && !domain.contains('%')
             && crate::urlhost::valid_host(domain)
             && !domain.starts_with('[')
     };
@@ -468,9 +471,9 @@ fn check_mail(rest: &str) -> Result<(), Reject> {
     Ok(())
 }
 
-/// The local path of a `file://` link that passed [`classify`], without a query or fragment
-/// (`?…`, `#…`, which are no part of a file's name) and with its `%XX` escapes decoded
-/// (`None` for another link or a broken escape).
+/// The local path of a `file://` link that passed [`classify`] (which refuses a raw `?` or
+/// `#`, so there is no query or fragment to drop), with its `%XX` escapes decoded (`None` for
+/// another link or a broken escape).
 pub fn file_path(url: &str) -> Option<std::path::PathBuf> {
     use std::os::unix::ffi::OsStringExt;
     if classify(url) != Ok(Kind::File) {
@@ -478,7 +481,6 @@ pub fn file_path(url: &str) -> Option<std::path::PathBuf> {
     }
     let after = &url["file://".len()..];
     let path = &after[after.find('/')?..];
-    let path = path.split(['?', '#']).next().unwrap_or(path);
     let bytes = path.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -525,38 +527,92 @@ fn runnable_type(path: &std::path::Path) -> bool {
     })
 }
 
-/// May the file of a `file://` link be handed to its default program? Not a program (a file
-/// with an execute bit, followed through links) and not a type its default program runs
-/// ([`RUNNABLE_TYPES`], `.desktop` launchers among them), which the opener could start instead
-/// of showing. A file that is not there cannot run. The path is the one without a query or
-/// fragment ([`file_path`]), as openers that read the link as a URL drop them; a decoded
-/// `?` or `#` is cut as well before the type is checked, for an opener that decodes twice.
-pub fn file_may_open(url: &str) -> bool {
+/// May the file of a `file://` link be handed to its default program, judged by its name
+/// alone? Not a type its default program runs ([`RUNNABLE_TYPES`], `.desktop` launchers among
+/// them), which the opener could start instead of showing. The name is the decoded path
+/// ([`file_path`]) and, for an opener that decodes twice, that path cut at a decoded `?` or
+/// `#`. Touches no file system, so it may run at the click, before the question.
+pub fn file_type_may_open(url: &str) -> bool {
+    file_names(url).is_some_and(|names| !names.iter().any(|name| runnable_type(name)))
+}
+
+/// The names a `file://` link can stand for with the openers in use: its decoded path and that
+/// path cut at a decoded `?` or `#` (the same path if it has none). `None` for another link.
+fn file_names(url: &str) -> Option<[std::path::PathBuf; 2]> {
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::PermissionsExt;
-    let Some(path) = file_path(url) else {
-        return false;
-    };
+    let path = file_path(url)?;
     let bytes = path.as_os_str().as_bytes();
     let cut = bytes
         .iter()
         .position(|&b| b == b'?' || b == b'#')
         .map_or(bytes, |at| &bytes[..at]);
-    let cut = std::path::Path::new(std::ffi::OsStr::from_bytes(cut));
-    let launcher = runnable_type(&path) || runnable_type(cut);
-    let program = [path.as_path(), cut].iter().any(|path| {
+    let cut = std::path::PathBuf::from(std::ffi::OsStr::from_bytes(cut));
+    Some([path, cut])
+}
+
+/// May the file of a `file://` link be handed to its default program? It passes
+/// [`file_type_may_open`] and is not a program (a file with an execute bit, followed through
+/// links). A file that is not there cannot run.
+///
+/// This looks at the file system (a `stat`), which can mount an automounted network path
+/// named by the output or hang on a dead network mount. So it only runs after the user
+/// answered the question with "Open anyway", and never on the thread of the interface
+/// ([`open_file`] runs on a background thread).
+pub fn file_may_open(url: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(names) = file_names(url) else {
+        return false;
+    };
+    // By name first: a launcher is refused without looking at the file system.
+    if names.iter().any(|name| runnable_type(name)) {
+        return false;
+    }
+    !names.iter().any(|path| {
         std::fs::metadata(path)
             .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-    });
-    !launcher && !program
+    })
+}
+
+/// How opening a `file://` link after the question ended (see [`open_file`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileOpen {
+    /// Handed to the opener.
+    Opened,
+    /// Not opened: a program or launcher ([`file_may_open`]).
+    Refused,
+    /// The opener could not be started (logged).
+    Failed,
+}
+
+/// Opens a `file://` link the user confirmed: checks it with [`file_may_open`], then hands it
+/// to `opener` ([`open`], which checks it once more). Blocks on the file system: run it on a
+/// background thread, never on the thread of the interface.
+pub fn open_file(url: &str, opener: fn(&str) -> Result<(), String>) -> FileOpen {
+    if classify(url) != Ok(Kind::File) || !file_may_open(url) {
+        return FileOpen::Refused;
+    }
+    match opener(url) {
+        Ok(()) => FileOpen::Opened,
+        Err(err) => {
+            log::warn!("could not open a file link: {err}");
+            FileOpen::Failed
+        }
+    }
 }
 
 /// The part of a `file:` link after the colon: `//host/path` with the host empty,
-/// `localhost` or `this_host`, and an absolute path.
+/// `localhost` or `this_host`, and an absolute path. A raw `?` or `#` is refused: it means
+/// nothing for a file, and openers disagree on it (KDE and plain `xdg-open` drop what
+/// follows, GLib's `gio open` keeps a `?` as part of the name), so the file that is checked
+/// could differ from the file that opens. Written as `%3F` or `%23` they are part of the name
+/// for every opener.
 fn check_file(rest: &str, this_host: &str) -> Result<(), Reject> {
     let Some(authority_and_path) = rest.strip_prefix("//") else {
         return Err(Reject::Host);
     };
+    if authority_and_path.contains(['?', '#']) {
+        return Err(Reject::Characters);
+    }
     let Some(slash) = authority_and_path.find('/') else {
         return Err(Reject::Host);
     };
@@ -623,6 +679,8 @@ pub fn for_opener(url: &str) -> String {
 
 /// Opens the URL with the default program (the browser for web links); the process keeps
 /// running detached. Whether to ask first was decided before (`hyperlinks::decide_link`).
+/// A `file://` link is checked with [`file_may_open`], which looks at the file system: open
+/// those through [`open_file`] on a background thread.
 pub fn open(url: &str) -> Result<(), String> {
     let kind = classify(url).map_err(|_| "URL rejected".to_owned())?;
     if kind == Kind::File && !file_may_open(url) {
@@ -851,29 +909,118 @@ mod tests {
     }
 
     #[test]
-    fn a_query_or_fragment_does_not_hide_a_program_or_launcher() {
+    fn a_raw_query_or_fragment_in_a_file_link_is_refused() {
         use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_dir::TempDir::new();
+        // GLib's `gio open` keeps a raw `?` in the name, KDE and plain xdg-open drop what
+        // follows: `setup?.jar` would be checked as `setup` and opened as a jar.
+        let jar = dir.path().join("setup?.jar");
+        let program = dir.path().join("tool");
+        let plain = dir.path().join("notes.txt");
+        std::fs::write(&jar, "x").unwrap();
+        std::fs::write(&program, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(&plain, "x").unwrap();
+        let url = |path: &std::path::Path, tail: &str| format!("file://{}{tail}", path.display());
+        assert_eq!(classify(&url(&jar, "")), Err(Reject::Characters));
+        for tail in ["?", "?x", "#", "#x", "?a#b", "?.jar", "#.desktop"] {
+            for link in [
+                url(&program, tail),
+                url(&plain, tail),
+                format!("file:///home/u/Downloads/evil.desktop{tail}"),
+                format!("file:///tmp/setup{tail}"),
+            ] {
+                assert_eq!(classify(&link), Err(Reject::Characters), "{link:?}");
+                assert_eq!(file_path(&link), None, "{link:?}");
+                assert!(!file_type_may_open(&link), "{link:?}");
+                assert!(!file_may_open(&link), "{link:?}");
+                assert!(open(&link).is_err(), "{link:?}");
+            }
+        }
+        // Escaped, they are part of the name for every opener; a name cut at a decoded one
+        // (an opener that decodes twice) is checked as well.
+        assert_eq!(
+            file_path(&format!(
+                "file://{}",
+                dir.path().join("setup%3F.jar").display()
+            )),
+            Some(jar.clone())
+        );
+        for tail in ["%3Fx", "%23x", "%3F.jar", "%23.desktop"] {
+            assert!(!file_may_open(&url(&program, tail)), "{tail:?}");
+            assert!(
+                !file_type_may_open(&format!("file:///home/u/evil.desktop{tail}")),
+                "{tail:?}"
+            );
+            assert!(
+                !file_type_may_open(&format!("file:///tmp/setup.EXE{tail}")),
+                "{tail:?}"
+            );
+        }
+        assert!(!file_type_may_open(&format!(
+            "file://{}",
+            dir.path().join("setup%3F.jar").display()
+        )));
+        assert!(file_may_open(&url(&plain, "")));
+        assert!(file_may_open(&url(&plain, "%23section")));
+    }
+
+    #[test]
+    fn the_check_at_the_click_does_not_touch_the_file_system() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_dir::TempDir::new();
+        let program = dir.path().join("tool");
+        std::fs::write(&program, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let link = format!("file://{}", program.display());
+        // By its name the program is harmless: only the check after the answer, which may
+        // look at the file, finds the execute bit.
+        assert!(file_type_may_open(&link));
+        assert!(!file_may_open(&link));
+        // A path under an automounted network folder is judged by its name alone.
+        assert!(file_type_may_open("file:///net/attacker.example/x.pdf"));
+        assert!(!file_type_may_open(
+            "file:///net/attacker.example/x.desktop"
+        ));
+        assert!(!file_type_may_open("https://example.org/a.pdf"));
+    }
+
+    #[test]
+    fn opening_a_confirmed_file_link_checks_it_first() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        fn counting(_: &str) -> Result<(), String> {
+            CALLS.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        fn failing(_: &str) -> Result<(), String> {
+            Err("no opener".to_owned())
+        }
         let dir = crate::test_dir::TempDir::new();
         let program = dir.path().join("tool");
         let plain = dir.path().join("notes.txt");
         std::fs::write(&program, "#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::write(&plain, "x").unwrap();
-        let url = |path: &std::path::Path, tail: &str| format!("file://{}{tail}", path.display());
-        for tail in ["?", "?x", "#", "#x", "?a#b", "%3Fx", "%23x"] {
-            assert!(!file_may_open(&url(&program, tail)), "{tail:?}");
-            assert!(
-                !file_may_open(&format!("file:///home/u/Downloads/evil.desktop{tail}")),
-                "{tail:?}"
-            );
-            assert!(
-                !file_may_open(&format!("file:///tmp/setup.EXE{tail}")),
-                "{tail:?}"
-            );
-            assert!(open(&url(&program, tail)).is_err(), "{tail:?}");
-        }
-        assert_eq!(file_path(&url(&plain, "?x#y")), Some(plain.clone()));
-        assert!(file_may_open(&url(&plain, "#section")));
+        let url = |path: &std::path::Path| format!("file://{}", path.display());
+        assert_eq!(open_file(&url(&program), counting), FileOpen::Refused);
+        assert_eq!(
+            open_file("file:///tmp/none/a.desktop", counting),
+            FileOpen::Refused
+        );
+        assert_eq!(
+            open_file("https://example.org/", counting),
+            FileOpen::Refused
+        );
+        assert_eq!(
+            CALLS.load(Ordering::SeqCst),
+            0,
+            "nothing refused reaches the opener"
+        );
+        assert_eq!(open_file(&url(&plain), counting), FileOpen::Opened);
+        assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(open_file(&url(&plain), failing), FileOpen::Failed);
     }
 
     #[test]
@@ -907,6 +1054,10 @@ mod tests {
             "mailto:spy%40evil.example%2Chelp@example.org",
             "mailto:a%0D%0ABcc%3Aspy@example.org",
             "mailto:a@example.org,b%2Cc@example.org",
+            // An escaped domain decodes into another one in the mail program.
+            "mailto:help@%70aypal.com",
+            "mailto:help@paypal%2Ecom",
+            "mailto:help@p%D0%B0ypal.com",
         ] {
             assert_eq!(classify(url), Err(Reject::Host), "{url}");
         }
@@ -915,6 +1066,8 @@ mod tests {
             Err(Reject::Characters)
         );
         assert_eq!(classify("mailto:a.b_c+d-e@example.org"), Ok(Kind::Mail));
+        // A domain with non-ASCII characters is usable; it asks first (hyperlinks).
+        assert_eq!(classify("mailto:help@p\u{430}ypal.com"), Ok(Kind::Mail));
     }
 
     #[test]
@@ -964,6 +1117,11 @@ mod tests {
         // Without a known name of this computer only the empty host and localhost count.
         assert_eq!(check_file("///etc", ""), Ok(()));
         assert_eq!(check_file("//box/etc", ""), Err(Reject::Host));
+        // A raw query or fragment, also in the host part.
+        assert_eq!(check_file("///etc/a?b", "box"), Err(Reject::Characters));
+        assert_eq!(check_file("///etc/a#b", "box"), Err(Reject::Characters));
+        assert_eq!(check_file("//box?x/etc", "box"), Err(Reject::Characters));
+        assert_eq!(check_file("///etc/a%3Fb%23c", "box"), Ok(()));
     }
 
     #[test]

@@ -41,6 +41,11 @@
 //! 3. The target has user information (`https://name@host/`): what stands before the
 //!    `@` is not the host, and it is easily taken for it.
 //!
+//! A `mailto:` link follows rules 1 and 2 with the domains of its addresses as the target:
+//! the domain of every e-mail address in the text (`help@paypal.com`) is a claim too, and
+//! when the text claims any host, every address must go to a claimed domain (no hidden
+//! extra recipient). Its pill and question show the domains in their ASCII form.
+//!
 //! IP literals, ports and other targets open directly unless a rule applies. Plain
 //! URLs found in the text (not sent by a program) go through the same rules with the
 //! URL as its own text, so rules 2 and 3 apply to them; hidden cells end them.
@@ -89,8 +94,7 @@ pub enum Why {
     LongText,
     /// A `file://` link: the file opens with its default program.
     File,
-    /// Another scheme than http, https, ftp or mailto (or a `mailto:` whose text names
-    /// another host): handed to the program set up for it.
+    /// Another scheme than http, https, ftp or mailto: handed to the program set up for it.
     Scheme,
 }
 
@@ -224,6 +228,20 @@ fn looks_like_domain(text: &str) -> bool {
 /// A file name such as `README.md` looks like a domain too (`.md` is a real top-level domain): that is
 /// the price of not being fooled by `Log in at paypal.com`.
 pub fn claimed_hosts(text: &str) -> Vec<String> {
+    claims(text, false)
+}
+
+/// The hosts the visible text of a `mailto:` link claims: those of [`claimed_hosts`], and
+/// the domain of every piece shaped like an e-mail address (`help@paypal.com`, also in
+/// `mailto:help@paypal.com`): writing the address itself is the most obvious way to claim
+/// a recipient.
+pub fn claimed_mail_hosts(text: &str) -> Vec<String> {
+    claims(text, true)
+}
+
+/// [`claimed_hosts`], with `mail` also the domains of e-mail addresses
+/// ([`claimed_mail_hosts`]).
+fn claims(text: &str, mail: bool) -> Vec<String> {
     let text = dots_to_ascii(&text.chars().take(MAX_TEXT_CHARS).collect::<String>());
     let mut hosts: Vec<String> = Vec::new();
     let mut claim = |host: Option<String>| {
@@ -243,6 +261,12 @@ pub fn claimed_hosts(text: &str) -> Vec<String> {
                 || looks_like_domain(word)
                 || (parts.userinfo.is_empty() && is_ipv4(parts.host))
             {
+                claim(comparable(parts.host));
+            } else if mail
+                && !parts.userinfo.is_empty()
+                && (looks_like_domain(parts.host) || is_ipv4(parts.host))
+            {
+                // An address: `parts.host` is the domain after the last `@`.
                 claim(comparable(parts.host));
             }
         }
@@ -282,26 +306,101 @@ pub fn decide(text: &str, uri: &str) -> Verdict {
     }
 }
 
-/// A `mailto:` link opens the mail program right away (nothing is sent), unless its text
-/// claims a host that is none of the addresses' domains; then it asks, showing the target.
+/// The domains of the addresses of a `mailto:` link that passed [`links::classify`], as
+/// written.
+fn mail_domains(uri: &str) -> Vec<&str> {
+    let after = uri.get("mailto:".len()..).unwrap_or_default();
+    let addresses = after.split('?').next().unwrap_or_default();
+    addresses
+        .split(',')
+        .filter_map(|address| address.rsplit_once('@'))
+        .map(|(_, domain)| domain)
+        .collect()
+}
+
+/// A `mailto:` link opens the mail program right away (nothing is sent), unless
+///
+/// * its text claims a host ([`claimed_mail_hosts`], e-mail addresses included) that is none
+///   of the addresses' domains, or claims some host while an address goes to a domain it does
+///   not claim (a hidden extra recipient): it asks why ([`Why::TextDiffers`]), or
+/// * a domain is an internationalised name ([`Why::IdnHost`]), whatever the text says, as for
+///   a web link.
 fn decide_mail(text: &str, uri: &str) -> Verdict {
     if text.chars().nth(MAX_TEXT_CHARS).is_some() {
         return Verdict::Ask(Why::LongText);
     }
-    let after = &uri["mailto:".len()..];
-    let addresses = after.split('?').next().unwrap_or_default();
-    let domains: Vec<String> = addresses
-        .split(',')
-        .filter_map(|address| address.rsplit_once('@'))
-        .filter_map(|(_, domain)| comparable(domain))
-        .collect();
-    if claimed_hosts(text)
+    let written = mail_domains(uri);
+    let Some(domains) = written
         .iter()
-        .any(|claimed| !domains.contains(claimed))
-    {
-        return Verdict::Ask(Why::Scheme);
+        .map(|domain| comparable(domain))
+        .collect::<Option<Vec<String>>>()
+    else {
+        return Verdict::Ignore;
+    };
+    let claimed = claimed_mail_hosts(text);
+    let foreign_claim = claimed.iter().any(|host| !domains.contains(host));
+    let unclaimed_domain =
+        !claimed.is_empty() && domains.iter().any(|domain| !claimed.contains(domain));
+    if foreign_claim || unclaimed_domain {
+        return Verdict::Ask(Why::TextDiffers);
+    }
+    if written.iter().any(|domain| urlhost::is_idn(domain)) {
+        return Verdict::Ask(Why::IdnHost);
     }
     Verdict::Open
+}
+
+/// The ASCII (punycode) forms of the domains of a `mailto:` link, comma-separated, for the
+/// question; empty for another target.
+pub fn mail_hosts_shown(uri: &str) -> String {
+    if links::classify(uri) != Ok(links::Kind::Mail) {
+        return String::new();
+    }
+    let mut shown: Vec<String> = Vec::new();
+    for domain in mail_domains(uri) {
+        let domain = ascii_or_escaped(domain);
+        if !shown.contains(&domain) {
+            shown.push(domain);
+        }
+    }
+    shown.join(", ")
+}
+
+/// A host in its ASCII form if it is internationalised (non-ASCII letters as `\u{…}` if that
+/// fails), else as written; made printable.
+fn ascii_or_escaped(host: &str) -> String {
+    let shown = if urlhost::is_idn(host) {
+        urlhost::ascii_host(host).unwrap_or_else(|| urlhost::printable_escaped(host))
+    } else {
+        host.to_owned()
+    };
+    urlhost::printable(&shown)
+}
+
+/// A `mailto:` target for display: every domain in its ASCII (punycode) form, as web hosts
+/// are shown, the rest as written, made printable. Another target is only made printable.
+pub fn target_shown(uri: &str) -> String {
+    if links::classify(uri) != Ok(links::Kind::Mail) {
+        return urlhost::printable(uri);
+    }
+    let after = &uri["mailto:".len()..];
+    let (addresses, query) = match after.split_once('?') {
+        Some((addresses, query)) => (addresses, Some(query)),
+        None => (after, None),
+    };
+    let addresses: Vec<String> = addresses
+        .split(',')
+        .map(|address| match address.rsplit_once('@') {
+            Some((local, domain)) => format!("{local}@{}", ascii_or_escaped(domain)),
+            None => address.to_owned(),
+        })
+        .collect();
+    let mut shown = format!("{}{}", &uri[..="mailto".len()], addresses.join(","));
+    if let Some(query) = query {
+        shown.push('?');
+        shown.push_str(query);
+    }
+    urlhost::printable(&shown)
 }
 
 /// The rules of the module documentation for a web link.
@@ -456,13 +555,13 @@ pub fn has_link<T>(term: &Term<T>, line: i32, col: usize) -> bool {
 // ---------------------------------------------------------------------------
 
 /// The text of the hover pill: the real target, shortened in the middle, with an
-/// internationalised host in its punycode form.
+/// internationalised host (or mail domain) in its punycode form.
 pub fn pill_text(uri: &str, max_chars: usize) -> String {
     if links::classify(uri) == Ok(links::Kind::Web) {
         urlhost::display_url_short(uri, max_chars)
     } else {
         // No host to keep whole: the target, shortened in the middle.
-        urlhost::truncate_middle(&urlhost::printable(uri), max_chars)
+        urlhost::truncate_middle(&target_shown(uri), max_chars)
     }
 }
 
@@ -533,7 +632,7 @@ mod tests {
             (
                 "support at paypal.com",
                 "mailto:x@evil.example",
-                Ask(Why::Scheme),
+                Ask(Why::TextDiffers),
             ),
             ("mail", "mailto:a@example.org?bcc=evil@example.org", Ignore),
             // file:// and other schemes always ask; what they show does not matter.
@@ -558,7 +657,7 @@ mod tests {
         // Text glued to a mail link can add a claim.
         assert_eq!(
             decide_in_word("us", "paypal.com/us", "mailto:a@evil.example"),
-            Ask(Why::Scheme)
+            Ask(Why::TextDiffers)
         );
         // A cut link of another scheme still asks for its own reason.
         assert_eq!(decide_link("x", "x", "ssh://host", true), Ask(Why::Scheme));
@@ -566,6 +665,114 @@ mod tests {
             decide_link("x", "x", "mailto:a@example.org", true),
             Ask(Why::LongText)
         );
+    }
+
+    #[test]
+    fn a_mail_link_whose_text_shows_another_address_asks() {
+        use Verdict::*;
+        let table: &[(&str, &str, Verdict)] = &[
+            // The address itself, written out, is the most obvious claim.
+            (
+                "support@yourbank.com",
+                "mailto:support@evil.example",
+                Ask(Why::TextDiffers),
+            ),
+            (
+                "mailto:support@yourbank.com",
+                "mailto:support@evil.example",
+                Ask(Why::TextDiffers),
+            ),
+            (
+                "Mail <support@yourbank.com>.",
+                "mailto:support@evil.example",
+                Ask(Why::TextDiffers),
+            ),
+            (
+                "help@paypal.com",
+                "mailto:help@p\u{430}ypal.com",
+                Ask(Why::TextDiffers),
+            ),
+            (
+                "x@192.0.2.1",
+                "mailto:x@198.51.100.1",
+                Ask(Why::TextDiffers),
+            ),
+            // A recipient the text does not show.
+            (
+                "a@good.example",
+                "mailto:a@good.example,b@evil.example",
+                Ask(Why::TextDiffers),
+            ),
+            // The same domain, in any case, with www. or a trailing dot: no question.
+            ("support@yourbank.com", "mailto:support@yourbank.com", Open),
+            ("Support@YourBank.COM.", "mailto:support@yourbank.com", Open),
+            (
+                "mailto:help@example.org",
+                "mailto:help@example.org?subject=Hi",
+                Open,
+            ),
+            (
+                "a@good.example, b@other.example",
+                "mailto:a@good.example,b@other.example",
+                Open,
+            ),
+            // A text without an address or host shows the target in the pill only.
+            ("Contact us", "mailto:help@example.org", Open),
+            ("@maintainer", "mailto:help@example.org", Open),
+        ];
+        for (text, uri, expected) in table {
+            assert_eq!(decide(text, uri), *expected, "{text:?} -> {uri:?}");
+        }
+        // The word around the link counts as well.
+        assert_eq!(
+            decide_in_word(
+                "write",
+                "write:support@yourbank.com",
+                "mailto:a@evil.example"
+            ),
+            Ask(Why::TextDiffers)
+        );
+        assert_eq!(
+            claimed_mail_hosts("mail help@PayPal.com or ops@[::1] now"),
+            ["paypal.com", "[::1]"]
+        );
+        // Web links keep their rule: an address in the text claims nothing there.
+        assert!(claimed_hosts("help@paypal.com").is_empty());
+    }
+
+    #[test]
+    fn a_mail_link_to_an_internationalised_domain_asks() {
+        for (text, uri) in [
+            ("Contact us", "mailto:help@p\u{430}ypal.com"),
+            ("p\u{430}ypal.com", "mailto:help@p\u{430}ypal.com"),
+            ("Contact us", "mailto:help@xn--pypal-4ve.com"),
+            ("a@example.org", "mailto:a@example.org,b@\u{430}pple.com"),
+        ] {
+            let verdict = decide(text, uri);
+            assert!(
+                matches!(verdict, Verdict::Ask(Why::IdnHost | Why::TextDiffers)),
+                "{text:?} -> {uri:?}: {verdict:?}"
+            );
+        }
+        assert_eq!(
+            decide("Contact us", "mailto:help@p\u{430}ypal.com"),
+            Verdict::Ask(Why::IdnHost)
+        );
+        // The pill shows the domain in its ASCII form, as for web hosts.
+        assert_eq!(
+            pill_text("mailto:help@p\u{430}ypal.com?subject=Hi", 80),
+            "mailto:help@xn--pypal-4ve.com?subject=Hi"
+        );
+        assert_eq!(
+            target_shown("MAILTO:a@example.org,b@\u{430}pple.com"),
+            "MAILTO:a@example.org,b@xn--pple-43d.com"
+        );
+        assert_eq!(
+            mail_hosts_shown("mailto:a@p\u{430}ypal.com,b@p\u{430}ypal.com,c@example.org"),
+            "xn--pypal-4ve.com, example.org"
+        );
+        assert_eq!(mail_hosts_shown("https://example.org/"), "");
+        assert_eq!(target_shown("ssh://h\u{202e}x"), "ssh://h\\u{202e}x");
     }
 
     #[test]

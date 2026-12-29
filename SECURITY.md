@@ -1914,10 +1914,16 @@ See also the [Security](docs/security.md) page of the documentation.
 - **Links.** Opened only on a click, as one argument to `xdg-open` without a
   shell, after `links::classify`: no control, white space or direction
   characters, at most 2048 characters, a proper scheme. `http`, `https` and
-  `ftp` need a valid host; `mailto:` only addresses, a subject (without line
-  breaks) and a body, never `cc`, `bcc` or other headers. `file://` (empty host,
-  `localhost` or this computer's name) always asks and only opens from a local
-  pane; any other scheme a program sends asks and shows the whole target;
+  `ftp` need a valid host; `mailto:` only addresses without `%` escapes, a
+  subject (without line breaks) and a body, never `cc`, `bcc` or other headers;
+  it asks first when its text shows an address or host of another domain, hides
+  a recipient's domain, or a domain is internationalised (shown in punycode).
+  `file://` (empty host, `localhost` or this computer's name, no raw `?` or `#`,
+  so every opener opens the file that was checked) always asks and only opens
+  from a local pane; launchers and installers are refused by name, programs by
+  their execute bit, checked on a background thread only after "Open anyway"
+  (no file system access before the answer, no freeze on a dead mount). Any
+  other scheme a program sends asks and shows the whole target;
   `javascript:`, `data:` and `vbscript:` never open. A link whose text pretends
   another host, or whose text is too long or cut to be checked, asks first.
   Clickable host names only fill in the quick connect.

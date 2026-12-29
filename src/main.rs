@@ -1434,6 +1434,8 @@ enum Message {
     /// Message of the sidebar and its panels (see `sidebar.rs`).
     Sidebar(sidebar::Msg),
     LinkCard(linkcard::Msg),
+    /// A confirmed `file://` link was checked and opened, or refused, on a background thread.
+    FileLinkOpened(links::FileOpen),
     /// Answer to the question before a snippet goes to panes it is not meant for.
     SnippetScope(snippet_scope::Msg),
     /// Message from the "What's new" card.
@@ -3956,6 +3958,7 @@ impl App {
             Message::PluginDisplay(message) => return self.plugin_display_message(message),
             Message::Transfer(message) => return self.transfer_message(message),
             Message::LinkCard(message) => return self.link_card_message(message),
+            Message::FileLinkOpened(outcome) => self.file_link_opened(outcome),
             Message::SnippetScope(message) => return self.snippet_scope_message(message),
             Message::Connection(message) => return self.connection_message(message),
             Message::Tunnel(message) => return self.tunnel_message(message),
@@ -8688,7 +8691,8 @@ impl App {
             hyperlinks::Verdict::Ask(hyperlinks::Why::File) if !local => {
                 self.show_toast(tr("File links only open in local panes.").to_owned());
             }
-            hyperlinks::Verdict::Ask(hyperlinks::Why::File) if !links::file_may_open(uri) => {
+            // By its name only: the file system is not touched before the answer.
+            hyperlinks::Verdict::Ask(hyperlinks::Why::File) if !links::file_type_may_open(uri) => {
                 self.show_toast(
                     tr("Programs and launchers are not opened from file links.").to_owned(),
                 );
@@ -8733,11 +8737,35 @@ impl App {
         focus::clear(focus::Scope::LinkConfirm);
         if message == linkcard::Msg::Open {
             // The target is checked once more on its way out (`links::open` does it too).
-            if hyperlinks::accept(&pending.uri) {
-                self.open_link(&pending.uri);
+            if !hyperlinks::accept(&pending.uri) {
+                return Task::none();
             }
+            if links::classify(&pending.uri) == Ok(links::Kind::File) {
+                // The check for a program looks at the file, which can mount a network folder
+                // or hang on a dead mount: it runs on a background thread, after the answer.
+                let opener = self.link_opener;
+                let key = self.w.key;
+                let uri = pending.uri;
+                return Task::perform(
+                    updater::blocking(move || links::open_file(&uri, opener)),
+                    move |outcome| {
+                        let outcome = outcome.unwrap_or(links::FileOpen::Failed);
+                        Message::For(key, Box::new(Message::FileLinkOpened(outcome)))
+                    },
+                );
+            }
+            self.open_link(&pending.uri);
         }
         Task::none()
+    }
+
+    /// The end of opening a confirmed `file://` link (`link_card_message`).
+    fn file_link_opened(&mut self, outcome: links::FileOpen) {
+        if outcome == links::FileOpen::Refused {
+            self.show_toast(
+                tr("Programs and launchers are not opened from file links.").to_owned(),
+            );
+        }
     }
 
     /// Answer of the live host confirmation. "Run" sends the held input to the
@@ -18854,12 +18882,51 @@ mod tests {
         assert!(opened().is_empty());
         app.open_hyperlink("notes", "notes", uri, false, true);
         let _ = app.link_card_message(linkcard::Msg::Open);
+        // Opened on a background thread (the task), never on the thread of the interface.
+        assert!(app.w.link_confirm.is_none());
+        assert!(opened().is_empty());
+        assert_eq!(links::open_file(uri, fake_opener), links::FileOpen::Opened);
         assert_eq!(opened(), [uri]);
-        // A launcher is refused before any question.
+        // A launcher is refused by its name, before any question.
         let launcher = "file:///nonexistent-patina-test/x.desktop";
         app.open_hyperlink("x", "x", launcher, false, true);
         assert!(app.w.link_confirm.is_none());
         assert_eq!(opened().len(), 1);
+        // A raw `?` or `#` makes the link unusable: no question, nothing opens.
+        for odd in [
+            "file:///nonexistent-patina-test/setup?.jar",
+            "file:///nonexistent-patina-test/notes.txt#x",
+        ] {
+            app.open_hyperlink("x", "x", odd, false, true);
+            assert!(app.w.link_confirm.is_none(), "{odd}");
+        }
+        assert_eq!(opened().len(), 1);
+    }
+
+    #[test]
+    fn a_file_link_to_a_program_asks_first_and_is_refused_after_the_answer() {
+        use std::os::unix::fs::PermissionsExt;
+        let mut app = app_with_fake_opener();
+        let dir = crate::test_dir::TempDir::new();
+        let program = dir.path().join("tool");
+        std::fs::write(&program, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let uri = format!("file://{}", program.display());
+        // The click does not look at the file: the question comes first.
+        app.open_hyperlink("tool", "tool", &uri, false, true);
+        assert_eq!(
+            app.w.link_confirm.as_ref().map(|pending| pending.why),
+            Some(hyperlinks::Why::File)
+        );
+        let _ = app.link_card_message(linkcard::Msg::Open);
+        // The check after the answer (on its thread) refuses it, and says so.
+        assert_eq!(
+            links::open_file(&uri, fake_opener),
+            links::FileOpen::Refused
+        );
+        let _ = app.update(Message::FileLinkOpened(links::FileOpen::Refused));
+        assert!(opened().is_empty());
+        assert!(app.w.toast.is_some());
     }
 
     #[test]
