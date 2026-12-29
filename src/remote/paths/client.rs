@@ -58,6 +58,8 @@ pub enum LinkError {
     Version,
     /// No access key for this relay in the keyring yet.
     NoAccessKey,
+    /// A relay management job stopped at its time or byte limit (`remote::team::transport`).
+    Limit(crate::remote::team::transport::Limit),
 }
 
 impl LinkError {
@@ -84,6 +86,7 @@ impl LinkError {
             )
             .to_owned(),
             LinkError::NoAccessKey => tr("No access key for this relay yet.").to_owned(),
+            LinkError::Limit(limit) => crate::remote::team::transport::limit_text(*limit),
         }
     }
 }

@@ -94,13 +94,21 @@ impl RelayShare {
 }
 
 /// What a finished sharing job leaves for the page: its result, or (`Err`) why it ended
-/// without one. A limit that cut the job short is told as such – what verified is kept –, not
-/// as the error of the step it cut (the job itself ends `Ok` after a failed step).
+/// without one. A limit that cut the job short is told as such – what verified is kept – (the
+/// job itself ends `Ok` after a failed step): it replaces a notice that is no error, and is
+/// added after an earlier error, which is never hidden by it.
 pub(super) fn finished_job(done: Option<Done>, problem: Option<&Problem>) -> Result<Done, Notice> {
     match done {
         Some(mut done) => {
             if let Some(limit @ Problem::Limit(_)) = problem {
-                done.notice = Some(Notice::plain(limit.message(), true));
+                let text = limit.message();
+                done.notice = Some(match done.notice.take() {
+                    // An earlier error (of the step itself) stays first; the limit is added
+                    // unless that error is the limit already.
+                    Some(n) if n.error && n.text.contains(&text) => n,
+                    Some(n) if n.error => n.then(&text),
+                    _ => Notice::plain(text, true),
+                });
             }
             Ok(done)
         }

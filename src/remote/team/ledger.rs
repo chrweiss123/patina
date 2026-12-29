@@ -32,7 +32,7 @@ use patina_relay::teamstore::MAX_LOG_BYTES;
 use zeroize::Zeroizing;
 
 use super::keys::{TeamItem, TeamKeys};
-use super::transport::{Limit, Transport, JOB_LOG_BYTES};
+use super::transport::{Limit, Transport};
 use crate::i18n::{fill, tr};
 use crate::remote::paths::client::LinkError;
 use crate::remote::paths::relays::RelayFingerprint;
@@ -95,7 +95,10 @@ pub enum Problem {
 
 impl From<LinkError> for Problem {
     fn from(e: LinkError) -> Self {
-        Problem::Link(e)
+        match e {
+            LinkError::Limit(limit) => Problem::Limit(limit),
+            e => Problem::Link(e),
+        }
     }
 }
 
@@ -117,11 +120,7 @@ impl Problem {
             Problem::Stale => tr("The log kept changing while signing; try again.").to_owned(),
             Problem::Changed => tr("Somebody changed this meanwhile, so nothing was signed. Look at the current state and switch it again if it is still needed.").to_owned(),
             Problem::BadCodeFormat => tr("This is not an admin code: 25 letters and digits, as patina-relay printed it.").to_owned(),
-            Problem::Limit(Limit::Deadline) => tr("The relay did not finish in time, so Patina stopped. Nothing unverified was used, and what verified is kept: the next sync continues there.").to_owned(),
-            Problem::Limit(Limit::LogBytes) => fill(
-                tr("The relay sent more than {mib} MiB of management log at once, so Patina stopped. Nothing unverified was used, and what verified is kept: the next sync continues there."),
-                &[("mib", &(JOB_LOG_BYTES / (1024 * 1024)).to_string())],
-            ),
+            Problem::Limit(limit) => super::transport::limit_text(*limit),
             Problem::LogQuota => tr("The relay accepts no more changes from this device for now: its daily budget for log entries is used up, or the log is nearly full and only admins can still block, remove or change roles and features. Patina does not try again on its own; try tomorrow or ask an admin.").to_owned(),
         }
     }

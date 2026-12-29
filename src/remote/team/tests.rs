@@ -1252,6 +1252,52 @@ fn removing_a_relay_in_the_window_holds_it_until_every_deletion_is_done() {
     assert!(start(&mut app));
 }
 
+/// A removal never deletes an access key stored after it started: while a relay is being
+/// removed, adding it again (invitation line or by hand) is refused with a message, and while
+/// its redeem runs, it is not removed.
+#[test]
+fn a_relay_is_not_added_while_it_is_removed_nor_removed_while_it_is_added() {
+    use crate::remote::paths::app::Msg as PathsMsg;
+    use crate::remote::paths::page::Request as PathsRequest;
+    use crate::remote::paths::relays::tests::FP;
+    use zeroize::Zeroizing;
+    let dir = crate::test_dir::TempDir::new();
+    let home = dir.path().join("a");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut app = crate::test_env::app_with_config(&home);
+    app.open_settings();
+    app.remote_paths.team.cache = None;
+    let entry = crate::remote::paths::relays::tests::relay("home");
+    app.remote_paths.paths.relays.push(entry.clone());
+    let line = Zeroizing::new(format!(
+        "patina-relay://relay.example.org:7443?mode=tls&fp={FP}&code=abcd-efgh-ijkm-npqr-stuv-wxyz-2345-6789"
+    ));
+    // The Remove task has not run yet (its deletion is pending).
+    let _ = app.remote_paths_request(PathsRequest::Remove("home".into()));
+    assert!(app.remote_paths.team.removing(&entry.fingerprint));
+    let removal = app.remote_paths.team.cleaning_tokens();
+    // Adding it again now starts no redeem (nothing could store a key the removal deletes).
+    let _ = app.remote_paths_request(PathsRequest::AddInvite(line.clone()));
+    assert!(app.remote_paths.adding.is_empty());
+    // Once the removal is done, the add starts (its task is not run here).
+    let _ = app.remote_paths_message(PathsMsg::Removed(removal[0], Ok("removed".into())));
+    assert!(!app.remote_paths.team.removing(&entry.fingerprint));
+    let _ = app.remote_paths_request(PathsRequest::AddInvite(line));
+    assert_eq!(app.remote_paths.adding, vec![entry.fingerprint.clone()]);
+    // While its redeem runs, the relay (listed from before, say) is not removed.
+    app.remote_paths.paths.relays.push(entry.clone());
+    let _ = app.remote_paths_request(PathsRequest::Remove("home".into()));
+    assert!(app.remote_paths.paths.relay("home").is_some());
+    assert!(!app.remote_paths.team.removing(&entry.fingerprint));
+    // The redeem ended: removing works again.
+    let ended = PathsMsg::Redeemed(entry.fingerprint.clone(), Err("refused".into()));
+    let _ = app.remote_paths_message(ended);
+    assert!(app.remote_paths.adding.is_empty());
+    let _ = app.remote_paths_request(PathsRequest::Remove("home".into()));
+    assert!(app.remote_paths.paths.relay("home").is_none());
+    assert!(app.remote_paths.team.removing(&entry.fingerprint));
+}
+
 /// A job that a limit cut short never ends `Ok`, also when the job itself went on and ended
 /// `Ok` (a sharing job tells a failed step as a notice), and it says which limit.
 #[test]

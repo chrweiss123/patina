@@ -131,6 +131,15 @@ impl Manager {
             || self.held(&relay.name, Some(&relay.fingerprint))
     }
 
+    /// Whether a relay with this fingerprint is still being removed: its removal, the job it
+    /// had running, or the deletion after that job is not done yet.
+    pub fn removing(&self, fingerprint: &RelayFingerprint) -> bool {
+        self.forgotten
+            .values()
+            .chain(self.cleaning.values())
+            .any(|o| o.fingerprint == *fingerprint)
+    }
+
     /// Tests: the tokens of the data deletions not done yet.
     #[cfg(test)]
     pub fn cleaning_tokens(&self) -> Vec<u64> {

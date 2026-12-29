@@ -51,6 +51,8 @@ pub(crate) enum Msg {
     TeamCleaned(u64),
     /// A relay is removed (its management data deleted: the token of that deletion).
     Removed(u64, Result<String, String>),
+    /// The redeem for this fingerprint ended (its access key is stored, or not).
+    Redeemed(RelayFingerprint, Result<Relay, String>),
 }
 
 pub(crate) struct State {
@@ -68,6 +70,9 @@ pub(crate) struct State {
     pub(crate) team: crate::remote::team::app::Manager,
     /// The relay added by hand and its code, while its fingerprint waits for the user.
     probing: Option<(Relay, Zeroizing<String>)>,
+    /// The relays whose redeem runs (it stores their access key): such a relay is not
+    /// removed meanwhile, so a removal never deletes a key stored after it started.
+    pub(crate) adding: Vec<RelayFingerprint>,
     status: Option<(String, bool)>,
     next_try: Instant,
     /// The relays the pairing rendezvous was made for.
@@ -90,6 +95,23 @@ fn allowed(paths: &Paths, rules: &RemoteRules) -> Vec<Relay> {
 }
 
 impl State {
+    /// Redeems `code` at `relay` off the UI thread and stores its access key – unless a
+    /// removal of that relay (same fingerprint) is still running: its deletion must never hit
+    /// a key stored after it started, so the add waits for it to end.
+    fn redeem(&mut self, relay: Relay, code: Zeroizing<String>) -> Task<Message> {
+        if self.team.removing(&relay.fingerprint) {
+            let why = tr("This relay is still being removed; try again in a moment.");
+            return Task::done(Message::RemotePaths(Msg::Added(Err(why.to_owned()))));
+        }
+        let fingerprint = relay.fingerprint.clone();
+        self.adding.push(fingerprint.clone());
+        let (connector, store) = (Arc::clone(&self.connector), Arc::clone(&self.store));
+        Task::perform(
+            crate::updater::blocking(move || redeem(&*connector, &*store, relay, &code)),
+            move |r| Message::RemotePaths(Msg::Redeemed(fingerprint, r.and_then(|inner| inner))),
+        )
+    }
+
     /// Reads `relays.toml` next to the config file (problems become notices).
     pub(crate) fn at(config_file: Option<&Path>, notices: &mut Vec<String>) -> State {
         let file = config_file.map(relays::path_beside);
@@ -129,6 +151,7 @@ impl State {
             store: super::access::session_store(),
             team: crate::remote::team::app::Manager::default(),
             probing: None,
+            adding: Vec::new(),
             status: None,
             next_try: Instant::now(),
             rendezvous_for: None,
@@ -239,6 +262,13 @@ impl App {
             Msg::Removed(token, result) => {
                 self.remote_team_cleaned(token);
                 self.remote_paths_finished(result);
+            }
+            Msg::Redeemed(fingerprint, result) => {
+                let adding = &mut self.remote_paths.adding;
+                if let Some(i) = adding.iter().position(|f| *f == fingerprint) {
+                    adding.remove(i);
+                }
+                return self.remote_paths_message(Msg::Added(result));
             }
             Msg::Added(Ok(relay)) => {
                 let state = &mut self.remote_paths;
@@ -516,11 +546,7 @@ impl App {
                         .to_owned()))));
                 }
                 let code = invite.code;
-                let (connector, store) = (Arc::clone(&state.connector), Arc::clone(&state.store));
-                Task::perform(
-                    crate::updater::blocking(move || redeem(&*connector, &*store, relay, &code)),
-                    |r| Message::RemotePaths(Msg::Added(r.and_then(|inner| inner))),
-                )
+                state.redeem(relay, code)
             }
             Request::Probe(hand) => {
                 let port = hand.port.parse::<u16>().ok().filter(|p| *p != 0);
@@ -571,11 +597,7 @@ impl App {
                         .message()
                         .to_owned()))));
                 }
-                let (connector, store) = (Arc::clone(&state.connector), Arc::clone(&state.store));
-                Task::perform(
-                    crate::updater::blocking(move || redeem(&*connector, &*store, relay, &code)),
-                    |r| Message::RemotePaths(Msg::Added(r.and_then(|inner| inner))),
-                )
+                state.redeem(relay, code)
             }
             Request::CancelProbe => {
                 state.probing = None;
@@ -585,6 +607,12 @@ impl App {
                 let Some(relay) = state.paths.relay(&name).cloned() else {
                     return Task::none();
                 };
+                // Its redeem would store a key that this removal then deletes, or the other way
+                // round: one after the other.
+                if state.adding.contains(&relay.fingerprint) {
+                    let why = tr("This relay is being added right now; try again in a moment.");
+                    return Task::done(Message::RemotePaths(Msg::Done(Err(why.to_owned()))));
+                }
                 state.paths.remove_relay(&name);
                 changed = true;
                 let (cleanup, token) = state.team.forget(&relay);
