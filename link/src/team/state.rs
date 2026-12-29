@@ -202,6 +202,13 @@ pub struct Folder {
     /// Who wrapped each key: (epoch, recipient) → actor. Clients unwrap only keys wrapped by
     /// members they trust.
     pub wrapped_by: BTreeMap<(u32, MemberId), MemberId>,
+    /// The seq of each wrap: (epoch, recipient) → seq of its `FolderKey` entry.
+    pub wrapped_at: BTreeMap<(u32, MemberId), u64>,
+    /// The seq of each member's last loss of READ on this folder (rights taken or inherited
+    /// away, a demotion, a block, a removal). Wraps from before it no longer confirm the
+    /// member ([`super::trust::confirmed_in`]) and no longer vouch for its objects
+    /// ([`State::check_envelope`]).
+    pub lost: BTreeMap<MemberId, u64>,
 }
 
 /// An invitation as the log knows it.
@@ -546,6 +553,13 @@ impl State {
                 }
                 Ok(())
             }
+            // Any member withdraws its own vouch, and only that.
+            Action::Unvouch { member } => {
+                if !target(member)?.vouches.contains_key(actor) {
+                    return Err(NoChange);
+                }
+                Ok(())
+            }
             Action::Folder {
                 id,
                 parent,
@@ -721,8 +735,15 @@ impl State {
             binding: None,
             vouches: BTreeMap::new(),
         };
-        // Who might lose READ (checked for rekeying afterwards).
+        // Who might lose READ (checked for rekeying afterwards), and where it reads now.
         let mut affected: Option<MemberId> = None;
+        let reading: Vec<FolderId> = match action {
+            Action::SetRole { member, .. }
+            | Action::Block { member }
+            | Action::Remove { member }
+            | Action::Rights { member, .. } => self.readable(member),
+            _ => Vec::new(),
+        };
         match action {
             Action::Genesis { settings } => {
                 self.settings = *settings;
@@ -750,6 +771,7 @@ impl State {
                 if let Some(m) = self.members.get_mut(member) {
                     m.status = Status::Blocked;
                 }
+                self.void_trust(member);
                 affected = Some(*member);
             }
             Action::Unblock { member } => {
@@ -838,6 +860,8 @@ impl State {
                             commits: commit.iter().map(|c| (*epoch, *c)).collect(),
                             started_by: BTreeMap::from([(*epoch, *actor)]),
                             wrapped_by: BTreeMap::new(),
+                            wrapped_at: BTreeMap::new(),
+                            lost: BTreeMap::new(),
                         },
                     );
                 }
@@ -874,6 +898,7 @@ impl State {
                         f.started_by.insert(*epoch, *actor);
                     }
                     f.wrapped_by.insert((*epoch, *recipient), *actor);
+                    f.wrapped_at.insert((*epoch, *recipient), seq);
                     f.keys
                         .entry(*epoch)
                         .or_default()
@@ -894,9 +919,44 @@ impl State {
                     m.vouches.insert(*actor, *storage_key);
                 }
             }
+            Action::Unvouch { member } => {
+                if let Some(m) = self.members.get_mut(member) {
+                    m.vouches.remove(actor);
+                }
+            }
         }
         if let Some(m) = affected {
+            for id in reading {
+                if !self.effective_rights(&m, &id).contains(Rights::READ) {
+                    if let Some(f) = self.folders.get_mut(&id) {
+                        f.lost.insert(m, seq);
+                    }
+                }
+            }
             self.flag_rekey(&m);
+        }
+    }
+
+    /// The folders `member` reads now.
+    fn readable(&self, member: &MemberId) -> Vec<FolderId> {
+        self.folders
+            .keys()
+            .filter(|id| self.effective_rights(member, id).contains(Rights::READ))
+            .copied()
+            .collect()
+    }
+
+    /// A block voids the member's binding, the vouches for it and the vouches it made: after
+    /// an Unblock (which any Admin may append, also one made by the relay's admin code) it
+    /// counts for no client's trust set until it binds again and is vouched for again.
+    fn void_trust(&mut self, member: &MemberId) {
+        for (id, m) in self.members.iter_mut() {
+            if id == member {
+                m.binding = None;
+                m.vouches.clear();
+            } else {
+                m.vouches.remove(member);
+            }
         }
     }
 
@@ -1234,10 +1294,11 @@ impl State {
 
     /// A client's check of an envelope it received, before it opens it: the folder exists,
     /// the writer is an Active member with WRITE now, the epoch is not in the future and the
-    /// writer held that epoch's key. Returns the writer's public access key for
+    /// writer held that epoch's key – through a wrap later in the log than its last loss of
+    /// READ on the folder, if it had one. Returns the writer's public access key for
     /// [`super::crypto::Envelope::open`]. Objects of writers who lost access since fail here
-    /// (show them as unverified): a removed member still holds old keys and could otherwise,
-    /// with a colluding relay, slip in objects under an old epoch.
+    /// (show them as unverified): a removed or blocked member still holds old keys and could
+    /// otherwise, with a colluding relay (and an Unblock), slip in objects under an old epoch.
     pub fn check_envelope(&self, env: &super::crypto::Envelope) -> TeamResult<&VerifyingKey> {
         let f = self
             .folders
@@ -1258,6 +1319,17 @@ impl State {
             .is_some_and(|h| h.contains(&env.writer));
         if env.epoch > f.epoch || !held {
             return Err(TeamError::BadEpoch);
+        }
+        // A writer that lost READ here since it got this epoch's key (a block undone by an
+        // Unblock, rights taken and given back) wrote outside its access: only a wrap after
+        // the loss counts.
+        if let Some(lost) = f.lost.get(&env.writer) {
+            if f.wrapped_at
+                .get(&(env.epoch, env.writer))
+                .is_none_or(|at| at <= lost)
+            {
+                return Err(TeamError::BadEpoch);
+            }
         }
         self.member_key(&env.writer).ok_or(TeamError::UnknownMember)
     }

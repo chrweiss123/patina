@@ -22,6 +22,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("bound itself to its paired device", "hat sich an sein gekoppeltes Gerät gebunden"),
     ("confirmed the device {who}", "hat das Gerät {who} bestätigt"),
     (
+        "withdrew its confirmation of the device {who}",
+        "hat seine Bestätigung des Geräts {who} zurückgezogen",
+    ),
+    (
         "New device with access: {who} ({trust})",
         "Neues Gerät mit Zugriff: {who} ({trust})",
     ),

@@ -14,7 +14,7 @@
 //!   Nothing is wrapped for a new recipient automatically.
 //! - **Rekey**: when a reader that held the key lost READ, the log marks the folder; a writer
 //!   who manages it makes a new key (epoch + 1) before it writes – for itself and the trusted
-//!   members that held the previous epoch, nobody new. An epoch started by a member outside
+//!   readers confirmed in the folder since their last loss of access, nobody new. An epoch started by a member outside
 //!   the trust set is never written with: a manager rekeys first, others get a clear problem.
 //! - **Objects** are sealed with the current epoch's key (`Envelope::seal`); every received
 //!   envelope passes `State::check_envelope` before `Envelope::open`. A `Conflict` never
@@ -497,30 +497,23 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    /// Whether `member` was confirmed for `folder` before: it holds or held a key of the folder
-    /// that a trusted member wrapped, for an epoch a trusted member started. Only such members
-    /// get keys without a new "Confirm device" (rekeys, re-wraps after a new storage key) –
-    /// being trusted (paired, vouched) is not enough on its own.
+    /// Whether `member` is confirmed for `folder` since its last loss of access there
+    /// (`patina_link::team::trust::confirmed_in`): it holds or held a key of the folder that a
+    /// trusted member wrapped, for an epoch a trusted member started, later in the log than
+    /// the last time it lost READ there. Only such members get keys without a new "Confirm
+    /// device" (rekeys, re-wraps after a new storage key) – being trusted (paired, vouched) is
+    /// not enough on its own, and access given back by anyone (an Unblock, rights) does not
+    /// restore it.
     fn confirmed_here(&mut self, folder: &FolderId, member: &MemberId) -> bool {
         let trust = self.trust();
-        let Some(f) = self
-            .slot
-            .ledger
-            .as_ref()
-            .and_then(|l| l.state().folder(folder))
-        else {
-            return false;
-        };
-        trust.contains(member)
-            && f.wrapped_by.iter().any(|((epoch, recipient), wrapper)| {
-                recipient == member
-                    && trust.contains(wrapper)
-                    && f.started_by.get(epoch).is_some_and(|s| trust.contains(s))
-            })
+        self.slot.ledger.as_ref().is_some_and(|l| {
+            patina_link::team::trust::confirmed_in(l.state(), folder, member, |m| trust.contains(m))
+        })
     }
 
-    /// Wraps the current key again for trusted members that held it already but published a
-    /// new storage key since (no new recipients), where this device manages.
+    /// Wraps the current key again for trusted readers that held it already but published a
+    /// new storage key since and are confirmed here since their last loss of access (no new
+    /// recipients), where this device manages.
     fn rewrap_holders(&mut self, folder: FolderId) -> Result<()> {
         let trust = self.trust();
         let state = self.state()?;
@@ -560,10 +553,12 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    /// A new key (epoch + 1): for this device first, then for the trusted readers that held
-    /// the previous epoch and were confirmed for this folder before ([`Self::confirmed_here`]),
-    /// and `extra`, a member just confirmed – nobody else: a new recipient needs "Confirm
-    /// device", whatever its role, and also when it is trusted already.
+    /// A new key (epoch + 1): for this device first, then for the trusted readers confirmed
+    /// for this folder since their last loss of access ([`Self::confirmed_here`]), and
+    /// `extra`, a member just confirmed – nobody else: a new recipient needs "Confirm
+    /// device", whatever its role, and also when it is trusted already. Who held the previous
+    /// epoch does not count (anyone with MANAGE, also the relay's admin code, can start one
+    /// for anyone).
     fn rekey(&mut self, folder: FolderId, extra: Option<MemberId>) -> Result<()> {
         let trust = self.trust();
         let state = self.state()?;
@@ -577,9 +572,7 @@ impl Run<'_, '_> {
             .filter(|m| {
                 state.status_of(m) == Some(Status::Active)
                     && state.storage_key_of(m).is_some()
-                    && (*m == me
-                        || (trust.contains(m)
-                            && (state.held(&folder, old, m) || Some(*m) == extra)))
+                    && (*m == me || trust.contains(m))
             })
             .collect();
         let mut readers: Vec<MemberId> = readers
@@ -727,6 +720,37 @@ impl Run<'_, '_> {
                     })
                 },
             )?;
+        }
+        Ok(())
+    }
+
+    /// Withdraws this device's vouches for members it no longer recognises through a paired
+    /// device (unpaired, blocked, expired or lowered to Guest under Remote access → Devices,
+    /// or bound to another storage key since), so members who trust this device stop trusting
+    /// them through it. Nothing when this device's identity is not available (then the paired
+    /// devices are not known either).
+    fn unvouch_unpaired(&mut self) -> Result<()> {
+        if self.anchors.own.is_none() {
+            return Ok(());
+        }
+        let trust = self.trust();
+        let state = self.state()?;
+        let me = self.me();
+        let todo: Vec<MemberId> = state
+            .members()
+            .iter()
+            .filter(|(id, m)| {
+                m.status == Status::Active
+                    && m.vouches.contains_key(&me)
+                    && !matches!(trust.of(id), Trust::Paired { .. })
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for member in todo {
+            self.act_if(Action::Unvouch { member }, |s| {
+                s.member(&member)
+                    .is_some_and(|m| m.status != Status::Removed && m.vouches.contains_key(&me))
+            })?;
         }
         Ok(())
     }
@@ -1197,7 +1221,11 @@ pub fn run(
         trust: None,
     };
     // This device's binding first, so its paired devices recognise it.
-    if let Err(e) = run.bind().and_then(|()| run.vouch_paired()) {
+    if let Err(e) = run
+        .bind()
+        .and_then(|()| run.vouch_paired())
+        .and_then(|()| run.unvouch_unpaired())
+    {
         done.notice = Some((e.message(), true));
     }
     match run.op(work.op) {

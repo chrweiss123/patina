@@ -10,18 +10,26 @@
 //!   cannot link a member to a device or the devices of two relays to each other. A peer that
 //!   paired with the device (8-digit comparison) tests the signature against the device keys
 //!   it pinned with the level Own or Trusted.
-//! - **Vouch.** [`Action::Vouch`] confirms another member for its current storage key.
+//! - **Vouch.** [`Action::Vouch`] confirms another member for its current storage key;
+//!   [`Action::Unvouch`] withdraws the actor's own vouch.
 //! - **The trust set** of a client ([`trusted`]): itself, every Active member whose binding
 //!   verifies against one of its anchors (the device keys of its paired Own/Trusted devices
-//!   that are not blocked), and – closed over – every Active member vouched for by a member
-//!   already in the set, for the storage key it has now. A new storage key needs a new binding
-//!   or vouch; a removed or blocked voucher, or an unpaired or blocked device, takes its
-//!   members out again.
+//!   that are not blocked or expired), and – closed over – every Active member vouched for by
+//!   a member already in the set other than the client itself, for the storage key it has now.
+//!   The client's own vouches never count for itself: its own trust comes from its anchors
+//!   only, so unpairing a device takes its member out at once. A new storage key needs a new
+//!   binding or vouch; a removed or blocked voucher, or an unpaired or blocked device, takes
+//!   its members out again. A block voids the member's binding and every vouch for it or by
+//!   it (`State`), so an Unblock alone brings nobody back.
+//! - **Confirmed in a folder** ([`confirmed_in`]): a member of the set holds or held a key of
+//!   the folder that a member of the set wrapped, for an epoch a member of the set started,
+//!   later in the log than its last loss of READ on the folder. Only such members get a
+//!   folder's new keys without a new "Confirm device".
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::state::State;
-use super::types::{Hash, MemberId, Status};
+use super::types::{FolderId, Hash, MemberId, Status};
 use crate::error::Result;
 use crate::identity::DeviceIdentity;
 use crate::kem::KemPublicKey;
@@ -125,7 +133,8 @@ pub fn trusted(state: &State, me: &MemberId, anchors: &[VerifyingKey]) -> BTreeM
     for (id, hash) in &candidates {
         if let Some(m) = state.member(id) {
             for (voucher, h) in &m.vouches {
-                if h == hash {
+                // The client's own vouches are for others; its own trust is its anchors.
+                if h == hash && voucher != me {
                     vouched.entry(*voucher).or_default().insert(*id);
                 }
             }
@@ -141,4 +150,31 @@ pub fn trusted(state: &State, me: &MemberId, anchors: &[VerifyingKey]) -> BTreeM
         }
     }
     set
+}
+
+/// Whether `member` is confirmed in `folder` for a client whose trust set is `trusted`: it is
+/// in the set and holds or held a key of the folder that a member of the set wrapped, for an
+/// epoch a member of the set started, later in the log than its last loss of READ on the
+/// folder (`Folder::lost`). A loss (rights taken or inherited away, a block, a removal) voids
+/// every confirmation before it, whatever gives the access back: only a new wrap by a trusted
+/// member – "Confirm device" – counts again.
+pub fn confirmed_in(
+    state: &State,
+    folder: &FolderId,
+    member: &MemberId,
+    trusted: impl Fn(&MemberId) -> bool,
+) -> bool {
+    let Some(f) = state.folder(folder) else {
+        return false;
+    };
+    let lost = f.lost.get(member).copied();
+    trusted(member)
+        && f.wrapped_by.iter().any(|((epoch, recipient), wrapper)| {
+            recipient == member
+                && trusted(wrapper)
+                && f.started_by.get(epoch).is_some_and(&trusted)
+                && f.wrapped_at
+                    .get(&(*epoch, *recipient))
+                    .is_some_and(|at| lost.is_none_or(|l| *at > l))
+        })
 }

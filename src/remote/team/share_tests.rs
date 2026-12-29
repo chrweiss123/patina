@@ -1203,3 +1203,251 @@ fn the_new_device_banner_shows_only_for_readers_this_device_does_not_trust() {
         .iter()
         .all(|d| d.member != laptop_id));
 }
+
+/// A colleague's device paired with the admin's desktop (identity 2), approved and bound.
+fn colleague_of(relay: &TestRelay, entry: &Relay, admin: &mut Device) -> (Device, MemberId) {
+    let mut colleague = Device::join(relay, entry);
+    colleague.is(2);
+    colleague.pair(0, "Desktop");
+    colleague.job(entry, Job::Sync);
+    let id = colleague.id(entry);
+    admin.job(
+        entry,
+        Job::Act(Action::Approve {
+            member: id,
+            name: "Colleague".into(),
+        }),
+    );
+    colleague.share(entry, Op::Sync);
+    (colleague, id)
+}
+
+fn put(device: &mut Device, entry: &Relay, folder: FolderId, name: &str) -> Done {
+    let done = device.share(
+        entry,
+        Op::Put {
+            folder,
+            base: None,
+            kind: Kind::Snippet,
+            name: name.into(),
+            body: snippet(name, name),
+        },
+    );
+    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    done
+}
+
+/// Review P29-3, findings 1 and 3: a confirmation is void after any loss of access, whoever
+/// gives the access back; an honest rekey hands the new key only to readers confirmed since
+/// their last loss, and drops none of them.
+#[test]
+fn a_revoked_device_gets_no_key_again_without_a_new_confirm() {
+    let (relay, entry, mut admin, mut laptop) = team();
+    let (admin_id, laptop_id) = (admin.id(&entry), laptop.id(&entry));
+    admin.is(0);
+    admin.pair(1, "Laptop");
+    admin.pair(2, "Colleague");
+    laptop.is(1);
+    laptop.pair(0, "Desktop");
+    laptop.share(&entry, Op::Sync);
+    let (mut colleague, colleague_id) = colleague_of(&relay, &entry, &mut admin);
+    let done = admin.share(
+        &entry,
+        Op::CreateFolder {
+            parent: None,
+            name: "TOOC".into(),
+        },
+    );
+    let tooc = folder(&done, "TOOC").id;
+    for m in [laptop_id, colleague_id] {
+        admin.share(
+            &entry,
+            Op::Rights {
+                folder: tooc,
+                member: m,
+                rights: Some(Rights::READ),
+            },
+        );
+        let done = admin.share(
+            &entry,
+            Op::Confirm {
+                folder: tooc,
+                member: m,
+            },
+        );
+        assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    }
+    let mut ops = Device::join(&relay, &entry);
+    assert_eq!(
+        ops.job(&entry, Job::Activate(relay.admin_code().into()))
+            .error,
+        None
+    );
+    ops.job(&entry, Job::Sync);
+    let ops_id = ops.id(&entry);
+
+    // (b) The admin takes the colleague's READ away; the relay sequences the operator's
+    // regrant right after it, before the admin's rekey.
+    raw_act(
+        &mut admin,
+        &entry,
+        Action::Rights {
+            folder: tooc,
+            member: colleague_id,
+            rights: None,
+        },
+    );
+    raw_act(
+        &mut ops,
+        &entry,
+        Action::Rights {
+            folder: tooc,
+            member: colleague_id,
+            rights: Some(Rights::READ),
+        },
+    );
+    let done = put(&mut admin, &entry, tooc, "One");
+    let state = admin.state(&entry);
+    assert_eq!(state.current_epoch(&tooc), Some(1));
+    assert!(state.wrapped_key(&tooc, 1, &laptop_id).is_some());
+    assert!(
+        state.wrapped_key(&tooc, 1, &colleague_id).is_none(),
+        "a reader again, trusted, held the old epoch – but not confirmed since its loss"
+    );
+    let shown = library(&done)
+        .new_devices
+        .iter()
+        .find(|d| d.member == colleague_id && d.folder == tooc)
+        .expect("listed as a new device");
+    assert!(shown.can_confirm && !shown.has_key);
+    // Only a new click gives it the key again.
+    let done = admin.share(
+        &entry,
+        Op::Confirm {
+            folder: tooc,
+            member: colleague_id,
+        },
+    );
+    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert!(admin
+        .state(&entry)
+        .wrapped_key(&tooc, 1, &colleague_id)
+        .is_some());
+
+    // (a) The admin blocks the colleague; the operator's admin-by-code device unblocks it.
+    admin.job(
+        &entry,
+        Job::Act(Action::Block {
+            member: colleague_id,
+        }),
+    );
+    raw_act(
+        &mut ops,
+        &entry,
+        Action::Unblock {
+            member: colleague_id,
+        },
+    );
+    let state = admin.state(&entry);
+    let member = state.member(&colleague_id).unwrap();
+    assert!(member.binding.is_none() && member.vouches.is_empty());
+    // Its next job binds it again (its paired device signs: an end-to-end check), so the
+    // admin recognises it – but the honest rekey leaves it out.
+    colleague.share(&entry, Op::Sync);
+    let done = put(&mut admin, &entry, tooc, "Two");
+    assert!(matches!(
+        library(&done).trust.of(&colleague_id),
+        Trust::Paired { .. }
+    ));
+    let state = admin.state(&entry);
+    assert_eq!(state.current_epoch(&tooc), Some(2));
+    assert!(state.wrapped_key(&tooc, 2, &laptop_id).is_some());
+    assert!(state.wrapped_key(&tooc, 2, &colleague_id).is_none());
+
+    // (c) The operator starts an epoch of its own naming the revoked device: the honest
+    // rekey excludes it and still includes the confirmed laptop, which never held the
+    // operator's epoch.
+    ops.job(&entry, Job::Sync);
+    let k_op = FolderKey::generate().unwrap();
+    for who in [ops_id, colleague_id] {
+        let state = ops.state(&entry);
+        raw_act(&mut ops, &entry, wrap_for(&state, &k_op, tooc, 3, who));
+    }
+    put(&mut admin, &entry, tooc, "Three");
+    let state = admin.state(&entry);
+    assert_eq!(state.current_epoch(&tooc), Some(4));
+    assert_eq!(state.epoch_starter(&tooc, 4), Some(&admin_id));
+    assert!(
+        state.wrapped_key(&tooc, 4, &laptop_id).is_some(),
+        "no reader dropped"
+    );
+    assert!(state.wrapped_key(&tooc, 4, &colleague_id).is_none());
+    assert!(state.wrapped_key(&tooc, 4, &ops_id).is_none());
+    let done = laptop.share(&entry, Op::Sync);
+    let names: Vec<String> = opened(&done).into_iter().map(|i| i.0).collect();
+    for name in ["One", "Two", "Three"] {
+        assert!(names.iter().any(|n| n == name), "{name} in {names:?}");
+    }
+    // A new click by the admin brings the colleague back.
+    let done = admin.share(
+        &entry,
+        Op::Confirm {
+            folder: tooc,
+            member: colleague_id,
+        },
+    );
+    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert!(admin
+        .state(&entry)
+        .wrapped_key(&tooc, 4, &colleague_id)
+        .is_some());
+}
+
+/// Review P29-3, finding 2: unpairing a device under Remote access → Devices takes its member
+/// out of this device's trust set at once (its own vouch does not count for itself), and the
+/// next job withdraws the vouch, so those who trust this device stop trusting it too.
+#[test]
+fn unpairing_a_device_takes_it_out_of_trust_and_withdraws_the_vouch() {
+    let (relay, entry, mut admin, mut laptop) = team();
+    let (admin_id, laptop_id) = (admin.id(&entry), laptop.id(&entry));
+    admin.is(0);
+    admin.pair(1, "Laptop");
+    admin.pair(2, "Colleague");
+    laptop.is(1);
+    laptop.pair(0, "Desktop");
+    laptop.share(&entry, Op::Sync);
+    let (mut colleague, _) = colleague_of(&relay, &entry, &mut admin);
+    admin.share(&entry, Op::Sync);
+    assert!(admin
+        .state(&entry)
+        .member(&laptop_id)
+        .unwrap()
+        .vouches
+        .contains_key(&admin_id));
+    let done = colleague.share(&entry, Op::Sync);
+    assert!(matches!(
+        library(&done).trust.of(&laptop_id),
+        Trust::Vouched { by, .. } if by == admin_id
+    ));
+
+    admin.anchors.devices.retain(|a| a.name != "Laptop");
+    let done = admin.share(&entry, Op::Sync);
+    assert_eq!(library(&done).trust.of(&laptop_id), Trust::Unconfirmed);
+    assert!(!admin
+        .state(&entry)
+        .member(&laptop_id)
+        .unwrap()
+        .vouches
+        .contains_key(&admin_id));
+    let done = colleague.share(&entry, Op::Sync);
+    assert_eq!(library(&done).trust.of(&laptop_id), Trust::Unconfirmed);
+
+    // Paired again, it is vouched for again.
+    admin.pair(1, "Laptop");
+    admin.share(&entry, Op::Sync);
+    let done = colleague.share(&entry, Op::Sync);
+    assert!(matches!(
+        library(&done).trust.of(&laptop_id),
+        Trust::Vouched { by, .. } if by == admin_id
+    ));
+}

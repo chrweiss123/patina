@@ -427,6 +427,12 @@ pub enum Action {
         /// `trust::storage_key_hash` of the member's storage key that was confirmed.
         storage_key: Hash,
     },
+    /// The actor withdraws its own vouch for `member` (any Active member that vouched for it;
+    /// nobody withdraws another member's vouch). A later `Vouch` counts again.
+    Unvouch {
+        /// Whose confirmation is withdrawn.
+        member: MemberId,
+    },
 }
 
 mod tag {
@@ -447,6 +453,7 @@ mod tag {
     pub const FOLDER_KEY: u8 = 15;
     pub const BIND: u8 = 16;
     pub const VOUCH: u8 = 17;
+    pub const UNVOUCH: u8 = 18;
 }
 
 fn write_opt<T>(w: &mut Writer, v: Option<T>, f: impl FnOnce(&mut Writer, T)) {
@@ -583,6 +590,9 @@ impl Action {
             } => {
                 w.u8(tag::VOUCH).raw(&member.0).raw(storage_key);
             }
+            Action::Unvouch { member } => {
+                w.u8(tag::UNVOUCH).raw(&member.0);
+            }
         }
     }
 
@@ -673,6 +683,7 @@ impl Action {
                 member: member(r)?,
                 storage_key: r.array::<48>("vouch")?,
             },
+            tag::UNVOUCH => Action::Unvouch { member: member(r)? },
             _ => return Err(Error::Malformed("action tag")),
         })
     }
@@ -697,6 +708,7 @@ impl Action {
             Action::FolderKey { .. } => "folder-key",
             Action::Bind { .. } => "bind",
             Action::Vouch { .. } => "vouch",
+            Action::Unvouch { .. } => "unvouch",
         }
     }
 }

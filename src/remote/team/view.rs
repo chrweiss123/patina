@@ -352,6 +352,10 @@ fn log_row(state: &State, e: &Entry, me: Option<MemberId>) -> LogRow {
         Action::Vouch { member, .. } => {
             fill(tr("confirmed the device {who}"), &[("who", &w(member))])
         }
+        Action::Unvouch { member } => fill(
+            tr("withdrew its confirmation of the device {who}"),
+            &[("who", &w(member))],
+        ),
     };
     LogRow {
         seq: e.seq,

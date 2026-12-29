@@ -363,6 +363,7 @@ fn describe(action: &patina_link::team::Action) -> String {
         Action::StorageKey { .. } => "storage-key".into(),
         Action::Bind { .. } => "bind (binding to a paired device)".into(),
         Action::Vouch { member, .. } => format!("vouch for {}", member.short()),
+        Action::Unvouch { member } => format!("unvouch {}", member.short()),
     }
 }
 

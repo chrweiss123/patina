@@ -70,7 +70,7 @@ fn settings(bits: u8) -> Settings {
 fn action(state: &State, op: u8, x: u8, y: u8) -> Action {
     let m = |i: u8| members()[usize::from(i) % 5].1;
     let f = |i: u8| FOLDERS[usize::from(i) % 4];
-    match op % 17 {
+    match op % 18 {
         0 => Action::Genesis {
             settings: settings(x),
         },
@@ -135,6 +135,7 @@ fn action(state: &State, op: u8, x: u8, y: u8) -> Action {
                 [y; 48]
             },
         },
+        17 => Action::Unvouch { member: m(x) },
         _ => {
             let folder = f(x);
             let current = state.current_epoch(&folder).unwrap_or(0);
