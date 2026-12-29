@@ -8,6 +8,49 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [2.3.0] - 2026-12-29
+
+### Highlights
+
+- Relay management: a one-time admin code makes your device the relay's admin; roles, an approval queue, blocks, invitations from Patina, features per member and a signed, append-only log that every client checks.
+- Sharing over your relay: end-to-end encrypted folders (for example TOOC → SOD / NOC / SOC) with inherited rights per folder, a new key when someone loses access, conflict copies and a "Relay library" in the team library.
+- Relay protocol 2: update Patina and patina-relay together. Relays and clients of 2.0–2.2 are refused with a clear message.
+- Coding agents in panes (claude, codex, aider, gemini, opencode, goose, cursor-agent, qwen): a mark when one asks a question, a list in the palette, and the resume command after a restart on a click.
+- Compare outputs: two command blocks or selections side by side, with the changes highlighted.
+- The file browser follows the pane's folder (OSC 7), a tool check shows which programs Patina's features need, and ftp, file and mailto links are clickable too.
+
+### Added
+
+- Relay management (Settings → Remote access → Relays → Management): "Activate management…" with the relay's one-time admin code; admins and approvers see the approval queue, the devices (role, block, unblock, remove, features: remote access, session sharing, sharing), invitations (made in Patina, the line shown once), settings and the verified log. Admins made with the relay's admin code carry a badge. See the handbook page "Relay management".
+- Sharing over the relay (Settings → Team library → Relay library): folders and subfolders with sealed names, rights per folder and member that apply to subfolders and can be overridden there, sharing snippets and runbooks into a folder, taking items into your own, deleting, a sync status per folder and conflict copies "<name> (conflict date time)". The local cache keeps only what the relay sent, still encrypted. See "Sharing over the relay".
+- patina-relay: `init` also prints a one-time admin code (25 characters, only its hash is stored), `patina-relay admin-code` issues a new one; `team status`, `team log [--verify]` and `team pending` show the team read-only.
+- patina-relay: `backup FILE` and `restore FILE [--force]` for the store, the team log and the encrypted objects (not the identity key); restore checks the whole file and the signed log before it changes anything.
+- patina-relay: `[storage]` limits: `max_object_bytes`, `max_total_bytes`, `max_objects_per_folder`, `member_log_bytes_per_day`, `admin_log_reserve_bytes`.
+- Coding agents in panes: Patina recognises claude, codex, aider, gemini, opencode, goose, cursor-agent and qwen in a local pane. A question or approval prompt at the bottom of its screen marks the tab and, when the pane is out of sight, shows a notice; silence counts only after `[notifications] agent_quiet_secs` (default 60 s, 0 = never). The palette lists running agents, and after a restart a bar offers to resume the agent (`claude --continue`, …), typed only on a click. Setting Terminal → Notifications → "Watch coding agents".
+- Compare outputs: "Mark for comparison" on a command block or selection, then "Compare with marked output" elsewhere shows both side by side with changed, added and removed lines; ignore whitespace or host names, numbers and dates, show only the differences, copy as unified diff.
+- The file browser follows the focused pane's folder: the folder a shell reports with OSC 7, or for a local shell the one the system knows. A host's folder is followed only while the browser is already connected to that pane's host. Setting `[terminal] files_follow` (on by default).
+- Tool check (Settings → Advanced → System, or the palette): which programs Patina's features use are found, what needs them, and the install command for your distribution to copy. It only looks in PATH.
+- Host picker: a host with documentation links in its host info shows a pill in its row; a click opens the link or lists several.
+- Links: `ftp://`, `file://` and `mailto:` addresses in the output are clickable too; "Open link" and "Copy link" in the context menu; setting "Open links with" (`terminal.link_modifier`): Ctrl+click (default), Ctrl+Shift+click or off.
+
+### Changed
+
+- Relay protocol 2: Patina 2.3 and patina-relay 2.3 must be updated together, relays and clients of 2.0–2.2 are refused both ways with a clear message.
+- An active relay team gates its relay: unapproved devices wait in the queue, blocked or removed devices are refused, and forwarding needs the feature remote access or session sharing.
+- Patina reads OSC 7 (`file://host/path`), strictly checked and used only by the file browser.
+
+### Fixed
+
+- Conformance tests: mode cases wait for the mode instead of reading it once after the marker.
+
+### Security
+
+- The team log is a hash chain signed by the acting member and by the relay (Ed25519 + ML-DSA-87). The relay checks it on start and every client checks it completely, with the same rules; clients pin its start and newest entry, so a rolled back or forked log is refused.
+- Folder keys reach members only through the hybrid KEM (ML-KEM-1024 + FrodoKEM-1344 + X25519); objects and folder names are sealed with XChaCha20-Poly1305 under per-folder keys. The relay never sees names, contents or keys. A member who loses read access triggers a new folder key before the next write; removed members keep what they already downloaded (see SECURITY.md).
+- The relay operator can make himself admin only with an admin code, which everyone sees in the log, and such an admin never gets folder keys without an explicit click by a member.
+- A team member can no longer fill the team log and lock the team out: members who are not admins have a daily log budget and a lower rate, and the end of the log is kept for admins to block, remove or change roles.
+- `file://` links ask first and open only from a local pane, never a program or launcher; other schemes ask first and show the whole target; `javascript:`, `data:` and `vbscript:` never open. `mailto:` allows addresses, subject and body only.
+
 ## [2.2.0] - 2026-12-29
 
 ### Highlights
