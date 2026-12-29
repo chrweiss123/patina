@@ -68,13 +68,31 @@ commands = [
 ]
 ```
 
-Every command must be read-only: printable ASCII, no `; & | < > $ ( ) { } \ ! #` or quotes,
-no `VAR=value` in front, file patterns (`*`, `?`, `[`) only in paths that start with `/` or
-`~/`, no program that runs other programs or reaches the network (shells,
-interpreters, `env`, `xargs`, `ssh`, `curl` …) or changes the system (`rm`, `kill`, package
-managers, editors …), only the reading forms of tools such as `systemctl status`,
-`crontab -l` or `find` without `-exec`/`-delete`, `sudo` only where the set allows it and
-without options, and nothing the [live host guard](live-hosts.md) calls dangerous (your list
-and the built-in one). A set with one bad command is refused as a whole, with a notice that
-names the file and the reason. The check runs again right before each command goes. It is a
-safety net, not a sandbox: read the commands on the card.
+Every command must pass an allow rule, not a list of bad commands:
+
+- Letters, digits, blanks and `- _ . / : , = + ~ @ % * ? [ ]` only: nothing that chains,
+  redirects, substitutes, quotes or expands history. No `VAR=value` in front. File patterns
+  (`*`, `?`, `[`) only in paths that start with `/` or `~/`.
+- The program is one of the known read-only programs, as a bare name or from `/usr/bin`,
+  `/bin`, `/usr/sbin`, `/sbin` (never `./ps` or `/tmp/x/cat`): `ls`, `stat`, `find`, `du`,
+  `df`, `cat`, `head`, `tail`, `wc`, `grep`, `file`, `strings`, the checksum tools, `ps`,
+  `pstree`, `lsof`, `ss`, `netstat`, `ip`, `iptables`, `nft list`, `who`, `w`, `last`,
+  `lastlog`, `id`, `uptime`, `uname`, `hostname`, `date`, `free`, `vmstat`, `lsblk`,
+  `findmnt`, `lsmod`, `lscpu`, `lspci`, `lsusb`, `systemctl` (listing and showing),
+  `journalctl`, `dmesg`, `loginctl`, `timedatectl`, `hostnamectl`, `localectl`,
+  `resolvectl status`, `crontab -l`, `getent` (local databases), `getfacl`, `lsattr`,
+  `rpm -q`/`-V`, `dpkg -l`/`-L`/`-S`/`-s`/`-V`, `smartctl` (health of a disk) and a few more.
+- Every option and operand has a shape the program only reads with: no option that writes a
+  file, follows forever (`tail -f`, `journalctl -f`), clears something (`dmesg -c`), runs a
+  program (`find -exec`) or reaches another host (`systemctl -H`), no `--`.
+- Files whose contents are read (`cat`, `head`, `grep` …) only from `/` or `~/`, never with
+  `..`, never under `/dev` (opening `/dev/watchdog` arms the watchdog), and not
+  `/proc/kmsg`, `trace_pipe` (reading them takes the messages away from the system's logger)
+  or the links `/proc/<pid>/root`, `cwd`, `fd`, `map_files`, `exe`.
+- `sudo` only where the set allows it and without options (what follows passes the same
+  rule), and nothing the [live host guard](live-hosts.md) calls dangerous (your list and the
+  built-in one).
+
+A set with one command that does not pass is refused as a whole, with a notice that names the
+file, the command and the reason. The check runs again right before each command goes. It is
+a safety net, not a sandbox: read the commands on the card.

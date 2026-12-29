@@ -35,10 +35,21 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "sudo ist hier nicht erlaubt (oder hat Optionen)",
     ),
     (
-        "{program} runs other programs or reaches the network",
-        "{program} startet andere Programme oder geht ins Netz",
+        "{program} is not one of the read-only programs a triage set may run",
+        "{program} gehört nicht zu den nur lesenden Programmen, die ein Triage-Set ausführen darf",
     ),
-    ("{program} can change the system", "{program} kann das System ändern"),
+    (
+        "{program}: an argument is missing or the arguments are not allowed",
+        "{program}: Ein Argument fehlt oder die Argumente sind nicht erlaubt",
+    ),
+    (
+        "{program}: the argument {word} is not allowed in a triage set",
+        "{program}: Das Argument {word} ist in einem Triage-Set nicht erlaubt",
+    ),
+    (
+        "the contents of {path} may not be read (device files, .., /proc links and log buffers are refused)",
+        "der Inhalt von {path} darf nicht gelesen werden (Gerätedateien, .., /proc-Verweise und Protokollpuffer werden abgelehnt)",
+    ),
     (
         "the live host guard calls it dangerous ({rule})",
         "der Live-Host-Schutz hält ihn für gefährlich ({rule})",

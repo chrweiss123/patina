@@ -26,17 +26,19 @@
 //! # The read-only check
 //!
 //! Trust boundary: a user's set file may come from someone else. A set is refused as a whole,
-//! with a warning, when one of its commands fails [`check_command`]: printable ASCII only, no
-//! shell character that chains, redirects, substitutes, quotes or expands history (`;`, `&`,
-//! `|`, `<`, `>`, `` ` ``, `$`, `(`, `)`, `{`, `}`, `\`, `!`, `#`, quotes), no `VAR=value` in
-//! front, file patterns (`*`, `?`, `[`) only in paths from `/` or `~/` (a pattern in the
-//! working folder could turn into an option such as `-delete`), no program that runs other programs (shells, interpreters, `env`, `xargs`,
-//! `timeout`, …) or reaches the network, no program known to change the system (`rm`, `kill`,
-//! package managers, editors, …) and for some dual-use programs only their reading forms
-//! (`systemctl status`, `crontab -l`, `find` without `-exec`/`-delete`, …). `sudo` only where
-//! the set says so (the card shows it), and then without options. On top, nothing that the
-//! live host guard (`guard::dangerous`) calls dangerous, with the user's list and the built-in
-//! one. The check runs again right before each command is sent.
+//! with a warning, when one of its commands fails [`check_command`]. It is an allow rule:
+//! printable ASCII of letters, digits, blanks and `- _ . / : , = + ~ @ % * ? [ ]` only (so no
+//! character that chains, redirects, substitutes, quotes or expands history), no `VAR=value`
+//! in front, file patterns (`*`, `?`, `[`) only in paths from `/` or `~/` (a pattern in the
+//! working folder could turn into an option such as `-delete`), and then the program must be
+//! one of the known read-only programs with arguments of the shapes it only reads with
+//! (`allow.rs`: `ls`, `ps`, `ss`, `cat` of paths that are no device, `systemctl status`,
+//! `journalctl` without `--vacuum`/`--follow`, `crontab -l`, `find` without
+//! `-exec`/`-delete`, …). An unknown program is refused, also one named by a path outside
+//! the system folders (`./ps`). `sudo` only where the set says so (the card shows it), and
+//! then without options. On top, nothing that the live host guard (`guard::dangerous`) calls
+//! dangerous, with the user's list and the built-in one. The check runs again right before
+//! each command is sent.
 //!
 //! This is a safety net against slips and careless sets, not a sandbox: the card lists every
 //! command for the user to read before anything runs.
@@ -46,6 +48,8 @@ use std::time::Duration;
 
 use crate::config::{self, Line, Value};
 use crate::i18n::{fill, tr};
+
+mod allow;
 
 /// Largest set file read.
 pub const MAX_FILE_BYTES: u64 = 32 << 10;
@@ -119,10 +123,15 @@ pub enum Refusal {
     Pattern,
     /// `sudo` where the set does not allow it, or with options.
     Sudo,
-    /// A program that runs other programs or reaches the network.
-    Runs(String),
-    /// A program (or a form of it) that changes the system.
-    Changes(String),
+    /// A program that is not one of the known read-only programs (or a path to one outside
+    /// the system folders).
+    Unknown(String),
+    /// An option or operand the program does not only read with (program, word; the word
+    /// is empty when one is missing).
+    Argument(String, String),
+    /// A path whose contents may not be read (device files, `..`, `/proc` links, log
+    /// buffers that reading empties).
+    Path(String),
     /// The live host guard calls it dangerous (the rule).
     Dangerous(String),
 }
@@ -148,13 +157,22 @@ impl Refusal {
                     .to_owned()
             }
             Refusal::Sudo => tr("sudo is not allowed here (or has options)").to_owned(),
-            Refusal::Runs(word) => fill(
-                tr("{program} runs other programs or reaches the network"),
+            Refusal::Unknown(word) => fill(
+                tr("{program} is not one of the read-only programs a triage set may run"),
                 &[("program", word)],
             ),
-            Refusal::Changes(word) => {
-                fill(tr("{program} can change the system"), &[("program", word)])
-            }
+            Refusal::Argument(program, word) if word.is_empty() => fill(
+                tr("{program}: an argument is missing or the arguments are not allowed"),
+                &[("program", program)],
+            ),
+            Refusal::Argument(program, word) => fill(
+                tr("{program}: the argument {word} is not allowed in a triage set"),
+                &[("program", program), ("word", word)],
+            ),
+            Refusal::Path(path) => fill(
+                tr("the contents of {path} may not be read (device files, .., /proc links and log buffers are refused)"),
+                &[("path", path)],
+            ),
             Refusal::Dangerous(rule) => fill(
                 tr("the live host guard calls it dangerous ({rule})"),
                 &[("rule", rule)],
@@ -167,376 +185,6 @@ impl Refusal {
 const SHELL_CHARS: &[char] = &[
     ';', '&', '|', '<', '>', '`', '$', '(', ')', '{', '}', '\\', '!', '#', '"', '\'',
 ];
-
-/// Programs that run other programs, interpret code or reach the network.
-const RUNNERS: &[&str] = &[
-    "sh",
-    "bash",
-    "dash",
-    "zsh",
-    "ksh",
-    "mksh",
-    "csh",
-    "tcsh",
-    "fish",
-    "busybox",
-    "toybox",
-    "env",
-    "eval",
-    "exec",
-    "command",
-    "builtin",
-    "source",
-    ".",
-    "xargs",
-    "nohup",
-    "setsid",
-    "timeout",
-    "watch",
-    "nice",
-    "ionice",
-    "stdbuf",
-    "unbuffer",
-    "chroot",
-    "nsenter",
-    "unshare",
-    "su",
-    "doas",
-    "pkexec",
-    "runuser",
-    "sudo",
-    "script",
-    "expect",
-    "python",
-    "python2",
-    "python3",
-    "perl",
-    "ruby",
-    "php",
-    "node",
-    "nodejs",
-    "lua",
-    "awk",
-    "gawk",
-    "mawk",
-    "nawk",
-    "tclsh",
-    "wish",
-    "gdb",
-    "strace",
-    "ltrace",
-    "ssh",
-    "scp",
-    "sftp",
-    "rsync",
-    "nc",
-    "ncat",
-    "netcat",
-    "socat",
-    "telnet",
-    "curl",
-    "wget",
-    "ftp",
-    "tftp",
-    "lftp",
-    "git",
-    "systemd-run",
-    "at",
-    "batch",
-    "flock",
-    "time",
-    "parallel",
-    "tmux",
-    "screen",
-    "less",
-    "more",
-    "most",
-    "man",
-    "vi",
-    "vim",
-    "nvim",
-    "view",
-    "nano",
-    "emacs",
-    "ed",
-    "ex",
-    "mc",
-    "top",
-    "htop",
-    "atop",
-    "tcpdump",
-    "tshark",
-    "busctl",
-    "dbus-send",
-    "gdbus",
-    "machinectl",
-    "docker",
-    "podman",
-    "kubectl",
-    "crictl",
-    "ctr",
-    "lxc",
-    "mysql",
-    "psql",
-    "sqlite3",
-    "redis-cli",
-    "mongo",
-    "mongosh",
-    "mail",
-    "mailx",
-    "sendmail",
-    "openssl",
-    "ssh-keygen",
-    "ssh-add",
-    "gpg",
-    "gpg2",
-    "xxd",
-    "virsh",
-    "nmap",
-    "zless",
-    "zmore",
-    "capsh",
-    "setpriv",
-    "sg",
-    "newgrp",
-    "systemd-nspawn",
-    "systemd-cat",
-    "openvt",
-    "chrt",
-    "taskset",
-    "coredumpctl",
-    "xdg-open",
-    "notify-send",
-    "ssh-copy-id",
-    "fc",
-    "fg",
-    "bg",
-];
-
-/// Programs that change the system (or whose usual use does).
-const CHANGERS: &[&str] = &[
-    "rm",
-    "rmdir",
-    "unlink",
-    "mv",
-    "cp",
-    "dd",
-    "tee",
-    "touch",
-    "mkdir",
-    "mknod",
-    "mkfifo",
-    "ln",
-    "chmod",
-    "chown",
-    "chgrp",
-    "chattr",
-    "setfacl",
-    "truncate",
-    "shred",
-    "install",
-    "wipefs",
-    "fdisk",
-    "sfdisk",
-    "gdisk",
-    "parted",
-    "mkswap",
-    "swapon",
-    "swapoff",
-    "umount",
-    "kill",
-    "pkill",
-    "killall",
-    "skill",
-    "reboot",
-    "shutdown",
-    "poweroff",
-    "halt",
-    "init",
-    "telinit",
-    "useradd",
-    "userdel",
-    "usermod",
-    "groupadd",
-    "groupdel",
-    "groupmod",
-    "passwd",
-    "chpasswd",
-    "chage",
-    "visudo",
-    "vipw",
-    "sed",
-    "patch",
-    "apt",
-    "apt-get",
-    "aptitude",
-    "dpkg",
-    "dnf",
-    "yum",
-    "zypper",
-    "pacman",
-    "rpm",
-    "snap",
-    "flatpak",
-    "pip",
-    "pip3",
-    "npm",
-    "gem",
-    "cargo",
-    "make",
-    "modprobe",
-    "insmod",
-    "rmmod",
-    "setenforce",
-    "service",
-    "update-rc.d",
-    "chkconfig",
-    "logger",
-    "wall",
-    "write",
-    "renice",
-    "tc",
-    "route",
-    "arp",
-    "nmcli",
-    "ifup",
-    "ifdown",
-    "ifconfig",
-    "iwconfig",
-    "brctl",
-    "ethtool",
-    "hwclock",
-    "loadkeys",
-    "setfont",
-    "logrotate",
-    "auditctl",
-    "sysctl",
-    "mount",
-    "exportfs",
-    "ufw",
-    "firewall-cmd",
-    "nft",
-    "iptables-restore",
-    "ip6tables-restore",
-    "ipset",
-    "ldconfig",
-    "update-grub",
-    "grub-install",
-    "dracut",
-    "mkinitramfs",
-    "lvcreate",
-    "lvremove",
-    "lvextend",
-    "vgcreate",
-    "pvcreate",
-    "mdadm",
-    "cryptsetup",
-    "tar",
-    "zip",
-    "unzip",
-    "gzip",
-    "gunzip",
-    "bzip2",
-    "xz",
-    "split",
-    "csplit",
-    "bunzip2",
-    "unxz",
-    "zstd",
-    "unzstd",
-    "cpio",
-    "7z",
-    "7za",
-    "unrar",
-    "ebtables",
-    "arptables",
-    "conntrack",
-    "semanage",
-    "setsebool",
-    "apparmor_parser",
-    "aa-enforce",
-    "aa-complain",
-    "aa-disable",
-    "wg",
-    "ipsec",
-    "tune2fs",
-    "e2label",
-    "resize2fs",
-    "blockdev",
-    "blkdiscard",
-    "losetup",
-    "lvm",
-    "vgchange",
-    "gpasswd",
-    "chsh",
-    "chfn",
-    "systemd-tmpfiles",
-    "chvt",
-    "iw",
-    "wpa_cli",
-    "rfkill",
-    "hdparm",
-    // Shell builtins that change the shell the next commands run in.
-    "history",
-    "cd",
-    "pushd",
-    "popd",
-    "export",
-    "unset",
-    "alias",
-    "unalias",
-    "trap",
-    "ulimit",
-    "umask",
-    "disown",
-    // Commands of network devices that leave the reading mode or change the device.
-    "configure",
-    "conf",
-    "copy",
-    "reload",
-    "erase",
-    "delete",
-    "clear",
-    "debug",
-    "request",
-    "commit",
-    "rollback",
-    "load",
-    "edit",
-    "set",
-    "format",
-    "restart",
-    "start",
-    "stop",
-];
-
-/// `systemctl` subcommands that only read.
-const SYSTEMCTL_READS: &[&str] = &[
-    "status",
-    "show",
-    "cat",
-    "list-units",
-    "list-unit-files",
-    "list-timers",
-    "list-sockets",
-    "list-dependencies",
-    "list-jobs",
-    "is-active",
-    "is-enabled",
-    "is-failed",
-    "is-system-running",
-];
-
-/// `ip` words that change something.
-const IP_CHANGES: &[&str] = &[
-    "add", "del", "delete", "set", "change", "replace", "flush", "append", "prepend", "exec",
-    "save", "restore", "up", "down", "attach", "detach", "update", "monitor",
-];
-
-/// The command's file name (`/usr/bin/rm` is `rm`).
-fn program(word: &str) -> &str {
-    word.rsplit('/').next().unwrap_or(word)
-}
 
 /// Whether `command` may run in a triage set: see the module documentation. `sudo` whether
 /// the set allows `sudo`; `confirm` the live host guard's rules.
@@ -551,7 +199,10 @@ pub fn check_command(command: &str, sudo: bool, confirm: &[String]) -> Result<()
     if !command.bytes().all(|byte| (0x20..0x7f).contains(&byte)) {
         return Err(Refusal::NotPrintable);
     }
-    if let Some(c) = command.chars().find(|c| SHELL_CHARS.contains(c)) {
+    if let Some(c) = command
+        .chars()
+        .find(|c| SHELL_CHARS.contains(c) || !allowed_char(*c))
+    {
         return Err(Refusal::ShellChar(c));
     }
     let mut words: Vec<&str> = command.split_ascii_whitespace().collect();
@@ -573,14 +224,7 @@ pub fn check_command(command: &str, sudo: bool, confirm: &[String]) -> Result<()
     {
         return Err(Refusal::Pattern);
     }
-    let name = program(first);
-    if RUNNERS.contains(&name) {
-        return Err(Refusal::Runs(name.to_owned()));
-    }
-    if CHANGERS.contains(&name) || name.starts_with("mkfs") || name.starts_with("fsck") {
-        return Err(Refusal::Changes(name.to_owned()));
-    }
-    reading_form(name, &words[1..]).map_err(|()| Refusal::Changes(name.to_owned()))?;
+    allow::check(first, &words[1..])?;
     let mut rules = config::default_confirm_commands();
     rules.extend(confirm.iter().cloned());
     if let Some(rule) = crate::guard::dangerous(command, &rules) {
@@ -589,183 +233,28 @@ pub fn check_command(command: &str, sudo: bool, confirm: &[String]) -> Result<()
     Ok(())
 }
 
-/// The reading forms of dual-use programs (`Err`: another form).
-fn reading_form(name: &str, args: &[&str]) -> Result<(), ()> {
-    let options = |list: &[&str]| args.iter().any(|arg| list.contains(arg));
-    let positional: Vec<&str> = args
-        .iter()
-        .copied()
-        .filter(|arg| !arg.starts_with('-'))
-        .collect();
-    // A short option cluster (`-Tc`) that holds `flag`.
-    let short = |flag: char| {
-        args.iter()
-            .any(|arg| arg.starts_with('-') && !arg.starts_with("--") && arg.contains(flag))
-    };
-    let ok = match name {
-        // `-H HOST` reaches another host over ssh.
-        "systemctl" => {
-            !short('H')
-                && !args.iter().any(|arg| arg.starts_with("--host"))
-                && positional
-                    .first()
-                    .is_none_or(|word| SYSTEMCTL_READS.contains(word))
-        }
-        "crontab" => {
-            // `crontab -l` or `crontab -u USER -l`.
-            let mut rest = args.iter();
-            let mut listed = false;
-            let mut fine = true;
-            while let Some(arg) = rest.next() {
-                match *arg {
-                    "-l" => listed = true,
-                    "-u" => fine &= rest.next().is_some(),
-                    _ => fine = false,
-                }
-            }
-            listed && fine
-        }
-        "find" => !args.iter().any(|arg| {
-            matches!(
-                *arg,
-                "-exec" | "-execdir" | "-ok" | "-okdir" | "-delete" | "-fls"
-            ) || arg.starts_with("-fprint")
-        }),
-        // `-batch FILE` runs the commands of a file; ip takes any prefix of an option and
-        // one or two dashes.
-        "ip" => !args.iter().any(|arg| {
-            let option = if arg.starts_with("--") {
-                &arg[1..]
-            } else {
-                arg
-            };
-            IP_CHANGES.contains(arg)
-                || option == "-b"
-                || (option.len() >= 3
-                    && ("-batch".starts_with(option) || "-force".starts_with(option)))
-        }),
-        // `-K` closes sockets, `-D FILE` writes into a file.
-        "ss" => {
-            !short('K')
-                && !short('D')
-                && !args
-                    .iter()
-                    .any(|arg| arg.starts_with("--kill") || arg.starts_with("--diag"))
-        }
-        // `-o FILE` writes the result into a file, `--compress-program` runs one.
-        "sort" => {
-            !short('o')
-                && !args
-                    .iter()
-                    .any(|arg| arg.starts_with("--output") || arg.starts_with("--compress"))
-        }
-        // A second file name is where it writes.
-        "uniq" => positional.len() <= 1,
-        "iptables" | "ip6tables" | "iptables-legacy" | "iptables-nft" => {
-            options(&["-L", "--list", "-S", "--list-rules"])
-                && args.iter().all(|arg| {
-                    !arg.starts_with('-')
-                        || matches!(
-                            *arg,
-                            "-L" | "--list"
-                                | "-S"
-                                | "--list-rules"
-                                | "-n"
-                                | "--numeric"
-                                | "-v"
-                                | "--verbose"
-                                | "-x"
-                                | "--exact"
-                                | "--line-numbers"
-                                | "-t"
-                                | "--table"
-                                | "-nv"
-                                | "-vn"
-                                | "-nvL"
-                                | "-vnL"
-                                | "-nL"
-                                | "-vL"
-                        )
-                })
-        }
-        "date" => !short('s') && !args.iter().any(|arg| arg.starts_with("--set")),
-        "hostname" => {
-            positional.is_empty() && !short('F') && !short('b') && !options(&["--file", "--boot"])
-        }
-        "hostnamectl" | "timedatectl" | "localectl" => {
-            !short('H')
-                && !args.iter().any(|arg| arg.starts_with("--host"))
-                && positional
-                    .first()
-                    .is_none_or(|word| matches!(*word, "status" | "show"))
-        }
-        "journalctl" => !args.iter().any(|arg| {
-            arg.starts_with("--vacuum")
-                || matches!(
-                    *arg,
-                    "--rotate"
-                        | "--flush"
-                        | "--sync"
-                        | "--relinquish-var"
-                        | "--smart-relinquish-var"
-                        | "--setup-keys"
-                        | "--update-catalog"
-                )
-        }),
-        "dmesg" => {
-            !['c', 'C', 'D', 'E', 'n'].into_iter().any(short)
-                && !args.iter().any(|arg| {
-                    arg.starts_with("--clear")
-                        || arg.starts_with("--read-clear")
-                        || arg.starts_with("--console")
-                })
-        }
-        // `dns LINK SERVER` and `domain LINK NAME` set, with at most a link they show.
-        "resolvectl" => match positional.first() {
-            None => true,
-            Some(&("status" | "query" | "statistics")) => true,
-            Some(&("dns" | "domain")) => positional.len() <= 2,
-            Some(_) => false,
-        },
-        "loginctl" => {
-            !short('H')
-                && !args.iter().any(|arg| arg.starts_with("--host"))
-                && positional.first().is_none_or(|word| {
-                    word.starts_with("list-")
-                        || word.starts_with("show-")
-                        || *word == "user-status"
-                        || *word == "session-status"
-                })
-        }
-        // `-C` compiles a magic file into the working folder.
-        "file" => !short('C') && !options(&["--compile"]),
-        // `-C` clears and `-S` sets the records.
-        "lastlog" => !short('C') && !short('S') && !options(&["--clear", "--set"]),
-        "faillock" => !options(&["--reset"]),
-        "pam_tally2" => !short('r') && !options(&["--reset"]),
-        // Tests, switches and offline runs change the drive.
-        "smartctl" => {
-            !['s', 't', 'X', 'o', 'S'].into_iter().any(short)
-                && !args.iter().any(|arg| {
-                    [
-                        "--smart",
-                        "--test",
-                        "--abort",
-                        "--offlineauto",
-                        "--saveauto",
-                        "--set",
-                    ]
-                    .iter()
-                    .any(|option| arg.starts_with(option))
-                })
-        }
-        _ => true,
-    };
-    if ok {
-        Ok(())
-    } else {
-        Err(())
-    }
+/// The characters a command may hold at all (on top of [`SHELL_CHARS`]): letters, digits,
+/// the blank and `- _ . / : , = + ~ @ % * ? [ ]`.
+fn allowed_char(c: char) -> bool {
+    c.is_ascii_alphanumeric()
+        || matches!(
+            c,
+            ' ' | '-'
+                | '_'
+                | '.'
+                | '/'
+                | ':'
+                | ','
+                | '='
+                | '+'
+                | '~'
+                | '@'
+                | '%'
+                | '*'
+                | '?'
+                | '['
+                | ']'
+        )
 }
 
 /// Why a set file is refused.
