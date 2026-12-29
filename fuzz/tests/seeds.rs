@@ -397,6 +397,16 @@ fn link_pairing() {
 }
 
 #[test]
+fn team_entry() {
+    run("team_entry", patina_fuzz::team_entry);
+}
+
+#[test]
+fn team_wire() {
+    run("team_wire", patina_fuzz::team_wire);
+}
+
+#[test]
 fn share_messages() {
     run("share_messages", patina_fuzz::share_messages);
 }
