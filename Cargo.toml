@@ -110,6 +110,15 @@ chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["
 # The pairing code as a QR code (remote/devices/qr.rs): the matrix only, no image crate, no
 # dependencies. MIT OR Apache-2.0.
 qrcode = { version = "0.14.1", default-features = false }
+# Argon2d and Argon2id: the key derivation of KeePass databases (secret_providers/kdbx/) and of
+# Patina's own vault (secrets/). RustCrypto, MIT OR Apache-2.0; `alloc` pulls in password-hash.
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "zeroize"] }
+# ChaCha20 (RFC 8439) of KDBX payloads and their inner stream (secret_providers/kdbx/payload.rs);
+# RustCrypto, already in the tree through chacha20poly1305 (boringtun).
+chacha20 = { version = "0.9.1", default-features = false, features = ["zeroize"] }
+# The XML of KDBX databases and key files (secret_providers/kdbx/): a pull parser that never
+# expands DTD entities; already in the tree (wayland-scanner). MIT.
+quick-xml = { version = "0.41.0", default-features = false }
 
 [dev-dependencies]
 # Plugin modules for the tests of plugin_rt.rs, written in the WebAssembly text format.
