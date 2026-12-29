@@ -18804,13 +18804,14 @@ mod tests {
     }
 
     #[test]
-    fn targets_that_are_not_web_addresses_do_nothing() {
+    fn targets_that_never_open_do_nothing() {
         let mut app = app_with_fake_opener();
         for uri in [
-            "file:///etc/passwd",
+            "file://elsewhere.example/etc/passwd",
             "javascript:alert(1)",
             "data:text/html,x",
-            "ssh://host",
+            "vbscript:x",
+            "mailto:a@example.org?bcc=b@example.org",
             "relative/path",
             "",
             "https://example.com/\n--help",
@@ -18819,6 +18820,44 @@ mod tests {
             assert!(app.w.link_confirm.is_none(), "{uri:?}");
         }
         assert!(opened().is_empty());
+    }
+
+    #[test]
+    fn mail_links_open_and_other_schemes_ask_first() {
+        let mut app = app_with_fake_opener();
+        click_hyperlink(
+            &mut app,
+            "write to us",
+            "mailto:help@example.org?subject=Hi",
+        );
+        assert_eq!(opened(), ["mailto:help@example.org?subject=Hi"]);
+        click_hyperlink(&mut app, "box", "ssh://admin@box.example");
+        let pending = app.w.link_confirm.clone().expect("asks first");
+        assert_eq!(pending.why, hyperlinks::Why::Scheme);
+        assert_eq!(opened().len(), 1, "nothing opens before the answer");
+        let _ = app.link_card_message(linkcard::Msg::Open);
+        assert_eq!(opened()[1], "ssh://admin@box.example");
+    }
+
+    #[test]
+    fn file_links_ask_in_local_panes_and_do_nothing_elsewhere() {
+        let mut app = app_with_fake_opener();
+        let uri = "file:///nonexistent-patina-test/notes.txt";
+        app.open_hyperlink("notes", "notes", uri, false, false);
+        assert!(app.w.link_confirm.is_none());
+        app.open_hyperlink("notes", "notes", uri, false, true);
+        let pending = app.w.link_confirm.clone().expect("asks first");
+        assert_eq!(pending.why, hyperlinks::Why::File);
+        let _ = app.link_card_message(linkcard::Msg::Cancel);
+        assert!(opened().is_empty());
+        app.open_hyperlink("notes", "notes", uri, false, true);
+        let _ = app.link_card_message(linkcard::Msg::Open);
+        assert_eq!(opened(), [uri]);
+        // A launcher is refused before any question.
+        let launcher = "file:///nonexistent-patina-test/x.desktop";
+        app.open_hyperlink("x", "x", launcher, false, true);
+        assert!(app.w.link_confirm.is_none());
+        assert_eq!(opened().len(), 1);
     }
 
     #[test]
