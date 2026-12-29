@@ -141,6 +141,8 @@ mod plugin_display_app;
 mod plugin_extend_app;
 mod plugin_form_view;
 #[cfg(test)]
+mod plugin_layout_limits;
+#[cfg(test)]
 mod plugin_layout_shots;
 mod plugin_layout_view;
 mod plugin_net;

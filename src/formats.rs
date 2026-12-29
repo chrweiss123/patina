@@ -617,6 +617,10 @@ mod fixtures;
 mod upgrade;
 
 #[cfg(test)]
+#[path = "upgrade_fixtures_230.rs"]
+mod upgrade_230;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_dir::TempDir;
