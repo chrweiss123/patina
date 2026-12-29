@@ -33,8 +33,9 @@ use crate::present_menu;
 use crate::settings_ui::{Change, Message as SettingsMessage};
 use crate::{App, Message, Win, WinKey};
 
-/// What the masking was built from: categories, own patterns, hosts, users.
-type Built = (Vec<Category>, Vec<String>, Vec<String>, Vec<String>);
+/// What the masking was built from: categories, own patterns, hosts, users, and the values
+/// of the unlocked vault (their `secrets::mask::generation`).
+type Built = (Vec<Category>, Vec<String>, Vec<String>, Vec<String>, u64);
 
 /// Presentation mode while Patina runs (never saved: every start begins with it off).
 #[derive(Debug, Default)]
@@ -221,6 +222,7 @@ impl App {
             self.settings.recording.redact_patterns.clone(),
             hosts,
             users,
+            crate::secrets::mask::generation(),
         );
         if self.present.built.as_ref() == Some(&built) {
             return;

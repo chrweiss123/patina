@@ -3278,6 +3278,7 @@ impl App {
         // Programs learn about focus changes in any window.
         self.sync_focus_reports();
         self.sync_tunnel_page();
+        self.secrets.sync_mask();
         self.present_sync();
         self.render_check();
         task

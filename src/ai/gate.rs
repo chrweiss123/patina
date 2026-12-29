@@ -256,6 +256,10 @@ pub fn check_and_prepare(context: &Context<'_>, request: Request) -> Result<Appr
         }
         redacted = redactor.counts().values().sum();
     }
+    // The values of the unlocked vault never leave, redaction on or off (`secrets::mask`).
+    for message in &mut request.messages {
+        redacted += crate::secrets::mask::redact_in_place(&mut message.content);
+    }
     // Never the messages: only that a request passed, and where to.
     log::info!(
         "AI request ({}) to an approved provider passed the gate ({} bytes of messages)",
@@ -425,6 +429,41 @@ mod tests {
         };
         let sent = check_and_prepare(&context(&off), request).unwrap();
         assert_eq!(sent.request().messages[0].content, text);
+    }
+
+    #[test]
+    fn values_of_the_unlocked_vault_never_leave_also_with_redaction_off() {
+        use crate::ai::levels::Settings;
+        let url = "http://127.0.0.1:11434";
+        let config = config(url, Some(url));
+        let off = Settings {
+            redact: false,
+            ..Settings::default()
+        };
+        let context = Context {
+            policy_allows: true,
+            agent_allowed: true,
+            config: &config,
+            rules: Rules::new(&off, &crate::policy::AiPolicy::unrestricted()),
+        };
+        let request = Request::chat(
+            config.providers[0].clone(),
+            vec![ChatMessage {
+                role: super::super::client::Role::User,
+                content: "the db password is Qu1nce-Tart, the PIN 123".into(),
+            }],
+        );
+        crate::secrets::mask::tests::publish_values(&["Qu1nce-Tart", "123"]);
+        let sent = check_and_prepare(&context, request.clone()).unwrap();
+        crate::secrets::mask::publish(None);
+        assert_eq!(
+            sent.request().messages[0].content,
+            "the db password is [SECRET], the PIN 123"
+        );
+        assert_eq!(sent.redacted(), 1);
+        // Locked: nothing to replace.
+        let sent = check_and_prepare(&context, request).unwrap();
+        assert!(sent.request().messages[0].content.contains("Qu1nce-Tart"));
     }
 
     #[test]

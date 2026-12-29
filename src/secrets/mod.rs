@@ -57,6 +57,7 @@ mod fido;
 mod format;
 mod kdf;
 mod lock;
+pub mod mask;
 mod memory;
 mod model;
 mod name;
@@ -78,6 +79,18 @@ pub use name::{NameError, SecretName};
 use format::{Header, OpenError, FIDO_SALT_LEN, MAX_FILE};
 use kdf::{argon2id, random, vault_key, KdfError, SALT_LEN};
 use memory::LockedBytes;
+
+/// The Argon2 parameters vaults are made, opened and changed with (small ones in tests, so
+/// the tests of the settings page and the app need no half second per unlock).
+#[cfg(not(test))]
+fn policy() -> Policy {
+    Policy::CURRENT
+}
+
+#[cfg(test)]
+fn policy() -> Policy {
+    kdf::tests::TEST_POLICY
+}
 
 /// The shortest vault password (characters).
 pub const MIN_PASSWORD_CHARS: usize = 8;
@@ -298,16 +311,12 @@ impl fmt::Debug for Vault {
 
 impl Vault {
     /// Makes a new, empty vault at `path` (blocking: Argon2, and the security key if chosen).
-    #[cfg_attr(
-        test,
-        allow(dead_code, reason = "tests use small parameters (create_with)")
-    )]
     pub fn create(
         path: &Path,
         password: &Password,
         second: SecondFactor<'_>,
     ) -> Result<Vault, Error> {
-        Self::create_with(path, password, second, &Policy::CURRENT)
+        Self::create_with(path, password, second, &policy())
     }
 
     fn create_with(
@@ -346,12 +355,8 @@ impl Vault {
 
     /// Opens the vault at `path` (blocking: Argon2, and the security key if one is set up).
     /// A vault with weaker parameters than today's is encrypted again with them.
-    #[cfg_attr(
-        test,
-        allow(dead_code, reason = "tests use small parameters (unlock_with)")
-    )]
     pub fn unlock(path: &Path, password: &Password, fido: &dyn Fido2) -> Result<Vault, Error> {
-        Self::unlock_with(path, password, fido, &Policy::CURRENT)
+        Self::unlock_with(path, password, fido, &policy())
     }
 
     fn unlock_with(
@@ -553,7 +558,7 @@ impl Vault {
             change,
             header: self.header.clone(),
             key: self.key.clone(),
-            policy: Policy::CURRENT,
+            policy: policy(),
         }
     }
 
@@ -677,6 +682,8 @@ pub struct Secrets {
     vault: Option<Vault>,
     last_use: BootTime,
     screen: Option<Box<dyn ScreenLock>>,
+    /// The vault may have changed since the masking got its values ([`Secrets::sync_mask`]).
+    mask_stale: bool,
 }
 
 impl Secrets {
@@ -687,6 +694,7 @@ impl Secrets {
             vault: None,
             last_use: BootTime::now(),
             screen: None,
+            mask_stale: false,
         }
     }
 
@@ -714,6 +722,8 @@ impl Secrets {
             let _ = screen.locked_since_last();
         }
         self.vault = Some(vault);
+        mask::publish(self.vault.as_ref());
+        self.mask_stale = false;
         self.touch();
     }
 
@@ -726,8 +736,17 @@ impl Secrets {
     pub fn vault_mut(&mut self) -> Option<&mut Vault> {
         if self.vault.is_some() {
             self.touch();
+            self.mask_stale = true;
         }
         self.vault.as_mut()
+    }
+
+    /// After a change through [`Secrets::vault_mut`] (the app calls it after every message):
+    /// the masking gets the values as they are now.
+    pub fn sync_mask(&mut self) {
+        if std::mem::take(&mut self.mask_stale) {
+            mask::publish(self.vault.as_ref());
+        }
     }
 
     /// Counts as use: the idle time starts again.
@@ -737,7 +756,13 @@ impl Secrets {
 
     /// Locks: the key and all values are wiped. True if it was unlocked.
     pub fn lock(&mut self) -> bool {
-        self.vault.take().is_some()
+        let was = self.vault.take().is_some();
+        if was {
+            // Nothing of the values stays in the masking either.
+            mask::publish(None);
+            self.mask_stale = false;
+        }
+        was
     }
 
     /// The regular check while unlocked: locks after the idle time or a screen lock.
@@ -757,6 +782,12 @@ impl Secrets {
     fn with_screen(mut self, screen: Box<dyn ScreenLock>) -> Self {
         self.screen = Some(screen);
         self
+    }
+}
+
+impl Drop for Secrets {
+    fn drop(&mut self) {
+        self.lock();
     }
 }
 
