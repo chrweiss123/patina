@@ -1,7 +1,9 @@
 //! The only file the relay writes while it runs: `store.json` in the state folder. It holds
 //! open invitations (SHA-384 of the code) and the access keys redeemed from them (their
 //! verifiers: a hash of the public half; the secret stays on the device), with expiry times and
-//! ids. No addresses, no client addresses, no traffic.
+//! ids, and the hash of the one-time admin code while it is unused. No addresses, no client
+//! addresses, no traffic. (The team log and the shared objects live in `team/`, see
+//! `teamstore.rs`.)
 //!
 //! The `invite`, `revoke` and `keys` commands change the same file while the relay runs; a lock
 //! file serialises them, and every change is written to a temporary file and renamed into place
@@ -49,6 +51,10 @@ pub struct Data {
     pub invites: Vec<Invite>,
     #[serde(default)]
     pub keys: Vec<StoredKey>,
+    /// SHA-384 (labelled, hex) of the unused one-time admin code; gone once it is used.
+    /// Missing in stores of older relays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_code: Option<String>,
 }
 
 pub fn now() -> u64 {
@@ -63,7 +69,46 @@ pub struct Store {
 }
 
 /// Held while the store is read and changed; released on drop.
-struct Locked(#[allow(dead_code, reason = "held only for its lock")] File);
+pub(crate) struct Locked(#[allow(dead_code, reason = "held only for its lock")] File);
+
+/// The lock of the state folder `dir` (see [`Store::lock`]).
+pub(crate) fn lock_dir(dir: &Path) -> Result<Locked, String> {
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(dir.join(LOCK_FILE))
+        .map_err(|e| format!("store lock: {e}"))?;
+    file.lock().map_err(|e| format!("store lock: {e}"))?;
+    Ok(Locked(file))
+}
+
+/// Checks that an existing folder belongs to this user and has mode 0700.
+pub(crate) fn check_private_dir(dir: &Path) -> Result<(), String> {
+    let meta = fs::symlink_metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    if !meta.is_dir() {
+        return Err(format!("{} is not a folder", dir.display()));
+    }
+    let owner = std::os::unix::fs::MetadataExt::uid(&meta);
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    let me = unsafe { libc::geteuid() };
+    if owner != me {
+        return Err(format!(
+            "{} belongs to user {owner}: run patina-relay as that user",
+            dir.display()
+        ));
+    }
+    let mode = meta.permissions().mode() & 0o777;
+    if mode != 0o700 {
+        return Err(format!(
+            "{} has mode {mode:o}, it must be 0700 (only this user)",
+            dir.display()
+        ));
+    }
+    Ok(())
+}
 
 impl Store {
     /// The store in `dir`, which is created (0700) when missing. An existing folder is never
@@ -110,17 +155,10 @@ impl Store {
         &self.dir
     }
 
-    fn lock(&self) -> Result<Locked, String> {
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(self.dir.join(LOCK_FILE))
-            .map_err(|e| format!("store lock: {e}"))?;
-        file.lock().map_err(|e| format!("store lock: {e}"))?;
-        Ok(Locked(file))
+    /// Takes the lock of the whole state folder (store.json and `team/`). Not reentrant:
+    /// never take it twice in one thread.
+    pub(crate) fn lock(&self) -> Result<Locked, String> {
+        lock_dir(&self.dir)
     }
 
     pub fn path(&self) -> PathBuf {
@@ -160,6 +198,59 @@ impl Store {
     pub fn read(&self) -> Result<Data, String> {
         let _lock = self.lock()?;
         self.read_unlocked()
+    }
+
+    /// The raw bytes of store.json (`None` when there is none), for a backup taken under the
+    /// lock the caller holds.
+    pub(crate) fn raw_unlocked(&self) -> Result<Option<Vec<u8>>, String> {
+        match fs::read(self.path()) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("store: {e}")),
+        }
+    }
+
+    /// Replaces store.json with `bytes` (a restore, under the lock the caller holds); they must
+    /// parse as a store.
+    pub(crate) fn replace_unlocked(&self, bytes: &[u8]) -> Result<(), String> {
+        let data: Data =
+            serde_json::from_slice(bytes).map_err(|e| format!("store.json in the backup: {e}"))?;
+        self.write_unlocked(&data)
+    }
+
+    /// A new one-time admin code (replacing an unused one); returns the code to show once.
+    /// Only its hash is stored.
+    pub fn new_admin_code(&self) -> Result<zeroize::Zeroizing<String>, String> {
+        let (code, hash) = codes::new_admin_code();
+        self.update(|data| data.admin_code = Some(codes::hex(&hash)))?;
+        Ok(code)
+    }
+
+    /// Whether an unused admin code exists.
+    pub fn admin_code_open(&self) -> Result<bool, String> {
+        Ok(self.read()?.admin_code.is_some())
+    }
+
+    /// Checks a typed admin code against the stored hash (constant time) and, when it
+    /// matches, consumes it (written durably before this returns `true`): a code works once.
+    /// `false` for a wrong, malformed or used code; the caller counts that as a failed attempt
+    /// in the brake.
+    pub fn admin_code_check_and_consume(&self, typed: &str) -> Result<bool, String> {
+        // A malformed code is compared against a hash all the same (no timing difference).
+        let parsed = codes::admin_code_hash(typed);
+        let valid = parsed.is_some();
+        let hash = parsed.unwrap_or([0; codes::HASH_LEN]);
+        self.update(|data| {
+            let stored = data
+                .admin_code
+                .as_deref()
+                .and_then(codes::parse_hex::<{ codes::HASH_LEN }>);
+            let found = codes::find(&hash, stored.iter().map(|h| (h, ()))).is_some() && valid;
+            if found {
+                data.admin_code = None;
+            }
+            found
+        })
     }
 
     /// Read, change and write back under the lock; expired invitations are dropped on the way.
@@ -313,6 +404,48 @@ mod tests {
         let unknown = codes::invite_hash(&codes::new_invite_code().0).unwrap();
         assert!(store.redeem(&unknown, &[1; 32], &[]).unwrap().is_none());
         assert_eq!(inode(), before, "store.json was rewritten");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_admin_code_works_once_and_only_its_hash_is_stored() {
+        let dir = temp();
+        let store = Store::open(&dir).unwrap();
+        assert!(!store.admin_code_open().unwrap());
+        assert!(!store.admin_code_check_and_consume("anything").unwrap());
+        let first = store.new_admin_code().unwrap();
+        // A new code replaces an unused one.
+        let code = store.new_admin_code().unwrap();
+        assert!(!store.admin_code_check_and_consume(&first).unwrap());
+        let text = fs::read_to_string(store.path()).unwrap();
+        assert!(!text.contains(code.as_str()) && !text.contains(&code.replace('-', "")));
+        assert!(store.admin_code_open().unwrap());
+        assert!(!store.admin_code_check_and_consume("short").unwrap());
+        assert!(store
+            .admin_code_check_and_consume(&code.to_lowercase())
+            .unwrap());
+        // Used: the second attempt fails, and the hash is gone from the file.
+        assert!(!store.admin_code_check_and_consume(&code).unwrap());
+        assert!(!store.admin_code_open().unwrap());
+        assert!(!fs::read_to_string(store.path())
+            .unwrap()
+            .contains("admin_code"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_store_of_an_older_relay_still_loads() {
+        let dir = temp();
+        let store = Store::open(&dir).unwrap();
+        // store.json as relay 2.2 wrote it: no admin code field.
+        fs::write(
+            store.path(),
+            r#"{"invites":[],"keys":[{"id":"pc","verifier":"ab","created":5}]}"#,
+        )
+        .unwrap();
+        let data = store.read().unwrap();
+        assert_eq!(data.keys[0].id, "pc");
+        assert_eq!(data.admin_code, None);
         fs::remove_dir_all(dir).unwrap();
     }
 

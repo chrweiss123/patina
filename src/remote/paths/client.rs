@@ -53,6 +53,9 @@ pub enum LinkError {
     Refused(String),
     /// The relay broke its protocol.
     Protocol,
+    /// The relay speaks another relay protocol version: Patina and patina-relay must be
+    /// updated together (no retry).
+    Version,
     /// No access key for this relay in the keyring yet.
     NoAccessKey,
 }
@@ -76,6 +79,10 @@ impl LinkError {
             }
             LinkError::Refused(r) => fill(tr("The relay refused: {reason}"), &[("reason", r)]),
             LinkError::Protocol => tr("The relay broke the protocol.").to_owned(),
+            LinkError::Version => tr(
+                "This relay speaks an older or newer protocol: update Patina and patina-relay together (relay protocol 2 since Patina 2.3).",
+            )
+            .to_owned(),
             LinkError::NoAccessKey => tr("No access key for this relay yet.").to_owned(),
         }
     }

@@ -107,3 +107,64 @@ fn an_old_config_allowing_classical_tls_does_not_start() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// The admin code printed by `init` or `admin-code`.
+fn admin_code(text: &str) -> String {
+    text.lines()
+        .find_map(|l| l.strip_prefix("one-time admin code (shown once, only its hash is stored): "))
+        .unwrap_or_else(|| panic!("no admin code in {text}"))
+        .to_string()
+}
+
+#[test]
+fn admin_codes_backup_and_restore() {
+    let dir = std::env::temp_dir().join(format!("patina-relay-cli-admin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let config = dir.join("relay.toml");
+    std::fs::write(
+        &config,
+        "state_dir = \"state\"\n[listen]\naddress = \"127.0.0.1:7443\"\n",
+    )
+    .unwrap();
+    let (ok, text) = run(&config, &["admin-code"]);
+    assert!(
+        !ok && text.contains("run `patina-relay init` first"),
+        "{text}"
+    );
+    let (ok, text) = run(&config, &["init"]);
+    assert!(ok, "{text}");
+    let first = admin_code(&text);
+    assert_eq!(first.len(), 29);
+    let store = std::fs::read_to_string(dir.join("state/store.json")).unwrap();
+    assert!(
+        store.contains("admin_code") && !store.contains(&first),
+        "{store}"
+    );
+    // A second init keeps the identity and issues no code.
+    let (ok, text) = run(&config, &["init"]);
+    assert!(ok && !text.contains("admin code"), "{text}");
+    let (ok, text) = run(&config, &["admin-code"]);
+    assert!(ok && text.contains("previous unused admin code"), "{text}");
+    assert_ne!(admin_code(&text), first);
+
+    let (ok, text) = run(&config, &["invite", "--name", "laptop"]);
+    assert!(ok, "{text}");
+    let backup = dir.join("relay.backup");
+    let (ok, text) = run(&config, &["backup", backup.to_str().unwrap()]);
+    assert!(
+        ok && text.contains("not in the backup: the identity key"),
+        "{text}"
+    );
+
+    // Into the same, used state folder: only with --force.
+    let (ok, text) = run(&config, &["restore", backup.to_str().unwrap()]);
+    assert!(!ok && text.contains("--force"), "{text}");
+    let (ok, text) = run(&config, &["restore", backup.to_str().unwrap(), "--force"]);
+    assert!(ok && text.contains("restored from"), "{text}");
+    let (_, list) = run(&config, &["invites"]);
+    assert!(list.contains("laptop"), "{list}");
+    let (ok, _) = run(&config, &["restore", backup.to_str().unwrap(), "--forse"]);
+    assert!(!ok);
+    std::fs::remove_dir_all(dir).unwrap();
+}

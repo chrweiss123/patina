@@ -73,6 +73,14 @@ fn error(e: Error) -> LinkError {
         // Our address is still held by the connection we lost: it frees up soon.
         Error::Refused(RelayError::AddressInUse) => LinkError::Io("address in use".into()),
         Error::Refused(RelayError::Throttled) => LinkError::Io("throttled".into()),
+        Error::Refused(RelayError::UnsupportedVersion) | Error::Version => LinkError::Version,
+        Error::Refused(RelayError::Blocked) => LinkError::Refused(
+            crate::i18n::tr("this device's access key is blocked at this relay").to_owned(),
+        ),
+        Error::Refused(RelayError::Pending) => LinkError::Refused(
+            crate::i18n::tr("this device's access key waits for approval by the relay's admins")
+                .to_owned(),
+        ),
         Error::Refused(r) => LinkError::Refused(format!("{r:?}")),
         Error::Protocol => LinkError::Protocol,
     }
@@ -166,6 +174,8 @@ impl RelayLink for Link {
             })),
             Ok(RelayFrame::Unreachable(to)) => Ok(Some(Event::Unreachable { to: to.0 })),
             Ok(RelayFrame::Pong(_)) => Ok(Some(Event::Pong)),
+            // A late answer to a team request that gave up waiting: not a broken protocol.
+            Ok(RelayFrame::TeamReply { .. }) => Ok(None),
             // The relay may ping us: answer, as the protocol asks.
             Ok(RelayFrame::Ping(n)) => {
                 self.client
