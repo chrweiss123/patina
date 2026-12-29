@@ -625,6 +625,19 @@ pub fn plugin_output(data: &[u8]) {
                                 assert!(!part.contains(['<', '>', '&', '\n']));
                             }
                         }
+                        Action::OpenPanel { id } => {
+                            assert!(plugin_api >= 5, "open_panel of API {plugin_api}");
+                            assert!(call.may_send(), "a background call opens a sidebar");
+                            assert!(valid_name(id), "{id:?}");
+                        }
+                        Action::SettingsFooter(footer) => {
+                            assert!(plugin_api >= 5, "a settings footer of API {plugin_api}");
+                            if let Some((text, _)) = footer {
+                                assert!(!text.is_empty());
+                                assert!(text.chars().count() <= display::MAX_FOOTER_CHARS);
+                                assert!(!text.chars().any(crate::cleantext::is_hidden));
+                            }
+                        }
                     }
                 }
             }
@@ -867,6 +880,15 @@ fn plugin_ui_tree_of(data: &[u8], api: u32) {
                 panic!("an action of API 4 in an older answer")
             }
             PanelAction::OpenSettings => {}
+            PanelAction::SettingsFooter(_) if api < 5 => {
+                panic!("an action of API 5 in an older answer")
+            }
+            PanelAction::SettingsFooter(footer) => {
+                if let Some((text, _)) = footer {
+                    clean_line(text);
+                    assert!(text.chars().count() <= crate::plugin::display::MAX_FOOTER_CHARS);
+                }
+            }
             PanelAction::Copy(text) => assert!(ui::copy_text_ok(text)),
             PanelAction::Publish { channel, data } => {
                 assert!(crate::plugin::valid_name(channel));
