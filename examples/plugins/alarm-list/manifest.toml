@@ -1,12 +1,13 @@
-# A template for a real plugin of API 4: the open alarms of a monitoring system in a sidebar
-# (tiles, a table with grouping, a filter field and rows that unfold their details and row
-# actions), a second sidebar with a filter editor (a form), a timer that polls the server, the
+# A template for a real plugin of API 5: the open alarms of a monitoring system in a sidebar
+# drawn as a free layout (a header with counts, tiles, a search field, the filters as chips and
+# a keyed list whose items unfold their fields and buttons; later answers send only what
+# changed), a second sidebar with a filter editor (a form), a timer that polls the server, the
 # key-value store for the filters and the alarms already seen, notices for new critical alarms,
 # an element in the header with coloured counters, an entry in the header bar, a card and a
 # context menu entry on host names, and export and import of the filters through Patina's file
 # dialog.
 # alarms.example.com stands for your own server: put its name here and in SERVER in src/lib.rs.
-api = 4
+api = 5
 name = "alarm-list"
 version = "0.1.0"
 title = "Alarm list"

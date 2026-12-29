@@ -13,6 +13,12 @@ its own style at the right edge of the window, like the host cockpit or the runb
   (or the only one there is; with several, the palette lists them).
 - A plugin's notice or header element can open one of its sidebars too.
 
+**Width**: drag the left edge of a plugin sidebar to make it wider or narrower (the edge shows a
+line under the pointer). Patina remembers the width for each plugin and sidebar, also after a
+restart; a double click on the edge gives the sidebar the width its plugin prefers again (340 px
+unless the plugin asks for another). It stays at least as wide as the plugin needs and leaves
+the terminal at least 360 px. The built-in panels keep their width.
+
 The sidebar takes the keyboard when it opens. **Esc** gives it back to the terminal (the
 sidebar stays open), a click into the sidebar takes it again.
 
@@ -58,8 +64,9 @@ for every sidebar of a running plugin), or the two small buttons in the sidebar'
   split, close, maximise and swap work as for any pane.
 - The same sidebar may be open in several places at once (the sidebar of each window, any
   number of panes and tabs). They all show the same content: what the plugin answers to one
-  of them shows in all. Each keeps its own scroll position, selection, unfolded rows and
-  typed filter text. The plugin still gets one event at a time.
+  of them shows in all, an `update` of an API 5 layout too. Each keeps its own scroll
+  position, selection, unfolded rows and typed filter text (in a layout: its own typed
+  fields, open sections and list items). The plugin still gets one event at a time.
 - A pane with a plugin sidebar has no terminal: keys go to the sidebar (only shortcuts pass),
   and it never takes part in a broadcast, search, recording or the input editor. When the
   plugin puts a line into the input editor or opens a host beside a pane, the terminal you
@@ -89,3 +96,5 @@ masked like the rest of the window: host names, users, addresses, tokens and you
 The plugin book describes the tree, the events and the actions: chapters
 [Sidebars](https://chrweiss123.github.io/patina/docs/plugins/panels.html) and
 [Forms](https://chrweiss123.github.io/patina/docs/plugins/forms.html).
+The free layout of plugin API 5 (rows, grids, chips, inputs, keyed lists, updates) is in
+[Layout](https://chrweiss123.github.io/patina/docs/plugins/layout.html).

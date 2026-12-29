@@ -139,9 +139,11 @@ mod plugin_display;
 mod plugin_display_app;
 mod plugin_extend_app;
 mod plugin_form_view;
+mod plugin_layout_view;
 mod plugin_net;
 mod plugin_panel_app;
 mod plugin_rt;
+mod plugin_sidebar_width;
 mod plugin_tool;
 mod plugin_view_app;
 mod policy;
@@ -1075,6 +1077,8 @@ struct App {
     plugins: plugin_app::Plugins,
     /// The calls of the plugin views, shared by their instances (see `plugin_view_app.rs`).
     plugin_channels: plugin_view_app::Channels,
+    /// The widths the user gave plugin sidebars (see `plugin_sidebar_width.rs`).
+    sidebar_widths: plugin_sidebar_width::Store,
     /// Last known keyboard modifier state.
     modifiers: Modifiers,
     /// File the layout is remembered in (`None`: do not remember).
@@ -1965,6 +1969,9 @@ impl App {
             meter: None,
             plugins: plugin_app::Plugins::none(),
             plugin_channels: plugin_view_app::Channels::default(),
+            sidebar_widths: plugin_sidebar_width::Store::open(
+                plugin_sidebar_width::Store::default_path(),
+            ),
             modifiers: Modifiers::empty(),
             state_file,
             last_saved: None,
@@ -7184,6 +7191,8 @@ impl App {
         subscriptions.push(self.blink_subscription());
         subscriptions.push(self.meter_subscription());
         subscriptions.push(self.plugin_subscription());
+        subscriptions.push(self.plugin_layout_subscription());
+        subscriptions.push(self.plugin_sidebar_subscription());
         subscriptions.push(self.git_subscription());
         subscriptions.push(self.files_follow_subscription());
         subscriptions.push(self.vpn_subscription());

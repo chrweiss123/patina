@@ -10,14 +10,14 @@
 //!
 //! This module is plain Rust (no iced), compiled in the fuzz crate as well.
 
-// The skeleton of the P30 contract; the parser and the view fill it.
-#![allow(dead_code, reason = "the P30 skeleton: the parser and the view use it")]
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use std::collections::{BTreeMap, HashMap};
+use serde_json::{Map, Value};
 
-use serde_json::Value;
-
-use super::{form, ui};
+use super::api::OutputError;
+use super::form;
+use super::ui::{self, At};
+use crate::i18n::{fill, tr};
 
 /// Nodes of one tree, list item nodes and text spans counted too.
 pub const MAX_NODES: usize = 100_000;
@@ -46,10 +46,65 @@ pub const MAX_DEBOUNCE_MS: u32 = 5_000;
 /// The height of a closed list item, in logical pixels.
 pub const ITEM_HEIGHT: std::ops::RangeInclusive<u16> = 24..=400;
 /// The width of a panel from the manifest (`min_width`, `preferred_width`).
+#[allow(dead_code, reason = "P30: the manifest reads it")]
 pub const PANEL_WIDTH: std::ops::RangeInclusive<u16> = 240..=1600;
 
-/// The icons a layout may name: the header icons plus a few for toolbars and rows.
-pub const ICONS: &[&str] = &[];
+/// The width of the narrowest grid column (`min_column_width`), in logical pixels.
+pub const MIN_COLUMN_WIDTH: std::ops::RangeInclusive<u16> = 40..=1200;
+/// How far a `since` may lie from now, either way, in seconds (100 years).
+pub const MAX_SINCE_SECS: u64 = 3_155_760_000;
+/// The bytes of all texts of one tree together (it may grow by updates beyond one answer).
+pub const MAX_TEXT_BYTES: usize = ui::MAX_ANSWER;
+/// The spacing of rows, columns and grids unless they set one.
+pub const DEFAULT_SPACING: f32 = 8.0;
+/// The spacing of list items unless the list sets one.
+pub const DEFAULT_LIST_SPACING: f32 = 6.0;
+/// The height of a closed list item unless the list sets one.
+pub const DEFAULT_ITEM_HEIGHT: f32 = 56.0;
+/// The pause after typing unless the input sets one, in milliseconds.
+pub const DEFAULT_DEBOUNCE_MS: u32 = 300;
+
+/// The icons a layout may name: the header icons ([`super::display::ICONS`]) plus those of the
+/// contract's extras that Patina has a glyph for (`plugin_display::glyph`; `filter`,
+/// `chevron-right`, `link` and `user` it cannot draw, so they are refused). Sorted.
+pub const ICONS: &[&str] = &[
+    "alert",
+    "arrow-down",
+    "arrow-up",
+    "battery",
+    "bell",
+    "bolt",
+    "check",
+    "chevron-down",
+    "clock",
+    "close",
+    "copy",
+    "cpu",
+    "disk",
+    "eye",
+    "fan",
+    "gauge",
+    "gear",
+    "hourglass",
+    "keyboard",
+    "list",
+    "lock",
+    "memory",
+    "pencil",
+    "pin",
+    "plus",
+    "prompt",
+    "refresh",
+    "rule",
+    "search",
+    "server",
+    "shield",
+    "sparkle",
+    "swap",
+    "terminal",
+    "thermometer",
+    "tunnel",
+];
 
 /// A checked layout tree.
 #[derive(Clone, Debug, PartialEq)]
@@ -353,28 +408,1386 @@ pub enum LayoutEvent {
     },
 }
 
+#[allow(dead_code, reason = "P30: for the layout view")]
+impl Layout {
+    /// The node with the id `id` outside list items.
+    pub fn find(&self, id: &str) -> Option<&Node> {
+        find(&self.root, id)
+    }
+}
+
+#[allow(dead_code, reason = "P30: for the layout view")]
+impl List {
+    /// The item with the key `key`.
+    pub fn item(&self, key: &str) -> Option<&Item> {
+        self.index.get(key).and_then(|&at| self.items.get(at))
+    }
+
+    /// Builds [`List::index`] again from `items`.
+    pub fn reindex(&mut self) {
+        self.index = self
+            .items
+            .iter()
+            .enumerate()
+            .map(|(at, item)| (item.key.clone(), at))
+            .collect();
+    }
+}
+
 impl LayoutEvent {
     /// The event as the plugin reads it.
     pub fn to_json(&self) -> Value {
-        Value::Null
+        let (event, id, item) = match self {
+            LayoutEvent::Click { id, item } => ("click", id, item),
+            LayoutEvent::Remove { id, item } => ("remove", id, item),
+            LayoutEvent::Change { id, item, .. } => ("change", id, item),
+            LayoutEvent::Toggle { id, item, .. } => ("toggle", id, item),
+        };
+        let mut out = Map::new();
+        out.insert("event".into(), event.into());
+        out.insert("id".into(), id.as_str().into());
+        if let Some(item) = item {
+            out.insert("list".into(), item.list.as_str().into());
+            out.insert("key".into(), item.key.as_str().into());
+        }
+        match self {
+            LayoutEvent::Change { value, .. } => {
+                out.insert("value".into(), value.clone());
+            }
+            LayoutEvent::Toggle { open, .. } => {
+                out.insert("open".into(), (*open).into());
+            }
+            LayoutEvent::Click { .. } | LayoutEvent::Remove { .. } => {}
+        }
+        Value::Object(out)
     }
 
     /// Whether the user started it on purpose (a click or a remove).
     pub fn user_started(&self) -> bool {
-        false
+        matches!(self, LayoutEvent::Click { .. } | LayoutEvent::Remove { .. })
     }
 
     /// Whether this event replaces `older` while that one waits (a newer change of the same
     /// input, a newer toggle of the same section or item).
     pub fn replaces(&self, older: &LayoutEvent) -> bool {
-        let _ = older;
-        false
+        match (self, older) {
+            (
+                LayoutEvent::Change { id, item, .. },
+                LayoutEvent::Change {
+                    id: old_id,
+                    item: old_item,
+                    ..
+                },
+            )
+            | (
+                LayoutEvent::Toggle { id, item, .. },
+                LayoutEvent::Toggle {
+                    id: old_id,
+                    item: old_item,
+                    ..
+                },
+            ) => id == old_id && item == old_item,
+            _ => false,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Reading
+// ---------------------------------------------------------------------------
+
+/// A refusal at `at` with a translated `problem` (the form of the v4 checks).
+fn fail(at: &At<'_>, problem: &str) -> OutputError {
+    OutputError::Invalid(fill(
+        tr("{problem} (at {place})"),
+        &[("problem", problem), ("place", &at.to_string())],
+    ))
+}
+
+fn detail(error: OutputError) -> String {
+    match error {
+        OutputError::Invalid(detail) | OutputError::Reported(detail) => detail,
+    }
+}
+
+/// What an update without a layout tree to change gets (the view says it: only it knows
+/// whether a tree is shown).
+pub fn update_without_layout() -> OutputError {
+    fail(&At::root("update"), tr("update without a layout"))
+}
+
+/// The time now in unix seconds.
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
+        })
+}
+
+/// Counts what a tree (or an update) holds while it is read, before the big vectors are built.
+struct Reader {
+    nodes: usize,
+    items: usize,
+    /// The rows of tables and the ids outside list items (shared with the v4 table parser).
+    v4: ui::Budget,
+    /// The ids of the list item being read.
+    item_ids: Option<HashSet<String>>,
+    now: i64,
+}
+
+impl Reader {
+    fn new() -> Reader {
+        Reader {
+            nodes: 0,
+            items: 0,
+            v4: ui::Budget {
+                v4: true,
+                ..ui::Budget::default()
+            },
+            item_ids: None,
+            now: now(),
+        }
+    }
+
+    fn count(&mut self, nodes: usize, at: &At<'_>) -> Result<(), OutputError> {
+        self.nodes = self.nodes.saturating_add(nodes);
+        if self.nodes > MAX_NODES {
+            return Err(fail(at, tr("the layout has more than 100000 nodes")));
+        }
+        Ok(())
+    }
+
+    fn count_items(&mut self, items: usize, at: &At<'_>) -> Result<(), OutputError> {
+        self.items = self.items.saturating_add(items);
+        if self.items > MAX_ITEMS {
+            return Err(fail(at, tr("the layout has more than 100000 list items")));
+        }
+        Ok(())
+    }
+}
+
+/// Reads and checks the `layout` of an API 5 answer: a whole new tree.
+pub fn parse_layout(value: &Value) -> Result<Layout, OutputError> {
+    let at = At::root("layout");
+    let mut reader = Reader::new();
+    let layout = Layout {
+        root: node(value, &at, 0, &mut reader)?,
+    };
+    check(&layout).map_err(|problem| fail(&at, problem))?;
+    Ok(layout)
+}
+
+/// Reads and checks the `update` of an API 5 answer. Each node is checked on its own here;
+/// [`apply`] checks the tree they make.
+pub fn parse_update(value: &Value) -> Result<Vec<Patch>, OutputError> {
+    let root = At::root("update");
+    let Value::Array(ops) = value else {
+        return Err(ui::bad(&root, "a list was expected"));
+    };
+    if ops.len() > MAX_UPDATES {
+        return Err(fail(&root, tr("an update has at most 1000 operations")));
+    }
+    let mut reader = Reader::new();
+    let mut patches = Vec::with_capacity(ops.len());
+    for (index, op) in ops.iter().enumerate() {
+        let at = root.index(index);
+        let map = ui::object(op, &at)?;
+        // Ids are unique within one operation's nodes; the tree they make is checked by `apply`.
+        reader.v4.ids.clear();
+        patches.push(match (ui::field(map, "replace"), ui::field(map, "list")) {
+            (Some(value), None) => {
+                let at = at.key("replace");
+                let node = node(value, &at, 0, &mut reader)?;
+                if node.id.is_none() {
+                    return Err(ui::bad(&at.key("id"), "the element needs an id"));
+                }
+                Patch::Replace(node)
+            }
+            (None, Some(Value::String(id))) if ui::valid_id(id) => {
+                list_patch(id, map, &at, &mut reader)?
+            }
+            (None, Some(_)) => {
+                return Err(ui::bad(
+                    &at.key("list"),
+                    "an id has 1 to 64 letters, digits or -_.:",
+                ))
+            }
+            _ => return Err(fail(&at, tr("an operation is either replace or list"))),
+        });
+    }
+    Ok(patches)
+}
+
+fn list_patch(
+    id: &str,
+    map: &Map<String, Value>,
+    at: &At<'_>,
+    reader: &mut Reader,
+) -> Result<Patch, OutputError> {
+    let raw = ui::list_of(map, "upsert", at)?;
+    let upsert_at = at.key("upsert");
+    reader.count_items(raw.len(), &upsert_at)?;
+    let mut keys = HashSet::with_capacity(raw.len());
+    let mut upsert = Vec::with_capacity(raw.len());
+    for (index, value) in raw.iter().enumerate() {
+        let at = upsert_at.index(index);
+        let item = item(value, &at, 1, reader)?;
+        if !keys.insert(item.key.clone()) {
+            return Err(fail(&at.key("key"), tr("two items have the same key")));
+        }
+        upsert.push(item);
+    }
+    let keys = |key: &'static str| -> Result<Vec<String>, OutputError> {
+        let raw = ui::list_of(map, key, at)?;
+        let at = at.key(key);
+        if raw.len() > MAX_ITEMS {
+            return Err(fail(&at, tr("the layout has more than 100000 list items")));
+        }
+        raw.iter()
+            .enumerate()
+            .map(|(index, value)| item_key(Some(value), &at.index(index)))
+            .collect()
+    };
+    let remove = keys("remove")?;
+    let order = match ui::field(map, "order") {
+        None => None,
+        Some(_) => {
+            let order = keys("order")?;
+            let mut seen = HashSet::with_capacity(order.len());
+            if let Some(index) = order.iter().position(|key| !seen.insert(key.as_str())) {
+                return Err(fail(
+                    &at.key("order").index(index),
+                    tr("order names every key of the list exactly once"),
+                ));
+            }
+            Some(order)
+        }
+    };
+    Ok(Patch::List {
+        id: id.to_owned(),
+        upsert,
+        remove,
+        order,
+    })
+}
+
+/// The node types that send events, which need an id.
+fn needs_id(kind: &str) -> bool {
+    matches!(
+        kind,
+        "button" | "chip" | "input" | "select" | "multi" | "segment" | "list" | "table" | "form"
+    )
+}
+
+/// The node's id: checked, and unique outside list items or within its list item.
+fn node_id(
+    map: &Map<String, Value>,
+    at: &At<'_>,
+    required: bool,
+    reader: &mut Reader,
+) -> Result<Option<String>, OutputError> {
+    if !required && ui::field(map, "id").is_none() {
+        return Ok(None);
+    }
+    let id = ui::id_of(map, at)?;
+    let fresh = match &mut reader.item_ids {
+        Some(ids) => ids.insert(id.clone()),
+        None => reader.v4.ids.insert(id.clone()),
+    };
+    if !fresh {
+        return Err(match reader.item_ids {
+            Some(_) => fail(
+                &at.key("id"),
+                tr("two nodes of one list item have the same id"),
+            ),
+            None => ui::bad(&at.key("id"), "two elements have the same id"),
+        });
+    }
+    Ok(Some(id))
+}
+
+fn node(
+    value: &Value,
+    at: &At<'_>,
+    depth: usize,
+    reader: &mut Reader,
+) -> Result<Node, OutputError> {
+    reader.count(1, at)?;
+    if depth >= MAX_DEPTH {
+        return Err(fail(at, tr("the layout nests deeper than 24 levels")));
+    }
+    let map = ui::object(value, at)?;
+    let kind = ui::field(map, "type")
+        .and_then(Value::as_str)
+        .ok_or_else(|| fail(&at.key("type"), tr("the node has no type")))?;
+    if reader.item_ids.is_some() && matches!(kind, "list" | "table" | "form") {
+        return Err(fail(
+            &at.key("type"),
+            tr("no list, table or form inside a list item"),
+        ));
+    }
+    let size = size(map, at)?;
+    if kind == "table" {
+        // The v4 table: its id goes into the same set as the other ids outside list items.
+        let table = ui::table(map, at, &mut reader.v4)?;
+        return Ok(Node {
+            id: Some(table.id.clone()),
+            size,
+            kind: Kind::Table(Box::new(table)),
+        });
+    }
+    if kind == "form" {
+        // The node's id is the form's: `form::parse` reads the same key.
+        let id = ui::unique_id(map, at, &mut reader.v4)?;
+        let form = form::parse(value, 4).map_err(|error| fail(at, &error))?;
+        return Ok(Node {
+            id: Some(id),
+            size,
+            kind: Kind::Form(Box::new(form)),
+        });
+    }
+    let required = needs_id(kind) || (kind == "section" && ui::flag(map, "collapsible", at)?);
+    let id = node_id(map, at, required, reader)?;
+    let kind = match kind {
+        "row" => Kind::Row {
+            stack: stack(map, at, depth, reader, Align::Center)?,
+            wrap: ui::flag(map, "wrap", at)?,
+        },
+        "column" => Kind::Column(stack(map, at, depth, reader, Align::Start)?),
+        "grid" => Kind::Grid {
+            children: children(map, at, depth, reader)?,
+            columns: match ui::field(map, "columns") {
+                None => 2,
+                Some(value) => value
+                    .as_u64()
+                    .and_then(|columns| u16::try_from(columns).ok())
+                    .filter(|columns| GRID_COLUMNS.contains(columns))
+                    .ok_or_else(|| fail(&at.key("columns"), tr("a grid has 1 to 12 columns")))?,
+            },
+            min_column_width: match ui::field(map, "min_column_width") {
+                None => None,
+                Some(value) => Some(
+                    value
+                        .as_f64()
+                        .filter(|width| {
+                            (f64::from(*MIN_COLUMN_WIDTH.start())
+                                ..=f64::from(*MIN_COLUMN_WIDTH.end()))
+                                .contains(width)
+                        })
+                        .map(|width| width as f32)
+                        .ok_or_else(|| {
+                            fail(
+                                &at.key("min_column_width"),
+                                tr("a minimum column width is 40 to 1200 pixels"),
+                            )
+                        })?,
+                ),
+            },
+            spacing: spacing(map, "spacing", at, DEFAULT_SPACING)?,
+            frame: frame(map, at)?,
+        },
+        "scroll" => match ui::field(map, "child") {
+            Some(child) => {
+                Kind::Scroll(Box::new(node(child, &at.key("child"), depth + 1, reader)?))
+            }
+            None => return Err(fail(&at.key("child"), tr("a scroll needs one child node"))),
+        },
+        "section" => Kind::Section {
+            title: ui::optional_text(map, "title", at)?,
+            children: children(map, at, depth, reader)?,
+            collapsible: ui::flag(map, "collapsible", at)?,
+            open: ui::field(map, "open").is_none() || ui::flag(map, "open", at)?,
+            toggle_events: ui::flag(map, "toggle_events", at)?,
+        },
+        "spacer" => Kind::Spacer,
+        "separator" => Kind::Separator,
+        "text" => Kind::Text(text(map, at, reader)?),
+        "badge" => Kind::Badge {
+            text: ui::required_text(map, "text", at)?,
+            color: ui::color(map, at, true)?,
+        },
+        "chip" => Kind::Chip {
+            label: ui::required_text(map, "label", at)?,
+            color: ui::color(map, at, true)?,
+            active: ui::flag(map, "active", at)?,
+            dashed: ui::flag(map, "dashed", at)?,
+            removable: ui::flag(map, "removable", at)?,
+        },
+        "tile" => Kind::Tile {
+            label: ui::optional_text(map, "label", at)?.unwrap_or_default(),
+            value: ui::required_text(map, "value", at)?,
+            color: ui::color(map, at, true)?,
+            active: ui::flag(map, "active", at)?,
+            dim: ui::flag(map, "dim", at)?,
+        },
+        "icon" => Kind::Icon {
+            name: match icon(map, "name", at)? {
+                Some(name) => name,
+                None => return Err(ui::bad(&at.key("name"), "a required text is missing")),
+            },
+            color: ui::color(map, at, true)?,
+            size: match ui::field(map, "size") {
+                None => IconSize::Normal,
+                Some(value) => match value.as_str() {
+                    Some("small") => IconSize::Small,
+                    Some("normal") => IconSize::Normal,
+                    Some("large") => IconSize::Large,
+                    _ => return Err(fail(&at.key("size"), tr("an unknown size"))),
+                },
+            },
+        },
+        "button" => {
+            let label = ui::optional_text(map, "label", at)?;
+            let icon = icon(map, "icon", at)?;
+            if label.is_none() && icon.is_none() {
+                return Err(fail(
+                    &at.key("label"),
+                    tr("a button needs a label or an icon"),
+                ));
+            }
+            Kind::Button {
+                label,
+                icon,
+                style: ui::button_style(map, at)?,
+                look: ui::look(map, at, true)?,
+            }
+        }
+        "since" => Kind::Since {
+            at: ui::field(map, "at")
+                .and_then(Value::as_i64)
+                .filter(|at| at.abs_diff(reader.now) <= MAX_SINCE_SECS)
+                .ok_or_else(|| {
+                    fail(
+                        &at.key("at"),
+                        tr("a time is unix seconds at most 100 years from now"),
+                    )
+                })?,
+            prefix: ui::optional_text(map, "prefix", at)?,
+            style: style(map, at, Style::default())?,
+        },
+        "input" => Kind::Input {
+            value: ui::optional_text(map, "value", at)?.unwrap_or_default(),
+            placeholder: ui::optional_text(map, "placeholder", at)?,
+            icon: icon(map, "icon", at)?,
+            debounce_ms: match ui::field(map, "debounce_ms") {
+                None => DEFAULT_DEBOUNCE_MS,
+                Some(value) => value
+                    .as_u64()
+                    .and_then(|ms| u32::try_from(ms).ok())
+                    .filter(|ms| *ms <= MAX_DEBOUNCE_MS)
+                    .ok_or_else(|| {
+                        fail(
+                            &at.key("debounce_ms"),
+                            tr("a pause is 0 to 5000 milliseconds"),
+                        )
+                    })?,
+            },
+        },
+        "select" => {
+            let options = choices(map, at, 1..=MAX_OPTIONS, reader)?;
+            Kind::Select {
+                value: chosen(map, at, &options)?,
+                options,
+                placeholder: ui::optional_text(map, "placeholder", at)?,
+            }
+        }
+        "segment" => {
+            let options = choices(map, at, SEGMENT_OPTIONS, reader)?;
+            Kind::Segment {
+                value: chosen(map, at, &options)?,
+                options,
+            }
+        }
+        "multi" => {
+            let options = choices(map, at, 1..=MAX_OPTIONS, reader)?;
+            Kind::Multi {
+                value: multi_value(map, at, &options)?,
+                options,
+            }
+        }
+        "list" => Kind::List(list(map, at, depth, reader)?),
+        _ => return Err(ui::bad(&at.key("type"), "an unknown element type")),
+    };
+    Ok(Node { id, size, kind })
+}
+
+fn children(
+    map: &Map<String, Value>,
+    at: &At<'_>,
+    depth: usize,
+    reader: &mut Reader,
+) -> Result<Vec<Node>, OutputError> {
+    let at = at.key("children");
+    let raw = match ui::field(map, "children") {
+        None => return Ok(Vec::new()),
+        Some(Value::Array(raw)) => raw,
+        Some(_) => return Err(fail(&at, tr("a list of nodes was expected"))),
+    };
+    let mut out = Vec::with_capacity(raw.len().min(MAX_NODES.saturating_sub(reader.nodes)));
+    for (index, value) in raw.iter().enumerate() {
+        out.push(node(value, &at.index(index), depth + 1, reader)?);
+    }
+    Ok(out)
+}
+
+fn stack(
+    map: &Map<String, Value>,
+    at: &At<'_>,
+    depth: usize,
+    reader: &mut Reader,
+    align: Align,
+) -> Result<Stack, OutputError> {
+    Ok(Stack {
+        children: children(map, at, depth, reader)?,
+        spacing: spacing(map, "spacing", at, DEFAULT_SPACING)?,
+        padding: padding(map, at)?,
+        align: alignment(map, at, align)?,
+        frame: frame(map, at)?,
+    })
+}
+
+/// A number of pixels from 0 to `max`.
+fn pixels(value: &Value, max: f32) -> Option<f32> {
+    value
+        .as_f64()
+        .filter(|pixels| pixels.is_finite() && (0.0..=f64::from(max)).contains(pixels))
+        .map(|pixels| pixels as f32)
+}
+
+fn length(map: &Map<String, Value>, key: &'static str, at: &At<'_>) -> Result<Length, OutputError> {
+    let length = match ui::field(map, key) {
+        None => Some(Length::Auto),
+        Some(Value::String(name)) => match name.as_str() {
+            "fill" => Some(Length::Fill(1)),
+            "content" => Some(Length::Content),
+            _ => None,
+        },
+        Some(Value::Object(share)) => share
+            .get("fill")
+            .and_then(Value::as_u64)
+            .filter(|share| (1..=12).contains(share))
+            .map(|share| Length::Fill(share as u16)),
+        Some(value) => pixels(value, MAX_PIXELS).map(Length::Fixed),
+    };
+    length.ok_or_else(|| {
+        fail(
+            &at.key(key),
+            tr("a size is \"fill\", a fill share of 1 to 12, \"content\" or 0 to 4096 pixels"),
+        )
+    })
+}
+
+fn bound(
+    map: &Map<String, Value>,
+    key: &'static str,
+    at: &At<'_>,
+) -> Result<Option<f32>, OutputError> {
+    ui::field(map, key)
+        .map(|value| {
+            pixels(value, MAX_PIXELS)
+                .ok_or_else(|| fail(&at.key(key), tr("a size is 0 to 4096 pixels")))
+        })
+        .transpose()
+}
+
+fn size(map: &Map<String, Value>, at: &At<'_>) -> Result<Size, OutputError> {
+    let size = Size {
+        width: length(map, "width", at)?,
+        height: length(map, "height", at)?,
+        min_width: bound(map, "min_width", at)?,
+        max_width: bound(map, "max_width", at)?,
+        min_height: bound(map, "min_height", at)?,
+        max_height: bound(map, "max_height", at)?,
+    };
+    for (min, max, key) in [
+        (size.min_width, size.max_width, "max_width"),
+        (size.min_height, size.max_height, "max_height"),
+    ] {
+        if let (Some(min), Some(max)) = (min, max) {
+            if min > max {
+                return Err(fail(
+                    &at.key(key),
+                    tr("the minimum is larger than the maximum"),
+                ));
+            }
+        }
+    }
+    Ok(size)
+}
+
+fn spacing(
+    map: &Map<String, Value>,
+    key: &'static str,
+    at: &At<'_>,
+    default: f32,
+) -> Result<f32, OutputError> {
+    match ui::field(map, key) {
+        None => Ok(default),
+        Some(value) => pixels(value, MAX_SPACING)
+            .ok_or_else(|| fail(&at.key(key), tr("a spacing is 0 to 64 pixels"))),
+    }
+}
+
+fn padding(map: &Map<String, Value>, at: &At<'_>) -> Result<Padding, OutputError> {
+    let padding = match ui::field(map, "padding") {
+        None => Some(Padding::default()),
+        Some(Value::Array(pair)) => match pair.as_slice() {
+            [vertical, horizontal] => pixels(vertical, MAX_SPACING)
+                .zip(pixels(horizontal, MAX_SPACING))
+                .map(|(vertical, horizontal)| Padding {
+                    vertical,
+                    horizontal,
+                }),
+            _ => None,
+        },
+        Some(value) => pixels(value, MAX_SPACING).map(|all| Padding {
+            vertical: all,
+            horizontal: all,
+        }),
+    };
+    padding.ok_or_else(|| {
+        fail(
+            &at.key("padding"),
+            tr("a padding is a number or a pair of numbers from 0 to 64"),
+        )
+    })
+}
+
+fn alignment(map: &Map<String, Value>, at: &At<'_>, default: Align) -> Result<Align, OutputError> {
+    match ui::field(map, "align") {
+        None => Ok(default),
+        Some(value) => match value.as_str() {
+            Some("start") => Ok(Align::Start),
+            Some("center") => Ok(Align::Center),
+            Some("end") => Ok(Align::End),
+            _ => Err(ui::bad(&at.key("align"), "an unknown alignment")),
+        },
+    }
+}
+
+fn frame(map: &Map<String, Value>, at: &At<'_>) -> Result<Frame, OutputError> {
+    match ui::field(map, "frame") {
+        None => Ok(Frame::None),
+        Some(value) => match value.as_str() {
+            Some("none") => Ok(Frame::None),
+            Some("card") => Ok(Frame::Card),
+            Some("inset") => Ok(Frame::Inset),
+            _ => Err(fail(&at.key("frame"), tr("an unknown frame"))),
+        },
+    }
+}
+
+/// An icon by name from [`ICONS`], or `None` when `key` is left out.
+fn icon(
+    map: &Map<String, Value>,
+    key: &'static str,
+    at: &At<'_>,
+) -> Result<Option<&'static str>, OutputError> {
+    match ui::field(map, key) {
+        None => Ok(None),
+        Some(value) => value
+            .as_str()
+            .and_then(|name| ICONS.iter().copied().find(|known| *known == name))
+            .map(Some)
+            .ok_or_else(|| fail(&at.key(key), tr("an icon Patina does not have"))),
+    }
+}
+
+/// The style keys of `map`; what it leaves out comes from `base`.
+fn style(map: &Map<String, Value>, at: &At<'_>, base: Style) -> Result<Style, OutputError> {
+    let flag = |key: &'static str, base: bool| -> Result<bool, OutputError> {
+        match ui::field(map, key) {
+            None => Ok(base),
+            Some(_) => ui::flag(map, key, at),
+        }
+    };
+    let style = Style {
+        bold: flag("bold", base.bold)?,
+        dim: flag("dim", base.dim)?,
+        mono: flag("mono", base.mono)?,
+        small: flag("small", base.small)?,
+        large: flag("large", base.large)?,
+        color: match ui::field(map, "color") {
+            None => base.color,
+            Some(_) => ui::color(map, at, true)?,
+        },
+    };
+    if style.small && style.large {
+        return Err(fail(
+            &at.key("large"),
+            tr("small and large exclude each other"),
+        ));
+    }
+    Ok(style)
+}
+
+fn text(map: &Map<String, Value>, at: &At<'_>, reader: &mut Reader) -> Result<Text, OutputError> {
+    let base = style(map, at, Style::default())?;
+    let spans = match (ui::field(map, "text"), ui::field(map, "spans")) {
+        (Some(value), None) => vec![Span {
+            text: span_text(value, &at.key("text"))?,
+            style: base,
+        }],
+        (None, Some(Value::Array(raw))) => {
+            let at = at.key("spans");
+            if raw.is_empty() || raw.len() > MAX_SPANS {
+                return Err(fail(&at, tr("a text has 1 to 64 spans")));
+            }
+            reader.count(raw.len(), &at)?;
+            let mut spans = Vec::with_capacity(raw.len());
+            for (index, value) in raw.iter().enumerate() {
+                let at = at.index(index);
+                let map = ui::object(value, &at)?;
+                spans.push(Span {
+                    text: match ui::field(map, "text") {
+                        Some(value) => span_text(value, &at.key("text"))?,
+                        None => return Err(ui::bad(&at.key("text"), "a required text is missing")),
+                    },
+                    style: style(map, &at, base)?,
+                });
+            }
+            spans
+        }
+        (None, Some(_)) => return Err(ui::bad(&at.key("spans"), "a list was expected")),
+        (Some(_), Some(_)) => {
+            return Err(fail(
+                &at.key("spans"),
+                tr("a text has either text or spans"),
+            ))
+        }
+        (None, None) => return Err(ui::bad(&at.key("text"), "a required text is missing")),
+    };
+    Ok(Text {
+        spans,
+        wrap: match ui::field(map, "wrap") {
+            None => Wrap::Word,
+            Some(value) => match value.as_str() {
+                Some("word") => Wrap::Word,
+                Some("none") => Wrap::None,
+                Some("ellipsis") => Wrap::Ellipsis,
+                _ => return Err(fail(&at.key("wrap"), tr("an unknown wrap"))),
+            },
+        },
+        max_lines: match ui::field(map, "max_lines") {
+            None => None,
+            Some(value) => Some(
+                value
+                    .as_u64()
+                    .and_then(|lines| u16::try_from(lines).ok())
+                    .filter(|lines| (1..=MAX_LINES).contains(lines))
+                    .ok_or_else(|| fail(&at.key("max_lines"), tr("a line count is 1 to 100")))?,
+            ),
+        },
+        align: alignment(map, at, Align::Start)?,
+    })
+}
+
+/// The text of a text node or span: the checks of [`ui::text_of`] (at most [`ui::MAX_TEXT`]
+/// characters, hidden characters removed) with line breaks kept, but spaces kept as they are
+/// (spans are shown joined, so the space at the end of one is the gap before the next; a tab
+/// is one space).
+fn span_text(value: &Value, at: &At<'_>) -> Result<String, OutputError> {
+    let text = match value {
+        Value::String(text) => text.as_str(),
+        Value::Number(_) | Value::Bool(_) | Value::Null => return ui::text_of(value, at, true),
+        _ => return Err(ui::bad(at, "a text was expected")),
+    };
+    if text.chars().count() > ui::MAX_TEXT {
+        return Err(ui::bad(at, "a text is longer than 8192 characters"));
+    }
+    Ok(text
+        .chars()
+        .filter_map(|c| match c {
+            '\n' => Some('\n'),
+            c if c.is_whitespace() && c.is_control() => (c == '\t').then_some(' '),
+            c if c.is_whitespace() => Some(' '),
+            c if crate::cleantext::is_hidden(c) => None,
+            c => Some(c),
+        })
+        .collect())
+}
+
+/// A key (of a list item, an option value): 1 to [`ui::MAX_KEY`] bytes, kept as it is (it is
+/// sent back, not shown); a number is taken as its text.
+fn key_of(value: Option<&Value>) -> Option<String> {
+    match value {
+        Some(Value::String(key)) if !key.is_empty() && key.len() <= ui::MAX_KEY => {
+            Some(key.clone())
+        }
+        Some(Value::Number(number)) => Some(number.to_string()),
+        _ => None,
+    }
+}
+
+fn item_key(value: Option<&Value>, at: &At<'_>) -> Result<String, OutputError> {
+    key_of(value).ok_or_else(|| fail(at, tr("a list item needs a key of 1 to 512 bytes")))
+}
+
+fn option_value(value: Option<&Value>, at: &At<'_>) -> Result<String, OutputError> {
+    key_of(value).ok_or_else(|| fail(at, tr("an option value has 1 to 512 bytes")))
+}
+
+/// The options of a select, multi or segment (`count` of them); each counts as a node.
+fn choices(
+    map: &Map<String, Value>,
+    at: &At<'_>,
+    count: std::ops::RangeInclusive<usize>,
+    reader: &mut Reader,
+) -> Result<Vec<Choice>, OutputError> {
+    let raw = ui::list_of(map, "options", at)?;
+    let at = at.key("options");
+    if !count.contains(&raw.len()) {
+        return Err(fail(
+            &at,
+            if *count.end() == MAX_OPTIONS {
+                tr("a select or multi has 1 to 1000 options")
+            } else {
+                tr("a segment has 2 to 12 options")
+            },
+        ));
+    }
+    reader.count(raw.len(), &at)?;
+    let mut seen = HashSet::with_capacity(raw.len());
+    let mut out = Vec::with_capacity(raw.len());
+    for (index, value) in raw.iter().enumerate() {
+        let at = at.index(index);
+        let map = ui::object(value, &at)?;
+        let value = option_value(ui::field(map, "value"), &at.key("value"))?;
+        if !seen.insert(value.clone()) {
+            return Err(fail(
+                &at.key("value"),
+                tr("two options have the same value"),
+            ));
+        }
+        out.push(Choice {
+            label: match ui::optional_text(map, "label", &at)? {
+                Some(label) => label,
+                None => crate::cleantext::one_line(&value),
+            },
+            color: match ui::field(map, "color") {
+                None => None,
+                Some(_) => Some(ui::color(map, &at, true)?),
+            },
+            value,
+        });
+    }
+    Ok(out)
+}
+
+/// The chosen value of a select or segment: one of the options, or none.
+fn chosen(
+    map: &Map<String, Value>,
+    at: &At<'_>,
+    options: &[Choice],
+) -> Result<Option<String>, OutputError> {
+    let Some(value) = ui::field(map, "value") else {
+        return Ok(None);
+    };
+    let at = at.key("value");
+    let value = option_value(Some(value), &at)?;
+    if !options.iter().any(|option| option.value == value) {
+        return Err(fail(&at, tr("no option has this value")));
+    }
+    Ok(Some(value))
+}
+
+fn multi_value(
+    map: &Map<String, Value>,
+    at: &At<'_>,
+    options: &[Choice],
+) -> Result<MultiValue, OutputError> {
+    let tristate = ui::flag(map, "tristate", at)?;
+    let at = at.key("value");
+    let known = |value: String, at: &At<'_>| -> Result<String, OutputError> {
+        if options.iter().any(|option| option.value == value) {
+            Ok(value)
+        } else {
+            Err(fail(at, tr("no option has this value")))
+        }
+    };
+    let value = ui::field(map, "value");
+    if tristate {
+        let mut out = BTreeMap::new();
+        match value {
+            None => {}
+            Some(Value::Object(states)) => {
+                if states.len() > options.len() {
+                    return Err(fail(&at, tr("no option has this value")));
+                }
+                for (name, state) in states {
+                    let value = known(name.clone(), &at)?;
+                    let on = match state.as_str() {
+                        Some("on") => true,
+                        Some("off") => false,
+                        _ => {
+                            return Err(fail(
+                                &at,
+                                tr("a tri-state value maps option values to on or off"),
+                            ))
+                        }
+                    };
+                    out.insert(value, on);
+                }
+            }
+            Some(_) => {
+                return Err(fail(
+                    &at,
+                    tr("a tri-state value maps option values to on or off"),
+                ))
+            }
+        }
+        return Ok(MultiValue::Tri(out));
+    }
+    let raw = match value {
+        None => return Ok(MultiValue::Set(Vec::new())),
+        Some(Value::Array(raw)) if raw.len() <= options.len() => raw,
+        Some(Value::Array(_)) => return Err(fail(&at, tr("a value is named twice"))),
+        Some(_) => return Err(fail(&at, tr("a value is a list of option values"))),
+    };
+    let mut out: Vec<String> = Vec::with_capacity(raw.len());
+    for (index, value) in raw.iter().enumerate() {
+        let at = at.index(index);
+        let value = known(option_value(Some(value), &at)?, &at)?;
+        if out.contains(&value) {
+            return Err(fail(&at, tr("a value is named twice")));
+        }
+        out.push(value);
+    }
+    Ok(MultiValue::Set(out))
+}
+
+fn list(
+    map: &Map<String, Value>,
+    at: &At<'_>,
+    depth: usize,
+    reader: &mut Reader,
+) -> Result<List, OutputError> {
+    let raw = ui::list_of(map, "items", at)?;
+    let items_at = at.key("items");
+    reader.count_items(raw.len(), &items_at)?;
+    let mut items = Vec::with_capacity(raw.len());
+    let mut index = HashMap::with_capacity(raw.len());
+    for (position, value) in raw.iter().enumerate() {
+        let at = items_at.index(position);
+        let item = item(value, &at, depth + 1, reader)?;
+        if index.insert(item.key.clone(), position).is_some() {
+            return Err(fail(&at.key("key"), tr("two items have the same key")));
+        }
+        items.push(item);
+    }
+    Ok(List {
+        items,
+        item_height: match ui::field(map, "item_height") {
+            None => DEFAULT_ITEM_HEIGHT,
+            Some(value) => value
+                .as_u64()
+                .and_then(|height| u16::try_from(height).ok())
+                .filter(|height| ITEM_HEIGHT.contains(height))
+                .map(f32::from)
+                .ok_or_else(|| {
+                    fail(
+                        &at.key("item_height"),
+                        tr("an item height is 24 to 400 pixels"),
+                    )
+                })?,
+        },
+        spacing: spacing(map, "spacing", at, DEFAULT_LIST_SPACING)?,
+        empty: ui::optional_text(map, "empty", at)?,
+        toggle_events: ui::flag(map, "toggle_events", at)?,
+        index,
+    })
+}
+
+/// One list item; its nodes have ids of their own scope.
+fn item(
+    value: &Value,
+    at: &At<'_>,
+    depth: usize,
+    reader: &mut Reader,
+) -> Result<Item, OutputError> {
+    let map = ui::object(value, at)?;
+    let key = item_key(ui::field(map, "key"), &at.key("key"))?;
+    reader.item_ids = Some(HashSet::new());
+    let shown = match ui::field(map, "node") {
+        Some(value) => node(value, &at.key("node"), depth, reader)?,
+        None => return Err(fail(&at.key("node"), tr("a list item needs a node"))),
+    };
+    let expand = match ui::field(map, "expand") {
+        Some(value) => Some(node(value, &at.key("expand"), depth, reader)?),
+        None => None,
+    };
+    reader.item_ids = None;
+    Ok(Item {
+        key,
+        node: shown,
+        expand,
+        open: match ui::field(map, "open") {
+            None => None,
+            Some(_) => Some(ui::flag(map, "open", at)?),
+        },
+        color: match ui::field(map, "color") {
+            None => None,
+            Some(_) => Some(ui::color(map, at, true)?),
+        },
+    })
+}
+
+// ---------------------------------------------------------------------------
+// The rules of a whole tree (after reading and after every update)
+// ---------------------------------------------------------------------------
+
+/// What a whole tree holds.
+#[derive(Default)]
+struct Census<'a> {
+    nodes: usize,
+    items: usize,
+    rows: usize,
+    text: usize,
+    ids: HashSet<&'a str>,
+}
+
+/// Checks the rules of a whole tree: node, item, row and text counts, nesting, ids (unique
+/// outside list items, and within each list item), no list, table or form in a list item, and
+/// the index of every list. Gives the translated problem.
+fn check(layout: &Layout) -> Result<(), &'static str> {
+    let mut census = Census::default();
+    census_of(&layout.root, 0, None, &mut census)?;
+    if census.nodes > MAX_NODES {
+        return Err(tr("the layout has more than 100000 nodes"));
+    }
+    if census.items > MAX_ITEMS {
+        return Err(tr("the layout has more than 100000 list items"));
+    }
+    if census.rows > ui::MAX_ROWS {
+        return Err(tr("the panel has more than 100000 rows"));
+    }
+    if census.text > MAX_TEXT_BYTES {
+        return Err(tr("the texts of the layout are larger than 16 MiB"));
+    }
+    Ok(())
+}
+
+fn census_of<'a>(
+    node: &'a Node,
+    depth: usize,
+    mut item: Option<&mut HashSet<&'a str>>,
+    census: &mut Census<'a>,
+) -> Result<(), &'static str> {
+    census.nodes += 1;
+    if depth >= MAX_DEPTH {
+        return Err(tr("the layout nests deeper than 24 levels"));
+    }
+    if let Some(id) = &node.id {
+        census.text += id.len();
+        let fresh = match item.as_deref_mut() {
+            Some(ids) => ids.insert(id),
+            None => census.ids.insert(id),
+        };
+        if !fresh {
+            return Err(match item {
+                Some(_) => tr("two nodes of one list item have the same id"),
+                None => tr("two elements have the same id"),
+            });
+        }
+    }
+    // A table or form goes by its own id (its events name it): the node's id is the same.
+    let own = match &node.kind {
+        Kind::Table(table) => Some(table.id.as_str()),
+        Kind::Form(form) => Some(form.id.as_str()),
+        _ => None,
+    };
+    if own.is_some() && own != node.id.as_deref() {
+        return Err(tr("the element needs an id"));
+    }
+    if item.is_some() && matches!(node.kind, Kind::List(_) | Kind::Table(_) | Kind::Form(_)) {
+        return Err(tr("no list, table or form inside a list item"));
+    }
+    let texts = |census: &mut Census<'a>, texts: &[&str]| {
+        census.text += texts.iter().map(|text| text.len()).sum::<usize>();
+    };
+    let options = |census: &mut Census<'a>, options: &[Choice]| {
+        census.nodes += options.len();
+        census.text += options
+            .iter()
+            .map(|option| option.value.len() + option.label.len())
+            .sum::<usize>();
+    };
+    let mut children: &'a [Node] = &[];
+    match &node.kind {
+        Kind::Row { stack, .. } | Kind::Column(stack) => children = &stack.children,
+        Kind::Grid { children: own, .. } => children = own,
+        Kind::Section {
+            title,
+            children: own,
+            ..
+        } => {
+            texts(census, &[title.as_deref().unwrap_or_default()]);
+            children = own;
+        }
+        Kind::Scroll(child) => children = std::slice::from_ref(child.as_ref()),
+        Kind::Spacer | Kind::Separator | Kind::Icon { .. } => {}
+        Kind::Text(text) => {
+            census.nodes += text.spans.len();
+            census.text += text.spans.iter().map(|span| span.text.len()).sum::<usize>();
+        }
+        Kind::Badge { text, .. } => texts(census, &[text]),
+        Kind::Chip { label, .. } => texts(census, &[label]),
+        Kind::Tile { label, value, .. } => texts(census, &[label, value]),
+        Kind::Button { label, .. } => texts(census, &[label.as_deref().unwrap_or_default()]),
+        Kind::Since { prefix, .. } => texts(census, &[prefix.as_deref().unwrap_or_default()]),
+        Kind::Input {
+            value, placeholder, ..
+        } => texts(census, &[value, placeholder.as_deref().unwrap_or_default()]),
+        Kind::Select {
+            options: own,
+            placeholder,
+            ..
+        } => {
+            options(census, own);
+            texts(census, &[placeholder.as_deref().unwrap_or_default()]);
+        }
+        Kind::Multi { options: own, .. } | Kind::Segment { options: own, .. } => {
+            options(census, own)
+        }
+        Kind::Table(table) => {
+            census.rows += table.rows.len();
+            census.text += table_weight(table);
+        }
+        Kind::Form(form) => census.text += form_weight(form),
+        Kind::List(list) => {
+            census.items += list.items.len();
+            texts(census, &[list.empty.as_deref().unwrap_or_default()]);
+            if list.index.len() != list.items.len()
+                || list
+                    .items
+                    .iter()
+                    .enumerate()
+                    .any(|(at, item)| list.index.get(&item.key) != Some(&at))
+            {
+                return Err(tr("two items have the same key"));
+            }
+            for item in &list.items {
+                census.text += item.key.len();
+                let mut ids = HashSet::new();
+                census_of(&item.node, depth + 1, Some(&mut ids), census)?;
+                if let Some(expand) = &item.expand {
+                    census_of(expand, depth + 1, Some(&mut ids), census)?;
+                }
+            }
+        }
+    }
+    for child in children {
+        census_of(child, depth + 1, item.as_deref_mut(), census)?;
+    }
+    Ok(())
+}
+
+/// About the bytes of text a table holds.
+fn table_weight(table: &ui::Table) -> usize {
+    let row = |row: &ui::Row| -> usize {
+        row.key.len()
+            + row.haystack.len()
+            + row
+                .cells
+                .iter()
+                .map(|cell| cell.text.len() + cell.sub.as_ref().map_or(0, String::len))
+                .sum::<usize>()
+            + row
+                .detail
+                .iter()
+                .map(|property| property.label.len() + property.value.len())
+                .sum::<usize>()
+    };
+    table.rows.iter().map(row).sum::<usize>()
+        + table
+            .columns
+            .iter()
+            .map(|column| column.title.len())
+            .sum::<usize>()
+}
+
+/// About the bytes of text a form holds.
+fn form_weight(form: &form::Form) -> usize {
+    fn fields(fields: &[form::Field]) -> usize {
+        fields.iter().map(field).sum()
+    }
+    fn field(field: &form::Field) -> usize {
+        let options = |options: &[(String, String)]| -> usize {
+            options
+                .iter()
+                .map(|(value, label)| value.len() + label.len())
+                .sum()
+        };
+        field.id.len()
+            + field.label.len()
+            + field.hint.len()
+            + value(&field.initial)
+            + match &field.kind {
+                form::Kind::Text { placeholder, .. } => placeholder.len(),
+                form::Kind::Select { options: own } | form::Kind::Multi { options: own } => {
+                    options(own)
+                }
+                form::Kind::Segment {
+                    options: own,
+                    colors,
+                } => options(own) + colors.iter().map(String::len).sum::<usize>(),
+                form::Kind::List {
+                    item, add_label, ..
+                } => fields(item) + add_label.len(),
+                form::Kind::Label
+                | form::Kind::Number { .. }
+                | form::Kind::Switch
+                | form::Kind::Date(_) => 0,
+            }
+    }
+    fn value(own: &form::Value) -> usize {
+        match own {
+            form::Value::Text(text) => text.len(),
+            form::Value::Multi(flags) => flags.len(),
+            form::Value::List(entries) => entries
+                .iter()
+                .map(|entry| 2 + entry.values.iter().map(value).sum::<usize>())
+                .sum(),
+            form::Value::None | form::Value::Switch(_) | form::Value::Select(_) => 1,
+        }
+    }
+    form.id.len()
+        + form.title.len()
+        + form.submit.as_ref().map_or(0, String::len)
+        + form.cancel.as_ref().map_or(0, String::len)
+        + fields(&form.fields)
+}
+
+// ---------------------------------------------------------------------------
+// Updates
+// ---------------------------------------------------------------------------
+
+fn find<'a>(node: &'a Node, id: &str) -> Option<&'a Node> {
+    if node.id.as_deref() == Some(id) {
+        return Some(node);
+    }
+    match &node.kind {
+        Kind::Row { stack, .. } | Kind::Column(stack) => {
+            stack.children.iter().find_map(|child| find(child, id))
+        }
+        Kind::Grid { children, .. } | Kind::Section { children, .. } => {
+            children.iter().find_map(|child| find(child, id))
+        }
+        Kind::Scroll(child) => find(child, id),
+        _ => None,
+    }
+}
+
+fn find_mut<'a>(node: &'a mut Node, id: &str) -> Option<&'a mut Node> {
+    if node.id.as_deref() == Some(id) {
+        return Some(node);
+    }
+    match &mut node.kind {
+        Kind::Row { stack, .. } | Kind::Column(stack) => stack
+            .children
+            .iter_mut()
+            .find_map(|child| find_mut(child, id)),
+        Kind::Grid { children, .. } | Kind::Section { children, .. } => {
+            children.iter_mut().find_map(|child| find_mut(child, id))
+        }
+        Kind::Scroll(child) => find_mut(child, id),
+        _ => None,
     }
 }
 
 /// Applies `patches` to `layout`, all or nothing: on an error the layout stays as it was. The
-/// tree rules and limits are checked again afterwards.
+/// tree rules and limits are checked again afterwards. The error is the place and the problem
+/// (`… (at update[1].list)`), as in [`OutputError::Invalid`].
 pub fn apply(layout: &mut Layout, patches: Vec<Patch>) -> Result<(), String> {
-    let _ = (layout, patches);
-    Err("updates are not read yet".to_owned())
+    let root = At::root("update");
+    if patches.len() > MAX_UPDATES {
+        return Err(detail(fail(
+            &root,
+            tr("an update has at most 1000 operations"),
+        )));
+    }
+    let mut work = layout.clone();
+    for (index, patch) in patches.into_iter().enumerate() {
+        patch_one(&mut work, patch, &root.index(index)).map_err(detail)?;
+    }
+    check(&work).map_err(|problem| detail(fail(&root, problem)))?;
+    *layout = work;
+    Ok(())
 }
+
+fn patch_one(layout: &mut Layout, patch: Patch, at: &At<'_>) -> Result<(), OutputError> {
+    match patch {
+        Patch::Replace(node) => {
+            let at = at.key("replace");
+            let Some(id) = node.id.clone() else {
+                return Err(ui::bad(&at.key("id"), "the element needs an id"));
+            };
+            let target = find_mut(&mut layout.root, &id)
+                .ok_or_else(|| fail(&at.key("id"), tr("no node outside list items has this id")))?;
+            *target = node;
+        }
+        Patch::List {
+            id,
+            upsert,
+            remove,
+            order,
+        } => {
+            let list = match find_mut(&mut layout.root, &id) {
+                Some(Node {
+                    kind: Kind::List(list),
+                    ..
+                }) => list,
+                _ => return Err(fail(&at.key("list"), tr("no list has this id"))),
+            };
+            if !remove.is_empty() {
+                let remove: HashSet<&str> = remove.iter().map(String::as_str).collect();
+                list.items
+                    .retain(|item| !remove.contains(item.key.as_str()));
+                list.reindex();
+            }
+            for mut item in upsert {
+                match list.index.get(&item.key) {
+                    Some(&position) => {
+                        let old = &mut list.items[position];
+                        if item.open.is_none() {
+                            item.open = old.open;
+                        }
+                        *old = item;
+                    }
+                    None => {
+                        list.index.insert(item.key.clone(), list.items.len());
+                        list.items.push(item);
+                    }
+                }
+            }
+            if let Some(order) = order {
+                let at = at.key("order");
+                let wrong = || fail(&at, tr("order names every key of the list exactly once"));
+                if order.len() != list.items.len() {
+                    return Err(wrong());
+                }
+                let mut slots: Vec<Option<Item>> = std::mem::take(&mut list.items)
+                    .into_iter()
+                    .map(Some)
+                    .collect();
+                let mut items = Vec::with_capacity(slots.len());
+                for key in &order {
+                    let item = list
+                        .index
+                        .get(key)
+                        .and_then(|&position| slots.get_mut(position))
+                        .and_then(Option::take)
+                        .ok_or_else(wrong)?;
+                    items.push(item);
+                }
+                list.items = items;
+                list.reindex();
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

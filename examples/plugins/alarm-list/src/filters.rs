@@ -221,6 +221,20 @@ impl FilterSet {
 }
 
 impl Rule {
+    /// The rule as a chip of the sidebar: "Host: db-", "Source: not backup".
+    pub fn label(&self, german: bool) -> String {
+        let field = match self.field {
+            Which::Host => t(german, "Host", "Host"),
+            Which::Source => t(german, "Source", "Quelle"),
+            Which::Text => t(german, "Text", "Text"),
+        };
+        if self.invert {
+            format!("{field}: {} {}", t(german, "not", "nicht"), self.pattern)
+        } else {
+            format!("{field}: {}", self.pattern)
+        }
+    }
+
     fn matches(&self, alarm: &Alarm) -> bool {
         let field = match self.field {
             Which::Host => &alarm.host,
@@ -244,6 +258,7 @@ mod tests {
             source: source.to_owned(),
             text: format!("{source} on {host}"),
             since,
+            ..Alarm::default()
         }
     }
 
@@ -325,6 +340,10 @@ mod tests {
         };
         assert_eq!(FilterSet::from_form(&event), filters);
         assert_eq!(filters.form(true).json()["fields"][3]["label"], "Regeln");
+        assert_eq!(filters.rules[0].label(false), "Host: db-");
+        assert_eq!(filters.rules[1].label(true), "Quelle: nicht backup");
+        // The editor offers every level, info to emergency.
+        assert_eq!(form["fields"][1]["options"].as_array().unwrap().len(), 5);
     }
 
     #[test]

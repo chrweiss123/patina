@@ -488,7 +488,7 @@ fn all_instances_hold_the_one_tree_and_updates_change_it_for_all() {
             Some(Change::Full(Box::new(layout_with("a")))),
         )
         .unwrap();
-    app.plugin_view_share("alarms", "list", shared);
+    let _ = app.plugin_view_share("alarms", "list", shared);
     let one = app
         .plugin_channels
         .get("alarms", "list")
@@ -514,24 +514,19 @@ fn all_instances_hold_the_one_tree_and_updates_change_it_for_all() {
         size: Default::default(),
         kind: Kind::Separator,
     });
-    let mut probe = layout_with("a");
-    let applies = crate::plugin::layout::apply(&mut probe, vec![replace.clone()]).is_ok();
-    let changed =
-        app.plugin_view_change("alarms", "list", None, Some(Change::Update(vec![replace])));
-    if applies {
-        app.plugin_view_share("alarms", "list", changed.unwrap());
-        let kind = |open: &Open| open.layout.as_ref().unwrap().root.kind.clone();
-        assert_eq!(kind(sidebar(&app)), Kind::Separator);
-        assert_eq!(kind(view_of(&app, pane)), Kind::Separator);
-        assert!(Arc::ptr_eq(
-            sidebar(&app).layout.as_ref().unwrap(),
-            view_of(&app, third).layout.as_ref().unwrap()
-        ));
-    } else {
-        // Updates are not read yet on this base: refused whole, the tree stays for all.
-        assert!(changed.is_err());
-        assert!(Arc::ptr_eq(sidebar(&app).layout.as_ref().unwrap(), &one));
-    }
+    let changed = app
+        .plugin_view_change("alarms", "list", None, Some(Change::Update(vec![replace])))
+        .unwrap();
+    let _ = app.plugin_view_share("alarms", "list", changed);
+    let kind = |open: &Open| open.layout.as_ref().unwrap().root.kind.clone();
+    assert_eq!(kind(sidebar(&app)), Kind::Separator);
+    assert_eq!(kind(view_of(&app, pane)), Kind::Separator);
+    assert!(Arc::ptr_eq(
+        sidebar(&app).layout.as_ref().unwrap(),
+        view_of(&app, third).layout.as_ref().unwrap()
+    ));
+    // The tree the plugin sent before is left as it was (the update went to a copy).
+    assert_eq!(one.root.kind, Kind::Spacer);
     // A full tree of elements replaces the layout tree in all instances.
     let tree = crate::plugin::ui::parse_answer(&serde_json::to_vec(&tree(2)).unwrap(), 3)
         .unwrap()
@@ -539,7 +534,7 @@ fn all_instances_hold_the_one_tree_and_updates_change_it_for_all() {
     let shared = app
         .plugin_view_change("alarms", "list", tree, None)
         .unwrap();
-    app.plugin_view_share("alarms", "list", shared);
+    let _ = app.plugin_view_share("alarms", "list", shared);
     for open in [sidebar(&app), view_of(&app, pane), view_of(&app, third)] {
         assert!(open.layout.is_none() && open.tree.is_some());
     }
@@ -563,4 +558,64 @@ fn a_refused_answer_shows_in_every_instance_and_keeps_the_tree() {
         assert!(open.error.is_some());
         assert!(Arc::ptr_eq(open.tree.as_ref().unwrap(), &before));
     }
+}
+
+#[test]
+fn an_api_5_update_answering_a_pane_changes_the_sidebar_too() {
+    let mut app = crate::test_env::app();
+    app.plugins = Plugins::with(
+        vec![fixtures::installed_from(
+            &MANIFEST.replace("api = 3", "api = 5"),
+        )],
+        Arc::new(Silent),
+    );
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(
+        &mut app,
+        &json!({"layout": {"type": "column", "children": [
+            {"type": "text", "id": "t", "text": "one"},
+            {"type": "input", "id": "q", "value": ""}]}}),
+    );
+    let _ = app.open_plugin_view("alarms", "list", false);
+    let pane = app.focused().id;
+    assert!(view_of(&app, pane).layout.is_some());
+    // Each instance names its widgets apart (one tree, its own fields and lists).
+    assert_ne!(
+        sidebar(&app).layout_state.scope,
+        view_of(&app, pane).layout_state.scope
+    );
+    // The pane's `open` goes out; its answer is an update of the one tree.
+    answer(
+        &mut app,
+        &json!({"update": [{"replace": {"type": "text", "id": "t", "text": "two"}}]}),
+    );
+    for open in [sidebar(&app), view_of(&app, pane)] {
+        assert!(open.error.is_none(), "{:?}", open.error);
+        let text = open
+            .layout
+            .as_ref()
+            .unwrap()
+            .find("t")
+            .map(|node| node.kind.clone());
+        assert!(
+            matches!(&text, Some(crate::plugin::layout::Kind::Text(_))),
+            "{text:?}"
+        );
+        assert!(format!("{text:?}").contains("two"), "{text:?}");
+    }
+    assert!(Arc::ptr_eq(
+        sidebar(&app).layout.as_ref().unwrap(),
+        view_of(&app, pane).layout.as_ref().unwrap()
+    ));
+    // An update that does not apply is refused whole, in every instance.
+    let _ = app.update(pane_message(pane, plugin_panel_app::Msg::Reload));
+    answer(
+        &mut app,
+        &json!({"update": [{"replace": {"type": "text", "id": "gone", "text": "x"}}]}),
+    );
+    for open in [sidebar(&app), view_of(&app, pane)] {
+        assert!(open.error.is_some());
+        assert!(format!("{:?}", open.layout.as_ref().unwrap().find("t")).contains("two"));
+    }
+    let _ = app.view();
 }

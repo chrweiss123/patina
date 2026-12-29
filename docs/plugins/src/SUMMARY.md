@@ -39,6 +39,11 @@
 - [Menu entries, host cards, badges, header bar entries and shortcuts](extensions.md)
 - [Sidebar and form building blocks](blocks.md)
 
+# API 5
+
+- [Migration from API 4 to API 5](migration-v5.md)
+- [Layout: free sidebars](layout.md)
+
 # Shipping
 
 - [Testing locally](testing.md)

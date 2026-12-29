@@ -365,7 +365,7 @@ The full guide for plugin authors (manifest, calls, rights, limits, signing, rep
 a small Rust SDK, `pack.sh` and six example plugins: `hosts-list` (a host source that also
 suggests a rule), `send-selection` (sends the selection to the next pane), `alarm-feed` and
 `alarm-hint` (fetch alarms with an API token and share them in a channel), `github` (see
-above) and `alarm-list` (a template for real plugins with a sidebar table, a filter editor, a
-poll timer and the store; it also shows what plugin API 4 adds). alarm-list uses plugin API 4,
-the others API 3. `patina --check-plugin` checks a packed
+above) and `alarm-list` (a template for real plugins with a sidebar in the free layout of
+plugin API 5, a filter editor, a poll timer and the store; it also shows what plugin API 4
+adds). alarm-list uses plugin API 5, the others API 3. `patina --check-plugin` checks a packed
 plugin without installing it.

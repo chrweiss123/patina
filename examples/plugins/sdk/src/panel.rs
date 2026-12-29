@@ -603,8 +603,16 @@ impl Table {
 pub enum PanelEvent {
     /// The sidebar was opened, or the user asked to read it again.
     Open,
-    /// A button.
-    Click { id: String },
+    /// A button (API 3 and 4), or in a layout (API 5) a button, a chip, a tile or badge with an
+    /// id, or an item of a list without `expand` (then `id` is the list's id). Inside a list
+    /// item `list` and `key` name the item.
+    Click {
+        id: String,
+        #[serde(default)]
+        list: Option<String>,
+        #[serde(default)]
+        key: Option<String>,
+    },
     /// A row was selected.
     Select { table: String, row: String },
     /// An action of the selected row.
@@ -615,6 +623,35 @@ pub enum PanelEvent {
     },
     /// The filter text of a table with [`Table::filter_events`].
     Filter { table: String, text: String },
+    /// The ✕ of a chip in a layout (API 5).
+    Remove {
+        id: String,
+        #[serde(default)]
+        list: Option<String>,
+        #[serde(default)]
+        key: Option<String>,
+    },
+    /// The new value of an input, select, multi or segment in a layout (API 5): a string, or
+    /// for a multi a list of values (tri-state: an object of `"on"`/`"off"` by value). Not
+    /// started by the user (like `form_change`).
+    Change {
+        id: String,
+        #[serde(default)]
+        list: Option<String>,
+        #[serde(default)]
+        key: Option<String>,
+        value: serde_json::Value,
+    },
+    /// A section or list item was opened or closed, only with `toggle_events` (API 5); for a
+    /// list item `id` is the list's id.
+    Toggle {
+        id: String,
+        #[serde(default)]
+        list: Option<String>,
+        #[serde(default)]
+        key: Option<String>,
+        open: bool,
+    },
     /// A form's event ([`crate::form::FormEvent`] reads it from [`crate::Request::event`]) or
     /// one of a newer Patina.
     #[serde(other)]

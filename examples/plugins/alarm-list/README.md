@@ -1,4 +1,4 @@
-# alarm-list: a template for a real Patina plugin (API 4)
+# alarm-list: a template for a real Patina plugin (API 5)
 
 The open alarms of a monitoring server in a Patina sidebar, with a filter editor. Copy this
 folder when you write a plugin for your own system: it has the parts a real plugin needs and
@@ -17,8 +17,9 @@ keeps each of them small. `alarms.example.com` stands for your server.
 | a card on host names in panes with the host's alarms (API 4, right `hover.host`) | `src/lib.rs`: `handle`; `src/view.rs`: `card` |
 | a context menu entry on host names, "Alarms of this host" (API 4, `[[menu]]`, right `menu.host`) | `src/lib.rs`: `host_menu` |
 | a notice for new critical alarms, with a button that opens the list | `src/view.rs`: `notice` |
-| a sidebar with a tile per severity and a table: columns, sorting, filter field, groups by severity, badges and colours, rows that unfold their details and actions | `src/view.rs`: `list`, `table` |
-| row actions: open a pane to the host (`open_host`), put a command into the input line (`input`) | `src/lib.rs`: `row_action` |
+| a sidebar in the free layout of API 5: a header with counts and an age that counts up, a tile per severity, a search field, the filters as removable chips, a keyed list of alarms that unfold their fields and buttons | `src/sidebar.rs`: `answer`, `item` |
+| answers that send only what changed (`update`: replaced nodes, list items upserted, removed, reordered) | `src/sidebar.rs`: `list_update`; `src/lib.rs`: `sidebar_answer` |
+| buttons of a list item: open a pane to the host (`open_host`), put the host, the message or a command into the input line (`input`), copy all fields (`copy`) | `src/lib.rs`: `item_click` |
 | a second sidebar with a form: a list of filter rules with an eye and an invert toggle each, select, text and number fields | `src/filters.rs`: `FilterSet::form`, `from_form` |
 | export and import of the filters through Patina's file dialog | `src/lib.rs`: `filters_event`, `file`; `src/filters.rs`: `export`, `import` |
 
@@ -34,13 +35,13 @@ The plugin book walks through it: "Examples → alarm-list" (`docs/plugins/src/e
    token? Remove `[secret]` and the `.secret()` of the request.
 3. Change `Wire` and `Alarm` in `src/alarms.rs` to the fields of your server's answer, and
    `Severity` to its levels. serde ignores every field you do not name.
-4. Change the columns and the details in `src/view.rs`, and the fields a filter rule can look at
-   (`Which`) in `src/filters.rs`.
+4. Change what a list item shows and its fields in `src/sidebar.rs`, and the fields a filter
+   rule can look at (`Which`) in `src/filters.rs`.
 5. Keep the tests in `src/tests.rs` running: they call the handler with JSON as Patina does, with
    the SDK's store in memory.
 
-`fixtures/alarms.json` is a small answer in the expected format, for your tests and to compare
-with your server's.
+`fixtures/alarms.json` is an answer of 40 invented alarms in the expected format, for your
+tests and to compare with your server's; `view::tests::many` makes as many as a test needs.
 
 ## Build, pack, install
 
@@ -63,8 +64,10 @@ dialog.
 
 ## Limits worth knowing
 
-- The plugin's answer may be up to 16 MiB; a sidebar of 2,000 alarms is about 0.8 MiB.
+- The plugin's answer may be up to 16 MiB and a layout tree up to 100,000 nodes; an item of the
+  list is about 35 nodes, so the sidebar lists the worst 2,000 alarms (a few MiB).
 - The store holds up to 16 MiB (a system policy may allow less); the cache of a few thousand
   alarms is about a megabyte.
-- A sidebar's answer carries only its tree and the sidebar actions (`open_host`, `input`,
-  `command`, `open_panel`): header and notices come from the background calls.
+- A sidebar's answer carries only its tree (or its update) and the sidebar actions
+  (`open_host`, `input`, `copy`, `open_settings`, `open_panel`): header and notices come from
+  the background calls.

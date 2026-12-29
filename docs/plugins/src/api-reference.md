@@ -13,10 +13,11 @@ crates.io. Pin the Patina release whose SDK you want:
 
 ```toml
 [dependencies]
-patina-plugin-sdk = { git = "https://github.com/chrweiss123/patina", tag = "v2.2.0" }
+patina-plugin-sdk = { git = "https://github.com/chrweiss123/patina", tag = "v2.3.1" }
 ```
 
-Patina 2.2 comes with SDK 0.7 (plugin API 4; Patina 2.0 and 2.1: SDK 0.6, API 3). The SDK is licensed under MIT OR Apache-2.0.
+Patina 2.3.1 comes with SDK 0.8 (plugin API 5; Patina 2.2 and 2.3.0: SDK 0.7, API 4; Patina 2.0
+and 2.1: SDK 0.6, API 3). The SDK is licensed under MIT OR Apache-2.0.
 
 ## The most used items
 
@@ -32,6 +33,7 @@ Patina 2.2 comes with SDK 0.7 (plugin API 4; Patina 2.0 and 2.1: SDK 0.6, API 3)
 | [`FetchResponse`](api/patina_plugin_sdk/struct.FetchResponse.html) | a response in a `fetched` call: `ok()`, `json()` |
 | [`Host`](api/patina_plugin_sdk/struct.Host.html), [`Snippet`](api/patina_plugin_sdk/struct.Snippet.html) | entries for quick connect and the palette |
 | [`RuleSuggestion`](api/patina_plugin_sdk/struct.RuleSuggestion.html) | a suggested rule: `on_output()`, `on_command_end()`, `on_connection()`, `on_channel()`, then an action |
+| [`layout`](api/patina_plugin_sdk/layout/index.html) | the layout tree of API 5: [`Node`](api/patina_plugin_sdk/layout/struct.Node.html), [`List`](api/patina_plugin_sdk/layout/struct.List.html), [`Item`](api/patina_plugin_sdk/layout/struct.Item.html), [`Update`](api/patina_plugin_sdk/layout/enum.Update.html); answered with `Response::layout()` and `Response::update()` ([Layout](layout.md)) |
 | [`sendable()`](api/patina_plugin_sdk/fn.sendable.html) | cleans a text so Patina accepts it in a send action |
 | [`limits`](api/patina_plugin_sdk/limits/index.html) | the limits Patina keeps to (`MAX_SEND`, `MAX_FETCHES`, …) |
 

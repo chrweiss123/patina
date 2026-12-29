@@ -4697,8 +4697,8 @@ mod tests {
             ),
         ] {
             let parsed = crate::plugin::manifest::parse(manifest).expect("a valid manifest");
-            // alarm-list shows what API 4 adds; the others stay on API 3, which runs unchanged.
-            assert!(matches!(parsed.api, 3 | 4), "{}", parsed.name);
+            // alarm-list shows what API 5 adds; the others stay on API 3, which runs unchanged.
+            assert!(matches!(parsed.api, 3..=5), "{}", parsed.name);
             assert_eq!(
                 crate::plugin::powerful(parsed.api, &parsed.rights),
                 powerful
@@ -5726,10 +5726,11 @@ mod tests {
         assert_eq!(server.seen().len(), 2, "nothing sent without the token");
     }
 
-    /// The example plugin alarm-list (API 4) as built from examples/plugins: the start call
+    /// The example plugin alarm-list (API 5) as built from examples/plugins: the start call
     /// fetches about a megabyte of alarms (gzip, with the token), keeps them in the plugin's store,
-    /// sets the header element and announces the critical alarms once; its sidebar shows all of
-    /// them from the store. Run by the CI job Tests, which builds the module.
+    /// sets the header element and announces the critical alarms once; its sidebar shows the
+    /// worst of them from the store as a layout tree. Run by the CI job Tests, which builds the
+    /// module.
     #[test]
     #[ignore = "needs alarm_list.wasm in PATINA_EXAMPLES_WASM (CI job Tests)"]
     fn plugin_example_alarm_list_end_to_end() {
@@ -5743,7 +5744,7 @@ mod tests {
         let runtime = Runtime::start().unwrap();
         let kv = crate::plugin::store::Store::memory("alarm-list", crate::plugin::store::MAX_TOTAL);
         runtime
-            .load_with("alarm-list", wasm, super::LOAD_TIMEOUT, 4, Some(kv.clone()))
+            .load_with("alarm-list", wasm, super::LOAD_TIMEOUT, 5, Some(kv.clone()))
             .unwrap();
         let server = Server::start(Leaf::Trusted);
         let timeouts = crate::updater::Timeouts {
@@ -5838,17 +5839,30 @@ mod tests {
         // The store holds the list and the critical alarms seen.
         assert!(kv.get(b"cache").unwrap().unwrap().len() > 500_000);
         assert!(kv.get(b"seen").unwrap().is_some());
-        // The sidebar opens from the store: every alarm in one table, grouped and valid.
+        // The sidebar opens from the store: a valid layout tree whose list holds the worst
+        // 2,000 alarms (the example's cap, below the node limit of a tree).
         let panel = Call::Panel {
             panel: "alarms".to_owned(),
             event: crate::plugin::ui::Event::Open,
         };
-        let tree = crate::plugin::ui::parse_answer(&run(&app, &panel), 4)
+        let change = crate::plugin::ui::parse_answer(&run(&app, &panel), 5)
             .expect("a valid sidebar")
-            .tree
-            .expect("a tree");
-        let table = tree.table("alarms").expect("the table");
-        assert_eq!(table.rows.len(), ALARM_LIST);
+            .layout
+            .expect("a layout tree");
+        let crate::plugin::layout::Change::Full(layout) = change else {
+            panic!("the open of a sidebar gets the whole tree");
+        };
+        fn list_len(node: &crate::plugin::layout::Node, id: &str) -> Option<usize> {
+            use crate::plugin::layout::Kind;
+            match &node.kind {
+                Kind::List(list) if node.id.as_deref() == Some(id) => Some(list.items.len()),
+                Kind::Row { stack, .. } | Kind::Column(stack) => {
+                    stack.children.iter().find_map(|child| list_len(child, id))
+                }
+                _ => None,
+            }
+        }
+        assert_eq!(list_len(&layout.root, "alarms"), Some(2_000));
         assert_eq!(server.seen().len(), 1, "the sidebar did not ask the server");
         // The next start: the same alarms are not announced again.
         let again: serde_json::Value = serde_json::from_slice(&run(&app, &Call::Start)).unwrap();

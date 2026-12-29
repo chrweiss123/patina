@@ -25,7 +25,8 @@ use crate::overlay;
 use crate::theme::{self, dim, ButtonKind};
 use crate::{App, Message, Win};
 
-/// Width of the sidebar (unscaled pixels).
+/// Width of the sidebar (unscaled pixels). Plugin sidebars can be wider or narrower (see
+/// `plugin_sidebar_width.rs`).
 pub(crate) const WIDTH: f32 = 340.0;
 
 /// What the sidebar can show.
@@ -119,8 +120,14 @@ pub fn header_button<'a>(glyph: Glyph, label: &'a str, on_press: Message) -> Ele
 
 /// The frame around a panel's content: the title row with the panel's buttons and the close
 /// button, the content, the key hint. A border in the focus colour shows that the sidebar has
-/// the keyboard.
-fn frame<'a>(content: Content<'a>, focused: bool) -> Element<'a, Message> {
+/// the keyboard. `width` is unscaled; a `handle` goes on the left edge (plugin sidebars: drag
+/// it to change the width).
+fn frame<'a>(
+    content: Content<'a>,
+    focused: bool,
+    width: f32,
+    handle: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
     let mut title_row = row![text(content.title)
         .size(dim::font_ui())
         .font(crate::fonts::UI_SEMIBOLD)
@@ -139,13 +146,14 @@ fn frame<'a>(content: Content<'a>, focused: bool) -> Element<'a, Message> {
     let body = column![
         title_row,
         overlay::divider(),
-        container(content.body).height(Length::Fill),
+        // Clipped: a body taller than its room never draws over the hint below it.
+        container(content.body).height(Length::Fill).clip(true),
         overlay::hint(content.hint),
     ]
     .spacing(dim::space_s());
     let framed = container(body)
         .padding(dim::space_l())
-        .width(Length::Fixed(dim::scaled(WIDTH)))
+        .width(Length::Fixed(dim::scaled(width)))
         .height(Length::Fill)
         .style(move |_| {
             let t = theme::tokens();
@@ -162,6 +170,11 @@ fn frame<'a>(content: Content<'a>, focused: bool) -> Element<'a, Message> {
         });
     // Beside the panes with the same gap to the window edge as they have.
     let gap = theme::dim::pane_gap();
+    let framed: Element<'a, Message> = match handle {
+        // The handle sits just left of the card.
+        Some(handle) => row![handle, framed].into(),
+        None => framed.into(),
+    };
     let framed = container(framed).padding(Padding {
         top: 0.0,
         right: gap,
@@ -186,7 +199,16 @@ impl App {
             Panel::Plugin => self.plugin_panel_view(win),
             Panel::Remote => self.share_panel(win),
         };
-        Some(frame(content, win.sidebar.focused))
+        let (width, handle) = match win.sidebar.open? {
+            Panel::Plugin if win.plugin_panel.open.is_some() => (
+                self.plugin_sidebar_width(win),
+                Some(crate::plugin_sidebar_width::handle(
+                    &win.plugin_panel.resize,
+                )),
+            ),
+            _ => (WIDTH, None),
+        };
+        Some(frame(content, win.sidebar.focused, width, handle))
     }
 
     /// Opens `panel` with the keyboard in the sidebar, or closes it if it is open.

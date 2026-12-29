@@ -35,9 +35,11 @@ use iced::{Element, Length, Padding, Task};
 use crate::i18n::tr;
 use crate::icons::Glyph;
 use crate::plugin::actlog::Outcome;
+use crate::plugin::api::OutputError;
 use crate::plugin::layout::{self, Change, Layout};
 use crate::plugin::ui::{Event, Tree};
 use crate::plugin::Right;
+use crate::plugin_layout_view;
 use crate::plugin_panel_app::{self, panel_message, Open, MAX_QUEUE};
 use crate::present_view::text;
 use crate::session::Session;
@@ -155,8 +157,9 @@ pub(crate) enum Shared {
     Keep,
     /// A new tree of elements (API 3 and 4, or `panel` in API 5).
     Tree(Arc<Tree>),
-    /// A new or updated layout tree (API 5).
-    Layout(Arc<Layout>),
+    /// A new or updated layout tree (API 5), and the list items (list, key) whose `open` the
+    /// update set (each instance forgets the user's choice for them).
+    Layout(Arc<Layout>, Vec<(String, String)>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -274,12 +277,16 @@ impl App {
     /// showing at once what another instance shows.
     pub(crate) fn plugin_view_instance(&self, plugin: &str, panel: &str, scope: String) -> Open {
         let mut open = Open::new(plugin, panel);
+        open.layout_state = plugin_layout_view::LayoutState::scoped(&scope);
         open.scope = scope;
         if let Some(channel) = self.plugin_channels.get(plugin, panel) {
             if let Some(tree) = &channel.tree {
                 open.adopt(tree.clone());
             }
-            open.layout = channel.layout.clone();
+            if let Some(layout) = &channel.layout {
+                // A new instance starts at the top of its lists: nothing to scroll back.
+                let _ = open.adopt_layout(layout.clone(), &[]);
+            }
         }
         // Why another instance cannot be read says the same here.
         open.error = self
@@ -298,29 +305,36 @@ impl App {
         panel: &str,
         tree: Option<Tree>,
         layout: Option<Change>,
-    ) -> Result<Shared, String> {
+    ) -> Result<Shared, OutputError> {
         match (tree, layout) {
             (Some(tree), _) => Ok(Shared::Tree(Arc::new(tree))),
-            (None, Some(Change::Full(layout))) => Ok(Shared::Layout(Arc::new(*layout))),
+            (None, Some(Change::Full(layout))) => Ok(Shared::Layout(Arc::new(*layout), Vec::new())),
             (None, Some(Change::Update(patches))) => {
                 let Some(current) = self
                     .plugin_channels
                     .get(plugin, panel)
                     .and_then(|channel| channel.layout.as_deref())
                 else {
-                    return Err("update without a layout".to_owned());
+                    return Err(layout::update_without_layout());
                 };
+                let reopened = plugin_layout_view::upserted_open(&patches);
                 let mut next = current.clone();
-                layout::apply(&mut next, patches)?;
-                Ok(Shared::Layout(Arc::new(next)))
+                layout::apply(&mut next, patches).map_err(OutputError::Invalid)?;
+                Ok(Shared::Layout(Arc::new(next), reopened))
             }
             (None, None) => Ok(Shared::Keep),
         }
     }
 
     /// Makes `shared` the one tree of view `panel` of `plugin` and shows it in every instance
-    /// (each keeps what the user did in it).
-    pub(crate) fn plugin_view_share(&mut self, plugin: &str, panel: &str, shared: Shared) {
+    /// (each keeps what the user did in it). The task scrolls the lists of every instance back
+    /// to where they were.
+    pub(crate) fn plugin_view_share(
+        &mut self,
+        plugin: &str,
+        panel: &str,
+        shared: Shared,
+    ) -> Task<Message> {
         let channel = self.plugin_channels.entry(plugin, panel);
         match &shared {
             Shared::Keep => {}
@@ -328,25 +342,30 @@ impl App {
                 channel.tree = Some(tree.clone());
                 channel.layout = None;
             }
-            Shared::Layout(layout) => {
+            Shared::Layout(layout, _) => {
                 channel.layout = Some(layout.clone());
                 channel.tree = None;
             }
         }
+        let mut scrolls = Vec::new();
         for open in self.plugin_instances_mut(plugin, panel) {
             match &shared {
                 Shared::Keep => open.error = None,
-                Shared::Tree(tree) => {
-                    open.layout = None;
-                    open.adopt(tree.clone());
-                }
-                Shared::Layout(layout) => {
-                    open.tree = None;
-                    open.layout = Some(layout.clone());
-                    open.error = None;
+                Shared::Tree(tree) => open.adopt(tree.clone()),
+                Shared::Layout(layout, reopened) => {
+                    for (list, offset) in open.adopt_layout(layout.clone(), reopened) {
+                        scrolls.push(iced::widget::operation::scroll_to(
+                            plugin_layout_view::list_scroll_id(&open.scope, &list),
+                            iced::widget::operation::AbsoluteOffset {
+                                x: None,
+                                y: Some(offset),
+                            },
+                        ));
+                    }
                 }
             }
         }
+        Task::batch(scrolls)
     }
 
     /// A plugin view has the focus: the terminal focused last in the visible tab gets it
@@ -654,9 +673,13 @@ impl App {
                 tr("Close pane"),
                 Message::PluginView(Msg::Close(id)),
             ));
-        let body = self
-            .plugin_panel_body(open)
-            .map(move |message| to_pane(id, message));
+        // The body lays itself out in the room the pane really has (tables size their columns
+        // and keep the selected row in view with it).
+        let body = iced::widget::responsive(move |size| {
+            open.width.set(size.width);
+            self.plugin_panel_body(open, size.width, size.height)
+                .map(move |message| to_pane(id, message))
+        });
         let content = column![header, crate::overlay::divider(), body]
             .spacing(dim::space_s())
             .width(Length::Fill)

@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The longest alarm id the plugin keeps (it becomes the key of a table row, at most 512 bytes).
+/// The longest alarm id the plugin keeps (it becomes the key of a list item, at most 512 bytes).
 const MAX_ID: usize = 200;
 
 /// What the server answers: `{"alarms": [{"id": …, "host": …, …}, …]}`.
@@ -31,6 +31,21 @@ pub struct Alarm {
     /// When it was raised, in Unix seconds (0: unknown).
     #[serde(default)]
     pub since: u64,
+    /// Where it stands: `escalated`, `assigned`, … (empty: open). The fields from here on are
+    /// optional: a server without them, or a cache of an older version, reads as well.
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub team: String,
+    #[serde(default)]
+    pub assignee: String,
+    #[serde(default)]
+    pub escalated_to: String,
+    /// The monitoring system that raised it.
+    #[serde(default)]
+    pub monitoring: String,
+    #[serde(default)]
+    pub site: String,
 }
 
 /// How bad an alarm is, in rising order. A level the plugin does not know counts as `Info`, so
@@ -43,11 +58,13 @@ pub enum Severity {
     Minor,
     Major,
     Critical,
+    Emergency,
 }
 
 impl From<String> for Severity {
     fn from(text: String) -> Self {
         match text.to_ascii_lowercase().as_str() {
+            "emergency" => Severity::Emergency,
             "critical" => Severity::Critical,
             "major" => Severity::Major,
             "minor" | "warning" => Severity::Minor,
@@ -57,8 +74,9 @@ impl From<String> for Severity {
 }
 
 impl Severity {
-    /// From highest to lowest: the order of the groups in the table.
-    pub const ALL: [Severity; 4] = [
+    /// From highest to lowest: the order of the tiles and of the list.
+    pub const ALL: [Severity; 5] = [
+        Severity::Emergency,
         Severity::Critical,
         Severity::Major,
         Severity::Minor,
@@ -68,6 +86,7 @@ impl Severity {
     /// The value in the JSON (and of the filter editor's options).
     pub fn id(self) -> &'static str {
         match self {
+            Severity::Emergency => "emergency",
             Severity::Critical => "critical",
             Severity::Major => "major",
             Severity::Minor => "minor",
@@ -77,6 +96,8 @@ impl Severity {
 
     pub fn label(self, german: bool) -> &'static str {
         match (self, german) {
+            (Severity::Emergency, false) => "Emergency",
+            (Severity::Emergency, true) => "Notfall",
             (Severity::Critical, false) => "Critical",
             (Severity::Critical, true) => "Kritisch",
             (Severity::Major, false) => "Major",
@@ -86,11 +107,21 @@ impl Severity {
             (Severity::Info, _) => "Info",
         }
     }
+
+    /// The level as a number, 1 (info) to 5 (emergency): shown in the badge of a list item.
+    pub fn number(self) -> u8 {
+        self as u8 + 1
+    }
+
+    /// Critical or worse: a notice when new, red in the header.
+    pub fn urgent(self) -> bool {
+        self >= Severity::Critical
+    }
 }
 
 /// The alarms of the server's answer `body`. Alarms without an id or with one that is too long,
-/// and a second alarm with the same id, are left out: the id names the alarm in the table's
-/// events, so it must be unique.
+/// and a second alarm with the same id, are left out: the id names the alarm in the list's
+/// events and updates, so it must be unique.
 pub fn parse(body: &str) -> Result<Vec<Alarm>, String> {
     let wire: Wire = serde_json::from_str(body).map_err(|error| error.to_string())?;
     let mut seen = std::collections::BTreeSet::new();
@@ -139,9 +170,18 @@ mod tests {
     #[test]
     fn the_fixture_of_the_readme_reads() {
         let alarms = parse(include_str!("../fixtures/alarms.json")).unwrap();
-        assert_eq!(alarms.len(), 6);
-        assert!(alarms
-            .iter()
-            .any(|alarm| alarm.severity == Severity::Critical));
+        assert_eq!(alarms.len(), 40);
+        let count = |level| alarms.iter().filter(|a| a.severity == level).count();
+        assert_eq!(
+            Severity::ALL.map(count),
+            [1, 3, 9, 12, 15],
+            "emergency to info"
+        );
+        assert_eq!(alarms[0].escalated_to, "ops-night on call");
+        assert_eq!(alarms[2].state, "", "open");
+        assert_eq!(
+            (Severity::Emergency.number(), Severity::Info.number()),
+            (5, 1)
+        );
     }
 }
