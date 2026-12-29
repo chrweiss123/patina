@@ -10,29 +10,43 @@
 //! The log is verified completely when the relay starts (both signatures of every entry, the
 //! hash chain and every rule): a damaged or manipulated log stops the relay, it is never
 //! shortened or repaired silently.
+//!
+//! The log only grows, up to [`MAX_LOG_BYTES`]. So that no member can fill it and lock the
+//! team out, a member who is not an Admin may add at most `member_log_bytes_per_day` in 24 hours
+//! (counted from the entries' times and actors, so a restart changes nothing), and the last
+//! `admin_log_reserve_bytes` of the cap are kept for the Admin entries that restore control.
 
 use crate::config::Storage;
 use crate::store::Store;
-use crate::teamstore::{PutError, TeamStore};
+use crate::teamstore::{PutError, TeamStore, MAX_LOG_BYTES};
 use patina_link::relay::{AccessVerifier, RelayError};
-use patina_link::sign::{SigningKey, VerifyingKey};
+use patina_link::sign::{SigningKey, VerifyingKey, HYBRID_SIG_LEN};
 use patina_link::team::crypto::{Envelope, MAX_OBJECT_BYTES};
 use patina_link::team::wire::{
     InviteCode, ObjectInfo, PendingDevice, Reply, ReplyError, Request, StatusReply, MAX_BODY_LEN,
     MAX_LIST, MAX_PAGE_ENTRIES, MAX_PENDING,
 };
 use patina_link::team::{
-    valid_name, Action, ApplyContext, Entry, Features, FolderId, MemberId, ObjectId, Rights, State,
-    Status, TeamError,
+    valid_name, Action, ApplyContext, Entry, Features, FolderId, MemberId, ObjectId, Rights, Role,
+    State, Status, TeamError,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::Instant;
 
-/// Appends a member may make in a burst, and how many more per second after it (a rekey of a
+/// Appends an Admin may make in a burst, and how many more per second after it (a rekey of a
 /// folder with many readers needs one entry per reader).
-const APPEND_BURST: f64 = 600.0;
-const APPEND_PER_SEC: f64 = 10.0;
+const ADMIN_RATE: Rate = Rate {
+    burst: 600.0,
+    per_sec: 10.0,
+};
+/// The same for everybody else (their bytes are also limited per day).
+const MEMBER_RATE: Rate = Rate {
+    burst: 120.0,
+    per_sec: 2.0,
+};
+/// The window of the per-member log budget (seconds).
+const BUDGET_WINDOW: u64 = 24 * 3600;
 /// Room for the encoding around the entries of a log page.
 const PAGE_OVERHEAD: usize = 64;
 
@@ -99,6 +113,43 @@ struct Inner {
     log: Vec<Entry>,
     objects: HashMap<FolderId, BTreeMap<ObjectId, ObjectInfo>>,
     rate: HashMap<MemberId, (f64, Instant)>,
+    /// Size of log.bin (every entry with its 4-byte length).
+    log_bytes: u64,
+    /// Per actor: (entry time, record bytes) of its entries of about the last 24 hours.
+    spent: HashMap<MemberId, Vec<(u64, u64)>>,
+}
+
+#[derive(Clone, Copy)]
+struct Rate {
+    burst: f64,
+    per_sec: f64,
+}
+
+/// Bytes an entry takes in log.bin.
+fn record_len(entry_len: usize) -> u64 {
+    4 + entry_len as u64
+}
+
+/// What `me` added to the log within [`BUDGET_WINDOW`] before `now` (older records are
+/// forgotten here).
+fn spent_today(spent: &mut HashMap<MemberId, Vec<(u64, u64)>>, me: &MemberId, now: u64) -> u64 {
+    let Some(records) = spent.get_mut(me) else {
+        return 0;
+    };
+    records.retain(|&(time, _)| time.saturating_add(BUDGET_WINDOW) > now);
+    records.iter().map(|&(_, bytes)| bytes).sum()
+}
+
+/// The entries that let Admins take back control; only they may use the log's reserve.
+fn restores_control(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Block { .. }
+            | Action::Remove { .. }
+            | Action::SetRole { .. }
+            | Action::SetFeatures { .. }
+            | Action::SetSettings { .. }
+    )
 }
 
 /// Decodes and verifies raw log entries for the relay with public key `relay`: links, both
@@ -135,6 +186,19 @@ impl Team {
                  start on it; restore a backup (`patina-relay restore`)"
             )
         })?;
+        let now = crate::store::now();
+        let mut log_bytes = 0;
+        let mut spent: HashMap<MemberId, Vec<(u64, u64)>> = HashMap::new();
+        for (bytes, entry) in raw.iter().zip(&log) {
+            let size = record_len(bytes.len());
+            log_bytes += size;
+            if entry.time.saturating_add(BUDGET_WINDOW) > now {
+                spent
+                    .entry(entry.actor_id())
+                    .or_default()
+                    .push((entry.time, size));
+            }
+        }
         let mut objects: HashMap<FolderId, BTreeMap<ObjectId, ObjectInfo>> = HashMap::new();
         for folder in files.folders()? {
             for (object, _) in files.list(&folder)? {
@@ -162,6 +226,8 @@ impl Team {
                 log,
                 objects,
                 rate: HashMap::new(),
+                log_bytes,
+                spent,
             }),
         })
     }
@@ -361,7 +427,9 @@ impl Team {
         if proposal.actor_id() != *me {
             return Outcome::error(ReplyError::NotAuthorized);
         }
-        if !take_token(&mut inner.rate, me) {
+        let admin = inner.state.role_of(me) == Some(Role::Admin);
+        let rate = if admin { ADMIN_RATE } else { MEMBER_RATE };
+        if !take_token(&mut inner.rate, me, rate) {
             return Outcome::error(ReplyError::Throttled);
         }
         if !proposal.time_ok(ctx.now) {
@@ -398,6 +466,34 @@ impl Team {
                 return Outcome::error(rejected(TeamError::Invalid));
             }
             _ => {}
+        }
+        // Room in the log: the budget of a non-Admin, then the reserve.
+        let size = record_len(proposal.encode().len() + HYBRID_SIG_LEN);
+        if !admin
+            && !by_code
+            && spent_today(&mut inner.spent, me, ctx.now).saturating_add(size)
+                > ctx.limits.member_log_bytes_per_day
+        {
+            (ctx.log)(&format!(
+                "team log: daily budget of {} used up ({})",
+                me.short(),
+                proposal.action.kind()
+            ));
+            return Outcome::error(ReplyError::QuotaExceeded);
+        }
+        let after = inner.log_bytes.saturating_add(size);
+        let open_part = MAX_LOG_BYTES.saturating_sub(ctx.limits.admin_log_reserve_bytes);
+        if after > MAX_LOG_BYTES
+            || (after > open_part && !by_code && !(admin && restores_control(&proposal.action)))
+        {
+            (ctx.log)(&format!(
+                "team log: {} of {MAX_LOG_BYTES} bytes used, {} by {} refused (only Admins may \
+                 block, remove or change roles, features and settings now)",
+                inner.log_bytes,
+                proposal.action.kind(),
+                me.short()
+            ));
+            return Outcome::error(ReplyError::QuotaExceeded);
         }
         // The code is checked (and used up) last, so a stale or refused entry never burns it.
         if let Some(code) = &admin_code {
@@ -454,7 +550,8 @@ impl Team {
             _ => None,
         };
         // On disk (synced) before it counts or is acknowledged.
-        if let Err(e) = self.files.append(&entry.encode()) {
+        let encoded = entry.encode();
+        if let Err(e) = self.files.append(&encoded) {
             (ctx.log)(&format!("team log: {e}"));
             if let Some(team) = &invite_id {
                 let _ = ctx.store.team_withdraw(team);
@@ -475,6 +572,9 @@ impl Team {
             (ctx.log)(&format!("team log: a checked entry did not apply: {e}"));
             return Outcome::error(ReplyError::Internal);
         }
+        let size = record_len(encoded.len());
+        inner.log_bytes += size;
+        inner.spent.entry(*me).or_default().push((entry.time, size));
         let seq = entry.seq;
         let hash = entry.hash();
         inner.log.push(entry);
@@ -677,10 +777,10 @@ fn info(env: &Envelope) -> ObjectInfo {
     }
 }
 
-fn take_token(rate: &mut HashMap<MemberId, (f64, Instant)>, me: &MemberId) -> bool {
+fn take_token(rate: &mut HashMap<MemberId, (f64, Instant)>, me: &MemberId, limit: Rate) -> bool {
     let now = Instant::now();
-    let (tokens, at) = rate.entry(*me).or_insert((APPEND_BURST, now));
-    *tokens = (*tokens + now.duration_since(*at).as_secs_f64() * APPEND_PER_SEC).min(APPEND_BURST);
+    let (tokens, at) = rate.entry(*me).or_insert((limit.burst, now));
+    *tokens = (*tokens + now.duration_since(*at).as_secs_f64() * limit.per_sec).min(limit.burst);
     *at = now;
     if *tokens >= 1.0 {
         *tokens -= 1.0;
@@ -744,14 +844,43 @@ mod tests {
     fn append_tokens_run_out_and_come_back() {
         let mut rate = HashMap::new();
         let me = MemberId([1; 32]);
-        for _ in 0..APPEND_BURST as usize {
-            assert!(take_token(&mut rate, &me));
+        for _ in 0..MEMBER_RATE.burst as usize {
+            assert!(take_token(&mut rate, &me, MEMBER_RATE));
         }
-        assert!(!take_token(&mut rate, &me));
-        // Another member has its own bucket.
-        assert!(take_token(&mut rate, &MemberId([2; 32])));
+        assert!(!take_token(&mut rate, &me, MEMBER_RATE));
+        // Another member has its own bucket; an Admin's is larger.
+        assert!(take_token(&mut rate, &MemberId([2; 32]), MEMBER_RATE));
+        let admin = MemberId([3; 32]);
+        for _ in 0..ADMIN_RATE.burst as usize {
+            assert!(take_token(&mut rate, &admin, ADMIN_RATE));
+        }
+        assert!(!take_token(&mut rate, &admin, ADMIN_RATE));
         rate.get_mut(&me).unwrap().1 -= std::time::Duration::from_secs(1);
-        assert!(take_token(&mut rate, &me));
+        assert!(take_token(&mut rate, &me, MEMBER_RATE));
+    }
+
+    #[test]
+    fn the_log_budget_counts_the_last_24_hours() {
+        let me = MemberId([1; 32]);
+        let mut spent = HashMap::new();
+        assert_eq!(spent_today(&mut spent, &me, 100_000), 0);
+        spent.insert(me, vec![(10_000, 500), (50_000, 300), (90_000, 200)]);
+        assert_eq!(spent_today(&mut spent, &me, 96_399), 500 + 300 + 200);
+        // The first record is exactly a day old at 96 400: forgotten.
+        assert_eq!(spent_today(&mut spent, &me, 96_400), 300 + 200);
+        assert_eq!(spent[&me].len(), 2);
+        assert_eq!(spent_today(&mut spent, &me, 10_000_000), 0);
+        assert_eq!(spent_today(&mut spent, &MemberId([2; 32]), 0), 0);
+    }
+
+    #[test]
+    fn only_control_entries_may_use_the_reserve() {
+        let m = MemberId([1; 32]);
+        assert!(restores_control(&Action::Block { member: m }));
+        assert!(restores_control(&Action::Remove { member: m }));
+        assert!(!restores_control(&Action::Unblock { member: m }));
+        assert!(!restores_control(&Action::AdminByCode));
+        assert!(!restores_control(&Action::Withdraw { id: [0; 8] }));
     }
 
     #[test]

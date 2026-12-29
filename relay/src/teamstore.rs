@@ -581,6 +581,7 @@ mod tests {
             max_object_bytes: 10,
             max_total_bytes: 25,
             max_objects_per_folder: 2,
+            ..Storage::default()
         };
         let f = [1; 16];
         assert_eq!(

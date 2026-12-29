@@ -564,8 +564,11 @@ rejected by rule, bad code, throttled, no team). A `Put` must carry `version = b
 *blocked*). Every other authenticated key may send `Status` and `GetLog`, and `Append` with an
 admin code; anything else needs an Active member (else `Pending`). `Register` and `Send` need
 the feature `REMOTE` or `SHARE_SESSION` (else error 9, *pending*, for a waiting key and *access
-denied* for a member without them); the relay cannot tell the two uses apart. Each member may
-append 600 entries at once, then 10 per second (`Throttled`).
+denied* for a member without them); the relay cannot tell the two uses apart. An Admin may
+append 600 entries at once, then 10 per second, everybody else 120, then 2 per second
+(`Throttled`). An `Append` beyond a non-Admin's daily log budget, or into the end of the log
+kept for Admins' Block, Remove, SetRole, SetFeatures and SetSettings, gets `QuotaExceeded`
+(see the relay's `[storage]` limits).
 
 ## Error handling
 

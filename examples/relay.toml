@@ -53,6 +53,11 @@ max_object_bytes = 65536
 # more, mostly the writer's signature).
 max_total_bytes = 268435456
 max_objects_per_folder = 10000
+# Team log bytes a member who is not an Admin may add in 24 hours (4 MiB, at least 98308).
+member_log_bytes_per_day = 4194304
+# The end of the 256 MiB team log kept for Admins taking back control: Block, Remove, SetRole,
+# SetFeatures, SetSettings (8 MiB, at least 98308).
+admin_log_reserve_bytes = 8388608
 
 # Access keys listed by hand; `patina-relay key new <id>` prints a key for the device and its
 # entry here. The verifier is a hash of the key's public half, not a secret: this file grants

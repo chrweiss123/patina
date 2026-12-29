@@ -65,7 +65,31 @@ fn start(rest: &str) -> TestRelay {
     let fingerprint = identity.fingerprint();
     let public = identity.key().verifying_key();
     let logs = Arc::new(Mutex::new(Vec::new()));
-    let sink = Arc::clone(&logs);
+    let (runtime, stop, port) = serve(config, identity, store, &logs);
+    TestRelay {
+        runtime: Some(runtime),
+        stop: Some(stop),
+        port,
+        dir,
+        logs,
+        fingerprint,
+        fp: relay_fingerprint(&public),
+        public,
+    }
+}
+
+/// Runs a relay on a free port of 127.0.0.1 until the sender fires.
+fn serve(
+    config: Config,
+    identity: Identity,
+    store: Store,
+    logs: &Arc<Mutex<Vec<String>>>,
+) -> (
+    tokio::runtime::Runtime,
+    tokio::sync::oneshot::Sender<()>,
+    u16,
+) {
+    let sink = Arc::clone(logs);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -89,16 +113,7 @@ fn start(rest: &str) -> TestRelay {
         }));
         port
     });
-    TestRelay {
-        runtime: Some(runtime),
-        stop: Some(stop),
-        port,
-        dir,
-        logs,
-        fingerprint,
-        fp: relay_fingerprint(&public),
-        public,
-    }
+    (runtime, stop, port)
 }
 
 struct Dev {
@@ -154,6 +169,23 @@ impl TestRelay {
         client.auth(&dev.key)?;
         dev.client = client;
         Ok(())
+    }
+
+    /// Stops the relay and starts it again on the same state folder (on a new port).
+    fn restart(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(rt) = self.runtime.take() {
+            rt.shutdown_timeout(Duration::from_secs(2));
+        }
+        let config = Config::load(&self.dir.join("relay.toml")).unwrap();
+        let bytes = std::fs::read(self.state_dir().join(IDENTITY_FILE)).unwrap();
+        let identity = Identity::from_file(&bytes).unwrap();
+        let (runtime, stop, port) = serve(config, identity, self.store(), &self.logs);
+        self.runtime = Some(runtime);
+        self.stop = Some(stop);
+        self.port = port;
     }
 
     fn admin_code(&self) -> AdminCode {
@@ -994,4 +1026,131 @@ fn invitations_made_in_patina_and_waiting_devices() {
         late.redeem(&code2),
         Err(Error::Refused(RelayError::AccessDenied))
     ));
+}
+
+/// Publishes `keys` in turn as the device's storage key until the relay refuses one; the
+/// number accepted and the refusal.
+fn storage_keys_until_refused(
+    relay: &TestRelay,
+    dev: &mut Dev,
+    keys: &[KemSecretKey],
+) -> (usize, ReplyError) {
+    for n in 0..50 {
+        let action = Action::StorageKey {
+            kem_public: keys[n % keys.len()].public_key(),
+        };
+        match relay.propose(dev, action, None) {
+            Reply::Appended { .. } => {}
+            Reply::Error(e) => return (n, e),
+            other => panic!("{other:?}"),
+        }
+    }
+    panic!("never refused");
+}
+
+#[test]
+fn a_member_cannot_fill_the_log_and_an_admin_can_still_block_it() {
+    // A storage key entry is about 35 KB in the log: three fit into the member's day.
+    let mut relay = start("[storage]\nmember_log_bytes_per_day = 120000\n");
+    let mut a = relay.activated(Features::NONE);
+    let mut b = relay.member(&mut a);
+    let mut c = relay.member(&mut a);
+    let keys = [
+        KemSecretKey::generate().unwrap(),
+        KemSecretKey::generate().unwrap(),
+    ];
+    let (n, e) = storage_keys_until_refused(&relay, &mut b, &keys);
+    assert_eq!((n, e), (3, ReplyError::QuotaExceeded));
+    assert!(relay.logs().contains("daily budget"), "{}", relay.logs());
+    // Another member has its own budget; an Admin has none.
+    let (n, _) = storage_keys_until_refused(&relay, &mut c, &keys[..1]);
+    assert_eq!(n, 1, "the same key twice is no change");
+    for key in keys.iter().cycle().take(5) {
+        relay.ok(
+            &mut a,
+            Action::StorageKey {
+                kem_public: key.public_key(),
+            },
+        );
+    }
+    // The budget is counted from the log again after a restart.
+    relay.restart();
+    relay.reconnect(&mut a).unwrap();
+    relay.reconnect(&mut b).unwrap();
+    // (b's key is keys[0] now.)
+    let (n, e) = storage_keys_until_refused(&relay, &mut b, &keys[1..]);
+    assert_eq!((n, e), (0, ReplyError::QuotaExceeded));
+    let bid = b.id();
+    relay.ok(&mut a, Action::Block { member: bid });
+    assert!(matches!(
+        relay.reconnect(&mut b),
+        Err(Error::Refused(RelayError::Blocked))
+    ));
+}
+
+#[test]
+fn the_end_of_the_log_is_kept_for_admins_taking_back_control() {
+    // Members may use only the first 100 000 bytes of the log; the rest is the reserve.
+    let relay = start("[storage]\nadmin_log_reserve_bytes = 268335456\n");
+    let mut a = relay.activated(Features::NONE);
+    let mut b = relay.member(&mut a);
+    let mut c = relay.member(&mut a);
+    let keys = [
+        KemSecretKey::generate().unwrap(),
+        KemSecretKey::generate().unwrap(),
+    ];
+    let (n, e) = storage_keys_until_refused(&relay, &mut b, &keys);
+    assert!(n >= 1 && e == ReplyError::QuotaExceeded, "{n} {e:?}");
+    assert!(relay.logs().contains("refused"), "{}", relay.logs());
+    // Nobody adds ordinary entries now; an Admin only the few small ones that still fit ...
+    let (n, e) = storage_keys_until_refused(&relay, &mut c, &keys);
+    assert_eq!((n, e), (0, ReplyError::QuotaExceeded));
+    let approved = (0..10)
+        .find(|_| {
+            let late = Action::Approve {
+                member: relay.join().id(),
+                name: "late".into(),
+            };
+            match relay.propose(&mut a, late, None) {
+                Reply::Appended { .. } => false,
+                Reply::Error(e) => {
+                    assert_eq!(e, ReplyError::QuotaExceeded);
+                    true
+                }
+                other => panic!("{other:?}"),
+            }
+        })
+        .unwrap();
+    assert!(approved <= 3, "{approved}");
+    // ... a member cannot use the reserve to block, but the Admin takes back control.
+    let (bid, cid) = (b.id(), c.id());
+    relay.ok(
+        &mut a,
+        Action::SetRole {
+            member: cid,
+            role: Role::Approver,
+        },
+    );
+    assert_eq!(
+        relay.refused(&mut c, Action::Block { member: bid }),
+        ReplyError::QuotaExceeded
+    );
+    relay.ok(&mut a, Action::Block { member: bid });
+    assert_eq!(
+        relay.refused(&mut a, Action::Unblock { member: bid }),
+        ReplyError::QuotaExceeded
+    );
+    relay.ok(&mut a, Action::Remove { member: bid });
+    relay.ok(
+        &mut a,
+        Action::SetFeatures {
+            member: Some(cid),
+            features: Some(Features::REMOTE),
+        },
+    );
+    // A new admin code (the operator's way back in) works in the reserve too.
+    let mut d = relay.join();
+    let code = relay.admin_code();
+    let reply = relay.propose(&mut d, Action::AdminByCode, Some(code));
+    assert!(matches!(reply, Reply::Appended { .. }), "{reply:?}");
 }

@@ -110,6 +110,15 @@ pub struct Storage {
     pub max_total_bytes: u64,
     #[serde(default = "d_per_folder")]
     pub max_objects_per_folder: usize,
+    /// Team log bytes one member who is not an Admin may add in 24 hours (rolling, counted
+    /// from the log's entries), so nobody but an Admin can fill the log.
+    #[serde(default = "d_member_log")]
+    pub member_log_bytes_per_day: u64,
+    /// The last part of the team log's size cap that only Admins may use, and only for the
+    /// entries that restore control (Block, Remove, SetRole, SetFeatures, SetSettings; an
+    /// admin code's AdminByCode too).
+    #[serde(default = "d_log_reserve")]
+    pub admin_log_reserve_bytes: u64,
 }
 
 impl Default for Storage {
@@ -213,6 +222,19 @@ impl Config {
                     .into(),
             );
         }
+        // One record of the log at most: a member can always add an entry, an Admin can
+        // always add one Block, and members keep at least one entry's room.
+        let record = crate::teamstore::MAX_LOG_ENTRY_LEN as u64 + 4;
+        if s.member_log_bytes_per_day < record
+            || s.admin_log_reserve_bytes < record
+            || s.admin_log_reserve_bytes > crate::teamstore::MAX_LOG_BYTES - record
+        {
+            return Err(format!(
+                "storage: member_log_bytes_per_day and admin_log_reserve_bytes must be at least \
+                 {record}, and admin_log_reserve_bytes at most {}",
+                crate::teamstore::MAX_LOG_BYTES - record
+            ));
+        }
         if self.listen.mode == Mode::Ws
             && !self.listen.address.ip().is_loopback()
             && !self.listen.allow_plain_remote
@@ -283,6 +305,12 @@ fn d_total() -> u64 {
 fn d_per_folder() -> usize {
     10_000
 }
+fn d_member_log() -> u64 {
+    4 << 20
+}
+fn d_log_reserve() -> u64 {
+    8 << 20
+}
 
 #[cfg(test)]
 mod tests {
@@ -298,6 +326,8 @@ mod tests {
         assert_eq!(c.storage.max_object_bytes, 65_536);
         assert_eq!(c.storage.max_total_bytes, 256 << 20);
         assert_eq!(c.storage.max_objects_per_folder, 10_000);
+        assert_eq!(c.storage.member_log_bytes_per_day, 4 << 20);
+        assert_eq!(c.storage.admin_log_reserve_bytes, 8 << 20);
     }
 
     #[test]
@@ -310,6 +340,11 @@ mod tests {
         assert!(parse("max_total_bytes = 1000\n").is_err());
         assert!(parse("max_total_bytes = 1000\nmax_object_bytes = 1000\n").is_ok());
         assert!(parse("max_objects_per_folder = 0\n").is_err());
+        assert!(parse("member_log_bytes_per_day = 98308\n").is_ok());
+        assert!(parse("member_log_bytes_per_day = 98307\n").is_err());
+        assert!(parse("admin_log_reserve_bytes = 98307\n").is_err());
+        assert!(parse("admin_log_reserve_bytes = 268337148\n").is_ok());
+        assert!(parse("admin_log_reserve_bytes = 268337149\n").is_err());
         assert!(parse("colour = 1\n").is_err());
     }
 
