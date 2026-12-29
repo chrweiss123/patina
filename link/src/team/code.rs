@@ -19,8 +19,16 @@ pub const ADMIN_CODE_CHARS: usize = 25;
 const HASH_LABEL: &[u8] = b"patina-relay-admin-code-v1";
 
 /// An admin code in its normalised form (25 upper-case characters), wiped when dropped.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct AdminCode(Zeroizing<String>);
+
+impl PartialEq for AdminCode {
+    fn eq(&self, other: &Self) -> bool {
+        ct_eq(self.0.as_bytes(), other.0.as_bytes())
+    }
+}
+
+impl Eq for AdminCode {}
 
 impl std::fmt::Debug for AdminCode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

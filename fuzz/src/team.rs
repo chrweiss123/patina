@@ -148,9 +148,9 @@ fn check_invariants(state: &State) {
             assert_ne!(p, *id);
         }
         // Nobody who cannot read holds the current key unless a rekey is flagged.
-        if let Some(holders) = f.keys.get(&f.epoch) {
+        if let Some(holders) = f.held.get(&f.epoch) {
             let stale = holders
-                .keys()
+                .iter()
                 .any(|m| !state.effective_rights(m, id).contains(Rights::READ));
             assert!(
                 !stale || f.needs_rekey,
