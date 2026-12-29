@@ -1577,8 +1577,10 @@ counts. Each Patina client keeps its own **trust set**:
   publishes a binding, a signature by its device key over the relay, its
   member id and its storage key, and only a peer that pinned that device key
   at pairing can check it;
-- every member that a member already in the set confirmed ("Confirm
-  device"), for the storage key it has now.
+- every member that a member already in the set vouched for, for the
+  storage key it has now. A client vouches by itself for the members bound
+  to its own paired Own or Trusted devices (the pairing was the check), and
+  "Confirm device" vouches too.
 
 A client wraps folder keys only for members in its trust set, and only after
 a person clicked "Confirm device" for that member in that folder; nothing is
@@ -1589,10 +1591,11 @@ are shown as unverified and not opened.
 **The first admin**, made with the admin code, is an Admin like any other at
 the relay, and that alone gives it no keys and no say over keys. A client
 trusts this admin once one of its paired Own or Trusted devices is the
-admin's device (binding), or once a member it trusts confirmed the admin.
-In practice the admin pairs their own other devices and their colleagues'
-devices under Remote access → Devices, confirms them in the folders, and
-they confirm others. The steps are in [Sharing over a relay](docs/relay-sharing.md#first-steps).
+admin's device (binding), or once a member it trusts vouched for the admin:
+a paired own device of the admin that the client trusts does that by
+itself. In practice the admin pairs their own other devices and their
+colleagues' devices under Remote access → Devices, confirms them in the
+folders (that hands over the keys), and they pair with and confirm others. The steps are in [Sharing over a relay](docs/relay-sharing.md#first-steps).
 
 ### Threat model of the team
 
@@ -1718,11 +1721,13 @@ they confirm others. The steps are in [Sharing over a relay](docs/relay-sharing.
 - **What a member already had stays with it.** A removed or blocked member
   keeps the old local copies it downloaded or decrypted and the keys of old
   epochs; a rekey protects only what is written afterwards.
-- **Confirming is transitive.** A member you trust can confirm other
-  devices, and your client then trusts those too, and whom they confirm.
-  Confirm only devices you checked (paired with the 8 digits, or the
-  fingerprint compared with its owner outside the relay), and pair only with
-  the level Own device or Trusted where you mean it. The folder page names,
+- **Confirming is transitive.** A member you trust vouches for the devices
+  it paired with as Own or Trusted and for those it confirms, and your
+  client then trusts those too, and whom they vouch for. Confirm only
+  devices you checked (paired with the 8 digits, or the fingerprint compared
+  with its owner outside the relay), and pair with the level Own device or
+  Trusted only where you mean it: on a device that is a relay member, such a
+  pairing counts as a confirmation for everyone who trusts it. The folder page names,
   for each member, who confirmed it.
 - **Withholding delays a removal.** The relay can withhold entries or
   objects and serve an older version of a single object; clients see the
