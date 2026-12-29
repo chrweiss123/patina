@@ -61,8 +61,12 @@ is deleted recursively.
 While the file browser is open, it shows the folder of the focused pane whenever that
 changes (a `cd`, or a click into another pane):
 
-- **A local pane**: the folder its shell reports with OSC 7 (`file://host/path`, as many
-  prompts send it), or else the folder the system knows for the shell.
+- **A local pane**: the folder the system knows for the shell, or the folder its shell
+  reports with OSC 7 (`file://host/path`, as many prompts send it) when that is the same
+  folder under another name (a link). A folder reported while ssh, mosh or another program
+  ran in the pane is never taken for one of this computer, also after it ended. With a remote
+  program in the foreground (`ssh`, `mosh`, `et`, `telnet`, `docker exec`, `kubectl exec`,
+  `tmux` …) a local pane is not followed.
 - **An ssh host pane**: the folder the shell on the host reports with OSC 7, only when the
   host named in it is the pane's own host, and only while the file browser is connected to
   that host (open it once under Places). The file browser never connects by itself, and never
@@ -70,7 +74,9 @@ changes (a `cd`, or a click into another pane):
 
 It does not follow while a question, a new name, a copy or a preview is open; the change is
 taken once that is over. Moving around in the file browser yourself is not undone: it only
-follows the next change. Switch it off in Settings → Terminal → Shell, "File browser follows
+follows the next change. A folder that cannot be listed leaves the file browser where it
+is. Following only changes the folder shown: downloads go to the local folder you opened
+yourself. Switch it off in Settings → Terminal → Shell, "File browser follows
 the pane's folder" (`[terminal] files_follow = false`).
 
 ## Limits
