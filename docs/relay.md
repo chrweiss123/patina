@@ -236,10 +236,14 @@ key or invitation) brake the client address: the answer comes only after a wait 
 each failure (`brake_base_secs` up to `brake_max_secs`), and for as long again the address gets
 no answer at all.
 
-Shared storage has its own limits in `[storage]`: `max_object_bytes` (one encrypted object,
-default 65536, at most 102400 because an object travels in one frame), `max_total_bytes` (all
-objects with their envelopes, default 256 MiB) and `max_objects_per_folder` (default 10000). A
-write beyond them is refused; nothing is dropped.
+Shared storage has its own limits in `[storage]`: `max_object_bytes` (one object, default
+65536, 8192 to 102400 because an object travels in one frame), `max_total_bytes` (all objects,
+default 256 MiB) and `max_objects_per_folder` (default 10000). An object counts as it is stored:
+the encrypted content with its envelope, which adds about 4.8 KB (ids and the writer's
+signature), so the default leaves about 60 KB for the content. The relay counts this one size
+everywhere: when it stores, serves, starts, backs up and restores. A write beyond the limits is
+refused; nothing is dropped. An object file that cannot be read when the relay starts (damaged,
+or changed by hand) is left out with a line in the relay's log, and the relay starts anyway.
 
 The team log only grows, up to 256 MiB, so `[storage]` also keeps any one member from filling
 it:
@@ -255,7 +259,9 @@ it:
 Either case is refused with `QuotaExceeded` and a line in the relay's log. Raise the budget if
 members who manage big folders hand on many keys a day. Fixed limits: an Admin may append 600
 entries at once, then 10 per second; everybody else 120, then 2 per second. The approval queue
-holds 1000 keys.
+holds 1000 keys. A key leaves it when it is approved, blocked or removed, when its access key is
+revoked (`patina-relay revoke`), and after 30 days without a connection (it comes back when the
+device connects again). To turn a waiting device away for good, revoke its access key.
 
 ## Backup and restore
 
@@ -266,7 +272,9 @@ patina-relay restore /srv/backup/relay.backup    # relay stopped; --force to rep
 
 `backup` holds the state folder's lock only for a moment: it hard-links the team log and the
 objects into a snapshot folder in the state folder (no data is copied), then writes the file
-without the lock, so the relay goes on meanwhile. The backup is one file (mode 0600) with `store.json`, the team log, the approval queue and the
+without the lock, so the relay goes on meanwhile. A backup that is cut off (Ctrl-C, a crash)
+leaves its snapshot folder (`.backup.*.tmp`) and a temporary file next to the target: the next
+backup removes both (to the same file), the next `serve` the snapshot folder. The backup is one file (mode 0600) with `store.json`, the team log, the approval queue and the
 encrypted objects, plus a SHA-384 checksum against damage (not a signature: keep backups as safe
 as the state folder). It does **not** contain the identity key (`identity.key`): keep a copy of
 it separately and safely. Without it a restored relay has another fingerprint, every device has

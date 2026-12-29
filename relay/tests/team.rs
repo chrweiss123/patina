@@ -172,14 +172,19 @@ impl TestRelay {
         Ok(())
     }
 
-    /// Stops the relay and starts it again on the same state folder (on a new port).
-    fn restart(&mut self) {
+    /// Stops the relay (`restart` starts it again).
+    fn stop(&mut self) {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
         if let Some(rt) = self.runtime.take() {
             rt.shutdown_timeout(Duration::from_secs(2));
         }
+    }
+
+    /// Stops the relay and starts it again on the same state folder (on a new port).
+    fn restart(&mut self) {
+        self.stop();
         let config = Config::load(&self.dir.join("relay.toml")).unwrap();
         let bytes = std::fs::read(self.state_dir().join(IDENTITY_FILE)).unwrap();
         let identity = Identity::from_file(&bytes).unwrap();
@@ -877,16 +882,17 @@ fn shared_folders_with_rights_keys_conflicts_and_rekey() {
 
 #[test]
 fn storage_limits_are_enforced() {
-    // One envelope of a small snippet is about 5 KB on disk (most of it the signature).
+    // One envelope of a small snippet is about 5 KB on disk (most of it the signature); the
+    // object limit counts it too.
     let relay = start(
-        "[storage]\nmax_object_bytes = 1024\nmax_objects_per_folder = 2\nmax_total_bytes = 14000\n",
+        "[storage]\nmax_object_bytes = 8192\nmax_objects_per_folder = 2\nmax_total_bytes = 14000\n",
     );
     let mut a = relay.activated(Features::ALL);
     relay.storage_key(&mut a);
     let (f, g) = ([1; 16], [2; 16]);
     let kf = relay.folder(&mut a, f, "f");
     let kg = relay.folder(&mut a, g, "g");
-    let big = relay.seal(&a, &kf, f, [1; 16], 1, 0, &[b'x'; 1200]);
+    let big = relay.seal(&a, &kf, f, [1; 16], 1, 0, &[b'x'; 4000]);
     assert_eq!(err(put(&mut a, big, 0)), ReplyError::TooLarge);
     for o in [[1; 16], [2; 16]] {
         let env = relay.seal(&a, &kf, f, o, 1, 0, b"ok");
@@ -900,6 +906,120 @@ fn storage_limits_are_enforced() {
     // A new version replaces the old one within the limits.
     let v2 = relay.seal(&a, &kf, f, [1; 16], 2, 0, b"ok2");
     assert_eq!(put(&mut a, v2, 1), Reply::Stored { version: 2 });
+}
+
+fn get(dev: &mut Dev, folder: FolderId, object: ObjectId) -> Reply {
+    ask(dev, &Request::Get { folder, object })
+}
+
+#[test]
+fn an_object_exactly_at_the_limit_is_stored_served_reopened_backed_up_and_restored() {
+    let mut relay = start("[storage]\nmax_object_bytes = 102400\n");
+    let mut a = relay.activated(Features::ALL);
+    relay.storage_key(&mut a);
+    let f = [1; 16];
+    let kf = relay.folder(&mut a, f, "f");
+    // The size the relay counts is the stored envelope: the sealed content with ids and the
+    // writer's signature. The limit is set to exactly that size of `env`.
+    let env = relay.seal(&a, &kf, f, [1; 16], 1, 0, &vec![b'x'; 90_000]);
+    let limit = env.encode().len();
+    assert!(limit <= 102_400 && limit > env.size() + 4000, "{limit}");
+    // One padding step more content: one byte over is refused already.
+    let over = relay.seal(&a, &kf, f, [2; 16], 1, 0, &vec![b'x'; 90_000 + 256]);
+    assert!(over.encode().len() > limit);
+    let toml = relay.dir.join("relay.toml");
+    let text = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(
+        &toml,
+        text.replace(
+            "max_object_bytes = 102400",
+            &format!("max_object_bytes = {limit}"),
+        ),
+    )
+    .unwrap();
+    relay.restart();
+    relay.reconnect(&mut a).unwrap();
+    assert_eq!(err(put(&mut a, over, 0)), ReplyError::TooLarge);
+    assert_eq!(put(&mut a, env.clone(), 0), Reply::Stored { version: 1 });
+    assert_eq!(get(&mut a, f, [1; 16]), Reply::Object(env.clone()));
+    // A restart indexes it again.
+    relay.restart();
+    relay.reconnect(&mut a).unwrap();
+    assert_eq!(get(&mut a, f, [1; 16]), Reply::Object(env.clone()));
+    // Backed up while the relay runs, restored into the stopped relay with the same limit;
+    // one byte less and the restore refuses it (the same size counted).
+    let file = relay.dir.join("relay.backup");
+    let summary = patina_relay::backup::backup(&relay.state_dir(), &file).unwrap();
+    assert_eq!(summary.objects, 1);
+    relay.stop();
+    let storage = Config::load(&toml).unwrap().storage;
+    assert_eq!(storage.max_object_bytes, limit);
+    let smaller = patina_relay::config::Storage {
+        max_object_bytes: limit - 1,
+        ..storage.clone()
+    };
+    let e = patina_relay::backup::restore(&relay.state_dir(), &file, true, &smaller).unwrap_err();
+    assert!(e.contains("max_object_bytes"), "{e}");
+    let restored = patina_relay::backup::restore(&relay.state_dir(), &file, true, &storage);
+    assert_eq!(restored.unwrap().objects, 1);
+    relay.restart();
+    relay.reconnect(&mut a).unwrap();
+    assert_eq!(get(&mut a, f, [1; 16]), Reply::Object(env));
+}
+
+#[test]
+fn a_damaged_object_file_does_not_keep_the_relay_down() {
+    let mut relay = start("");
+    let mut a = relay.activated(Features::ALL);
+    relay.storage_key(&mut a);
+    let f = [1; 16];
+    let kf = relay.folder(&mut a, f, "f");
+    let env = relay.seal(&a, &kf, f, [1; 16], 1, 0, b"fine");
+    assert_eq!(put(&mut a, env.clone(), 0), Reply::Stored { version: 1 });
+    let folder = relay
+        .state_dir()
+        .join("team")
+        .join("objects")
+        .join(patina_relay::teamstore::hex_id(&f));
+    // Garbage, an envelope under another object's name, and a file beyond any object size.
+    std::fs::write(
+        folder.join(patina_relay::teamstore::hex_id(&[2; 16])),
+        b"garbage",
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join(patina_relay::teamstore::hex_id(&[3; 16])),
+        env.encode(),
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join(patina_relay::teamstore::hex_id(&[4; 16])),
+        vec![0; 200_000],
+    )
+    .unwrap();
+    relay.restart();
+    relay.reconnect(&mut a).unwrap();
+    let logs = relay.logs();
+    for o in [[2; 16], [3; 16], [4; 16]] {
+        let name = patina_relay::teamstore::hex_id(&o);
+        assert!(
+            logs.lines()
+                .any(|l| l.contains(&name) && l.contains("skipped")),
+            "{logs}"
+        );
+        assert_eq!(err(get(&mut a, f, o)), ReplyError::NotFound);
+    }
+    assert_eq!(get(&mut a, f, [1; 16]), Reply::Object(env));
+    let Reply::Objects { items, .. } = ask(
+        &mut a,
+        &Request::List {
+            folder: f,
+            after: None,
+        },
+    ) else {
+        panic!()
+    };
+    assert_eq!(items.len(), 1);
 }
 
 #[test]

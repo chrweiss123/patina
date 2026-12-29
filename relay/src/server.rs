@@ -123,8 +123,11 @@ impl Relay {
             Mode::Tls | Mode::Wss => Some(crate::tls::server_config()?),
             Mode::Ws => None,
         };
-        // A team log that does not verify stops the relay here (never repaired silently).
-        let team = Team::open(store.dir(), &identity.key().verifying_key())?;
+        // A team log that does not verify stops the relay here (never repaired silently); a
+        // damaged object file is only left out, with a log line.
+        let team = Team::open(store.dir(), &identity.key().verifying_key(), &|line| {
+            log(&stamp(line));
+        })?;
         let limits = &config.limits;
         let brake = Brake::new(
             Duration::from_secs(limits.brake_base_secs),
@@ -254,6 +257,15 @@ impl Relay {
                 .collect();
             if let Err(e) = self.team.queue_waiting(&named) {
                 self.log(&format!("pending: {e}"));
+            }
+            // And keys that wait for nothing any more leave it.
+            match self
+                .team
+                .prune_pending(&valid, &connected, crate::store::now())
+            {
+                Ok(0) => {}
+                Ok(n) => self.log(&format!("pending: {n} stale entries removed")),
+                Err(e) => self.log(&format!("pending: {e}")),
             }
         }
     }
@@ -674,8 +686,11 @@ impl Relay {
     /// removed end here.
     fn handle_team(&self, conn: u64, key: &AccessVerifier, id: u32, body: &[u8]) -> TeamOutcome {
         let _ = (conn, id);
+        // The valid keys are read at most once per request (a queue asks for many).
+        let ids = std::cell::OnceCell::new();
         let known = |k: &AccessVerifier| {
-            self.key_ids()
+            ids.get_or_init(|| self.key_ids())
+                .as_ref()
                 .is_some_and(|ids| ids.iter().any(|(h, _)| bool::from(h.ct_eq(k))))
         };
         let log = |line: &str| self.log(line);
