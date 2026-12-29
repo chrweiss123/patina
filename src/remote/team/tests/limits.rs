@@ -131,6 +131,147 @@ fn a_relay_that_stalls_on_first_contact_is_stopped_and_nothing_is_taken_over() {
 }
 
 #[test]
+fn a_log_bigger_than_one_job_is_fetched_over_several_jobs_and_progress_is_kept() {
+    // Review finding 7: a first sync of a log over the per-job cap must not start from
+    // scratch every time.
+    let dir = crate::test_dir::TempDir::new();
+    let (relay, admin) = activated();
+    for i in 0..10 {
+        let settings = Settings {
+            approval_required: i % 2 == 0,
+            ..Settings::default()
+        };
+        relay
+            .borrow_mut()
+            .act_as(&admin.key, Action::SetSettings { settings });
+    }
+    let total = relay.borrow().log.len() as u64;
+    assert_eq!(total, 12);
+    // The fake relay sends pages of two entries: room for two pages per job.
+    let max_log: u64 = relay.borrow().log[..5]
+        .iter()
+        .map(|e| e.encode().len() as u64)
+        .sum();
+    let fp = relay.borrow().fingerprint();
+    let mut fresh = Device::new();
+    let mut jobs = 0;
+    let mut kept = 0;
+    loop {
+        jobs += 1;
+        assert!(jobs < 10, "no progress");
+        // Every job in a new window: what it keeps comes from the cache.
+        fresh.slot = Slot::default();
+        let link = fresh.link(&relay, none());
+        let mut bounded = Bounded::new(Box::new(link), Instant::now() + JOB_DEADLINE, max_log);
+        let hit = bounded.hit_flag();
+        let ctx = Context {
+            relay: &fp,
+            access_key: &fresh.key,
+            keys: &fresh.keys,
+            cache: Some(dir.path()),
+            now: now(),
+            ask: true,
+        };
+        let result = ledger::refresh(&mut fresh.slot, &mut bounded, &ctx);
+        let have = fresh.slot.ledger.as_ref().unwrap().state().next_seq();
+        let item = fresh.keys.get(&fp, false).unwrap();
+        if result.is_ok() {
+            assert_eq!(have, total);
+            assert_eq!(item.head.map(|h| h.0), Some(total));
+            break;
+        }
+        assert_eq!(hit.get(), Some(Limit::LogBytes));
+        // Each stopped job kept what verified (at least a page more) and pinned it.
+        assert!(have >= kept + 2, "{have} after {kept}");
+        kept = have;
+        assert_eq!(item.head.map(|h| h.0), Some(have));
+        assert_eq!(item.genesis, Some(relay.borrow().log[0].hash()));
+    }
+    assert!(jobs >= 3, "{jobs}");
+    // A new window loads the whole verified log from the cache and fetches no page.
+    let (r, requests) = fresh.with(&relay, Some(dir.path()), none(), |s, l, c| {
+        *s = Slot::default();
+        ledger::refresh(s, l, c)
+    });
+    r.unwrap();
+    assert!(!requests.contains(&"log"), "{requests:?}");
+}
+
+#[test]
+fn a_fork_below_the_pinned_head_drops_the_partial_cache() {
+    let dir = crate::test_dir::TempDir::new();
+    let (relay, admin) = activated();
+    for _ in 0..4 {
+        relay.borrow_mut().act_as(
+            &admin.key,
+            Action::SetSettings {
+                settings: Settings::default(),
+            },
+        );
+    }
+    let mut fresh = Device::new();
+    fresh
+        .with(&relay, Some(dir.path()), none(), |s, l, c| {
+            ledger::refresh(s, l, c)
+        })
+        .0
+        .unwrap();
+    let fp = relay.borrow().fingerprint();
+    let file = ledger::cache_path(dir.path(), &fp);
+    // The cache is lost; the relay now shows another history after the genesis (a fork):
+    // the device fetches a part of it, then reaches the pinned head and refuses.
+    std::fs::remove_file(&file).unwrap();
+    let forked: Vec<Entry> = {
+        let r = relay.borrow();
+        let mut other = FakeRelay {
+            identity: r.identity.clone(),
+            state: State::new(&r.key()),
+            log: Vec::new(),
+            code: None,
+            pending: Vec::new(),
+        };
+        for e in &r.log[..2] {
+            other.state.apply(e, ApplyContext::CLIENT).unwrap();
+            other.log.push(e.clone());
+        }
+        for _ in 0..4 {
+            let settings = Settings {
+                members_can_approve: true,
+                ..Settings::default()
+            };
+            other.act_as(&admin.key, Action::SetSettings { settings });
+        }
+        other.log
+    };
+    let hook: Hook = Box::new(move |_, r| match r {
+        Request::GetLog { from_seq, .. } => {
+            let from = *from_seq as usize;
+            let entries: Vec<Entry> = forked.iter().skip(from).take(2).cloned().collect();
+            let more = from + entries.len() < forked.len();
+            Some(Reply::LogPage { entries, more })
+        }
+        _ => None,
+    });
+    fresh.slot = Slot::default();
+    let (r, _) = fresh.with(&relay, Some(dir.path()), hook, |s, l, c| {
+        ledger::refresh(s, l, c)
+    });
+    assert_eq!(r, Err(Problem::Rollback));
+    assert_eq!(
+        fresh.slot.ledger.as_ref().map_or(0, |l| l.entries().len()),
+        0
+    );
+    assert!(!file.exists());
+    // The pins stay; the honest log still verifies afterwards.
+    fresh
+        .with(&relay, Some(dir.path()), none(), |s, l, c| {
+            ledger::refresh(s, l, c)
+        })
+        .0
+        .unwrap();
+}
+
+#[test]
 fn a_relay_that_floods_the_log_is_stopped_at_the_cap_and_nothing_is_taken_over() {
     let (relay, _admin) = activated();
     let mut fresh = Device::new();

@@ -108,6 +108,8 @@ fn action(state: &State, op: u8, x: u8, y: u8) -> Action {
             parent: (y % 5 != 4).then(|| f(y)),
             epoch: 0,
             name_sealed: vec![0; SEALED_NAME_LEN],
+            // A creation commits to its key, a rename does not (mostly right, sometimes not).
+            commit: (state.folder(&f(x)).is_none() != (y & 0x80 != 0)).then_some([y; 32]),
         },
         13 => Action::Rights {
             folder: f(x),
@@ -128,6 +130,8 @@ fn action(state: &State, op: u8, x: u8, y: u8) -> Action {
                 epoch: current.saturating_add(u32::from(y % 3)).saturating_sub(1),
                 recipient: m(y >> 2),
                 wrapped: vec![0; WRAPPED_KEY_LEN],
+                // Only the entry that starts an epoch commits to its key.
+                commit: ((y % 3 == 2) != (x & 0x80 != 0)).then_some([x; 32]),
             }
         }
     }

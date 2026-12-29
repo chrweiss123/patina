@@ -61,6 +61,9 @@ pub type ObjectId = [u8; 16];
 pub type InviteId = [u8; 8];
 /// A SHA-384 hash (entry hashes, chain links).
 pub type Hash = [u8; 48];
+/// A key commitment: SHA3-256 over a label, the relay, the folder, the epoch and the folder
+/// key (see `crypto::key_commitment`). It is carried by the entry that starts an epoch.
+pub type KeyCommit = [u8; 32];
 
 /// The role of an Active member.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -240,13 +243,45 @@ pub(crate) fn read_bool(r: &mut Reader<'_>, what: &'static str) -> Result<bool> 
     }
 }
 
-/// Whether `name` is a valid name: 1..=64 bytes of UTF-8 without control characters and without
-/// leading or trailing white space.
+/// Whether `name` is a valid name: 1..=64 bytes of UTF-8 without control characters, without
+/// format characters (bidi controls, zero-width characters: see [`is_format_char`]) and
+/// without leading or trailing white space.
 pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_NAME_LEN
-        && !name.chars().any(char::is_control)
+        && !name.chars().any(|c| c.is_control() || is_format_char(c))
         && name.trim() == name
+}
+
+/// Whether `c` is a Unicode format character (general category Cf, Unicode 15.1): bidi
+/// controls (U+061C, U+200E/F, U+202A–U+202E, U+2066–U+2069), zero-width characters
+/// (U+200B–U+200D, U+2060–U+2064, U+FEFF), the soft hyphen and the rest of Cf. Names that may
+/// contain them can render as another name, so names refuse them.
+pub fn is_format_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x00AD
+            | 0x0600..=0x0605
+            | 0x061C
+            | 0x06DD
+            | 0x070F
+            | 0x0890..=0x0891
+            | 0x08E2
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x2064
+            | 0x2066..=0x206F
+            | 0xFEFF
+            | 0xFFF9..=0xFFFB
+            | 0x110BD
+            | 0x110CD
+            | 0x13430..=0x1343F
+            | 0x1BCA0..=0x1BCA3
+            | 0x1D173..=0x1D17A
+            | 0xE0001
+            | 0xE0020..=0xE007F
+    )
 }
 
 pub(crate) fn read_name<'a>(r: &mut Reader<'a>, what: &'static str) -> Result<&'a str> {
@@ -344,6 +379,9 @@ pub enum Action {
         epoch: u32,
         /// The name, sealed with the folder key of `epoch` (see `crypto::seal_name`).
         name_sealed: Vec<u8>,
+        /// The commitment to the key of epoch 0 (`crypto::key_commitment`): required when the
+        /// folder is created, absent on a rename.
+        commit: Option<KeyCommit>,
     },
     /// Sets (or with `None` clears, back to inheritance) a member's rights on a folder
     /// (MANAGE on the folder; nobody grants more than they hold).
@@ -367,6 +405,10 @@ pub enum Action {
         recipient: MemberId,
         /// The wrapped key (see `crypto::wrap_folder_key`).
         wrapped: Vec<u8>,
+        /// The commitment to the key (`crypto::key_commitment`): required on the entry that
+        /// starts a new epoch, absent on every other wrap (that epoch's commitment is in the
+        /// log already).
+        commit: Option<KeyCommit>,
     },
     /// The actor's binding to a paired device (any Active member with a storage key, for
     /// itself; replaces its previous one): a signature by the device key of the device's
@@ -495,12 +537,16 @@ impl Action {
                 parent,
                 epoch,
                 name_sealed,
+                commit,
             } => {
                 w.u8(tag::FOLDER).raw(id);
                 write_opt(w, parent.as_ref(), |w, p| {
                     w.raw(p);
                 });
                 w.u32(*epoch).raw(name_sealed);
+                write_opt(w, commit.as_ref(), |w, c| {
+                    w.raw(c);
+                });
             }
             Action::Rights {
                 folder,
@@ -517,12 +563,16 @@ impl Action {
                 epoch,
                 recipient,
                 wrapped,
+                commit,
             } => {
                 w.u8(tag::FOLDER_KEY)
                     .raw(folder)
                     .u32(*epoch)
                     .raw(&recipient.0)
                     .raw(wrapped);
+                write_opt(w, commit.as_ref(), |w, c| {
+                    w.raw(c);
+                });
             }
             Action::Bind { sig } => {
                 w.u8(tag::BIND).raw(sig.as_bytes());
@@ -602,6 +652,7 @@ impl Action {
                 parent: read_opt(r, "parent", |r| r.array::<16>("parent"))?,
                 epoch: r.u32("epoch")?,
                 name_sealed: r.raw(SEALED_NAME_LEN, "folder name")?.to_vec(),
+                commit: read_opt(r, "key commitment", |r| r.array::<32>("key commitment"))?,
             },
             tag::RIGHTS => Action::Rights {
                 folder: r.array::<16>("folder")?,
@@ -613,6 +664,7 @@ impl Action {
                 epoch: r.u32("epoch")?,
                 recipient: member(r)?,
                 wrapped: r.raw(WRAPPED_KEY_LEN, "wrapped key")?.to_vec(),
+                commit: read_opt(r, "key commitment", |r| r.array::<32>("key commitment"))?,
             },
             tag::BIND => Action::Bind {
                 sig: Signature::from_bytes(r.raw(HYBRID_SIG_LEN, "binding")?)?,

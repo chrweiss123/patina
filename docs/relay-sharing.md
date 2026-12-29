@@ -33,7 +33,9 @@ Each folder shows its sync status:
 Per folder and member: **Read**, **Write** (also read) or **Manage** (also write:
 subfolders, rights, keys), or **Inherit**. A folder without its own setting for a member
 inherits the setting of the nearest folder above that has one; a setting on a subfolder
-overrides it. Admins always have everything. Nobody can give more than they hold. The
+overrides it. Admins always have everything. Nobody can give more than they hold, and only
+an Admin lowers the rights of someone who manages the folder (so co-managers of a folder
+cannot lock each other out). The
 "Rights" editor shows for each member what is set here and what they inherit; it is only
 offered to members who manage the folder.
 
@@ -42,6 +44,14 @@ offered to members who manage the folder.
 Every folder has its own random key. Patina wraps it for each reader's storage key (a
 post-quantum hybrid key, its secret part in your keyring). New readers get the key, and the
 older keys this device holds, when somebody who manages the folder syncs or changes rights.
+Only a device that holds a key can hand it on. A member whose storage key changed gets the
+current key again automatically; older keys only with "Give folder key". A device changes
+its storage key at most once a day.
+
+Each key is recorded in the log by a fingerprint (a commitment) when it is made. A device
+refuses a key handed to it that does not match: it says so and does not use it. To fix that,
+somebody who manages the folder takes the device's access away and grants it again, which
+renews the key.
 
 **Admins made with the relay's admin code** never get a folder key automatically: whoever
 holds that code (possibly the relay's operator) could otherwise read every folder. The

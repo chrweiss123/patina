@@ -47,10 +47,10 @@ pub use code::{AdminCode, ADMIN_CODE_CHARS};
 pub use entry::{genesis_prev, relay_fingerprint, Entry, Proposal, MAX_CLOCK_SKEW, MAX_ENTRY_LEN};
 pub use state::{
     verify_chain, verify_chain_pinned, ApplyContext, Folder, Invite, Member, State, TeamError,
-    TeamResult,
+    TeamResult, STORAGE_KEY_INTERVAL,
 };
 pub use types::{
-    valid_name, Action, Features, FolderId, Hash, InviteId, MemberId, ObjectId, Rights, Role,
-    Settings, Status, MAX_DEPTH, MAX_FOLDERS, MAX_MEMBERS, MAX_NAME_LEN, SEALED_NAME_LEN,
-    WRAPPED_KEY_LEN,
+    is_format_char, valid_name, Action, Features, FolderId, Hash, InviteId, KeyCommit, MemberId,
+    ObjectId, Rights, Role, Settings, Status, MAX_DEPTH, MAX_FOLDERS, MAX_MEMBERS, MAX_NAME_LEN,
+    SEALED_NAME_LEN, WRAPPED_KEY_LEN,
 };

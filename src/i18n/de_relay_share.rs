@@ -15,8 +15,12 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("Encrypting failed (too large?).", "Verschlüsseln fehlgeschlagen (zu groß?)."),
     (
-        "A name has 1 to 64 characters and no control characters.",
-        "Ein Name hat 1 bis 64 Zeichen und keine Steuerzeichen.",
+        "A name has 1 to 64 characters and no control or invisible formatting characters.",
+        "Ein Name hat 1 bis 64 Zeichen und keine Steuer- oder unsichtbaren Formatierungszeichen.",
+    ),
+    (
+        "The folder key handed to this device does not match the key recorded in the log, so it was not used. To fix it, somebody who manages the folder takes this device's access away and grants it again (that renews the key).",
+        "Der diesem Gerät übergebene Ordnerschlüssel passt nicht zu dem im Protokoll festgehaltenen Schlüssel und wurde deshalb nicht verwendet. Zur Abhilfe entzieht jemand, der den Ordner verwaltet, diesem Gerät den Zugriff und gibt ihn wieder (das erneuert den Schlüssel).",
     ),
     (
         "This device is no active member with sharing at this relay.",

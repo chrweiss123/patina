@@ -13,7 +13,7 @@ use patina_link::{AccessKey, DeviceIdentity};
 use zeroize::Zeroizing;
 
 use super::app::{Job, Manager};
-use super::share::{self, Body, Content, Done, FolderView, Keys, Op, SyncStatus, Work};
+use super::share::{self, Body, Content, Done, FolderView, Keys, Op, ShareError, SyncStatus, Work};
 use super::share_page::{self, FormKind};
 use super::trust::{Anchor, Anchors, Trust};
 use super::view::Snapshot;
@@ -453,6 +453,8 @@ fn wrap_for(
     epoch: u32,
     member: MemberId,
 ) -> Action {
+    // The entry that starts an epoch carries the key commitment.
+    let starts = state.current_epoch(&f).is_some_and(|e| epoch > e);
     Action::FolderKey {
         folder: f,
         epoch,
@@ -466,6 +468,7 @@ fn wrap_for(
             &member,
         )
         .unwrap(),
+        commit: starts.then(|| crypto::key_commitment(key, state.relay_fp(), &f, epoch)),
     }
 }
 
@@ -602,8 +605,8 @@ fn the_operator_gets_no_key_and_its_epoch_is_never_used() {
     // Finding 1: the operator starts its own epoch and wraps its key for everybody.
     let k_op = FolderKey::generate().unwrap();
     ops.job(&entry, Job::Sync);
-    let state = ops.state(&entry);
     for who in [ops_id, admin_id, laptop_id, proxy_id] {
+        let state = ops.state(&entry);
         raw_act(&mut ops, &entry, wrap_for(&state, &k_op, tooc, 1, who));
     }
     // The laptop (no MANAGE) does not use it: a clear problem, nothing written.
@@ -753,6 +756,81 @@ fn the_operator_gets_no_key_and_its_epoch_is_never_used() {
     assert_eq!(state.current_epoch(&sod), Some(1));
     assert!(state.wrapped_key(&sod, 1, &colleague_id).is_none());
     assert!(state.wrapped_key(&sod, 1, &laptop_id).is_none());
+}
+
+#[test]
+fn a_key_that_does_not_match_its_epochs_commitment_is_never_used() {
+    // Review finding 3: a key holder (a co-manager, or the relay ordering entries) wraps a
+    // different key under the current epoch for a new reader.
+    let (_relay, entry, mut admin, mut laptop) = team();
+    // Paired, so the laptop takes keys the admin wraps (the trust rules); the commitment
+    // check comes on top.
+    admin.is(0);
+    admin.pair(1, "Laptop");
+    laptop.is(1);
+    laptop.pair(0, "Desktop");
+    laptop.share(&entry, Op::Sync);
+    let done = admin.share(
+        &entry,
+        Op::CreateFolder {
+            parent: None,
+            name: "Ops".into(),
+        },
+    );
+    let ops = folder(&done, "Ops").id;
+    let laptop_id = laptop.id(&entry);
+    // WRITE for the laptop, without the admin's client handing over the key ...
+    let snap = admin.job(
+        &entry,
+        Job::Act(Action::Rights {
+            folder: ops,
+            member: laptop_id,
+            rights: Some(Rights::WRITE),
+        }),
+    );
+    assert_eq!(snap.error, None);
+    // ... and another key under epoch 0 instead.
+    let state = admin.state(&entry);
+    let other = FolderKey::generate().unwrap();
+    let wrapped = crypto::wrap_folder_key(
+        &other,
+        state.storage_key_of(&laptop_id).unwrap(),
+        state.relay_fp(),
+        &ops,
+        0,
+        &laptop_id,
+    )
+    .unwrap();
+    let snap = admin.job(
+        &entry,
+        Job::Act(Action::FolderKey {
+            folder: ops,
+            epoch: 0,
+            recipient: laptop_id,
+            wrapped,
+            commit: None,
+        }),
+    );
+    assert_eq!(snap.error, None);
+    // The laptop refuses to write with it, says why, and opens nothing with it.
+    let done = laptop.share(
+        &entry,
+        Op::Put {
+            folder: ops,
+            base: None,
+            kind: Kind::Snippet,
+            name: "Uptime".into(),
+            body: snippet("Uptime", "uptime"),
+        },
+    );
+    assert_eq!(
+        done.notice,
+        Some((ShareError::BadKey.message(), true)),
+        "{done:?}"
+    );
+    assert!(laptop.keys.is_empty(), "the key was not kept");
+    let state = laptop.state(&entry);
+    assert!(state.wrapped_key(&ops, 0, &laptop_id).is_some());
 }
 
 fn folder_status(done: &Done, id: FolderId) -> SyncStatus {

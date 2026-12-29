@@ -3,7 +3,6 @@
 //! devices, untrusted keys). Key = English text exactly as passed to `tr()`.
 
 pub const ENTRIES: &[(&str, &str)] = &[
-    ("this device", "dieses Gerät"),
     ("paired device “{name}”", "gekoppeltes Gerät „{name}“"),
     ("confirmed by {who}", "bestätigt von {who}"),
     ("not confirmed", "nicht bestätigt"),
