@@ -69,7 +69,8 @@ hosts = ["tickets.example.com"]
 | `text` | `default`, `required`, `max_length`, `pattern` | string |
 | `number` | `default`, `min`, `max`, `unit`, `unit_de` (API 4) | whole number |
 | `switch` | `default` | `true` / `false` |
-| `choice` | `options`, `option_labels`, `option_labels_de`, `default` | string (one of `options`) |
+| `choice` | `options`, `option_labels`, `option_labels_de`, `option_colors` (API 5), `default` | string (one of `options`) |
+| `multi` (API 5) | `options`, `option_labels`, `option_labels_de`, `option_colors`, `default` (a list) | array of strings (each one of `options`, each once) |
 | `list` | `default`, `required`, `max_items`, `max_length`, `pattern` | array of strings |
 | `secret` | `header`, `prefix`, `hosts` | never sent ([Secrets](secrets.md)) |
 
@@ -81,6 +82,37 @@ Every field has `key`, `type`, `label` and optionally `label_de`, `description`,
 
 From API 4 on, `section` (at most 60 characters) groups fields: fields in a row with the same
 section share a card with the section as its title. Fields without one stand on their own.
+
+## API 5: colour dots and multi-selects
+
+From API 5 on, a `choice` may give each option a colour dot, and the type `multi` lets the user
+pick several options:
+
+```toml
+[[setting]]
+key = "level"
+type = "choice"
+label = "From level"
+options = ["4", "5", "6", "7", "8"]
+option_colors = ["info", "yellow", "orange", "danger", "purple"]
+default = "5"
+
+[[setting]]
+key = "teams"
+type = "multi"
+label = "Teams"
+options = ["ops-day", "ops-night", "db"]
+option_labels = ["Day", "Night", "Databases"]
+default = ["ops-night"]
+```
+
+- `option_colors`: one colour name per option, as in [Sidebars](panels.md#elements)
+  (`default`: no dot). Choices with dots show as segments (up to 6 options), more as a
+  dropdown with the dot of the chosen option before it.
+- `multi`: 2 to 16 options like a choice; the value is a list of option values, each once
+  (`default` may be empty). It shows as a group of chips; the saved file and the request carry
+  the list (`request.setting_list("teams")` in the SDK). It can never be a secret.
+- An older manifest with `option_colors` or `type = "multi"` is refused, as before.
 
 ## Rules
 
@@ -125,8 +157,16 @@ defaults.
 ## What the user sees
 
 - One control per field with your label and description: a text field, a number with − and +,
-  a switch, a segmented control or a dropdown for a choice, a text box with one entry per line
-  for a list, and Set… / Change… / Remove for a secret.
+  a switch, a segmented control or a dropdown for a choice, chips for a multi-select (API 5), a
+  text box with one entry per line for a list, and Set… / Change… / Remove for a secret. A value
+  that differs from your default is marked with a dot.
+- The cards of sections stand in two columns when the page is wide enough (from about 760
+  pixels), one below the other otherwise.
+- The head of the page shows the plugin's monogram, name, version and author, badges for its
+  state, the servers it may reach and the rights that show things (sidebars, notifications,
+  header element, header bar), and the buttons **Open sidebar** (when it has sidebars) and
+  **Switch off** / **Switch on**. API 5 plugins can add a line at the foot of the page
+  ([`settings_footer`](display.md#the-line-at-the-foot-of-the-settings-page-api-5)).
 - Each field is checked while the user types; **Save** stays off until all are valid.
   **Reset to defaults** fills in your defaults.
 - Values are saved in `~/.config/patina/plugin-settings/<plugin>.toml` (mode 600), outside the

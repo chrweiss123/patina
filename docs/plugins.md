@@ -208,6 +208,12 @@ and it has no page, but it can still be removed.
 **The plugin's page** (Settings… on its tile; Back returns to the list) has
 four tabs. It opens on Settings if the plugin has any, else on Overview.
 
+Its head shows the plugin's monogram, name, version and author, badges for
+its state, the servers it may reach (masked in presentation mode) and the
+rights that put something on the screen (sidebars, notifications, header
+element, header bar), and the buttons **Open sidebar** (when it has
+sidebars) and **Switch off** / **Switch on**.
+
 * **Overview**: version, author, description, where it came from, its signing
   key and folder, and why it does not run.
 * **Settings**: its settings fields and tokens (see below).
@@ -228,6 +234,13 @@ secret): a path on your server, the hosts to watch, a second token. They are
 in the section **Settings** of the plugin's page, with the plugin's own labels
 and descriptions.
 
+* Plugins of API 5 may mark the options of a choice with colour dots and
+  offer multi-selects (a group of chips: click to switch an option on or
+  off). A value that differs from the plugin's default is marked with a
+  dot. On a wide page the cards of sections stand in two columns. A plugin of
+  API 5 may also put one line at the foot of its page (for example when it
+  last fetched); **Reset all** there fills in the defaults like **Reset to
+  defaults**.
 * Every field is checked while you type; a field that is not valid says why,
   and **Save** stays off until all are valid. **Cancel** goes back to the
   saved values, **Reset to defaults** fills in the plugin's defaults (saved
