@@ -81,3 +81,30 @@ fn the_layout_fixtures_of_patina_are_current() {
     check("alarm-list-layout.json", &closed);
     check("alarm-list-layout-open.json", &open);
 }
+
+/// What alarm-list of Patina 2.3.0 stored (`testdata/upgrade/2.3.0`: the last fetch, the
+/// filters and the alarms seen) is read by this version: the sidebar opens from it at once,
+/// filtered by the saved filters, which show as chips.
+#[test]
+fn the_store_of_2_3_0_is_read() {
+    let file: Value = serde_json::from_str(include_str!(
+        "../../../../testdata/upgrade/2.3.0/data/plugin-data/alarm-list/store.json"
+    ))
+    .unwrap();
+    store::clear().unwrap();
+    for (key, value) in file["entries"].as_object().unwrap() {
+        store::set(key, value.as_str().unwrap()).unwrap();
+    }
+    let mut open = answer(json!({"call": "panel", "panel": "alarms", "event": {"event": "open"}}));
+    let chips = open["layout"]["children"][3].to_string();
+    assert!(chips.contains("db-"), "{chips}");
+    let list = list(&mut open["layout"]).expect("the sidebar has a list");
+    let keys: Vec<&str> = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["key"].as_str().unwrap())
+        .collect();
+    // Severity at least major, younger than 240 minutes, host contains "db-".
+    assert_eq!(keys, ["a-1"]);
+}
