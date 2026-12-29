@@ -13,7 +13,8 @@ only).
    **Activate**.
 
 This device becomes the relay's first admin. Approved devices get every feature by default
-(change it below). The code is used up; `patina-relay admin-code` issues a new one. A device
+(change it under Features); without remote access or session sharing a device cannot forward
+anything through the relay. The code is used up; `patina-relay admin-code` issues a new one. A device
 that enters a later code becomes admin too, and every member sees that in the log: the
 operator can always make himself admin, but never unnoticed.
 
@@ -29,8 +30,8 @@ admins and approvers only; members see their own status.
 
 ## Queue and devices
 
-A new device waits for an approval when it first connects (unless the setting **New devices
-need an approval** is off). **Approve** makes it a member under the name it gave. A device is
+A new device waits for an approval when it first connects (also your own other devices that
+used the relay before activation). **Approve** makes it a member under the name it gave. A device is
 identified by a short fingerprint of its access key for this relay; your own is marked
 “this device”. A badge marks admins made with the relay's admin code.
 
@@ -49,7 +50,7 @@ Admins create invitations in the section: a label, how many devices may use it (
 and for how many days (default 7). Patina makes the code, the relay keeps only its hash, and
 the log records the label, expiry and uses. The invitation line is shown once to copy and
 hand over (hidden in presentation mode); the new device adds the relay with it and then waits
-for an approval if that setting is on. **Withdraw** ends an invitation. Invitations made with
+for an approval. **Withdraw** ends an invitation. Invitations made with
 `patina-relay invite` on the relay work as before.
 
 ## The log

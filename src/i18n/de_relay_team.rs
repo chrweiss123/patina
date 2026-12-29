@@ -41,6 +41,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Der letzte Admin kann nicht herabgestuft, gesperrt oder entfernt werden.",
     ),
     ("That changes nothing.", "Das ändert nichts."),
+    (
+        "The relay refused the values. If this device's clock is off by more than 10 minutes, set it right and try again.",
+        "Das Relay hat die Werte abgelehnt. Geht die Uhr dieses Geräts um mehr als 10 Minuten falsch, stell sie richtig und versuch es noch einmal.",
+    ),
     ("Refused by the rules: {error}", "Von den Regeln abgelehnt: {error}"),
     (
         "This device's access key is blocked at this relay.",
@@ -78,8 +82,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Gib einen Admin-Code von patina-relay admin-code ein, um Admin zu werden. Jedes Mitglied sieht im Protokoll, dass ein Admin-Code verwendet wurde.",
     ),
     (
-        "Enter the admin code patina-relay init printed. This device becomes the relay's first admin; other devices then need an approval.",
-        "Gib den Admin-Code ein, den patina-relay init ausgegeben hat. Dieses Gerät wird der erste Admin des Relays; andere Geräte brauchen danach eine Freigabe.",
+        "Enter the admin code patina-relay init printed. This device becomes the relay's first admin; other devices then need an approval. Approved devices get every feature by default; you can change that below.",
+        "Gib den Admin-Code ein, den patina-relay init ausgegeben hat. Dieses Gerät wird der erste Admin des Relays; andere Geräte brauchen danach eine Freigabe. Freigegebene Geräte bekommen standardmäßig alle Funktionen; das lässt sich unten ändern.",
     ),
     ("Activate", "Aktivieren"),
     ("Waiting for approval", "Warten auf Freigabe"),
@@ -93,11 +97,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("remote access", "Fernzugriff"),
     ("session sharing", "Sitzung teilen"),
     ("sharing", "Teilen"),
-    ("New devices need an approval", "Neue Geräte brauchen eine Freigabe"),
-    (
-        "Off: the relay admits a device with a valid invitation at once.",
-        "Aus: Das Relay lässt ein Gerät mit gültiger Einladung sofort zu.",
-    ),
     ("Every member may approve devices", "Jedes Mitglied darf Geräte freigeben"),
     ("Default features of approved devices", "Standardfunktionen freigegebener Geräte"),
     (

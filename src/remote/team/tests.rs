@@ -482,6 +482,17 @@ fn another_genesis_than_the_pinned_one_is_a_hard_error_and_nothing_is_used() {
     // The window still holds the old log: the relay's is shorter.
     assert_eq!(admin.sync(&relay), Err(Problem::Rollback));
     assert_eq!(admin.slot.ledger.as_ref().unwrap().state().next_seq(), 2);
+    // A Status with another head at the same length is a fork.
+    let hook: Hook = Box::new(|relay, request| {
+        matches!(request, Request::Status).then(|| {
+            let mut s = StatusReply::of(&relay.state, &MemberId([0; 32]), false, 0);
+            s.next_seq = 2;
+            s.head = [9; 48];
+            Reply::Status(s)
+        })
+    });
+    let (r, _) = admin.with(&relay, None, hook, |s, l, c| ledger::refresh(s, l, c));
+    assert_eq!(r, Err(Problem::Rollback));
     // A new window (no log in memory, no cache): the pinned genesis decides.
     admin.slot = Slot::default();
     assert_eq!(admin.sync(&relay), Err(Problem::GenesisChanged));
