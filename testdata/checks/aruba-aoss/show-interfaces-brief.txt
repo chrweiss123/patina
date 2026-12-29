@@ -1,0 +1,11 @@
+
+ Status and Counters - Port Status
+
+                          | Intrusion                           MDI  Flow Bcast
+  Port         Type       | Alert     Enabled Status Mode       Mode Ctrl Limit
+  ------------ ---------- + --------- ------- ------ ---------- ---- ---- -----
+  1            100/1000T  | No        Yes     Up     1000FDx    MDIX off  0
+  2            100/1000T  | No        Yes     Down   1000FDx    MDI  off  0
+  3            100/1000T  | No        No      Down   1000FDx    MDI  off  0
+  4            100/1000T  | No        Yes     Down   1000FDx    MDI  off  0
+  49           SFP+SR     | No        Yes     Up     10GigFD    NA   off  0

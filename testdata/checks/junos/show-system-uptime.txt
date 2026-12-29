@@ -1,0 +1,8 @@
+fpc0:
+--------------------------------------------------------------------------
+Current time: 2026-12-29 08:00:01 UTC
+Time Source:  NTP CLOCK
+System booted: 2026-10-02 03:14:07 UTC (12w3d 04:45 ago)
+Protocols started: 2026-10-02 03:16:31 UTC (12w3d 04:43 ago)
+Last configured: 2026-12-20 14:02:55 UTC (1w1d 17:57 ago) by ops-day
+ 8:00AM  up 87 days,  4:45, 1 users, load averages: 0.21, 0.18, 0.15
