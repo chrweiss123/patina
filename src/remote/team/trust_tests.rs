@@ -13,7 +13,7 @@ use super::trust::{NewDevice, Trust, TrustSet};
 use super::trust_page::{self, NotNow};
 use crate::i18n::{fill, tr};
 
-const TOOC: FolderId = [1; 16];
+const OPS: FolderId = [1; 16];
 const SOD: FolderId = [2; 16];
 const LAPTOP: MemberId = MemberId([5; 32]);
 const PHONE: MemberId = MemberId([6; 32]);
@@ -23,7 +23,7 @@ fn folder(id: FolderId, rights: Rights, status: SyncStatus) -> FolderView {
         id,
         parent: None,
         depth: 0,
-        name: Some(if id == TOOC { "TOOC" } else { "SOD" }.into()),
+        name: Some(if id == OPS { "Ops" } else { "SOD" }.into()),
         rights,
         status,
     }
@@ -42,7 +42,7 @@ fn device(folder: FolderId, member: MemberId) -> NewDevice {
             fingerprint: "9999".into(),
         },
         has_key: false,
-        can_confirm: folder == TOOC,
+        can_confirm: folder == OPS,
     }
 }
 
@@ -54,7 +54,7 @@ fn unconfirmed(folder: FolderId, member: MemberId) -> NewDevice {
     }
 }
 
-/// A relay with TOOC (managed, key held) and SOD (read only), and the given new devices.
+/// A relay with OPS (managed, key held) and SOD (read only), and the given new devices.
 fn page(new_devices: Vec<NewDevice>) -> share_page::State {
     share_page::State {
         relays: vec![RelayRow {
@@ -64,7 +64,7 @@ fn page(new_devices: Vec<NewDevice>) -> share_page::State {
             notice: None,
             library: Some(Library {
                 folders: vec![
-                    folder(TOOC, Rights::MANAGE, SyncStatus::InSync),
+                    folder(OPS, Rights::MANAGE, SyncStatus::InSync),
                     folder(SOD, Rights::READ, SyncStatus::InSync),
                 ],
                 items: Vec::new(),
@@ -116,8 +116,8 @@ fn the_banner_shows_only_for_new_devices_and_confirm_only_where_this_device_may_
     let quiet = shown(&page(Vec::new()));
     assert!(!quiet.contains(tr("Not now")), "{quiet}");
     assert!(!quiet.contains(tr("Confirm device")), "{quiet}");
-    // A new device in TOOC (managed, key held): banner with its fingerprint and the button.
-    let state = page(vec![device(TOOC, LAPTOP)]);
+    // A new device in OPS (managed, key held): banner with its fingerprint and the button.
+    let state = page(vec![device(OPS, LAPTOP)]);
     let text = shown(&state);
     assert!(
         text.contains(&headline(
@@ -139,7 +139,7 @@ fn the_banner_shows_only_for_new_devices_and_confirm_only_where_this_device_may_
     )));
     assert!(!text.contains(tr("Confirm device")), "{text}");
     // Not confirmed end to end: the banner says to pair first, and offers no confirmation.
-    let text = shown(&page(vec![unconfirmed(TOOC, LAPTOP)]));
+    let text = shown(&page(vec![unconfirmed(OPS, LAPTOP)]));
     assert!(
         text.contains(&headline(
             "Laptop-of-Jo",
@@ -150,8 +150,8 @@ fn the_banner_shows_only_for_new_devices_and_confirm_only_where_this_device_may_
     );
     assert!(!text.contains(tr("Confirm device")), "{text}");
     assert!(text.contains(tr("It gets no folder key from this device. Pair with it to confirm it (Remote access → Devices, 8-digit comparison).")));
-    let mut asked = page(vec![unconfirmed(TOOC, LAPTOP)]);
-    asked.update(Msg::AskConfirmDevice("home".into(), TOOC, LAPTOP));
+    let mut asked = page(vec![unconfirmed(OPS, LAPTOP)]);
+    asked.update(Msg::AskConfirmDevice("home".into(), OPS, LAPTOP));
     assert!(asked.confirm_device.is_none());
     let mut state = state;
     assert_eq!(
@@ -163,9 +163,9 @@ fn the_banner_shows_only_for_new_devices_and_confirm_only_where_this_device_may_
 
 #[test]
 fn confirming_asks_to_compare_out_of_band_and_sends_only_on_the_second_click() {
-    let mut state = page(vec![device(TOOC, LAPTOP)]);
+    let mut state = page(vec![device(OPS, LAPTOP)]);
     assert_eq!(
-        state.update(Msg::AskConfirmDevice("home".into(), TOOC, LAPTOP)),
+        state.update(Msg::AskConfirmDevice("home".into(), OPS, LAPTOP)),
         None
     );
     let text = shown(&state);
@@ -176,24 +176,24 @@ fn confirming_asks_to_compare_out_of_band_and_sends_only_on_the_second_click() {
     assert_eq!(state.update(Msg::CancelConfirmDevice), None);
     assert!(!shown(&state).contains(question));
     // Confirm sends the request once.
-    state.update(Msg::AskConfirmDevice("home".into(), TOOC, LAPTOP));
+    state.update(Msg::AskConfirmDevice("home".into(), OPS, LAPTOP));
     assert_eq!(
         state.update(Msg::ConfirmDevice),
         Some(Request::Op(
             "home".into(),
             Op::Confirm {
-                folder: TOOC,
+                folder: OPS,
                 member: LAPTOP
             }
         ))
     );
     assert_eq!(state.update(Msg::ConfirmDevice), None);
     // While a job runs, or once the device is no longer new, nothing is sent.
-    state.update(Msg::AskConfirmDevice("home".into(), TOOC, LAPTOP));
+    state.update(Msg::AskConfirmDevice("home".into(), OPS, LAPTOP));
     state.relays[0].busy = true;
     assert_eq!(state.update(Msg::ConfirmDevice), None);
     state.relays[0].busy = false;
-    state.update(Msg::AskConfirmDevice("home".into(), TOOC, LAPTOP));
+    state.update(Msg::AskConfirmDevice("home".into(), OPS, LAPTOP));
     state.relays[0].new_devices.clear();
     state.trim();
     assert!(state.confirm_device.is_none());
@@ -202,8 +202,8 @@ fn confirming_asks_to_compare_out_of_band_and_sends_only_on_the_second_click() {
 
 #[test]
 fn not_now_hides_the_banner_for_this_run_only() {
-    let mut state = page(vec![device(TOOC, LAPTOP), device(SOD, LAPTOP)]);
-    state.update(Msg::AskConfirmDevice("home".into(), TOOC, LAPTOP));
+    let mut state = page(vec![device(OPS, LAPTOP), device(SOD, LAPTOP)]);
+    state.update(Msg::AskConfirmDevice("home".into(), OPS, LAPTOP));
     let request = state.update(Msg::Do(Request::NotNow {
         relay: "home".into(),
         member: LAPTOP,
@@ -221,15 +221,11 @@ fn not_now_hides_the_banner_for_this_run_only() {
     not_now.hide("home", LAPTOP);
     let left = not_now.filter(
         "home",
-        vec![
-            device(TOOC, LAPTOP),
-            device(SOD, LAPTOP),
-            device(TOOC, PHONE),
-        ],
+        vec![device(OPS, LAPTOP), device(SOD, LAPTOP), device(OPS, PHONE)],
     );
-    assert_eq!(left, vec![device(TOOC, PHONE)]);
+    assert_eq!(left, vec![device(OPS, PHONE)]);
     assert_eq!(
-        not_now.filter("work", vec![device(TOOC, LAPTOP)]).len(),
+        not_now.filter("work", vec![device(OPS, LAPTOP)]).len(),
         1,
         "another relay is not affected"
     );
@@ -284,11 +280,11 @@ fn trust_labels_and_presentation_mode() {
     );
     // The rights editor shows the trust state next to the short fingerprint, and an admin
     // who trusts nobody yet gets the first steps.
-    let mut state = page(vec![device(TOOC, LAPTOP)]);
+    let mut state = page(vec![device(OPS, LAPTOP)]);
     state.relays[0].first_steps = true;
     state.form = Some(share_page::Form {
         relay: "home".into(),
-        folder: Some(TOOC),
+        folder: Some(OPS),
         kind: FormKind::Rights,
     });
     let plain = shown(&state);
@@ -298,7 +294,7 @@ fn trust_labels_and_presentation_mode() {
     assert!(plain.contains(hint), "{plain}");
     state.relays[0].first_steps = false;
     assert!(!shown(&state).contains(hint));
-    state.update(Msg::AskConfirmDevice("home".into(), TOOC, LAPTOP));
+    state.update(Msg::AskConfirmDevice("home".into(), OPS, LAPTOP));
     let plain = shown(&state);
     for secret in ["Laptop-of-Jo", "a1b2 c3d4 e5f6 0718", "Jo's laptop"] {
         assert!(plain.contains(secret), "{secret}: {plain}");

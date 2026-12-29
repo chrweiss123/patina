@@ -1420,7 +1420,7 @@ fn a_removed_member_cannot_read_new_objects() {
             id: ROOT,
             parent: None,
             epoch: 0,
-            name_sealed: seal_name(&k0, &ROOT, 0, "TOOC").unwrap(),
+            name_sealed: seal_name(&k0, &ROOT, 0, "Ops").unwrap(),
             commit: Some(key_commitment(&k0, &fp, &ROOT, 0)),
         },
     )
@@ -1460,7 +1460,7 @@ fn a_removed_member_cannot_read_new_objects() {
         let f = t.state.folder(&ROOT).unwrap();
         assert_eq!(
             open_name(&got, &ROOT, f.name_epoch, &f.name_sealed).unwrap(),
-            "TOOC"
+            "Ops"
         );
     }
     // c is removed: rekey with a new random key for the remaining readers.
