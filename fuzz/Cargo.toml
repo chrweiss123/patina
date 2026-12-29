@@ -496,6 +496,20 @@ doc = false
 bench = false
 
 [[bin]]
+name = "team_entry"
+path = "fuzz_targets/team_entry.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "team_wire"
+path = "fuzz_targets/team_wire.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "library_conflict"
 path = "fuzz_targets/library_conflict.rs"
 test = false
