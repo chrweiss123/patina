@@ -19,7 +19,7 @@
 use std::path::{Path, PathBuf};
 
 use patina_link::kem::KemSecretKey;
-use patina_link::sign::VerifyingKey;
+use patina_link::sign::{VerifyingKey, HYBRID_PUBLIC_LEN};
 use patina_link::team::wire::{
     InviteCode, Membership, PendingDevice, Reply, ReplyError, Request, StatusReply,
 };
@@ -28,6 +28,7 @@ use patina_link::team::{
     TeamError, MAX_ENTRY_LEN,
 };
 use patina_link::AccessKey;
+use patina_relay::teamstore::MAX_LOG_BYTES;
 use zeroize::Zeroizing;
 
 use super::keys::{TeamItem, TeamKeys};
@@ -52,8 +53,12 @@ const PAGE_BYTES: u32 = 100 * 1024;
 const MAX_PAGES: usize = 10_000;
 /// The beginning of a cache file.
 const CACHE_MAGIC: &[u8] = b"PATINA-TEAM-CACHE-1\0";
-/// The largest cache file read (256 MiB, like the relay's own log cap).
-const MAX_CACHE_BYTES: u64 = 256 * 1024 * 1024;
+/// What precedes the entries in a cache file: [`CACHE_MAGIC`] and the relay key.
+pub(super) const CACHE_HEADER_LEN: u64 = (CACHE_MAGIC.len() + HYBRID_PUBLIC_LEN) as u64;
+/// The largest cache file read: the header and a full log. The entries follow it as the relay
+/// counts them against its own log cap (each with its 4-byte length, Σ(4 + entry) ≤
+/// `MAX_LOG_BYTES`), so a log at the cap still loads.
+pub(super) const MAX_CACHE_BYTES: u64 = CACHE_HEADER_LEN + MAX_LOG_BYTES;
 
 /// Why a sync or an action failed (shown to the user as [`Problem::message`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -244,10 +249,21 @@ pub fn cache_path(dir: &Path, relay: &RelayFingerprint) -> PathBuf {
 }
 
 fn load_cache(dir: &Path, relay: &RelayFingerprint, key: &VerifyingKey) -> Option<Ledger> {
+    read_cache(&cache_path(dir, relay), key, MAX_CACHE_BYTES)
+}
+
+/// Reads and verifies the cache file at `path`, at most `cap` bytes of it: `None` for one
+/// that is longer (it was not written by this version).
+pub(super) fn read_cache(path: &Path, key: &VerifyingKey, cap: u64) -> Option<Ledger> {
     use std::io::Read;
-    let file = std::fs::File::open(cache_path(dir, relay)).ok()?;
+    let file = std::fs::File::open(path).ok()?;
     let mut bytes = Vec::new();
-    file.take(MAX_CACHE_BYTES).read_to_end(&mut bytes).ok()?;
+    file.take(cap.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > cap {
+        return None;
+    }
     Ledger::decode(&bytes, key)
 }
 

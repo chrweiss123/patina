@@ -594,6 +594,41 @@ fn the_cache_spares_fetching_the_log_again_and_a_shortened_log_is_refused() {
     assert_eq!(r.0, Err(Problem::Rollback));
 }
 
+/// P29 bug hunt A, L2: the cache file's header comes on top of the entries the relay caps
+/// (Σ(4 + entry) ≤ its `MAX_LOG_BYTES`), so the read cap is the header plus a full log: a log
+/// at the relay's cap still loads instead of being fetched again on every start.
+#[test]
+fn a_cache_of_a_log_at_the_relays_cap_still_loads() {
+    let dir = crate::test_dir::TempDir::new();
+    let (relay, mut admin) = activated();
+    admin
+        .with(&relay, Some(dir.path()), none(), |s, l, c| {
+            let settings = Settings::default();
+            ledger::act(s, l, c, Action::SetSettings { settings }, None)
+        })
+        .0
+        .unwrap();
+    let file = ledger::cache_path(dir.path(), &relay.borrow().fingerprint());
+    let len = std::fs::metadata(&file).unwrap().len();
+    // The entries take what the relay counts against its cap; the header comes on top.
+    let body: u64 = relay
+        .borrow()
+        .log
+        .iter()
+        .map(|e| 4 + e.encode().len() as u64)
+        .sum();
+    assert_eq!(len, ledger::CACHE_HEADER_LEN + body);
+    assert_eq!(
+        ledger::MAX_CACHE_BYTES,
+        ledger::CACHE_HEADER_LEN + patina_relay::teamstore::MAX_LOG_BYTES
+    );
+    let key = relay.borrow().key();
+    // A cap of the entries' size alone cuts the last entry off, and the whole cache fails.
+    assert!(ledger::read_cache(&file, &key, body).is_none());
+    let loaded = ledger::read_cache(&file, &key, ledger::CACHE_HEADER_LEN + body).expect("loads");
+    assert_eq!(loaded.state().head(), relay.borrow().state.head());
+}
+
 #[test]
 fn the_admin_code_is_read_in_any_case_with_spaces_and_dashes() {
     let code = AdminCode::generate().unwrap();
