@@ -43,6 +43,8 @@ pub(crate) enum Modal {
     OutDiff,
     /// The decoder card (SOC tools).
     Decoder,
+    /// The IOC card (SOC tools).
+    Iocs,
     /// The card "Case file".
     Case,
     /// The card "Documentation from command blocks".
@@ -79,7 +81,7 @@ pub(crate) enum Modal {
 
 impl Modal {
     /// The order in which a pressed key looks for an open one (the first open one gets it).
-    pub(crate) const KEY_ORDER: [Modal; 30] = [
+    pub(crate) const KEY_ORDER: [Modal; 31] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -94,6 +96,7 @@ impl Modal {
         Modal::Table,
         Modal::OutDiff,
         Modal::Decoder,
+        Modal::Iocs,
         Modal::Case,
         Modal::Docs,
         Modal::HostDialog,
@@ -114,7 +117,7 @@ impl Modal {
 
     /// The same for a key a text field captured: the fields of the picker and the pane choice
     /// come before click mode.
-    pub(crate) const FIELD_ORDER: [Modal; 30] = [
+    pub(crate) const FIELD_ORDER: [Modal; 31] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -129,6 +132,7 @@ impl Modal {
         Modal::Table,
         Modal::OutDiff,
         Modal::Decoder,
+        Modal::Iocs,
         Modal::Case,
         Modal::Docs,
         Modal::HostDialog,
@@ -185,6 +189,7 @@ impl Modal {
             Modal::Table => anim::Key::Table,
             Modal::OutDiff => anim::Key::OutDiff,
             Modal::Decoder => anim::Key::Decoder,
+            Modal::Iocs => anim::Key::Iocs,
             Modal::Case => anim::Key::Case,
             Modal::Docs => anim::Key::Docs,
             Modal::HostDialog => anim::Key::HostDialog,
@@ -224,6 +229,7 @@ impl App {
             Modal::Table => w.table.is_some(),
             Modal::OutDiff => w.outdiff.is_some(),
             Modal::Decoder => w.decoder.is_some(),
+            Modal::Iocs => w.iocs.is_some(),
             Modal::Case => w.case_card.is_some(),
             Modal::Docs => w.docs.is_some(),
             Modal::HostDialog => w.host_dialog.is_some(),
@@ -333,6 +339,15 @@ impl App {
             Modal::OutDiff => self.outdiff_key(key, modifiers),
             // No field: Escape closes, Tab moves through the buttons.
             Modal::Decoder => self.decoder_key(key, modifiers),
+            // Its path field takes the keys; Escape (which the field captures) still closes.
+            Modal::Iocs if captured => {
+                if escape {
+                    self.iocs_key(key, modifiers)
+                } else {
+                    Task::none()
+                }
+            }
+            Modal::Iocs => self.iocs_key(key, modifiers),
             // Its fields and editor take the keys; Escape (which they capture) still takes back
             // a question or closes it.
             Modal::Docs => self.docs_key(key, modifiers, captured),

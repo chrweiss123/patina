@@ -469,6 +469,42 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             app.w.decoder = Some(state);
             Some(true)
         }
+        Modal::Iocs => {
+            use crate::iocs_card::{Enricher, Msg, State};
+            use crate::plugin::enrich::{Enrichment, Verdict};
+            if variant > 2 {
+                return None;
+            }
+            // Scanning, then the sample's values (defanged in variant 2) with a plugin's text.
+            let mut state = State::scanning(SAMPLE.to_owned(), 1, format!("~/{SAMPLE}.txt"));
+            if variant > 0 {
+                state.apply(&Msg::Scanned(
+                    1,
+                    std::sync::Arc::new(crate::iocs::find(SAMPLE)),
+                ));
+                state.apply(&Msg::Defang(variant == 2));
+                state.apply(&Msg::TickAll(true));
+                state.enrichers = vec![Enricher {
+                    name: "intel".into(),
+                    title: SAMPLE.to_owned(),
+                }];
+                state.enriched.insert(
+                    "10.20.30.40".into(),
+                    (
+                        SAMPLE.to_owned(),
+                        Enrichment {
+                            value: "10.20.30.40".into(),
+                            verdict: Verdict::Suspicious,
+                            text: Some(SAMPLE.to_owned()),
+                            link: Some("https://intel.example.com/x".into()),
+                        },
+                    ),
+                );
+                state.note = Some((SAMPLE.to_owned(), false));
+            }
+            app.w.iocs = Some(state);
+            Some(true)
+        }
         Modal::Case => open_case(app, variant),
         Modal::DropCard => {
             use crate::dnd_app::{Card, Item, Outcome, Stage};

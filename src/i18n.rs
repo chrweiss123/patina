@@ -55,6 +55,7 @@ mod de_hostlists;
 mod de_hostnotes;
 mod de_hosts;
 mod de_images;
+mod de_ioc;
 mod de_jobs;
 mod de_keymap;
 mod de_keysui;
@@ -125,7 +126,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 114] = [
+const TABLES: [&[(&str, &str)]; 115] = [
     de_layout::ENTRIES,
     de_forms::ENTRIES,
     de_store::ENTRIES,
@@ -210,6 +211,7 @@ const TABLES: [&[(&str, &str)]; 114] = [
     de_table::ENTRIES,
     de_outdiff::ENTRIES,
     de_decoder::ENTRIES,
+    de_ioc::ENTRIES,
     de_watch::ENTRIES,
     de_jobs::ENTRIES,
     de_coding_agents::ENTRIES,

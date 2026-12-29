@@ -93,6 +93,8 @@ pub enum FetchFor {
     Start,
     /// A sidebar's call (API 3; see `ui.rs`).
     Panel,
+    /// An `enrich` call (API 6; see `enrich.rs`).
+    Enrich,
 }
 
 impl FetchFor {
@@ -104,6 +106,7 @@ impl FetchFor {
             FetchFor::Timer => "timer",
             FetchFor::Start => "start",
             FetchFor::Panel => "panel",
+            FetchFor::Enrich => "enrich",
         }
     }
 }
@@ -206,6 +209,20 @@ pub enum Call {
         action: String,
         host: String,
     },
+    /// The indicators of compromise the user ticked in the IOC card and asked this plugin about
+    /// (API 6, right `ioc.enrich`): pairs of type (`iocs::Kind::id`) and value. The answer is
+    /// read by `enrich::parse_answer`; it may make requests first.
+    Enrich {
+        iocs: Vec<(&'static str, String)>,
+    },
+}
+
+/// One value of an `enrich` call (API 6).
+#[derive(Serialize)]
+struct IocJson<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
+    value: &'a str,
 }
 
 /// What a card was made for, as a `card_action` call names it (API 5).
@@ -231,6 +248,7 @@ impl Call {
             Call::Menu { .. } => "menu",
             Call::Hover { .. } => "hover",
             Call::CardAction { .. } => "card_action",
+            Call::Enrich { .. } => "enrich",
         }
     }
 
@@ -243,6 +261,7 @@ impl Call {
             Call::Timer { .. } => Some(FetchFor::Timer),
             Call::Start => Some(FetchFor::Start),
             Call::Panel { .. } => Some(FetchFor::Panel),
+            Call::Enrich { .. } => Some(FetchFor::Enrich),
             Call::Hosts
             | Call::Snippets
             | Call::Fetched { .. }
@@ -342,6 +361,9 @@ struct Request<'a> {
     action: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     card: Option<CardJson<'a>>,
+    /// API 6: the values of an `enrich` call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    iocs: Option<Vec<IocJson<'a>>>,
 }
 
 /// The Git repository of the focused pane's folder, for a plugin with the right `pane.git` (API
@@ -603,6 +625,14 @@ pub fn request_json_git(
         },
         card: match call {
             Call::CardAction { host, .. } => Some(CardJson { host }),
+            _ => None,
+        },
+        iocs: match call {
+            Call::Enrich { iocs } if api >= 6 => Some(
+                iocs.iter()
+                    .map(|(kind, value)| IocJson { kind, value })
+                    .collect(),
+            ),
             _ => None,
         },
     };
@@ -1122,7 +1152,8 @@ pub fn parse_output_with(
         | Call::Start
         | Call::Menu { .. }
         | Call::Hover { .. }
-        | Call::CardAction { .. } => {
+        | Call::CardAction { .. }
+        | Call::Enrich { .. } => {
             let raw_actions = raw.actions.unwrap_or_default();
             if raw_actions.len()
                 > if api >= 3 {
@@ -1420,6 +1451,46 @@ mod tests {
     }
 
     #[test]
+    fn an_enrich_call_carries_only_the_chosen_values() {
+        let call = Call::Enrich {
+            iocs: vec![
+                ("ipv4", "192.0.2.1".into()),
+                ("domain", "evil.example.com".into()),
+            ],
+        };
+        let json: serde_json::Value =
+            serde_json::from_slice(&request_json(&call, 6, Lang::En)).unwrap();
+        assert_eq!(json["call"], "enrich");
+        assert_eq!(
+            json["iocs"],
+            serde_json::json!([
+                {"type": "ipv4", "value": "192.0.2.1"},
+                {"type": "domain", "value": "evil.example.com"}
+            ])
+        );
+        for key in ["screen", "selection", "pane", "host", "menu", "card"] {
+            assert!(json.get(key).is_none(), "{key}");
+        }
+        // It may fetch (from the approved servers), never type or publish.
+        assert_eq!(call.fetch_origin(), Some(FetchFor::Enrich));
+        assert!(!call.may_send() && !call.may_publish());
+        let fetched = Call::Fetched {
+            origin: FetchFor::Enrich,
+            command: None,
+            state: Some("s".into()),
+            responses: Vec::new(),
+        };
+        assert!(!fetched.may_send() && !fetched.may_publish());
+        let json: serde_json::Value =
+            serde_json::from_slice(&request_json(&fetched, 6, Lang::En)).unwrap();
+        assert_eq!(json["for"], "enrich");
+        // An older API never gets the values (no API 5 plugin is ever asked).
+        let old: serde_json::Value =
+            serde_json::from_slice(&request_json(&call, 5, Lang::En)).unwrap();
+        assert!(old.get("iocs").is_none());
+    }
+
+    #[test]
     fn a_card_action_call_names_the_button_and_the_card() {
         let call = Call::CardAction {
             action: "connect".into(),
@@ -1566,6 +1637,9 @@ mod tests {
             sdk::MAX_CARD_ACTION_LABEL,
             super::super::extend::MAX_CARD_ACTION_LABEL
         );
+        // API 6: IOC enrichment.
+        assert_eq!(sdk::MAX_ENRICH_VALUES, super::super::enrich::MAX_VALUES);
+        assert_eq!(sdk::MAX_ENRICH_TEXT, super::super::enrich::MAX_TEXT);
         assert_eq!(
             crate::plugin_display::ITEM_CHARS,
             48,

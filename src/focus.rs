@@ -295,6 +295,8 @@ pub enum Scope {
     OutDiff,
     /// The decoder card (SOC tools).
     Decoder,
+    /// The IOC card (SOC tools).
+    Iocs,
     /// The card "Documentation from command blocks".
     Docs,
     /// The card of watch mode.

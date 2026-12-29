@@ -235,6 +235,8 @@ pub enum Command {
     SelectionCompare(bool),
     /// The decoder card with the focused pane's selection (see `decoder_app.rs`).
     DecodeSelection,
+    /// The IOC card with the focused pane's selection, or its scrollback (see `iocs_app.rs`).
+    FindIocs,
     /// Something to do with the focused pane's selected block, else its newest finished one
     /// (the same as in the block's menu).
     Block(crate::menu::BlockOp),
@@ -662,6 +664,14 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     copy_markdown(snapshot, &mut entries);
     selection_compare(snapshot, &mut entries);
     decode_selection(snapshot, &mut entries);
+    entries.push(bilingual_entry(
+        "iocs:find".to_owned(),
+        Kind::Action,
+        "Find IOCs",
+        None,
+        None,
+        Command::FindIocs,
+    ));
     block_entries(snapshot, &mut entries);
     reset_pane_zoom(snapshot, &mut entries);
     tab_choices(snapshot, &mut entries);
@@ -861,6 +871,12 @@ fn block_entries(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
             "Command block: open as table",
             BlockOp::OpenTable,
             snapshot.block_table,
+        ),
+        (
+            "find_iocs",
+            "Command block: find IOCs in output",
+            BlockOp::FindIocs,
+            true,
         ),
         (
             "mark_compare",
@@ -2188,6 +2204,7 @@ mod tests {
                 "block:add_to_case",
                 "block:save_output",
                 "block:select_output",
+                "block:find_iocs",
                 "block:mark_compare",
                 "block:compare_marked",
                 "block:create_rule",

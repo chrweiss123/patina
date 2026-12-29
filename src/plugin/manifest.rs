@@ -27,10 +27,11 @@ use super::{valid_name, Right};
 use crate::config::{parse_line, scan_array, Line, Value};
 use crate::i18n::{fill, tr, Lang};
 
-/// The newest plugin API this version speaks (1 to 5 are read; API 3 adds the features of
+/// The newest plugin API this version speaks (1 to 6 are read; API 3 adds the features of
 /// Patina 2.0.0, each gated with `api >= 3`, API 4 those of 2.2.0, gated with `api >= 4`, API 5
-/// the layout of 2.3.1, gated with `api >= 5`, while older plugins run unchanged).
-pub const API: u32 = 5;
+/// the layout of 2.3.1, gated with `api >= 5`, API 6 the IOC enrichment of 2.6.0 (the right
+/// `ioc.enrich`), gated with `api >= 6`, while older plugins run unchanged).
+pub const API: u32 = 6;
 pub const MAX_TITLE: usize = 60;
 pub const MAX_AUTHOR: usize = 80;
 pub const MAX_DESCRIPTION: usize = 200;
@@ -1380,6 +1381,12 @@ fn build(
     {
         return Err(ManifestError::UnknownRight(right.id().to_owned()));
     }
+    // API 6: IOC enrichment. An older manifest does not know the right (as before).
+    if api < 6 && rights.contains(&Right::IocEnrich) {
+        return Err(ManifestError::UnknownRight(
+            Right::IocEnrich.id().to_owned(),
+        ));
+    }
     let reads = reads.unwrap_or_default();
     let channels = channel_defs(channel_drafts)?;
     // API 2: a right to publish comes with channels, a right to read with channels to read.
@@ -1540,7 +1547,7 @@ title_de = "Auswahl an das nächste Pane senden"
     #[test]
     fn anything_wrong_refuses_the_manifest() {
         let cases: &[(&str, &str)] = &[
-            ("api = 1", "api = 6"),
+            ("api = 1", "api = 7"),
             ("api = 1", "api = 0"),
             ("api = 1", "api = \"1\""),
             ("api = 1\n", ""),
@@ -1881,6 +1888,36 @@ title = "Alarms"
     }
 
     #[test]
+    fn the_ioc_enrich_right_needs_api_six_and_changes_nothing_else() {
+        let rights = "rights = [\"palette\", \"screen.read\", \"pane.send\", \"ioc.enrich\"]";
+        let with = GOOD.replace(
+            r#"rights = ["palette", "screen.read", "pane.send"]"#,
+            rights,
+        );
+        let six = parse(&with.replace("api = 1", "api = 6")).unwrap();
+        assert_eq!(six.api, 6);
+        assert!(six.requests(Right::IocEnrich));
+        for older in 1..6 {
+            assert_eq!(
+                parse(&with.replace("api = 1", &format!("api = {older}"))),
+                Err(ManifestError::UnknownRight("ioc.enrich".into())),
+                "api {older}"
+            );
+        }
+        // An API 5 manifest reads the same as before; as API 6 it reads the same too.
+        let five = parse(&GOOD.replace("api = 1", "api = 5")).unwrap();
+        let five_as_six = parse(&GOOD.replace("api = 1", "api = 6")).unwrap();
+        assert_eq!(
+            Manifest {
+                api: 5,
+                ..five_as_six
+            },
+            five
+        );
+        assert!(!five.requests(Right::IocEnrich));
+    }
+
+    #[test]
     fn a_newer_api_or_right_says_so() {
         let three = parse(&GOOD.replace("api = 1", "api = 3"));
         assert_eq!(
@@ -1889,8 +1926,8 @@ title = "Alarms"
             "API 3 is this one"
         );
         assert_eq!(
-            parse(&GOOD.replace("api = 1", "api = 6")),
-            Err(ManifestError::NewerApi(6))
+            parse(&GOOD.replace("api = 1", "api = 7")),
+            Err(ManifestError::NewerApi(7))
         );
         let err = parse(&GOOD.replace("\"pane.send\"", "\"pane.read\"")).unwrap_err();
         assert_eq!(err, ManifestError::UnknownRight("pane.read".into()));
