@@ -449,8 +449,16 @@ impl Relay {
                     if !wait.is_zero() {
                         sleep(wait).await;
                     }
-                    match RelayFrame::decode(&frame).ok().map(|f| self.handle(f, conn, &tx, &mut mine, transcript)) {
+                    match RelayFrame::decode(&frame).ok().map(|f| self.handle(f, conn, &key, &tx, &mut mine, transcript)) {
                         Some(Step::Reply(reply)) => reply,
+                        Some(Step::Team { reply, failed_attempt }) => {
+                            if failed_attempt {
+                                let wait = self.state.lock().unwrap().brake.fail(ip, Instant::now());
+                                self.log(&format!("team request failed key={id}"));
+                                sleep(wait).await;
+                            }
+                            Some(reply)
+                        }
                         Some(Step::Denied) => {
                             // An address claimed without its key: a failed attempt like a wrong
                             // access proof, and the end of this connection.
@@ -525,6 +533,7 @@ impl Relay {
         &self,
         frame: RelayFrame,
         conn: u64,
+        key: &AccessVerifier,
         tx: &mpsc::Sender<Vec<u8>>,
         mine: &mut HashSet<Addr>,
         transcript: &Transcript,
@@ -607,10 +616,40 @@ impl Relay {
             }
             RelayFrame::Ping(n) => Some(RelayFrame::Pong(n)),
             RelayFrame::Pong(_) => None,
+            RelayFrame::Team { id, body } => {
+                let TeamOutcome {
+                    body,
+                    failed_attempt,
+                } = self.handle_team(conn, key, id, &body);
+                return Step::Team {
+                    reply: RelayFrame::TeamReply { id, body },
+                    failed_attempt,
+                };
+            }
             _ => Some(RelayFrame::Error(RelayError::Malformed)),
         })
     }
+
+    /// One team request (management, storage) of the connection `conn`, authenticated with
+    /// the access key `key`: the encoded reply (at most `MAX_TEAM_BODY_LEN` bytes).
+    ///
+    /// TODO(team): the team protocol (`patina_link::team::wire`) is decoded and answered here
+    /// (log, state, storage through `crate::teamstore`). Until then every request gets
+    /// [`TEAM_NOT_AVAILABLE`]: the relay knows the frame but offers no team functions yet.
+    /// A request that guesses a secret (a wrong admin code) sets `failed_attempt`: the
+    /// session then counts it in the brake like a wrong access proof and waits before it sends
+    /// the reply.
+    fn handle_team(&self, conn: u64, key: &AccessVerifier, id: u32, body: &[u8]) -> TeamOutcome {
+        let _ = (conn, key, id, body);
+        TeamOutcome {
+            body: TEAM_NOT_AVAILABLE.to_vec(),
+            failed_attempt: false,
+        }
+    }
 }
+
+/// The placeholder reply of [`Relay::handle_team`] while the team protocol is not wired in.
+pub const TEAM_NOT_AVAILABLE: &[u8] = b"team: not available";
 
 /// Sends `frame` unless the access key is revoked first: a client that stops reading must not
 /// keep a revoked connection (and its addresses) open. Whether the frame went out.
@@ -633,8 +672,22 @@ struct Transcript {
     binding: Vec<u8>,
 }
 
+/// What [`Relay::handle_team`] answers.
+struct TeamOutcome {
+    /// The encoded reply.
+    body: Vec<u8>,
+    /// The request guessed a secret and failed (a wrong admin code): braked like a wrong
+    /// access proof.
+    failed_attempt: bool,
+}
+
 enum Step {
     Reply(Option<RelayFrame>),
+    /// A team reply; after a failed attempt the brake's wait comes first.
+    Team {
+        reply: RelayFrame,
+        failed_attempt: bool,
+    },
     /// A registration without a valid proof of its address key.
     Denied,
     Forward {

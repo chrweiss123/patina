@@ -11,7 +11,7 @@ use crate::identity;
 use crate::tls;
 use patina_link::relay::{
     self as link, RelayAddress, RelayError, RelayFrame, StreamDecoder, MAX_RELAY_FRAME_LEN,
-    RELAY_PROTOCOL_VERSION,
+    MAX_TEAM_BODY_LEN, RELAY_PROTOCOL_VERSION,
 };
 use patina_link::{AccessKey, AddressKey};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -69,11 +69,18 @@ pub enum Error {
     Tls(String),
     /// The relay showed another identity than the pinned one, or its proof failed.
     Identity,
-    /// The relay refused (unknown key, limit, an address another client holds, version).
+    /// The relay refused (unknown key, limit, an address another client holds, blocked).
     Refused(RelayError),
-    /// The relay sent something that is not protocol version 1.
+    /// The relay speaks another relay protocol version (it refused ours, or its hello names
+    /// another one): Patina and patina-relay must be updated together.
+    Version,
+    /// The relay sent something that breaks the protocol.
     Protocol,
 }
+
+/// What [`Error::Version`] says (Patina shows its own translation of the same text).
+pub const VERSION_MISMATCH: &str = "This relay speaks an older or newer protocol: update Patina \
+     and patina-relay together (relay protocol 2 since Patina 2.3).";
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -82,6 +89,7 @@ impl std::fmt::Display for Error {
             Error::Tls(e) => write!(f, "TLS: {e}"),
             Error::Identity => write!(f, "the relay's identity does not match the pinned one"),
             Error::Refused(r) => write!(f, "the relay refused: {r:?}"),
+            Error::Version => f.write_str(VERSION_MISMATCH),
             Error::Protocol => write!(f, "the relay broke the protocol"),
         }
     }
@@ -198,6 +206,8 @@ pub struct Client {
     nonce: [u8; 32],
     challenge: [u8; 32],
     binding: Vec<u8>,
+    /// The longest wait for an answer ([`Options::timeout`]).
+    timeout: Duration,
 }
 
 fn ws_err(e: tungstenite::Error) -> Error {
@@ -307,15 +317,28 @@ impl Client {
             nonce,
             challenge: [0; 32],
             binding: exporter.map(|e| e.to_vec()).unwrap_or_default(),
+            timeout: options.timeout,
         };
         client.send_frame(&RelayFrame::ClientHello {
             version: RELAY_PROTOCOL_VERSION,
             nonce,
         })?;
-        let hello = client.recv()?;
-        let RelayFrame::Hello { identity, .. } = &hello else {
+        // A relay of another version refuses our hello (a newer one) or answers with its own
+        // version (an older one, which does not check ours): both are a version mismatch, not
+        // a broken protocol or a wrong identity.
+        let hello = match client.recv() {
+            Err(Error::Refused(RelayError::UnsupportedVersion)) => return Err(Error::Version),
+            other => other?,
+        };
+        let RelayFrame::Hello {
+            identity, version, ..
+        } = &hello
+        else {
             return Err(Error::Protocol);
         };
+        if *version != RELAY_PROTOCOL_VERSION {
+            return Err(Error::Version);
+        }
         let fingerprint = identity::fingerprint(identity);
         // A fingerprint is public; compared in constant time anyway, it costs nothing.
         let pinned =
@@ -461,6 +484,52 @@ impl Client {
 
     pub fn ping(&mut self, n: u64) -> Result<(), Error> {
         self.send_frame(&RelayFrame::Ping(n))
+    }
+
+    /// Sends a team request (`body` encoded by the team protocol) and waits for the
+    /// [`RelayFrame::TeamReply`] with the same `id`, at most the connection's timeout in all.
+    /// Replies to other ids (late answers to requests that timed out) are skipped, pings are
+    /// answered; other frames are dropped, so use a connection without registered addresses
+    /// for team requests. Leaves the read timeout at [`Options::timeout`].
+    pub fn team_request(&mut self, id: u32, body: &[u8]) -> Result<Vec<u8>, Error> {
+        if body.len() > MAX_TEAM_BODY_LEN {
+            return Err(Error::Io(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "team request too large",
+            )));
+        }
+        self.send_frame(&RelayFrame::Team {
+            id,
+            body: body.to_vec(),
+        })?;
+        let deadline = std::time::Instant::now() + self.timeout;
+        let reply = loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break Err(Error::Io(io::ErrorKind::TimedOut.into()));
+            }
+            if let Err(e) = self.tcp.set_read_timeout(Some(left)) {
+                break Err(e.into());
+            }
+            match self.recv() {
+                Ok(RelayFrame::TeamReply { id: got, body }) if got == id => break Ok(body),
+                Ok(RelayFrame::Ping(n)) => {
+                    if let Err(e) = self.send_frame(&RelayFrame::Pong(n)) {
+                        break Err(e);
+                    }
+                }
+                Ok(_) => {}
+                Err(Error::Io(e))
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) => {}
+                Err(e) => break Err(e),
+            }
+        };
+        // Back to the connection's timeout, whatever came.
+        self.tcp.set_read_timeout(Some(self.timeout))?;
+        reply
     }
 
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {

@@ -49,6 +49,7 @@
         "fstat",
         "fstatfs",
         "fsync",
+        "ftruncate",
         "futex",
         "futex_waitv",
         "getcwd",

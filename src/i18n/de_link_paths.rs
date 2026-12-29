@@ -91,6 +91,18 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("The relay refused: {reason}", "Das Relay lehnt ab: {reason}"),
     ("The relay broke the protocol.", "Das Relay hat das Protokoll verletzt."),
     (
+        "This relay speaks an older or newer protocol: update Patina and patina-relay together (relay protocol 2 since Patina 2.3).",
+        "Dieses Relay spricht ein älteres oder neueres Protokoll: Patina und patina-relay gemeinsam aktualisieren (Relay-Protokoll 2 seit Patina 2.3).",
+    ),
+    (
+        "this device's access key is blocked at this relay",
+        "der Zugangsschlüssel dieses Geräts ist an diesem Relay gesperrt",
+    ),
+    (
+        "this device's access key waits for approval by the relay's admins",
+        "der Zugangsschlüssel dieses Geräts wartet auf Freigabe durch die Admins des Relays",
+    ),
+    (
         "No access key for this relay yet.",
         "Noch kein Zugangsschlüssel für dieses Relay.",
     ),

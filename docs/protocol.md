@@ -252,7 +252,10 @@ devices and unlinkable across relays; they do not hide the device, or its pairin
 it uses.
 
 Relay frames (device ↔ relay; on a byte stream each preceded by a `u32` length, in WebSocket
-mode one binary message each):
+mode one binary message each). The relay protocol version is 2 (since Patina 2.3, which added
+the team frames); a relay refuses a client hello of another version with *version*, and a
+client refuses a hello of another version, both with a message to update Patina and the relay
+together:
 
 | Tag | Frame | Direction | Fields |
 |---|---|---|---|
@@ -268,7 +271,9 @@ mode one binary message each):
 | 7 | Deliver | relay → device | from [16], to [16], payload |
 | 14 | Unreachable | relay → device | address [16] (nobody holds it; the frame was dropped) |
 | 8 / 9 | Ping / Pong | both | u64 |
-| 10 | Error | relay → device | code u8 (access denied, throttled, limit, not registered, address in use, malformed, version) |
+| 15 | Team | device → relay | id u32, body (u32 length, ≤ 128 KiB; a team request) |
+| 16 | TeamReply | relay → device | id u32 (of the request), body (u32 length, ≤ 128 KiB) |
+| 10 | Error | relay → device | code u8 (1 access denied, 2 throttled, 3 limit, 4 not registered, 5 address in use, 6 malformed, 7 version, 8 blocked, 9 pending) |
 
 ## End-to-end frames
 

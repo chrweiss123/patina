@@ -2,7 +2,7 @@
 //! blocking clients as Patina would use them.
 
 use patina_link::frame::MAX_FRAME_LEN;
-use patina_link::relay::{Guard, RelayAddress, RelayError, RelayFrame};
+use patina_link::relay::{Guard, RelayAddress, RelayError, RelayFrame, RELAY_PROTOCOL_VERSION};
 use patina_link::{AccessKey, AddressKey};
 use patina_relay::client::{Client, Error, Mode, Options};
 use patina_relay::codes;
@@ -654,9 +654,12 @@ fn fail_behind_proxy(relay: &TestRelay, headers: &[(&str, &str)]) -> bool {
     let nonce = [3; 32];
     if ws
         .send(tungstenite::Message::Binary(
-            RelayFrame::ClientHello { version: 1, nonce }
-                .encode()
-                .into(),
+            RelayFrame::ClientHello {
+                version: RELAY_PROTOCOL_VERSION,
+                nonce,
+            }
+            .encode()
+            .into(),
         ))
         .is_err()
     {
@@ -768,7 +771,7 @@ fn ping_flood(port: u16, pings: usize) -> WebSocket<TcpStream> {
     let mut ping = vec![0x89, 0x80 | 125, 0, 0, 0, 0];
     ping.extend_from_slice(&[7; 125]);
     let hello = RelayFrame::ClientHello {
-        version: 1,
+        version: RELAY_PROTOCOL_VERSION,
         nonce: [1; 32],
     }
     .encode();
@@ -858,9 +861,12 @@ fn an_access_proof_cut_off_by_the_handshake_time_gives_the_key_slot_back() {
     let (mut ws, _) = tungstenite::client(format!("ws://localhost:{}/", relay.port), tcp).unwrap();
     let nonce = [5; 32];
     ws.send(tungstenite::Message::Binary(
-        RelayFrame::ClientHello { version: 1, nonce }
-            .encode()
-            .into(),
+        RelayFrame::ClientHello {
+            version: RELAY_PROTOCOL_VERSION,
+            nonce,
+        }
+        .encode()
+        .into(),
     ))
     .unwrap();
     let tungstenite::Message::Binary(hello) = ws.read().unwrap() else {
@@ -1342,4 +1348,149 @@ fn the_invitation_link_carries_the_pin() {
     };
     let mut client = Client::connect(&options).unwrap();
     client.redeem(&inv.code).unwrap();
+}
+
+#[test]
+fn a_client_of_protocol_version_1_gets_a_clear_refusal() {
+    let relay = start("ws", "", "");
+    let tcp = TcpStream::connect(("127.0.0.1", relay.port)).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let (mut ws, _) = tungstenite::client(format!("ws://localhost:{}/", relay.port), tcp).unwrap();
+    let hello = RelayFrame::ClientHello {
+        version: 1,
+        nonce: [1; 32],
+    };
+    ws.send(tungstenite::Message::Binary(hello.encode().into()))
+        .unwrap();
+    let answer = loop {
+        match ws.read().unwrap() {
+            tungstenite::Message::Binary(b) => break RelayFrame::decode(&b).unwrap(),
+            _ => continue,
+        }
+    };
+    assert_eq!(answer, RelayFrame::Error(RelayError::UnsupportedVersion));
+    // And the relay hangs up.
+    loop {
+        match ws.read() {
+            Ok(tungstenite::Message::Close(_)) | Err(_) => break,
+            Ok(_) => continue,
+        }
+    }
+}
+
+/// What a hand-made relay answers to a client hello (nonce, TLS exporter).
+type Answer = dyn FnOnce(&Identity, [u8; 32], &[u8]) -> RelayFrame + Send;
+
+/// A hand-made relay on TLS that answers the client hello with `answer(nonce, exporter)`.
+fn fake_relay(
+    identity: Identity,
+    answer: impl FnOnce(&Identity, [u8; 32], &[u8]) -> RelayFrame + Send + 'static,
+) -> (u16, std::thread::JoinHandle<()>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let config = patina_relay::tls::server_config().unwrap();
+    let server = std::thread::spawn(move || {
+        let (tcp, _) = listener.accept().unwrap();
+        let conn = rustls::ServerConnection::new(config).unwrap();
+        let mut tls = rustls::StreamOwned::new(conn, tcp);
+        let mut len = [0u8; 4];
+        tls.read_exact(&mut len).unwrap();
+        let mut body = vec![0u8; u32::from_be_bytes(len) as usize];
+        tls.read_exact(&mut body).unwrap();
+        let RelayFrame::ClientHello { nonce, .. } = RelayFrame::decode(&body).unwrap() else {
+            panic!("no client hello")
+        };
+        let exporter = tls
+            .conn
+            .export_keying_material(
+                [0u8; patina_relay::tls::EXPORTER_LEN],
+                patina_relay::tls::EXPORTER_LABEL,
+                None,
+            )
+            .unwrap();
+        let frame = answer(&identity, nonce, &exporter);
+        tls.write_all(&frame.encode_stream()).unwrap();
+        tls.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+    });
+    (port, server)
+}
+
+#[test]
+fn a_relay_of_another_protocol_version_is_named_as_such() {
+    // An older relay answers with its own version; a newer one refuses ours.
+    let older = |identity: &Identity, nonce: [u8; 32], exporter: &[u8]| {
+        let (hello, _) = patina_link::relay::relay_hello(identity.key(), &nonce, exporter).unwrap();
+        let RelayFrame::Hello {
+            challenge,
+            bound,
+            identity,
+            signature,
+            ..
+        } = hello
+        else {
+            panic!()
+        };
+        RelayFrame::Hello {
+            version: 1,
+            challenge,
+            bound,
+            identity,
+            signature,
+        }
+    };
+    let newer =
+        |_: &Identity, _: [u8; 32], _: &[u8]| RelayFrame::Error(RelayError::UnsupportedVersion);
+    let answers: [Box<Answer>; 2] = [Box::new(older), Box::new(newer)];
+    for answer in answers {
+        let identity = Identity::generate().unwrap();
+        let fingerprint = identity.fingerprint();
+        let (port, server) = fake_relay(identity, answer);
+        let options = Options {
+            host: "127.0.0.1".into(),
+            port,
+            mode: Mode::Tls,
+            fingerprint,
+            timeout: Duration::from_secs(5),
+        };
+        let err = Client::connect(&options).err().unwrap();
+        assert!(matches!(err, Error::Version), "{err:?}");
+        assert!(err
+            .to_string()
+            .contains("update Patina and patina-relay together"));
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn team_requests_are_answered_with_their_id() {
+    let relay = start("tls", "", "");
+    let (mut a, _) = relay.joined(tls());
+    let reply = a.team_request(5, b"status").unwrap();
+    assert_eq!(reply, patina_relay::server::TEAM_NOT_AVAILABLE);
+    // A body beyond the cap never leaves the client.
+    let big = vec![0; patina_link::relay::MAX_TEAM_BODY_LEN + 1];
+    assert!(a.team_request(6, &big).is_err());
+    // The largest body passes, and the connection still forwards frames afterwards.
+    let max = vec![1; patina_link::relay::MAX_TEAM_BODY_LEN];
+    assert_eq!(
+        a.team_request(7, &max).unwrap(),
+        patina_relay::server::TEAM_NOT_AVAILABLE
+    );
+    let (mut b, _) = relay.joined(tls());
+    let (addr_a, addr_b) = (fresh(&mut a).unwrap(), fresh(&mut b).unwrap());
+    a.send(&addr_a, &addr_b, b"after team").unwrap();
+    assert!(
+        matches!(b.recv().unwrap(), RelayFrame::Deliver { payload, .. } if payload == b"after team")
+    );
+    // A reply frame sent by a device is not a request.
+    a.send_frame(&RelayFrame::TeamReply {
+        id: 1,
+        body: vec![],
+    })
+    .unwrap();
+    assert!(matches!(
+        a.recv(),
+        Err(Error::Refused(RelayError::Malformed))
+    ));
 }

@@ -5,7 +5,7 @@ use patina_relay::config::{Config, Mode};
 use patina_relay::identity::{Identity, IDENTITY_FILE};
 use patina_relay::server::{self, Relay};
 use patina_relay::store::Store;
-use patina_relay::{codes, log};
+use patina_relay::{backup, codes, log};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -17,7 +17,9 @@ usage: patina-relay [--config FILE] [COMMAND]
 
 commands:
   serve                     run the relay (the default)
-  init                      create the state folder and the identity key
+  init                      create the state folder, the identity key and a one-time
+                            admin code
+  admin-code                issue a new one-time admin code (replaces an unused one)
   fingerprint               print the identity fingerprint clients pin
   invite [--name NAME] [--valid DURATION] [--uses N]
                             create an invitation code (default: 24h, one use)
@@ -26,6 +28,10 @@ commands:
   withdraw INVITATION-ID    withdraw an open invitation
   keys                      list access keys
   revoke ID                 revoke a redeemed access key (ends its connections)
+  backup FILE               write store, team log and shared objects to FILE (not the
+                            identity key); works while the relay runs
+  restore FILE [--force]    restore a backup (stop the relay first); --force replaces
+                            existing invitations, access keys and team data
 
 The config file defaults to /etc/patina-relay/relay.toml or $PATINA_RELAY_CONFIG.
 Durations: 90s, 30m, 24h, 7d.";
@@ -68,6 +74,31 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
     match (command.as_str(), args.as_slice()) {
         ("serve", []) => serve(config),
         ("init", []) => init(&config),
+        ("admin-code", []) => {
+            load_identity(&config.state_dir)?;
+            let store = Store::open(&config.state_dir)?;
+            let replaced = store.admin_code_open()?;
+            print_admin_code(&store.new_admin_code()?);
+            if replaced {
+                println!("(the previous unused admin code no longer works)");
+            }
+            Ok(())
+        }
+        ("backup", [file]) => {
+            let summary = backup::backup(&config.state_dir, Path::new(file))?;
+            println!(
+                "backup written to {file}: store.json, {} log entries, {} objects, {} bytes",
+                summary.log_entries, summary.objects, summary.bytes
+            );
+            println!(
+                "not in the backup: the identity key ({IDENTITY_FILE}). Keep a copy of it \
+                 separately and safely: without it a restored relay has another fingerprint \
+                 and its team log no longer verifies."
+            );
+            Ok(())
+        }
+        ("restore", [file]) => restore(&config, file, false),
+        ("restore", [file, force]) if force == "--force" => restore(&config, file, true),
         ("fingerprint", []) => {
             println!("{}", load_identity(&config.state_dir)?.fingerprint());
             Ok(())
@@ -142,6 +173,25 @@ fn init(config: &Config) -> Result<(), String> {
         .and_then(|()| file.sync_all())
         .map_err(|e| format!("{}: {e}", path.display()))?;
     println!("identity created: {}", identity.fingerprint());
+    print_admin_code(&store.new_admin_code()?);
+    Ok(())
+}
+
+fn print_admin_code(code: &str) {
+    println!("one-time admin code (shown once, only its hash is stored): {code}");
+    println!(
+        "enter it in Patina (Settings, Remote access, the relay, Activate management) to make \
+         that device the relay's admin; `patina-relay admin-code` issues a new one"
+    );
+}
+
+fn restore(config: &Config, file: &str, force: bool) -> Result<(), String> {
+    let summary = backup::restore(&config.state_dir, Path::new(file), force)?;
+    println!(
+        "restored from {file}: {} log entries, {} objects, {} bytes; the identity key was \
+         left as it is",
+        summary.log_entries, summary.objects, summary.bytes
+    );
     Ok(())
 }
 

@@ -2,7 +2,8 @@
 # on a read-only file system. Start with `patina-relay --config relay.toml init`.
 
 # The writable state folder: identity key, open invitations and redeemed access keys (hashes
-# only). Relative paths start at this file's folder.
+# only), the admin code's hash and the team data (team/). Relative paths start at this file's
+# folder.
 state_dir = "/var/lib/patina-relay"
 
 # Host name or address (with port) clients use; only printed into invitation links. Behind a
@@ -42,6 +43,14 @@ idle_timeout_secs = 300
 # Brake on failed attempts: first wait, doubled on every further failure, at most brake_max_secs.
 brake_base_secs = 1
 brake_max_secs = 300
+
+[storage]
+# Limits of the end-to-end encrypted team storage (the relay sees only ciphertext).
+# Largest object in bytes: at most 102400 (an object travels in one frame).
+max_object_bytes = 65536
+# All objects together, bytes (256 MiB).
+max_total_bytes = 268435456
+max_objects_per_folder = 10000
 
 # Access keys listed by hand; `patina-relay key new <id>` prints a key for the device and its
 # entry here. The verifier is a hash of the key's public half, not a secret: this file grants

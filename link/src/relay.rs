@@ -36,10 +36,16 @@ use crate::sign::{
 };
 use crate::wire::{Reader, Writer};
 
-/// Version of the relay protocol, in [`RelayFrame::Hello`].
-pub const RELAY_PROTOCOL_VERSION: u8 = 1;
+/// Version of the relay protocol, in [`RelayFrame::ClientHello`] and [`RelayFrame::Hello`].
+/// Version 2 (Patina 2.3) added the team frames ([`RelayFrame::Team`],
+/// [`RelayFrame::TeamReply`]); peers of version 1 are refused with
+/// [`RelayError::UnsupportedVersion`] both ways (no compatibility layer).
+pub const RELAY_PROTOCOL_VERSION: u8 = 2;
 /// Largest relay frame (a link frame plus the envelope).
 pub const MAX_RELAY_FRAME_LEN: usize = MAX_FRAME_LEN + 64;
+/// Largest body of a [`RelayFrame::Team`] or [`RelayFrame::TeamReply`] (opaque bytes, encoded
+/// by the team protocol).
+pub const MAX_TEAM_BODY_LEN: usize = MAX_FRAME_LEN;
 
 /// A device's address at one relay.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -522,6 +528,10 @@ pub enum RelayError {
     Malformed = 6,
     /// The relay protocol version is not supported.
     UnsupportedVersion = 7,
+    /// The relay's admins blocked (or removed) this access key.
+    Blocked = 8,
+    /// This access key waits for approval by the relay's admins.
+    Pending = 9,
 }
 
 impl RelayError {
@@ -534,6 +544,8 @@ impl RelayError {
             5 => Self::AddressInUse,
             6 => Self::Malformed,
             7 => Self::UnsupportedVersion,
+            8 => Self::Blocked,
+            9 => Self::Pending,
             _ => return None,
         })
     }
@@ -629,6 +641,22 @@ pub enum RelayFrame {
     /// Relay → device: nobody holds this address right now (the frame was dropped); a cue to
     /// try another relay.
     Unreachable(RelayAddress),
+    /// Device → relay: a team request (management, storage); `body` is encoded by the team
+    /// protocol and at most [`MAX_TEAM_BODY_LEN`] bytes. The relay answers with a
+    /// [`RelayFrame::TeamReply`] carrying the same `id`.
+    Team {
+        /// Chosen by the device to match the reply.
+        id: u32,
+        /// The encoded request.
+        body: Vec<u8>,
+    },
+    /// Relay → device: the answer to the [`RelayFrame::Team`] with the same `id`.
+    TeamReply {
+        /// The request's id.
+        id: u32,
+        /// The encoded reply.
+        body: Vec<u8>,
+    },
 }
 
 impl RelayFrame {
@@ -707,6 +735,12 @@ impl RelayFrame {
             RelayFrame::Unreachable(a) => {
                 w.u8(14).raw(&a.0);
             }
+            RelayFrame::Team { id, body } => {
+                w.u8(15).u32(*id).bytes(body);
+            }
+            RelayFrame::TeamReply { id, body } => {
+                w.u8(16).u32(*id).bytes(body);
+            }
         }
         w.finish()
     }
@@ -783,6 +817,14 @@ impl RelayFrame {
             },
             13 => RelayFrame::Registered(addr(&mut r)?),
             14 => RelayFrame::Unreachable(addr(&mut r)?),
+            15 => RelayFrame::Team {
+                id: r.u32("team id")?,
+                body: r.bytes(MAX_TEAM_BODY_LEN, "team body")?.to_vec(),
+            },
+            16 => RelayFrame::TeamReply {
+                id: r.u32("team id")?,
+                body: r.bytes(MAX_TEAM_BODY_LEN, "team body")?.to_vec(),
+            },
             _ => return Err(Error::Malformed("relay frame tag")),
         };
         r.finish("relay frame")?;
@@ -883,6 +925,20 @@ mod tests {
             RelayFrame::Error(RelayError::Throttled),
             RelayFrame::Registered(a),
             RelayFrame::Unreachable(b),
+            RelayFrame::Error(RelayError::Blocked),
+            RelayFrame::Error(RelayError::Pending),
+            RelayFrame::Team {
+                id: 7,
+                body: vec![9; 300],
+            },
+            RelayFrame::TeamReply {
+                id: u32::MAX,
+                body: vec![],
+            },
+            RelayFrame::Team {
+                id: 1,
+                body: vec![1; MAX_TEAM_BODY_LEN],
+            },
         ];
         let mut stream = Vec::new();
         for f in &frames {
@@ -904,6 +960,58 @@ mod tests {
         assert_eq!(d.next_frame(), Err(Error::TooLarge));
         assert!(RelayFrame::decode(&[3, 0]).is_err(), "trailing byte");
         assert!(RelayFrame::decode(&[10, 99]).is_err());
+    }
+
+    #[test]
+    fn team_frames_decode_strictly() {
+        let frame = RelayFrame::Team {
+            id: 3,
+            body: vec![5; 10],
+        };
+        let bytes = frame.encode();
+        assert_eq!(RelayFrame::decode(&bytes).unwrap(), frame);
+        // Trailing byte, cut body, a length beyond the cap: refused.
+        let mut long = bytes.clone();
+        long.push(0);
+        assert!(RelayFrame::decode(&long).is_err());
+        assert!(RelayFrame::decode(&bytes[..bytes.len() - 1]).is_err());
+        let mut over = vec![16];
+        over.extend_from_slice(&1u32.to_be_bytes());
+        over.extend_from_slice(&((MAX_TEAM_BODY_LEN + 1) as u32).to_be_bytes());
+        over.resize(over.len() + MAX_TEAM_BODY_LEN + 1, 0);
+        assert!(RelayFrame::decode(&over).is_err());
+        // The error codes of version 1 keep their numbers; the new ones are appended.
+        assert_eq!(RelayError::UnsupportedVersion as u8, 7);
+        assert_eq!(RelayError::from_u8(8), Some(RelayError::Blocked));
+        assert_eq!(RelayError::from_u8(9), Some(RelayError::Pending));
+        assert_eq!(RelayError::from_u8(10), None);
+    }
+
+    #[test]
+    fn a_hello_of_another_version_is_refused_as_such() {
+        let relay = SigningKey::generate().unwrap();
+        let (hello, _) = relay_hello(&relay, &[1; 32], b"").unwrap();
+        let RelayFrame::Hello {
+            challenge,
+            bound,
+            identity,
+            signature,
+            ..
+        } = hello
+        else {
+            panic!()
+        };
+        let old = RelayFrame::Hello {
+            version: 1,
+            challenge,
+            bound,
+            identity: identity.clone(),
+            signature,
+        };
+        assert_eq!(
+            verify_hello(&old, &identity, &[1; 32], b""),
+            Err(Error::UnsupportedVersion(1))
+        );
     }
 
     /// The text form of a key is built in one exactly sized buffer, without unwiped copies.

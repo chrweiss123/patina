@@ -94,6 +94,30 @@ impl Default for Limits {
     }
 }
 
+/// The hard cap of [`Storage::max_object_bytes`]: an object travels in one relay frame
+/// (at most 128 KiB) with its envelope and the request around it.
+pub const MAX_OBJECT_BYTES_CAP: usize = 100 * 1024;
+
+/// Limits of the end-to-end encrypted team storage (`[storage]`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Storage {
+    /// Largest stored object (an encrypted envelope), bytes; at most 102400.
+    #[serde(default = "d_object")]
+    pub max_object_bytes: usize,
+    /// All objects together, bytes.
+    #[serde(default = "d_total")]
+    pub max_total_bytes: u64,
+    #[serde(default = "d_per_folder")]
+    pub max_objects_per_folder: usize,
+}
+
+impl Default for Storage {
+    fn default() -> Self {
+        toml::from_str("").expect("defaults")
+    }
+}
+
 /// An access key the operator listed by hand (`patina-relay key new <id>` prints the entry).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -115,6 +139,8 @@ pub struct Config {
     pub public_address: Option<String>,
     #[serde(default)]
     pub limits: Limits,
+    #[serde(default)]
+    pub storage: Storage,
     #[serde(default)]
     pub access_keys: Vec<AccessKeyEntry>,
 }
@@ -173,6 +199,19 @@ impl Config {
             return Err(format!(
                 "limits: times must not exceed {MAX_SECS} seconds (a year)"
             ));
+        }
+        let s = &self.storage;
+        if s.max_object_bytes == 0 || s.max_object_bytes > MAX_OBJECT_BYTES_CAP {
+            return Err(format!(
+                "storage.max_object_bytes must be between 1 and {MAX_OBJECT_BYTES_CAP}"
+            ));
+        }
+        if s.max_total_bytes < s.max_object_bytes as u64 || s.max_objects_per_folder == 0 {
+            return Err(
+                "storage: max_total_bytes must hold at least one object, and \
+                 max_objects_per_folder must not be 0"
+                    .into(),
+            );
         }
         if self.listen.mode == Mode::Ws
             && !self.listen.address.ip().is_loopback()
@@ -235,6 +274,15 @@ fn d_brake_base() -> u64 {
 fn d_brake_max() -> u64 {
     300
 }
+fn d_object() -> usize {
+    64 * 1024
+}
+fn d_total() -> u64 {
+    256 << 20
+}
+fn d_per_folder() -> usize {
+    10_000
+}
 
 #[cfg(test)]
 mod tests {
@@ -247,6 +295,22 @@ mod tests {
         assert_eq!(c.listen.mode, Mode::Tls);
         assert!(c.listen.pq_only);
         assert_eq!(c.limits.bandwidth_per_key, 8 << 20);
+        assert_eq!(c.storage.max_object_bytes, 65_536);
+        assert_eq!(c.storage.max_total_bytes, 256 << 20);
+        assert_eq!(c.storage.max_objects_per_folder, 10_000);
+    }
+
+    #[test]
+    fn storage_limits_are_checked() {
+        let base = "state_dir = \"/s\"\n[listen]\naddress = \"0.0.0.0:7443\"\n[storage]\n";
+        let parse = |lines: &str| Config::parse(&format!("{base}{lines}"));
+        assert!(parse("max_object_bytes = 102400\n").is_ok());
+        assert!(parse("max_object_bytes = 102401\n").is_err());
+        assert!(parse("max_object_bytes = 0\n").is_err());
+        assert!(parse("max_total_bytes = 1000\n").is_err());
+        assert!(parse("max_total_bytes = 1000\nmax_object_bytes = 1000\n").is_ok());
+        assert!(parse("max_objects_per_folder = 0\n").is_err());
+        assert!(parse("colour = 1\n").is_err());
     }
 
     #[test]
