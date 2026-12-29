@@ -5,3 +5,4 @@ pub mod devices;
 pub mod paths;
 pub mod share;
 pub mod shells_app;
+pub mod team;

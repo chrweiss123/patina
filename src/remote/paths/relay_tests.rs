@@ -89,7 +89,16 @@ impl TestRelay {
         }
     }
 
-    fn invite(&self) -> String {
+    /// A fresh one-time admin code of the relay (as `patina-relay admin-code` prints it).
+    pub(crate) fn admin_code(&self) -> String {
+        Store::open(&self.state)
+            .unwrap()
+            .new_admin_code()
+            .unwrap()
+            .to_string()
+    }
+
+    pub(crate) fn invite(&self) -> String {
         Store::open(&self.state)
             .unwrap()
             .invite("dev", 3600, 1)

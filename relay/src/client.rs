@@ -208,6 +208,8 @@ pub struct Client {
     binding: Vec<u8>,
     /// The longest wait for an answer ([`Options::timeout`]).
     timeout: Duration,
+    /// The relay's public identity key from its hello (checked against the pin).
+    identity: Option<patina_link::sign::VerifyingKey>,
 }
 
 fn ws_err(e: tungstenite::Error) -> Error {
@@ -318,6 +320,7 @@ impl Client {
             challenge: [0; 32],
             binding: exporter.map(|e| e.to_vec()).unwrap_or_default(),
             timeout: options.timeout,
+            identity: None,
         };
         client.send_frame(&RelayFrame::ClientHello {
             version: RELAY_PROTOCOL_VERSION,
@@ -349,6 +352,7 @@ impl Client {
         client.challenge = link::verify_hello(&hello, identity, &nonce, &client.binding)
             .map_err(|_| Error::Identity)?;
         client.info.fingerprint = fingerprint;
+        client.identity = Some(identity.clone());
         Ok(client)
     }
 
@@ -530,6 +534,12 @@ impl Client {
         // Back to the connection's timeout, whatever came.
         self.tcp.set_read_timeout(Some(self.timeout))?;
         reply
+    }
+
+    /// The relay's public identity key, as its hello showed it (its fingerprint is the pinned
+    /// one unless this is a probe). The team log is countersigned with it.
+    pub fn identity(&self) -> Option<&patina_link::sign::VerifyingKey> {
+        self.identity.as_ref()
     }
 
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {

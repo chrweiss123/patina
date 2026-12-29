@@ -37,6 +37,7 @@ for writing plugins.
 - [Remote access: relays and the direct path](remote-paths.md): add your relays with an invitation, failover, reachability while Patina is closed, the direct path in the LAN or WireGuard
 - [Live sharing, security status, emergency stop](sharing.md): share a pane with devices or a guest, allow typing, the status of every connection, end everything at once
 - [Relay (patina-relay)](relay.md): run your own relay for remote access and live sharing; what its operator can see
+- [Relay management](relay-management.md): approve devices, roles, features and the verified log of your own relay
 - [Shared ssh connections](ssh-sharing.md): one login per host for all its panes
 - [Password filler](password-filler.md): saved passwords from the system keyring at a password prompt, inserted on request
 - [tmux](tmux.md): tmux windows on an SSH host as tabs, tmux panes as panes

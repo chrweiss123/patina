@@ -63,7 +63,7 @@ fn outer(info: &Info) -> OuterLayer {
 
 /// What a client error means for the paths. The client offers only hybrid groups, so a refused
 /// handshake is reported as "not post-quantum": the relay (or a proxy) knows none of them.
-fn error(e: Error) -> LinkError {
+pub(crate) fn error(e: Error) -> LinkError {
     match e {
         Error::Io(e) => LinkError::Io(e.to_string()),
         // rustls names the alert so: "received fatal alert: HandshakeFailure".
@@ -87,7 +87,7 @@ fn error(e: Error) -> LinkError {
 }
 
 /// Connects and checks the identity and the outer layer; nothing secret is sent yet.
-fn open(relay: &Relay) -> Result<Client, LinkError> {
+pub(crate) fn open(relay: &Relay) -> Result<Client, LinkError> {
     let client = Client::connect(&options(relay)).map_err(error)?;
     // The client offered only hybrid groups, so this holds already; checked again because a
     // reverse proxy decides its own TLS.
