@@ -44,7 +44,9 @@ confirms it (see [Who gets keys](relay-sharing.md#who-gets-keys)). A device is
 identified by a short fingerprint of its access key for this relay; your own is marked
 “this device”. A badge marks admins made with the relay's admin code.
 
-**Block** refuses a device at the relay until **Unblock**. **Remove…** (admins only, not for
+**Block** refuses a device at the relay until **Unblock**. An unblocked device gets no folder
+keys back on its own: it needs a new **Confirm device** in each folder
+([sharing](relay-sharing.md#new-device-with-access)). **Remove…** (admins only, not for
 the last admin) removes a device for good after a confirmation: it cannot be undone, and the
 device keeps whatever it already downloaded.
 

@@ -14,8 +14,9 @@
 //!   Nothing is wrapped for a new recipient automatically.
 //! - **Rekey**: when a reader that held the key lost READ, the log marks the folder; a writer
 //!   who manages it makes a new key (epoch + 1) before it writes – for itself and the trusted
-//!   readers confirmed in the folder since their last loss of access, nobody new. An epoch started by a member outside
-//!   the trust set is never written with: a manager rekeys first, others get a clear problem.
+//!   readers confirmed in the folder since their last loss of access, nobody new. An epoch
+//!   started by a member outside the trust set is never written with: a manager rekeys first,
+//!   others get a clear problem.
 //! - **Objects** are sealed with the current epoch's key (`Envelope::seal`); every received
 //!   envelope passes `State::check_envelope` before `Envelope::open`. A `Conflict` never
 //!   overwrites: this device's version is stored as a new object "<name> (conflict …)".
