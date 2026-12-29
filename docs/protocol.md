@@ -493,7 +493,9 @@ levels exist, with none = 0).
 **The log** is a hash chain of entries `seq u64 ‖ prev[48] ‖ time u64 ‖ actor[2624] ‖ u32 len ‖
 action ‖ actor_sig[4691] ‖ relay_sig[4691]` (at most 96 KiB, strict decoding).
 - `prev` of entry 0 is `SHA-384("patina-team-genesis-v1" ‖ relay public key)`, else the
-  SHA-384 of the previous entry's full encoding. Clients pin the hash of entry 0 per relay.
+  SHA-384 of the previous entry's full encoding. Clients pin the hash of entry 0 per relay and
+  then the newest verified `(next_seq, head)`; a later log must pass through it (no rollback,
+  no fork).
 - `actor_sig`: the access key's hybrid signature, context `patina-team-entry-v1`, over
   `relay_fp ‖ seq ‖ prev ‖ time ‖ actor ‖ action` with `relay_fp` = SHA-384 of the relay's
   identity key. The actor commits to the head it saw; on a newer head the relay answers
@@ -510,7 +512,8 @@ what the rules forbid):
   one-time admin code (25 Crockford base32 characters, 125 bits; the relay keeps
   `SHA-384("patina-relay-admin-code-v1" ‖ code)` and compares in constant time). Clients accept
   them because the relay countersigned them: the operator can always make a device Admin, and
-  every member sees it in the log.
+  every member sees it in the log. Such an Admin holds no folder key, and clients never wrap
+  keys for it automatically, only when a person decides to.
 - Every other action needs an Active actor. Admins: everything. Approvers: approve, block and
   unblock plain Members. Members: approve only with the setting `members_can_approve`. The last
   Active Admin cannot be demoted, blocked or removed.
@@ -522,10 +525,13 @@ what the rules forbid):
   parent, or on the root folder itself). Renames seal the name with the current key.
 - `FolderKey` needs `MANAGE`; the recipient must be Active, have `READ` and a published
   `StorageKey`. Its epoch is the current one (a new reader), current + 1 (a new key), or older
-  (history for a new reader).
+  (history for a new reader); each (epoch, recipient) once. A new `StorageKey` voids the keys
+  wrapped for the old one (the member waits for new ones).
 - Rekey: when a member that holds a folder's current key loses `READ` (removed, blocked,
   demoted, rights changed), the folder needs a new epoch; the relay refuses writes to it until a
-  manager hands out a new random key to the remaining readers.
+  manager hands out a new random key to the remaining readers. A `Put` must use the current
+  epoch. Clients open an object only if its writer is Active with `WRITE` now and held the key
+  of its epoch.
 
 **Crypto of shared folders** (HKDF-SHA-512 with an empty salt; XChaCha20-Poly1305 with a random
 192-bit nonce per encryption, stored in front of the ciphertext):

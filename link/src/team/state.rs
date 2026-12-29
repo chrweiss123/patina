@@ -8,7 +8,7 @@ use std::fmt;
 use super::entry::{genesis_prev, relay_fingerprint, Entry, Proposal};
 use super::types::{
     valid_name, Action, Features, FolderId, Hash, InviteId, MemberId, Rights, Role, Settings,
-    Status, MAX_DEPTH, MAX_FOLDERS, MAX_MEMBERS,
+    Status, MAX_DEPTH, MAX_FOLDERS, MAX_MEMBERS, SEALED_NAME_LEN, WRAPPED_KEY_LEN,
 };
 use crate::kem::KemPublicKey;
 use crate::sign::{SigningKey, VerifyingKey};
@@ -54,6 +54,8 @@ pub enum TeamError {
     Invalid = 17,
     /// The folder waits for a new key epoch (a reader lost access); no writes until then.
     NeedsRekey = 18,
+    /// The log does not extend the state this client verified before (rollback or fork).
+    Rollback = 19,
 }
 
 impl TeamError {
@@ -79,6 +81,7 @@ impl TeamError {
             16 => NoChange,
             17 => Invalid,
             18 => NeedsRekey,
+            19 => Rollback,
             _ => return None,
         })
     }
@@ -110,6 +113,7 @@ impl fmt::Display for TeamError {
             TeamError::NoChange => "the action changes nothing",
             TeamError::Invalid => "invalid values",
             TeamError::NeedsRekey => "the folder needs a new key first",
+            TeamError::Rollback => "the log does not extend the verified one (rollback or fork)",
         })
     }
 }
@@ -153,6 +157,10 @@ pub struct Member {
     pub storage_key: Option<KemPublicKey>,
     /// seq of the entry that made it a member.
     pub since: u64,
+    /// seq of its last `AdminByCode`: an Admin made by whoever holds the relay's admin code
+    /// (possibly the operator). [`State::missing_keys`] leaves such members out, so no client
+    /// hands them folder keys without a person deciding to (see the module docs).
+    pub admin_by_code: Option<u64>,
 }
 
 /// A folder as the log knows it.
@@ -170,8 +178,11 @@ pub struct Folder {
     pub rights: BTreeMap<MemberId, Rights>,
     /// Somebody who holds the current key lost READ: writes wait for a new epoch.
     pub needs_rekey: bool,
-    /// Wrapped keys per epoch and recipient.
+    /// Wrapped keys per epoch and recipient (for the recipient's current storage key).
     pub keys: BTreeMap<u32, BTreeMap<MemberId, Vec<u8>>>,
+    /// Everybody who ever received the key of an epoch (also for a replaced storage key):
+    /// the rekey rule looks here.
+    pub held: BTreeMap<u32, BTreeSet<MemberId>>,
 }
 
 /// An invitation as the log knows it.
@@ -214,7 +225,39 @@ pub fn verify_chain<'a>(
     Ok(state)
 }
 
+/// [`verify_chain`] for a client that verified this relay's log before: the log must pass
+/// through `pin` = the `(next_seq, head)` it reached then (and may extend it). A relay showing
+/// a shortened log or a fork fails with [`TeamError::Rollback`]. Pin `(1, genesis hash)` on
+/// first contact and the newest `(next_seq, head)` after every verification.
+pub fn verify_chain_pinned<'a>(
+    relay: &VerifyingKey,
+    entries: impl IntoIterator<Item = &'a Entry>,
+    pin: (u64, Hash),
+) -> TeamResult<State> {
+    let mut state = State::new(relay);
+    let mut passed = pin.0 == 0 && pin.1 == state.head;
+    for e in entries {
+        state.apply(e, ApplyContext::CLIENT)?;
+        if state.next_seq == pin.0 {
+            if state.head != pin.1 {
+                return Err(TeamError::Rollback);
+            }
+            passed = true;
+        }
+    }
+    if passed {
+        Ok(state)
+    } else {
+        Err(TeamError::Rollback)
+    }
+}
+
 impl State {
+    /// Whether this state is exactly at `pin` = `(next_seq, head)`.
+    pub fn is_at(&self, pin: (u64, Hash)) -> bool {
+        self.next_seq == pin.0 && self.head == pin.1
+    }
+
     /// The empty state (no genesis yet) of the relay with this identity key.
     pub fn new(relay: &VerifyingKey) -> Self {
         Self {
@@ -430,10 +473,21 @@ impl State {
                     _ => Err(BadInvite),
                 }
             }
-            Action::StorageKey { .. } => Ok(()),
+            Action::StorageKey { kem_public } => {
+                if me.storage_key.as_ref() == Some(kem_public) {
+                    return Err(NoChange);
+                }
+                Ok(())
+            }
             Action::Folder {
-                id, parent, epoch, ..
+                id,
+                parent,
+                epoch,
+                name_sealed,
             } => {
+                if name_sealed.len() != SEALED_NAME_LEN {
+                    return Err(Invalid);
+                }
                 if let Some(existing) = self.folders.get(id) {
                     // Rename: same parent, MANAGE on the folder, sealed with the current key
                     // (never with one a former reader still holds).
@@ -521,8 +575,11 @@ impl State {
                 folder,
                 epoch,
                 recipient,
-                ..
+                wrapped,
             } => {
+                if wrapped.len() != WRAPPED_KEY_LEN {
+                    return Err(Invalid);
+                }
                 let f = self.folders.get(folder).ok_or(UnknownFolder)?;
                 if !self
                     .effective_rights(actor, folder)
@@ -532,6 +589,9 @@ impl State {
                 }
                 if *epoch > f.epoch.saturating_add(1) {
                     return Err(BadEpoch);
+                }
+                if f.keys.get(epoch).is_some_and(|k| k.contains_key(recipient)) {
+                    return Err(NoChange);
                 }
                 let r = self.members.get(recipient).ok_or(BadRecipient)?;
                 if r.status != Status::Active
@@ -557,6 +617,7 @@ impl State {
             public: None,
             storage_key: None,
             since: seq,
+            admin_by_code: None,
         };
         // Who might lose READ (checked for rekeying afterwards).
         let mut affected: Option<MemberId> = None;
@@ -572,6 +633,7 @@ impl State {
                     .or_insert_with(|| new_member(Role::Admin, ""));
                 m.role = Role::Admin;
                 m.status = Status::Active;
+                m.admin_by_code = Some(seq);
             }
             Action::Approve { member, name } => {
                 self.members.insert(*member, new_member(Role::Member, name));
@@ -638,6 +700,13 @@ impl State {
                     m.storage_key = Some(kem_public.clone());
                     m.public = Some(actor_key.clone());
                 }
+                // Keys wrapped for the previous storage key are of no use any more: the member
+                // shows up in `missing_keys` again. (`held` keeps them for the rekey rule.)
+                for f in self.folders.values_mut() {
+                    for holders in f.keys.values_mut() {
+                        holders.remove(actor);
+                    }
+                }
             }
             Action::Folder {
                 id,
@@ -660,6 +729,7 @@ impl State {
                             rights: BTreeMap::new(),
                             needs_rekey: false,
                             keys: BTreeMap::new(),
+                            held: BTreeMap::new(),
                         },
                     );
                 }
@@ -692,6 +762,7 @@ impl State {
                         .entry(*epoch)
                         .or_default()
                         .insert(*recipient, wrapped.clone());
+                    f.held.entry(*epoch).or_default().insert(*recipient);
                 }
             }
         }
@@ -708,9 +779,9 @@ impl State {
             .folders
             .iter()
             .filter(|(id, f)| {
-                f.keys
+                f.held
                     .get(&f.epoch)
-                    .is_some_and(|holders| holders.contains_key(member))
+                    .is_some_and(|holders| holders.contains(member))
                     && !self.effective_rights(member, id).contains(Rights::READ)
             })
             .map(|(id, _)| *id)
@@ -922,7 +993,9 @@ impl State {
     }
 
     /// Readers of the folder that hold no key of the current epoch yet (they wait for a
-    /// `FolderKey`), only those with a storage key.
+    /// `FolderKey`), only those with a storage key, and never Admins made by an admin code
+    /// (whoever holds the relay's admin code – possibly its operator – must not get folder
+    /// keys automatically; a person decides, and wraps for them explicitly).
     pub fn missing_keys(&self, folder: &FolderId) -> Vec<MemberId> {
         let Some(f) = self.folders.get(folder) else {
             return Vec::new();
@@ -931,7 +1004,9 @@ impl State {
         self.readers_of(folder)
             .into_iter()
             .filter(|m| {
-                self.members.get(m).is_some_and(|m| m.storage_key.is_some())
+                self.members
+                    .get(m)
+                    .is_some_and(|m| m.storage_key.is_some() && m.admin_by_code.is_none())
                     && !holders.is_some_and(|h| h.contains_key(m))
             })
             .collect()
@@ -971,10 +1046,11 @@ impl State {
             .unwrap_or_default()
     }
 
-    /// Whether `member` may store objects in the folder now: Active, WRITE, SHARE_STORAGE,
-    /// and no rekey pending. (The relay's check for `Put`; also the client's before it
-    /// writes.)
-    pub fn may_write(&self, member: &MemberId, folder: &FolderId) -> TeamResult<()> {
+    /// Whether `member` may store an object sealed with the key of `epoch` in the folder now:
+    /// Active, WRITE, SHARE_STORAGE, no rekey pending, and `epoch` the current one (a writer
+    /// with a stale log would otherwise seal with a key a removed member holds). The relay's
+    /// check for `Put`; also the client's before it writes.
+    pub fn may_write(&self, member: &MemberId, folder: &FolderId, epoch: u32) -> TeamResult<()> {
         if self.status_of(member) != Some(Status::Active) {
             return Err(TeamError::NotActive);
         }
@@ -991,7 +1067,40 @@ impl State {
         if self.needs_rekey(folder) {
             return Err(TeamError::NeedsRekey);
         }
+        if self.current_epoch(folder) != Some(epoch) {
+            return Err(TeamError::BadEpoch);
+        }
         Ok(())
+    }
+
+    /// A client's check of an envelope it received, before it opens it: the folder exists,
+    /// the writer is an Active member with WRITE now, the epoch is not in the future and the
+    /// writer held that epoch's key. Returns the writer's public access key for
+    /// [`super::crypto::Envelope::open`]. Objects of writers who lost access since fail here
+    /// (show them as unverified): a removed member still holds old keys and could otherwise,
+    /// with a colluding relay, slip in objects under an old epoch.
+    pub fn check_envelope(&self, env: &super::crypto::Envelope) -> TeamResult<&VerifyingKey> {
+        let f = self
+            .folders
+            .get(&env.folder)
+            .ok_or(TeamError::UnknownFolder)?;
+        if self.status_of(&env.writer) != Some(Status::Active) {
+            return Err(TeamError::NotActive);
+        }
+        if !self
+            .effective_rights(&env.writer, &env.folder)
+            .contains(Rights::WRITE)
+        {
+            return Err(TeamError::NotAuthorized);
+        }
+        let held = f
+            .held
+            .get(&env.epoch)
+            .is_some_and(|h| h.contains(&env.writer));
+        if env.epoch > f.epoch || !held {
+            return Err(TeamError::BadEpoch);
+        }
+        self.member_key(&env.writer).ok_or(TeamError::UnknownMember)
     }
 
     /// Whether `member` may list and fetch objects of the folder.
