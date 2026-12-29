@@ -21,6 +21,9 @@
 //! `live` of `open_host`. A tree of an older plugin is read exactly as before (the new keys are
 //! not read, the new types and colours are unknown).
 //!
+//! API 5 adds, only for plugins of API 5: a `layout` tree or an `update` to it instead of the
+//! `panel` (`layout.rs` reads them; one of the three per answer).
+//!
 //! Plain Rust (compiled in the fuzz crate too).
 
 use std::collections::{HashMap, HashSet};
