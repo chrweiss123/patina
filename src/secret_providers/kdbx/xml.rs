@@ -185,10 +185,6 @@ impl Parser<'_> {
         self.stack.last().copied()
     }
 
-    fn grandparent(&self) -> Option<Tag> {
-        self.stack.len().checked_sub(2).map(|i| self.stack[i])
-    }
-
     /// Inside an entry that is listed (not one of its history entries).
     fn in_current_entry(&self) -> bool {
         // The entry's element is the last Entry on the stack and no History is above it.
@@ -517,9 +513,9 @@ pub fn parse(
             }
             Event::End(_) => parser.end()?,
             Event::Text(t) => {
-                let piece = t
-                    .xml10_content()
-                    .map_err(|_| ProviderError::Corrupt(WHAT))?;
+                // Borrowed from the document (no copy of a plain password is made); line
+                // ends stay as written.
+                let piece = t.decode().map_err(|_| ProviderError::Corrupt(WHAT))?;
                 if parser.stack.is_empty() {
                     if !piece.trim().is_empty() {
                         return Err(ProviderError::Corrupt(WHAT));

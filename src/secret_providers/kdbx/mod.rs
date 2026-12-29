@@ -116,17 +116,16 @@ pub fn open_derived(
 fn derived_key(
     unlocked: &mut Unlocked,
     header: &header::Header,
-) -> Result<[u8; 32], ProviderError> {
+) -> Result<Zeroizing<[u8; 32]>, ProviderError> {
     if let Some((params, key)) = &unlocked.derived {
         if *params == header.kdf_raw {
-            return Ok(**key);
+            return Ok(key.clone());
         }
     }
     let kdf = kdf::Kdf::from_params(&header.kdf)?;
     let key = kdf.derive(&unlocked.composite)?;
-    let out = *key;
-    unlocked.derived = Some((header.kdf_raw.clone(), key));
-    Ok(out)
+    unlocked.derived = Some((header.kdf_raw.clone(), key.clone()));
+    Ok(key)
 }
 
 /// An entry reference: the UUID as 32 lowercase hex digits.
@@ -180,7 +179,7 @@ impl KdbxProvider {
             composite,
             derived: None,
         };
-        let derived = Zeroizing::new(derived_key(&mut unlocked, &header)?);
+        let derived = derived_key(&mut unlocked, &header)?;
         let keys = payload::Keys::new(&header.master_seed, &derived);
         payload::check_header(&file, &header, &keys)?;
         *self.lock_state() = Some(unlocked);
@@ -200,7 +199,7 @@ impl KdbxProvider {
         let unlocked = state.as_mut().ok_or(ProviderError::Locked)?;
         let file = read_file(&self.path)?;
         let header = header::parse(&file)?;
-        let derived = Zeroizing::new(derived_key(unlocked, &header)?);
+        let derived = derived_key(unlocked, &header)?;
         let result = open_derived(file, &header, &derived, want);
         if result.as_ref().err() == Some(&ProviderError::WrongKey) {
             // The master key was changed: what is kept no longer opens the file.

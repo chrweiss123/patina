@@ -306,7 +306,8 @@ impl BitwardenProvider {
     /// Unlocks the vault with the master password (`bw unlock`); the session key is kept in
     /// memory. A wrong password is [`ProviderError::WrongKey`].
     pub fn unlock(&self, master_password: &[u8]) -> Result<(), ProviderError> {
-        if master_password.is_empty() {
+        // Empty, or with a NUL byte (which no environment variable can carry).
+        if master_password.is_empty() || master_password.contains(&0) {
             return Err(ProviderError::WrongKey);
         }
         let output = self.run(
@@ -522,6 +523,8 @@ esac
         assert_eq!(provider.list().err(), Some(ProviderError::Locked));
         assert_eq!(provider.status(), Ok(Status::Locked));
         assert_eq!(provider.unlock(b"wrong"), Err(ProviderError::WrongKey));
+        assert_eq!(provider.unlock(b""), Err(ProviderError::WrongKey));
+        assert_eq!(provider.unlock(b"ops\0day"), Err(ProviderError::WrongKey));
         provider.unlock(MASTER.as_bytes()).unwrap();
         assert_eq!(provider.status(), Ok(Status::Unlocked));
         assert_eq!(provider.state(), ProviderState::Unlocked);
