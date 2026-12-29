@@ -967,7 +967,7 @@ pub fn grid_columns(
 /// Draws the tables and forms of a layout (their state lives with whoever shows the layout).
 pub trait Host<'a, M> {
     /// Table `table`; `fill`: it takes the height left (not inside a scroll).
-    fn table(&'a self, table: &'a ui::Table, fill: bool) -> Element<'a, M>;
+    fn table(&'a self, table: &'a ui::Table, fill: bool, width: f32) -> Element<'a, M>;
     fn form(&'a self, form: &'a form::Form) -> Element<'a, M>;
 }
 
@@ -977,7 +977,7 @@ pub struct NoHost;
 
 #[cfg(test)]
 impl<'a, M: 'a> Host<'a, M> for NoHost {
-    fn table(&'a self, _: &'a ui::Table, _: bool) -> Element<'a, M> {
+    fn table(&'a self, _: &'a ui::Table, _: bool, _: f32) -> Element<'a, M> {
         Space::new().into()
     }
 
@@ -1321,7 +1321,7 @@ fn node_view<'a, M: Clone + 'a, H: Host<'a, M>>(
         Kind::Segment { options, .. } => segment_view(&cx, node, options, width),
         Kind::Multi { options, .. } => multi_view(&cx, node, options, width),
         Kind::List(list) => list_view(inner, node, list, width, height),
-        Kind::Table(table) => cx.host.table(table, !cx.scroll),
+        Kind::Table(table) => cx.host.table(table, !cx.scroll, cx.room),
         Kind::Form(form) => cx.host.form(form),
     };
     limits(content, node, width, height)

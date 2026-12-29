@@ -29,6 +29,13 @@ Up to 8 sidebars. The right and the `[[panel]]` tables come together: one withou
 refuses the manifest. Each sidebar gets an entry in the command palette; Ctrl+Shift+Alt+G shows
 the one the user opened last.
 
+The user can drag the left edge of a plugin sidebar to make it wider or narrower; Patina keeps
+the width per sidebar. It starts 340 px wide. With API 5 a `[[panel]]` may say how wide:
+`min_width` (240 to 1600, default 280) and `preferred_width` (from `min_width` to 1600,
+default 340, where it starts and where a double click on the edge puts it back). Older
+manifests do not know the two keys. A sidebar is never wider than 1600 px or than the window
+leaves for the terminal (360 px).
+
 ## The call
 
 Opening a sidebar, and everything the user does in it, is a `panel` call:
@@ -100,6 +107,8 @@ maps them to its theme, light or dark.
 Every element is as high as its content. Buttons that follow each other stand side by side and
 wrap only when the room runs out; a badge never wraps. A table inside a `row` or `section` is as
 high as its rows, up to 320 px; a form beside a top-level table up to 360 px, then it scrolls.
+Beside top-level tables, the other elements between them scroll in a part of the height that
+leaves each table room for its rows, so nothing covers the key hint below the sidebar.
 
 Ids (of buttons, tables and forms) have 1 to 64 letters, digits or `-_.:` and are unique in the
 tree. Texts are one line (except `text` and property values) with hidden characters removed.
@@ -133,8 +142,8 @@ tree. Texts are one line (except `text` and property values) with hidden charact
 
 - **Columns**: `id` (unique in the table), `title`, `width` (a share of 1 to 12, default 1),
   `align` (`left`, `right`), `sortable` (default `true`). 1 to 32 columns. A column is as wide
-  as its widest cell and title (at least 48 px, at most its `width` share); the last left-aligned
-  column with text takes the rest. A text that does not fit is cut at its end with "…".
+  as its widest cell and title (at least 24 px, at most its `width` share of the sidebar's
+  width); the last left-aligned column with text takes the rest. A text that does not fit is cut at its end with "…".
 - **Rows**: `key` (unique in the table, 1 to 512 bytes: the events name the row by it), `cells`
   (one per column, missing ones are empty; a cell is a text, a number, or `{"text", "color",
   "badge", "sort"}`), `color` (a mark at the row's start), `group`, `detail` (properties shown

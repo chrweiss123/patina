@@ -13,6 +13,12 @@ its own style at the right edge of the window, like the host cockpit or the runb
   (or the only one there is; with several, the palette lists them).
 - A plugin's notice or header element can open one of its sidebars too.
 
+**Width**: drag the left edge of a plugin sidebar to make it wider or narrower (the edge shows a
+line under the pointer). Patina remembers the width for each plugin and sidebar, also after a
+restart; a double click on the edge gives the sidebar the width its plugin prefers again (340 px
+unless the plugin asks for another). It stays at least as wide as the plugin needs and leaves
+the terminal at least 360 px. The built-in panels keep their width.
+
 The sidebar takes the keyboard when it opens. **Esc** gives it back to the terminal (the
 sidebar stays open), a click into the sidebar takes it again.
 

@@ -60,8 +60,9 @@ const FIRST_HEIGHT: f32 = 1600.0;
 const NESTED_HEIGHT: f32 = 320.0;
 /// The most a form beside a table takes before it scrolls (a shorter one takes its own height).
 const FORM_MAX_HEIGHT: f32 = 360.0;
-/// The narrowest a table column gets while there is room (unscaled pixels).
-const MIN_COLUMN: f32 = 48.0;
+/// The narrowest a table column gets while there is room (unscaled pixels): enough for a short
+/// badge or number; a column is as wide as its widest cell or title (up to its share).
+const MIN_COLUMN: f32 = 24.0;
 /// The inner padding of a badge on each side (as `overlay::chip`).
 const BADGE_PADDING: f32 = 10.0;
 
@@ -86,6 +87,8 @@ pub struct State {
     pub open: Option<Open>,
     /// The plugin and sidebar opened last (for the shortcut).
     pub last: Option<(String, String)>,
+    /// The drag on the sidebar's left edge (see `plugin_sidebar_width.rs`).
+    pub resize: crate::plugin_sidebar_width::Resize,
     /// The number of the next call.
     next_call: u64,
 }
@@ -296,8 +299,13 @@ fn form_in<'a>(
 }
 
 impl<'a> plugin_layout_view::Host<'a, Message> for Open {
-    fn table(&'a self, table: &'a ui::Table, fill: bool) -> Element<'a, Message> {
-        table_view(self, table, fill)
+    fn table(&'a self, table: &'a ui::Table, fill: bool, width: f32) -> Element<'a, Message> {
+        table_view(
+            self,
+            table,
+            fill.then(|| dim::scaled(TABLE_MIN_HEIGHT)),
+            width,
+        )
     }
 
     fn form(&'a self, form: &'a crate::plugin::form::Form) -> Element<'a, Message> {
@@ -432,6 +440,8 @@ pub enum Msg {
     Form(String, FormMessage),
     /// A message of the layout tree (API 5).
     Layout(LayoutMsg),
+    /// The drag on the sidebar's left edge.
+    Resize(crate::plugin_sidebar_width::Msg),
 }
 
 fn panel_message(message: Msg) -> Message {
@@ -1000,6 +1010,7 @@ impl App {
             } => return self.plugin_panel_answer(call, &plugin, &panel, load, &result),
             Msg::Layout(message) => return self.plugin_layout_message(message),
             Msg::Reload => return self.plugin_panel_event(Event::Open),
+            Msg::Resize(message) => return self.plugin_sidebar_resize(message),
             Msg::Click(id) => {
                 let known = self
                     .w
@@ -1198,6 +1209,7 @@ impl App {
 
     /// Selects `row` of `table` and tells the plugin (unless it was selected already).
     fn plugin_panel_select(&mut self, table: String, row: String) -> Task<Message> {
+        let width = self.plugin_sidebar_body_width(&self.w);
         let Some(open) = self.w.plugin_panel.open.as_mut() else {
             return Task::none();
         };
@@ -1213,7 +1225,7 @@ impl App {
             return Task::none();
         }
         state.selected = Some(row.clone());
-        let scroll = scroll_to_selected(found, state);
+        let scroll = scroll_to_selected(found, state, width);
         Task::batch([
             scroll,
             self.plugin_panel_event(Event::Select { table, row }),
@@ -1294,7 +1306,6 @@ impl App {
 
     /// What the sidebar shows for a plugin sidebar.
     pub(crate) fn plugin_panel_view<'a>(&'a self, win: &'a Win) -> Content<'a> {
-        let t = theme::tokens();
         let Some(open) = win.plugin_panel.open.as_ref() else {
             return Content {
                 title: tr("Plugin sidebar").to_owned(),
@@ -1322,73 +1333,15 @@ impl App {
                 })
             })
             .unwrap_or_else(|| tr("Plugin sidebar").to_owned());
-        let mut parts: Vec<Element<'a, Message>> = Vec::new();
         // A refused call already says the same.
-        if let Some(why) =
-            panel_unavailable(found).filter(|why| open.error.as_deref() != Some(tr(why)))
-        {
-            parts.push(overlay::hint_colored(tr(why), t.copper_text));
-        }
-        if let Some(error) = &open.error {
-            parts.push(overlay::hint_colored(error.clone(), t.copper_text));
-        }
-        // API 5: the layout tree takes the room left below the hints.
-        if let Some(layout_body) =
-            plugin_layout_body(open, dim::scaled(sidebar::WIDTH) - 2.0 * dim::space_l())
-        {
-            parts.push(layout_body);
-            return Content {
-                title,
-                buttons: vec![sidebar::header_button(
-                    Glyph::Clock,
-                    tr("Read again"),
-                    panel_message(Msg::Reload),
-                )],
-                body: column(parts)
-                    .spacing(dim::space_s())
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .into(),
-                hint: tr("Tab next field · F5 read again · Esc terminal").to_owned(),
-            };
-        }
-        let mut fills = false;
-        match &open.tree {
-            None if open.calling.is_some() => parts.push(overlay::hint(tr("Loading…"))),
-            None => {}
-            Some(tree) => {
-                fills = tree
-                    .elements
-                    .iter()
-                    .any(|element| matches!(element, ui::Element::Table(_)));
-                for group in tree.elements.chunk_by(both_buttons) {
-                    // Beside a table nothing scrolls as a whole: a form scrolls itself, as high
-                    // as its fields up to a limit, so it leaves the rest to the tables.
-                    parts.push(match group {
-                        [element @ ui::Element::Form { id, .. }] if fills => container(
-                            scrollable(element_view(open, element, true))
-                                .id(form_scroll_id(id))
-                                .direction(theme::scroll_vertical())
-                                .style(theme::scrollbar_style),
-                        )
-                        .max_height(dim::scaled(FORM_MAX_HEIGHT))
-                        .into(),
-                        _ => group_view(open, group, true),
-                    });
-                }
-            }
-        }
-        let content = column(parts).spacing(dim::space_s()).width(Length::Fill);
-        // Tables scroll themselves and share the height; anything else scrolls as a whole.
-        let body: Element<'a, Message> = if fills {
-            content.height(Length::Fill).into()
-        } else {
-            scrollable(content)
-                .direction(theme::scroll_vertical())
-                .style(theme::scrollbar_style)
-                .height(Length::Fill)
-                .into()
-        };
+        let unavailable =
+            panel_unavailable(found).filter(|why| open.error.as_deref() != Some(tr(why)));
+        let body = panel_body(
+            open,
+            unavailable,
+            self.plugin_sidebar_body_width(win),
+            crate::plugin_sidebar_width::body_height(win.window_height),
+        );
         Content {
             title,
             buttons: vec![sidebar::header_button(
@@ -1397,9 +1350,149 @@ impl App {
                 panel_message(Msg::Reload),
             )],
             body,
-            hint: tr("↑↓ choose · F5 read again · Esc terminal").to_owned(),
+            hint: if open.layout.is_some() {
+                tr("Tab next field · F5 read again · Esc terminal")
+            } else {
+                tr("↑↓ choose · F5 read again · Esc terminal")
+            }
+            .to_owned(),
         }
     }
+}
+
+/// The least height a table directly in the sidebar keeps beside other parts (unscaled).
+const TABLE_MIN_HEIGHT: f32 = 200.0;
+
+/// The body of a sidebar tree of API 3 and 4 (and of a sidebar that has none yet): why it
+/// cannot be read (`unavailable`, English for `tr`), the last error, and its elements laid out
+/// in `width` × `height` logical pixels (the height may be an estimate).
+///
+/// Without a table the body scrolls as a whole. Tables scroll themselves and fill the height;
+/// then every run of other parts between them scrolls on its own, at most a share of `height`
+/// that leaves each table [`TABLE_MIN_HEIGHT`], and a table never draws outside its room. So
+/// nothing is laid out past the body's bounds (it would draw over the key hint below it).
+pub(crate) fn panel_body<'a>(
+    open: &'a Open,
+    unavailable: Option<&'static str>,
+    width: f32,
+    height: f32,
+) -> Element<'a, Message> {
+    // API 5: the layout tree takes the room left below the notes and lays itself out.
+    if let Some(layout) = plugin_layout_body(open, width) {
+        let mut parts = notes(open, unavailable);
+        parts.push(layout);
+        return column(parts)
+            .spacing(dim::space_s())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
+    }
+    let tables = open.tree.as_ref().map_or(0, |tree| {
+        tree.elements
+            .iter()
+            .filter(|element| matches!(element, ui::Element::Table(_)))
+            .count()
+    });
+    if tables == 0 {
+        let parts = notes(open, unavailable).into_iter().chain(
+            open.tree
+                .iter()
+                .flat_map(|tree| tree.elements.chunk_by(both_buttons))
+                .map(|group| group_view(open, group, None, width)),
+        );
+        return scrollable(column(parts).spacing(dim::space_s()).width(Length::Fill))
+            .direction(theme::scroll_vertical())
+            .style(theme::scrollbar_style)
+            .height(Length::Fill)
+            .into();
+    }
+    filled_body(open, unavailable, width, height, tables)
+}
+
+/// The hints above the elements: why the sidebar cannot be read, the last error, loading.
+fn notes<'a>(open: &'a Open, unavailable: Option<&'static str>) -> Vec<Element<'a, Message>> {
+    let t = theme::tokens();
+    let mut parts: Vec<Element<'a, Message>> = Vec::new();
+    if let Some(why) = unavailable {
+        parts.push(overlay::hint_colored(tr(why), t.copper_text));
+    }
+    if let Some(error) = &open.error {
+        parts.push(overlay::hint_colored(error.clone(), t.copper_text));
+    }
+    if open.tree.is_none() && open.layout.is_none() && open.calling.is_some() {
+        parts.push(overlay::hint(tr("Loading…")));
+    }
+    parts
+}
+
+/// The body of a tree with `tables` tables directly in it, `height` high (see [`panel_body`]).
+fn filled_body<'a>(
+    open: &'a Open,
+    unavailable: Option<&'static str>,
+    width: f32,
+    height: f32,
+    tables: usize,
+) -> Element<'a, Message> {
+    let Some(tree) = open.tree.as_ref() else {
+        return Space::new().into();
+    };
+    let groups: Vec<&'a [ui::Element]> = tree.elements.chunk_by(both_buttons).collect();
+    let is_table = |group: &[ui::Element]| matches!(group, [ui::Element::Table(_)]);
+    // The runs of other parts (the notes count as one before the first element).
+    let mut runs = usize::from(!notes(open, unavailable).is_empty());
+    let mut in_run = false;
+    for group in &groups {
+        if is_table(group) {
+            in_run = false;
+        } else if !in_run {
+            runs += 1;
+            in_run = true;
+        }
+    }
+    let gaps = dim::space_s() * (tables + runs).saturating_sub(1) as f32;
+    let room = (height - gaps).max(0.0);
+    let table_min = dim::scaled(TABLE_MIN_HEIGHT).min(room / tables as f32);
+    let budget = (room - table_min * tables as f32).max(0.0);
+    let run_max = budget / runs.max(1) as f32;
+    // What a table has at least: its share of what the runs leave.
+    let table_room = (room - budget) / tables as f32;
+    let mut parts: Vec<Element<'a, Message>> = Vec::new();
+    let mut run: Vec<Element<'a, Message>> = notes(open, unavailable);
+    let flush = |run: &mut Vec<Element<'a, Message>>, parts: &mut Vec<Element<'a, Message>>| {
+        if run.is_empty() {
+            return;
+        }
+        let list = scrollable(column(std::mem::take(run)).spacing(dim::space_s()))
+            .direction(theme::scroll_vertical())
+            .style(theme::scrollbar_style);
+        parts.push(container(list).max_height(run_max).into());
+    };
+    for group in groups {
+        match group {
+            [ui::Element::Table(_)] => {
+                flush(&mut run, &mut parts);
+                parts.push(group_view(open, group, Some(table_room), width));
+            }
+            // A form scrolls itself too, as high as its fields up to a limit.
+            [element @ ui::Element::Form { id, .. }] => run.push(
+                container(
+                    scrollable(element_view(open, element, None, width))
+                        .id(form_scroll_id(id))
+                        .direction(theme::scroll_vertical())
+                        .style(theme::scrollbar_style),
+                )
+                .max_height(dim::scaled(FORM_MAX_HEIGHT))
+                .into(),
+            ),
+            _ => run.push(group_view(open, group, None, width)),
+        }
+    }
+    flush(&mut run, &mut parts);
+    column(parts)
+        .spacing(dim::space_s())
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
 }
 
 /// Why a shown sidebar of `plugin` (`None`: removed meanwhile) cannot be read now, if it cannot
@@ -1422,7 +1515,7 @@ fn panel_unavailable(plugin: Option<&Plugin>) -> Option<&'static str> {
 
 /// Keeps the selected row of `table` in view (the scroll position is set here too, so the
 /// rows around it are laid out at once).
-fn scroll_to_selected(table: &ui::Table, state: &mut TableState) -> Task<Message> {
+fn scroll_to_selected(table: &ui::Table, state: &mut TableState, width: f32) -> Task<Message> {
     let Some(key) = state.selected.as_deref() else {
         return Task::none();
     };
@@ -1437,7 +1530,7 @@ fn scroll_to_selected(table: &ui::Table, state: &mut TableState) -> Task<Message
     // Unfolded rows above it are taller.
     let top = state.lines[..at]
         .iter()
-        .map(|line| extent(table, state, line, height))
+        .map(|line| extent(table, state, line, height, width))
         .sum::<f32>();
     let view = state.view_height();
     let offset = if top < state.offset {
@@ -1611,13 +1704,19 @@ fn both_buttons(a: &ui::Element, b: &ui::Element) -> bool {
 }
 
 /// A run of elements from `chunk_by(both_buttons)`: one element, or buttons that follow each
-/// other side by side (they wrap only when the room runs out).
-fn group_view<'a>(open: &'a Open, group: &'a [ui::Element], top: bool) -> Element<'a, Message> {
+/// other side by side (they wrap only when the room runs out). `top` and `width`: see
+/// [`element_view`].
+fn group_view<'a>(
+    open: &'a Open,
+    group: &'a [ui::Element],
+    top: Option<f32>,
+    width: f32,
+) -> Element<'a, Message> {
     match group {
-        [element] => element_view(open, element, top),
+        [element] => element_view(open, element, top, width),
         buttons => row(buttons
             .iter()
-            .map(|button| element_view(open, button, false)))
+            .map(|button| element_view(open, button, None, width)))
         .spacing(dim::space_xs())
         .wrap()
         .into(),
@@ -1644,8 +1743,14 @@ fn properties<'a>(items: &'a [ui::Property]) -> Element<'a, Message> {
     .into()
 }
 
-/// One element of the tree; `top`: directly in the sidebar (a table there fills the height).
-fn element_view<'a>(open: &'a Open, element: &'a ui::Element, top: bool) -> Element<'a, Message> {
+/// One element of the tree, `width` logical pixels wide at most. `top`: directly in the
+/// sidebar, with the least height a table there has (it fills the height).
+fn element_view<'a>(
+    open: &'a Open,
+    element: &'a ui::Element,
+    top: Option<f32>,
+    width: f32,
+) -> Element<'a, Message> {
     match element {
         ui::Element::Text {
             text: body,
@@ -1673,7 +1778,7 @@ fn element_view<'a>(open: &'a Open, element: &'a ui::Element, top: bool) -> Elem
         ui::Element::Properties(items) => properties(items),
         ui::Element::Row(children) => row(children
             .iter()
-            .map(|child| element_view(open, child, false)))
+            .map(|child| element_view(open, child, None, width)))
         .spacing(dim::space_xs())
         .align_y(iced::Alignment::Center)
         .wrap()
@@ -1686,7 +1791,7 @@ fn element_view<'a>(open: &'a Open, element: &'a ui::Element, top: bool) -> Elem
             parts.extend(
                 children
                     .chunk_by(both_buttons)
-                    .map(|group| group_view(open, group, false)),
+                    .map(|group| group_view(open, group, None, width)),
             );
             column(parts).spacing(dim::space_xs()).into()
         }
@@ -1697,7 +1802,7 @@ fn element_view<'a>(open: &'a Open, element: &'a ui::Element, top: bool) -> Elem
             item.look,
             panel_message(Msg::Click(item.id.clone())),
         ),
-        ui::Element::Table(table) => table_view(open, table, top),
+        ui::Element::Table(table) => table_view(open, table, top, width),
         ui::Element::Form { id, form } => match open.forms.get(id) {
             Some(state) => {
                 let id = id.clone();
@@ -1710,8 +1815,13 @@ fn element_view<'a>(open: &'a Open, element: &'a ui::Element, top: bool) -> Elem
 }
 
 /// A table: its filter field, the column titles (a click sorts), the lines in view and the
-/// selected row's details and actions.
-fn table_view<'a>(open: &'a Open, table: &'a ui::Table, top: bool) -> Element<'a, Message> {
+/// selected row's details and actions; `top`: see [`element_view`].
+fn table_view<'a>(
+    open: &'a Open,
+    table: &'a ui::Table,
+    top: Option<f32>,
+    width: f32,
+) -> Element<'a, Message> {
     let t = theme::tokens();
     let Some(state) = open.tables.get(&table.id) else {
         return Space::new().into();
@@ -1733,7 +1843,7 @@ fn table_view<'a>(open: &'a Open, table: &'a ui::Table, top: bool) -> Element<'a
             .into(),
         );
     }
-    let widths = column_widths(table, &state.widest);
+    let widths = column_widths(table, &state.widest, width);
     let header = table.columns.iter().enumerate().map(|(index, column)| {
         let arrow = match state.sort {
             Some(sort) if sort.column == index && sort.descending => " ↓",
@@ -1775,11 +1885,11 @@ fn table_view<'a>(open: &'a Open, table: &'a ui::Table, top: bool) -> Element<'a
         parts.push(overlay::hint(tr("No row matches the filter.")));
     }
     let height = row_height(table);
-    let (first, last, above, below) = window(table, state, height);
+    let (first, last, above, below) = window(table, state, height, width);
     let mut lines: Vec<Element<'a, Message>> = Vec::with_capacity(last - first + 2);
     lines.push(Space::new().height(Length::Fixed(above)).into());
     for line in &state.lines[first..last] {
-        lines.push(line_view(table, state, line, height, &widths));
+        lines.push(line_view(table, state, line, height, &widths, width));
     }
     lines.push(Space::new().height(Length::Fixed(below)).into());
     let id = table.id.clone();
@@ -1793,7 +1903,7 @@ fn table_view<'a>(open: &'a Open, table: &'a ui::Table, top: bool) -> Element<'a
             panel_message(Msg::Scrolled(id.clone(), offset, height))
         });
     // Nested, a table is as high as its rows up to a limit, so a short one leaves no gap.
-    parts.push(if top {
+    parts.push(if top.is_some() {
         list.height(Length::Fill).into()
     } else {
         container(list)
@@ -1817,12 +1927,26 @@ fn table_view<'a>(open: &'a Open, table: &'a ui::Table, top: bool) -> Element<'a
         .filter(|_| !table.expandable)
     {
         if let Some(detail) = detail_view(table, row) {
-            parts.push(detail);
+            // Directly in the sidebar, the details leave most of the table's room to its rows.
+            parts.push(match top {
+                Some(room) => container(
+                    scrollable(detail)
+                        .direction(theme::scroll_vertical())
+                        .style(theme::scrollbar_style),
+                )
+                .max_height((room * 0.4).max(dim::scaled(60.0)))
+                .into(),
+                None => detail,
+            });
         }
     }
     let content = column(parts).spacing(dim::space_xs());
-    if top {
-        content.height(Length::Fill).into()
+    if top.is_some() {
+        // Its rows give way first; what still does not fit is cut, never drawn below it.
+        container(content.height(Length::Fill))
+            .height(Length::Fill)
+            .clip(true)
+            .into()
     } else {
         content.into()
     }
@@ -1886,8 +2010,8 @@ fn fit_shown(content: &str, room: f32) -> String {
     crate::titlebar::fit_title(&shown, room.max(0.0), dim::font_small())
 }
 
-/// The widths of the columns of `table` in the sidebar (see [`widths_in`]).
-fn column_widths(table: &ui::Table, widest: &[(f32, f32)]) -> Widths {
+/// The widths of the columns of `table` drawn `width` logical pixels wide (see [`widths_in`]).
+fn column_widths(table: &ui::Table, widest: &[(f32, f32)], width: f32) -> Widths {
     let size = dim::font_small();
     let natural: Vec<f32> = table
         .columns
@@ -1907,15 +2031,15 @@ fn column_widths(table: &ui::Table, widest: &[(f32, f32)]) -> Widths {
     let text: Vec<bool> = (0..table.columns.len())
         .map(|index| widest.get(index).is_some_and(|(plain, _)| *plain > 0.0))
         .collect();
-    // The sidebar without its padding, the padding and mark of a row, the gaps beside the
-    // mark and between the cells, and the room of the ▸ of rows that unfold.
+    // The room without the padding and mark of a row, the gaps beside the mark and between
+    // the cells, and the room of the ▸ of rows that unfold.
     let unfold = if table.expandable {
         dim::scaled(UNFOLD) + dim::space_xs()
     } else {
         0.0
     };
-    let room = dim::scaled(sidebar::WIDTH)
-        - 2.0 * (dim::space_l() + dim::space_s())
+    let room = width
+        - 2.0 * dim::space_s()
         - dim::scaled(MARK)
         - dim::space_xs() * table.columns.len() as f32
         - unfold;
@@ -1993,26 +2117,95 @@ fn unfolds(table: &ui::Table, row: &ui::Row) -> bool {
     table.expandable && !(row.detail.is_empty() && table.actions_of(row).is_empty())
 }
 
-/// The height an unfolded row adds below its line: its details in `detail_columns` columns and
-/// a line of its actions.
-fn unfolded_height(table: &ui::Table, row: &ui::Row) -> f32 {
+/// The most lines a value of an unfolded row wraps to (the rest is cut).
+const VALUE_LINES: usize = 6;
+
+/// The height of a line of small text.
+fn small_line() -> f32 {
+    (dim::font_small() * 1.3).ceil()
+}
+
+/// The room inside an unfolded row of a table drawn `width` wide.
+fn unfolded_room(width: f32) -> f32 {
+    (width - 2.0 * dim::space_l()).max(0.0)
+}
+
+/// The width of one field of the grid of an unfolded row of `table` in `room`.
+fn field_width(table: &ui::Table, room: f32) -> f32 {
     let columns = usize::from(table.detail_columns.max(1));
+    ((room - dim::space_s() * (columns - 1) as f32) / columns as f32).max(1.0)
+}
+
+/// The lines `value` wraps to in `room` (estimated a little wide, so it is never cut early;
+/// at most [`VALUE_LINES`]).
+fn value_lines(value: &str, room: f32) -> usize {
+    let text = crate::present_view::shown(value);
+    let wide = crate::titlebar::text_width(&text, dim::font_small()) * 1.15;
+    ((wide / room.max(1.0)).ceil() as usize).clamp(1, VALUE_LINES)
+}
+
+/// The height of a line of the field grid: the labels, then the values (as many lines as the
+/// longest one wraps to).
+fn field_line_height(line: &[ui::Property], room: f32) -> f32 {
+    let lines = line
+        .iter()
+        .map(|item| value_lines(&item.value, room))
+        .max()
+        .unwrap_or(1);
+    small_line() * (1 + lines) as f32 + dim::space_xxs()
+}
+
+/// The width of an action button (as `overlay::compact_action` draws it).
+fn action_width(label: &str) -> f32 {
+    crate::titlebar::text_width(label, dim::font_ui()) * 1.08 + 2.0 * dim::space_l()
+}
+
+/// The lines the buttons `labels` take side by side in `room`, wrapping where it runs out.
+fn button_lines<'a>(labels: impl IntoIterator<Item = &'a str>, room: f32) -> usize {
+    let (mut lines, mut used) = (0, 0.0);
+    for label in labels {
+        let width = action_width(label);
+        if lines == 0 || used + dim::space_xs() + width > room {
+            lines += 1;
+            used = width;
+        } else {
+            used += dim::space_xs() + width;
+        }
+    }
+    lines
+}
+
+/// The height an unfolded row adds below its line in a table drawn `width` wide: its fields
+/// in `detail_columns` columns (the label above the value, values wrapping) and its actions
+/// (wrapping onto more lines when the room runs out).
+fn unfolded_height(table: &ui::Table, row: &ui::Row, width: f32) -> f32 {
+    let room = unfolded_room(width);
+    let field = field_width(table, room);
+    let columns = usize::from(table.detail_columns.max(1));
+    let fields: f32 = row
+        .detail
+        .chunks(columns)
+        .map(|line| field_line_height(line, field))
+        .sum();
     let lines = row.detail.len().div_ceil(columns);
-    let actions = usize::from(!table.actions_of(row).is_empty());
-    let gaps = (lines + actions).saturating_sub(1) + 2;
-    lines as f32 * dim::scaled(20.0)
-        + actions as f32 * dim::scaled(30.0)
+    let actions = table.actions_of(row);
+    let action_lines = button_lines(actions.iter().map(|action| action.label.as_str()), room);
+    let parts = lines + usize::from(action_lines > 0);
+    let gaps = parts.saturating_sub(1) + 2;
+    fields
+        + action_lines as f32 * dim::scaled(30.0)
+        + action_lines.saturating_sub(1) as f32 * dim::space_xs()
         + gaps as f32 * dim::space_s()
 }
 
 /// The height of `line` of `table`: an unfolded row is taller by its details, as
 /// `line_view` draws it (a row kept unfolded that has nothing to unfold any more is not).
-fn extent(table: &ui::Table, state: &TableState, line: &Line, height: f32) -> f32 {
+fn extent(table: &ui::Table, state: &TableState, line: &Line, height: f32, width: f32) -> f32 {
     match line {
         Line::Row(index) => {
             let row = &table.rows[*index];
             if state.expanded.contains(&row.key) && unfolds(table, row) {
-                height + unfolded_height(table, row)
+                height + unfolded_height(table, row, width)
             } else {
                 height
             }
@@ -2023,7 +2216,12 @@ fn extent(table: &ui::Table, state: &TableState, line: &Line, height: f32) -> f3
 
 /// The lines of `table` to lay out (`first..last`) and the room above and below them: those in
 /// view and [`OVERSCAN`] more on each side. Unfolded rows are taller than `height`.
-fn window(table: &ui::Table, state: &TableState, height: f32) -> (usize, usize, f32, f32) {
+fn window(
+    table: &ui::Table,
+    state: &TableState,
+    height: f32,
+    width: f32,
+) -> (usize, usize, f32, f32) {
     let total = state.lines.len();
     if state.expanded.is_empty() {
         let (first, last) = visible_range(state, total, height);
@@ -2034,7 +2232,7 @@ fn window(table: &ui::Table, state: &TableState, height: f32) -> (usize, usize, 
             (total - last) as f32 * height,
         );
     }
-    let extent = |line: &Line| extent(table, state, line, height);
+    let extent = |line: &Line| extent(table, state, line, height, width);
     let room = OVERSCAN as f32 * height;
     let (top, bottom) = (
         state.offset - room,
@@ -2081,6 +2279,7 @@ fn line_view<'a>(
     line: &'a Line,
     height: f32,
     widths: &Widths,
+    width: f32,
 ) -> Element<'a, Message> {
     let t = theme::tokens();
     match line {
@@ -2191,7 +2390,7 @@ fn line_view<'a>(
             if !expanded {
                 return body.into();
             }
-            column![body, unfolded_view(table, item)].into()
+            column![body, unfolded_view(table, item, width)].into()
         }
     }
 }
@@ -2225,31 +2424,39 @@ fn cell_view<'a>(cell: &ui::Cell, room: f32) -> Element<'a, Message> {
     }
 }
 
-/// An unfolded row (API 4): its details in a grid of `detail_columns` columns and its actions,
-/// exactly as high as `unfolded_height` says (the table lays out its lines by that height).
-fn unfolded_view<'a>(table: &'a ui::Table, row: &'a ui::Row) -> Element<'a, Message> {
+/// An unfolded row (API 4) of a table drawn `width` wide: its fields in a grid of
+/// `detail_columns` columns (the label small and dim above the value, values wrapping) and its
+/// actions (wrapping), exactly as high as `unfolded_height` says (the table lays out its lines
+/// by that height).
+fn unfolded_view<'a>(table: &'a ui::Table, row: &'a ui::Row, width: f32) -> Element<'a, Message> {
     let t = theme::tokens();
     let columns = usize::from(table.detail_columns.max(1));
+    let room = unfolded_room(width);
+    let field = field_width(table, room);
     let mut parts: Vec<Element<'a, Message>> = row
         .detail
         .chunks(columns)
         .map(|line| {
+            let height = field_line_height(line, field);
             let mut cells: Vec<Element<'a, Message>> = line
                 .iter()
                 .map(|item| {
-                    iced::widget::Row::with_children([
-                        text(item.label.as_str())
-                            .size(dim::font_small())
-                            .color(t.text_tertiary)
-                            .wrapping(text::Wrapping::None)
-                            .into(),
+                    let value = container(
                         text(item.value.as_str())
                             .size(dim::font_small())
                             .color(text_color(item.color))
-                            .wrapping(text::Wrapping::None)
-                            .into(),
-                    ])
-                    .spacing(dim::space_xs())
+                            .wrapping(text::Wrapping::WordOrGlyph),
+                    )
+                    .max_height(small_line() * value_lines(&item.value, field) as f32)
+                    .clip(true);
+                    column![
+                        text(item.label.as_str())
+                            .size(dim::font_small())
+                            .color(t.text_tertiary)
+                            .wrapping(text::Wrapping::None),
+                        value,
+                    ]
+                    .spacing(dim::space_xxs())
                     .width(Length::FillPortion(1))
                     .clip(true)
                     .into()
@@ -2260,36 +2467,43 @@ fn unfolded_view<'a>(table: &'a ui::Table, row: &'a ui::Row) -> Element<'a, Mess
             });
             iced::widget::Row::with_children(cells)
                 .spacing(dim::space_s())
-                .height(Length::Fixed(dim::scaled(20.0)))
+                .height(Length::Fixed(height))
                 .into()
         })
         .collect();
     let actions = table.actions_of(row);
     if !actions.is_empty() {
-        parts.push(
-            iced::widget::Row::with_children(actions.into_iter().map(|action| {
-                action_button(
-                    action.label.as_str(),
-                    action.style,
-                    action.look,
-                    panel_message(Msg::RowAction(
-                        table.id.clone(),
-                        row.key.clone(),
-                        action.id.clone(),
-                    )),
-                )
-            }))
-            .spacing(dim::space_xs())
-            .clip(true)
-            .into(),
-        );
+        parts.push(action_row(table, row, actions));
     }
     container(column(parts).spacing(dim::space_s()))
         .padding([dim::space_s(), dim::space_l()])
         .width(Length::Fill)
-        .height(Length::Fixed(unfolded_height(table, row)))
+        .height(Length::Fixed(unfolded_height(table, row, width)))
         .clip(true)
         .into()
+}
+
+/// The actions of `row` side by side, wrapping onto more lines when the room runs out.
+fn action_row<'a>(
+    table: &'a ui::Table,
+    row: &'a ui::Row,
+    actions: Vec<&'a ui::RowAction>,
+) -> Element<'a, Message> {
+    iced::widget::Row::with_children(actions.into_iter().map(|action| {
+        action_button(
+            action.label.as_str(),
+            action.style,
+            action.look,
+            panel_message(Msg::RowAction(
+                table.id.clone(),
+                row.key.clone(),
+                action.id.clone(),
+            )),
+        )
+    }))
+    .spacing(dim::space_xs())
+    .wrap()
+    .into()
 }
 
 /// The details and actions of the selected row, if it has any.
@@ -2303,23 +2517,7 @@ fn detail_view<'a>(table: &'a ui::Table, row: &'a ui::Row) -> Option<Element<'a,
         parts.push(properties(&row.detail));
     }
     if !actions.is_empty() {
-        parts.push(
-            iced::widget::Row::with_children(actions.into_iter().map(|action| {
-                action_button(
-                    action.label.as_str(),
-                    action.style,
-                    action.look,
-                    panel_message(Msg::RowAction(
-                        table.id.clone(),
-                        row.key.clone(),
-                        action.id.clone(),
-                    )),
-                )
-            }))
-            .spacing(dim::space_xs())
-            .wrap()
-            .into(),
-        );
+        parts.push(action_row(table, row, actions));
     }
     Some(
         overlay::inset(column(parts).spacing(dim::space_s()))

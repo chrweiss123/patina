@@ -58,6 +58,7 @@ rename or delete one (see [Drag and drop](drag-and-drop.md) and the
 | `host-history.json` | state | recently used hosts | `"version": 1` | internal | no | 0.5.0 |
 | `broadcast-history.json` | state | recently broadcast commands | `"version": 1` | internal | no | 0.9.0 |
 | `input-history.json` | state | the history of the input editor | `"version": 1` | internal | no | 0.13.0 |
+| `sidebar-widths.json` | state | the widths you dragged plugin sidebars to, per plugin and sidebar | `"version": 1` | internal | no | 2.3.1 |
 | `recovery.json` | state | windows, tabs, folders and hosts to offer after a crash when restoring the session is off (no output) | `"version": 1` | internal | no | 1.0.0 |
 | `running` | state | the run marker of the Patina that owns the session (removed on a clean exit) | first line `patina-running 1` | internal | no | 1.0.0 |
 | `last-seen-version`, `crash-acknowledged`, `rule-suggestions` | state | one value per line | by name | internal | no | 0.6.0, 0.6.0, 0.11.0 |

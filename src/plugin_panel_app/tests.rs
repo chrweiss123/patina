@@ -690,6 +690,11 @@ pub(crate) fn show_sample_4(app: &mut App, sample: &str) {
     let _ = app.update(panel_message(Msg::Expand("t".into(), "k".into())));
 }
 
+/// The room of the content of the window's plugin sidebar.
+fn width(app: &App) -> f32 {
+    app.plugin_sidebar_body_width(&app.w)
+}
+
 /// Lays out the whole window once.
 fn layout(app: &App, renderer: &iced::Renderer) {
     let mut element = app.view();
@@ -1016,19 +1021,19 @@ fn buttons_flow_side_by_side_and_wrap_only_without_room() {
         .collect();
     assert_eq!(groups, [3, 1, 1]);
     let one = size_in(
-        super::group_view(open, &elements[4..], false),
+        super::group_view(open, &elements[4..], None, 300.0),
         &renderer,
         300.0,
     );
     let three = size_in(
-        super::group_view(open, &elements[..3], false),
+        super::group_view(open, &elements[..3], None, 300.0),
         &renderer,
         300.0,
     );
     assert_eq!(three.height, one.height, "one line");
     assert!(three.width > 2.0 * one.width);
     let narrow = size_in(
-        super::group_view(open, &elements[..3], false),
+        super::group_view(open, &elements[..3], None, 300.0),
         &renderer,
         one.width * 1.5,
     );
@@ -1206,13 +1211,13 @@ fn api_4_rows_unfold_in_place_and_the_table_still_lays_out_only_what_is_in_view(
     let table = &table;
     let height = super::row_height(table);
     assert!(table.tall && height > super::line_height());
-    let unfolded = super::unfolded_height(table, &table.rows[1]);
+    let unfolded = super::unfolded_height(table, &table.rows[1], width(&app));
     let whole = 2_000.0 * height + 2.0 * unfolded;
     for offset in [0, 600, 40_000, 200_000] {
         let _ = app.update(panel_message(Msg::Scrolled("alarms".into(), offset, 700)));
         layout(&app, &renderer);
         let state = &open(&app).tables["alarms"];
-        let (first, last, above, below) = super::window(table, state, height);
+        let (first, last, above, below) = super::window(table, state, height, width(&app));
         assert!(first <= last && last - first < 100, "{first}..{last}");
         let shown: f32 = state.lines[first..last]
             .iter()
@@ -1262,7 +1267,7 @@ fn api_4_a_chosen_row_below_unfolded_rows_is_scrolled_into_view() {
         .unwrap()
         .clone();
     let height = super::row_height(&table);
-    let unfolded = super::unfolded_height(&table, &table.rows[0]);
+    let unfolded = super::unfolded_height(&table, &table.rows[0], width(&app));
     for (key, top) in [
         ("r12", 12.0 * height + 10.0 * unfolded),
         ("r3", 3.0 * height + 3.0 * unfolded),
@@ -1372,8 +1377,8 @@ fn api_4_a_row_with_nothing_to_unfold_any_more_takes_no_room_for_it() {
         .clone();
     let height = super::row_height(&table);
     let state = &open(&app).tables["alarms"];
-    let unfolded = super::unfolded_height(&table, &table.rows[1]);
-    let (first, last, above, below) = super::window(&table, state, height);
+    let unfolded = super::unfolded_height(&table, &table.rows[1], width(&app));
+    let (first, last, above, below) = super::window(&table, state, height, width(&app));
     let shown = state.lines.len() as f32 * height + 9.0 * unfolded;
     let laid: f32 = state.lines[first..last]
         .iter()
@@ -1682,4 +1687,277 @@ fn api_4_answers_copy_open_the_settings_publish_and_place_hosts() {
     answer(&mut app, &json!({"actions": [{"open_settings": {}}]}));
     let dialog = app.settings_dialog.as_ref().expect("the settings are open");
     assert!(dialog.plugins.form.is_some(), "on the plugin's own page");
+}
+
+/// A plugin of API 5 whose sidebar asks for its widths.
+const MANIFEST_5: &str = "api = 5\nname = \"alarms\"\nversion = \"1.0.0\"\nauthor = \"Test\"\ndescription = \"Alarms.\"\nrights = [\"panel\"]\n\n[[panel]]\nid = \"list\"\ntitle = \"Alarms\"\nmin_width = 400\npreferred_width = 560\n\n[[panel]]\nid = \"filters\"\ntitle = \"Filters\"\n";
+
+/// The drag message of the sidebar's handle.
+fn resize(app: &mut App, msg: crate::plugin_sidebar_width::Msg) {
+    let _ = app.update(panel_message(Msg::Resize(msg)));
+}
+
+/// Moves the pointer to where it drags the sidebar to `width` (at the interface scale 100 %).
+fn drag_to(app: &mut App, width: f32) {
+    let right = app.w.window_width - crate::theme::dim::pane_gap();
+    let x = (right - width - crate::plugin_sidebar_width::HANDLE / 2.0).round() as i32;
+    resize(app, crate::plugin_sidebar_width::Msg::Move(x));
+}
+
+#[test]
+fn a_plugin_sidebar_starts_at_its_preferred_width_and_keeps_the_dragged_one() {
+    use crate::plugin_sidebar_width::Msg as Drag;
+    let mut app = app_with(MANIFEST_5);
+    app.w.window_width = 1440.0;
+    // Nothing open: the width of every sidebar.
+    assert_eq!(app.plugin_sidebar_width(&app.w), crate::sidebar::WIDTH);
+    let _ = app.open_plugin_panel("alarms", "list");
+    assert_eq!(app.plugin_sidebar_width(&app.w), 560.0);
+    // Moving without the button down on the handle does nothing.
+    drag_to(&mut app, 700.0);
+    assert_eq!(app.plugin_sidebar_width(&app.w), 560.0);
+    resize(&mut app, Drag::Start);
+    assert!(app.w.plugin_panel.resize.dragging);
+    drag_to(&mut app, 700.0);
+    assert_eq!(app.plugin_sidebar_width(&app.w), 700.0);
+    // Not wider than the window leaves for the terminal, not narrower than its minimum.
+    resize(&mut app, Drag::Move(0));
+    assert_eq!(app.plugin_sidebar_width(&app.w), 1440.0 - 360.0);
+    resize(&mut app, Drag::Move(1430));
+    assert_eq!(app.plugin_sidebar_width(&app.w), 400.0);
+    drag_to(&mut app, 640.0);
+    resize(&mut app, Drag::End);
+    assert!(!app.w.plugin_panel.resize.dragging);
+    drag_to(&mut app, 900.0);
+    assert_eq!(app.plugin_sidebar_width(&app.w), 640.0);
+    assert_eq!(app.sidebar_widths.get("alarms", "list"), Some(640.0));
+    // Per sidebar: the other one has the defaults of older plugins.
+    let _ = app.open_plugin_panel("alarms", "filters");
+    assert_eq!(app.plugin_sidebar_width(&app.w), 340.0);
+    let _ = app.open_plugin_panel("alarms", "list");
+    assert_eq!(app.plugin_sidebar_width(&app.w), 640.0);
+    // A narrower window narrows it; the choice stays.
+    app.w.window_width = 900.0;
+    assert_eq!(app.plugin_sidebar_width(&app.w), 540.0);
+    app.w.window_width = 1440.0;
+    // A double click gives it the preferred width again.
+    resize(&mut app, Drag::Reset);
+    assert_eq!(app.plugin_sidebar_width(&app.w), 560.0);
+    assert_eq!(app.sidebar_widths.get("alarms", "list"), None);
+    // The hover shows the handle.
+    resize(&mut app, Drag::Hover(true));
+    assert!(app.w.plugin_panel.resize.hovered);
+    resize(&mut app, Drag::Hover(false));
+    assert!(!app.w.plugin_panel.resize.hovered);
+}
+
+#[test]
+fn older_plugins_start_at_340_and_can_be_dragged_too() {
+    use crate::plugin_sidebar_width::Msg as Drag;
+    let mut app = app();
+    app.w.window_width = 1440.0;
+    let _ = app.open_plugin_panel("alarms", "list");
+    assert_eq!(app.plugin_sidebar_width(&app.w), 340.0);
+    resize(&mut app, Drag::Start);
+    resize(&mut app, Drag::Move(1430));
+    resize(&mut app, Drag::End);
+    assert_eq!(app.plugin_sidebar_width(&app.w), 280.0);
+    // The window is laid out with the sidebar at that width.
+    layout(&app, &renderer());
+}
+
+/// The bounds of every container, text and scrollable of a laid-out element, but not of what
+/// is inside a scrollable (that may be taller than its view).
+#[derive(Default)]
+struct Bounds {
+    bounds: Vec<iced::Rectangle>,
+    skip: bool,
+}
+
+impl iced::advanced::widget::Operation for Bounds {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+        if !std::mem::take(&mut self.skip) {
+            operate(self);
+        }
+    }
+
+    fn container(&mut self, _id: Option<&iced::advanced::widget::Id>, bounds: iced::Rectangle) {
+        self.bounds.push(bounds);
+    }
+
+    fn text(&mut self, _id: Option<&iced::advanced::widget::Id>, bounds: iced::Rectangle, _: &str) {
+        self.bounds.push(bounds);
+    }
+
+    fn scrollable(
+        &mut self,
+        _id: Option<&iced::advanced::widget::Id>,
+        bounds: iced::Rectangle,
+        _content_bounds: iced::Rectangle,
+        _translation: iced::Vector,
+        _state: &mut dyn iced::advanced::widget::operation::Scrollable,
+    ) {
+        self.bounds.push(bounds);
+        // Its content is the next thing traversed.
+        self.skip = true;
+    }
+}
+
+/// Lays `element` out in `size`: the bounds of what it shows (see [`Bounds`]).
+fn placed(
+    element: &mut iced::Element<'_, crate::Message>,
+    renderer: &iced::Renderer,
+    size: Size,
+) -> Vec<iced::Rectangle> {
+    let mut widgets = WidgetTree::new(&*element);
+    let node =
+        element
+            .as_widget_mut()
+            .layout(&mut widgets, renderer, &Limits::new(Size::ZERO, size));
+    let mut found = Bounds::default();
+    element.as_widget_mut().operate(
+        &mut widgets,
+        iced::advanced::Layout::new(&node),
+        renderer,
+        &mut found,
+    );
+    found.bounds
+}
+
+#[test]
+fn the_body_never_reaches_past_its_bounds_and_under_the_key_hint() {
+    let renderer = renderer();
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    let fields: Vec<Value> = (0..30)
+        .map(|i| json!({"id": format!("f{i}"), "type": "text", "label": "Field"}))
+        .collect();
+    let properties: Vec<Value> = (0..40)
+        .map(|i| json!({"label": format!("Label {i}"), "value": "a value"}))
+        .collect();
+    let mut table = table(200);
+    table["selected"] = json!("r3");
+    for row in table["rows"].as_array_mut().unwrap() {
+        row["detail"] = json!(properties.clone());
+    }
+    let value = json!({"panel": [
+        {"type": "tiles", "items": (0..5).map(|i| json!({"label": format!("L{i}"), "value": "12"})).collect::<Vec<_>>()},
+        {"type": "text", "text": "34 of 1840 · updated 3 s ago", "style": "dim"},
+        {"type": "properties", "items": properties},
+        {"type": "form", "id": "edit", "fields": fields},
+        table,
+        {"type": "button", "id": "a", "label": "Acknowledge all"},
+        {"type": "button", "id": "b", "label": "Escalate"},
+        {"type": "section", "title": "More", "children": [{"type": "text", "text": "Below the table"}]},
+    ]});
+    answer(&mut app, &value);
+    assert!(app.w.plugin_panel.open.as_ref().unwrap().error.is_none());
+    for sidebar in [340.0, 560.0] {
+        for height in [400.0, 900.0] {
+            let width = crate::plugin_sidebar_width::body_width(sidebar);
+            let mut body = super::panel_body(open(&app), None, width, height);
+            let parts = placed(&mut body, &renderer, Size::new(width, height));
+            assert!(parts.len() > 10, "{parts:?}");
+            for part in &parts {
+                assert!(
+                    part.y >= -0.5 && part.y + part.height <= height + 0.5,
+                    "{sidebar}×{height}: {part:?}"
+                );
+                assert!(part.x + part.width <= width + 0.5, "{sidebar}: {part:?}");
+            }
+            // The table keeps room for its rows.
+            let (table, _) = Scrollables::of(
+                &mut super::panel_body(open(&app), None, width, height),
+                &renderer,
+                Limits::new(Size::ZERO, Size::new(width, height)),
+            )
+            .0
+            .get("plugin-panel-table-alarms")
+            .expect("the table");
+            assert!(table > 40.0, "{sidebar}×{height}: {table}");
+        }
+    }
+}
+
+#[test]
+fn columns_take_the_real_width_and_narrow_ones_stay_narrow() {
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree(9));
+    let open = open(&app);
+    let table = open.tree.as_ref().unwrap().table("alarms").unwrap();
+    let widest = &open.tables["alarms"].widest;
+    let narrow = super::column_widths(table, widest, 300.0);
+    let wide = super::column_widths(table, widest, 520.0);
+    let sum = |widths: &super::Widths| widths.px.iter().sum::<f32>();
+    // The room grows with the width, and the rest column takes it.
+    assert!(
+        (sum(&wide) - sum(&narrow) - 220.0).abs() < 0.5,
+        "{narrow:?} {wide:?}"
+    );
+    assert_eq!(wide.px[2], narrow.px[2]);
+    // The column of one-digit numbers is as narrow as its title, below the old 48 px.
+    assert!(
+        wide.px[2] < crate::theme::dim::scaled(48.0),
+        "{:?}",
+        wide.px
+    );
+    assert!(wide.px[2] >= crate::theme::dim::scaled(super::MIN_COLUMN));
+}
+
+#[test]
+fn unfolded_rows_put_labels_above_values_that_wrap_and_actions_wrap() {
+    let mut app = app_with(MANIFEST_4);
+    let _ = app.open_plugin_panel("alarms", "list");
+    let long = "the disk of db-0001.example.com is 97 % full since the backup of the night ran";
+    answer(
+        &mut app,
+        &json!({"panel": [{"type": "table", "id": "t", "expandable": true, "detail_columns": 2,
+        "columns": [{"id": "a", "title": "Host"}],
+        "actions": [
+            {"id": "c", "label": "Connect", "style": "primary"},
+            {"id": "h", "label": "Insert host"},
+            {"id": "m", "label": "Insert message"},
+            {"id": "f", "label": "All fields"},
+        ],
+        "rows": [
+            {"key": "short", "cells": ["a"], "detail": [{"label": "Team", "value": "ops-day"}]},
+            {"key": "long", "cells": ["b"], "detail": [{"label": "Team", "value": "ops-day"}, {"label": "Message", "value": long}]},
+        ]}]}),
+    );
+    let table = open(&app)
+        .tree
+        .as_ref()
+        .unwrap()
+        .table("t")
+        .unwrap()
+        .clone();
+    let line = super::small_line();
+    // One short field: its label, then its value, below each other.
+    let room = super::unfolded_room(500.0);
+    let short = &table.rows[0].detail;
+    let one = super::field_line_height(short, super::field_width(&table, room));
+    assert!((one - (2.0 * line + crate::theme::dim::space_xxs())).abs() < 0.01);
+    // A long value wraps: more lines where the room is narrow, at most VALUE_LINES.
+    let long_row = &table.rows[1];
+    let narrow = super::unfolded_height(&table, long_row, 300.0);
+    let wide = super::unfolded_height(&table, long_row, 1200.0);
+    assert!(narrow > wide, "{narrow} {wide}");
+    assert_eq!(super::value_lines(long, 10.0), super::VALUE_LINES);
+    assert_eq!(super::value_lines("ops-day", 200.0), 1);
+    // The four actions: one line when wide, more when narrow.
+    let labels = ["Connect", "Insert host", "Insert message", "All fields"];
+    assert_eq!(super::button_lines(labels, 1200.0), 1);
+    assert!(super::button_lines(labels, 260.0) >= 2);
+    assert_eq!(super::button_lines([], 260.0), 0);
+    // A single button wider than the room still takes one line.
+    assert_eq!(super::button_lines(["x".repeat(200).as_str()], 100.0), 1);
+    // Laid out, the unfolded row is as high as it says.
+    let renderer = renderer();
+    let size = size_in(
+        super::unfolded_view(&table, long_row, 300.0),
+        &renderer,
+        300.0,
+    );
+    assert!((size.height - narrow).abs() < 0.5, "{size:?} {narrow}");
 }

@@ -104,6 +104,9 @@ pub struct Manifest {
     /// Its sidebars, in the order of the manifest (API 3, `[[panel]]`, with the right
     /// `panel`): an id and a title each, like a command.
     pub panels: Vec<CommandDef>,
+    /// The widths of its sidebars, in the order of `panels` (API 5: `min_width` and
+    /// `preferred_width`; the defaults for older plugins). See [`Manifest::panel_width`].
+    pub panel_widths: Vec<PanelWidth>,
     /// Its context menu entries, in the order of the manifest (API 4, `[[menu]]`).
     pub menus: Vec<MenuDef>,
 }
@@ -154,6 +157,32 @@ pub struct CommandDef {
     pub shortcut: Option<String>,
 }
 
+/// How wide a sidebar of a plugin may be and starts (API 5, unscaled pixels; the user can
+/// drag it wider or narrower between `min` and what the window leaves).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PanelWidth {
+    pub min: u16,
+    pub preferred: u16,
+}
+
+impl PanelWidth {
+    /// The narrowest a plugin may ask for.
+    pub const MIN: u16 = 240;
+    /// The widest a sidebar gets.
+    pub const MAX: u16 = 1600;
+}
+
+impl Default for PanelWidth {
+    /// Older plugins and sidebars without the keys: 340 wide (the width of every sidebar
+    /// before API 5), at least 280.
+    fn default() -> Self {
+        PanelWidth {
+            min: 280,
+            preferred: 340,
+        }
+    }
+}
+
 impl CommandDef {
     pub fn title_in(&self, lang: Lang) -> &str {
         localized(&self.title, self.title_de.as_deref(), lang)
@@ -167,6 +196,15 @@ impl Manifest {
 
     pub fn description_in(&self, lang: Lang) -> &str {
         localized(&self.description, self.description_de.as_deref(), lang)
+    }
+
+    /// The widths of sidebar `id` (the defaults for an unknown one).
+    pub fn panel_width(&self, id: &str) -> PanelWidth {
+        self.panels
+            .iter()
+            .position(|def| def.id == id)
+            .and_then(|at| self.panel_widths.get(at).copied())
+            .unwrap_or_default()
     }
 
     pub fn requests(&self, right: Right) -> bool {
@@ -295,6 +333,9 @@ struct CommandDraft {
     title: Option<String>,
     title_de: Option<String>,
     shortcut: Option<String>,
+    /// `[[panel]]` (API 5): the width keys (an older manifest does not know them, as before).
+    min_width: Option<Value>,
+    preferred_width: Option<Value>,
     seen: BTreeSet<String>,
 }
 
@@ -511,6 +552,23 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
                 if !command.seen.insert(key.clone()) {
                     return Err(ManifestError::Duplicate(number, key));
                 }
+                // API 5 (the top level is read by now): before, the keys are unknown.
+                let api5 = top.iter().any(|(name, value)| {
+                    name == "api" && matches!(value, Value::Int(n) if *n >= 5)
+                });
+                if matches!(section, Section::Panel) && api5 {
+                    match key.as_str() {
+                        "min_width" => {
+                            command.min_width = Some(value);
+                            continue;
+                        }
+                        "preferred_width" => {
+                            command.preferred_width = Some(value);
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
                 let slot = match key.as_str() {
                     "id" => &mut command.id,
                     "title" => &mut command.title,
@@ -570,7 +628,7 @@ pub fn parse(text: &str) -> Result<Manifest, ManifestError> {
         }
     }
     let mut manifest = build(top, commands, network, secret, channels, setting_drafts)?;
-    manifest.panels = panel_defs(&manifest, panels)?;
+    (manifest.panels, manifest.panel_widths) = panel_defs(&manifest, panels)?;
     manifest.menus = menu_defs(&manifest, menus)?;
     Ok(manifest)
 }
@@ -632,11 +690,12 @@ fn menu_defs(manifest: &Manifest, drafts: Vec<TableDraft>) -> Result<Vec<MenuDef
     Ok(menus)
 }
 
-/// The `[[panel]]` tables: API 3 only, and they come with the right `panel`.
+/// The `[[panel]]` tables: API 3 only, and they come with the right `panel`. API 5: their
+/// widths.
 fn panel_defs(
     manifest: &Manifest,
     drafts: Vec<CommandDraft>,
-) -> Result<Vec<CommandDef>, ManifestError> {
+) -> Result<(Vec<CommandDef>, Vec<PanelWidth>), ManifestError> {
     let asks = manifest.rights.contains(&Right::Panel);
     if manifest.api < 3 && (asks || !drafts.is_empty()) {
         return Err(ManifestError::Invalid("api"));
@@ -645,7 +704,9 @@ fn panel_defs(
         return Err(ManifestError::Invalid("panel"));
     }
     let mut panels: Vec<CommandDef> = Vec::with_capacity(drafts.len());
+    let mut widths: Vec<PanelWidth> = Vec::with_capacity(drafts.len());
     for draft in drafts {
+        widths.push(panel_width(draft.min_width, draft.preferred_width)?);
         let id = draft.id.ok_or(ManifestError::Missing("panel.id"))?;
         if !valid_name(&id) || panels.iter().any(|known| known.id == id) {
             return Err(ManifestError::Invalid("panel.id"));
@@ -659,7 +720,19 @@ fn panel_defs(
             shortcut: None,
         });
     }
-    Ok(panels)
+    Ok((panels, widths))
+}
+
+/// The widths of a `[[panel]]` (API 5, read only then): `min_width` 240-1600 (280 without
+/// it), `preferred_width` from `min_width` to 1600 (340 without it, but at least `min_width`).
+fn panel_width(min: Option<Value>, preferred: Option<Value>) -> Result<PanelWidth, ManifestError> {
+    let range = i64::from(PanelWidth::MIN)..=i64::from(PanelWidth::MAX);
+    let min =
+        int_in(min, "panel.min_width", range)?.map_or(PanelWidth::default().min, |n| n as u16);
+    let range = i64::from(min)..=i64::from(PanelWidth::MAX);
+    let preferred = int_in(preferred, "panel.preferred_width", range)?
+        .map_or(PanelWidth::default().preferred.max(min), |n| n as u16);
+    Ok(PanelWidth { min, preferred })
 }
 
 fn take(top: &mut Vec<(String, Value)>, key: &str) -> Option<Value> {
@@ -1330,6 +1403,7 @@ fn build(
         transfer,
         timer_min_interval,
         panels: Vec::new(),
+        panel_widths: Vec::new(),
         menus: Vec::new(),
     })
 }
@@ -1457,6 +1531,72 @@ title_de = "Auswahl an das nächste Pane senden"
         assert_eq!(parse(&many), Err(ManifestError::Invalid("command")));
         let title = GOOD.replace("Send selection\"", &format!("{}\"", "x".repeat(61)));
         assert!(parse(&title).is_err());
+    }
+
+    #[test]
+    fn api_five_reads_the_widths_of_sidebars() {
+        let sidebars = |api: u32, keys: &str| {
+            let head = GOOD
+                .replace("api = 1", &format!("api = {api}"))
+                .replace("\"pane.send\"]", "\"pane.send\", \"panel\"]");
+            format!(
+                "{head}\n[[panel]]\nid = \"alarms\"\ntitle = \"Alarms\"\n{keys}\n[[panel]]\nid = \"filters\"\ntitle = \"Filters\"\n"
+            )
+        };
+        let five = parse(&sidebars(5, "min_width = 400\npreferred_width = 560\n")).unwrap();
+        assert_eq!(
+            five.panel_width("alarms"),
+            PanelWidth {
+                min: 400,
+                preferred: 560
+            }
+        );
+        // Without the keys, and for an id it does not have: the defaults.
+        assert_eq!(five.panel_width("filters"), PanelWidth::default());
+        assert_eq!(five.panel_width("nothing"), PanelWidth::default());
+        assert_eq!(five.panel_widths.len(), five.panels.len());
+        // A minimum above 340 alone is also where it starts.
+        let only_min = parse(&sidebars(5, "min_width = 500\n")).unwrap();
+        assert_eq!(only_min.panel_width("alarms").preferred, 500);
+        // Below the default minimum of 280 it needs its own minimum.
+        let narrow = parse(&sidebars(5, "min_width = 240\npreferred_width = 260\n")).unwrap();
+        assert_eq!(narrow.panel_width("alarms").preferred, 260);
+        // The limits: min 240-1600, preferred min-1600, whole numbers.
+        for (keys, key) in [
+            ("min_width = 239\n", "panel.min_width"),
+            ("min_width = 1601\n", "panel.min_width"),
+            ("min_width = \"wide\"\n", "panel.min_width"),
+            ("preferred_width = 1601\n", "panel.preferred_width"),
+            ("preferred_width = 260\n", "panel.preferred_width"),
+            (
+                "min_width = 600\npreferred_width = 500\n",
+                "panel.preferred_width",
+            ),
+        ] {
+            assert_eq!(
+                parse(&sidebars(5, keys)),
+                Err(ManifestError::Invalid(key)),
+                "{keys}"
+            );
+        }
+        assert!(parse(&sidebars(5, "min_width = 240\npreferred_width = 1600\n")).is_ok());
+        let twice = sidebars(5, "min_width = 300\nmin_width = 300\n");
+        assert!(matches!(parse(&twice), Err(ManifestError::Duplicate(_, _))));
+        // API 3 and 4 do not know the keys: an unknown entry, exactly as before.
+        for api in [3, 4] {
+            let older = sidebars(api, "min_width = 400\n");
+            assert_eq!(
+                parse(&older),
+                Err(ManifestError::Unknown(19, "min_width".to_owned())),
+                "api {api}"
+            );
+            let older = sidebars(api, "preferred_width = 400\n");
+            assert!(
+                matches!(parse(&older), Err(ManifestError::Unknown(_, key)) if key == "preferred_width")
+            );
+            let plain = parse(&sidebars(api, "")).unwrap();
+            assert_eq!(plain.panel_width("alarms"), PanelWidth::default());
+        }
     }
 
     #[test]
