@@ -49,7 +49,7 @@ on = "host"
 id = "alarms"
 title = "Alarms"
 title_de = "Alarme"
-min_width = 360
+min_width = 300
 preferred_width = 520
 
 [[panel]]
