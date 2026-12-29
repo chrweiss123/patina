@@ -796,7 +796,7 @@ fn run_puts_the_values_into_the_environment_literally_without_a_shell() {
     let env = vec![
         ("V_ONE".to_owned(), name("one")),
         ("V_TWO".to_owned(), name("two")),
-        ("V_AGAIN".to_owned(), name("ONE")),
+        ("V_AGAIN".to_owned(), name("one")),
     ];
     let mut output = None;
     let mut err = Vec::new();

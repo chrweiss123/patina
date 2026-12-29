@@ -158,8 +158,13 @@ fn parse_run(args: &[OsString]) -> Result<Cli, String> {
     }
     let mut names: Vec<&SecretName> = Vec::new();
     for (_, name) in &env {
-        if !names.iter().any(|known| known.same_ignoring_case(name)) {
-            names.push(name);
+        match names.iter().find(|known| known.same_ignoring_case(name)) {
+            // Names are exact; a vault never holds two that differ only in case.
+            Some(known) if *known != name => {
+                return Err(format!("{known} and {name} differ only in case"));
+            }
+            Some(_) => {}
+            None => names.push(name),
         }
     }
     if names.len() > MAX_NAMES {
@@ -303,7 +308,7 @@ impl Client {
     ) -> i32 {
         let mut names: Vec<SecretName> = Vec::new();
         for (_, name) in env {
-            if !names.iter().any(|known| known.same_ignoring_case(name)) {
+            if !names.contains(name) {
                 names.push(name.clone());
             }
         }
@@ -317,10 +322,7 @@ impl Client {
         let mut command = Command::new(program);
         command.args(args);
         for (var, name) in env {
-            let Some(index) = names
-                .iter()
-                .position(|known| known.same_ignoring_case(name))
-            else {
+            let Some(index) = names.iter().position(|known| known == name) else {
                 return exit::FAILED;
             };
             let value = &values[index];
@@ -427,7 +429,7 @@ mod tests {
                 "--env",
                 "PGPASSWORD=secret:db.pw",
                 "--env",
-                "TOKEN=secret:DB.PW",
+                "TOKEN=secret:db.pw",
                 "--",
                 "psql",
                 "-h",
@@ -437,7 +439,7 @@ mod tests {
             Ok(Cli::Run {
                 env: vec![
                     ("PGPASSWORD".into(), name("db.pw")),
-                    ("TOKEN".into(), name("DB.PW"))
+                    ("TOKEN".into(), name("db.pw"))
                 ],
                 program: "psql".into(),
                 args: args(&["-h", "db.example.com", "--"]),
@@ -464,6 +466,15 @@ mod tests {
                 "A=secret:x",
                 "--env",
                 "A=secret:y",
+                "--",
+                "true",
+            ],
+            &[
+                "run",
+                "--env",
+                "A=secret:db.pw",
+                "--env",
+                "B=secret:DB.PW",
                 "--",
                 "true",
             ],
