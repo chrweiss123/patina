@@ -66,7 +66,11 @@ else (possibly the relay's operator) made admin. Each row shows the device's nam
 - **not confirmed**: nobody you trust has checked it. There is no button: pair with it first
   (8 digits), or ask somebody who paired with it to confirm it.
 
-Before you click, check:
+**Confirm device** first asks again and shows the fingerprint. Confirming hands the device the
+keys of this folder and of its subfolders that you manage, and the log records that you
+confirmed it (other members, and the relay, see that).
+
+Before you confirm, check:
 
 - that you expect this device. The name was given at approval and proves nothing;
 - the **fingerprint**: ask its owner to read it from their screen (Settings → Remote access →
