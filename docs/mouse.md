@@ -44,11 +44,14 @@
   `terminal.link_modifier` (Settings → Terminal → "Open links with") makes it
   Ctrl+Shift+click or switches the click off ([Configuration](configuration.md)).
 - **What asks first.** `http`, `https`, `ftp` and `mailto` open directly unless Patina has a
-  reason to ask (below). A `mailto:` link may only hold addresses, a subject and a body, so
-  no `cc`/`bcc` can be slipped in. `file://` links (only with an empty host, `localhost` or
-  this computer's name) always ask, showing the path, and only open from a local pane, never
-  from an ssh, tmux, mosh, serial or host pane. Any other scheme a program sends (`ssh:`,
-  `vscode:`, …) asks and shows the whole target. `javascript:`, `data:` and `vbscript:` are
+  reason to ask (below). A `mailto:` link may only hold plain addresses (no `%` escapes), a
+  subject and a body, so no `cc`/`bcc` can be slipped in. `file://` links (only with an empty
+  host, `localhost` or this computer's name) always ask, showing the path, and only open from
+  a local pane, never from an ssh, tmux, mosh, serial or host pane; programs (execute bit) and
+  types their program would run (`.desktop`, `.exe`, `.jar`, `.bat`, `.cmd`, `.com`, `.msi`,
+  `.ps1`, `.sh`, `.AppImage`, `.run`, `.flatpakref`) are never opened, also behind a `?` or
+  `#`. Any other scheme a program sends (`ssh:`, `vscode:`, …) asks and shows the whole
+  target; one that starts like an option (`ssh://-o…`) is refused. `javascript:`, `data:` and `vbscript:` are
   never opened. An address with a user name in front of the host or with a non-ASCII host
   asks first, as program links do. Hidden text (SGR 8, or text in its own background
   colour) ends an address, so what opens is what is shown.
