@@ -39,6 +39,9 @@ pub trait Transport {
 
 /// How long one job (a sync or an action with its syncs) may take in all.
 pub const JOB_DEADLINE: Duration = Duration::from_secs(60);
+/// The same for a sharing job, which also lists and downloads the shared objects (each up to
+/// 100 KiB; only complete fetches are cached, so a first fetch needs the time in one go).
+pub const SHARE_JOB_DEADLINE: Duration = Duration::from_secs(300);
 /// The most log bytes one job fetches (the relay's whole log may be 256 MiB; a first sync of a
 /// big team fits, and the cache spares fetching it again).
 pub const JOB_LOG_BYTES: u64 = 64 * 1024 * 1024;
@@ -46,7 +49,7 @@ pub const JOB_LOG_BYTES: u64 = 64 * 1024 * 1024;
 /// Which limit of a job was hit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Limit {
-    /// [`JOB_DEADLINE`] passed.
+    /// [`JOB_DEADLINE`] (or [`SHARE_JOB_DEADLINE`]) passed.
     Deadline,
     /// More than [`JOB_LOG_BYTES`] of log came.
     LogBytes,
@@ -83,8 +86,8 @@ impl Bounded {
     fn stop(&mut self, limit: Limit) -> LinkError {
         self.hit.set(Some(limit));
         LinkError::Io(match limit {
-            Limit::Deadline => "job deadline passed".into(),
-            Limit::LogBytes => "too much log".into(),
+            Limit::Deadline => "stopped at the job's time limit".into(),
+            Limit::LogBytes => "stopped: too much management log at once".into(),
         })
     }
 }

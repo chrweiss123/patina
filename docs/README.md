@@ -38,6 +38,7 @@ for writing plugins.
 - [Live sharing, security status, emergency stop](sharing.md): share a pane with devices or a guest, allow typing, the status of every connection, end everything at once
 - [Relay (patina-relay)](relay.md): run your own relay for remote access and live sharing; what its operator can see
 - [Relay management](relay-management.md): approve devices, roles, features and the verified log of your own relay
+- [Sharing over a relay](relay-sharing.md): end-to-end encrypted folders with snippets and runbooks on your relay, rights and keys
 - [Shared ssh connections](ssh-sharing.md): one login per host for all its panes
 - [Password filler](password-filler.md): saved passwords from the system keyring at a password prompt, inserted on request
 - [tmux](tmux.md): tmux windows on an SSH host as tabs, tmux panes as panes

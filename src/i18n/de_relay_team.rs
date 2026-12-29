@@ -30,8 +30,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     // Job limits, log quota, forwarding off, removing a member
     (
-        "The relay did not finish within {seconds} seconds, so Patina stopped. Nothing unverified was used; try again later.",
-        "Das Relay ist nicht innerhalb von {seconds} Sekunden fertig geworden, deshalb hat Patina abgebrochen. Nichts Ungeprüftes wurde übernommen; bitte später noch einmal versuchen.",
+        "The relay did not finish in time, so Patina stopped. Nothing unverified was used; try again later.",
+        "Das Relay ist nicht rechtzeitig fertig geworden, deshalb hat Patina abgebrochen. Nichts Ungeprüftes wurde übernommen; bitte später noch einmal versuchen.",
     ),
     (
         "The relay sent more than {mib} MiB of management log at once, so Patina stopped. Nothing of it was used; try again later or ask the relay's operator.",

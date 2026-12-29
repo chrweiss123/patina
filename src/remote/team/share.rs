@@ -1,0 +1,1046 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Sharing over a relay (the team library source "Relay"): folders, rights, folder keys and
+//! the end-to-end encrypted objects, on top of the verified team log of `ledger.rs`.
+//!
+//! - **Folders** are created with a fresh folder key (epoch 0) and their name sealed with it
+//!   (`seal_name`); the key is then wrapped for every current reader with a published storage
+//!   key (`FolderKey` entries), this device first.
+//! - **New readers** get the key (and the older epochs' keys this device holds, so they can
+//!   read older objects) when somebody who manages the folder syncs or changes rights —
+//!   `State::missing_keys`, which never lists Admins made by an admin code: for them a person
+//!   clicks "Give folder key" ([`Op::GiveKey`]).
+//! - **Rekey**: when a reader that held the key lost READ, the log marks the folder; a writer
+//!   who manages it makes a new key (epoch + 1) for the remaining readers before it writes.
+//! - **Objects** are sealed with the current epoch's key (`Envelope::seal`); every received
+//!   envelope passes `State::check_envelope` before `Envelope::open`. A `Conflict` never
+//!   overwrites: this device's version is stored as a new object "<name> (conflict …)".
+//! - Unwrapped folder keys live in memory only ([`Keys`]); the storage key's seed stays in the
+//!   keyring (`keys.rs`); envelopes are cached as received ([`super::cache`]).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
+
+use patina_link::kem::KemSecretKey;
+use patina_link::team::crypto::{self, Envelope, FolderKey, Kind, Plaintext};
+use patina_link::team::wire::{Membership, ObjectInfo, Reply, ReplyError, Request};
+use patina_link::team::{
+    valid_name, Action, ApplyContext, Features, FolderId, MemberId, ObjectId, Proposal, Rights,
+    Role, State, Status, TeamError,
+};
+use zeroize::Zeroizing;
+
+use super::cache::{self, Objects};
+use super::ledger::{self, Context, Problem, Slot};
+use super::transport::Transport;
+use crate::i18n::{fill, tr};
+use crate::remote::paths::client::LinkError;
+
+/// The unwrapped folder keys of one relay, per (folder, epoch): in memory only.
+pub type Keys = BTreeMap<(FolderId, u32), FolderKey>;
+
+/// The most list pages fetched per folder (2048 objects each).
+const MAX_LIST_PAGES: usize = 16;
+
+/// A body that is never printed by `Debug`.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Body(pub Zeroizing<Vec<u8>>);
+
+impl std::fmt::Debug for Body {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Body({} bytes)", self.0.len())
+    }
+}
+
+/// What a sharing job does (after syncing the log).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Op {
+    /// Only sync: the log, the keys for new readers, the objects.
+    Sync,
+    /// A root folder (`parent: None`, Admins) or a subfolder (MANAGE on the parent).
+    CreateFolder {
+        parent: Option<FolderId>,
+        name: String,
+    },
+    /// Sets (`None`: back to inheriting) a member's rights on a folder.
+    Rights {
+        folder: FolderId,
+        member: MemberId,
+        rights: Option<Rights>,
+    },
+    /// Wraps the folder's keys for an Admin made by an admin code (an explicit click).
+    GiveKey { folder: FolderId, member: MemberId },
+    /// Stores an object: new (`base: None`) or a new version of `(object, version)`.
+    Put {
+        folder: FolderId,
+        base: Option<(ObjectId, u64)>,
+        kind: Kind,
+        name: String,
+        body: Body,
+    },
+    /// Deletes an object if it still has `base_version`.
+    Delete {
+        folder: FolderId,
+        object: ObjectId,
+        base_version: u64,
+    },
+}
+
+/// Why a sharing step failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShareError {
+    /// The log, the connection or the relay (see [`Problem`]).
+    Team(Problem),
+    /// This device holds no key for the folder (yet).
+    NoKey,
+    /// The folder waits for a new key and this device does not manage it.
+    NeedsManager,
+    /// Encrypting failed (no randomness, a name or body over the limits).
+    Crypto,
+    /// A folder name that is not one.
+    BadName,
+    /// This device is no Active member with sharing at the relay.
+    NoSharing,
+    /// The object changed meanwhile (a delete of an older version).
+    Changed,
+}
+
+impl From<Problem> for ShareError {
+    fn from(p: Problem) -> Self {
+        ShareError::Team(p)
+    }
+}
+
+impl From<LinkError> for ShareError {
+    fn from(e: LinkError) -> Self {
+        ShareError::Team(Problem::Link(e))
+    }
+}
+
+impl ShareError {
+    /// For the page (translated).
+    pub fn message(&self) -> String {
+        match self {
+            ShareError::Team(Problem::Refused(ReplyError::TooLarge)) => {
+                tr("Too large for the relay.").to_owned()
+            }
+            ShareError::Team(Problem::Refused(ReplyError::QuotaExceeded)) => {
+                tr("The relay's storage is full.").to_owned()
+            }
+            ShareError::Team(p) => p.message(),
+            ShareError::NoKey => tr("This device has no key for this folder yet: somebody who manages the folder has to sync once to hand it over.").to_owned(),
+            ShareError::NeedsManager => tr("A member lost access to this folder: somebody who manages it has to renew its key before anything can be written.").to_owned(),
+            ShareError::Crypto => tr("Encrypting failed (too large?).").to_owned(),
+            ShareError::BadName => tr("A name has 1 to 64 characters and no control characters.").to_owned(),
+            ShareError::NoSharing => tr("This device is no active member with sharing at this relay.").to_owned(),
+            ShareError::Changed => tr("It was changed by somebody else meanwhile and was not deleted; look at the new version first.").to_owned(),
+        }
+    }
+}
+
+type Result<T> = std::result::Result<T, ShareError>;
+
+/// The sync status of a folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncStatus {
+    InSync,
+    /// The last sync brought this many new, changed or removed objects.
+    Changes(usize),
+    /// This device stored a conflict copy here (since the last sync by hand).
+    Conflict,
+    /// This device may read but holds no key of the current epoch yet.
+    WaitingForKey,
+    NoAccess,
+}
+
+impl SyncStatus {
+    pub fn label(self) -> String {
+        match self {
+            SyncStatus::InSync => tr("In sync").to_owned(),
+            SyncStatus::Changes(n) => crate::i18n::count_text(n, "1 change", "{count} changes"),
+            SyncStatus::Conflict => tr("Conflict copy made").to_owned(),
+            SyncStatus::WaitingForKey => tr("Waiting for the key").to_owned(),
+            SyncStatus::NoAccess => tr("No access").to_owned(),
+        }
+    }
+}
+
+/// A folder as the library shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderView {
+    pub id: FolderId,
+    pub parent: Option<FolderId>,
+    pub depth: usize,
+    /// `None`: this device holds no key to open the name.
+    pub name: Option<String>,
+    /// This device's effective rights.
+    pub rights: Rights,
+    pub status: SyncStatus,
+}
+
+/// What an object holds, as far as this device can tell.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Content {
+    Open {
+        kind: Kind,
+        name: String,
+        body: Body,
+    },
+    /// The writer no longer may write here (or never held the key): not opened.
+    Unverified,
+    /// No key for the object's epoch.
+    NoKey,
+}
+
+impl std::fmt::Debug for Content {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Content::Open { kind, name, body } => write!(f, "Open({kind:?}, {name:?}, {body:?})"),
+            Content::Unverified => f.write_str("Unverified"),
+            Content::NoKey => f.write_str("NoKey"),
+        }
+    }
+}
+
+/// An object as the library shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemView {
+    pub folder: FolderId,
+    pub object: ObjectId,
+    pub version: u64,
+    pub content: Content,
+}
+
+/// One relay's shared folders and objects.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Library {
+    /// Depth-first, siblings by name.
+    pub folders: Vec<FolderView>,
+    pub items: Vec<ItemView>,
+    /// This device is an Admin (may create root folders).
+    pub admin: bool,
+}
+
+/// What a finished job hands back (beside the slot).
+#[derive(Debug, Default)]
+pub struct Done {
+    pub keys: Keys,
+    pub library: Option<Library>,
+    /// The outcome for the user: text, error.
+    pub notice: Option<(String, bool)>,
+    /// A conflict copy was stored in this folder.
+    pub conflict: Option<FolderId>,
+}
+
+/// A sharing job: the operation, the keys known so far, where the result goes.
+#[derive(Clone)]
+pub struct Work {
+    pub op: Op,
+    pub keys: Keys,
+    pub out: Arc<Mutex<Option<Done>>>,
+}
+
+impl std::fmt::Debug for Work {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Work")
+            .field("op", &self.op)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for Work {
+    fn eq(&self, other: &Self) -> bool {
+        self.op == other.op && Arc::ptr_eq(&self.out, &other.out)
+    }
+}
+
+/// Everything a step needs.
+struct Run<'a, 'b> {
+    slot: &'a mut Slot,
+    link: &'a mut dyn Transport,
+    ctx: &'a Context<'b>,
+    keys: Keys,
+    storage: KemSecretKey,
+}
+
+fn me(ctx: &Context) -> MemberId {
+    MemberId(ctx.access_key.verifier())
+}
+
+impl Run<'_, '_> {
+    fn state(&self) -> Result<&State> {
+        self.slot
+            .ledger
+            .as_ref()
+            .map(|l| l.state())
+            .ok_or(ShareError::Team(Problem::Protocol))
+    }
+
+    fn me(&self) -> MemberId {
+        me(self.ctx)
+    }
+
+    fn act(&mut self, action: Action) -> Result<()> {
+        ledger::act(self.slot, self.link, self.ctx, action, None)?;
+        Ok(())
+    }
+
+    /// Appends `action` only while `still` holds for the verified state it is signed on (a
+    /// `Stale` answer means: sync, look again, sign again); `Ok(false)` when it no longer
+    /// holds — somebody else got there first.
+    fn act_if(&mut self, action: Action, still: impl Fn(&State) -> bool) -> Result<bool> {
+        for _ in 0..ledger::MAX_TRIES {
+            ledger::refresh(self.slot, self.link, self.ctx)?;
+            let state = self.state()?;
+            if !still(state) {
+                return Ok(false);
+            }
+            let proposal = Proposal::sign_as_actor(
+                self.ctx.access_key,
+                state.relay_fp(),
+                state.next_seq(),
+                state.head(),
+                self.ctx.now,
+                action.clone(),
+            )
+            .map_err(|_| ShareError::Team(Problem::Protocol))?;
+            state
+                .check(&proposal, ApplyContext::default())
+                .map_err(|e| ShareError::Team(Problem::Rule(e)))?;
+            match self.ask(&Request::Append {
+                proposal,
+                admin_code: None,
+            })? {
+                Reply::Appended { .. } => {
+                    ledger::refresh(self.slot, self.link, self.ctx)?;
+                    return Ok(true);
+                }
+                Reply::Error(ReplyError::Stale { .. }) => continue,
+                Reply::Error(e) => return Err(ShareError::Team(Problem::Refused(e))),
+                _ => return Err(ShareError::Team(Problem::Protocol)),
+            }
+        }
+        Err(ShareError::Team(Problem::Stale))
+    }
+
+    fn ask(&mut self, request: &Request) -> Result<Reply> {
+        Ok(self.link.request(request)?)
+    }
+
+    /// The folder key of `epoch`, unwrapped once and then kept in memory.
+    fn key(&mut self, folder: &FolderId, epoch: u32) -> Option<FolderKey> {
+        if let Some(k) = self.keys.get(&(*folder, epoch)) {
+            return Some(k.clone());
+        }
+        let state = self.slot.ledger.as_ref()?.state();
+        let me = me(self.ctx);
+        let wrapped = state.wrapped_key(folder, epoch, &me)?;
+        let key =
+            crypto::unwrap_folder_key(wrapped, &self.storage, state.relay_fp(), folder, epoch, &me)
+                .ok()?;
+        self.keys.insert((*folder, epoch), key.clone());
+        Some(key)
+    }
+
+    /// Wraps the key of `epoch` for `member` and appends it.
+    fn give(&mut self, folder: FolderId, epoch: u32, member: MemberId) -> Result<()> {
+        let key = self.key(&folder, epoch).ok_or(ShareError::NoKey)?;
+        self.give_key(&key, folder, epoch, member)
+    }
+
+    fn give_key(
+        &mut self,
+        key: &FolderKey,
+        folder: FolderId,
+        epoch: u32,
+        member: MemberId,
+    ) -> Result<()> {
+        let action = self.wrap(key, folder, epoch, member)?;
+        // Another manager may have handed it over meanwhile: then nothing is left to do.
+        self.act_if(action, |s| s.wrapped_key(&folder, epoch, &member).is_none())?;
+        Ok(())
+    }
+
+    /// The `FolderKey` action of `key` for `member`.
+    fn wrap(
+        &self,
+        key: &FolderKey,
+        folder: FolderId,
+        epoch: u32,
+        member: MemberId,
+    ) -> Result<Action> {
+        let state = self.state()?;
+        let public = state
+            .storage_key_of(&member)
+            .ok_or(ShareError::Team(Problem::Rule(TeamError::BadRecipient)))?
+            .clone();
+        let wrapped =
+            crypto::wrap_folder_key(key, &public, state.relay_fp(), &folder, epoch, &member)
+                .map_err(|_| ShareError::Crypto)?;
+        Ok(Action::FolderKey {
+            folder,
+            epoch,
+            recipient: member,
+            wrapped,
+        })
+    }
+
+    /// Hands the current key (and the older ones this device holds) to `member`.
+    fn give_all(&mut self, folder: FolderId, member: MemberId) -> Result<()> {
+        let state = self.state()?;
+        let current = state.current_epoch(&folder).ok_or(ShareError::NoKey)?;
+        let mine = state.epochs_of(&folder, &self.me());
+        let theirs = state.epochs_of(&folder, &member);
+        let mut epochs: Vec<u32> = mine.difference(&theirs).copied().collect();
+        // The current epoch first: that is the one that counts.
+        epochs.sort_by_key(|e| (*e != current, std::cmp::Reverse(*e)));
+        for epoch in epochs {
+            self.give(folder, epoch, member)?;
+        }
+        Ok(())
+    }
+
+    /// Hands the folder's keys to every reader still without one (never to Admins made by an
+    /// admin code; this device included when it lacks one), where this device manages.
+    fn wrap_missing(&mut self, folder: FolderId) -> Result<()> {
+        let state = self.state()?;
+        let me = self.me();
+        if !state
+            .effective_rights(&me, &folder)
+            .contains(Rights::MANAGE)
+            || state.needs_rekey(&folder)
+        {
+            return Ok(());
+        }
+        let Some(epoch) = state.current_epoch(&folder) else {
+            return Ok(());
+        };
+        if state.wrapped_key(&folder, epoch, &me).is_none() {
+            return Ok(());
+        }
+        let missing = state.missing_keys(&folder);
+        for member in missing {
+            self.give_all(folder, member)?;
+        }
+        Ok(())
+    }
+
+    /// A new key (epoch + 1) for the remaining readers: this device first, then every reader
+    /// with a storage key — never Admins made by an admin code (also not when they held the
+    /// old key: a person gives it to them again with "Give folder key").
+    fn rekey(&mut self, folder: FolderId) -> Result<()> {
+        let state = self.state()?;
+        let me = self.me();
+        let old = state.current_epoch(&folder).ok_or(ShareError::NoKey)?;
+        let new = old + 1;
+        let mut readers: Vec<MemberId> = state
+            .readers_of(&folder)
+            .into_iter()
+            .filter(|m| {
+                state.member(m).is_some_and(|member| {
+                    member.storage_key.is_some() && (member.admin_by_code.is_none() || *m == me)
+                })
+            })
+            .collect();
+        readers.sort_by_key(|m| *m != me);
+        let key = FolderKey::generate().map_err(|_| ShareError::Crypto)?;
+        let mut readers = readers.into_iter();
+        let Some(first) = readers.next() else {
+            return Ok(());
+        };
+        // The entry that starts the epoch goes in only on a log still at the old epoch: when
+        // another manager rekeyed meanwhile, theirs counts (two keys for one epoch would
+        // split the folder). The key is kept only once its epoch is in the log.
+        let start = self.wrap(&key, folder, new, first)?;
+        if !self.act_if(start, |s| s.current_epoch(&folder) == Some(old))? {
+            return Ok(());
+        }
+        self.keys.insert((folder, new), key.clone());
+        for member in readers {
+            self.give_key(&key, folder, new, member)?;
+        }
+        Ok(())
+    }
+
+    /// Rekeys every folder of the subtree that waits for it and that this device manages,
+    /// then hands out missing keys there.
+    fn tidy(&mut self, folder: FolderId) -> Result<()> {
+        let state = self.state()?;
+        let me = self.me();
+        let mut all = vec![folder];
+        all.extend(state.subtree(&folder).into_iter().filter(|f| *f != folder));
+        for f in all {
+            let state = self.state()?;
+            if !state.effective_rights(&me, &f).contains(Rights::MANAGE) {
+                continue;
+            }
+            if state.needs_rekey(&f) {
+                self.rekey(f)?;
+            }
+            self.wrap_missing(f)?;
+        }
+        Ok(())
+    }
+
+    fn create_folder(&mut self, parent: Option<FolderId>, name: &str) -> Result<FolderId> {
+        let name = name.trim();
+        if !valid_name(name) {
+            return Err(ShareError::BadName);
+        }
+        let id = *patina_relay::codes::random::<16>();
+        let key = FolderKey::generate().map_err(|_| ShareError::Crypto)?;
+        let name_sealed = crypto::seal_name(&key, &id, 0, name).map_err(|_| ShareError::Crypto)?;
+        self.act(Action::Folder {
+            id,
+            parent,
+            epoch: 0,
+            name_sealed,
+        })?;
+        self.keys.insert((id, 0), key);
+        let me = self.me();
+        self.give(id, 0, me)?;
+        self.wrap_missing(id)?;
+        Ok(id)
+    }
+
+    /// Stores an object; on `Conflict` this device's version goes in as a new object.
+    /// Returns the name it was stored under and whether that is a conflict copy.
+    fn put(
+        &mut self,
+        folder: FolderId,
+        base: Option<(ObjectId, u64)>,
+        plaintext: Plaintext,
+    ) -> Result<(String, bool)> {
+        match self.put_once(folder, base, &plaintext)? {
+            None => Ok((plaintext.name, false)),
+            Some(_) => {
+                let name = conflict_name(&plaintext.name, self.ctx.now);
+                let copy = Plaintext {
+                    kind: plaintext.kind,
+                    body: renamed_body(plaintext.kind, &plaintext.body, &name),
+                    name: name.clone(),
+                };
+                match self.put_once(folder, None, &copy)? {
+                    None => Ok((name, true)),
+                    Some(_) => Err(ShareError::Team(Problem::Protocol)),
+                }
+            }
+        }
+    }
+
+    /// One `Put` (a rekey first when the folder waits for one); `Some(current)` on conflict.
+    fn put_once(
+        &mut self,
+        folder: FolderId,
+        base: Option<(ObjectId, u64)>,
+        plaintext: &Plaintext,
+    ) -> Result<Option<u64>> {
+        let me = self.me();
+        for _ in 0..ledger::MAX_TRIES {
+            let state = self.state()?;
+            if state.needs_rekey(&folder) {
+                if !state
+                    .effective_rights(&me, &folder)
+                    .contains(Rights::MANAGE)
+                {
+                    return Err(ShareError::NeedsManager);
+                }
+                self.rekey(folder)?;
+                continue;
+            }
+            let epoch = state.current_epoch(&folder).ok_or(ShareError::NoKey)?;
+            state
+                .may_write(&me, &folder, epoch)
+                .map_err(|e| ShareError::Team(Problem::Rule(e)))?;
+            let relay_fp = *state.relay_fp();
+            let key = self.key(&folder, epoch).ok_or(ShareError::NoKey)?;
+            let (object, base_version) = match base {
+                Some(b) => b,
+                None => (*patina_relay::codes::random::<16>(), 0),
+            };
+            let envelope = Envelope::seal(
+                self.ctx.access_key,
+                &key,
+                &relay_fp,
+                folder,
+                object,
+                base_version + 1,
+                epoch,
+                plaintext,
+            )
+            .map_err(|_| ShareError::Crypto)?;
+            match self.ask(&Request::Put {
+                envelope,
+                base_version,
+            })? {
+                Reply::Stored { .. } => return Ok(None),
+                Reply::Error(ReplyError::Conflict { current_version }) => {
+                    return Ok(Some(current_version))
+                }
+                // Somebody changed the folder's key or rights meanwhile: sync, then again.
+                Reply::Error(ReplyError::NeedsRekey)
+                | Reply::Error(ReplyError::Rejected(TeamError::BadEpoch)) => {
+                    ledger::refresh(self.slot, self.link, self.ctx)?;
+                }
+                Reply::Error(e) => return Err(ShareError::Team(Problem::Refused(e))),
+                _ => return Err(ShareError::Team(Problem::Protocol)),
+            }
+        }
+        Err(ShareError::Team(Problem::Stale))
+    }
+
+    /// Deletes an object; `false` when it changed meanwhile (nothing deleted).
+    fn delete(&mut self, folder: FolderId, object: ObjectId, base_version: u64) -> Result<bool> {
+        match self.ask(&Request::Delete {
+            folder,
+            object,
+            base_version,
+        })? {
+            Reply::Deleted | Reply::Error(ReplyError::NotFound) => Ok(true),
+            Reply::Error(ReplyError::Conflict { .. }) => Ok(false),
+            Reply::Error(e) => Err(ShareError::Team(Problem::Refused(e))),
+            _ => Err(ShareError::Team(Problem::Protocol)),
+        }
+    }
+
+    /// Every object of a folder the relay lists (paged).
+    fn list(&mut self, folder: FolderId) -> Result<Vec<ObjectInfo>> {
+        let mut all = Vec::new();
+        let mut after = None;
+        for _ in 0..MAX_LIST_PAGES {
+            match self.ask(&Request::List { folder, after })? {
+                Reply::Objects { items, more } => {
+                    after = items.last().map(|i| i.object);
+                    all.extend(items);
+                    if !more || after.is_none() {
+                        return Ok(all);
+                    }
+                }
+                Reply::Error(e) => return Err(ShareError::Team(Problem::Refused(e))),
+                _ => return Err(ShareError::Team(Problem::Protocol)),
+            }
+        }
+        Ok(all)
+    }
+
+    /// Brings the cache up to date with what the relay holds; per folder the number of
+    /// changes it found.
+    fn fetch(&mut self, objects: &mut Objects) -> Result<BTreeMap<FolderId, usize>> {
+        let state = self.state()?;
+        let me = self.me();
+        let folders: Vec<FolderId> = state.folders().keys().copied().collect();
+        let readable: BTreeSet<FolderId> = folders
+            .iter()
+            .filter(|f| state.may_read(&me, f).is_ok())
+            .copied()
+            .collect();
+        objects.retain_folders(|f| readable.contains(f));
+        let mut changes = BTreeMap::new();
+        for folder in readable {
+            let listed = self.list(folder)?;
+            let ids: BTreeSet<ObjectId> = listed.iter().map(|i| i.object).collect();
+            let before = objects.of(&folder).count();
+            objects
+                .map
+                .retain(|(f, o), _| *f != folder || ids.contains(o));
+            let mut n = before - objects.of(&folder).count();
+            for info in listed {
+                if objects.version(&folder, &info.object) == Some(info.version) {
+                    continue;
+                }
+                match self.ask(&Request::Get {
+                    folder,
+                    object: info.object,
+                })? {
+                    Reply::Object(env) if env.folder == folder && env.object == info.object => {
+                        objects.insert(env);
+                        n += 1;
+                    }
+                    Reply::Error(ReplyError::NotFound) => {}
+                    Reply::Error(e) => return Err(ShareError::Team(Problem::Refused(e))),
+                    _ => return Err(ShareError::Team(Problem::Protocol)),
+                }
+            }
+            changes.insert(folder, n);
+        }
+        Ok(changes)
+    }
+
+    /// The library as this device sees it (opens what it may).
+    fn view(&mut self, objects: &Objects, changes: &BTreeMap<FolderId, usize>) -> Library {
+        let Ok(state) = self.state() else {
+            return Library::default();
+        };
+        let state = state.clone();
+        let me = self.me();
+        let mut items = Vec::new();
+        for env in objects.map.values() {
+            let content = match state.check_envelope(env) {
+                Err(_) => Content::Unverified,
+                Ok(writer) => match self.key(&env.folder, env.epoch) {
+                    None => Content::NoKey,
+                    Some(key) => match env.open(&key, writer, state.relay_fp()) {
+                        Ok(p) => Content::Open {
+                            kind: p.kind,
+                            name: p.name.clone(),
+                            body: Body(p.body.clone()),
+                        },
+                        Err(_) => Content::Unverified,
+                    },
+                },
+            };
+            items.push(ItemView {
+                folder: env.folder,
+                object: env.object,
+                version: env.version,
+                content,
+            });
+        }
+        items.sort_by_key(|i| match &i.content {
+            Content::Open { name, .. } => (0, name.to_lowercase()),
+            _ => (1, String::new()),
+        });
+        let mut folders = Vec::new();
+        self.walk(&state, &me, None, 0, changes, &mut folders);
+        Library {
+            folders,
+            items,
+            admin: state.role_of(&me) == Some(Role::Admin)
+                && state.status_of(&me) == Some(Status::Active),
+        }
+    }
+
+    fn walk(
+        &mut self,
+        state: &State,
+        me: &MemberId,
+        parent: Option<FolderId>,
+        depth: usize,
+        changes: &BTreeMap<FolderId, usize>,
+        out: &mut Vec<FolderView>,
+    ) {
+        if depth > patina_link::team::MAX_DEPTH {
+            return;
+        }
+        let mut children: Vec<FolderView> = state
+            .children(parent.as_ref())
+            .into_iter()
+            .filter_map(|id| {
+                let folder = state.folder(&id)?;
+                let name = self.key(&id, folder.name_epoch).and_then(|k| {
+                    crypto::open_name(&k, &id, folder.name_epoch, &folder.name_sealed).ok()
+                });
+                let rights = state.effective_rights(me, &id);
+                let status = if state.may_read(me, &id).is_err() {
+                    SyncStatus::NoAccess
+                } else if state.wrapped_key(&id, folder.epoch, me).is_none()
+                    && !self.keys.contains_key(&(id, folder.epoch))
+                {
+                    SyncStatus::WaitingForKey
+                } else {
+                    match changes.get(&id).copied().unwrap_or(0) {
+                        0 => SyncStatus::InSync,
+                        n => SyncStatus::Changes(n),
+                    }
+                };
+                Some(FolderView {
+                    id,
+                    parent,
+                    depth,
+                    name,
+                    rights,
+                    status,
+                })
+            })
+            .collect();
+        children.sort_by_key(|f| (f.name.is_none(), f.name.as_deref().map(str::to_lowercase)));
+        for child in children {
+            let id = child.id;
+            out.push(child);
+            self.walk(state, me, Some(id), depth + 1, changes, out);
+        }
+    }
+
+    /// Runs `op`; the notice for the user and the folder of a conflict copy.
+    fn op(&mut self, op: Op) -> Result<(Option<String>, Option<FolderId>)> {
+        let done = |text: String| Ok((Some(text), None));
+        match op {
+            Op::Sync => {
+                let state = self.state()?;
+                let me = self.me();
+                let managed: Vec<FolderId> = state
+                    .folders()
+                    .keys()
+                    .filter(|f| state.effective_rights(&me, f).contains(Rights::MANAGE))
+                    .copied()
+                    .collect();
+                for f in managed {
+                    self.wrap_missing(f)?;
+                }
+                Ok((None, None))
+            }
+            Op::CreateFolder { parent, name } => {
+                self.create_folder(parent, &name)?;
+                done(fill(
+                    tr("Folder “{name}” created."),
+                    &[("name", name.trim())],
+                ))
+            }
+            Op::Rights {
+                folder,
+                member,
+                rights,
+            } => {
+                self.act(Action::Rights {
+                    folder,
+                    member,
+                    rights,
+                })?;
+                self.tidy(folder)?;
+                done(tr("Rights changed.").to_owned())
+            }
+            Op::GiveKey { folder, member } => {
+                let mut all = vec![folder];
+                all.extend(
+                    self.state()?
+                        .subtree(&folder)
+                        .into_iter()
+                        .filter(|f| *f != folder),
+                );
+                let me = self.me();
+                for f in all {
+                    let state = self.state()?;
+                    if state.effective_rights(&me, &f).contains(Rights::MANAGE)
+                        && state.may_read(&member, &f).is_ok()
+                        && state
+                            .current_epoch(&f)
+                            .is_some_and(|e| state.wrapped_key(&f, e, &member).is_none())
+                    {
+                        self.give_all(f, member)?;
+                    }
+                }
+                done(tr("The folder key was handed over.").to_owned())
+            }
+            Op::Put {
+                folder,
+                base,
+                kind,
+                name,
+                body,
+            } => {
+                let plaintext = Plaintext {
+                    kind,
+                    name: name.clone(),
+                    body: body.0,
+                };
+                match self.put(folder, base, plaintext)? {
+                    (stored, false) => done(fill(tr("Shared “{name}”."), &[("name", &stored)])),
+                    (copy, true) => Ok((
+                        Some(fill(
+                            tr("“{name}” was changed by somebody else meanwhile. Nothing was overwritten: yours was stored as “{copy}”."),
+                            &[("name", &name), ("copy", &copy)],
+                        )),
+                        Some(folder),
+                    )),
+                }
+            }
+            Op::Delete {
+                folder,
+                object,
+                base_version,
+            } => {
+                if self.delete(folder, object, base_version)? {
+                    done(tr("Deleted.").to_owned())
+                } else {
+                    Err(ShareError::Changed)
+                }
+            }
+        }
+    }
+}
+
+/// Whether this device can share at the relay (Active member with the sharing feature).
+pub fn can_share(slot: &Slot) -> bool {
+    let (Some(ledger), Some(me), Some(status)) = (&slot.ledger, &slot.me, &slot.status) else {
+        return false;
+    };
+    status.membership == Membership::Active
+        && ledger
+            .state()
+            .features_of(me)
+            .contains(Features::SHARE_STORAGE)
+}
+
+/// A sharing job: syncs the log (`ledger::sync`), runs `work.op`, brings the cache up to date
+/// and hands the library back through `work.out`. Only a failed log sync is an `Err` (it is
+/// the management's problem as well); everything else is a notice.
+pub fn run(
+    slot: &mut Slot,
+    link: &mut dyn Transport,
+    ctx: &Context,
+    work: Work,
+) -> std::result::Result<(), Problem> {
+    let mut done = Done {
+        keys: work.keys.clone(),
+        ..Done::default()
+    };
+    let synced = ledger::sync(slot, link, ctx);
+    if let Err(e) = synced {
+        done.notice = Some((e.message(), true));
+        if let Ok(mut out) = work.out.lock() {
+            *out = Some(done);
+        }
+        return Err(e);
+    }
+    if !can_share(slot) {
+        done.notice = Some((ShareError::NoSharing.message(), true));
+        if let Ok(mut out) = work.out.lock() {
+            *out = Some(done);
+        }
+        return Ok(());
+    }
+    let storage = match ledger::storage_key(ctx) {
+        Ok(k) => k,
+        Err(e) => {
+            done.notice = Some((e.message(), true));
+            if let Ok(mut out) = work.out.lock() {
+                *out = Some(done);
+            }
+            return Ok(());
+        }
+    };
+    let mut run = Run {
+        slot,
+        link,
+        ctx,
+        keys: work.keys,
+        storage,
+    };
+    match run.op(work.op) {
+        Ok((text, conflict)) => {
+            done.notice = text.map(|t| (t, conflict.is_some()));
+            done.conflict = conflict;
+        }
+        Err(e) => done.notice = Some((e.message(), true)),
+    }
+    let mut objects = ctx
+        .cache
+        .map(|dir| cache::load(dir, ctx.relay))
+        .unwrap_or_default();
+    match run.fetch(&mut objects) {
+        Ok(changes) => {
+            if let Some(dir) = ctx.cache {
+                cache::save(dir, ctx.relay, &objects);
+            }
+            done.library = Some(run.view(&objects, &changes));
+        }
+        Err(e) => {
+            if done.notice.as_ref().is_none_or(|n| !n.1) {
+                done.notice = Some((e.message(), true));
+            }
+            done.library = Some(run.view(&objects, &BTreeMap::new()));
+        }
+    }
+    done.keys = std::mem::take(&mut run.keys);
+    if let Ok(mut out) = work.out.lock() {
+        *out = Some(done);
+    }
+    Ok(())
+}
+
+/// "<name> (conflict yyyy-mm-dd hh:mm)" in local time, within the name limit.
+pub fn conflict_name(name: &str, now: u64) -> String {
+    let offset = crate::clock::local_offset(now);
+    let (y, mo, d, h, mi, _) = crate::clock::civil_at(now, offset);
+    let suffix = format!(" (conflict {y:04}-{mo:02}-{d:02} {h:02}:{mi:02})");
+    let room = crypto::MAX_OBJECT_NAME_LEN - suffix.len();
+    let mut cut = name.len().min(room);
+    while !name.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}{suffix}", &name[..cut])
+}
+
+/// The body of a conflict copy: a snippet carries its name inside, renamed too.
+fn renamed_body(kind: Kind, body: &[u8], name: &str) -> Zeroizing<Vec<u8>> {
+    use crate::library::items;
+    use crate::library::layout::Kind as ItemKind;
+    if kind == Kind::Snippet {
+        if let Some(item) = items::parse(ItemKind::Snippet, body) {
+            return Zeroizing::new(items::render(&item.renamed(name)).into_bytes());
+        }
+    }
+    Zeroizing::new(body.to_vec())
+}
+
+/// A member's rights on a folder for the rights editor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RightsRow {
+    pub member: MemberId,
+    pub name: String,
+    pub short: String,
+    pub role: Role,
+    /// Set on this folder (`None`: inherits).
+    pub explicit: Option<Rights>,
+    /// What it inherits from the folders above.
+    pub inherited: Rights,
+    /// What it has in effect.
+    pub effective: Rights,
+    /// An Admin made by an admin code who may read but holds no key: offered "Give folder
+    /// key" with a warning, never automatic.
+    pub by_code_without_key: bool,
+}
+
+/// The rights editor of `folder`: every Active member but this device.
+pub fn rights_rows(state: &State, me: &MemberId, folder: &FolderId) -> Vec<RightsRow> {
+    let Some(f) = state.folder(folder) else {
+        return Vec::new();
+    };
+    let inherited = |member: &MemberId| -> Rights {
+        let mut at = f.parent;
+        let mut steps = 0;
+        while let Some(id) = at {
+            let Some(up) = state.folder(&id) else {
+                break;
+            };
+            if let Some(r) = up.rights.get(member) {
+                return *r;
+            }
+            at = up.parent;
+            steps += 1;
+            if steps > patina_link::team::MAX_DEPTH {
+                break;
+            }
+        }
+        Rights::NONE
+    };
+    state
+        .members()
+        .iter()
+        .filter(|(id, m)| *id != me && m.status == Status::Active)
+        .map(|(id, m)| RightsRow {
+            member: *id,
+            name: m.name.clone(),
+            short: id.short(),
+            role: m.role,
+            explicit: f.rights.get(id).copied(),
+            inherited: inherited(id),
+            effective: state.effective_rights(id, folder),
+            by_code_without_key: m.admin_by_code.is_some()
+                && m.storage_key.is_some()
+                && state.wrapped_key(folder, f.epoch, id).is_none(),
+        })
+        .collect()
+}
+
+/// The label of a rights level.
+pub fn rights_label(rights: Rights) -> String {
+    if rights.contains(Rights::MANAGE) {
+        tr("Manage").to_owned()
+    } else if rights.contains(Rights::WRITE) {
+        tr("Write").to_owned()
+    } else if rights.contains(Rights::READ) {
+        tr("Read").to_owned()
+    } else {
+        tr("None").to_owned()
+    }
+}

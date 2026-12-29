@@ -125,7 +125,7 @@ fn a_relay_that_stalls_on_first_contact_is_stopped_and_nothing_is_taken_over() {
     // What the user reads (app::run turns the error into this problem).
     let text = Problem::Limit(Limit::Deadline).message();
     assert!(
-        text.contains(&JOB_DEADLINE.as_secs().to_string()) && text.contains("stopped"),
+        text.contains("did not finish in time") && text.contains("Nothing unverified"),
         "{text}"
     );
 }

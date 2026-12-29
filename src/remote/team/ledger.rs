@@ -31,7 +31,7 @@ use patina_link::AccessKey;
 use zeroize::Zeroizing;
 
 use super::keys::{TeamItem, TeamKeys};
-use super::transport::{Limit, Transport, JOB_DEADLINE, JOB_LOG_BYTES};
+use super::transport::{Limit, Transport, JOB_LOG_BYTES};
 use crate::i18n::{fill, tr};
 use crate::remote::paths::client::LinkError;
 use crate::remote::paths::relays::RelayFingerprint;
@@ -108,10 +108,7 @@ impl Problem {
             Problem::Rule(e) => rule(*e),
             Problem::Stale => tr("The log kept changing while signing; try again.").to_owned(),
             Problem::BadCodeFormat => tr("This is not an admin code: 25 letters and digits, as patina-relay printed it.").to_owned(),
-            Problem::Limit(Limit::Deadline) => fill(
-                tr("The relay did not finish within {seconds} seconds, so Patina stopped. Nothing unverified was used; try again later."),
-                &[("seconds", &JOB_DEADLINE.as_secs().to_string())],
-            ),
+            Problem::Limit(Limit::Deadline) => tr("The relay did not finish in time, so Patina stopped. Nothing unverified was used; try again later.").to_owned(),
             Problem::Limit(Limit::LogBytes) => fill(
                 tr("The relay sent more than {mib} MiB of management log at once, so Patina stopped. Nothing of it was used; try again later or ask the relay's operator."),
                 &[("mib", &(JOB_LOG_BYTES / (1024 * 1024)).to_string())],
