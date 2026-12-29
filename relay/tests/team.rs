@@ -6,7 +6,8 @@ use patina_link::kem::KemSecretKey;
 use patina_link::relay::{RelayError, RelayFrame};
 use patina_link::sign::VerifyingKey;
 use patina_link::team::crypto::{
-    open_name, seal_name, unwrap_folder_key, wrap_folder_key, Envelope, FolderKey, Kind, Plaintext,
+    key_commitment, open_name, seal_name, unwrap_folder_key, wrap_folder_key, Envelope, FolderKey,
+    Kind, Plaintext,
 };
 use patina_link::team::wire::{InviteCode, Membership, Reply, ReplyError, Request, StatusReply};
 use patina_link::team::{
@@ -299,6 +300,9 @@ impl TestRelay {
             &to,
         )
         .unwrap();
+        // The entry that starts an epoch commits to its key.
+        let commit = (epoch > state.current_epoch(&folder).unwrap_or(0))
+            .then(|| key_commitment(key, &self.fp, &folder, epoch));
         self.ok(
             by,
             Action::FolderKey {
@@ -306,6 +310,7 @@ impl TestRelay {
                 epoch,
                 recipient: to,
                 wrapped,
+                commit,
             },
         );
     }
@@ -320,6 +325,7 @@ impl TestRelay {
                 parent: None,
                 epoch: 0,
                 name_sealed: seal_name(&key, &id, 0, name).unwrap(),
+                commit: Some(key_commitment(&key, &self.fp, &id, 0)),
             },
         );
         let me = admin.id();
@@ -795,6 +801,7 @@ fn shared_folders_with_rights_keys_conflicts_and_rekey() {
                 parent: None,
                 epoch: 0,
                 name_sealed: seal_name(&kb, &[3; 16], 0, "mine").unwrap(),
+                commit: Some(key_commitment(&kb, &relay.fp, &[3; 16], 0)),
             }
         ),
         ReplyError::NotAuthorized
@@ -838,7 +845,8 @@ fn shared_folders_with_rights_keys_conflicts_and_rekey() {
                 folder: f,
                 epoch: 1,
                 recipient: bid,
-                wrapped
+                wrapped,
+                commit: None,
             }
         ),
         ReplyError::Rejected(TeamError::BadRecipient)
@@ -1048,37 +1056,117 @@ fn storage_keys_until_refused(
     panic!("never refused");
 }
 
+/// As a manager of `folder`, sets `target`'s rights there to WRITE, READ, WRITE, ... until the
+/// relay refuses one; the number accepted and the refusal. (Each entry is about 12 KB.)
+fn rights_until_refused(
+    relay: &TestRelay,
+    dev: &mut Dev,
+    folder: FolderId,
+    target: MemberId,
+) -> (usize, ReplyError) {
+    for n in 0..100 {
+        let rights = if n % 2 == 0 {
+            Rights::WRITE
+        } else {
+            Rights::READ
+        };
+        let action = Action::Rights {
+            folder,
+            member: target,
+            rights: Some(rights),
+        };
+        match relay.propose(dev, action, None) {
+            Reply::Appended { .. } => {}
+            Reply::Error(e) => return (n, e),
+            other => panic!("{other:?}"),
+        }
+    }
+    panic!("never refused");
+}
+
+/// Makes `managers[i]` a manager of a new root folder `[0x40 + i; 16]` each.
+fn managed_folders(relay: &TestRelay, admin: &mut Dev, managers: &[MemberId]) -> Vec<FolderId> {
+    managers
+        .iter()
+        .zip(0x40u8..)
+        .map(|(m, i)| {
+            let f = [i; 16];
+            let key = FolderKey::generate().unwrap();
+            relay.ok(
+                admin,
+                Action::Folder {
+                    id: f,
+                    parent: None,
+                    epoch: 0,
+                    name_sealed: seal_name(&key, &f, 0, "fill").unwrap(),
+                    commit: Some(key_commitment(&key, &relay.fp, &f, 0)),
+                },
+            );
+            relay.ok(
+                admin,
+                Action::Rights {
+                    folder: f,
+                    member: *m,
+                    rights: Some(Rights::MANAGE),
+                },
+            );
+            f
+        })
+        .collect()
+}
+
 #[test]
-fn a_member_cannot_fill_the_log_and_an_admin_can_still_block_it() {
-    // A storage key entry is about 35 KB in the log: three fit into the member's day.
-    let mut relay = start("[storage]\nmember_log_bytes_per_day = 120000\n");
+fn a_member_replaces_its_storage_key_at_most_once_a_day() {
+    let relay = start("");
     let mut a = relay.activated(Features::NONE);
     let mut b = relay.member(&mut a);
-    let mut c = relay.member(&mut a);
     let keys = [
         KemSecretKey::generate().unwrap(),
         KemSecretKey::generate().unwrap(),
     ];
+    // The first publication is free, the replacement waits a day (review finding 4).
     let (n, e) = storage_keys_until_refused(&relay, &mut b, &keys);
-    assert_eq!((n, e), (3, ReplyError::QuotaExceeded));
+    assert_eq!((n, e), (1, ReplyError::Rejected(TeamError::Limit)));
+    // Admins too: every replacement makes the managers wrap keys again.
+    let (n, e) = storage_keys_until_refused(&relay, &mut a, &keys);
+    assert_eq!((n, e), (1, ReplyError::Rejected(TeamError::Limit)));
+}
+
+#[test]
+fn a_member_cannot_fill_the_log_and_an_admin_can_still_block_it() {
+    // A rights entry is about 12 KB in the log: a handful fit into the member's day.
+    let mut relay = start("[storage]\nmember_log_bytes_per_day = 120000\n");
+    let mut a = relay.activated(Features::NONE);
+    let mut b = relay.member(&mut a);
+    let mut c = relay.member(&mut a);
+    let t = relay.member(&mut a).id();
+    let f = managed_folders(&relay, &mut a, &[b.id(), c.id()]);
+    let (n, e) = rights_until_refused(&relay, &mut b, f[0], t);
+    assert!(n >= 5 && e == ReplyError::QuotaExceeded, "{n} {e:?}");
     assert!(relay.logs().contains("daily budget"), "{}", relay.logs());
     // Another member has its own budget; an Admin has none.
-    let (n, _) = storage_keys_until_refused(&relay, &mut c, &keys[..1]);
-    assert_eq!(n, 1, "the same key twice is no change");
-    for key in keys.iter().cycle().take(5) {
+    let (m, _) = rights_until_refused(&relay, &mut c, f[1], t);
+    assert_eq!(m, n);
+    for i in 0..(n + 3) {
+        let rights = if i % 2 == 0 {
+            Rights::NONE
+        } else {
+            Rights::READ
+        };
         relay.ok(
             &mut a,
-            Action::StorageKey {
-                kem_public: key.public_key(),
+            Action::Rights {
+                folder: f[0],
+                member: t,
+                rights: Some(rights),
             },
         );
     }
-    // The budget is counted from the log again after a restart.
+    // The budget is counted from the log again after a restart. (t has READ on f[0] now.)
     relay.restart();
     relay.reconnect(&mut a).unwrap();
     relay.reconnect(&mut b).unwrap();
-    // (b's key is keys[0] now.)
-    let (n, e) = storage_keys_until_refused(&relay, &mut b, &keys[1..]);
+    let (n, e) = rights_until_refused(&relay, &mut b, f[0], t);
     assert_eq!((n, e), (0, ReplyError::QuotaExceeded));
     let bid = b.id();
     relay.ok(&mut a, Action::Block { member: bid });
@@ -1090,20 +1178,18 @@ fn a_member_cannot_fill_the_log_and_an_admin_can_still_block_it() {
 
 #[test]
 fn the_end_of_the_log_is_kept_for_admins_taking_back_control() {
-    // Members may use only the first 100 000 bytes of the log; the rest is the reserve.
-    let relay = start("[storage]\nadmin_log_reserve_bytes = 268335456\n");
+    // Members may use only the first 200 000 bytes of the log; the rest is the reserve.
+    let relay = start("[storage]\nadmin_log_reserve_bytes = 268235456\n");
     let mut a = relay.activated(Features::NONE);
     let mut b = relay.member(&mut a);
     let mut c = relay.member(&mut a);
-    let keys = [
-        KemSecretKey::generate().unwrap(),
-        KemSecretKey::generate().unwrap(),
-    ];
-    let (n, e) = storage_keys_until_refused(&relay, &mut b, &keys);
+    let t = relay.member(&mut a).id();
+    let f = managed_folders(&relay, &mut a, &[b.id(), c.id()]);
+    let (n, e) = rights_until_refused(&relay, &mut b, f[0], t);
     assert!(n >= 1 && e == ReplyError::QuotaExceeded, "{n} {e:?}");
     assert!(relay.logs().contains("refused"), "{}", relay.logs());
     // Nobody adds ordinary entries now; an Admin only the few small ones that still fit ...
-    let (n, e) = storage_keys_until_refused(&relay, &mut c, &keys);
+    let (n, e) = rights_until_refused(&relay, &mut c, f[1], t);
     assert_eq!((n, e), (0, ReplyError::QuotaExceeded));
     let approved = (0..10)
         .find(|_| {

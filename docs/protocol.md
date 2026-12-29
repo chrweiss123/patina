@@ -504,7 +504,13 @@ action ‖ actor_sig[4691] ‖ relay_sig[4691]` (at most 96 KiB, strict decoding
   SHA-384 of the entry without `relay_sig`.
 - Actions (tag): `Genesis` 1 (seq 0 only), `AdminByCode` 2, `Approve` 3, `SetRole` 4, `Block`
   5, `Unblock` 6, `Remove` 7, `SetFeatures` 8, `SetSettings` 9, `Invite` 10, `Withdraw` 11,
-  `StorageKey` 12, `Folder` 13, `Rights` 14, `FolderKey` 15.
+  `StorageKey` 12, `Folder` 13, `Rights` 14, `FolderKey` 15, `Bind` 16, `Vouch` 17. `Folder`
+  and `FolderKey` end with an optional key commitment (`0`, or `1` and 32 bytes; see below).
+- Names (device names at approval, invitation labels; folder and object names inside the
+  encryption) are 1–64 bytes of UTF-8 (object names up to 256) without control characters
+  (Cc), without Unicode format characters (Cf: bidi controls such as U+202E and U+2066–U+2069,
+  zero-width characters such as U+200B–U+200D and U+FEFF, the soft hyphen) and without white
+  space at either end.
 
 **Rules** (`State::apply`; a client verifies every entry with them, so a relay cannot slip in
 what the rules forbid):
@@ -514,8 +520,8 @@ what the rules forbid):
   spaces and dashes, `O` → `0`, `I`/`L` → `1` — and compares in constant time; a wrong code
   counts for the brake). Clients accept
   them because the relay countersigned them: the operator can always make a device Admin, and
-  every member sees it in the log. Such an Admin holds no folder key, and clients never wrap
-  keys for it automatically, only when a person decides to.
+  every member sees it in the log. Such an Admin holds no folder key; like every other member
+  it gets one only through the trust anchor below.
 - Every other action needs an Active actor. Admins: everything. Approvers: approve, block and
   unblock plain Members. Members: approve only with the setting `members_can_approve`. The last
   Active Admin cannot be demoted, blocked or removed.
@@ -523,31 +529,77 @@ what the rules forbid):
   folder; at most 4096 folders, depth 32. Effective rights: Admin all; not Active none; else the
   explicit entry of the nearest folder on the way up. A `Rights` change needs `MANAGE` on the
   folder, and on every folder below, whatever the member gains must be held by the actor there;
-  only Admins change the rights of someone who manages that level already (`MANAGE` on the
-  parent, or on the root folder itself). Renames seal the name with the current key.
+  only Admins change the rights of someone else who manages that folder already (effective
+  `MANAGE` on the folder itself, explicit or inherited; so co-managers of a subfolder cannot
+  lock each other out). Creating a folder carries the key commitment of epoch 0; renames carry
+  none and seal the name with the current key.
 - `FolderKey` needs `MANAGE`; the recipient must be Active, have `READ` and a published
   `StorageKey`. Its epoch is the current one (a new reader), current + 1 (a new key), or older
-  (history for a new reader); each (epoch, recipient) once. A new `StorageKey` voids the keys
-  wrapped for the old one (the member waits for new ones).
+  (history for a new reader); each (epoch, recipient) once. The entry that starts a new epoch
+  must carry the key commitment, every other `FolderKey` must not. For the current or an older
+  epoch the actor must hold that epoch itself: it received a wrap for it (also for a storage key
+  replaced since), created the folder (epoch 0) or started the epoch. A new `StorageKey` voids
+  the keys wrapped for the old one (the member waits for new ones); a member replaces its
+  storage key at most once per 24 hours of entry time (the first publication is free), else
+  the rule `Limit`.
+- `Bind { sig[4691] }`: any Active member with a storage key, for itself; it replaces its
+  previous binding. `Vouch { member[32], storage_key[48] }`: any Active member, for another
+  Active member, naming the hash of that member's current storage key. An identical repeat
+  of either is refused (`NoChange`). The relay cannot check a binding and gives neither entry
+  any meaning: they count only in the clients' trust sets.
 - Rekey: when a member that holds a folder's current key loses `READ` (removed, blocked,
   demoted, rights changed), the folder needs a new epoch; the relay refuses writes to it until a
   manager hands out a new random key to the remaining readers. A `Put` must use the current
-  epoch. Clients open an object only if its writer is Active with `WRITE` now and held the key
-  of its epoch.
+  epoch. Clients open an object only if its writer is Active with `WRITE` now, held the key
+  of its epoch and is in their trust set.
+
+**Trust anchor** (`patina_link::team::trust`, clients only). Roles never decide who gets or
+hands out folder keys. Each client computes its trust set from the verified log: itself; every
+Active member whose binding verifies against the device key of one of its paired devices with
+the level Own device or Trusted (not blocked; guests never count), for the member's current
+storage key; and, closed over, every Active member that a member of the set vouched for, for
+its current storage key. A client
+- appends a `Vouch` on each sharing job for every member recognised through the binding to one
+  of its paired Own/Trusted devices (nothing is wrapped by it), after publishing its own `Bind`
+  when the log has none that verifies;
+- wraps a key for a new recipient only for a member of its set, and only after the user's
+  "Confirm device" in that folder: the client appends a `Vouch` unless a member of its set
+  vouched for the member's current storage key already, then the `FolderKey`s of the folder
+  and of its subfolders where the member reads and the client manages. A new epoch goes to the
+  members of the set that held the previous one, nobody new; automatic re-wraps (after a new
+  storage key of a confirmed member) cover only the current epoch;
+- unwraps only keys wrapped by a member of its set, and uses an epoch only if a member of its
+  set started it; an unwrapped key that does not match its epoch's commitment is refused and
+  never kept;
+- shows every member with `READ` on a folder that is outside its set, or in it without a key of
+  the current epoch, as "new device with access" with its fingerprint (the short member id).
+
+A removed or blocked voucher, a new storage key, or a paired device that is unpaired or blocked
+takes the members it brought in out of the set again.
 
 **Crypto of shared folders** (HKDF-SHA-512 with an empty salt; XChaCha20-Poly1305 with a random
 192-bit nonce per encryption, stored in front of the ciphertext):
 - Wrap: `(ct, ss) = Encaps(recipient storage key)` with the hybrid KEM;
   `info = "patina-team-wrap-v1" ‖ relay_fp ‖ folder ‖ epoch ‖ recipient`;
   `wrapped = ct ‖ AEAD(HKDF(ss, info), folder key, aad = info)` (23 368 bytes).
+- Key commitment: `SHA3-256("patina-team-key-commit-v1" ‖ relay_fp ‖ folder ‖ epoch u32 ‖
+  folder key)` (all fields of fixed length). The state keeps it per epoch; a client refuses an
+  unwrapped key that does not match it (it is neither used nor kept, and the user is told), so
+  no key holder and no relay ordering entries can hand a reader a different key under an
+  existing epoch.
 - Object: key `HKDF(folder key, "patina-team-object-v1" ‖ folder ‖ object)`, `aad = folder ‖
   object ‖ version ‖ epoch ‖ writer`; the plaintext `kind ‖ name ‖ body` is padded with zeros to a
   multiple of 256 bytes. The writer signs the envelope (context `patina-team-envelope-v1`, over
   `relay_fp ‖ folder ‖ object ‖ version ‖ epoch ‖ writer ‖ sealed`) with its access key.
 - Folder name: key and `aad` from `"patina-team-name-v1" ‖ folder ‖ epoch`, the name padded to 64
   bytes.
+- Binding: the device key's hybrid signature (Ed25519 + ML-DSA-87, the key paired devices pin),
+  context `patina-team-bind-v1`, over `relay_fp ‖ member ‖ SHA-384("patina-team-storage-key-v1"
+  ‖ storage key)`. The device key itself is never in the log, so the relay cannot link a member
+  to a device, nor the members of one device at two relays.
 - The relay sees member verifiers, roles, rights, the display names of approved devices and
-  invitations, the folder tree, object ids, versions, padded sizes and times; never folder or
+  invitations, who vouched for whom, the folder tree, object ids, versions, padded sizes and
+  times; never folder or
   object names, contents or keys. A removed member keeps what it already had; it cannot read
   what is written after the rekey.
 
@@ -569,6 +621,12 @@ append 600 entries at once, then 10 per second, everybody else 120, then 2 per s
 (`Throttled`). An `Append` beyond a non-Admin's daily log budget, or into the end of the log
 kept for Admins' Block, Remove, SetRole, SetFeatures and SetSettings, gets `QuotaExceeded`
 (see the relay's `[storage]` limits).
+
+**Client sync.** A client fetches the log in pages and verifies every entry (and the pins)
+before it takes it over. It writes the verified log to its cache and moves the head pin forward
+every 640 pages and when a job ends, also when the job stops at its byte (64 MiB) or time limit;
+the next job continues there. An entry that does not verify, a fork or another genesis keeps
+nothing of that job, and after a fork below the pinned head the partial cache is deleted.
 
 ## Error handling
 

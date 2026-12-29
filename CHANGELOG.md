@@ -35,8 +35,7 @@ nothing is fetched from the network.
 
 ### Changed
 
-- Relay protocol 2: Patina 2.3 and patina-relay 2.3 must be updated together, relays and clients of 2.0–2.2 are refused both ways with a clear message.
-- An active relay team gates its relay: unapproved devices wait in the queue, blocked or removed devices are refused, and forwarding needs the feature remote access or session sharing.
+- An active relay team gates its relay. Unapproved devices wait in the queue, and blocked or removed devices are refused. Forwarding needs the feature remote access or session sharing.
 - Patina reads OSC 7 (`file://host/path`), strictly checked and used only by the file browser.
 
 ### Fixed
