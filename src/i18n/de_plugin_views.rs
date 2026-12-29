@@ -8,4 +8,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Open as tab", "Als Tab öffnen"),
     ("Open “{view}” as pane", "„{view}“ als Pane öffnen"),
     ("Open “{view}” as tab", "„{view}“ als Tab öffnen"),
+    (
+        "the answer refreshes a sidebar the manifest does not declare",
+        "die Antwort liest eine Seitenleiste neu, die das Manifest nicht nennt",
+    ),
 ];

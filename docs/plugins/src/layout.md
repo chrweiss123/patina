@@ -145,7 +145,9 @@ checked again.
 Patina rebuilds only what was replaced; everything else keeps its state. To send updates the
 plugin must know what the sidebar shows: keep the keys you sent (the example keeps them with a
 fingerprint of each item in its store) and answer `open` with a whole tree. When much changed,
-a whole tree is simpler and just as good.
+a whole tree is simpler and just as good. To show new data from a timer, answer the timer with
+`{"refresh_panel": {"id": "alarms"}}`: Patina sends the open sidebar a `refresh` event, and its
+answer can be an update.
 
 ## Events
 

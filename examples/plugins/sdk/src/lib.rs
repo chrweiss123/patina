@@ -624,6 +624,13 @@ pub enum Action {
     /// from any call that may show a notice). Patina keeps it while the plugin runs.
     #[serde(rename = "settings_footer")]
     SettingsFooter(Option<display::Footer>),
+    /// Read the plugin's own sidebar `id` again where it is open (API 5, from any call that may
+    /// show a notice, such as a timer's): Patina sends a `panel` call with
+    /// [`PanelEvent::Refresh`](panel::PanelEvent::Refresh), and nothing while the sidebar is not
+    /// open anywhere. One waiting refresh replaces another. The id must be one of the
+    /// manifest's `[[panel]]`s, else Patina refuses the whole answer.
+    #[serde(rename = "refresh_panel")]
+    RefreshPanel { id: String },
 }
 
 /// A request for Patina to make (API 2, right `network`): HTTPS to a server of the manifest's
@@ -1113,12 +1120,16 @@ mod tests {
                 display::Footer::new("last fetch 12:00").color(panel::Color::Success),
             )),
             Action::SettingsFooter(None),
+            Action::RefreshPanel {
+                id: "alarms".into(),
+            },
         ]);
         assert_eq!(
             serde_json::to_value(footer).unwrap(),
             serde_json::json!({"actions": [
                 {"settings_footer": {"text": "last fetch 12:00", "color": "success"}},
-                {"settings_footer": null}
+                {"settings_footer": null},
+                {"refresh_panel": {"id": "alarms"}}
             ]})
         );
         let header = (0..10).fold(

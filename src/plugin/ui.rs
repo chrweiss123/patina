@@ -1507,6 +1507,9 @@ pub enum Event {
     Form(Value),
     /// What the user did in a layout tree (API 5).
     Layout(layout::LayoutEvent),
+    /// API 5: the plugin asked to read the view again (`refresh_panel` in an answer, such as
+    /// a timer's). Never started by the user.
+    Refresh,
 }
 
 impl Event {
@@ -1526,6 +1529,7 @@ impl Event {
             }
             Event::Form(value) => value.clone(),
             Event::Layout(event) => event.to_json(),
+            Event::Refresh => serde_json::json!({"event": "refresh"}),
         }
     }
 
@@ -1535,7 +1539,7 @@ impl Event {
     pub fn user_started(&self) -> bool {
         match self {
             Event::Open | Event::Click { .. } | Event::RowAction { .. } => true,
-            Event::Select { .. } | Event::Filter { .. } => false,
+            Event::Select { .. } | Event::Filter { .. } | Event::Refresh => false,
             Event::Form(value) => value.get("event") == Some(&Value::from("form_submit")),
             Event::Layout(event) => event.user_started(),
         }
@@ -1552,6 +1556,8 @@ impl Event {
     pub fn replaces(&self, older: &Event) -> bool {
         match (self, older) {
             (Event::Open, Event::Open) => true,
+            // One waiting refresh is enough; a waiting open reads the view anyway.
+            (Event::Refresh | Event::Open, Event::Refresh) => true,
             (Event::Select { table: a, .. }, Event::Select { table: b, .. }) => a == b,
             (Event::Filter { table: a, .. }, Event::Filter { table: b, .. }) => a == b,
             (Event::Form(a), Event::Form(b)) => {

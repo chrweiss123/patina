@@ -576,6 +576,19 @@ impl App {
         }
     }
 
+    /// `refresh_panel` in an answer of `plugin` (API 5, such as a timer's): view `panel` is
+    /// read again where it is open, with a `refresh` the user did not start (its answer only
+    /// shows the view). One waiting refresh replaces another; no instance open: nothing.
+    pub(crate) fn plugin_refresh_panel(&mut self, plugin: &str, panel: &str) -> Task<Message> {
+        if !self.plugin_view_open_anywhere(plugin, panel) {
+            return Task::none();
+        }
+        self.plugin_channels
+            .entry(plugin, panel)
+            .push_unasked(Event::Refresh);
+        self.plugin_panel_next(plugin, panel)
+    }
+
     /// The sidebar panel was shown again (`toggle_sidebar`): it is read again.
     pub(crate) fn plugin_panel_opened(&mut self) -> Task<Message> {
         self.plugin_panel_event(Event::Open)

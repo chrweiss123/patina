@@ -63,6 +63,10 @@ keeps its schedule, a new interval from the settings takes effect at once.
 Response::actions(actions).timer(TIMER, interval(request))
 ```
 
+The same answer holds `Action::RefreshPanel` for the sidebar `alarms`: where it is open, Patina
+sends it a `refresh` event, and the plugin answers that with an `update` of what changed since
+its last answer (nothing is asked while the sidebar is closed).
+
 **A large answer.** Patina asks the server for gzip and unpacks the answer; the plugin gets
 plain JSON of up to 32 MiB (the manifest's `max_response_mib`). A request of more than 256 KiB
 gives the plugin more memory and time in proportion, so a list of a megabyte or more is parsed

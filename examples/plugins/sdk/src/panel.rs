@@ -652,6 +652,10 @@ pub enum PanelEvent {
         key: Option<String>,
         open: bool,
     },
+    /// The plugin asked to read the sidebar again ([`crate::Action::RefreshPanel`], API 5).
+    /// Not started by the user: the answer may change the tree (an `update` is enough), show
+    /// notices and the header element, but not run a command, open a host or type.
+    Refresh,
     /// A form's event ([`crate::form::FormEvent`] reads it from [`crate::Request::event`]) or
     /// one of a newer Patina.
     #[serde(other)]
@@ -789,5 +793,7 @@ mod tests {
         let other: PanelEvent =
             serde_json::from_value(json!({"event": "form_submit", "form": "f"})).unwrap();
         assert_eq!(other, PanelEvent::Other);
+        let refresh: PanelEvent = serde_json::from_value(json!({"event": "refresh"})).unwrap();
+        assert_eq!(refresh, PanelEvent::Refresh);
     }
 }

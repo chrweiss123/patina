@@ -735,6 +735,12 @@ pub enum Action {
     /// The line at the foot of the plugin's settings page and its colour, or `None` to take it
     /// away (API 5, no right needed: only the plugin's own page shows it).
     SettingsFooter(Option<(String, super::ui::Color)>),
+    /// Read the plugin's own sidebar `id` again where it is open (API 5; in any answer that may
+    /// show a notice, such as a timer's): a `refresh` event, never started by the user. The app
+    /// refuses the answer when the manifest declares no sidebar of that id.
+    RefreshPanel {
+        id: String,
+    },
 }
 
 /// A checked answer.
@@ -983,6 +989,8 @@ enum RawAction {
     OpenPanel(RawOpenPanel),
     #[serde(rename = "settings_footer")]
     SettingsFooter(Option<display::RawFooter>),
+    #[serde(rename = "refresh_panel")]
+    RefreshPanel(RawOpenPanel),
 }
 
 #[derive(Deserialize)]
@@ -995,7 +1003,10 @@ impl RawAction {
     /// Whether the action is one of API 5 (an older plugin's answer with it is refused as
     /// before).
     fn api5(&self) -> bool {
-        matches!(self, RawAction::OpenPanel(_) | RawAction::SettingsFooter(_))
+        matches!(
+            self,
+            RawAction::OpenPanel(_) | RawAction::SettingsFooter(_) | RawAction::RefreshPanel(_)
+        )
     }
 
     /// Whether the action is one of API 3 (an older plugin's answer with it is refused as
@@ -1150,6 +1161,12 @@ pub fn parse_output_with(
                             return Err(invalid("the id is not a valid name"));
                         }
                         Action::OpenPanel { id: panel.id }
+                    }
+                    RawAction::RefreshPanel(panel) => {
+                        if !super::valid_name(&panel.id) {
+                            return Err(invalid("the id is not a valid name"));
+                        }
+                        Action::RefreshPanel { id: panel.id }
                     }
                     RawAction::SettingsFooter(footer) => Action::SettingsFooter(
                         footer.map(display::footer).transpose().map_err(invalid)?,

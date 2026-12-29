@@ -52,6 +52,7 @@ Opening a sidebar, and everything the user does in it, is a `panel` call:
 | `row_action` | `table`, `row`, `action` | an action of the selected row |
 | `filter` | `table`, `text` | the filter text of a table with `"filter_events": true`, after a pause in typing |
 | `form_change`, `form_submit`, `form_cancel` | `form`, `values` | a [form](forms.md) |
+| `refresh` | – | API 5: the plugin asked for it with `{"refresh_panel": {"id": "alarms"}}` in another answer (a timer's, a fetch's, …) and the sidebar is open somewhere; not started by the user, a newer one replaces one that waits (nothing happens while the sidebar is not open) |
 
 Calls of one sidebar never overlap: while one runs, the next events wait. A newer `select`,
 `filter` or `form_change` replaces the one that waits (only the last selection counts), clicks,
