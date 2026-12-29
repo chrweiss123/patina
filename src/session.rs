@@ -1298,6 +1298,28 @@ impl Session {
         (group > 0).then_some(group == shell)
     }
 
+    /// Whether what is in front of the PTY may show another computer: `false` only while the
+    /// session's own process (the shell) is in front, or the programs in front can be read and
+    /// none of them is a remote one (`hosts::is_remote_command`: ssh, mosh, et, telnet,
+    /// `docker exec`, `kubectl exec`, tmux …). Without a process, or when the foreground
+    /// cannot be read, it fails closed (`true`).
+    pub fn foreground_remote(&self) -> bool {
+        let Some(io) = self.io.as_ref() else {
+            return true;
+        };
+        if io.child_pid == NO_PROCESS {
+            return true;
+        }
+        if self.shell_in_front() == Some(true) {
+            return false;
+        }
+        let argvs = foreground_argvs(io.child_pid);
+        argvs.is_empty()
+            || argvs
+                .iter()
+                .any(|argv| crate::hosts::is_remote_command(argv))
+    }
+
     /// The foreground process group of the PTY when it is not the session's own process (a
     /// command the shell runs, such as `sleep` in the shell), with the command lines of its
     /// members, leader first (as [`foreground_argvs`], for this group). `None` when the shell
@@ -3368,6 +3390,66 @@ mod foreground_tests {
         assert!(split_cmdline(b"").is_empty());
         assert!(split_cmdline(b"\0").is_empty());
         assert_eq!(split_cmdline(b"a\xff\0"), ["a\u{fffd}"]);
+    }
+
+    fn running_shell() -> Session {
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize {
+            columns: 80,
+            lines: 24,
+        };
+        Session::new(
+            1,
+            Some(crate::test_env::shell()),
+            None,
+            size,
+            (8, 16),
+            tx,
+            TermOptions::default(),
+        )
+        .unwrap()
+    }
+
+    /// Waits up to five seconds for `done`.
+    fn wait_for(mut done: impl FnMut() -> bool) -> bool {
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            if done() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        done()
+    }
+
+    #[test]
+    fn remote_programs_in_front_are_told_apart_from_local_ones() {
+        let dir = crate::test_dir::TempDir::sub("foreground-remote");
+        // Stands in for mosh's client: the name is what counts.
+        let program = dir.join("mosh-client");
+        std::fs::write(&program, "sleep 30\n").unwrap();
+        let session = running_shell();
+        assert!(wait_for(|| session.shell_in_front() == Some(true)));
+        assert!(!session.foreground_remote());
+        // A local program in front: not remote.
+        session.write(b"sleep 30\n".as_slice());
+        assert!(wait_for(|| session.shell_in_front() == Some(false)));
+        assert!(!session.foreground_remote());
+        session.write(b"\x03".as_slice());
+        assert!(wait_for(|| session.shell_in_front() == Some(true)));
+        // A remote one (run by an interpreter, as mosh is): remote.
+        session.write(format!("sh {}\n", program.display()).into_bytes());
+        assert!(wait_for(|| session.foreground_remote()));
+        session.write(b"\x03".as_slice());
+        assert!(wait_for(|| !session.foreground_remote()));
+        // Without a process: never taken for local.
+        let (tx, _rx) = iced::futures::channel::mpsc::unbounded();
+        let size = GridSize {
+            columns: 80,
+            lines: 24,
+        };
+        let idle = Session::idle(1, size, (8, 16), tx, TermOptions::default());
+        assert!(idle.foreground_remote());
     }
 
     #[test]
