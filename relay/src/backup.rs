@@ -87,17 +87,29 @@ impl Item {
     }
 }
 
-/// The check of the team log before it is restored.
-///
-/// TODO(team): verify the hash chain and the signatures (`patina_link::team`) here; for now
-/// only the framing is checked (non-empty entries within the size cap).
-pub fn verify_log_bytes(entries: &[Vec<u8>]) -> Result<(), String> {
+/// The check of the team log before it is restored: the framing, then the whole chain as a
+/// client checks it (both signatures of every entry, the links and every rule) against the
+/// relay's public key `relay` (from its identity key). A log without the key to check it
+/// against is refused unless it is empty.
+pub fn verify_log_bytes(
+    entries: &[Vec<u8>],
+    relay: Option<&patina_link::sign::VerifyingKey>,
+) -> Result<(), String> {
     for (i, entry) in entries.iter().enumerate() {
         if entry.is_empty() || entry.len() > MAX_LOG_ENTRY_LEN {
             return Err(format!("team log entry {i}: {} bytes", entry.len()));
         }
     }
-    Ok(())
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let relay = relay.ok_or(
+        "the team log cannot be verified without the relay's identity key: put identity.key \
+         back into the state folder first",
+    )?;
+    crate::team::verify_log(relay, entries)
+        .map(|_| ())
+        .map_err(|e| format!("{e}: the backup's team log is damaged or was changed"))
 }
 
 /// Writes and hashes at once.
@@ -275,7 +287,11 @@ fn sync_dir(dir: &Path) -> Result<(), String> {
 
 /// Reads the backup into the staging folder `stage` (its `team/` and `store.json`); returns
 /// the summary and the bytes of store.json once the checksum and the log verified.
-fn unpack(file: &Path, stage: &Path) -> Result<(Summary, Vec<u8>), String> {
+fn unpack(
+    file: &Path,
+    stage: &Path,
+    relay: Option<&patina_link::sign::VerifyingKey>,
+) -> Result<(Summary, Vec<u8>), String> {
     let opened = OpenOptions::new()
         .read(true)
         .open(file)
@@ -330,7 +346,7 @@ fn unpack(file: &Path, stage: &Path) -> Result<(Summary, Vec<u8>), String> {
             }
             Item::Log => {
                 let entries = split_log(&data)?;
-                verify_log_bytes(&entries)?;
+                verify_log_bytes(&entries, relay)?;
                 summary.log_entries = entries.len();
                 write_new(&team.join(LOG_FILE), &data)?;
             }
@@ -395,10 +411,20 @@ pub fn restore(state: &Path, file: &Path, force: bool) -> Result<Summary, String
             );
         }
     }
+    // The identity key stays where it is; it checks the log of the backup.
+    let relay = match fs::read(state.join(crate::identity::IDENTITY_FILE)) {
+        Ok(bytes) => Some(
+            crate::identity::Identity::from_file(&zeroize::Zeroizing::new(bytes))?
+                .key()
+                .verifying_key(),
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("identity key: {e}")),
+    };
     let stage = temp_name(state, "restore");
     new_dir(&stage)?;
     let result = (|| {
-        let (summary, store_bytes) = unpack(file, &stage)?;
+        let (summary, store_bytes) = unpack(file, &stage, relay.as_ref())?;
         // The swap: the old team folder aside, the new one in, then store.json.
         let live = state.join(TEAM_DIR);
         let old = temp_name(state, "team-old");
@@ -441,16 +467,51 @@ mod tests {
         Dir(dir)
     }
 
+    /// A real team log of two entries (genesis, settings) of a new relay identity, written
+    /// to `state` with the identity key.
+    pub(crate) fn real_log(state: &Path) -> crate::identity::Identity {
+        use patina_link::team::{genesis_prev, relay_fingerprint, Action, Proposal, Settings};
+        let identity = crate::identity::Identity::generate().unwrap();
+        fs::write(
+            state.join(crate::identity::IDENTITY_FILE),
+            &*identity.to_file(),
+        )
+        .unwrap();
+        let relay = identity.key().verifying_key();
+        let fp = relay_fingerprint(&relay);
+        let admin = patina_link::AccessKey::generate().unwrap();
+        let team = TeamStore::open(state).unwrap();
+        let mut prev = genesis_prev(&relay);
+        let settings = Settings {
+            members_can_approve: true,
+            ..Settings::default()
+        };
+        let actions = [
+            Action::Genesis {
+                settings: Settings::default(),
+            },
+            Action::SetSettings { settings },
+        ];
+        for (seq, action) in actions.into_iter().enumerate() {
+            let entry =
+                Proposal::sign_as_actor(&admin, &fp, seq as u64, prev, crate::store::now(), action)
+                    .unwrap()
+                    .countersign(identity.key())
+                    .unwrap();
+            prev = entry.hash();
+            team.append(&entry.encode()).unwrap();
+        }
+        identity
+    }
+
     /// A state folder with keys, a log, a queue and objects in two folders.
     fn filled(root: &Path) -> PathBuf {
         let state = root.join("state");
         let store = Store::open(&state).unwrap();
         store.invite("laptop", 3600, 1).unwrap();
         store.new_admin_code().unwrap();
-        fs::write(state.join(crate::identity::IDENTITY_FILE), b"secret").unwrap();
+        real_log(&state);
         let team = TeamStore::open(&state).unwrap();
-        team.append(b"genesis").unwrap();
-        team.append(b"second").unwrap();
         team.add_pending(&[4; 32], "phone").unwrap();
         let limits = Storage::default();
         team.put(&[1; 16], &[1; 16], b"one", &limits).unwrap();
@@ -467,8 +528,10 @@ mod tests {
         let summary = backup(&state, &file).unwrap();
         assert_eq!((summary.log_entries, summary.objects), (2, 3));
         let bytes = fs::read(&file).unwrap();
+        let identity = fs::read(state.join(crate::identity::IDENTITY_FILE)).unwrap();
+        let seed = &identity[identity.len() - 32..];
         assert!(
-            !bytes.windows(6).any(|w| w == b"secret"),
+            !bytes.windows(seed.len()).any(|w| w == seed),
             "the identity key"
         );
         use std::os::unix::fs::PermissionsExt;
@@ -479,6 +542,23 @@ mod tests {
 
         let fresh = root.0.join("fresh");
         Store::open(&fresh).unwrap().new_admin_code().unwrap();
+        // Without the identity key the log cannot be checked: refused.
+        let err = restore(&fresh, &file, false).unwrap_err();
+        assert!(err.contains("identity key"), "{err}");
+        // Another relay's identity: the log does not verify.
+        let elsewhere = root.0.join("elsewhere");
+        Store::open(&elsewhere).unwrap();
+        real_log(&elsewhere);
+        fs::copy(
+            root.0
+                .join("elsewhere")
+                .join(crate::identity::IDENTITY_FILE),
+            fresh.join(crate::identity::IDENTITY_FILE),
+        )
+        .unwrap();
+        let err = restore(&fresh, &file, false).unwrap_err();
+        assert!(err.contains("damaged or was changed"), "{err}");
+        fs::write(fresh.join(crate::identity::IDENTITY_FILE), &identity).unwrap();
         let restored = restore(&fresh, &file, false).unwrap();
         assert_eq!(restored, summary);
         let (a, b) = (Store::open(&state).unwrap(), Store::open(&fresh).unwrap());
@@ -492,7 +572,10 @@ mod tests {
         assert_eq!(tb.folders().unwrap(), vec![[1; 16], [2; 16]]);
         assert_eq!(tb.get(&[2; 16], &[3; 16]).unwrap().unwrap(), vec![9; 5000]);
         assert_eq!(tb.total_bytes().unwrap(), 5006);
-        assert!(!fresh.join(crate::identity::IDENTITY_FILE).exists());
+        assert_eq!(
+            fs::read(fresh.join(crate::identity::IDENTITY_FILE)).unwrap(),
+            identity
+        );
         // Nothing of the staging stays behind.
         let names: Vec<String> = fs::read_dir(&fresh)
             .unwrap()
@@ -513,6 +596,11 @@ mod tests {
             Store::open(&other).unwrap();
             TeamStore::open(&other).unwrap()
         };
+        fs::copy(
+            state.join(crate::identity::IDENTITY_FILE),
+            other.join(crate::identity::IDENTITY_FILE),
+        )
+        .unwrap();
         team.put(&[7; 16], &[7; 16], b"mine", &Storage::default())
             .unwrap();
         let err = restore(&other, &file, false).unwrap_err();
@@ -564,7 +652,7 @@ mod tests {
             assert!(err.contains("unexpected path"), "{bad}: {err}");
         }
         // Twice the same file, a damaged log, no store.json, a broken checksum, a cut-off file.
-        let good = forge(&[("store.json", store), ("team/log.bin", &[0, 0, 0, 1, 7])]);
+        let good = forge(&[("store.json", store), ("team/pending.json", b"[]")]);
         for (bytes, what) in [
             (
                 forge(&[("store.json", store), ("store.json", store)]),
@@ -574,14 +662,12 @@ mod tests {
                 forge(&[("store.json", store), ("team/log.bin", &[0, 0, 0, 9, 1])]),
                 "damaged",
             ),
-            (
-                forge(&[("team/log.bin", &[0, 0, 0, 1, 7])]),
-                "no store.json",
-            ),
+            (forge(&[("team/log.bin", &[0, 0, 0, 1, 7])]), "identity key"),
+            (forge(&[("team/pending.json", b"[]")]), "no store.json"),
             (
                 {
                     let mut b = good.clone();
-                    let at = b.len() - 50;
+                    let at = b.len() - 10;
                     b[at] ^= 1;
                     b
                 },
@@ -596,6 +682,52 @@ mod tests {
         }
         fs::write(&file, &good).unwrap();
         let summary = restore(&state, &file, false).unwrap();
-        assert_eq!(summary.log_entries, 1);
+        assert_eq!(summary.log_entries, 0);
+    }
+
+    #[test]
+    fn a_manipulated_team_log_is_never_restored() {
+        let root = temp("tamper");
+        let state = root.0.join("state");
+        Store::open(&state).unwrap();
+        real_log(&state);
+        let log = fs::read(state.join(TEAM_DIR).join(LOG_FILE)).unwrap();
+        let store = br#"{"invites":[],"keys":[]}"#;
+        let target = root.0.join("target");
+        Store::open(&target).unwrap();
+        fs::copy(
+            state.join(crate::identity::IDENTITY_FILE),
+            target.join(crate::identity::IDENTITY_FILE),
+        )
+        .unwrap();
+        let file = root.0.join("b");
+        let entries = split_log(&log).unwrap();
+        let first = 4 + entries[0].len();
+        // One flipped bit in the second entry (its time); the second entry alone; the first
+        // twice.
+        let mut flipped = log.clone();
+        flipped[first + 4 + 8 + 48 + 7] ^= 1;
+        let mut twice = log[..first].to_vec();
+        twice.extend_from_slice(&log[..first]);
+        for (bad, what) in [
+            (flipped, "refused"),
+            (log[first..].to_vec(), "refused"),
+            (twice, "refused"),
+        ] {
+            fs::write(
+                &file,
+                forge(&[("store.json", store), ("team/log.bin", &bad)]),
+            )
+            .unwrap();
+            let err = restore(&target, &file, false).unwrap_err();
+            assert!(err.contains(what) && err.contains("changed"), "{err}");
+            assert!(TeamStore::open(&target).unwrap().is_empty().unwrap());
+        }
+        fs::write(
+            &file,
+            forge(&[("store.json", store), ("team/log.bin", &log)]),
+        )
+        .unwrap();
+        assert_eq!(restore(&target, &file, false).unwrap().log_entries, 2);
     }
 }

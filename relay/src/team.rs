@@ -1,0 +1,660 @@
+//! The team on the relay: the verified team log in memory, the rules of the `Team` frames
+//! (management and shared storage) and the connection rules once a team exists.
+//!
+//! The relay holds no extra power here. Every change of the team is an entry signed by a member's
+//! access key; the relay only checks it with the same rules every client applies
+//! (`patina_link::team::State`), countersigns it and stores it before it answers. The one thing
+//! only the relay can authorize is an entry that carries a valid one-time admin code (`Genesis`,
+//! `AdminByCode`), and that is visible to every member in the log.
+//!
+//! The log is verified completely when the relay starts (both signatures of every entry, the
+//! hash chain and every rule): a damaged or manipulated log stops the relay, it is never
+//! shortened or repaired silently.
+
+use crate::config::Storage;
+use crate::store::Store;
+use crate::teamstore::{PutError, TeamStore};
+use patina_link::relay::{AccessVerifier, RelayError};
+use patina_link::sign::{SigningKey, VerifyingKey};
+use patina_link::team::crypto::{Envelope, MAX_OBJECT_BYTES};
+use patina_link::team::wire::{
+    ObjectInfo, PendingDevice, Reply, ReplyError, Request, StatusReply, MAX_BODY_LEN, MAX_LIST,
+    MAX_PAGE_ENTRIES, MAX_PENDING,
+};
+use patina_link::team::{
+    valid_name, Action, ApplyContext, Entry, Features, FolderId, MemberId, ObjectId, Rights, State,
+    Status, TeamError,
+};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Mutex;
+use std::time::Instant;
+
+/// Appends a member may make in a burst, and how many more per second after it (a rekey of a
+/// folder with many readers needs one entry per reader).
+const APPEND_BURST: f64 = 600.0;
+const APPEND_PER_SEC: f64 = 10.0;
+/// Room for the encoding around the entries of a log page.
+const PAGE_OVERHEAD: usize = 64;
+
+/// What a connection with an access key may do, by the team log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    /// No team yet: everything works as without one.
+    NoTeam,
+    /// An Active member with these features.
+    Member(Features),
+    /// Not a member (yet): waits for approval; only team Status and GetLog.
+    Pending,
+    /// Blocked or removed: refused at the door.
+    Refused,
+}
+
+/// What the relay needs besides the team to answer a request.
+pub struct Ctx<'a> {
+    /// The relay identity (countersigns entries).
+    pub identity: &'a SigningKey,
+    /// store.json (admin code).
+    pub store: &'a Store,
+    /// `[storage]` limits.
+    pub limits: &'a Storage,
+    /// Whether an access key is valid at this relay (config file or redeemed invitation).
+    pub known: &'a dyn Fn(&AccessVerifier) -> bool,
+    /// Unix seconds now.
+    pub now: u64,
+    /// The relay's log line sink.
+    pub log: &'a dyn Fn(&str),
+}
+
+/// The answer to a team request.
+pub struct Outcome {
+    /// The encoded reply.
+    pub body: Vec<u8>,
+    /// A wrong admin code: counted in the brake like a wrong access proof.
+    pub failed_attempt: bool,
+    /// Access keys that were just blocked or removed: their connections end now.
+    pub revoke: Vec<AccessVerifier>,
+}
+
+impl Outcome {
+    fn reply(reply: Reply) -> Self {
+        Self {
+            body: reply.encode(),
+            failed_attempt: false,
+            revoke: Vec::new(),
+        }
+    }
+
+    fn error(e: ReplyError) -> Self {
+        Self::reply(Reply::Error(e))
+    }
+}
+
+pub struct Team {
+    files: TeamStore,
+    inner: Mutex<Inner>,
+}
+
+struct Inner {
+    state: State,
+    log: Vec<Entry>,
+    objects: HashMap<FolderId, BTreeMap<ObjectId, ObjectInfo>>,
+    rate: HashMap<MemberId, (f64, Instant)>,
+}
+
+/// Decodes and verifies raw log entries for the relay with public key `relay`: links, both
+/// signatures and every rule, as a client does. The state at the head, or which entry fails
+/// and why.
+pub fn verify_log(relay: &VerifyingKey, raw: &[Vec<u8>]) -> Result<(State, Vec<Entry>), String> {
+    let mut state = State::new(relay);
+    let mut entries = Vec::with_capacity(raw.len());
+    for (i, bytes) in raw.iter().enumerate() {
+        let entry = Entry::decode(bytes)
+            .map_err(|e| format!("team log entry {i} does not decode: {e:?}"))?;
+        state
+            .apply(&entry, ApplyContext::CLIENT)
+            .map_err(|e| format!("team log entry {i} is refused: {e}"))?;
+        entries.push(entry);
+    }
+    Ok((state, entries))
+}
+
+fn rejected(e: TeamError) -> ReplyError {
+    ReplyError::from(e)
+}
+
+impl Team {
+    /// Loads and verifies the team of the state folder `dir` (relay public key `relay`), and
+    /// indexes the stored objects. A log or object that fails is an error: the relay must not
+    /// start on it.
+    pub fn open(dir: &std::path::Path, relay: &VerifyingKey) -> Result<Self, String> {
+        let files = TeamStore::open(dir)?;
+        let raw = files.load()?;
+        let (state, log) = verify_log(relay, &raw).map_err(|e| {
+            format!(
+                "{e}: the team log (team/log.bin) is damaged or was changed. The relay does not \
+                 start on it; restore a backup (`patina-relay restore`)"
+            )
+        })?;
+        let mut objects: HashMap<FolderId, BTreeMap<ObjectId, ObjectInfo>> = HashMap::new();
+        for folder in files.folders()? {
+            for (object, _) in files.list(&folder)? {
+                let bytes = files.get(&folder, &object)?.unwrap_or_default();
+                let env = Envelope::decode(&bytes)
+                    .ok()
+                    .filter(|e| e.folder == folder && e.object == object)
+                    .ok_or_else(|| {
+                        format!(
+                            "team object {}/{} is damaged",
+                            crate::teamstore::hex_id(&folder),
+                            crate::teamstore::hex_id(&object)
+                        )
+                    })?;
+                objects
+                    .entry(folder)
+                    .or_default()
+                    .insert(object, info(&env));
+            }
+        }
+        Ok(Self {
+            files,
+            inner: Mutex::new(Inner {
+                state,
+                log,
+                objects,
+                rate: HashMap::new(),
+            }),
+        })
+    }
+
+    /// What the access key `key` may do now.
+    pub fn access(&self, key: &AccessVerifier) -> Access {
+        let inner = self.inner.lock().unwrap();
+        access_of(&inner.state, &MemberId(*key))
+    }
+
+    /// The check at the door: a blocked or removed key is refused; a key that is no member
+    /// goes into the approval queue (named `name`, its access key id). `Ok(Some(..))`: admitted,
+    /// but the queue could not be written (worth a log line).
+    pub fn admit(&self, key: &AccessVerifier, name: &str) -> Result<Option<String>, RelayError> {
+        match self.access(key) {
+            Access::Refused => Err(RelayError::Blocked),
+            Access::Pending => {
+                let name = if valid_name(name) { name } else { "device" };
+                Ok(self.files.add_pending(key, name).err())
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Whether the key may register addresses and send (`Register`, `Send`): always without
+    /// a team; with one, Active members with REMOTE or SHARE_SESSION (the relay cannot tell
+    /// the two apart: both are end-to-end encrypted).
+    pub fn may_forward(&self, key: &AccessVerifier) -> Result<(), RelayError> {
+        match self.access(key) {
+            Access::NoTeam => Ok(()),
+            Access::Member(f)
+                if f.contains(Features::REMOTE) || f.contains(Features::SHARE_SESSION) =>
+            {
+                Ok(())
+            }
+            Access::Member(_) => Err(RelayError::AccessDenied),
+            Access::Pending => Err(RelayError::Pending),
+            Access::Refused => Err(RelayError::Blocked),
+        }
+    }
+
+    /// Every blocked or removed member (their connections are ended).
+    pub fn refused(&self) -> HashSet<AccessVerifier> {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .state
+            .members()
+            .iter()
+            .filter(|(_, m)| m.status != Status::Active)
+            .map(|(id, _)| id.0)
+            .collect()
+    }
+
+    /// One team request of a connection authenticated with `key`.
+    pub fn handle(&self, ctx: &Ctx<'_>, key: &AccessVerifier, body: &[u8]) -> Outcome {
+        let Ok(req) = Request::decode(body) else {
+            return Outcome::error(ReplyError::Malformed);
+        };
+        let me = MemberId(*key);
+        let mut inner = self.inner.lock().unwrap();
+        let access = access_of(&inner.state, &me);
+        match (&req, access) {
+            (_, Access::Refused) => return Outcome::error(ReplyError::Blocked),
+            (Request::Status | Request::GetLog { .. }, _) => {}
+            // An admin code is the way in: genesis, or Admin by a new code (also for a key that
+            // waits for approval).
+            (
+                Request::Append {
+                    admin_code: Some(_),
+                    ..
+                },
+                _,
+            ) => {}
+            // Genesis without a code: answered with `NeedsCode`.
+            (Request::Append { proposal, .. }, Access::NoTeam)
+                if matches!(proposal.action, Action::Genesis { .. }) => {}
+            (_, Access::NoTeam) => return Outcome::error(ReplyError::NoTeam),
+            (_, Access::Pending) => return Outcome::error(ReplyError::Pending),
+            (_, Access::Member(_)) => {}
+        }
+        let result = match req {
+            Request::Status => Ok(self.status(&inner.state, &me)),
+            Request::GetLog {
+                from_seq,
+                max_bytes,
+            } => Ok(log_page(&inner.log, from_seq, max_bytes)),
+            Request::Append {
+                proposal,
+                admin_code,
+            } => return self.append(ctx, &mut inner, &me, proposal, admin_code),
+            Request::Pending => self.pending(ctx, &inner.state, &me),
+            Request::List { folder, after } => list(&inner, &me, &folder, after),
+            Request::Get { folder, object } => self.get(&inner, &me, &folder, &object),
+            Request::Put {
+                envelope,
+                base_version,
+            } => self.put(ctx, &mut inner, &me, envelope, base_version),
+            Request::Delete {
+                folder,
+                object,
+                base_version,
+            } => self.delete(ctx, &mut inner, &me, &folder, &object, base_version),
+        };
+        match result {
+            Ok(reply) => Outcome::reply(reply),
+            Err(e) => Outcome::error(e),
+        }
+    }
+
+    fn queue(&self, state: &State) -> Vec<PendingDevice> {
+        let queue = self.files.pending().unwrap_or_default();
+        queue
+            .into_iter()
+            .filter_map(|p| {
+                let member = MemberId(crate::codes::parse_hex(&p.verifier)?);
+                (state.status_of(&member).is_none()).then(|| PendingDevice {
+                    member,
+                    name: if valid_name(&p.name) {
+                        p.name
+                    } else {
+                        "device".into()
+                    },
+                    since: p.since,
+                })
+            })
+            .take(MAX_PENDING)
+            .collect()
+    }
+
+    fn status(&self, state: &State, me: &MemberId) -> Reply {
+        let queue = if state.is_active() {
+            self.queue(state)
+        } else {
+            Vec::new()
+        };
+        let waiting = queue.iter().any(|p| p.member == *me);
+        let len = u32::try_from(queue.len()).unwrap_or(u32::MAX);
+        Reply::Status(StatusReply::of(state, me, waiting, len))
+    }
+
+    fn pending(&self, ctx: &Ctx<'_>, state: &State, me: &MemberId) -> Result<Reply, ReplyError> {
+        if !state.can_approve(me) {
+            return Err(ReplyError::NotAuthorized);
+        }
+        Ok(Reply::PendingList(
+            self.queue(state)
+                .into_iter()
+                .filter(|p| (ctx.known)(&p.member.0))
+                .collect(),
+        ))
+    }
+
+    fn append(
+        &self,
+        ctx: &Ctx<'_>,
+        inner: &mut Inner,
+        me: &MemberId,
+        proposal: patina_link::team::Proposal,
+        admin_code: Option<patina_link::team::AdminCode>,
+    ) -> Outcome {
+        // Only the connection's own key acts: nobody hands in what another member signed.
+        if proposal.actor_id() != *me {
+            return Outcome::error(ReplyError::NotAuthorized);
+        }
+        if !take_token(&mut inner.rate, me) {
+            return Outcome::error(ReplyError::Throttled);
+        }
+        if !proposal.time_ok(ctx.now) {
+            return Outcome::error(ReplyError::Rejected(TeamError::Invalid));
+        }
+        let by_code = matches!(
+            proposal.action,
+            Action::Genesis { .. } | Action::AdminByCode
+        );
+        let state = &inner.state;
+        let checked = match (&by_code, &admin_code) {
+            (true, None) => Err(TeamError::NeedsCode),
+            (false, Some(_)) => return Outcome::error(ReplyError::Malformed),
+            _ => state.check(
+                &proposal,
+                ApplyContext {
+                    relay_authorized: by_code,
+                },
+            ),
+        };
+        if let Err(e) = checked {
+            return Outcome::error(ReplyError::for_append(e, state));
+        }
+        match &proposal.action {
+            // Only an access key of this relay can be approved (no ghosts in the team).
+            Action::Approve { member, .. } if !(ctx.known)(&member.0) => {
+                return Outcome::error(rejected(TeamError::UnknownMember));
+            }
+            // Invitations are made with `patina-relay invite`: an `Invite` entry would carry
+            // no code the relay could check.
+            Action::Invite { .. } | Action::Withdraw { .. } => {
+                return Outcome::error(ReplyError::NotAuthorized);
+            }
+            _ => {}
+        }
+        // The code is checked (and used up) last, so a stale or refused entry never burns it.
+        if let Some(code) = &admin_code {
+            match ctx.store.admin_code_check_and_consume(code.as_str()) {
+                Ok(true) => (ctx.log)(&format!(
+                    "admin code used: {} by {}",
+                    proposal.action.kind(),
+                    me.short()
+                )),
+                Ok(false) => {
+                    return Outcome {
+                        failed_attempt: true,
+                        ..Outcome::error(ReplyError::BadCode)
+                    }
+                }
+                Err(e) => {
+                    (ctx.log)(&format!("store: {e}"));
+                    return Outcome::error(ReplyError::Internal);
+                }
+            }
+        }
+        let action = proposal.action.clone();
+        let Ok(entry) = proposal.countersign(ctx.identity) else {
+            return Outcome::error(ReplyError::Internal);
+        };
+        // On disk (synced) before it counts or is acknowledged.
+        if let Err(e) = self.files.append(&entry.encode()) {
+            (ctx.log)(&format!("team log: {e}"));
+            return Outcome::error(ReplyError::Internal);
+        }
+        if let Err(e) = inner.state.apply(
+            &entry,
+            ApplyContext {
+                relay_authorized: by_code,
+            },
+        ) {
+            (ctx.log)(&format!("team log: a checked entry did not apply: {e}"));
+            return Outcome::error(ReplyError::Internal);
+        }
+        let seq = entry.seq;
+        let hash = entry.hash();
+        inner.log.push(entry);
+        (ctx.log)(&format!(
+            "team entry {seq}: {} by {}",
+            action.kind(),
+            me.short()
+        ));
+        let mut revoke = Vec::new();
+        let leaves_queue = match &action {
+            Action::Approve { member, .. } => Some(*member),
+            Action::Genesis { .. } | Action::AdminByCode => Some(*me),
+            Action::Block { member } | Action::Remove { member } => {
+                revoke.push(member.0);
+                Some(*member)
+            }
+            _ => None,
+        };
+        if let Some(m) = leaves_queue {
+            let hex = crate::codes::hex(&m.0);
+            if let Err(e) = self
+                .files
+                .update_pending(|q| q.retain(|p| p.verifier != hex))
+            {
+                (ctx.log)(&format!("pending: {e}"));
+            }
+        }
+        Outcome {
+            revoke,
+            ..Outcome::reply(Reply::Appended { seq, hash })
+        }
+    }
+
+    fn get(
+        &self,
+        inner: &Inner,
+        me: &MemberId,
+        folder: &FolderId,
+        object: &ObjectId,
+    ) -> Result<Reply, ReplyError> {
+        inner.state.may_read(me, folder).map_err(rejected)?;
+        if !inner
+            .objects
+            .get(folder)
+            .is_some_and(|o| o.contains_key(object))
+        {
+            return Err(ReplyError::NotFound);
+        }
+        let bytes = self
+            .files
+            .get(folder, object)
+            .map_err(|_| ReplyError::Internal)?
+            .ok_or(ReplyError::NotFound)?;
+        Envelope::decode(&bytes)
+            .map(Reply::Object)
+            .map_err(|_| ReplyError::Internal)
+    }
+
+    fn put(
+        &self,
+        ctx: &Ctx<'_>,
+        inner: &mut Inner,
+        me: &MemberId,
+        env: Envelope,
+        base_version: u64,
+    ) -> Result<Reply, ReplyError> {
+        let state = &inner.state;
+        // The writer is the connection's member, with WRITE, SHARE_STORAGE, the folder's
+        // current epoch (whose key it holds) and no rekey pending.
+        if env.writer != *me {
+            return Err(ReplyError::NotAuthorized);
+        }
+        state
+            .may_write(me, &env.folder, env.epoch)
+            .map_err(rejected)?;
+        let writer_key = state.check_envelope(&env).map_err(rejected)?;
+        env.verify(writer_key, state.relay_fp())
+            .map_err(|_| rejected(TeamError::BadSignature))?;
+        if env.size() > ctx.limits.max_object_bytes.min(MAX_OBJECT_BYTES) {
+            return Err(ReplyError::TooLarge);
+        }
+        let current = inner
+            .objects
+            .get(&env.folder)
+            .and_then(|o| o.get(&env.object))
+            .map(|i| i.version);
+        match current {
+            None if base_version == 0 => {}
+            Some(v) if v == base_version && base_version != 0 => {}
+            v => {
+                return Err(ReplyError::Conflict {
+                    current_version: v.unwrap_or(0),
+                })
+            }
+        }
+        if Some(env.version) != base_version.checked_add(1) {
+            return Err(rejected(TeamError::Invalid));
+        }
+        let bytes = env.encode();
+        // The limit is on the sealed object; the envelope adds ids and the signature.
+        let limits = Storage {
+            max_object_bytes: bytes.len().max(ctx.limits.max_object_bytes),
+            ..ctx.limits.clone()
+        };
+        match self.files.put(&env.folder, &env.object, &bytes, &limits) {
+            Ok(()) => {}
+            Err(PutError::TooLarge) => return Err(ReplyError::TooLarge),
+            Err(PutError::QuotaExceeded) => return Err(ReplyError::QuotaExceeded),
+            Err(PutError::Io(e)) => {
+                (ctx.log)(&format!("team storage: {e}"));
+                return Err(ReplyError::Internal);
+            }
+        }
+        inner
+            .objects
+            .entry(env.folder)
+            .or_default()
+            .insert(env.object, info(&env));
+        Ok(Reply::Stored {
+            version: env.version,
+        })
+    }
+
+    fn delete(
+        &self,
+        ctx: &Ctx<'_>,
+        inner: &mut Inner,
+        me: &MemberId,
+        folder: &FolderId,
+        object: &ObjectId,
+        base_version: u64,
+    ) -> Result<Reply, ReplyError> {
+        let state = &inner.state;
+        state.may_read(me, folder).map_err(rejected)?;
+        if !state.effective_rights(me, folder).contains(Rights::WRITE)
+            || !state.features_of(me).contains(Features::SHARE_STORAGE)
+        {
+            return Err(ReplyError::NotAuthorized);
+        }
+        let current = inner
+            .objects
+            .get(folder)
+            .and_then(|o| o.get(object))
+            .map(|i| i.version)
+            .ok_or(ReplyError::NotFound)?;
+        if current != base_version {
+            return Err(ReplyError::Conflict {
+                current_version: current,
+            });
+        }
+        if let Err(e) = self.files.delete(folder, object) {
+            (ctx.log)(&format!("team storage: {e}"));
+            return Err(ReplyError::Internal);
+        }
+        if let Some(o) = inner.objects.get_mut(folder) {
+            o.remove(object);
+        }
+        Ok(Reply::Deleted)
+    }
+}
+
+fn access_of(state: &State, me: &MemberId) -> Access {
+    if !state.is_active() {
+        return Access::NoTeam;
+    }
+    match state.status_of(me) {
+        Some(Status::Active) => Access::Member(state.features_of(me)),
+        Some(Status::Blocked | Status::Removed) => Access::Refused,
+        None => Access::Pending,
+    }
+}
+
+fn info(env: &Envelope) -> ObjectInfo {
+    ObjectInfo {
+        object: env.object,
+        version: env.version,
+        epoch: env.epoch,
+        size: u32::try_from(env.size()).unwrap_or(u32::MAX),
+    }
+}
+
+fn take_token(rate: &mut HashMap<MemberId, (f64, Instant)>, me: &MemberId) -> bool {
+    let now = Instant::now();
+    let (tokens, at) = rate.entry(*me).or_insert((APPEND_BURST, now));
+    *tokens = (*tokens + now.duration_since(*at).as_secs_f64() * APPEND_PER_SEC).min(APPEND_BURST);
+    *at = now;
+    if *tokens >= 1.0 {
+        *tokens -= 1.0;
+        true
+    } else {
+        false
+    }
+}
+
+fn log_page(log: &[Entry], from_seq: u64, max_bytes: u32) -> Reply {
+    let budget = (max_bytes as usize).min(MAX_BODY_LEN - PAGE_OVERHEAD);
+    let from = usize::try_from(from_seq)
+        .unwrap_or(usize::MAX)
+        .min(log.len());
+    let mut entries = Vec::new();
+    let mut size = 0usize;
+    let mut more = false;
+    for e in &log[from..] {
+        let len = e.encode().len() + 4;
+        // At least one entry (an entry always fits a body), then within the budget.
+        if entries.len() >= MAX_PAGE_ENTRIES || (!entries.is_empty() && size + len > budget) {
+            more = true;
+            break;
+        }
+        size += len;
+        entries.push(e.clone());
+    }
+    Reply::LogPage { entries, more }
+}
+
+fn list(
+    inner: &Inner,
+    me: &MemberId,
+    folder: &FolderId,
+    after: Option<ObjectId>,
+) -> Result<Reply, ReplyError> {
+    inner.state.may_read(me, folder).map_err(rejected)?;
+    let Some(objects) = inner.objects.get(folder) else {
+        return Ok(Reply::Objects {
+            items: Vec::new(),
+            more: false,
+        });
+    };
+    let range = match after {
+        Some(a) => {
+            objects.range::<ObjectId, _>((std::ops::Bound::Excluded(a), std::ops::Bound::Unbounded))
+        }
+        None => objects.range::<ObjectId, _>(..),
+    };
+    let mut items: Vec<ObjectInfo> = range.take(MAX_LIST + 1).map(|(_, i)| *i).collect();
+    let more = items.len() > MAX_LIST;
+    items.truncate(MAX_LIST);
+    Ok(Reply::Objects { items, more })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn append_tokens_run_out_and_come_back() {
+        let mut rate = HashMap::new();
+        let me = MemberId([1; 32]);
+        for _ in 0..APPEND_BURST as usize {
+            assert!(take_token(&mut rate, &me));
+        }
+        assert!(!take_token(&mut rate, &me));
+        // Another member has its own bucket.
+        assert!(take_token(&mut rate, &MemberId([2; 32])));
+        rate.get_mut(&me).unwrap().1 -= std::time::Duration::from_secs(1);
+        assert!(take_token(&mut rate, &me));
+    }
+}
