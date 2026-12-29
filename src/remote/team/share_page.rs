@@ -394,29 +394,39 @@ fn folder_row<'a>(
     let mut line = row![indent(folder.depth), texts]
         .spacing(dim::space_m())
         .align_y(Alignment::Center);
-    let has_key = folder.status != super::share::SyncStatus::WaitingForKey;
-    if folder.rights.contains(Rights::WRITE) && has_key {
+    for kind in offered(folder) {
+        let label = match kind {
+            FormKind::Share => tr("Share here"),
+            FormKind::Folder => tr("Subfolder"),
+            FormKind::Rights => tr("Rights"),
+        };
         line = line.push(button_of(
-            tr("Share here"),
+            label,
             ButtonKind::Secondary,
-            idle.then(|| form(FormKind::Share)),
-        ));
-    }
-    if folder.rights.contains(Rights::MANAGE) {
-        if has_key {
-            line = line.push(button_of(
-                tr("Subfolder"),
-                ButtonKind::Secondary,
-                idle.then(|| form(FormKind::Folder)),
-            ));
-        }
-        line = line.push(button_of(
-            tr("Rights"),
-            ButtonKind::Secondary,
-            idle.then(|| form(FormKind::Rights)),
+            idle.then(|| form(kind)),
         ));
     }
     line.into()
+}
+
+/// What a folder row offers this device: "Share here" with WRITE, "Subfolder" and "Rights"
+/// with MANAGE (sharing and subfolders also need the folder's key).
+pub fn offered(folder: &FolderView) -> Vec<FormKind> {
+    let has_key = !matches!(
+        folder.status,
+        super::share::SyncStatus::WaitingForKey | super::share::SyncStatus::NoAccess
+    );
+    let mut out = Vec::new();
+    if folder.rights.contains(Rights::WRITE) && has_key {
+        out.push(FormKind::Share);
+    }
+    if folder.rights.contains(Rights::MANAGE) {
+        if has_key {
+            out.push(FormKind::Folder);
+        }
+        out.push(FormKind::Rights);
+    }
+    out
 }
 
 fn folder_form<'a>(
@@ -490,7 +500,7 @@ fn share_form<'a>(
 }
 
 /// The choices of a rights picker: inherit, then the levels up to what this device holds.
-fn rights_choices(mine: Rights) -> Vec<(Option<Rights>, String)> {
+pub fn rights_choices(mine: Rights) -> Vec<(Option<Rights>, String)> {
     let mut out = vec![(None, tr("Inherit").to_owned())];
     for level in [Rights::NONE, Rights::READ, Rights::WRITE, Rights::MANAGE] {
         if mine.contains(level) {

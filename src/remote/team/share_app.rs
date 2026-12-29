@@ -209,13 +209,21 @@ impl App {
 
     /// A job of `relay`'s management came back: a sharing job's result is taken over.
     pub(crate) fn relay_library_finished(&mut self, relay: &str) {
+        // Why a job ended before its sharing step (no connection, refused, keyring).
+        let problem = self
+            .remote_paths
+            .team
+            .slot(relay)
+            .and_then(|s| s.problem.as_ref())
+            .map(|p| p.message());
         if let Some(share) = self.library.relay.relays.get_mut(relay) {
             if let Some(out) = share.out.take() {
                 let done = out.lock().ok().and_then(|mut d| d.take());
                 match done {
                     Some(done) => share.take(done),
                     None => {
-                        share.notice = Some((tr("The job broke off.").to_owned(), true));
+                        let text = problem.unwrap_or_else(|| tr("The job broke off.").to_owned());
+                        share.notice = Some((text, true));
                     }
                 }
             }
