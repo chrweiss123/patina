@@ -112,6 +112,7 @@ mod patina {
     pub mod persist_sock;
     pub mod picker;
     pub mod plugin;
+    pub mod plugin_card;
     pub mod plugin_display;
     pub mod plugin_net;
     pub mod policy;

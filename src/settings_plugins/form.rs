@@ -9,13 +9,13 @@
 use crate::present_view::{text, text_input};
 use std::collections::BTreeMap;
 
-use iced::widget::{column, row, space, text_editor};
+use iced::widget::{button, column, container, row, space, text_editor};
 use iced::{Alignment, Element, Length};
 
-use super::{action_button, msg, token_rows, Msg, Request, Row, State};
+use super::{action_button, head, msg, token_rows, Msg, Request, Row, State};
 use crate::focus::{self, Spec};
 use crate::fonts;
-use crate::i18n::{fill, language, tr};
+use crate::i18n::{language, tr};
 use crate::overlay;
 use crate::plugin::settings::{self, Invalid, Kind, SettingDef, Value, Values, MAX_SETTINGS_V4};
 use crate::settings_pages::{
@@ -23,7 +23,7 @@ use crate::settings_pages::{
     switch_with, text_area,
 };
 use crate::settings_ui::Message;
-use crate::theme::{dim, ButtonKind};
+use crate::theme::{self, dim, ButtonKind};
 
 /// The keyboard ids of the fields, by position in the manifest (focus ids are `'static`).
 pub const FIELD_IDS: [&str; MAX_SETTINGS_V4] = [
@@ -95,6 +95,12 @@ pub const FIELD_IDS: [&str; MAX_SETTINGS_V4] = [
 
 /// Choices up to this many are a segmented control, more a pick list.
 const SEGMENTS_MAX: usize = 4;
+/// Choices with colour dots (API 5) up to this many are segments, more a pick list.
+const DOT_SEGMENTS_MAX: usize = 6;
+/// The page's content from this width on shows the cards of the sections in two columns.
+pub const TWO_COLUMNS_FROM: f32 = 760.0;
+/// The widest a group of chips of a multi-select gets before it wraps.
+const CHIPS_WIDTH: f32 = 380.0;
 
 /// A change on the page of a plugin (fields by key).
 #[derive(Clone, Debug, PartialEq)]
@@ -107,6 +113,8 @@ pub enum Edit {
     Switch(String, bool),
     /// The value of the option chosen.
     Choice(String, String),
+    /// An option of a multi-select (API 5) clicked: on when it was off, off when it was on.
+    Multi(String, String),
     List(String, text_editor::Action),
     Reset,
     Cancel,
@@ -220,6 +228,11 @@ impl Form {
         self.values != row.values || !self.errors.is_empty()
     }
 
+    /// "Reset to defaults" does something: a value differs from its default or is not valid.
+    pub fn may_reset(&self, row: &Row) -> bool {
+        self.values != settings::defaults(&row.settings) || !self.errors.is_empty()
+    }
+
     /// "Save" may be pressed: every value valid, together small enough, and something changed.
     pub fn may_save(&self, row: &Row) -> bool {
         self.errors.is_empty() && self.total_ok() && self.values != row.values
@@ -263,6 +276,18 @@ impl Form {
                 let def = def_of(&key).filter(|def| matches!(def.kind, Kind::Choice { .. }))?;
                 self.set(&def, Value::Choice(value));
             }
+            Edit::Multi(key, value) => {
+                let def = def_of(&key)?;
+                let Kind::Multi { options, .. } = &def.kind else {
+                    return None;
+                };
+                let chosen = match self.values.0.get(&key) {
+                    Some(Value::List(chosen)) => chosen.clone(),
+                    _ => Vec::new(),
+                };
+                let set = toggled(options, &chosen, &value)?;
+                self.set(&def, Value::List(set));
+            }
             Edit::List(key, action) => {
                 let def = def_of(&key).filter(|def| matches!(def.kind, Kind::List { .. }))?;
                 let content = self.lists.get_mut(&key)?;
@@ -287,6 +312,29 @@ impl Form {
         }
         None
     }
+}
+
+/// `chosen` with option `value` switched, in the order of the options (`None`: no option).
+fn toggled(
+    options: &[settings::ChoiceOption],
+    chosen: &[String],
+    value: &str,
+) -> Option<Vec<String>> {
+    options.iter().find(|option| option.value == value)?;
+    let on = !chosen.iter().any(|item| item == value);
+    Some(
+        options
+            .iter()
+            .filter(|option| {
+                if option.value == value {
+                    on
+                } else {
+                    chosen.contains(&option.value)
+                }
+            })
+            .map(|option| option.value.clone())
+            .collect(),
+    )
 }
 
 fn edit(edit: Edit) -> Message {
@@ -364,11 +412,128 @@ fn choice_control<'a>(
             values.get(index).cloned().unwrap_or_default(),
         ))
     };
+    let colored = options.iter().any(|option| option.color.is_some());
+    if colored && options.len() <= DOT_SEGMENTS_MAX {
+        return dot_segments(options, position, choose);
+    }
     if options.len() <= SEGMENTS_MAX {
         segmented_of(labelled, position, choose)
     } else {
-        choice_pick(labelled, position, choose, 220.0)
+        // A pick list draws text only: the dot of the chosen option stands before it.
+        let pick = choice_pick(labelled, position, choose, 220.0);
+        match options
+            .get(position)
+            .and_then(|option| option.color)
+            .and_then(head::dot_color)
+        {
+            Some(color) => row![head::dot(color), pick]
+                .spacing(dim::space_s())
+                .align_y(Alignment::Center)
+                .into(),
+            None => pick,
+        }
     }
+}
+
+/// The label of an option with its colour dot (API 5) before it.
+fn dotted_label<'a>(option: &settings::ChoiceOption, chosen: bool) -> Element<'a, Message> {
+    let mut content = row![].spacing(dim::space_xs()).align_y(Alignment::Center);
+    if let Some(color) = option.color.and_then(head::dot_color) {
+        content = content.push(head::dot(color));
+    }
+    let font = if chosen {
+        fonts::UI_MEDIUM
+    } else {
+        fonts::UI_FONT
+    };
+    content
+        .push(
+            text(option.label_in(language()).to_owned())
+                .size(dim::font_ui())
+                .font(font),
+        )
+        .into()
+}
+
+/// The segments of a choice whose options have colour dots: the chosen one filled; the arrow
+/// keys move between them like a segmented control.
+fn dot_segments<'a>(
+    options: &[settings::ChoiceOption],
+    position: usize,
+    choose: impl Fn(usize) -> Message + 'a,
+) -> Element<'a, Message> {
+    let group = focus::new_group();
+    let parts = options.iter().enumerate().map(|(index, option)| {
+        let chosen = index == position;
+        let message = choose(index);
+        let kind = if chosen {
+            ButtonKind::Soft
+        } else {
+            ButtonKind::Secondary
+        };
+        let segment = button(dotted_label(option, chosen))
+            .padding([dim::scaled(5.0), dim::space_m()])
+            .on_press(message.clone())
+            .style(theme::button_style_with_radius(kind, dim::radius_button()));
+        focus::control(
+            segment,
+            Spec::radio(group, chosen, message),
+            dim::radius_button(),
+        )
+    });
+    iced::widget::Row::with_children(parts)
+        .spacing(dim::space_xxs())
+        .into()
+}
+
+/// The chips of a multi-select (API 5): each option a chip, the chosen ones filled with a tick.
+fn multi_chips<'a>(
+    key: &str,
+    options: &[settings::ChoiceOption],
+    chosen: &[String],
+) -> Element<'a, Message> {
+    let parts = options.iter().map(|option| {
+        let on = chosen.contains(&option.value);
+        let message = edit(Edit::Multi(key.to_owned(), option.value.clone()));
+        let kind = if on {
+            ButtonKind::Soft
+        } else {
+            ButtonKind::Secondary
+        };
+        let mut content = row![].spacing(dim::space_xs()).align_y(Alignment::Center);
+        if on {
+            content = content.push(text("✓").size(dim::font_small()));
+        }
+        content = content.push(dotted_label(option, on));
+        let chip = button(content)
+            .padding([dim::space_xs(), dim::space_m()])
+            .on_press(message.clone())
+            .style(theme::button_style_with_radius(kind, dim::radius_button()));
+        focus::control(chip, Spec::press(Some(message)), dim::radius_button())
+    });
+    container(
+        iced::widget::Row::with_children(parts)
+            .spacing(dim::space_xs())
+            .wrap(),
+    )
+    .max_width(dim::scaled(CHIPS_WIDTH))
+    .into()
+}
+
+/// `control` with the mark of a value that differs from the default before it.
+fn marked<'a>(control: Element<'a, Message>, changed: bool) -> Element<'a, Message> {
+    if !changed {
+        return control;
+    }
+    let mark = crate::tip::tip(
+        head::dot(theme::tokens().copper_text),
+        tr("Changed from the default"),
+        crate::tip::Position::Bottom,
+    );
+    row![mark, control]
+        .spacing(dim::space_s())
+        .align_y(Alignment::Center)
+        .into()
 }
 
 /// The rows of a field that is not a secret: its control with label and description, the box of
@@ -386,6 +551,8 @@ fn field_rows<'a>(
     let error = form.errors.get(&def.key).copied();
     let label = def.label_in(lang).to_owned();
     let hint = def.description_in(lang).map(str::to_owned);
+    let changed = value.is_some() && def.default_value().as_ref() != value;
+    let setting = |label, hint, control| setting(label, hint, marked(control, changed));
     let mut rows = Vec::new();
     match &def.kind {
         Kind::Text { .. } => {
@@ -427,6 +594,13 @@ fn field_rows<'a>(
                 hint,
                 choice_control(&def.key, options, selected),
             ));
+        }
+        Kind::Multi { options, .. } => {
+            let chosen: &[String] = match value {
+                Some(Value::List(chosen)) => chosen,
+                _ => &[],
+            };
+            rows.push(setting(label, hint, multi_chips(&def.key, options, chosen)));
         }
         Kind::List { .. } => {
             rows.push(setting(label, hint, space::horizontal().into()));
@@ -478,22 +652,22 @@ fn section_card<'a>(title: &str, items: Vec<Element<'a, Message>>) -> Element<'a
     .into()
 }
 
-/// The page of plugin `row`: Back, its settings fields and tokens, the buttons.
-/// The head of the page of a plugin: "Back", its name and version.
-pub(super) fn head(row: &Row) -> Element<'_, Message> {
-    row![
-        action_button(tr("Back"), Some(Msg::CloseSettings), ButtonKind::Secondary),
-        text(fill(tr("Plugin “{name}”"), &[("name", &row.title)]))
-            .size(dim::font_ui())
-            .font(fonts::UI_SEMIBOLD),
-        space::horizontal(),
-        text(row.version.clone())
-            .size(dim::font_caption())
-            .color(crate::theme::tokens().text_weak),
-    ]
-    .spacing(dim::space_l())
-    .align_y(Alignment::Center)
-    .into()
+/// Cards of sections next to each other: one column on a narrow page, two from
+/// [`TWO_COLUMNS_FROM`] on (`None`: no cards; one card fills the width).
+fn card_grid<'a>(mut cards: Vec<Element<'a, Message>>) -> Option<Element<'a, Message>> {
+    match cards.len() {
+        0 => None,
+        1 => cards.pop(),
+        _ => Some(
+            // A cell is never wider than the threshold less a pixel: from the threshold on two
+            // fit (three only on a page twice as wide).
+            iced::widget::Grid::with_children(cards)
+                .fluid(dim::scaled(TWO_COLUMNS_FROM - 1.0))
+                .spacing(dim::space_l())
+                .height(Length::Shrink)
+                .into(),
+        ),
+    }
 }
 
 /// The section "Settings" of the page of a plugin: its settings fields and tokens, and
@@ -515,6 +689,8 @@ pub(super) fn settings_section<'a>(
     // Consecutive fields of one section (API 4) share a card with its title.
     let lang = language();
     let mut card: Option<(&str, Vec<Element<'a, Message>>)> = None;
+    // Consecutive cards share a grid: two columns on a wide page (API 4 sections).
+    let mut cards: Vec<Element<'a, Message>> = Vec::new();
     for (index, def) in row.settings.iter().enumerate() {
         let item: Element<'a, Message> = if def.is_secret() {
             let secret = row
@@ -535,15 +711,19 @@ pub(super) fn settings_section<'a>(
         };
         let section = def.section_in(lang);
         if card.as_ref().map(|(title, _)| *title) != section {
-            fields.extend(card.take().map(|(title, items)| section_card(title, items)));
+            cards.extend(card.take().map(|(title, items)| section_card(title, items)));
         }
         match (section, card.as_mut()) {
             (Some(_), Some((_, items))) => items.push(item),
             (Some(title), None) => card = Some((title, vec![item])),
-            (None, _) => fields.push(item),
+            (None, _) => {
+                fields.extend(card_grid(std::mem::take(&mut cards)));
+                fields.push(item);
+            }
         }
     }
-    fields.extend(card.map(|(title, items)| section_card(title, items)));
+    cards.extend(card.map(|(title, items)| section_card(title, items)));
+    fields.extend(card_grid(cards));
     if let Some(secret) = &row.secret {
         fields.push(
             column(token_rows(state, None, secret, tr("Token")))
@@ -558,7 +738,6 @@ pub(super) fn settings_section<'a>(
     }
     let plain = row.settings.iter().any(|def| !def.is_secret());
     if plain {
-        let defaults = settings::defaults(&row.settings);
         let buttons = row![
             muted(
                 tr("Saved on this device only; the plugin gets them with every call.").to_owned()
@@ -566,8 +745,7 @@ pub(super) fn settings_section<'a>(
             space::horizontal(),
             action_button(
                 tr("Reset to defaults"),
-                (form.values != defaults || !form.errors.is_empty())
-                    .then_some(Msg::Form(Edit::Reset)),
+                form.may_reset(row).then_some(Msg::Form(Edit::Reset)),
                 ButtonKind::Secondary,
             ),
             action_button(

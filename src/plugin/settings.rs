@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Settings fields of a plugin (manifest `[[setting]]`, API 2): text, number, switch, choice,
 //! list and secret. API 4 adds sections (consecutive fields of one section share a card), a
-//! unit after a number and up to 64 fields. Patina builds the plugin's settings page from them, keeps the values the user
+//! unit after a number and up to 64 fields. API 5 adds colour dots on the options of a choice
+//! (`option_colors`) and the type `multi` (several options at once, a list of their values).
+//! Patina builds the plugin's settings page from them, keeps the values the user
 //! saves in a file of its own (`$XDG_CONFIG_HOME/patina/plugin-settings/<name>.toml`, mode 600,
 //! outside the plugin's folder so an update keeps them) and hands them to the plugin in every
 //! request (`"settings"`). A secret field is kept in the system keyring like the `[secret]` token
@@ -103,6 +105,12 @@ pub enum Kind {
         default: String,
         options: Vec<ChoiceOption>,
     },
+    /// Several of the options at once (API 5): the value is a list of option values, each at
+    /// most once (the page keeps them in the order of the options). Shown as a group of chips.
+    Multi {
+        default: Vec<String>,
+        options: Vec<ChoiceOption>,
+    },
     /// One-line texts.
     List {
         default: Vec<String>,
@@ -122,6 +130,8 @@ pub struct ChoiceOption {
     pub value: String,
     pub label: String,
     pub label_de: Option<String>,
+    /// A dot in this colour before the label (API 5, `option_colors`).
+    pub color: Option<crate::plugin::ui::Color>,
 }
 
 impl ChoiceOption {
@@ -299,7 +309,9 @@ impl SettingDef {
             Kind::Number { default, .. } => Some(Value::Number(*default)),
             Kind::Switch { default } => Some(Value::Switch(*default)),
             Kind::Choice { default, .. } => Some(Value::Choice(default.clone())),
-            Kind::List { default, .. } => Some(Value::List(default.clone())),
+            Kind::List { default, .. } | Kind::Multi { default, .. } => {
+                Some(Value::List(default.clone()))
+            }
             Kind::Secret(_) => None,
         }
     }
@@ -359,6 +371,17 @@ pub fn validate(def: &SettingDef, value: &Value) -> Result<(), Invalid> {
                 Err(Invalid::NotAnOption)
             }
         }
+        (Kind::Multi { options, .. }, Value::List(chosen)) => {
+            // Each an option, each once (so never more than there are options).
+            let mut seen = std::collections::BTreeSet::new();
+            if chosen.iter().all(|value| {
+                options.iter().any(|option| option.value == *value) && seen.insert(value)
+            }) {
+                Ok(())
+            } else {
+                Err(Invalid::NotAnOption)
+            }
+        }
         (
             Kind::List {
                 required,
@@ -408,7 +431,7 @@ fn from_toml(def: &SettingDef, raw: Toml) -> Option<Value> {
         (Kind::Number { .. }, Toml::Int(n)) => Some(Value::Number(n)),
         (Kind::Switch { .. }, Toml::Bool(on)) => Some(Value::Switch(on)),
         (Kind::Choice { .. }, Toml::Str(text)) => Some(Value::Choice(text)),
-        (Kind::List { .. }, Toml::Array(items)) => Some(Value::List(items)),
+        (Kind::List { .. } | Kind::Multi { .. }, Toml::Array(items)) => Some(Value::List(items)),
         _ => None,
     }
 }
@@ -666,6 +689,7 @@ mod tests {
                             value: v.into(),
                             label: v.to_uppercase(),
                             label_de: None,
+                            color: None,
                         })
                         .to_vec(),
                 },
@@ -924,5 +948,69 @@ mod tests {
         for escape in ["[a-z]+)|(.*", "a)|(b", ")(", "a)(?:b"] {
             assert!(Pattern::new(escape).is_none(), "{escape}");
         }
+    }
+
+    fn multi_def() -> SettingDef {
+        SettingDef {
+            key: "teams".into(),
+            label: "Teams".into(),
+            label_de: None,
+            description: None,
+            description_de: None,
+            section: None,
+            section_de: None,
+            unit: None,
+            unit_de: None,
+            kind: Kind::Multi {
+                default: vec!["ops".into()],
+                options: ["ops", "db", "net"]
+                    .map(|v| ChoiceOption {
+                        value: v.into(),
+                        label: v.to_uppercase(),
+                        label_de: None,
+                        color: Some(crate::plugin::ui::Color::Purple),
+                    })
+                    .to_vec(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_multi_value_is_a_list_of_its_options_each_once() {
+        let def = multi_def();
+        assert_eq!(def.default_value(), Some(Value::List(vec!["ops".into()])));
+        let list = |items: &[&str]| Value::List(items.iter().map(|s| (*s).to_owned()).collect());
+        assert_eq!(validate(&def, &list(&[])), Ok(()));
+        assert_eq!(validate(&def, &list(&["net", "ops"])), Ok(()));
+        assert_eq!(
+            validate(&def, &list(&["ops", "ops"])),
+            Err(Invalid::NotAnOption)
+        );
+        assert_eq!(validate(&def, &list(&["web"])), Err(Invalid::NotAnOption));
+        assert_eq!(
+            validate(&def, &Value::Choice("ops".into())),
+            Err(Invalid::Type)
+        );
+        // Stored and handed to the plugin as a list.
+        let defs = vec![def];
+        let loaded = parse_values("teams = [\"db\", \"net\"]\n", &defs);
+        assert!(loaded.problems.is_empty());
+        assert_eq!(loaded.values.0["teams"], list(&["db", "net"]));
+        let json = to_json(&loaded.values);
+        assert_eq!(json["teams"], serde_json::json!(["db", "net"]));
+        let text = serialize_values("p", &loaded.values);
+        assert_eq!(parse_values(&text, &defs).values, loaded.values);
+        // A stored value that is no longer valid falls back to the default.
+        let broken = parse_values("teams = [\"gone\"]\n", &defs);
+        assert_eq!(broken.values.0["teams"], list(&["ops"]));
+        assert_eq!(
+            broken.problems,
+            vec![("teams".to_owned(), Invalid::NotAnOption)]
+        );
+        let wrong_type = parse_values("teams = \"ops\"\n", &defs);
+        assert_eq!(
+            wrong_type.problems,
+            vec![("teams".to_owned(), Invalid::Type)]
+        );
     }
 }

@@ -141,13 +141,16 @@ pub struct Header {
     pub click: Option<Click>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub secs: Option<u32>,
-    /// Numbers after the text, each in a colour of its own (API 4, at most [`MAX_COUNTERS`]).
+    /// Numbers after the text, each in a colour of its own (API 4, at most [`MAX_COUNTERS`];
+    /// API 5 at most [`MAX_COUNTERS_V5`]).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub counters: Vec<Counter>,
 }
 
-/// Counters of one header element (API 4; Patina refuses an element with more).
+/// Counters of one header element (API 4; Patina refuses an element with more), and of a
+/// plugin of API 5.
 pub const MAX_COUNTERS: usize = 4;
+pub const MAX_COUNTERS_V5: usize = 8;
 
 /// A counter of the header element (API 4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -192,6 +195,40 @@ impl Header {
         if self.counters.len() < MAX_COUNTERS {
             self.counters.push(Counter { count, color });
         }
+        self
+    }
+
+    /// [`Header::counter`] for a plugin of API 5: up to [`MAX_COUNTERS_V5`] counters. Patina
+    /// shows the element only when the header has room for all of it.
+    pub fn counter_v5(mut self, count: u32, color: super::panel::Color) -> Self {
+        if self.counters.len() < MAX_COUNTERS_V5 {
+            self.counters.push(Counter { count, color });
+        }
+        self
+    }
+}
+
+/// The line at the foot of the plugin's settings page (API 5,
+/// [`Action::SettingsFooter`](crate::Action::SettingsFooter)): one line of at most
+/// [`MAX_SETTINGS_FOOTER`](crate::limits::MAX_SETTINGS_FOOTER) characters, with a colour dot
+/// before it. Patina keeps it while the plugin runs, until the plugin sets another or `None`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Footer {
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<super::panel::Color>,
+}
+
+impl Footer {
+    pub fn new(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            color: None,
+        }
+    }
+
+    pub fn color(mut self, color: super::panel::Color) -> Self {
+        self.color = Some(color);
         self
     }
 }

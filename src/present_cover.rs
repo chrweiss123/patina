@@ -1131,6 +1131,7 @@ fn presentation_mode_masks_bars_headers_menus_and_notices() {
                 tip_chars: crate::plugin::display::MAX_TIP_CHARS,
                 clickable: true,
                 counters: Vec::new(),
+                color: None,
             }];
             true
         }),
@@ -1146,6 +1147,7 @@ fn presentation_mode_masks_bars_headers_menus_and_notices() {
                 tip_chars: crate::plugin::display::MAX_TIP_CHARS,
                 clickable: false,
                 counters: Vec::new(),
+                color: None,
             }];
             true
         }),

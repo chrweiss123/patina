@@ -70,6 +70,8 @@ pub(crate) struct PluginExt {
     status_limit: RateLimit,
     /// Its entries in the header bar (right `status.bar`).
     pub(crate) status_bar: Vec<StatusEntry>,
+    /// The line it set for the foot of its settings page (API 5 `settings_footer`).
+    pub(crate) settings_footer: Option<(String, crate::plugin::ui::Color)>,
 }
 
 impl Default for PluginExt {
@@ -82,6 +84,7 @@ impl Default for PluginExt {
             badges: Vec::new(),
             status_limit: RateLimit::new(BADGES_MAX, Duration::from_secs(1)),
             status_bar: Vec::new(),
+            settings_footer: None,
         }
     }
 }
@@ -286,8 +289,9 @@ impl App {
         if !current || !plugin.may(Right::HoverHost) {
             return Task::none();
         }
+        let api = plugin.installed.manifest.api;
         let card = match result {
-            Ok(bytes) => match extend::parse_card(bytes) {
+            Ok(bytes) => match extend::parse_card(bytes, api) {
                 Ok(card) => card,
                 Err(error) => {
                     return self.plugin_failed(
@@ -326,6 +330,48 @@ impl App {
         Task::none()
     }
 
+    /// A click on button `action` of plugin `name`'s card for host name `host` in `pane` (API 5):
+    /// its `card_action` call, whose answer is a command's the user started (a send asks first
+    /// for a live pane, `open_panel` opens one of its sidebars). The button must be on the card
+    /// Patina keeps for that host: a click on one that went meanwhile does nothing.
+    pub(crate) fn plugin_card_action(
+        &mut self,
+        pane: PaneId,
+        name: &str,
+        action: String,
+        host: String,
+    ) -> Task<Message> {
+        let host = host.to_ascii_lowercase();
+        let Some(plugin) = self.plugins.find(name) else {
+            return Task::none();
+        };
+        let known = plugin.installed.manifest.api >= 5
+            && plugin.may(Right::HoverHost)
+            && plugin
+                .ext
+                .cards
+                .get(&host)
+                .and_then(|(_, card)| card.as_ref())
+                .is_some_and(|card| card.actions.iter().any(|button| button.id == action));
+        if !known {
+            self.plugins
+                .record(name, Right::HoverHost, Some(pane), Outcome::Refused);
+            return Task::none();
+        }
+        if plugin.busy {
+            let text = fill(
+                tr("Plugin “{plugin}” is still busy."),
+                &[("plugin", plugin.title())],
+            );
+            self.show_toast(text);
+            return Task::none();
+        }
+        if let Some(plugin) = self.plugins.find_mut(name) {
+            plugin.busy = true;
+        }
+        self.call_plugin(name, Call::CardAction { action, host }, Some(pane))
+    }
+
     /// The cards for the host name under the pointer in `pane`, if it has any.
     pub(crate) fn plugin_cards(&self, pane: PaneId) -> Option<(String, Vec<ShownCard>)> {
         let (at, host) = self.w.hover_host.as_ref()?;
@@ -344,6 +390,7 @@ impl App {
                 let card = card.as_ref()?;
                 (now.saturating_duration_since(*asked) < CARD_TTL).then(|| ShownCard {
                     plugin: plugin.title().to_owned(),
+                    name: plugin.name().to_owned(),
                     card: card.clone(),
                 })
             })
@@ -395,6 +442,26 @@ impl App {
         self.sync_plugin_items(Instant::now());
     }
 
+    /// The line plugin `name` sets for the foot of its settings page (API 5 `settings_footer`;
+    /// `None` takes it away). No right: only its own page shows it, kept while it runs.
+    pub(crate) fn plugin_settings_footer(
+        &mut self,
+        name: &str,
+        footer: Option<(String, crate::plugin::ui::Color)>,
+    ) {
+        let Some(plugin) = self
+            .plugins
+            .find_running_mut(name)
+            .filter(|plugin| plugin.installed.manifest.api >= 5)
+        else {
+            return;
+        };
+        if plugin.ext.settings_footer != footer {
+            plugin.ext.settings_footer = footer;
+            self.plugin_page_refresh();
+        }
+    }
+
     /// The badges for a pane to `host`: the plugin's title (for the tooltip) and its badge.
     pub(crate) fn pane_badges(&self, host: Option<&str>) -> Vec<(&str, &Badge)> {
         let Some(host) = host.map(str::to_ascii_lowercase) else {
@@ -431,8 +498,13 @@ impl App {
                 &crate::present_view::shown(badge.text.as_str()),
                 extend::MAX_BADGE_CHARS,
             );
+            // API 5: a colour of its own wins over the level's.
+            let kind = badge.color.map_or_else(
+                || crate::plugin_display::tone_kind(badge.tone),
+                crate::plugin_display::color_pill,
+            );
             crate::tip::tip(
-                crate::overlay::pill(&text, crate::plugin_display::tone_kind(badge.tone)),
+                crate::overlay::pill(&text, kind),
                 fill(tr("Plugin: {plugin}"), &[("plugin", title)]),
                 crate::tip::Position::Bottom,
             )
@@ -721,6 +793,231 @@ on = "host"
         revoke(&mut app, Right::HoverHost);
         let _ = app.plugin_hover(id, Some("web01".into()));
         assert_eq!(app.plugin_cards(id), None);
+    }
+
+    /// API 5: cards with buttons, `open_panel` and the settings footer.
+    const FIVE: &str = r#"api = 5
+name = "alarms"
+title = "Alarms"
+version = "1"
+author = "a"
+description = "d"
+rights = ["palette", "status", "hover.host", "panel"]
+
+[[command]]
+id = "show"
+title = "Show alarms"
+
+[[panel]]
+id = "alarms"
+title = "Alarms"
+"#;
+
+    fn reply_to(app: &mut App, kind: Kind, json: &str) {
+        let pane = Some(app.focused().id);
+        let _ = app.update(Message::Plugin(PluginMsg::Reply {
+            plugin: "alarms".into(),
+            load: app.plugins.generation,
+            kind,
+            pane,
+            result: Ok(json.as_bytes().to_vec()),
+        }));
+    }
+
+    fn sidebar(app: &App) -> Option<(String, String)> {
+        app.w
+            .plugin_panel
+            .open
+            .as_ref()
+            .map(|open| (open.plugin.clone(), open.panel.clone()))
+    }
+
+    #[test]
+    fn a_button_of_a_card_calls_its_plugin_and_may_open_its_sidebar() {
+        let mut app = app_with(FIVE);
+        let id = app.focused().id;
+        let _ = app.plugin_hover(id, Some("web01".into()));
+        let _ = app.update(Message::Plugin(PluginMsg::Hovered {
+            plugin: "alarms".into(),
+            load: app.plugins.generation,
+            host: "web01".into(),
+            result: Arc::new(Ok(br#"{"card":{"title":"web01","color":"orange","actions":[{"id":"open","label":"Open"}]}}"#.to_vec())),
+        }));
+        let (_, cards) = app.plugin_cards(id).expect("a card");
+        assert_eq!(cards[0].name, "alarms");
+        assert_eq!(cards[0].card.actions[0].id, "open");
+        // A button the card does not have calls nothing.
+        let _ = app.update(Message::View(
+            id,
+            ViewEvent::CardAction {
+                plugin: "alarms".into(),
+                action: "gone".into(),
+                host: "web01".into(),
+            },
+        ));
+        assert!(!busy(&app));
+        assert_eq!(
+            fixtures::outcomes(&app, Right::HoverHost).last(),
+            Some(&Outcome::Refused)
+        );
+        // Its own button: the plugin is called (busy until the answer).
+        let _ = app.update(Message::View(
+            id,
+            ViewEvent::CardAction {
+                plugin: "alarms".into(),
+                action: "open".into(),
+                host: "WEB01".into(),
+            },
+        ));
+        assert!(busy(&app));
+        // Answered with `open_panel`: its sidebar opens.
+        reply_to(
+            &mut app,
+            Kind::CardAction,
+            r#"{"actions":[{"open_panel":{"id":"alarms"}}]}"#,
+        );
+        assert!(!busy(&app));
+        assert_eq!(sidebar(&app), Some(("alarms".into(), "alarms".into())));
+        assert_eq!(
+            fixtures::outcomes(&app, Right::HoverHost).last(),
+            Some(&Outcome::Ok)
+        );
+    }
+
+    #[test]
+    fn open_panel_needs_an_answer_the_user_started_and_a_declared_sidebar() {
+        // A palette command (or its shortcut) and a menu entry may open it.
+        for kind in [Kind::Command, Kind::Menu(crate::plugin::extend::On::Pane)] {
+            let mut app = app_with(FIVE);
+            reply_to(
+                &mut app,
+                kind,
+                r#"{"actions":[{"open_panel":{"id":"alarms"}}]}"#,
+            );
+            assert_eq!(
+                sidebar(&app),
+                Some(("alarms".into(), "alarms".into())),
+                "{kind:?}"
+            );
+        }
+        // A sidebar the manifest does not declare refuses the whole answer.
+        let mut app = app_with(FIVE);
+        reply_to(
+            &mut app,
+            Kind::Command,
+            r#"{"actions":[{"settings_footer":{"text":"x"}},{"open_panel":{"id":"other"}}]}"#,
+        );
+        assert_eq!(sidebar(&app), None);
+        assert_eq!(
+            fixtures::outcomes(&app, Right::Palette).last(),
+            Some(&Outcome::Failed)
+        );
+        assert!(app
+            .plugins
+            .find("alarms")
+            .unwrap()
+            .ext
+            .settings_footer
+            .is_none());
+        // A background answer never opens one.
+        let mut app = app_with(FIVE);
+        reply_to(
+            &mut app,
+            Kind::Status,
+            r#"{"actions":[{"open_panel":{"id":"alarms"}}]}"#,
+        );
+        assert_eq!(sidebar(&app), None);
+        assert_eq!(
+            fixtures::outcomes(&app, Right::Status).last(),
+            Some(&Outcome::Failed)
+        );
+    }
+
+    #[test]
+    fn the_settings_footer_is_kept_until_changed_or_taken_away() {
+        let mut app = app_with(FIVE);
+        let footer = |app: &App| {
+            app.plugins
+                .find("alarms")
+                .unwrap()
+                .ext
+                .settings_footer
+                .clone()
+        };
+        reply_to(
+            &mut app,
+            Kind::Status,
+            r#"{"actions":[{"settings_footer":{"text":"last fetch 12:00","color":"success"}}]}"#,
+        );
+        assert_eq!(
+            footer(&app),
+            Some(("last fetch 12:00".into(), crate::plugin::ui::Color::Success))
+        );
+        let rows = app.plugin_snapshot().rows;
+        assert_eq!(rows[0].footer, footer(&app));
+        assert_eq!(rows[0].panels, [("alarms".to_owned(), "Alarms".to_owned())]);
+        // An answer without it keeps it; null takes it away.
+        reply_to(&mut app, Kind::Command, r#"{"actions":[]}"#);
+        assert!(footer(&app).is_some());
+        reply_to(
+            &mut app,
+            Kind::Timer,
+            r#"{"actions":[{"settings_footer":null}]}"#,
+        );
+        assert_eq!(footer(&app), None);
+        // A broken one refuses the answer.
+        reply_to(
+            &mut app,
+            Kind::Status,
+            r#"{"actions":[{"settings_footer":{"text":"x","color":"pink"}}]}"#,
+        );
+        assert_eq!(footer(&app), None);
+        assert_eq!(
+            fixtures::outcomes(&app, Right::Status).last(),
+            Some(&Outcome::Failed)
+        );
+    }
+
+    #[test]
+    fn an_api_four_plugin_gets_nothing_of_api_five() {
+        let four = FIVE.replace("api = 5", "api = 4");
+        let mut app = app_with(&four);
+        reply_to(
+            &mut app,
+            Kind::Command,
+            r#"{"actions":[{"open_panel":{"id":"alarms"}}]}"#,
+        );
+        assert_eq!(sidebar(&app), None);
+        assert_eq!(
+            fixtures::outcomes(&app, Right::Palette).last(),
+            Some(&Outcome::Failed)
+        );
+        reply_to(
+            &mut app,
+            Kind::Status,
+            r#"{"actions":[{"settings_footer":{"text":"x"}}]}"#,
+        );
+        assert!(app
+            .plugins
+            .find("alarms")
+            .unwrap()
+            .ext
+            .settings_footer
+            .is_none());
+        // A card with buttons or a colour is refused as before: no card, no button to click.
+        let id = app.focused().id;
+        let _ = app.plugin_hover(id, Some("web01".into()));
+        let _ = app.update(Message::Plugin(PluginMsg::Hovered {
+            plugin: "alarms".into(),
+            load: app.plugins.generation,
+            host: "web01".into(),
+            result: Arc::new(Ok(
+                br#"{"card":{"title":"web01","actions":[{"id":"open","label":"Open"}]}}"#.to_vec(),
+            )),
+        }));
+        assert_eq!(app.plugin_cards(id), None);
+        let _ = app.plugin_card_action(id, "alarms", "open".into(), "web01".into());
+        assert!(!busy(&app));
     }
 
     #[test]

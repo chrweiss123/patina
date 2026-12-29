@@ -42,6 +42,7 @@ use crate::settings_ui::{Change, Message};
 use crate::theme::{self, dim, ButtonKind, PillKind};
 
 mod form;
+mod head;
 mod repos;
 mod tiles;
 mod trust;
@@ -83,6 +84,11 @@ pub enum Request {
     /// Drop the review.
     CancelReview,
     SetEnabled(String, bool),
+    /// Show sidebar `panel` of plugin `name` (the head of its page).
+    OpenPanel {
+        name: String,
+        panel: String,
+    },
     SetRight(String, Right, bool),
     /// Approve or revoke a server of a plugin (plugin, server).
     SetHost(String, String, bool),
@@ -192,6 +198,8 @@ pub enum Msg {
     OpenSettings(String),
     /// "Back" on the page of a plugin.
     CloseSettings,
+    /// "Open sidebar" in the head of a plugin's page (plugin, sidebar).
+    OpenPanel(String, String),
     /// A tab of the page of a plugin.
     Tab(Tab),
     /// A change on the page of a plugin.
@@ -323,6 +331,11 @@ pub struct Row {
     pub blocked: bool,
     /// The newer version its repository offers (only the repository it came from).
     pub update: Option<String>,
+    /// Its sidebars (`[[panel]]`): id and title, for "Open sidebar" in its head.
+    pub panels: Vec<(String, String)>,
+    /// The line the plugin set for the foot of its page (API 5 `settings_footer`), with its
+    /// colour; kept while it runs.
+    pub footer: Option<(String, plugin::ui::Color)>,
 }
 
 /// A channel of another plugin that a plugin reads.
@@ -796,6 +809,13 @@ impl State {
                 Some(Request::CancelReview)
             }
             Msg::Enabled(name, on) => Some(Request::SetEnabled(name, on)),
+            Msg::OpenPanel(name, panel) => {
+                let row = self.data.rows.iter().find(|row| row.name == name)?;
+                if !row.panels.iter().any(|(id, _)| *id == panel) {
+                    return None;
+                }
+                Some(Request::OpenPanel { name, panel })
+            }
             Msg::Right(name, right, on) => {
                 if on && !switchable(right) {
                     return None;
@@ -1443,7 +1463,7 @@ fn plugin_page<'a>(state: &'a State, form: &'a Form, row: &'a Row) -> Element<'a
         (Tab::Log, tr("Log").to_owned()),
     ];
     // Built in reading order: the keyboard's stops follow the order the controls are made in.
-    let mut sections = vec![form::head(row)];
+    let mut sections = vec![head::head(row)];
     // Why it does not run, seen from every tab.
     sections.extend(state_hints(row));
     sections.push(segmented_of(tabs, state.tab, |tab| msg(Msg::Tab(tab))));
@@ -1468,6 +1488,12 @@ fn plugin_page<'a>(state: &'a State, form: &'a Form, row: &'a Row) -> Element<'a
             )],
         ),
     });
+    // The foot: the plugin's line (API 5) and, on the settings, "reset all".
+    let reset = (state.tab == Tab::Settings
+        && row.settings.iter().any(|def| !def.is_secret())
+        && form.may_reset(row))
+    .then(|| msg(Msg::Form(Edit::Reset)));
+    sections.extend(head::foot(row, reset));
     page(sections)
 }
 
@@ -2197,6 +2223,8 @@ pub(crate) mod tests {
             approved_reads: BTreeSet::new(),
             blocked: false,
             update: None,
+            panels: Vec::new(),
+            footer: None,
         }
     }
 
@@ -3076,6 +3104,154 @@ label = "Name"
         let (shown, after) = lay_out_settings(&state);
         assert!(shown.iter().any(|text| text.contains("60")), "{shown:?}");
         assert_eq!(before, after, "the message takes the line kept for it");
+    }
+
+    /// The settings section laid out `width` pixels wide: its height.
+    fn settings_height(state: &State, width: f32) -> f32 {
+        use iced::advanced::layout::Limits;
+        use iced::advanced::renderer::Headless;
+        use iced::advanced::widget::Tree;
+        let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            iced::Font::DEFAULT,
+            iced::Pixels(14.0),
+            Some("tiny-skia"),
+        ))
+        .expect("a renderer without a GPU");
+        let row = state.form_row().unwrap();
+        let mut element = form::settings_section(state, state.form.as_ref().unwrap(), row).unwrap();
+        let mut tree = Tree::new(&element);
+        let limits = Limits::new(iced::Size::ZERO, iced::Size::new(width, f32::INFINITY));
+        element
+            .as_widget_mut()
+            .layout(&mut tree, &renderer, &limits)
+            .size()
+            .height
+    }
+
+    const FIVE: &str = r#"api = 5
+name = "alarms"
+version = "1.0.0"
+author = "Jane"
+description = "Alarms."
+rights = ["status", "panel"]
+
+[[panel]]
+id = "alarms"
+title = "Alarms"
+
+[[setting]]
+key = "level"
+type = "choice"
+label = "From level"
+options = ["4", "5", "6", "7", "8"]
+option_labels = ["Four", "Five", "Six", "Seven", "Eight"]
+option_colors = ["info", "yellow", "orange", "danger", "purple"]
+default = "5"
+section = "Filter"
+
+[[setting]]
+key = "teams"
+type = "multi"
+label = "Teams"
+options = ["ops-day", "ops-night", "db"]
+option_labels = ["Day", "Night", "Databases"]
+default = ["ops-night"]
+section = "Filter"
+
+[[setting]]
+key = "wait"
+type = "number"
+label = "Wait"
+min = 0
+max = 60
+default = 5
+section = "Timing"
+
+[[setting]]
+key = "retry"
+type = "switch"
+label = "Retry"
+section = "Timing"
+"#;
+
+    fn five_page() -> State {
+        let manifest = crate::plugin::manifest::parse(FIVE).unwrap();
+        let mut alarms = row("alarms");
+        alarms.api = 5;
+        alarms.requested = manifest.rights.clone();
+        alarms.granted = manifest.rights.iter().copied().collect();
+        alarms.values = crate::plugin::settings::defaults(&manifest.settings);
+        alarms.settings = manifest.settings;
+        alarms.panels = vec![("alarms".into(), "Alarms".into())];
+        let mut state = State::default();
+        state.set_data(Snapshot {
+            rows: vec![alarms],
+            ..Snapshot::default()
+        });
+        let _ = state.update(Msg::OpenSettings("alarms".into()));
+        state
+    }
+
+    #[test]
+    fn api_5_settings_have_dots_chips_two_columns_and_a_foot() {
+        use crate::plugin::settings::Value;
+        let mut state = five_page();
+        let (shown, _) = lay_out_settings(&state);
+        for label in ["FILTER", "TIMING", "Four", "Eight", "Day", "Databases", "✓"] {
+            assert!(shown.iter().any(|text| text == label), "{label}: {shown:?}");
+        }
+        // The cards of the sections side by side on a wide page, one below the other on a
+        // narrow one.
+        let wide = settings_height(&state, 900.0);
+        let narrow = settings_height(&state, 700.0);
+        assert!(narrow > wide + 40.0, "{narrow} vs {wide}");
+        // A chip switches its option, kept in the order of the options.
+        let _ = edit(&mut state, Edit::Multi("teams".into(), "db".into()));
+        let _ = edit(&mut state, Edit::Multi("teams".into(), "ops-day".into()));
+        let _ = edit(&mut state, Edit::Multi("teams".into(), "ops-night".into()));
+        let _ = edit(&mut state, Edit::Multi("teams".into(), "web".into()));
+        let _ = edit(&mut state, Edit::Multi("wait".into(), "db".into()));
+        let Some(Request::SaveSettings { values, .. }) = edit(&mut state, Edit::Save) else {
+            panic!("saved");
+        };
+        assert_eq!(
+            values.0["teams"],
+            Value::List(vec!["ops-day".into(), "db".into()])
+        );
+        assert_eq!(values.0["wait"], Value::Number(5), "not a multi-select");
+        // The head and the foot: the plugin's line, "reset all" while a value differs.
+        let mut with_footer = state.data.rows[0].clone();
+        with_footer.footer = Some(("last fetch 12:00".into(), crate::plugin::ui::Color::Success));
+        state.set_data(Snapshot {
+            rows: vec![with_footer],
+            ..Snapshot::default()
+        });
+        state.tab = Tab::Settings;
+        let _ = edit(&mut state, Edit::Multi("teams".into(), "db".into()));
+        let settings = Settings::default();
+        crate::present_view::start_recording();
+        crate::settings_pages::with_all_open(|| drop(view(&state, &settings)));
+        let shown = crate::present_view::take_shown();
+        for text in [
+            "last fetch 12:00",
+            "Changed values are marked",
+            "Alarms".to_uppercase().as_str(),
+            "0.1.0 · Jane",
+        ] {
+            assert!(shown.iter().any(|shown| shown == text), "{text}: {shown:?}");
+        }
+        // "Open sidebar" leads to the app; a sidebar it does not have leads nowhere.
+        assert_eq!(
+            state.update(Msg::OpenPanel("alarms".into(), "alarms".into())),
+            Some(Request::OpenPanel {
+                name: "alarms".into(),
+                panel: "alarms".into()
+            })
+        );
+        assert_eq!(
+            state.update(Msg::OpenPanel("alarms".into(), "other".into())),
+            None
+        );
     }
 
     #[test]

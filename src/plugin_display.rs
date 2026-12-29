@@ -48,6 +48,8 @@ pub struct HeaderItem {
     pub clickable: bool,
     /// Numbers after the text, each in its colour (API 4).
     pub counters: Vec<(u32, crate::plugin::ui::Color)>,
+    /// A colour of its own instead of the tone's (API 5 header bar entries).
+    pub color: Option<crate::plugin::ui::Color>,
 }
 
 /// The theme's text colour for a plugin colour (sidebars, header counters).
@@ -123,6 +125,19 @@ pub fn glyph(name: &str) -> Option<Glyph> {
     })
 }
 
+/// The pill colours of a header element: its own colour (API 5), else its level's.
+pub fn item_kind(item: &HeaderItem) -> PillKind {
+    item.color.map_or_else(|| tone_kind(item.tone), color_pill)
+}
+
+/// The text colour of a card's head: its own colour (API 5), else its level's.
+pub fn card_color(card: &crate::plugin::extend::Card) -> iced::Color {
+    match card.color {
+        Some(color) => theme::pill_colors(color_pill(color)).1,
+        None => tone_color(card.tone),
+    }
+}
+
 /// The theme's colours for a header element's level.
 pub fn tone_kind(tone: Tone) -> PillKind {
     match tone {
@@ -165,7 +180,7 @@ pub fn item_icon_size() -> f32 {
 /// A header element: a pill in its level's colours with its icon and text, the plugin named in
 /// the tooltip; a button when a click does something.
 pub fn item_view<'a, M: Clone + 'a>(item: &HeaderItem, on_press: M) -> Element<'a, M> {
-    let kind = tone_kind(item.tone);
+    let kind = item_kind(item);
     let (_, color) = theme::pill_colors(kind);
     let mut content = row![].spacing(dim::space_xs()).align_y(Alignment::Center);
     if let Some(glyph) = item.icon {
@@ -298,6 +313,7 @@ mod tests {
             tip_chars: 300,
             clickable: true,
             counters: Vec::new(),
+            color: None,
         };
         let counted = HeaderItem {
             counters: vec![(4_000_000_000, Color::Purple), (7, Color::Danger)],
@@ -324,6 +340,45 @@ mod tests {
             ..counted.clone()
         };
         assert!(room(&only) < room(&counted));
+        // API 5: eight counters take the room of eight; a window without it drops the element
+        // whole, as a long text does.
+        let eight = HeaderItem {
+            counters: (0..8).map(|n| (n * 111, Color::Orange)).collect(),
+            ..item.clone()
+        };
+        assert!(room(&eight) > room(&counted));
+        let fits_eight = (200..4000)
+            .map(|width| width as f32)
+            .find(|width| items_space(std::slice::from_ref(&eight), *width, 0.0).0 == 1)
+            .expect("it fits somewhere");
+        assert!(fits_eight > narrowest);
+        assert_eq!(
+            items_space(std::slice::from_ref(&eight), fits_eight - 1.0, 0.0),
+            (0, 0.0)
+        );
+    }
+
+    #[test]
+    fn an_own_colour_wins_over_the_level() {
+        use crate::plugin::ui::Color;
+        let item = HeaderItem {
+            plugin: "alarms".into(),
+            text: "3".into(),
+            text_chars: ITEM_CHARS,
+            icon: None,
+            tone: Tone::Warning,
+            tip: String::new(),
+            tip_chars: 300,
+            clickable: false,
+            counters: Vec::new(),
+            color: None,
+        };
+        assert_eq!(item_kind(&item), PillKind::Copper);
+        let purple = HeaderItem {
+            color: Some(Color::Purple),
+            ..item
+        };
+        assert_eq!(item_kind(&purple), PillKind::Purple);
     }
 
     #[test]
@@ -338,6 +393,7 @@ mod tests {
             tip_chars: 300,
             clickable: true,
             counters: vec![(3, crate::plugin::ui::Color::Purple)],
+            color: None,
         };
         let _: Element<'_, u8> = item_view(&item, 1);
         let quiet = HeaderItem {

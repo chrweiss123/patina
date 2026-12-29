@@ -462,38 +462,56 @@ pub fn plugin_output(data: &[u8]) {
     // text is one line without hidden characters.
     use crate::plugin::display::RAW_FACTOR;
     use crate::plugin::extend;
-    if let Ok(Some(badges)) = extend::parse_badges(data) {
-        assert!(badges.len() <= extend::MAX_BADGES);
-        for badge in &badges {
-            assert!(crate::hosts::validate_host(&badge.host), "{:?}", badge.host);
-            assert_eq!(badge.host, badge.host.to_ascii_lowercase());
-            assert!(!badge.text.is_empty());
-            assert!(badge.text.chars().count() <= extend::MAX_BADGE_CHARS * RAW_FACTOR);
-            assert!(!badge
-                .text
-                .chars()
-                .any(|c| c.is_control() || crate::cleantext::is_hidden(c)));
-        }
-    }
-    if let Ok(Some(entries)) = extend::parse_status_bar(data) {
-        assert!(entries.len() <= extend::MAX_STATUS);
-        for entry in &entries {
-            assert!(!entry.text.is_empty());
-            assert!(entry.text.chars().count() <= extend::MAX_STATUS_CHARS * RAW_FACTOR);
-            for text in std::iter::once(&entry.text).chain(&entry.tip) {
-                assert!(!text
+    // API 5 adds colours and the buttons of a card; an API 4 answer with them is refused.
+    for api in [4, 5] {
+        if let Ok(Some(badges)) = extend::parse_badges(data, api) {
+            assert!(api >= 5 || badges.iter().all(|badge| badge.color.is_none()));
+            assert!(badges.len() <= extend::MAX_BADGES);
+            for badge in &badges {
+                assert!(crate::hosts::validate_host(&badge.host), "{:?}", badge.host);
+                assert_eq!(badge.host, badge.host.to_ascii_lowercase());
+                assert!(!badge.text.is_empty());
+                assert!(badge.text.chars().count() <= extend::MAX_BADGE_CHARS * RAW_FACTOR);
+                assert!(!badge
+                    .text
                     .chars()
                     .any(|c| c.is_control() || crate::cleantext::is_hidden(c)));
             }
         }
-    }
-    if let Ok(Some(card)) = extend::parse_card(data) {
-        assert!(card.lines.len() <= extend::MAX_CARD_LINES);
-        assert!(card.title.chars().count() <= extend::MAX_CARD_TITLE * RAW_FACTOR);
-        for line in std::iter::once(&card.title).chain(&card.lines) {
-            assert!(!line
-                .chars()
-                .any(|c| c.is_control() || crate::cleantext::is_hidden(c)));
+        if let Ok(Some(entries)) = extend::parse_status_bar(data, api) {
+            assert!(api >= 5 || entries.iter().all(|entry| entry.color.is_none()));
+            assert!(entries.len() <= extend::MAX_STATUS);
+            for entry in &entries {
+                assert!(!entry.text.is_empty());
+                assert!(entry.text.chars().count() <= extend::MAX_STATUS_CHARS * RAW_FACTOR);
+                for text in std::iter::once(&entry.text).chain(&entry.tip) {
+                    assert!(!text
+                        .chars()
+                        .any(|c| c.is_control() || crate::cleantext::is_hidden(c)));
+                }
+            }
+        }
+        if let Ok(Some(card)) = extend::parse_card(data, api) {
+            assert!(card.lines.len() <= extend::MAX_CARD_LINES);
+            assert!(card.title.chars().count() <= extend::MAX_CARD_TITLE * RAW_FACTOR);
+            assert!(api >= 5 || (card.color.is_none() && card.actions.is_empty()));
+            assert!(card.actions.len() <= extend::MAX_CARD_ACTIONS);
+            for (index, button) in card.actions.iter().enumerate() {
+                assert!(crate::plugin::ui::valid_id(&button.id));
+                assert!(card.actions[..index]
+                    .iter()
+                    .all(|other| other.id != button.id));
+                assert!(!button.label.is_empty());
+            }
+            let labels = card.actions.iter().map(|button| &button.label);
+            for line in std::iter::once(&card.title)
+                .chain(&card.lines)
+                .chain(labels)
+            {
+                assert!(!line
+                    .chars()
+                    .any(|c| c.is_control() || crate::cleantext::is_hidden(c)));
+            }
         }
     }
     for (call, plugin_api) in calls.iter().flat_map(|call| [(call, 2), (call, 3)]) {
@@ -605,6 +623,19 @@ pub fn plugin_output(data: &[u8]) {
                             assert!(!desktop.title.is_empty());
                             for part in [&desktop.title, &desktop.body] {
                                 assert!(!part.contains(['<', '>', '&', '\n']));
+                            }
+                        }
+                        Action::OpenPanel { id } => {
+                            assert!(plugin_api >= 5, "open_panel of API {plugin_api}");
+                            assert!(call.may_send(), "a background call opens a sidebar");
+                            assert!(valid_name(id), "{id:?}");
+                        }
+                        Action::SettingsFooter(footer) => {
+                            assert!(plugin_api >= 5, "a settings footer of API {plugin_api}");
+                            if let Some((text, _)) = footer {
+                                assert!(!text.is_empty());
+                                assert!(text.chars().count() <= display::MAX_FOOTER_CHARS);
+                                assert!(!text.chars().any(crate::cleantext::is_hidden));
                             }
                         }
                     }
@@ -849,6 +880,15 @@ fn plugin_ui_tree_of(data: &[u8], api: u32) {
                 panic!("an action of API 4 in an older answer")
             }
             PanelAction::OpenSettings => {}
+            PanelAction::SettingsFooter(_) if api < 5 => {
+                panic!("an action of API 5 in an older answer")
+            }
+            PanelAction::SettingsFooter(footer) => {
+                if let Some((text, _)) = footer {
+                    clean_line(text);
+                    assert!(text.chars().count() <= crate::plugin::display::MAX_FOOTER_CHARS);
+                }
+            }
             PanelAction::Copy(text) => assert!(ui::copy_text_ok(text)),
             PanelAction::Publish { channel, data } => {
                 assert!(crate::plugin::valid_name(channel));

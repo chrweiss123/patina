@@ -918,6 +918,11 @@ impl App {
                     self.plugin_publish(plugin, &channel, data);
                     Task::none()
                 }
+                // API 5: only the plugin's own settings page shows it.
+                PanelAction::SettingsFooter(footer) => {
+                    self.plugin_settings_footer(plugin, footer);
+                    Task::none()
+                }
             });
         }
         Task::batch(tasks)
