@@ -426,6 +426,18 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             let _ = app.open_table(BlockRef { pane, block });
             single(true)
         }
+        Modal::OutDiff => {
+            use crate::outdiff_card::{Source, State};
+            let source = |line: &str| Source {
+                command: format!("ssh {SAMPLE}"),
+                pane: SAMPLE.into(),
+                host: Some("db-prod-7.example.net".into()),
+                text: format!("same\n{line} {SAMPLE}\n"),
+                cut: false,
+            };
+            app.w.outdiff = Some(State::new(source("left"), source("right")));
+            single(true)
+        }
         Modal::Case => open_case(app, variant),
         Modal::DropCard => {
             use crate::dnd_app::{Card, Item, Outcome, Stage};

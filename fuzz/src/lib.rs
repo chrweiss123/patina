@@ -35,6 +35,7 @@ mod patina {
         pub mod provider;
         pub mod rights;
     }
+    pub mod agents;
     pub mod anim;
     pub mod blocks;
     pub mod bookmarks;
@@ -96,6 +97,7 @@ mod patina {
     pub mod mouse_report;
     pub mod notify;
     pub mod osc133;
+    pub mod osc7;
     pub mod overlay;
     pub mod palette;
     pub mod palette_entries;
@@ -187,6 +189,7 @@ mod patina {
     pub mod settings_search;
     pub mod settings_selections;
     pub mod settings_snippets;
+    pub mod settings_tools;
     pub mod settings_transfer;
     pub mod settings_tunnels;
     pub mod settings_ui;
@@ -213,6 +216,7 @@ mod patina {
     pub mod tmux_cm;
     pub mod tmux_layout;
     pub mod toast;
+    pub mod toolcheck;
     pub mod transfer;
     pub mod tunnel_list;
     pub mod tunnels;

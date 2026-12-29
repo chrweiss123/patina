@@ -23,6 +23,7 @@ mod de_broadcast_menu;
 mod de_case;
 mod de_clipboard;
 mod de_cockpit;
+mod de_coding_agents;
 mod de_comfort;
 mod de_compat;
 mod de_config;
@@ -40,6 +41,7 @@ mod de_evidence;
 mod de_extras;
 mod de_files;
 mod de_fixes;
+mod de_follow;
 mod de_formats;
 mod de_forms;
 mod de_git;
@@ -66,6 +68,7 @@ mod de_menu_settings;
 mod de_meter;
 mod de_misc;
 mod de_notice;
+mod de_outdiff;
 mod de_palette;
 mod de_panels;
 mod de_panes;
@@ -102,6 +105,7 @@ mod de_terminal;
 mod de_time;
 mod de_tips;
 mod de_tmux;
+mod de_toolcheck;
 mod de_transfer;
 mod de_trust;
 mod de_tunnels;
@@ -112,7 +116,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 101] = [
+const TABLES: [&[(&str, &str)]; 0] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
@@ -189,13 +193,17 @@ const TABLES: [&[(&str, &str)]; 101] = [
     de_sharing::ENTRIES,
     de_time::ENTRIES,
     de_tmux::ENTRIES,
+    de_toolcheck::ENTRIES,
     de_clipboard::ENTRIES,
     de_table::ENTRIES,
+    de_outdiff::ENTRIES,
     de_watch::ENTRIES,
     de_jobs::ENTRIES,
+    de_coding_agents::ENTRIES,
     de_present::ENTRIES,
     de_workspaces::ENTRIES,
     de_git::ENTRIES,
+    de_follow::ENTRIES,
     de_dnd::ENTRIES,
     de_password::ENTRIES,
     de_conn::ENTRIES,

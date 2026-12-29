@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Patina - a lean terminal with split panes.
 
+mod agents;
+mod agents_app;
 mod ai;
 mod allsearch;
 mod anim;
@@ -58,6 +60,7 @@ mod extras_app;
 mod failures;
 mod files;
 mod files_app;
+mod files_follow;
 mod focus;
 mod fonts;
 mod formats;
@@ -107,6 +110,10 @@ mod netwatch;
 mod notes_app;
 mod notify;
 mod osc133;
+mod osc7;
+mod outdiff;
+mod outdiff_app;
+mod outdiff_card;
 mod overlay;
 mod palette;
 mod palette_entries;
@@ -196,6 +203,7 @@ mod settings_rules;
 mod settings_search;
 mod settings_selections;
 mod settings_snippets;
+mod settings_tools;
 mod settings_transfer;
 mod settings_tunnels;
 mod settings_ui;
@@ -238,6 +246,7 @@ mod tmux_cm;
 mod tmux_layout;
 mod tmux_link;
 mod toast;
+mod toolcheck;
 mod transfer;
 mod transfer_app;
 mod tunnel_app;
@@ -713,6 +722,9 @@ struct Pane {
     vpn: Option<vpn_app::PaneVpn>,
     /// Git info of its folder in the header row (see `git_app.rs`).
     git: git_app::PaneGit,
+    /// The coding agent in its foreground, and after a restart the offer to resume one (see
+    /// `agents_app.rs`).
+    agent: agents::PaneAgent,
 }
 
 /// What the app remembers of a recording: where it goes and the hint shown at its start.
@@ -942,6 +954,8 @@ struct Win {
     evidence_logs: Option<evidence_list::State>,
     /// The open table view of a command block's output, otherwise `None`.
     table: Option<table_card::State>,
+    /// The open comparison of two outputs ("Compare outputs"), otherwise `None`.
+    outdiff: Option<outdiff_card::State>,
     /// The open card of watch mode (its form or its runs), otherwise `None`.
     watch_card: Option<watch_card::State>,
     /// The open card "Case file", otherwise `None`.
@@ -1134,6 +1148,8 @@ struct App {
     editor_history: editor::history::History,
     /// The comparison of the outputs of broadcast input-line commands (see `compare_app.rs`).
     compare: compare_app::Compare,
+    /// The output marked for "Compare outputs" (see `outdiff_app.rs`).
+    output_mark: Option<outdiff_app::Mark>,
     /// The watches of watch mode, by pane (see `watch_app.rs`).
     watches: watch_app::Watches,
     /// The Git info's timer is wanted: something happened since its last look found nothing
@@ -1323,6 +1339,8 @@ enum Message {
     Evidence(evidence_app::Event),
     /// The table view of a command block's output (see `table_app.rs`).
     Table(table_card::Msg),
+    /// The comparison of two outputs (see `outdiff_app.rs`).
+    OutDiff(outdiff_card::Msg),
     /// The card "Documentation from command blocks" (see `ai/docs_app.rs`).
     Docs(ai::docs_card::Msg),
     /// The card "Case file" and its work in the background (see `case_app.rs`).
@@ -1392,6 +1410,8 @@ enum Message {
     AllSearch(allsearch::Msg),
     /// Message from the job overview (and its timer).
     Jobs(jobs::Msg),
+    /// Coding agents in panes: their timer and the resume bar (see `agents_app.rs`).
+    Agents(agents_app::Msg),
     Vpn(vpn_app::Msg),
     /// Live sharing and remote access (see `remote/share/app.rs`).
     Share(remote::share::app::Msg),
@@ -1968,6 +1988,7 @@ impl App {
             broadcast_history,
             editor_history,
             compare: compare_app::Compare::default(),
+            output_mark: None,
             watches: watch_app::Watches::new(),
             git_look: true,
             passwords: password_app::Passwords::default(),
@@ -2185,12 +2206,21 @@ impl App {
             }
             None => {
                 let cwd = session_state::resolve_cwd(leaf.cwd.as_deref(), home);
+                // The coding agent that ran here: offered to resume, only in its folder.
+                let resume = agents::resume_offer(
+                    leaf.agent.as_deref(),
+                    false,
+                    leaf.cwd.as_deref(),
+                    cwd.as_deref(),
+                )
+                .filter(|_| self.settings.notifications.agents);
                 // A profile that still exists starts as before; a missing one (or a
                 // file without profiles) gives the default profile. Quietly: a hint
                 // for every pane would be noise.
                 let mut pane =
                     self.spawn_profile(size, cwd, leaf.profile.as_deref(), false, true)?;
                 pane.name = leaf.name;
+                pane.agent.resume = resume;
                 pane
             }
         };
@@ -2289,6 +2319,12 @@ impl App {
             } else {
                 pane.name.clone()
             },
+            // The coding agent of a local shell (offered to resume when it comes back).
+            agent: pane
+                .agent
+                .program()
+                .filter(|_| launch.is_none() && !pane.launched)
+                .map(str::to_owned),
             launch,
             excluded: pane.broadcast_excluded,
             profile: pane.profile.clone(),
@@ -3503,6 +3539,8 @@ impl App {
             pane.prompt.forget_remote_label(&pane.session.term.lock());
             pane.cache.clear();
         }
+        // A coding agent in the foreground (see `agents_app.rs`).
+        pane.agent_output(self.settings.notifications.agents, Instant::now());
         // A pane of a host shows images only with the setting for ssh panes
         // (ssh or tsh in the foreground is also checked when an image starts).
         pane.session
@@ -3896,6 +3934,7 @@ impl App {
             Message::AllSearchRun(generation) => return self.all_search_run(generation),
             Message::AllSearchDone(results) => self.all_search_done(results),
             Message::Jobs(message) => return self.jobs_message(message),
+            Message::Agents(message) => return self.agents_message(message),
             Message::Vpn(message) => return self.vpn_message(message),
             Message::Share(message) => return self.share_message(message),
             Message::RemoteDevices(message) => return self.remote_devices_message(message),
@@ -4107,6 +4146,7 @@ impl App {
             Message::RecordingStop(id) => return self.stop_recording_by_user(id),
             Message::Evidence(event) => return self.evidence_event(event),
             Message::Table(message) => return self.table_message(message),
+            Message::OutDiff(message) => return self.outdiff_message(message),
             Message::Docs(message) => return self.docs_message(message),
             Message::Case(event) => return self.case_event(event),
             Message::CopyPromptHost(id) => return self.copy_prompt_host(id),
@@ -4242,6 +4282,8 @@ impl App {
             menu::BlockOp::RunAgain => self.rerun_block(target),
             menu::BlockOp::CreateRule => self.create_rule_from_block(target),
             menu::BlockOp::OpenTable => self.open_table(target),
+            menu::BlockOp::MarkCompare => self.mark_output(target),
+            menu::BlockOp::CompareMarked => self.compare_with_marked(target),
             menu::BlockOp::AskAi => self.ai_message(ai::chat_app::Msg::AskBlock(target)),
             menu::BlockOp::Docs => self.docs_message(ai::docs_card::Msg::Open(Some(target))),
             menu::BlockOp::SelectOutput => {
@@ -4840,6 +4882,7 @@ impl App {
             settings_ui::Outcome::RemotePaths(request) => self.remote_paths_request(request),
             settings_ui::Outcome::Library(request) => self.library_request(request),
             settings_ui::Outcome::CheckUpdates => self.start_update_check(updater::enabled()),
+            settings_ui::Outcome::Copy(text) => self.copy_to_clipboard(text),
             settings_ui::Outcome::EvidenceLogs => {
                 let close = self.close_settings();
                 Task::batch([close, self.open_evidence_logs()])
@@ -6449,6 +6492,8 @@ impl App {
         let canvas = self.with_watch_bar(canvas, id, bar_width, ctx.now);
         // A saved password for the prompt of the focused pane: its offer below the terminal.
         let canvas = self.with_password_bar(canvas, id, bar_width, focused);
+        // After a restart: the offer to resume the coding agent that ran here.
+        let canvas = self.with_agent_bar(canvas, pane, bar_width);
         // The rounded pane: its padding keeps text away from the corners and the
         // canvas out of the dividers' grab zones (see divider.rs). The border
         // and glow show the state: focused (verdigris), broadcasting (copper),
@@ -6758,6 +6803,9 @@ impl App {
         if let Some(card) = &win.table {
             layers.push(table_card::view(card, appear(anim::Key::Table)).map(Message::Table));
         }
+        if let Some(card) = &win.outdiff {
+            layers.push(outdiff_card::view(card, appear(anim::Key::OutDiff)).map(Message::OutDiff));
+        }
         layers.extend(self.docs_layer(win, appear(anim::Key::Docs)));
         if let Some(card) = &win.case_card {
             layers.push(
@@ -7049,6 +7097,7 @@ impl App {
         subscriptions.push(self.meter_subscription());
         subscriptions.push(self.plugin_subscription());
         subscriptions.push(self.git_subscription());
+        subscriptions.push(self.files_follow_subscription());
         subscriptions.push(self.vpn_subscription());
         subscriptions.push(self.share_subscription());
         subscriptions.push(self.remote_devices_subscription());
@@ -7060,6 +7109,7 @@ impl App {
         if self.windows().any(|win| win.jobs.is_some()) {
             subscriptions.push(Subscription::run(jobs::ticks));
         }
+        subscriptions.push(self.agents_subscription());
         // The visual bell and "Focus follows the mouse" tick only while they wait for time.
         if self.bell_flashing(Instant::now()) {
             subscriptions.push(Subscription::run(extras_app::bell_ticks));
@@ -8430,6 +8480,7 @@ impl App {
             pane.session.scroll_to_bottom();
             pane.session.write(kitty.unwrap_or(data));
             pane.cache.clear();
+            pane.agent_typed(now);
         }
         if held_back {
             self.show_toast(
@@ -9319,6 +9370,10 @@ impl App {
             picker.set_query(query);
         }
         picker.set_notes(Arc::clone(&self.host_notes));
+        picker.set_docs(
+            Arc::clone(&self.host_info),
+            host_info_app::lists_for(&self.host_info),
+        );
         let (id, search) = (picker.load_id, picker.search_id.clone());
         self.w.picker = Some(picker);
         let config::Hosts {
@@ -9445,6 +9500,12 @@ impl App {
                 return iced::widget::operation::focus(picker.search_id.clone());
             }
             picker::Msg::Scrolled { offset, height } => picker.scrolled(offset, height),
+            picker::Msg::Docs(index) => {
+                if let Some(link) = picker.docs_click(index) {
+                    return self.picker_open_doc(link.shown().to_owned(), link.url);
+                }
+            }
+            picker::Msg::OpenDoc(label, url) => return self.picker_open_doc(label, url),
             picker::Msg::Connect => {
                 let request = picker.open_request();
                 return self.open_picked(request);
@@ -9452,6 +9513,16 @@ impl App {
             picker::Msg::Close => self.w.picker = None,
         }
         Task::none()
+    }
+
+    /// Opens a documentation link of the picker like a link of the host info card (checked
+    /// again; a link that asks first closes the picker, so the question is seen).
+    fn picker_open_doc(&mut self, label: String, url: String) -> Task<Message> {
+        let task = self.host_info_message(host_info_app::Msg::Open(label, url));
+        if self.w.link_confirm.is_some() {
+            self.w.picker = None;
+        }
+        task
     }
 
     /// Closes the picker and opens what was chosen (nothing: the picker stays).
@@ -9592,6 +9663,7 @@ impl App {
             keymap: &self.keymap,
             comfort: self.comfort_info(),
             tabs,
+            agents: self.agent_infos(),
             lists,
             can_jump_prompts: self.focused().session.can_jump_prompts(),
             has_selection: self.focused().session.has_copyable_selection(),
@@ -9947,6 +10019,7 @@ impl App {
                 Task::none()
             }
             Command::CopyAsMarkdown => self.copy_markdown(self.focused().id),
+            Command::SelectionCompare(mark) => self.selection_compare(mark),
             Command::Block(op) => self.palette_block_action(op),
             Command::ResetPaneZoom => {
                 let id = self.focused().id;
@@ -9959,6 +10032,7 @@ impl App {
                 }
                 Task::none()
             }
+            Command::ShowPane(id) => self.show_agent_pane(id),
             Command::TabChoice(choice) => {
                 let id = self.tab().id;
                 self.tab_choice(id, choice)
@@ -10852,6 +10926,7 @@ impl Pane {
             tmux: None,
             vpn: None,
             git: git_app::PaneGit::default(),
+            agent: agents::PaneAgent::default(),
         }
     }
 
@@ -15252,6 +15327,7 @@ mod tests {
             launch: None,
             excluded: false,
             profile: None,
+            agent: None,
         };
         let nested = Layout::Split {
             axis: SplitAxis::Vertical,
@@ -17856,6 +17932,7 @@ mod tests {
                         | Change::CopyOnSelect(_)
                         | Change::HighlightUserHost(_)
                         | Change::GitInfo(_)
+                        | Change::FilesFollow(_)
                         | Change::CursorBlink(_)
                         | Change::ShellIntegration(_)
                         | Change::NotifyEnabled(_)
@@ -17888,7 +17965,7 @@ mod tests {
         }
         assert_eq!(
             flipped,
-            4 + 7 + 6,
+            4 + 8 + 6,
             "every switch of the General, Terminal and Hosts pages"
         );
     }
@@ -21917,6 +21994,7 @@ mod tests {
                         launch: None,
                         excluded: false,
                         profile: None,
+                        agent: None,
                     },
                 })
                 .collect(),
@@ -21943,6 +22021,7 @@ mod tests {
                 launch: session_state::LaunchSnap::new("web01", Some("admin"), hosts::Connect::Ssh),
                 excluded: true,
                 profile: None,
+                agent: None,
             }),
         };
         ops.tabs[0].focus = 1;
@@ -22118,6 +22197,7 @@ mod tests {
                     launch: None,
                     excluded: false,
                     profile: None,
+                    agent: None,
                 },
                 group: None,
                 options: session_state::TabOptions {
@@ -22229,6 +22309,7 @@ mod tests {
                     launch: None,
                     excluded: false,
                     profile: None,
+                    agent: None,
                 },
                 group: None,
                 options: session_state::TabOptions {

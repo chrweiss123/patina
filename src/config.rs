@@ -554,6 +554,10 @@ pub struct Notifications {
     /// A command counts as long when it ran at least this many seconds
     /// (`MIN_FINISHED_AFTER_SECS..=MAX_FINISHED_AFTER_SECS`).
     pub finished_after_secs: u32,
+    /// Watch coding-agent CLIs in panes (`claude`, `codex`, ...): a mark and a notice when one
+    /// waits for input, and the offer to resume it after a restart (see `agents.rs`). On by
+    /// default; independent of `enabled`.
+    pub agents: bool,
 }
 
 impl Default for Notifications {
@@ -562,6 +566,7 @@ impl Default for Notifications {
             enabled: true,
             desktop: false,
             finished_after_secs: DEFAULT_FINISHED_AFTER_SECS,
+            agents: true,
         }
     }
 }
@@ -681,6 +686,9 @@ pub struct Terminal {
     /// Branch, changes and last commit of a local pane's folder in its header row (read-only git
     /// commands, see `git_info.rs`).
     pub git_info: bool,
+    /// The file browser shows the folder of the focused pane when it changes (OSC 7 or the
+    /// kernel's view of a local shell, see `files_follow.rs`).
+    pub files_follow: bool,
     /// The CSV copy of the table view puts a `'` before cells a spreadsheet would run as a
     /// formula (`table::formula_guard`).
     pub csv_formula_guard: bool,
@@ -918,6 +926,7 @@ impl Default for Terminal {
             images_ssh: false,
             kitty_keyboard: true,
             git_info: true,
+            files_follow: true,
             csv_formula_guard: true,
             time_hover: true,
         }
@@ -1950,6 +1959,11 @@ impl Reader<'_> {
                 self.out.terminal.git_info = self.boolean(&name, &value, base.terminal.git_info);
                 true
             }
+            ("terminal", "files_follow") => {
+                self.out.terminal.files_follow =
+                    self.boolean(&name, &value, base.terminal.files_follow);
+                true
+            }
             ("terminal", "csv_formula_guard") => {
                 self.out.terminal.csv_formula_guard =
                     self.boolean(&name, &value, base.terminal.csv_formula_guard);
@@ -2001,6 +2015,11 @@ impl Reader<'_> {
             ("notifications", "desktop") => {
                 self.out.notifications.desktop =
                     self.boolean(&name, &value, base.notifications.desktop);
+                true
+            }
+            ("notifications", "agents") => {
+                self.out.notifications.agents =
+                    self.boolean(&name, &value, base.notifications.agents);
                 true
             }
             ("notifications", "finished_after_secs") => {
@@ -3068,6 +3087,10 @@ pub fn serialize(settings: &Settings) -> String {
     ));
     out.push_str(&format!("git_info = {}\n", settings.terminal.git_info));
     out.push_str(&format!(
+        "files_follow = {}\n",
+        settings.terminal.files_follow
+    ));
+    out.push_str(&format!(
         "csv_formula_guard = {}\n",
         settings.terminal.csv_formula_guard
     ));
@@ -3084,11 +3107,12 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!("enabled = {}\n", notifications.enabled));
     out.push_str(&format!("desktop = {}\n", notifications.desktop));
     out.push_str(&format!(
-        "finished_after_secs = {}\n\n",
+        "finished_after_secs = {}\n",
         notifications
             .finished_after_secs
             .clamp(MIN_FINISHED_AFTER_SECS, MAX_FINISHED_AFTER_SECS)
     ));
+    out.push_str(&format!("agents = {}\n\n", notifications.agents));
 
     out.push_str("[recording]\n");
     out.push_str(&format!("folder = {}\n", quote(&settings.recording.folder)));
@@ -4222,6 +4246,7 @@ mod tests {
         settings.terminal.cursor_blink = true;
         settings.terminal.scrollback_lines = 123;
         settings.terminal.git_info = false;
+        settings.terminal.files_follow = false;
         settings.terminal.csv_formula_guard = false;
         settings.terminal.time_hover = false;
         settings.terminal.copy_on_select = true;
@@ -4236,6 +4261,7 @@ mod tests {
             enabled: false,
             desktop: true,
             finished_after_secs: 75,
+            agents: false,
         };
         settings.recording.folder = "/home/me/Logs \"term\"".to_owned();
         settings
@@ -5395,6 +5421,7 @@ mod tests {
                 enabled: false,
                 desktop: true,
                 finished_after_secs: 90,
+                agents: true,
             },
             ..Settings::default()
         };

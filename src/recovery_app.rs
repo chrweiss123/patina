@@ -422,6 +422,7 @@ mod tests {
                     launch: None,
                     excluded: false,
                     profile: None,
+                    agent: None,
                 },
                 group: None,
                 options: TabOptions::default(),
@@ -575,6 +576,7 @@ mod tests {
             }),
             excluded: false,
             profile: None,
+            agent: None,
         }
     }
 

@@ -296,6 +296,9 @@ pub const ENTRIES: &[Entry] = &[
     row(Terminal, Some("Notifications"), NOTIFY)
         .key("notifications.enabled")
         .keywords(&["notify", "benachrichtigung"]),
+    row(Terminal, Some("Notifications"), "Watch coding agents")
+        .key("notifications.agents")
+        .keywords(&["agent", "claude", "codex", "aider", "ki", "resume"]),
     row(
         Terminal,
         Some("Notifications"),
@@ -377,6 +380,14 @@ pub const ENTRIES: &[Entry] = &[
         .key("terminal.git_info")
         .advanced()
         .keywords(&["git", "branch", "zweig", "commit"]),
+    row(
+        Terminal,
+        Some("Shell"),
+        "File browser follows the pane's folder",
+    )
+    .key("terminal.files_follow")
+    .advanced()
+    .keywords(&["osc 7", "cwd", "folder", "ordner", "sftp", "dateibrowser"]),
     row(Terminal, Some("Shell"), "Guard CSV copies against formulas")
         .key("terminal.csv_formula_guard")
         .advanced()
@@ -781,6 +792,7 @@ pub const ENTRIES: &[Entry] = &[
     row(System, None, "Software rendering")
         .key("appearance.software_rendering")
         .keywords(&["gpu", "graphics", "driver", "wgpu", "grafik", "treiber"]),
+    part(System, "Tool check").keywords(&["programs", "missing", "programme", "fehlt", "mosh"]),
 ];
 
 /// The texts a query is matched against besides the shown label: the English label, the

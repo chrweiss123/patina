@@ -1194,6 +1194,8 @@ fn check_pane(raw: RawPane) -> Result<PaneSnap, Fault> {
         launch,
         excluded,
         profile,
+        // A layout opens fresh shells: no agent is resumed from it.
+        agent: None,
     })
 }
 
@@ -1288,6 +1290,7 @@ fn pane_text(leaf: &Tree, out: &mut String) {
         launch,
         excluded,
         profile,
+        ..
     } = leaf
     else {
         return;

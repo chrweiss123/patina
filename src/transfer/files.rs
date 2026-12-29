@@ -1448,6 +1448,7 @@ mod tests {
             launch: LaunchSnap::new("nas", Some("root"), crate::hosts::Connect::Ssh),
             excluded: false,
             profile: None,
+            agent: None,
         };
         sources.settings.layouts.list.push(SavedLayout::new(
             "Morning".into(),

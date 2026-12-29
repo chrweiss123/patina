@@ -1290,7 +1290,11 @@ pub fn general<'a>(
 }
 
 /// The System page: program-wide options that are rarely needed.
-pub fn system<'a>(settings: &'a Settings, env: &Environment) -> Element<'a, Message> {
+pub fn system<'a>(
+    settings: &'a Settings,
+    env: &Environment,
+    tool_check: Element<'a, Message>,
+) -> Element<'a, Message> {
     let mut rows = vec![
         setting(
             tr("One Patina for all windows").to_owned(),
@@ -1304,7 +1308,7 @@ pub fn system<'a>(settings: &'a Settings, env: &Environment) -> Element<'a, Mess
         ),
     ];
     rows.extend(software_rendering_rows(settings));
-    page(vec![section(None, rows)])
+    page(vec![section(None, rows), tool_check])
 }
 
 /// "Clipboard history": how long Patina keeps its copies (see `cliphistory.rs`); off and locked
@@ -2304,6 +2308,14 @@ pub fn terminal<'a>(
                             switch(settings.terminal.git_info, Change::GitInfo),
                         ),
                         setting(
+                            tr("File browser follows the pane's folder").to_owned(),
+                            Some(
+                                tr("While the file browser is open, it shows the folder of the focused pane when that changes: the folder its shell reports (OSC 7) or, for a local shell, the one the system knows. A host's folder is only shown while the file browser is connected to that pane's host; it never connects by itself.")
+                                    .to_owned(),
+                            ),
+                            switch(settings.terminal.files_follow, Change::FilesFollow),
+                        ),
+                        setting(
                             tr("Guard CSV copies against formulas").to_owned(),
                             Some(
                                 tr("The table view's Copy as CSV puts a ' before cells that start with =, +, -, @, a tab or a carriage return, so a spreadsheet shows them as text instead of running them as formulas. Plain numbers stay as they are.")
@@ -2336,6 +2348,7 @@ pub(crate) fn terminal_changed(settings: &Settings) -> usize {
     usize::from(!settings.shell.integration)
         + usize::from(!settings.terminal.highlight_user_host)
         + usize::from(!settings.terminal.git_info)
+        + usize::from(!settings.terminal.files_follow)
         + usize::from(!settings.terminal.csv_formula_guard)
         + usize::from(
             settings.notifications.finished_after_secs
@@ -2400,6 +2413,14 @@ fn notification_rows<'a>(settings: &'a Settings) -> Vec<Element<'a, Message>> {
             switch(settings.notifications.desktop, Change::NotifyDesktop),
         ));
     }
+    rows.push(setting(
+        tr("Watch coding agents").to_owned(),
+        Some(
+            tr("Marks the tab and shows a notice when a coding agent (claude, codex, aider, …) in a pane waits for your input, and after a restart offers to resume it. Your desktop notifications setting applies.")
+                .to_owned(),
+        ),
+        switch(settings.notifications.agents, Change::NotifyAgents),
+    ));
     rows
 }
 
@@ -2543,10 +2564,10 @@ mod tests {
     #[test]
     fn the_desktop_switch_is_shown_only_while_notices_are_on() {
         let mut settings = Settings::default();
-        // The delay is in the page's "Advanced" block.
-        assert_eq!(notification_rows(&settings).len(), 2);
+        // The delay is in the page's "Advanced" block; the coding agents' switch is always there.
+        assert_eq!(notification_rows(&settings).len(), 3);
         settings.notifications.enabled = false;
-        assert_eq!(notification_rows(&settings).len(), 1);
+        assert_eq!(notification_rows(&settings).len(), 2);
         let applied = Change::NotifyDesktop(true).applied_to(&Settings::default());
         assert!(applied.notifications.desktop);
         assert!(!Settings::default().notifications.desktop);

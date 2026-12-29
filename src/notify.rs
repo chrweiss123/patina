@@ -55,6 +55,8 @@ pub enum TabMark {
     Failure,
     /// It ended, the exit code is not known (recognised by the prompt coming back).
     Ended,
+    /// A coding agent in one of its panes waits for input (see `agents_app.rs`).
+    Waiting,
 }
 
 impl TabMark {
@@ -77,7 +79,7 @@ pub struct RateState {
 
 impl RateState {
     /// Whether `pane` may notify at `now`; records the notification when it may.
-    fn allow(&mut self, pane: PaneId, now: Instant) -> bool {
+    pub(crate) fn allow(&mut self, pane: PaneId, now: Instant) -> bool {
         self.last_by_pane
             .retain(|_, at| now.saturating_duration_since(*at) < PANE_GAP);
         while self
@@ -376,6 +378,7 @@ pub(crate) mod tests {
             enabled: true,
             desktop: true,
             finished_after_secs: 10,
+            agents: true,
         }
     }
 
