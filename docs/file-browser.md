@@ -65,8 +65,8 @@ changes (a `cd`, or a click into another pane):
   reports with OSC 7 (`file://host/path`, as many prompts send it) when that is the same
   folder under another name (a link). A folder reported while ssh, mosh or another program
   ran in the pane is never taken for one of this computer, also after it ended. With a remote
-  program in the foreground (`ssh`, `mosh`, `et`, `telnet`, `docker exec`, `kubectl exec`,
-  `tmux` …) a local pane is not followed.
+  program in the foreground (`ssh`, `mosh`, `et`, `telnet`, `nc`, `socat`, `docker exec`,
+  `kubectl exec`, `tmux` …) a local pane is not followed.
 - **An ssh host pane**: the folder the shell on the host reports with OSC 7, only when the
   host named in it is the pane's own host, and only while the file browser is connected to
   that host (open it once under Places). The file browser never connects by itself, and never

@@ -359,7 +359,7 @@ pub fn display_url_short(url: &str, max: usize) -> String {
 }
 
 /// Every non-ASCII character as `\u{…}` (when punycode is not possible).
-fn printable_escaped(text: &str) -> String {
+pub fn printable_escaped(text: &str) -> String {
     text.chars()
         .map(|c| {
             if c.is_ascii() {
