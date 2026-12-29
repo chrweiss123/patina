@@ -603,3 +603,67 @@ fn taking_an_item_adds_an_own_snippet_or_runbook_and_the_page_renders() {
     });
     let _ = crate::settings_library::view(&dialog.library);
 }
+
+#[test]
+fn folder_item_and_member_names_are_hidden_in_presentation_mode() {
+    use super::share::{ItemView, Library, RightsRow};
+    use super::share_page::{Access, RelayRow};
+    let library = Library {
+        folders: vec![view(Rights::MANAGE, SyncStatus::InSync)],
+        items: vec![ItemView {
+            folder: [1; 16],
+            object: [1; 16],
+            version: 1,
+            content: Content::Open {
+                kind: Kind::Snippet,
+                name: "Secret-Snippet".into(),
+                body: Body::default(),
+            },
+        }],
+        admin: true,
+    };
+    let state = share_page::State {
+        relays: vec![RelayRow {
+            name: "home".into(),
+            access: Access::Ready,
+            busy: false,
+            notice: Some(("Shared “Secret-Snippet”.".into(), false)),
+            library: Some(library),
+            conflicts: Default::default(),
+            rights: vec![RightsRow {
+                member: MemberId([5; 32]),
+                name: "Laptop-of-Jo".into(),
+                short: "abcd".into(),
+                role: patina_link::team::Role::Member,
+                explicit: None,
+                inherited: Rights::READ,
+                effective: Rights::READ,
+                by_code_without_key: false,
+            }],
+        }],
+        form: Some(share_page::Form {
+            relay: "home".into(),
+            folder: Some([1; 16]),
+            kind: FormKind::Rights,
+        }),
+        ..Default::default()
+    };
+    let shown = || {
+        crate::present_view::start_recording();
+        let _ = share_page::sections(&state);
+        crate::present_view::take_shown().join("\n")
+    };
+    let plain = shown();
+    for name in ["TOOC", "Secret-Snippet", "Laptop-of-Jo"] {
+        assert!(plain.contains(name), "{name}: {plain}");
+    }
+    let masker = crate::present::Masker::new(&[], &[], vec![], vec![]);
+    crate::present_view::set(Some(std::rc::Rc::new(masker)));
+    let presenting = shown();
+    let notice = share_page::hide_quoted("Shared “Secret-Snippet”.");
+    crate::present_view::set(None);
+    for name in ["TOOC", "Secret-Snippet", "Laptop-of-Jo"] {
+        assert!(!presenting.contains(name), "{name}: {presenting}");
+    }
+    assert_eq!(notice, "Shared “…”.");
+}

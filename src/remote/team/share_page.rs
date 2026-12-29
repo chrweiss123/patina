@@ -222,6 +222,30 @@ fn folder_name(folder: &FolderView, index: usize) -> String {
         .unwrap_or_else(|| tr("(locked folder)").to_owned())
 }
 
+/// A notice in presentation mode: the names in it (between “ and ”) hidden.
+pub fn hide_quoted(text: &str) -> String {
+    if !crate::present_view::active() {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut inside = false;
+    for c in text.chars() {
+        match c {
+            '“' => {
+                inside = true;
+                out.push_str("“…");
+            }
+            '”' => {
+                inside = false;
+                out.push(c);
+            }
+            _ if inside => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 fn item_name(name: &str, index: usize) -> String {
     if crate::present_view::active() {
         fill(tr("Item {n}"), &[("n", &(index + 1).to_string())])
@@ -268,8 +292,8 @@ fn relay_rows<'a>(state: &'a State, relay: &'a RelayRow) -> Vec<Element<'a, Mess
         .spacing(dim::space_xxs())
         .width(Length::Fill);
     match &relay.notice {
-        Some((text, true)) => head = head.push(error_hint(text.clone())),
-        Some((text, false)) => head = head.push(muted(text.clone())),
+        Some((text, true)) => head = head.push(error_hint(hide_quoted(text))),
+        Some((text, false)) => head = head.push(muted(hide_quoted(text))),
         None => {}
     }
     let mut buttons = row![head]
