@@ -124,6 +124,8 @@ pub struct Snapshot {
     pub busy: bool,
     /// The invitation line just made (shown once).
     pub invitation: Option<SecretLine>,
+    /// How this device sees each member (the end-to-end trust anchor).
+    pub trust: std::collections::BTreeMap<MemberId, super::trust_page::TrustView>,
 }
 
 impl Snapshot {
@@ -211,6 +213,7 @@ impl Snapshot {
             .rev()
             .map(|e| log_row(state, e, me))
             .collect();
+        snap.trust = super::trust_page::Seen::of(slot).trust;
         snap
     }
 }

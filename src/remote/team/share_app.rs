@@ -16,6 +16,7 @@ use zeroize::Zeroizing;
 use super::app::{Job, Returned};
 use super::share::{self, Body, Content, Done, Keys, Library, Op, Work};
 use super::share_page::{Access, Candidate, FormKind, RelayRow, Request};
+use super::trust_page::NotNow;
 use crate::i18n::{fill, tr};
 use crate::library::layout::Kind as ItemKind;
 use crate::{App, Message};
@@ -24,6 +25,8 @@ use crate::{App, Message};
 #[derive(Default)]
 pub struct Shares {
     relays: BTreeMap<String, RelayShare>,
+    /// New devices whose banners "Not now" hid (until Patina restarts).
+    not_now: NotNow,
 }
 
 #[derive(Default)]
@@ -41,6 +44,12 @@ impl Shares {
     #[cfg(test)]
     pub fn set_library(&mut self, relay: &str, library: Library) {
         self.relays.entry(relay.to_owned()).or_default().library = Some(library);
+    }
+
+    /// Tests: whether "Not now" hid `member`'s banners on `relay`.
+    #[cfg(test)]
+    pub fn not_now_hidden(&self, relay: &str, member: &patina_link::team::MemberId) -> bool {
+        self.not_now.hidden(relay, member)
     }
 }
 
@@ -95,6 +104,16 @@ impl App {
                 self.relay_library_start(relay, Op::Sync)
             }
             Request::Op(relay, op) => self.relay_library_start(relay, op),
+            Request::NotNow { relay, member } => {
+                self.library.relay.not_now.hide(&relay, member);
+                self.relay_library_refresh();
+                Task::none()
+            }
+            Request::ConfirmDevice { relay, member } => {
+                // TODO(f2): the share Op that vouches and wraps.
+                let _ = (relay, member);
+                Task::none()
+            }
             Request::Share {
                 relay,
                 folder,
@@ -251,6 +270,10 @@ impl App {
             .relay
             .relays
             .retain(|name, _| names.contains(name));
+        self.library
+            .relay
+            .not_now
+            .retain(|name| names.iter().any(|n| n == name));
         let Some(dialog) = &mut self.settings_dialog else {
             return;
         };
@@ -285,7 +308,12 @@ impl App {
                 }
                 _ => Vec::new(),
             };
+            let seen = slot.map(super::trust_page::Seen::of).unwrap_or_default();
+            let new_devices = self.library.relay.not_now.filter(&name, seen.new_devices);
             rows.push(RelayRow {
+                trust: seen.trust,
+                new_devices,
+                first_steps: seen.first_steps,
                 busy: slot.is_some_and(|s| s.busy),
                 access,
                 notice: share.and_then(|s| s.notice.clone()),

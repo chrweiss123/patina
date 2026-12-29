@@ -103,4 +103,35 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("No key for this object yet.", "Noch kein Schlüssel für dieses Objekt."),
     ("Take into mine", "In meine übernehmen"),
+    // The end-to-end trust anchor (`trust_page.rs`).
+    ("unnamed device", "Gerät ohne Namen"),
+    ("paired device {name}", "gekoppeltes Gerät {name}"),
+    ("confirmed by {member}", "bestätigt von {member}"),
+    ("not confirmed", "nicht bestätigt"),
+    (
+        "To share with others, pair your other devices or your colleagues' devices (Remote access → Devices, 8-digit comparison), then confirm them here.",
+        "Um mit anderen zu teilen, kopple deine anderen Geräte oder die Geräte deiner Kolleginnen und Kollegen (Fernzugriff → Geräte, 8-stelliger Vergleich) und bestätige sie dann hier.",
+    ),
+    ("Confirm “{name}”?", "„{name}“ bestätigen?"),
+    (
+        "Compare this fingerprint with the device's owner out of band, by phone or in person, never over the relay or a message it could change:",
+        "Vergleiche diesen Fingerabdruck mit der Person, der das Gerät gehört, auf einem anderen Weg – am Telefon oder persönlich, nie über das Relay oder eine Nachricht, die es verändern könnte:",
+    ),
+    (
+        "Confirm only if it matches. Patina then hands this device the keys of the folders you manage, and other members see that you confirmed it.",
+        "Bestätige nur, wenn er übereinstimmt. Patina gibt diesem Gerät dann die Schlüssel der Ordner, die du verwaltest, und andere Mitglieder sehen, dass du es bestätigt hast.",
+    ),
+    ("Confirm device", "Gerät bestätigen"),
+    (
+        "New device with access: {name} · {fingerprint}",
+        "Neues Gerät mit Zugriff: {name} · {fingerprint}",
+    ),
+    (
+        "It gets no folder key until a checked member confirms it.",
+        "Es bekommt keinen Ordnerschlüssel, bis ein geprüftes Mitglied es bestätigt.",
+    ),
+    (
+        "It gets no folder key until a checked member confirms it. Only a member who manages this folder and holds its key can do that.",
+        "Es bekommt keinen Ordnerschlüssel, bis ein geprüftes Mitglied es bestätigt. Das kann nur ein Mitglied, das diesen Ordner verwaltet und seinen Schlüssel hat.",
+    ),
 ];

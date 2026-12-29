@@ -637,6 +637,9 @@ fn taking_an_item_adds_an_own_snippet_or_runbook_and_the_page_renders() {
         library: Some(library),
         conflicts: [[1; 16]].into(),
         rights: Vec::new(),
+        trust: Default::default(),
+        new_devices: Vec::new(),
+        first_steps: false,
     }];
     page.form = Some(share_page::Form {
         relay: "home".into(),
@@ -682,6 +685,9 @@ fn folder_item_and_member_names_are_hidden_in_presentation_mode() {
                 effective: Rights::READ,
                 by_code_without_key: false,
             }],
+            trust: Default::default(),
+            new_devices: Vec::new(),
+            first_steps: false,
         }],
         form: Some(share_page::Form {
             relay: "home".into(),
