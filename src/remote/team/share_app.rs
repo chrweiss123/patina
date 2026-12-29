@@ -36,6 +36,14 @@ struct RelayShare {
     out: Option<Arc<Mutex<Option<Done>>>>,
 }
 
+impl Shares {
+    /// Tests: a relay's library as a job would have brought it.
+    #[cfg(test)]
+    pub fn set_library(&mut self, relay: &str, library: Library) {
+        self.relays.entry(relay.to_owned()).or_default().library = Some(library);
+    }
+}
+
 impl RelayShare {
     /// Takes over what a job brought.
     fn take(&mut self, done: Done) {

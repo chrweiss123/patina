@@ -499,3 +499,107 @@ fn conflict_names_keep_the_limit_and_the_page_flow() {
     );
     assert!(page.form.is_none());
 }
+
+#[test]
+fn taking_an_item_adds_an_own_snippet_or_runbook_and_the_page_renders() {
+    use super::share::{ItemView, Library};
+    use super::share_page::{Access, RelayRow, Request};
+    use crate::library::layout::Kind as ItemKind;
+    let dir = TempDir::new();
+    let home = dir.path().join("a");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut app = crate::test_env::app_with_config(&home);
+    app.open_settings();
+    let runbooks = app
+        .config_file
+        .path
+        .as_deref()
+        .map(crate::runbook::folder_beside)
+        .unwrap();
+    std::fs::create_dir_all(&runbooks).unwrap();
+    app.settings.snippets.list.push(crate::snippets::Snippet {
+        name: "Disk".into(),
+        text: "df -h".into(),
+        ..Default::default()
+    });
+    // What "Share here" offers and sends: the own snippet's canonical text.
+    assert!(app
+        .library_own_names()
+        .contains(&(ItemKind::Snippet, "Disk".to_owned())));
+    let text = app.library_own_text(ItemKind::Snippet, "Disk").unwrap();
+    assert!(text.contains("df -h"));
+    // A library with a snippet of the same name and a runbook conflict copy.
+    let item = |object: u8, kind, name: &str, body: &str| ItemView {
+        folder: [1; 16],
+        object: [object; 16],
+        version: 1,
+        content: Content::Open {
+            kind,
+            name: name.into(),
+            body: Body(Zeroizing::new(body.as_bytes().to_vec())),
+        },
+    };
+    let library = Library {
+        folders: vec![view(Rights::WRITE, SyncStatus::InSync)],
+        items: vec![
+            item(1, Kind::Snippet, "Disk", &text.replace("df -h", "df -hT")),
+            item(
+                2,
+                Kind::Runbook,
+                "restart.md (conflict 2026-12-29 10:00)",
+                "# Restart\n",
+            ),
+            ItemView {
+                folder: [1; 16],
+                object: [3; 16],
+                version: 4,
+                content: Content::Unverified,
+            },
+        ],
+        admin: true,
+    };
+    app.library.relay.set_library("home", library.clone());
+    let _ = app.relay_library_request(Request::Take {
+        relay: "home".into(),
+        object: [1; 16],
+    });
+    let snippets = &app.settings.snippets.list;
+    assert_eq!(snippets.len(), 2, "{snippets:?}");
+    assert!(snippets
+        .iter()
+        .any(|s| s.name != "Disk" && s.text == "df -hT"));
+    app.library.relay.set_library("home", library.clone());
+    let _ = app.relay_library_request(Request::Take {
+        relay: "home".into(),
+        object: [2; 16],
+    });
+    let files: Vec<String> = std::fs::read_dir(&runbooks)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        files
+            .iter()
+            .any(|f| f.starts_with("restart-md-conflict") && f.ends_with(".md")),
+        "{files:?}"
+    );
+    // The page renders a relay with folders, items, an unverified object and open forms.
+    let dialog = app.settings_dialog.as_mut().unwrap();
+    let page = &mut dialog.library.relay;
+    page.relays = vec![RelayRow {
+        name: "home".into(),
+        access: Access::Ready,
+        busy: false,
+        notice: Some(("Shared “Disk”.".into(), false)),
+        library: Some(library),
+        conflicts: [[1; 16]].into(),
+        rights: Vec::new(),
+    }];
+    page.form = Some(share_page::Form {
+        relay: "home".into(),
+        folder: Some([1; 16]),
+        kind: FormKind::Share,
+    });
+    let _ = crate::settings_library::view(&dialog.library);
+}
