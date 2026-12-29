@@ -568,7 +568,24 @@ fn main() -> iced::Result {
     if !recorder::wait_for_writers(EXIT_WAIT_FOR_RECORDINGS) {
         log::warn!("a recording was still being written when Patina ended");
     }
-    result
+    end_now(result)
+}
+
+/// Ends the process without the exit destructors of the C libraries in it. Detached threads
+/// (requests, plugins, devices, the meter) may still run and would meet libraries torn down
+/// under them: AWS-LC aborts a thread that takes its first random number after its
+/// destructor, unloaded GPU or NVML code faults. Everything of Patina is saved by now.
+fn end_now(result: iced::Result) -> ! {
+    use std::io::Write;
+    let code = i32::from(result.is_err());
+    if let Err(error) = result {
+        eprintln!("Error: {error:?}");
+    }
+    log::logger().flush();
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    // SAFETY: `_exit` only ends the process; nothing of it runs afterwards.
+    unsafe { libc::_exit(code) }
 }
 
 /// `content` on the window colour where the window itself is cleared to nothing (see-through
@@ -11222,6 +11239,44 @@ mod tests {
     use crate::test_env::{app, app_with_config};
 
     use crate::test_env::key_press as press;
+
+    #[test]
+    fn the_end_skips_the_exit_destructors_of_c_libraries() {
+        const CHILD: &str = "PATINA_TEST_END";
+        extern "C" fn destructor() {
+            let text = b"exit destructor ran";
+            // SAFETY: writes a static buffer to stderr.
+            unsafe { libc::write(2, text.as_ptr().cast(), text.len()) };
+        }
+        if let Some(how) = std::env::var_os(CHILD) {
+            // SAFETY: registers a function without state; it only writes to stderr.
+            unsafe { libc::atexit(destructor) };
+            if how == "exit" {
+                std::process::exit(0);
+            }
+            end_now(Ok(()));
+        }
+        let run = |how: &str| {
+            let exe = std::env::current_exe().expect("the path of the test binary");
+            std::process::Command::new(exe)
+                .args([
+                    "tests::the_end_skips_the_exit_destructors_of_c_libraries",
+                    "--exact",
+                    "--test-threads=1",
+                    "--nocapture",
+                ])
+                .env(CHILD, how)
+                .output()
+                .expect("the test binary runs")
+        };
+        // The check sees a destructor: a plain exit runs it.
+        let plain = run("exit");
+        assert!(String::from_utf8_lossy(&plain.stderr).contains("exit destructor ran"));
+        let end = run("end");
+        let stderr = String::from_utf8_lossy(&end.stderr);
+        assert_eq!(end.status.code(), Some(0), "{stderr}");
+        assert!(!stderr.contains("exit destructor ran"), "{stderr}");
+    }
 
     fn type_text(app: &mut App, text: &str) {
         for c in text.chars() {
