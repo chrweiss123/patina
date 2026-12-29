@@ -82,6 +82,46 @@ admin who joined by code, so the other members see it.
 
 Until a code is used, the relay works as before (no management, nothing in `team/`).
 
+## Team management and sharing (operator view)
+
+Once a device activated management with the admin code, the relay keeps a **team log** in
+`team/log.bin`. Every change in it (approving a device, roles, blocking, features, settings,
+invitations, folders, rights, folder keys) is signed by a member's access key in Patina and
+countersigned by the relay; every device checks the whole chain with the same rules. The
+operator has no way to change the team from the command line: the only operator path is
+`patina-relay admin-code`, and an admin made with it shows in the log as `admin-by-code`.
+
+What the relay enforces once the team exists:
+
+- Blocked and removed devices are refused when they connect (their open connections end within
+  two seconds). Devices that are not members yet (also those that existed before activation and
+  freshly invited ones) wait in `team/pending.json`: they can read the team's status and log,
+  nothing else, until an Admin or Approver approves them in Patina.
+- Forwarding (remote access and live sharing) needs the feature *remote access* or *live
+  sharing*. The relay cannot tell the two apart, both are end to end encrypted; Patina keeps
+  them apart.
+- Shared storage: reading needs READ on the folder, writing WRITE, the feature *sharing*, the
+  folder's current key epoch and no pending rekey, and a signature of the writing member;
+  versions must follow each other (else a conflict), and the `[storage]` limits apply. The relay
+  stores only encrypted envelopes.
+- Invitations made in Patina carry the code the Admin's device made; the relay keeps only its
+  hash in `store.json`, like `patina-relay invite`. The log records name, expiry and uses.
+- The setting *approval required* is recorded in the log; the relay always queues new devices,
+  because only a member can sign an approval.
+
+Read-only views (they take the state folder's lock, so they work while the relay runs):
+
+```sh
+patina-relay team status          # genesis fingerprint, members, folders, queue
+patina-relay team log --verify    # every entry, after checking every signature and rule
+patina-relay team pending         # devices waiting for approval
+```
+
+A team log that does not verify (a flipped bit, a missing or reordered entry) stops the relay
+with the entry and the reason; it is never shortened or repaired. `restore` refuses a backup
+whose log does not verify against the relay's identity key (the key must be in the state folder
+for that).
+
 ## Three ways to run it
 
 ### 1. Own port (recommended)
