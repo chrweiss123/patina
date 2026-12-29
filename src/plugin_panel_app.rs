@@ -38,10 +38,12 @@ use crate::palette_entries::{self, PluginCommandInfo, Powerful};
 use crate::plugin::actlog::Outcome;
 use crate::plugin::api::{Call, OutputError};
 use crate::plugin::form::{FormMsg, FormState};
+use crate::plugin::layout::{self as plugin_layout, Layout};
 use crate::plugin::ui::{self, Align, ButtonStyle, Color, Event, Line, PanelAction, Sort, Tree};
 use crate::plugin::{CallError, Right};
 use crate::plugin_app::{file, Kind, Plugin};
 use crate::plugin_display::{color_pill, color_text};
+use crate::plugin_layout_view::{self, LayoutMsg, LayoutState};
 use crate::sidebar::{self, Content, Panel};
 use crate::theme::{self, dim, ButtonKind};
 use crate::{fonts, hosts, updater, App, Message, Win};
@@ -107,6 +109,9 @@ pub struct Open {
     /// The call that runs is that `open`: its answer may not send the user on again.
     calling_redirect: bool,
     pub queue: VecDeque<Event>,
+    /// The layout tree shown (API 5) instead of `tree`, and what the user did in it.
+    pub layout: Option<Layout>,
+    pub layout_state: LayoutState,
     pub tables: HashMap<String, TableState>,
     pub forms: HashMap<String, FormState>,
     /// The number of the last filter edit (only the last one is sent after the pause).
@@ -144,8 +149,64 @@ impl Open {
 
     /// Shows `tree`, keeping what the user did in its tables and forms.
     fn adopt(&mut self, tree: Tree) {
+        let mut ids = Vec::new();
+        walk_forms(&tree, &mut |id, _| ids.push(id.to_owned()));
+        let forms = ids
+            .iter()
+            .filter_map(|id| Some((id.as_str(), tree.form(id)?)))
+            .collect();
+        self.keep(tree.tables(), forms);
+        self.tree = Some(tree);
+        // A panel tree replaces a layout (API 5).
+        self.layout = None;
+        self.layout_state = LayoutState::default();
+        self.error = None;
+    }
+
+    /// Shows the layout tree of `change` (API 5): a new tree, or updates to the one shown (all
+    /// or nothing), keeping what the user did by id and key. Returns the lists whose scroll
+    /// position is to be restored; an error leaves everything as it was.
+    pub(crate) fn adopt_layout(
+        &mut self,
+        change: plugin_layout::Change,
+    ) -> Result<Vec<(String, f32)>, String> {
+        let restore = match change {
+            plugin_layout::Change::Full(layout) => {
+                let layout = *layout;
+                let restore = self.layout_state.refresh(&layout);
+                self.layout = Some(layout);
+                restore
+            }
+            plugin_layout::Change::Update(patches) => {
+                let Some(layout) = self.layout.as_mut() else {
+                    return Err(tr("update without a layout").to_owned());
+                };
+                self.layout_state.apply(layout, patches)?
+            }
+        };
+        if let Some(layout) = self.layout.take() {
+            let (tables, forms) = plugin_layout_view::tables_and_forms(&layout);
+            let forms = forms
+                .into_iter()
+                .map(|form| (form.id.as_str(), form))
+                .collect();
+            self.keep(tables, forms);
+            self.layout = Some(layout);
+        }
+        // A layout replaces a panel tree.
+        self.tree = None;
+        self.error = None;
+        Ok(restore)
+    }
+
+    /// Keeps what the user did in `tables` and `forms` (by id); the state of the others goes.
+    fn keep(
+        &mut self,
+        shown: Vec<&ui::Table>,
+        shown_forms: Vec<(&str, &crate::plugin::form::Form)>,
+    ) {
         let mut tables = HashMap::new();
-        for table in tree.tables() {
+        for table in shown {
             let mut state = self.tables.remove(&table.id).unwrap_or_default();
             // What the plugin asks for counts when it changes; otherwise the user's choice stays.
             if state.plugin_sort != table.sort || state.lines.is_empty() && state.sort.is_none() {
@@ -177,7 +238,7 @@ impl Open {
             tables.insert(table.id.clone(), state);
         }
         let mut forms = HashMap::new();
-        walk_forms(&tree, &mut |id, form| {
+        for (id, form) in shown_forms {
             let state = match self.forms.remove(id) {
                 Some(mut state) => {
                     state.refresh(form);
@@ -186,22 +247,93 @@ impl Open {
                 None => FormState::new(form),
             };
             forms.insert(id.to_owned(), state);
-        });
+        }
         self.tables = tables;
         self.forms = forms;
-        self.tree = Some(tree);
-        self.error = None;
+    }
+
+    /// Table `id` of the tree or layout shown.
+    fn table(&self, id: &str) -> Option<&ui::Table> {
+        table_in(&self.tree, &self.layout, id)
     }
 
     /// Arranges the lines of table `id` again (after its order, filter or groups changed).
     fn rearrange(&mut self, id: &str) {
-        let (Some(tree), Some(state)) = (&self.tree, self.tables.get_mut(id)) else {
+        let (Some(table), Some(state)) = (
+            table_in(&self.tree, &self.layout, id),
+            self.tables.get_mut(id),
+        ) else {
             return;
         };
-        if let Some(table) = tree.table(id) {
-            state.lines = ui::arrange(table, state.sort, &state.filter, &state.collapsed);
+        state.lines = ui::arrange(table, state.sort, &state.filter, &state.collapsed);
+    }
+}
+
+/// Table `id` of `tree` or of `layout` (API 5).
+fn table_in<'a>(
+    tree: &'a Option<Tree>,
+    layout: &'a Option<Layout>,
+    id: &str,
+) -> Option<&'a ui::Table> {
+    if let Some(tree) = tree {
+        return tree.table(id);
+    }
+    let (tables, _) = plugin_layout_view::tables_and_forms(layout.as_ref()?);
+    tables.into_iter().find(|table| table.id == id)
+}
+
+/// Form `id` of `tree` or of `layout` (API 5).
+fn form_in<'a>(
+    tree: &'a Option<Tree>,
+    layout: &'a Option<Layout>,
+    id: &str,
+) -> Option<&'a crate::plugin::form::Form> {
+    if let Some(tree) = tree {
+        return tree.form(id);
+    }
+    let (_, forms) = plugin_layout_view::tables_and_forms(layout.as_ref()?);
+    forms.into_iter().find(|form| form.id == id)
+}
+
+impl<'a> plugin_layout_view::Host<'a, Message> for Open {
+    fn table(&'a self, table: &'a ui::Table, fill: bool) -> Element<'a, Message> {
+        table_view(self, table, fill)
+    }
+
+    fn form(&'a self, form: &'a crate::plugin::form::Form) -> Element<'a, Message> {
+        match self.forms.get(&form.id) {
+            Some(state) => {
+                let id = form.id.clone();
+                crate::plugin_form_view::view(form, state)
+                    .map(move |message| panel_message(Msg::Form(id.clone(), FormMessage(message))))
+            }
+            None => Space::new().into(),
         }
     }
+}
+
+fn layout_message(message: LayoutMsg) -> Message {
+    panel_message(Msg::Layout(message))
+}
+
+/// The layout tree shown in `open` (API 5), about `width` pixels wide (the sidebar, a pane).
+pub(crate) fn plugin_layout_body(open: &Open, width: f32) -> Option<Element<'_, Message>> {
+    let layout = open.layout.as_ref()?;
+    Some(plugin_layout_view::view(
+        layout,
+        &open.layout_state,
+        width,
+        open,
+        layout_message,
+    ))
+}
+
+fn layout_ticks_fast() -> impl iced::futures::Stream<Item = Message> {
+    crate::ticker::every(Duration::from_secs(1), || layout_message(LayoutMsg::Tick))
+}
+
+fn layout_ticks_slow() -> impl iced::futures::Stream<Item = Message> {
+    crate::ticker::every(Duration::from_secs(30), || layout_message(LayoutMsg::Tick))
 }
 
 fn walk_forms(tree: &Tree, visit: &mut dyn FnMut(&str, &crate::plugin::form::Form)) {
@@ -298,6 +430,8 @@ pub enum Msg {
     Scrolled(String, u32, u32),
     /// A message of the form `String`.
     Form(String, FormMessage),
+    /// A message of the layout tree (API 5).
+    Layout(LayoutMsg),
 }
 
 fn panel_message(message: Msg) -> Message {
@@ -578,6 +712,20 @@ impl App {
                 return self.plugin_panel_failed(plugin, error.message(), failure);
             }
         };
+        // API 5: a layout tree, or updates to it (refused whole when they do not apply).
+        let mut restore = Vec::new();
+        if let (Some(change), Some(open)) = (answer.layout, self.w.plugin_panel.open.as_mut()) {
+            match open.adopt_layout(change) {
+                Ok(lists) => restore = lists,
+                Err(why) => {
+                    return self.plugin_panel_failed(
+                        plugin,
+                        OutputError::Invalid(why).message(),
+                        true,
+                    )
+                }
+            }
+        }
         if let Some(found) = self.plugins.find_mut(plugin) {
             found.failures.record(false);
         }
@@ -593,7 +741,63 @@ impl App {
             Some(ask) => self.plugin_file_ask(plugin, None, ask),
             None => Task::none(),
         };
-        Task::batch([actions, ask, self.plugin_panel_next()])
+        // Lists scroll back to where they were in the tree before.
+        let scrolled = Task::batch(restore.into_iter().map(|(list, y)| {
+            iced::widget::operation::scroll_to(
+                plugin_layout_view::list_scroll_id(&list),
+                iced::widget::operation::AbsoluteOffset {
+                    x: None,
+                    y: Some(y),
+                },
+            )
+        }));
+        Task::batch([actions, ask, scrolled, self.plugin_panel_next()])
+    }
+
+    /// A message of the layout tree shown: its events go to the plugin like any other.
+    fn plugin_layout_message(&mut self, message: LayoutMsg) -> Task<Message> {
+        let Some(open) = self.w.plugin_panel.open.as_mut() else {
+            return Task::none();
+        };
+        let Some(layout) = open.layout.as_ref() else {
+            return Task::none();
+        };
+        let effect = plugin_layout_view::update(&mut open.layout_state, layout, message);
+        let mut tasks = Vec::new();
+        if let Some((due, pause)) = effect.due {
+            tasks.push(Task::perform(
+                updater::blocking(move || {
+                    std::thread::sleep(Duration::from_millis(u64::from(pause)));
+                }),
+                move |_| layout_message(due.clone()),
+            ));
+        }
+        for event in effect.events {
+            tasks.push(self.plugin_panel_event(Event::Layout(event)));
+        }
+        Task::batch(tasks)
+    }
+
+    /// The tick of the `since` ages of a layout shown in a sidebar (API 5): once a second while
+    /// the newest is under a minute old, else every 30 seconds; none without a `since`.
+    pub(crate) fn plugin_layout_subscription(&self) -> iced::Subscription<Message> {
+        let now = plugin_layout_view::unix_now();
+        let every = self
+            .windows()
+            .filter(|win| win.sidebar.shows(Panel::Plugin))
+            .filter_map(|win| {
+                let open = win.plugin_panel.open.as_ref()?;
+                open.layout.as_ref()?;
+                plugin_layout_view::tick_every(open.layout_state.newest_since, now)
+            })
+            .min();
+        match every {
+            Some(every) if every <= Duration::from_secs(1) => {
+                iced::Subscription::run(layout_ticks_fast)
+            }
+            Some(_) => iced::Subscription::run(layout_ticks_slow),
+            None => iced::Subscription::none(),
+        }
     }
 
     /// Does what a sidebar's answer asks for; `user`: the answer is to an event the user
@@ -794,6 +998,7 @@ impl App {
                 load,
                 result,
             } => return self.plugin_panel_answer(call, &plugin, &panel, load, &result),
+            Msg::Layout(message) => return self.plugin_layout_message(message),
             Msg::Reload => return self.plugin_panel_event(Event::Open),
             Msg::Click(id) => {
                 let known = self
@@ -832,7 +1037,7 @@ impl App {
                     .plugin_panel
                     .open
                     .as_ref()
-                    .and_then(|open| open.tree.as_ref()?.table(&table))
+                    .and_then(|open| open.table(&table))
                     .and_then(|found| {
                         let row = found.row(&row)?;
                         Some(
@@ -852,10 +1057,7 @@ impl App {
                     return Task::none();
                 };
                 // A late edit from the field of an older tree: this table has no field now.
-                let (search, events) = open
-                    .tree
-                    .as_ref()
-                    .and_then(|tree| tree.table(&table))
+                let (search, events) = table_in(&open.tree, &open.layout, &table)
                     .map_or((false, false), |found| (found.search, found.filter_events));
                 let Some(state) = open.tables.get_mut(&table).filter(|_| search) else {
                     return Task::none();
@@ -905,10 +1107,7 @@ impl App {
                 let Some(open) = self.w.plugin_panel.open.as_mut() else {
                     return Task::none();
                 };
-                let known = open
-                    .tree
-                    .as_ref()
-                    .and_then(|tree| tree.table(&table))
+                let known = table_in(&open.tree, &open.layout, &table)
                     .is_some_and(|found| found.expandable && found.row(&row).is_some());
                 if let Some(state) = open.tables.get_mut(&table).filter(|_| known) {
                     if !state.expanded.remove(&row) {
@@ -946,11 +1145,10 @@ impl App {
                 let Some(open) = self.w.plugin_panel.open.as_mut() else {
                     return Task::none();
                 };
-                let (Some(tree), Some(state)) = (open.tree.as_ref(), open.forms.get_mut(&id))
-                else {
-                    return Task::none();
-                };
-                let Some(form) = tree.form(&id) else {
+                let (Some(form), Some(state)) = (
+                    form_in(&open.tree, &open.layout, &id),
+                    open.forms.get_mut(&id),
+                ) else {
                     return Task::none();
                 };
                 let typed = matches!(message, FormMsg::Edit(..));
@@ -1003,11 +1201,8 @@ impl App {
         let Some(open) = self.w.plugin_panel.open.as_mut() else {
             return Task::none();
         };
-        let Some(found) = open
-            .tree
-            .as_ref()
-            .and_then(|tree| tree.table(&table))
-            .filter(|found| found.row(&row).is_some())
+        let Some(found) =
+            table_in(&open.tree, &open.layout, &table).filter(|found| found.row(&row).is_some())
         else {
             return Task::none();
         };
@@ -1040,6 +1235,26 @@ impl App {
             return Some(self.plugin_panel_event(Event::Open));
         }
         let open = self.w.plugin_panel.open.as_ref()?;
+        // API 5: Tab and Shift+Tab step through the text fields of the layout.
+        if let (Key::Named(Named::Tab), Some(layout)) = (key, open.layout.as_ref()) {
+            let ids = plugin_layout_view::input_ids(layout);
+            let forward = !modifiers.shift();
+            return Some(
+                iced::advanced::widget::operate(crate::focus::focused_text_field()).then(
+                    move |current| {
+                        let at = current.and_then(|id| ids.iter().position(|known| *known == id));
+                        let next = match (at, forward) {
+                            (_, _) if ids.is_empty() => return Task::none(),
+                            (None, true) => 0,
+                            (None, false) => ids.len() - 1,
+                            (Some(at), true) => (at + 1) % ids.len(),
+                            (Some(at), false) => (at + ids.len() - 1) % ids.len(),
+                        };
+                        iced::widget::operation::focus(ids[next].clone())
+                    },
+                ),
+            );
+        }
         let table = open.tree.as_ref()?.tables().into_iter().next()?;
         let state = open.tables.get(&table.id)?;
         // Typing goes into the filter even when no row matches (any more).
@@ -1116,6 +1331,26 @@ impl App {
         }
         if let Some(error) = &open.error {
             parts.push(overlay::hint_colored(error.clone(), t.copper_text));
+        }
+        // API 5: the layout tree takes the room left below the hints.
+        if let Some(layout_body) =
+            plugin_layout_body(open, dim::scaled(sidebar::WIDTH) - 2.0 * dim::space_l())
+        {
+            parts.push(layout_body);
+            return Content {
+                title,
+                buttons: vec![sidebar::header_button(
+                    Glyph::Clock,
+                    tr("Read again"),
+                    panel_message(Msg::Reload),
+                )],
+                body: column(parts)
+                    .spacing(dim::space_s())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into(),
+                hint: tr("Tab next field · F5 read again · Esc terminal").to_owned(),
+            };
         }
         let mut fills = false;
         match &open.tree {

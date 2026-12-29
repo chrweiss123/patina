@@ -139,6 +139,7 @@ mod plugin_display;
 mod plugin_display_app;
 mod plugin_extend_app;
 mod plugin_form_view;
+mod plugin_layout_view;
 mod plugin_net;
 mod plugin_panel_app;
 mod plugin_rt;
@@ -7116,6 +7117,7 @@ impl App {
         subscriptions.push(self.blink_subscription());
         subscriptions.push(self.meter_subscription());
         subscriptions.push(self.plugin_subscription());
+        subscriptions.push(self.plugin_layout_subscription());
         subscriptions.push(self.git_subscription());
         subscriptions.push(self.files_follow_subscription());
         subscriptions.push(self.vpn_subscription());

@@ -57,6 +57,7 @@ mod de_images;
 mod de_jobs;
 mod de_keymap;
 mod de_keysui;
+mod de_layout_view;
 mod de_layouts;
 mod de_levels;
 mod de_library;
@@ -120,7 +121,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 109] = [
+const TABLES: [&[(&str, &str)]; 110] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
@@ -224,6 +225,7 @@ const TABLES: [&[(&str, &str)]; 109] = [
     de_library::ENTRIES,
     de_plugin_display::ENTRIES,
     de_plugin_extend::ENTRIES,
+    de_layout_view::ENTRIES,
     de_hostinfo::ENTRIES,
     de_hostnotes::ENTRIES,
     de_runtime::ENTRIES,
