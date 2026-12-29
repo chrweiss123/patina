@@ -52,6 +52,7 @@ nothing is fetched from the network.
 - AI agent: a run that stops at its limits ends autonomous mode.
 - AI agent: a note when the reach would take more than 8 panes; the pane checkboxes work with the keyboard and show a focus ring.
 - AI: login banners such as "You are now logged in" no longer count as a prompt injection.
+- Patina could crash on quit when a background thread (a web request, an incoming device connection waiting for the security key) took its first random number at that moment: Patina now ends without the exit handlers of its C libraries, after saving everything.
 
 ### Security
 
