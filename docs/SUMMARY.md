@@ -70,6 +70,7 @@
 
 - [Evidence log](evidence-log.md)
 - [Case files](case-file.md)
+- [SOC tools](soc-tools.md)
 - [Bookmarks and the scrollback](recording.md)
 - [Log highlighting](log-highlighting.md)
 - [Time zones](time-zones.md)

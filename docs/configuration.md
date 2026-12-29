@@ -276,6 +276,7 @@ and change nothing. `open_settings` cannot be hidden.
 | `ask_ai`              | Ask AI about the selection               | pane          |
 | `ai_level`            | AI level for this pane…                  | pane          |
 | `decode_selection`    | Decode selection                         | pane          |
+| `find_iocs`           | Find IOCs                                | pane          |
 | `ai_assist`           | AI assistance for this pane              | pane          |
 | `vpn`                 | VPN for this pane or turn it off         | pane          |
 | `share`               | Share pane                               | pane          |
@@ -291,6 +292,7 @@ and change nothing. `open_settings` cannot be hidden.
 | `block.select_output` | Select output                            | command block |
 | `block.save_output`   | Save output to a file                    | command block |
 | `block.open_table`    | Open as table                            | command block |
+| `block.find_iocs`     | Find IOCs in output                      | command block |
 | `block.mark_compare`  | Mark for comparison                      | command block |
 | `block.compare`       | Compare with marked output               | command block |
 | `block.run_again`     | Run again                                | command block |

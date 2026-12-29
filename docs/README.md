@@ -84,6 +84,7 @@ for writing plugins.
 - [Time zones](time-zones.md): clocks for more zones, timestamps in UTC and local time on hover
 - [Table view](table-view.md): CSV and JSON output as a table
 - [Case files](case-file.md): a timeline with a hash chain for an incident
+- [SOC tools](soc-tools.md): decode a selection (Base64, gzip, JWT, …) and find IOCs in a pane, with export and plugin lookups
 
 ## Look and feel
 
