@@ -2193,6 +2193,15 @@ impl Reader<'_> {
                 );
                 true
             }
+            ("secrets", "script_access") => {
+                self.out.secrets.script_access = self.choice(
+                    &name,
+                    &value,
+                    crate::secrets::Approval::from_id,
+                    base.secrets.script_access,
+                );
+                true
+            }
             ("recording", "folder") => {
                 self.out.recording.folder = self.text(&name, &value, &base.recording.folder);
                 true
@@ -3279,8 +3288,12 @@ pub fn serialize(settings: &Settings) -> String {
     let secrets = settings.secrets.clone().clamped();
     out.push_str("[secrets]\n");
     out.push_str(&format!(
-        "lock_after_minutes = {}\n\n",
+        "lock_after_minutes = {}\n",
         secrets.lock_after_minutes
+    ));
+    out.push_str(&format!(
+        "script_access = \"{}\"\n\n",
+        secrets.script_access.id()
     ));
 
     let hidden: Vec<String> = settings
@@ -5995,6 +6008,39 @@ mod tests {
         let report = parse("[secrets]\nlock_after_minutes = \"soon\"\nunknown = 1\n");
         assert_eq!(report.settings.secrets.lock_after_minutes, 10);
         assert_eq!(report.notices.len(), 2, "{:?}", report.notices);
+    }
+
+    #[test]
+    fn the_level_for_scripts_is_read_leniently_and_written_back() {
+        use crate::secrets::Approval;
+        assert_eq!(parse("").settings.secrets.script_access, Approval::Confirm);
+        for (text, level) in [
+            ("free", Approval::Free),
+            (" Confirm ", Approval::Confirm),
+            ("confirm_touch", Approval::ConfirmTouch),
+            ("CONFIRM-TOUCH", Approval::ConfirmTouch),
+            ("blocked", Approval::Blocked),
+        ] {
+            let report = parse(&format!("[secrets]\nscript_access = \"{text}\"\n"));
+            assert_eq!(report.notices, Vec::<String>::new(), "{text}");
+            assert_eq!(report.settings.secrets.script_access, level, "{text}");
+            let written = serialize(&report.settings);
+            assert!(
+                written.contains(&format!("script_access = \"{}\"\n", level.id())),
+                "{written}"
+            );
+            assert_eq!(parse(&written).settings.secrets.script_access, level);
+        }
+        // Unknown or not text: the default (confirm) with a notice, never "free".
+        for bad in ["\"always\"", "1", "true", "\"\""] {
+            let report = parse(&format!("[secrets]\nscript_access = {bad}\n"));
+            assert_eq!(
+                report.settings.secrets.script_access,
+                Approval::Confirm,
+                "{bad}"
+            );
+            assert_eq!(report.notices.len(), 1, "{bad}: {:?}", report.notices);
+        }
     }
 
     #[test]

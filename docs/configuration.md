@@ -104,6 +104,7 @@ idle_minutes = 15          # guests end after this long without typing in Patina
 
 [secrets]                  # Patina Secrets (see Secrets)
 lock_after_minutes = 10    # the vault locks after this long without use, 1 to 720; always when the screen locks
+script_access = "confirm"  # level for scripts: "free", "confirm", "confirm-touch", "blocked"; a secret's stricter level wins
 
 [meter]                    # performance meter in the title bar
 enabled = false

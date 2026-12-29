@@ -186,6 +186,7 @@ mod schemes;
 mod scrollback_io;
 mod search;
 mod search_index;
+mod secret_access;
 mod secrets;
 mod selection_text;
 mod semsearch;
@@ -444,6 +445,10 @@ fn main() -> iced::Result {
     if let Some(code) = updater::root_install_from_args(std::env::args_os().skip(1)) {
         std::process::exit(code);
     }
+    // `patina secret get` and `patina run`: they ask the running Patina, never open a window.
+    if let Some(code) = secret_access::cli::run_from_args(std::env::args_os().skip(1)) {
+        std::process::exit(code);
+    }
     let (toggle, new_instance, no_plugins) = match instance::parse_args(std::env::args_os().skip(1))
     {
         // For package smoke tests and bug reports; does not open a window.
@@ -552,6 +557,8 @@ fn main() -> iced::Result {
     if let Err(err) = quit_signal::install() {
         log::warn!("signals end Patina without saving: {err}");
     }
+    // Scripts ask this Patina for secrets (`Message::SecretAccess`), unless another one serves.
+    secret_access::serve();
     // Later starts hand their requests to this Patina (`Message::Instance`).
     let serving = socket.is_some();
     let socket = socket.map(|server| {
@@ -577,6 +584,7 @@ fn main() -> iced::Result {
         .run();
     // Later starts run on their own from now on (nothing here would open their windows).
     drop(socket);
+    secret_access::stop();
     // A clean end: the next start offers nothing (see `recovery.rs`). Only then may the next
     // Patina take over the session.
     if result.is_ok() {
@@ -1243,6 +1251,8 @@ struct App {
     semsearch: semsearch_app::Shared,
     /// Patina Secrets: the vault, locked or unlocked (see `secrets/`).
     secrets: secrets::Secrets,
+    /// Requests of scripts for secrets and their approval card (see `secret_access/`).
+    secret_access: secret_access::app::State,
 }
 
 /// The state the animations were last started from.
@@ -1392,6 +1402,8 @@ enum Message {
     Housekeeping,
     /// The check while the vault is unlocked: idle time and screen lock (see `secrets/`).
     SecretsTick,
+    /// A script's request for secrets and its approval card (see `secret_access/`).
+    SecretAccess(secret_access::app::Msg),
     /// New settings (from the settings dialog): stored, saved and applied (boxed: the
     /// settings are large and messages are moved around a lot; see `Message::settings_changed`).
     SettingsChanged(Box<config::Settings>),
@@ -2063,6 +2075,7 @@ impl App {
             remote_shells: remote::shells_app::State::default(),
             library: library_app::State::at_start(),
             secrets: secrets::Secrets::new(secrets::default_path()),
+            secret_access: secret_access::app::State::default(),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -3968,6 +3981,7 @@ impl App {
             Message::TearLanded(position) => return self.tear_landed(position),
             Message::TearTimeout => return self.tear_timeout(),
             Message::Instance(request) => return self.instance_request(request),
+            Message::SecretAccess(msg) => return self.secret_access_message(msg),
             Message::Monitor(screen) => return self.monitor_known(screen),
             Message::ScaleFactor(scale) => {
                 if scale.is_finite() && scale > 0.0 {
@@ -4126,6 +4140,8 @@ impl App {
             }
             Message::SecretsTick => {
                 self.secrets.tick(&self.settings.secrets);
+                // Serves the scripts once another Patina that did has ended.
+                secret_access::serve();
             }
             Message::Housekeeping => {
                 self.clip_expire();
@@ -6825,6 +6841,9 @@ impl App {
         layers.extend(
             self.remote_confirm_card(appear(anim::Key::RemoteConfirm), win.confirm_focus.shown()),
         );
+        layers.extend(
+            self.secret_access_card(appear(anim::Key::SecretAccess), win.confirm_focus.shown()),
+        );
         if let Some(pending) = &win.snippet_scope_confirm {
             layers.push(
                 Element::from(snippet_scope::dialog(
@@ -7223,6 +7242,7 @@ impl App {
         subscriptions.push(self.vpn_subscription());
         subscriptions.push(self.share_subscription());
         subscriptions.push(self.remote_devices_subscription());
+        subscriptions.push(self.secret_access_subscription());
         subscriptions.push(self.remote_paths_subscription());
         subscriptions.push(self.remote_shells_subscription());
         if self.windows().any(|win| win.toast.is_some()) {

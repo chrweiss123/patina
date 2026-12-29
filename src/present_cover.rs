@@ -360,6 +360,11 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             });
             single(true)
         }
+        // The approval card asking (0) and asking for the vault password first (1).
+        Modal::SecretAccess => (variant < 2).then(|| {
+            crate::secret_access::tests::show_card(app, SAMPLE, variant == 1);
+            true
+        }),
         Modal::SnippetScope => {
             app.w.snippet_scope_confirm = Some(snippet_scope::Pending {
                 name: "connect alice".into(),

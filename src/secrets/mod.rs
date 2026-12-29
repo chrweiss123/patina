@@ -42,15 +42,11 @@
 //! - Errors: [`Error`]; a wrong password, a wrong security key and a changed file are all
 //!   [`Error::Unlock`]. Messages never contain values.
 
-// Until the socket, the command line and the settings page (the next steps of 2.4) use it,
-// parts of the API are reached from the tests only.
+// The socket and the command line use the reading part of the API; the settings page (the
+// next step of 2.4) uses the rest (making, changing, the security key's set-up).
 #![cfg_attr(
     not(test),
-    allow(
-        dead_code,
-        unused_imports,
-        reason = "the API of the vault for the socket, the command line and the settings page"
-    )
+    allow(dead_code, reason = "the API of the vault for the settings page")
 )]
 
 mod fido;
@@ -72,8 +68,8 @@ pub use format::FidoHeader;
 pub use kdf::{KdfParams, Policy};
 pub use lock::{BootTime, LockReason, ScreenLock};
 pub use memory::{Password, SecretValue};
-pub use model::{Approval, Entry, EntryError, NewEntry};
-pub use name::{NameError, SecretName};
+pub use model::{Approval, Entry, EntryError, NewEntry, MAX_VALUE};
+pub use name::{NameError, SecretName, MAX_NAME};
 
 use format::{Header, OpenError, FIDO_SALT_LEN, MAX_FILE};
 use kdf::{argon2id, random, vault_key, KdfError, SALT_LEN};
@@ -85,6 +81,19 @@ pub const MIN_PASSWORD_CHARS: usize = 8;
 /// The vault file in Patina's data folder. Tests never touch the real one: `None`.
 pub fn default_path() -> Option<PathBuf> {
     crate::plugin::data_dir().map(|dir| dir.join("secrets").join("vault"))
+}
+
+/// Tests of other modules: a new, unlocked vault at `path` with small Argon2 parameters
+/// (password `correct horse battery`, no security key).
+#[cfg(test)]
+pub(crate) fn test_vault(path: &Path) -> Vault {
+    Vault::create_with(
+        path,
+        &Password::new(b"correct horse battery"),
+        SecondFactor::None,
+        &kdf::tests::TEST_POLICY,
+    )
+    .expect("test vault")
 }
 
 /// Whether a vault file exists at `path` (a regular file, not through a link).
@@ -640,10 +649,14 @@ fn new_fido(fido: &dyn Fido2, pin: Option<&Password>) -> Result<(FidoHeader, Loc
 /// ```toml
 /// [secrets]
 /// lock_after_minutes = 10   # the vault locks after this long without use (1 to 720)
+/// script_access = "confirm" # the level for scripts: free, confirm, confirm-touch, blocked
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SecretSettings {
     pub lock_after_minutes: u32,
+    /// The approval level for every script access (`patina secret get`, `patina run`); a
+    /// secret's own level applies where it is stricter.
+    pub script_access: Approval,
 }
 
 /// Smallest, default and largest idle time before the vault locks (minutes).
@@ -653,6 +666,7 @@ impl Default for SecretSettings {
     fn default() -> Self {
         Self {
             lock_after_minutes: LOCK_MINUTES.1,
+            script_access: Approval::Confirm,
         }
     }
 }

@@ -28,6 +28,8 @@ A graphics driver (Vulkan or OpenGL) and Wayland or X11 must be present.
 | `patina --check-policy [file]` | Check the [system policy](policy.md) (or a draft file) and print what applies |
 | `patina --check-config` | Read your settings, lists, host info, plugins (with their settings and stored data) and team libraries as a start does and print any problem; changes none of your files (exit code 1 with problems) |
 | `patina --plugin-tool …` | Pack and sign plugins, build and check plugin repositories (see the [plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/)); uses no network |
+| `patina secret get NAME` | Print a secret from the running Patina, after your approval if needed (see [Secrets](secrets.md#scripts)) |
+| `patina run --env VAR=secret:NAME … -- PROGRAM` | Start a program with secrets in its environment, without a shell (see [Secrets](secrets.md#scripts)) |
 | `patina --version`, `--help` | Print the version or the help |
 
 ## Arch Linux and CachyOS
