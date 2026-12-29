@@ -34,6 +34,7 @@
 - [Relay management](relay-management.md)
 - [Sharing over a relay](relay-sharing.md)
 - [Shared ssh connections](ssh-sharing.md)
+- [Connection checks](connection-checks.md)
 - [Password filler](password-filler.md)
 - [tmux](tmux.md)
 - [Connection types: mosh, telnet](connection-types.md)

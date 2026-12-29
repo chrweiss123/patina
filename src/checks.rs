@@ -415,7 +415,7 @@ pub enum Outcome {
     /// The pane closed or the run was ended.
     Cancelled,
     /// The device and its items.
-    Done(Shown),
+    Done(Box<Shown>),
 }
 
 /// A finished run as the card shows it: every text cleaned and cut.
@@ -562,7 +562,7 @@ impl Job {
                     .as_deref()
                     .map(|v| line(v, MAX_LABEL_CHARS))
                     .unwrap_or_default();
-                return Outcome::Done(shown);
+                return Outcome::Done(Box::new(shown));
             }
         };
         let off = self.off.clone();
@@ -597,7 +597,7 @@ impl Job {
         if let Some(unsupported) = &report.unsupported {
             shown.unsupported = Some(shown_unsupported(unsupported));
         }
-        Outcome::Done(shown)
+        Outcome::Done(Box::new(shown))
     }
 
     /// Runs `commands` one after the other over the master; `None` when the run was ended.

@@ -1,0 +1,658 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Connection checks in the app (the rules are in `checks.rs`): which host panes are checked,
+//! the runs on background threads, the badge in the pane header and the card with the items.
+//!
+//! A timer looks at every pane every [`TICK`] while some host or list is opted in. A pane is
+//! checked when its launch host (never a host its prompt shows) or its tab's group is opted in,
+//! it connects over ssh and runs. Without Patina's shared connection (sharing off, the host
+//! excepted, the user's own ssh configuration owns multiplexing) the badge says "needs a shared
+//! connection" and nothing runs. Otherwise a run starts after [`checks::Settings::interval`] or
+//! on "Run now", never two at once per pane, and the pane's closing ends it
+//! ([`PaneChecks`]' drop cancels it).
+//!
+//! For a device no profile supports the card shows an ⓘ with the reason and offers the
+//! suggested enhancement issue: first only shown for review in the card, opened in the browser
+//! (the link opener every link uses) only by the user's click on "Open issue in browser".
+
+use crate::present_view::text;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use iced::widget::{button, column, container, row};
+use iced::{Element, Length, Subscription, Task};
+
+use crate::check_profiles::Profiles;
+use crate::checks::{self, Cancel, Job, Level, Outcome, Shown};
+use crate::i18n::{count_text, fill, tr};
+use crate::icons::{self, Glyph};
+use crate::overlay::{self, CardKind};
+use crate::session::PaneId;
+use crate::theme::{self, dim, ButtonKind, PillKind};
+use crate::windows::all_tabs_mut;
+use crate::{App, Message};
+
+/// How often the panes are looked at.
+const TICK: Duration = Duration::from_secs(15);
+/// Width of the card (before scaling).
+const CARD_WIDTH: f32 = 420.0;
+/// The profile of Linux servers, whose checks the settings switch on and off.
+pub const SOD_PROFILE: &str = "linux";
+/// The folder of the user's own profiles, beside the config file.
+pub const PROFILE_DIR: &str = "check-profiles";
+
+/// What a pane's checks show.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum View {
+    /// Not checked: no badge.
+    #[default]
+    None,
+    /// Opted in, but without Patina's shared connection nothing runs.
+    NeedsShared,
+    /// The first run is under way.
+    Waiting,
+    /// The last run's result, and the local time it ended.
+    Done(Box<Shown>, String),
+}
+
+/// A pane's connection checks.
+#[derive(Debug, Default)]
+pub(crate) struct PaneChecks {
+    pub(crate) view: View,
+    /// The run under way.
+    running: Option<Cancel>,
+    /// When the last run started.
+    last: Option<Instant>,
+    /// "Run now" was asked for (runs at the next look, or after the running one).
+    soon: bool,
+    /// The card is open.
+    pub(crate) card: bool,
+    /// The suggested issue is shown for review.
+    pub(crate) issue: bool,
+}
+
+impl Drop for PaneChecks {
+    /// The pane closed: its run ends at once.
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl PaneChecks {
+    /// Whether the header shows a badge.
+    pub(crate) fn shows(&self) -> bool {
+        self.view != View::None
+    }
+
+    /// Ends a run under way.
+    fn stop(&mut self) {
+        if let Some(cancel) = self.running.take() {
+            cancel.cancel();
+        }
+    }
+
+    /// Back to "not checked".
+    fn reset(&mut self) {
+        self.stop();
+        *self = PaneChecks::default();
+    }
+
+    /// Whether a run is due at `now`.
+    fn due(&self, now: Instant, interval: Duration) -> bool {
+        self.running.is_none()
+            && (self.soon
+                || self
+                    .last
+                    .is_none_or(|last| now.saturating_duration_since(last) >= interval))
+    }
+}
+
+/// The app's state of the checks.
+#[derive(Default)]
+pub(crate) struct State {
+    /// The profiles, loaded at the first run.
+    profiles: Option<Arc<Profiles>>,
+    /// Tests: the fake ssh run instead of the real one.
+    #[cfg(test)]
+    pub(crate) fake_ssh: Option<std::path::PathBuf>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Msg {
+    Tick,
+    /// A run of `pane` ended.
+    Done {
+        pane: PaneId,
+        outcome: Outcome,
+    },
+    /// The badge: opens or closes the card.
+    Toggle(PaneId),
+    Close(PaneId),
+    RunNow(PaneId),
+    /// Shows or hides the suggested issue for review.
+    Issue(PaneId, bool),
+    /// "Open issue in browser": the user reviewed it.
+    OpenIssue(PaneId),
+}
+
+fn ticks() -> impl iced::futures::Stream<Item = Message> {
+    crate::ticker::every(TICK, || Message::Checks(Msg::Tick))
+}
+
+impl App {
+    /// The timer: only while a host or a list is opted in.
+    pub(crate) fn checks_subscription(&self) -> Subscription<Message> {
+        if self.checks_subscription_on() || self.checks_shown() {
+            Subscription::run(ticks)
+        } else {
+            Subscription::none()
+        }
+    }
+
+    /// Whether a host or a list is opted in.
+    pub(crate) fn checks_subscription_on(&self) -> bool {
+        !self.settings.checks.is_off()
+    }
+
+    pub(crate) fn checks_message(&mut self, msg: Msg) -> Task<Message> {
+        match msg {
+            Msg::Tick => self.checks_tick(Instant::now()),
+            Msg::Done { pane, outcome } => {
+                self.checks_done(pane, outcome);
+                Task::none()
+            }
+            Msg::Toggle(id) => {
+                if let Some(pane) = self.any_pane_mut(id) {
+                    pane.checks.card = !pane.checks.card;
+                    pane.checks.issue = false;
+                }
+                Task::none()
+            }
+            Msg::Close(id) => {
+                if let Some(pane) = self.any_pane_mut(id) {
+                    pane.checks.card = false;
+                    pane.checks.issue = false;
+                }
+                Task::none()
+            }
+            Msg::RunNow(id) => {
+                if let Some(pane) = self.any_pane_mut(id) {
+                    pane.checks.soon = true;
+                }
+                self.checks_tick(Instant::now())
+            }
+            Msg::Issue(id, open) => {
+                if let Some(pane) = self.any_pane_mut(id) {
+                    pane.checks.issue = open && pane.checks.card;
+                }
+                Task::none()
+            }
+            Msg::OpenIssue(id) => {
+                let url = self.any_pane(id).and_then(|pane| {
+                    let View::Done(shown, _) = &pane.checks.view else {
+                        return None;
+                    };
+                    let unsupported = shown.unsupported.as_ref()?;
+                    pane.checks.issue.then(|| {
+                        checks::issue_url(&unsupported.issue_title, &unsupported.issue_body)
+                    })
+                });
+                if let Some(url) = url {
+                    if crate::links::validate_link(&url).is_ok() {
+                        self.open_link(&url);
+                    }
+                }
+                if let Some(pane) = self.any_pane_mut(id) {
+                    pane.checks.issue = false;
+                }
+                Task::none()
+            }
+        }
+    }
+
+    /// Looks at every pane: starts the runs that are due, and sets the badge of panes that are
+    /// no longer (or not yet) checked.
+    fn checks_tick(&mut self, now: Instant) -> Task<Message> {
+        let jobs = self.checks_due(now);
+        Task::batch(jobs.into_iter().map(|(pane, job)| {
+            Task::perform(
+                crate::updater::blocking(move || job.run()),
+                move |outcome| {
+                    Message::Checks(Msg::Done {
+                        pane,
+                        outcome: outcome.unwrap_or(Outcome::Cancelled),
+                    })
+                },
+            )
+        }))
+    }
+
+    /// The runs due at `now` (marked as running), and every pane's badge brought up to date.
+    pub(crate) fn checks_due(&mut self, now: Instant) -> Vec<(PaneId, Job)> {
+        let settings = self.settings.checks.clone();
+        if settings.is_off() && !self.checks_shown() {
+            return Vec::new();
+        }
+        let lists = if checks::needs_lists(&settings) {
+            crate::hosts::lists::saved()
+        } else {
+            Vec::new()
+        };
+        let dir = self.mux.dir().ok();
+        let rules = self.settings.broadcast.confirm_commands.clone();
+        if !settings.is_off() && dir.is_some() {
+            self.checks_load_profiles();
+        }
+        let metrics = self.metrics;
+        let interval = settings.interval();
+        let mut jobs = Vec::new();
+        for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
+            let group = tab.group.as_ref().map(|group| group.name.clone());
+            for (maximised, pane) in tab.panes_mut_flagged() {
+                // Only the host Patina connected the pane to counts, never one its prompt shows.
+                let launch = pane
+                    .launch
+                    .clone()
+                    .filter(|launch| launch.connect == crate::hosts::Connect::Ssh)
+                    .filter(|_| pane.status.is_running() && !settings.is_off())
+                    .filter(|launch| {
+                        checks::opted_in(&settings, &launch.host, group.as_deref(), &lists)
+                    });
+                let Some(launch) = launch else {
+                    if pane.checks.shows() || pane.checks.running.is_some() {
+                        pane.change_strip(maximised, metrics, |pane| pane.checks.reset());
+                    }
+                    continue;
+                };
+                let usable = dir.as_ref().filter(|_| pane.shared);
+                let Some(dir) = usable else {
+                    if pane.checks.view != View::NeedsShared {
+                        pane.change_strip(maximised, metrics, |pane| {
+                            pane.checks.stop();
+                            pane.checks.view = View::NeedsShared;
+                        });
+                    }
+                    continue;
+                };
+                if !pane.checks.due(now, interval) {
+                    continue;
+                }
+                let Some(job) = make_job(&self.checks, &settings, launch, dir, &rules) else {
+                    continue;
+                };
+                pane.change_strip(maximised, metrics, |pane| {
+                    if matches!(pane.checks.view, View::None | View::NeedsShared) {
+                        pane.checks.view = View::Waiting;
+                    }
+                });
+                pane.checks.soon = false;
+                pane.checks.last = Some(now);
+                pane.checks.running = Some(job.cancel.clone());
+                jobs.push((pane.id, job));
+            }
+        }
+        jobs
+    }
+
+    /// The checks of the Linux profile, for the switches in the settings.
+    pub(crate) fn checks_available(&mut self) -> Vec<(String, String)> {
+        self.checks_load_profiles();
+        self.checks
+            .profiles
+            .as_ref()
+            .map(|profiles| profiles.checks(SOD_PROFILE))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(key, _)| checks::key_ok(key))
+            .map(|(key, label)| {
+                (
+                    key,
+                    crate::cleantext::one_line_max(&label, checks::MAX_LABEL_CHARS),
+                )
+            })
+            .collect()
+    }
+
+    /// Whether any pane shows a badge (a switched-off setting takes them away at the next look).
+    fn checks_shown(&self) -> bool {
+        self.windows()
+            .flat_map(|win| &win.tabs)
+            .flat_map(|tab| tab.panes.iter().map(|(_, pane)| pane))
+            .any(|pane| pane.checks.shows() || pane.checks.running.is_some())
+    }
+
+    /// Loads the profiles the first time they are needed; warnings become notices.
+    fn checks_load_profiles(&mut self) {
+        if self.checks.profiles.is_some() {
+            return;
+        }
+        let user_dir = crate::hosts::files::config_file(PROFILE_DIR);
+        let (profiles, warnings) = Profiles::load(user_dir.as_deref());
+        for warning in warnings.iter().take(5) {
+            self.add_notice(fill(
+                tr("Connection check profiles: {warning}"),
+                &[("warning", &crate::cleantext::one_line_max(warning, 200))],
+            ));
+        }
+        self.checks.profiles = Some(Arc::new(profiles));
+    }
+
+    /// The answer of a run: shown if the pane still waits for it.
+    fn checks_done(&mut self, id: PaneId, outcome: Outcome) {
+        let metrics = self.metrics;
+        for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
+            for (maximised, pane) in tab.panes_mut_flagged() {
+                if pane.id != id {
+                    continue;
+                }
+                if pane.checks.running.take().is_none() {
+                    return;
+                }
+                let view = match outcome {
+                    Outcome::Cancelled => return,
+                    Outcome::NoShared => View::NeedsShared,
+                    Outcome::Done(shown) => View::Done(shown, now_hm()),
+                };
+                pane.change_strip(maximised, metrics, |pane| pane.checks.view = view);
+                return;
+            }
+        }
+    }
+
+    /// The badge of pane `id` for its header, if it is checked.
+    pub(crate) fn checks_badge(
+        &self,
+        id: PaneId,
+        checks: &PaneChecks,
+    ) -> Option<Element<'_, Message>> {
+        let (label, kind) = badge(&checks.view)?;
+        Some(crate::tip::tip(
+            overlay::pill_button(label, kind, Message::Checks(Msg::Toggle(id))),
+            tr("Connection checks: click for details").to_owned(),
+            crate::tip::Position::Bottom,
+        ))
+    }
+}
+
+/// The checks' badge in front of the plugins' badges in the header row.
+pub(crate) fn with_badge<'a>(
+    checks: Option<Element<'a, Message>>,
+    plugins: Option<Element<'a, Message>>,
+) -> Option<Element<'a, Message>> {
+    match (checks, plugins) {
+        (Some(checks), Some(plugins)) => Some(
+            row![checks, plugins]
+                .spacing(dim::space_xs())
+                .align_y(iced::Alignment::Center)
+                .into(),
+        ),
+        (checks, plugins) => checks.or(plugins),
+    }
+}
+
+/// A run for `launch` from the state and settings (the profiles must be loaded).
+fn make_job(
+    state: &State,
+    settings: &checks::Settings,
+    launch: crate::connection::Launch,
+    dir: &std::path::Path,
+    rules: &[String],
+) -> Option<Job> {
+    let profiles = state.profiles.clone()?;
+    let mut master = checks::master_argv(&launch, dir).ok()?;
+    let mut channel = checks::channel_argv(&launch, dir).ok()?;
+    #[cfg(test)]
+    {
+        let fake = state.fake_ssh.as_ref()?.display().to_string();
+        master.0.clone_from(&fake);
+        channel.0 = fake;
+    }
+    #[cfg(not(test))]
+    {
+        let _ = (&mut master, &mut channel);
+    }
+    Some(Job {
+        master,
+        channel,
+        profiles,
+        off: settings.off.clone(),
+        rules: rules.to_vec(),
+        cancel: Cancel::default(),
+    })
+}
+
+/// The local time now, "14:05".
+fn now_hm() -> String {
+    let now = crate::clock::now_secs();
+    crate::clock::fmt_hm(now, crate::clock::local_offset(now))
+}
+
+/// The badge's text and colour; `None`: no badge.
+pub(crate) fn badge(view: &View) -> Option<(String, PillKind)> {
+    Some(match view {
+        View::None => return None,
+        View::NeedsShared => (
+            tr("Checks: needs a shared connection").to_owned(),
+            PillKind::Neutral,
+        ),
+        View::Waiting => (tr("Checks …").to_owned(), PillKind::Neutral),
+        View::Done(shown, _) => {
+            if shown.unsupported.is_some() {
+                return Some((tr("Checks: not supported").to_owned(), PillKind::Neutral));
+            }
+            match shown.worst() {
+                Level::Ok => (tr("Checks OK").to_owned(), PillKind::Verdigris),
+                Level::Bad => (
+                    fill(
+                        &count_text(
+                            shown.count(Level::Bad),
+                            "Checks: 1 bad",
+                            "Checks: {count} bad",
+                        ),
+                        &[("count", &shown.count(Level::Bad).to_string())],
+                    ),
+                    PillKind::Live,
+                ),
+                Level::Warn => (
+                    fill(
+                        &count_text(
+                            shown.count(Level::Warn),
+                            "Checks: 1 warning",
+                            "Checks: {count} warnings",
+                        ),
+                        &[("count", &shown.count(Level::Warn).to_string())],
+                    ),
+                    PillKind::Copper,
+                ),
+                Level::Unknown => (tr("Checks: unknown").to_owned(), PillKind::Neutral),
+            }
+        }
+    })
+}
+
+/// The tag of an item's state.
+fn level_tag<'a>(level: Level) -> Element<'a, Message> {
+    let (label, kind) = match level {
+        Level::Ok => (tr("OK"), PillKind::Verdigris),
+        Level::Warn => (tr("Warning"), PillKind::Copper),
+        Level::Bad => (tr("Bad"), PillKind::Live),
+        Level::Unknown => (tr("Unknown"), PillKind::Neutral),
+    };
+    overlay::tag(label, kind)
+}
+
+/// The card over the top of a pane while it is open.
+pub(crate) fn card(id: PaneId, checks: &PaneChecks) -> Option<Element<'_, Message>> {
+    if !checks.card || !checks.shows() {
+        return None;
+    }
+    let t = theme::tokens();
+    let close = button(icons::icon(Glyph::Close, t.text_icon, dim::scaled(14.0)))
+        .padding(dim::space_xs())
+        .on_press(Message::Checks(Msg::Close(id)))
+        .style(theme::button_style(ButtonKind::Ghost));
+    let head = row![
+        container(overlay::section_label(tr("Connection checks"))).width(Length::Fill),
+        close
+    ]
+    .align_y(iced::Alignment::Center);
+    let mut body: Vec<Element<'_, Message>> = vec![head.into()];
+    let running = checks.running.is_some();
+    match &checks.view {
+        View::None => {}
+        View::NeedsShared => body.push(
+            text(tr("Connection checks run only over Patina's shared ssh connection of this host, never with a login of their own. Switch on \"Share one connection per host\" (Settings → Hosts & Broadcast) and connect again; with your own ControlMaster settings in ~/.ssh/config Patina leaves the connection alone and does not check."))
+                .size(dim::font_ui())
+                .into(),
+        ),
+        View::Waiting => body.push(overlay::hint(tr("The first check runs …"))),
+        View::Done(shown, at) => body.extend(done_view(id, shown, at, checks.issue)),
+    }
+    let run_now = (!matches!(checks.view, View::NeedsShared)).then(|| {
+        overlay::compact_action(
+            if running {
+                tr("Checking …")
+            } else {
+                tr("Run now")
+            },
+            ButtonKind::Secondary,
+            (!running).then_some(Message::Checks(Msg::RunNow(id))),
+        )
+    });
+    let mut foot = row![container(overlay::hint(tr(
+        "Read-only commands over the shared connection."
+    )))
+    .width(Length::Fill)];
+    if let Some(run_now) = run_now {
+        foot = foot.push(run_now);
+    }
+    body.push(
+        foot.spacing(dim::space_s())
+            .align_y(iced::Alignment::Center)
+            .into(),
+    );
+    Some(
+        container(
+            overlay::card(
+                column(body).spacing(dim::space_s()),
+                CardKind::Floating,
+                1.0,
+            )
+            .padding(dim::space_m())
+            .max_width(dim::scaled(CARD_WIDTH)),
+        )
+        .width(Length::Fill)
+        .align_x(iced::alignment::Horizontal::Right)
+        .padding(dim::space_s())
+        .into(),
+    )
+}
+
+/// The result of a run: the device, the items, notes, and an unsupported device's ⓘ.
+fn done_view<'a>(id: PaneId, shown: &'a Shown, at: &str, issue: bool) -> Vec<Element<'a, Message>> {
+    let mut parts: Vec<Element<'a, Message>> = Vec::new();
+    let mut device = shown.vendor.clone();
+    if let Some(version) = &shown.version {
+        device = format!("{device} {version}");
+    }
+    let caption = if device.trim().is_empty() {
+        fill(tr("Checked at {time}"), &[("time", at)])
+    } else {
+        fill(
+            tr("{device} · checked at {time}"),
+            &[("device", device.trim()), ("time", at)],
+        )
+    };
+    parts.push(overlay::hint(caption));
+    for item in &shown.items {
+        let mut line = row![
+            level_tag(item.status),
+            text(item.label.as_str())
+                .size(dim::font_ui())
+                .font(crate::fonts::UI_SEMIBOLD)
+        ]
+        .spacing(dim::space_s())
+        .align_y(iced::Alignment::Center);
+        if !item.detail.is_empty() {
+            line = line.push(
+                text(item.detail.as_str())
+                    .size(dim::font_small())
+                    .color(theme::tokens().text_secondary),
+            );
+        }
+        parts.push(line.into());
+    }
+    for note in &shown.refused {
+        parts.push(overlay::hint(note.as_str()));
+    }
+    if shown.failed > 0 {
+        parts.push(overlay::hint(fill(
+            &count_text(
+                shown.failed,
+                "1 command gave no answer in time or too much output.",
+                "{count} commands gave no answer in time or too much output.",
+            ),
+            &[("count", &shown.failed.to_string())],
+        )));
+    }
+    if let Some(unsupported) = &shown.unsupported {
+        parts.push(
+            row![
+                text("ⓘ").size(dim::font_ui()),
+                text(fill(
+                    tr("Not supported yet: {reason}"),
+                    &[("reason", &unsupported.reason)]
+                ))
+                .size(dim::font_ui())
+            ]
+            .spacing(dim::space_s())
+            .into(),
+        );
+        if issue {
+            parts.push(overlay::hint(tr(
+                "Review the suggested issue. It holds no host name, address or user; Patina sends nothing itself, the browser opens GitHub with this text only after your click.",
+            )));
+            parts.push(
+                text(unsupported.issue_title.as_str())
+                    .size(dim::font_ui())
+                    .font(crate::fonts::UI_SEMIBOLD)
+                    .into(),
+            );
+            parts.push(
+                container(
+                    text(unsupported.issue_body.as_str())
+                        .size(dim::font_small())
+                        .font(crate::fonts::TERMINAL_FONT),
+                )
+                .padding(dim::space_xs())
+                .width(Length::Fill)
+                .into(),
+            );
+            parts.push(
+                row![
+                    overlay::compact_action(
+                        tr("Open issue in browser"),
+                        ButtonKind::Primary,
+                        Some(Message::Checks(Msg::OpenIssue(id))),
+                    ),
+                    overlay::compact_action(
+                        tr("Cancel"),
+                        ButtonKind::Secondary,
+                        Some(Message::Checks(Msg::Issue(id, false))),
+                    ),
+                ]
+                .spacing(dim::space_s())
+                .into(),
+            );
+        } else {
+            parts.push(overlay::compact_action(
+                tr("Suggest support …"),
+                ButtonKind::Secondary,
+                Some(Message::Checks(Msg::Issue(id, true))),
+            ));
+        }
+    }
+    parts
+}
+
+#[cfg(test)]
+mod tests;

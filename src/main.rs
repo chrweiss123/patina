@@ -26,6 +26,7 @@ mod case_card;
 mod changelog;
 mod check_profiles;
 mod checks;
+mod checks_app;
 mod cleantext;
 mod cliphistory;
 mod cliphistory_app;
@@ -198,6 +199,7 @@ mod session;
 mod session_state;
 mod settings_ai;
 mod settings_ai_levels;
+mod settings_checks;
 mod settings_conn;
 mod settings_editor;
 mod settings_extras;
@@ -734,6 +736,8 @@ struct Pane {
     vpn: Option<vpn_app::PaneVpn>,
     /// Git info of its folder in the header row (see `git_app.rs`).
     git: git_app::PaneGit,
+    /// Its connection checks: badge, card, the run under way (see `checks_app.rs`).
+    checks: checks_app::PaneChecks,
     /// The coding agent in its foreground, and after a restart the offer to resume one (see
     /// `agents_app.rs`).
     agent: agents::PaneAgent,
@@ -1236,6 +1240,8 @@ struct App {
     persist: persist_app::State,
     /// Shared ssh connections of host panes (see `sshmux_app.rs`).
     mux: sshmux_app::State,
+    /// Connection checks (see `checks_app.rs`).
+    checks: checks_app::State,
     /// The tmux connections (see `tmux_app.rs`).
     tmux: tmux_app::Tmux,
     /// The AI assistant (see `ai/`).
@@ -1533,6 +1539,8 @@ enum Message {
     Rules(rules_app::Msg),
     /// Git info of local panes (see `git_app.rs`).
     Git(git_app::Msg),
+    /// Connection checks of host panes (see `checks_app.rs`).
+    Checks(checks_app::Msg),
 }
 
 impl Message {
@@ -2050,6 +2058,7 @@ impl App {
             // Tests never reach the real runtime folder: they set a socket of their own.
             persist: persist_app::State::at(persist_app::socket_at_start()),
             mux: sshmux_app::State::new(),
+            checks: checks_app::State::default(),
             tmux: tmux_app::Tmux::default(),
             ai,
             semsearch: semsearch_app::Shared::open(logging::state_dir().as_deref()),
@@ -4113,6 +4122,7 @@ impl App {
             Message::ScrollbackSaved(result, cut) => self.scrollback_saved(result, cut),
             Message::Rules(message) => return self.rules_message(message),
             Message::Git(msg) => return self.git_message(msg),
+            Message::Checks(msg) => return self.checks_message(msg),
             Message::CloseRequested => return self.request_close_window(),
             Message::QuitSignal => {
                 log::info!("ending on a signal: the session is saved and recordings finish");
@@ -4810,9 +4820,11 @@ impl App {
         self.ai_page_refresh();
         let context = self.snippet_context();
         let sharing_note = self.sharing_note();
+        let checks = self.checks_available();
         if let Some(dialog) = &mut self.settings_dialog {
             dialog.snippets.context = Some(context);
             dialog.hosts.sharing_note = sharing_note;
+            dialog.hosts.checks.available = checks;
         }
         self.plugin_page_refresh();
         self.vpn_page_refresh();
@@ -6488,7 +6500,10 @@ impl App {
                         .is_some_and(|l| l.connect.unencrypted()),
                     git: pane.git_info().map(git_app::header),
                     vpn: pane.vpn.as_ref().map(vpn_app::header),
-                    badges: self.pane_badges_view(pane.host.as_deref()),
+                    badges: checks_app::with_badge(
+                        self.checks_badge(id, &pane.checks),
+                        self.pane_badges_view(pane.host.as_deref()),
+                    ),
                 },
                 move |msg| Message::Rename(id, msg),
             );
@@ -6503,6 +6518,11 @@ impl App {
             canvas
         } else {
             iced::widget::stack![canvas, host_info_app::card(id, &pane.info)].into()
+        };
+        // The connection checks' card while it is open.
+        let canvas: Element<'_, Message> = match checks_app::card(id, &pane.checks) {
+            Some(card) => iced::widget::stack![canvas, card].into(),
+            None => canvas,
         };
         // The input editor's list of suggestions over the terminal, right above its bar.
         let canvas: Element<'_, Message> = match editor_app::list_overlay(pane, metrics) {
@@ -7208,6 +7228,7 @@ impl App {
         subscriptions.push(self.plugin_layout_subscription());
         subscriptions.push(self.plugin_sidebar_subscription());
         subscriptions.push(self.git_subscription());
+        subscriptions.push(self.checks_subscription());
         subscriptions.push(self.files_follow_subscription());
         subscriptions.push(self.vpn_subscription());
         subscriptions.push(self.share_subscription());
@@ -11074,6 +11095,7 @@ impl Pane {
             tmux: None,
             vpn: None,
             git: git_app::PaneGit::default(),
+            checks: checks_app::PaneChecks::default(),
             agent: agents::PaneAgent::default(),
             plugin_view: None,
         }
@@ -11113,6 +11135,7 @@ impl Pane {
             || self.note.is_some()
             || self.git.info.is_some()
             || self.vpn.is_some()
+            || self.checks.shows()
     }
 
     /// Makes `change` to the pane (`maximised`: it is the maximised pane of its tab), which

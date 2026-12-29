@@ -138,6 +138,12 @@ share_keep_seconds = 300   # 10 to 3600: an unused shared connection stays open 
 share_except = ""          # host patterns that never share, comma-separated; empty = none
 auto_check = false         # the host cockpit checks the first hosts by itself
 
+[checks]                   # connection checks of host panes; off unless hosts or lists are named
+hosts = ""                 # host name patterns, comma-separated
+lists = ""                 # host lists and groups, comma-separated
+interval_minutes = 5       # 1 to 60
+off = []                   # keys of checks that are switched off, e.g. ["updates"]
+
 [broadcast]
 groups_default = true
 live_pattern = "-live-"
@@ -184,6 +190,10 @@ hidden = []                # ids of context menu entries to leave out; see below
 | `hosts.share_keep_seconds`   | `300`           | How long an unused shared connection stays open after its last pane (10 to 3600 seconds, also after quitting) |
 | `hosts.share_except`         | `""`            | Host patterns that never share, as for [live hosts](live-hosts.md); `""` = every host shares |
 | `hosts.auto_check`           | `false`         | `true`: the [host cockpit](host-cockpit.md) checks the first 20 hosts it shows whenever it reads the hosts; `false`: a host is only checked when you ask |
+| `checks.hosts`               | `""`            | Host name patterns (`*`, `?`) whose panes get [connection checks](connection-checks.md); `""` = none |
+| `checks.lists`               | `""`            | Host lists and groups whose hosts and tabs get connection checks; `""` = none |
+| `checks.interval_minutes`    | `5`             | Minutes between two runs of a pane (1 to 60)         |
+| `checks.off`                 | `[]`            | Keys of the checks that are switched off (for every profile that has them) |
 | `editor.enabled`             | `false`         | `true`: new panes start with the [input editor](input-editor.md) (open panes switch when it changes); Ctrl+Shift+J toggles it per pane either way |
 | `editor.history`             | `"file"`        | `"file"`: the input history survives a restart; `"memory"`: this session only; `"off"`: none |
 | `editor.history_max`         | `1000`          | Commands kept per host (10 to 10000)                 |
