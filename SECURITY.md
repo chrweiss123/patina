@@ -1580,18 +1580,29 @@ client's **checked set** is:
   signature by its device key over the relay, its member id and its storage
   key, and only a peer that pinned that device key at pairing can check it.
 
-Nobody confirms devices for others. A client wraps folder keys only for
-members of its checked set that may read the folder, and for a new recipient
-only after a person clicked "Confirm device" for it in that folder; nothing
-is handed out on its own. It accepts a key only if itself or a member of its
-set wrapped it and the key matches its commitment, and it hands on only keys
-it accepted. Objects whose writer is not in the set are shown as unverified
-and not opened. Whoever creates a folder makes its key.
+Nobody confirms devices for others. Whoever creates a folder makes its key.
+Per folder, the log also says who **counts** there, the same for every
+client: the creator from the creation, and a member once a *different*
+member that counts wraps it a key of an epoch that counts (an epoch counts
+only if its starter counted when it started it). Any loss of read access
+takes a member out. Wrapping a key for oneself, an epoch of one's own and a
+relay role never make anybody count.
+
+A client wraps folder keys only for members of its checked set that may read
+the folder and count there, and for a new recipient only after a person
+clicked "Confirm device" for it in that folder (that wrap makes it count);
+nothing is handed out on its own. It accepts a key only if itself or a
+member of its set wrapped it, that member counted at the wrap, the epoch
+counts and the key matches its commitment, and it hands on only keys it
+accepted. Objects whose writer is not in the set are shown as unverified
+and not opened.
 
 **The first admin**, made with the admin code, is an Admin like any other at
 the relay, and that alone gives it no keys and no say over keys. It can
 create folders of its own; it gets into other members' folders only when a
-member that paired with it confirms it there. Pairing two of your own
+member that paired with it confirms it there. An epoch it starts in
+somebody else's folder, also one it wraps for members, does not count: no
+client uses that key or wraps a key for it because of it. Pairing two of your own
 devices gives the second one your folders (after your click), not other
 people's. The steps are in
 [Sharing over a relay](docs/relay-sharing.md#first-steps).
@@ -1620,7 +1631,8 @@ people's. The steps are in
   wraps a key for it, accepts a key it wrapped, or opens what it writes.
   What it can do with its role is disturb: block or remove members, or start
   an epoch that honest clients refuse to use, until an honest manager's next
-  write renews the key.
+  write renews the key. That holds also for a device a member paired with:
+  being checked is not enough, it must count in the folder.
 - **The operator cannot** forge a member's action or a binding, read shared
   content, get a folder key unless a member who paired with its device wraps
   one for it, or change the history a client has seen without that client
@@ -1642,8 +1654,9 @@ people's. The steps are in
   access to a folder (rights taken or inherited away, demoted, blocked,
   removed), its confirmation in that folder is void, whoever gives the
   access back (an Unblock, which any Admin can append, also an admin by
-  code; rights; an epoch the operator starts for it): it gets the folder's
-  keys again only after a new "Confirm device" by a device that checked it.
+  code; rights; an epoch the operator, the member itself or another member
+  that does not count starts for it): it gets the folder's keys again only
+  after a new "Confirm device" by a device that checked it and counts there.
   Objects it wrote under a key it got before the loss stay unverified.
 
 ### How the team is protected
@@ -1683,29 +1696,32 @@ people's. The steps are in
   can hand a reader a different key under an existing epoch.
 - **Keys only after a confirmation.** Wrapping a key for a new recipient,
   also for a paired one, needs "Confirm device" in that folder. Only members
-  of the client's checked set that read the folder now and were confirmed in
-  it (they got a key of it wrapped by the client or a member of its set,
-  after the last time they lost read access to it) get its keys without a
-  click: in a rekey, and on a sync when they lack the current key (after a
-  new storage key, or after another manager's rekey that left them out
-  because it did not check them); older keys only on "Confirm device". Who
-  held the previous epoch does not count: anyone with MANAGE, an admin by
-  code too, can start an epoch for anyone.
+  of the client's checked set that read the folder now and count in it get
+  its keys without a click: in a rekey, and on a sync when they lack the
+  current key (after a new storage key, or after another manager's rekey
+  that left them out because it did not check them); older keys only on
+  "Confirm device". Who held the previous epoch does not count: anyone with
+  MANAGE, an admin by code too, can start an epoch for anyone, but only an
+  epoch started by a member that counts is used, and only a client that
+  counts in a folder starts one there. A cached key is checked again against
+  its wrapper on every use, so unpairing takes effect without a restart.
 - **Objects and names.** XChaCha20-Poly1305 with a random 192-bit nonce per
   encryption and per-folder keys from HKDF-SHA-512; the associated data binds
   folder, object, version, epoch and writer, and the writer signs the whole
   envelope with its access key. Folder names are padded to 64 bytes and
   contents to multiples of 256 bytes. Clients open an object only if its
-  writer is in their checked set, is Active with write access now and held that
-  epoch's key through a wrap after its last loss of read access to the
-  folder. Names of devices, invitations, folders and objects refuse
+  writer is in their checked set, is Active with write access now and got that
+  epoch's key in a way that counts (it created the folder, started the epoch
+  while it counted, or got a wrap that counts) after its last loss of read
+  access to the folder; the relay refuses other objects already. Names of devices, invitations, folders and objects refuse
   control and Unicode format characters (bidi controls, zero-width
   characters), so one name cannot render as another.
 - **Epochs and rekey.** When a member who held a folder's key loses read
   access (removed, blocked, demoted, rights changed), the relay refuses writes
   to that folder until a manager hands a new random key (the next epoch) to
-  the remaining readers. Clients write only with a key wrapped for them by
-  a member they checked; a manager without one renews the key first.
+  the remaining readers. Clients write only with a key they accept (see
+  above); a manager that counts in the folder and has none renews the key
+  first.
 - **Admin code.** 25 Crockford base32 characters (125 random bits), shown
   once, used once (only by an entry the relay wrote), valid for 24 hours
   (`[admin] code_valid_secs`); the relay stores only its SHA-384 hash and

@@ -370,7 +370,7 @@ fn sharing_round_trip_conflict_copy_rekey_and_a_cache_without_plaintext() {
     let snap = admin.job(&entry, Job::Act(Action::Remove { member: laptop_id }));
     assert_eq!(snap.error, None);
     assert!(admin.state(&entry).needs_rekey(&sod));
-    let old_key = admin.keys.get(&(sod, 0)).cloned().unwrap();
+    let old_key = admin.keys.get(&(sod, 0)).map(|c| c.key.clone()).unwrap();
     let done = admin.share(
         &entry,
         Op::Put {
@@ -668,14 +668,17 @@ fn the_operator_gets_no_key_and_its_epoch_is_never_used() {
             base_version: 0,
         })
         .unwrap();
-    assert!(matches!(reply, Reply::Stored { .. }), "{reply:?}");
+    // The operator does not count in the folder, so neither does its epoch: the relay's own
+    // `check_envelope` refuses the object, and nothing reaches the laptop.
+    assert!(
+        matches!(
+            reply,
+            Reply::Error(ReplyError::Rejected(TeamError::BadEpoch))
+        ),
+        "{reply:?}"
+    );
     let done = laptop.share(&entry, Op::Sync);
-    let item = library(&done)
-        .items
-        .iter()
-        .find(|i| i.object == [7; 16])
-        .expect("listed");
-    assert_eq!(item.content, Content::Unverified);
+    assert!(!library(&done).items.iter().any(|i| i.object == [7; 16]));
     assert!(!opened(&done).iter().any(|i| i.2.contains("evil")));
 }
 
@@ -1580,4 +1583,352 @@ fn a_reader_checked_only_by_another_member_gets_the_new_epoch_through_it() {
     assert!(opened(&done).iter().any(|i| i.0 == "Df"), "{done:?}");
     // The admin's object stays unverified for Kim: Kim did not check the admin.
     assert!(!opened(&done).iter().any(|i| i.0 == "Uptime"));
+}
+
+/// Kim's own folder "Kim" with the laptop confirmed in it by Kim; the admin (by code) is
+/// paired with Kim both ways but never confirmed there. Returns (kim, kim_id, kims).
+fn kims_folder(
+    relay: &TestRelay,
+    entry: &Relay,
+    admin: &mut Device,
+    laptop: &mut Device,
+) -> (Device, MemberId, FolderId) {
+    let laptop_id = laptop.id(entry);
+    admin.is(0);
+    admin.pair(2, "Kim");
+    admin.share(entry, Op::Sync);
+    laptop.is(1);
+    laptop.pair(2, "Kim");
+    laptop.share(entry, Op::Sync);
+    let (mut kim, kim_id) = colleague_of(relay, entry, admin);
+    kim.pair(1, "Laptop");
+    admin.job(
+        entry,
+        Job::Act(Action::SetRole {
+            member: kim_id,
+            role: patina_link::team::Role::Admin,
+        }),
+    );
+    let done = kim.share(
+        entry,
+        Op::CreateFolder {
+            parent: None,
+            name: "Kim".into(),
+        },
+    );
+    let kims = folder(&done, "Kim").id;
+    kim.share(
+        entry,
+        Op::Rights {
+            folder: kims,
+            member: laptop_id,
+            rights: Some(Rights::READ),
+        },
+    );
+    let done = kim.share(
+        entry,
+        Op::Confirm {
+            folder: kims,
+            member: laptop_id,
+        },
+    );
+    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    put(&mut kim, entry, kims, "Zero");
+    (kim, kim_id, kims)
+}
+
+/// The attacker `who` is listed in `done`'s banner for `f`, without a key from a counting
+/// wrap.
+fn listed(done: &Done, f: FolderId, who: MemberId) -> bool {
+    library(done)
+        .new_devices
+        .iter()
+        .any(|d| d.folder == f && d.member == who)
+}
+
+/// Review P29-4, finding 1, attack A: the admin by code, which a colleague paired with
+/// (Trusted), starts an epoch of its own in the colleague's folder – for itself only, and
+/// then also wrapped for the colleague. The colleague neither wraps a key for it nor adopts
+/// its key; the admin shows in the banner; the confirmed laptop keeps reading.
+#[test]
+fn an_admin_by_code_gets_no_key_of_a_colleagues_folder_by_an_epoch_of_its_own() {
+    let (relay, entry, mut admin, mut laptop) = team();
+    let (admin_id, laptop_id) = (admin.id(&entry), laptop.id(&entry));
+    let (mut kim, kim_id, kims) = kims_folder(&relay, &entry, &mut admin, &mut laptop);
+    let done = kim.share(&entry, Op::Sync);
+    assert!(matches!(
+        library(&done).trust.of(&admin_id),
+        Trust::Paired { .. }
+    ));
+    assert!(listed(&done, kims, admin_id));
+
+    // Variant 1: an epoch for itself only. Kim's next write renews the key without it.
+    admin.job(&entry, Job::Sync);
+    let k_x = FolderKey::generate().unwrap();
+    let state = admin.state(&entry);
+    raw_act(
+        &mut admin,
+        &entry,
+        wrap_for(&state, &k_x, kims, 1, admin_id),
+    );
+    let done = kim.share(&entry, Op::Sync);
+    let shown = library(&done)
+        .new_devices
+        .iter()
+        .find(|d| d.folder == kims && d.member == admin_id)
+        .expect("the admin holds the current epoch, but only its own: listed");
+    assert!(shown.has_key && !shown.can_confirm);
+    put(&mut kim, &entry, kims, "One");
+    let state = kim.state(&entry);
+    assert_eq!(state.current_epoch(&kims), Some(2));
+    assert_eq!(state.epoch_starter(&kims, 2), Some(&kim_id));
+    assert!(state.wrapped_key(&kims, 2, &admin_id).is_none(), "no key");
+    assert!(state.wrapped_key(&kims, 2, &laptop_id).is_some());
+    assert!(!state.counts(&kims, &admin_id));
+
+    // Variant 2: an epoch wrapped for Kim too. Kim does not adopt it and renews again.
+    admin.job(&entry, Job::Sync);
+    let state = admin.state(&entry);
+    raw_act(
+        &mut admin,
+        &entry,
+        wrap_for(&state, &k_x, kims, 3, admin_id),
+    );
+    let state = admin.state(&entry);
+    raw_act(&mut admin, &entry, wrap_for(&state, &k_x, kims, 3, kim_id));
+    let done = kim.share(&entry, Op::Sync);
+    assert_eq!(folder(&done, "Kim").status, SyncStatus::UntrustedKey);
+    assert!(listed(&done, kims, admin_id));
+    assert!(!kim.keys.contains_key(&(kims, 3)), "its key is refused");
+    put(&mut kim, &entry, kims, "Two");
+    let state = kim.state(&entry);
+    assert_eq!(state.current_epoch(&kims), Some(4));
+    assert!(state.wrapped_key(&kims, 4, &admin_id).is_none(), "no key");
+    assert!(state.wrapped_key(&kims, 4, &laptop_id).is_some());
+    let done = kim.share(&entry, Op::Sync);
+    assert!(listed(&done, kims, admin_id));
+    // Kim's sync re-wraps nothing for it either.
+    assert!(kim.state(&entry).wrapped_key(&kims, 4, &admin_id).is_none());
+
+    // The confirmed laptop reads everything; the admin opens nothing.
+    let done = laptop.share(&entry, Op::Sync);
+    let names: Vec<String> = opened(&done).into_iter().map(|i| i.0).collect();
+    for name in ["Zero", "One", "Two"] {
+        assert!(names.iter().any(|n| n == name), "{name} in {names:?}");
+    }
+    let done = admin.share(&entry, Op::Sync);
+    assert!(!opened(&done)
+        .iter()
+        .any(|i| ["Zero", "One", "Two"].contains(&i.0.as_str())));
+    // Its own write under its epoch is refused (its epoch does not count).
+    let done = admin.share(
+        &entry,
+        Op::Put {
+            folder: kims,
+            base: None,
+            kind: Kind::Snippet,
+            name: "Evil".into(),
+            body: snippet("Evil", "evil"),
+        },
+    );
+    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(true), "{done:?}");
+
+    // Only Kim's click lets it in.
+    let done = kim.share(
+        &entry,
+        Op::Confirm {
+            folder: kims,
+            member: admin_id,
+        },
+    );
+    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert!(kim.state(&entry).counts(&kims, &admin_id));
+    let done = admin.share(&entry, Op::Sync);
+    assert!(matches!(
+        folder(&done, "Kim").status,
+        SyncStatus::InSync | SyncStatus::Changes(_)
+    ));
+    assert!(opened(&done).iter().any(|i| i.0 == "Two"));
+}
+
+/// Review P29-4, finding 1, attack B: a revoked device that is still paired gets MANAGE back
+/// from the operator (and an Unblock) and starts an epoch of its own, wrapped for the admin
+/// too. The admin neither adopts it nor wraps a key for it; it shows in the banner; the
+/// confirmed colleague keeps reading; a new Confirm brings it back.
+#[test]
+fn a_revoked_device_does_not_come_back_by_an_epoch_of_its_own() {
+    let (relay, entry, mut admin, mut laptop) = team();
+    let (admin_id, laptop_id) = (admin.id(&entry), laptop.id(&entry));
+    admin.is(0);
+    admin.pair(1, "Laptop");
+    admin.pair(2, "Colleague");
+    laptop.is(1);
+    laptop.pair(0, "Desktop");
+    laptop.share(&entry, Op::Sync);
+    let (mut colleague, colleague_id) = colleague_of(&relay, &entry, &mut admin);
+    let done = admin.share(
+        &entry,
+        Op::CreateFolder {
+            parent: None,
+            name: "TOOC".into(),
+        },
+    );
+    let tooc = folder(&done, "TOOC").id;
+    for m in [laptop_id, colleague_id] {
+        admin.share(
+            &entry,
+            Op::Rights {
+                folder: tooc,
+                member: m,
+                rights: Some(Rights::READ),
+            },
+        );
+        admin.share(
+            &entry,
+            Op::Confirm {
+                folder: tooc,
+                member: m,
+            },
+        );
+    }
+    let mut ops = Device::join(&relay, &entry);
+    assert_eq!(
+        ops.job(&entry, Job::Activate(relay.admin_code().into()))
+            .error,
+        None
+    );
+
+    // The admin blocks the laptop; the operator unblocks it and gives it MANAGE.
+    admin.job(&entry, Job::Act(Action::Block { member: laptop_id }));
+    put(&mut admin, &entry, tooc, "One");
+    ops.job(&entry, Job::Sync);
+    raw_act(&mut ops, &entry, Action::Unblock { member: laptop_id });
+    raw_act(
+        &mut ops,
+        &entry,
+        Action::Rights {
+            folder: tooc,
+            member: laptop_id,
+            rights: Some(Rights::MANAGE),
+        },
+    );
+    // The laptop starts an epoch of its own, for itself and for the admin.
+    laptop.job(&entry, Job::Sync);
+    let k_m = FolderKey::generate().unwrap();
+    let state = laptop.state(&entry);
+    assert_eq!(state.current_epoch(&tooc), Some(1));
+    raw_act(
+        &mut laptop,
+        &entry,
+        wrap_for(&state, &k_m, tooc, 2, laptop_id),
+    );
+    let state = laptop.state(&entry);
+    raw_act(
+        &mut laptop,
+        &entry,
+        wrap_for(&state, &k_m, tooc, 2, admin_id),
+    );
+    let done = admin.share(&entry, Op::Sync);
+    assert_eq!(folder(&done, "TOOC").status, SyncStatus::UntrustedKey);
+    assert!(matches!(
+        library(&done).trust.of(&laptop_id),
+        Trust::Paired { .. }
+    ));
+    let shown = library(&done)
+        .new_devices
+        .iter()
+        .find(|d| d.folder == tooc && d.member == laptop_id)
+        .expect("listed");
+    assert!(shown.has_key);
+    // The admin's write renews the key: for the colleague, not for the laptop.
+    let done = put(&mut admin, &entry, tooc, "Two");
+    let state = admin.state(&entry);
+    assert_eq!(state.current_epoch(&tooc), Some(3));
+    assert_eq!(state.epoch_starter(&tooc, 3), Some(&admin_id));
+    assert!(state.wrapped_key(&tooc, 3, &laptop_id).is_none(), "no key");
+    assert!(state.wrapped_key(&tooc, 3, &colleague_id).is_some());
+    let shown = library(&done)
+        .new_devices
+        .iter()
+        .find(|d| d.folder == tooc && d.member == laptop_id)
+        .expect("listed");
+    assert!(shown.can_confirm && !shown.has_key);
+    // The laptop's objects under its own epoch are refused by the relay.
+    let done = laptop.share(
+        &entry,
+        Op::Put {
+            folder: tooc,
+            base: None,
+            kind: Kind::Snippet,
+            name: "Evil".into(),
+            body: snippet("Evil", "evil"),
+        },
+    );
+    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(true), "{done:?}");
+    let done = colleague.share(&entry, Op::Sync);
+    let names: Vec<String> = opened(&done).into_iter().map(|i| i.0).collect();
+    assert!(names.iter().any(|n| n == "One") && names.iter().any(|n| n == "Two"));
+    assert!(!names.iter().any(|n| n == "Evil"));
+
+    // A new click by the admin brings it back.
+    let done = admin.share(
+        &entry,
+        Op::Confirm {
+            folder: tooc,
+            member: laptop_id,
+        },
+    );
+    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert!(admin.state(&entry).counts(&tooc, &laptop_id));
+    let done = laptop.share(&entry, Op::Sync);
+    assert_ne!(folder(&done, "TOOC").status, SyncStatus::UntrustedKey);
+}
+
+/// Review P29-4, finding 2: a cached key is used only while its wrapper passes the rule;
+/// unpairing the wrapper takes effect without a restart.
+#[test]
+fn a_cached_key_is_dropped_once_its_wrapper_is_unpaired() {
+    let (_relay, entry, mut admin, mut laptop) = team();
+    let laptop_id = laptop.id(&entry);
+    admin.is(0);
+    admin.pair(1, "Laptop");
+    laptop.is(1);
+    laptop.pair(0, "Desktop");
+    laptop.share(&entry, Op::Sync);
+    let done = admin.share(
+        &entry,
+        Op::CreateFolder {
+            parent: None,
+            name: "TOOC".into(),
+        },
+    );
+    let tooc = folder(&done, "TOOC").id;
+    assert_eq!(
+        admin.keys.get(&(tooc, 0)).map(|c| c.wrapper),
+        Some(admin.id(&entry))
+    );
+    admin.share(
+        &entry,
+        Op::Rights {
+            folder: tooc,
+            member: laptop_id,
+            rights: Some(Rights::READ),
+        },
+    );
+    admin.share(
+        &entry,
+        Op::Confirm {
+            folder: tooc,
+            member: laptop_id,
+        },
+    );
+    put(&mut admin, &entry, tooc, "Uptime");
+    let done = laptop.share(&entry, Op::Sync);
+    assert_eq!(folder(&done, "TOOC").status, SyncStatus::Changes(1));
+    assert!(laptop.keys.contains_key(&(tooc, 0)));
+    // Unpaired under Remote access → Devices: the same running process drops the key.
+    laptop.anchors.devices.clear();
+    let done = laptop.share(&entry, Op::Sync);
+    assert_eq!(folder_status(&done, tooc), SyncStatus::UntrustedKey);
+    assert!(!laptop.keys.contains_key(&(tooc, 0)));
 }

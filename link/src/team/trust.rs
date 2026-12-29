@@ -16,10 +16,14 @@
 //!   has now. Trust is direct only: nobody confirms devices for others, and no relay role
 //!   counts. Unpairing, blocking or the end of a pairing takes the member out at once, and so
 //!   do a block or removal at the relay or a new storage key without a new binding.
-//! - **Confirmed in a folder** ([`confirmed_in`]): a member of the set got a key of the folder
-//!   wrapped by a member of the set (the client itself included), later in the log than its
-//!   last loss of READ on the folder. Only such members get a folder's new keys without a new
-//!   "Confirm device".
+//! - **Counting in a folder** (`Folder::counting`, folded with the log): the creator from the
+//!   creation; a member once a *different* counting member wraps it a key of a counting epoch
+//!   (an epoch counts only if its starter counted when it started it); any loss of READ takes
+//!   the member out. Self-wraps and relay roles never make anybody count, so an admin by code
+//!   or a revoked device that starts an epoch of its own gets nowhere.
+//! - **Confirmed in a folder** ([`confirmed_in`]): a member of the checked set that counts in
+//!   the folder. Only such members get a folder's new keys without a new "Confirm device"
+//!   (a wrap by a counting member – the click itself).
 
 use std::collections::BTreeMap;
 
@@ -118,26 +122,15 @@ pub fn trusted(state: &State, me: &MemberId, anchors: &[VerifyingKey]) -> BTreeM
 }
 
 /// Whether `member` is confirmed in `folder` for a client whose checked set is `trusted`: it
-/// is in the set and got a key of the folder wrapped by a member of the set, later in the log
-/// than its last loss of READ on the folder (`Folder::lost`). A loss (rights taken or
-/// inherited away, a demotion, a block, a removal) voids every confirmation before it,
-/// whoever gives the access back: only a new wrap by a member of the set counts again.
+/// is in the set and counts in the folder (`Folder::counting`). A loss (rights taken or
+/// inherited away, a demotion, a block, a removal) ends that, whoever gives the access back:
+/// only a new wrap by a counting member counts again – never one by itself, or by a member
+/// that does not count (the operator, a member never confirmed there, a revoked one).
 pub fn confirmed_in(
     state: &State,
     folder: &FolderId,
     member: &MemberId,
     trusted: impl Fn(&MemberId) -> bool,
 ) -> bool {
-    let Some(f) = state.folder(folder) else {
-        return false;
-    };
-    let lost = f.lost.get(member).copied();
-    trusted(member)
-        && f.wrapped_by.iter().any(|((epoch, recipient), wrapper)| {
-            recipient == member
-                && trusted(wrapper)
-                && f.wrapped_at
-                    .get(&(*epoch, *recipient))
-                    .is_some_and(|at| lost.is_none_or(|l| *at > l))
-        })
+    trusted(member) && state.counts(folder, member)
 }

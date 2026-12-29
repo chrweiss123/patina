@@ -45,8 +45,25 @@ use super::trust::{new_devices, Anchors, NewDevice, TrustSet};
 use crate::i18n::{fill, tr};
 use crate::remote::paths::client::LinkError;
 
+/// An unwrapped folder key and who wrapped it for this device: a cached key is used only
+/// while that wrapper still passes the rule of [`Run::checked_key`] (an unpairing, a block or
+/// the end of a pairing takes effect without a restart).
+#[derive(Clone)]
+pub struct CachedKey {
+    pub key: FolderKey,
+    pub wrapper: MemberId,
+}
+
+impl std::fmt::Debug for CachedKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CachedKey")
+            .field("wrapper", &self.wrapper)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The unwrapped folder keys of one relay, per (folder, epoch): in memory only.
-pub type Keys = BTreeMap<(FolderId, u32), FolderKey>;
+pub type Keys = BTreeMap<(FolderId, u32), CachedKey>;
 
 /// The most list pages fetched per folder (2048 objects each).
 const MAX_LIST_PAGES: usize = 16;
@@ -384,28 +401,44 @@ impl Run<'_, '_> {
         set
     }
 
-    /// The folder key of `epoch`, unwrapped once and then kept in memory – only when this
-    /// device or a member it checked wrapped it, and only if it matches its commitment.
+    /// The folder key of `epoch`, unwrapped once and then kept in memory – only under the
+    /// rule of [`Self::checked_key`].
     fn key(&mut self, folder: &FolderId, epoch: u32) -> Option<FolderKey> {
         self.checked_key(folder, epoch).ok()
     }
 
-    /// [`Self::key`], saying why there is none: [`ShareError::NoKey`] without a wrap for this
-    /// device, [`ShareError::UntrustedEpoch`] for a wrap by a member this device did not check,
-    /// [`ShareError::BadKey`] when the unwrapped key does not match the commitment the entry
-    /// that started its epoch put in the log (such a key is never used or kept). Every honest
+    /// [`Self::key`], saying why there is none. A key counts only when all of these hold:
+    /// - the wrap for this device was made by this device or a member it checked (else
+    ///   [`ShareError::UntrustedEpoch`]; no wrap at all: [`ShareError::NoKey`]);
+    /// - that wrap counts in the folder (`State::counted_wrapper`): its wrapper counted there
+    ///   at the wrap and the epoch's starter counted when it started it – an epoch the
+    ///   operator or a member never confirmed in the folder started does not (else
+    ///   [`ShareError::UntrustedEpoch`]);
+    /// - the unwrapped key matches the commitment the entry that started its epoch put in
+    ///   the log (else [`ShareError::BadKey`]; such a key is never used or kept).
+    ///
+    /// A cached key is checked again against the same rule with its stored wrapper (the trust
+    /// set moves with unpairing, blocks and expiries); one that fails is dropped. Every honest
     /// client hands on only keys it accepted under this rule.
     fn checked_key(&mut self, folder: &FolderId, epoch: u32) -> Result<FolderKey> {
-        if let Some(k) = self.keys.get(&(*folder, epoch)) {
-            return Ok(k.clone());
-        }
         let trust = self.trust();
         let state = self.slot.ledger.as_ref().ok_or(ShareError::NoKey)?.state();
         let me = me(self.ctx);
-        match state.wrapper_of(folder, epoch, &me) {
+        if let Some(c) = self.keys.get(&(*folder, epoch)) {
+            if trust.contains(&c.wrapper)
+                && state.counted_wrapper(folder, epoch, &me) == Some(&c.wrapper)
+            {
+                return Ok(c.key.clone());
+            }
+            self.keys.remove(&(*folder, epoch));
+        }
+        let wrapper = match state.wrapper_of(folder, epoch, &me) {
             None => return Err(ShareError::NoKey),
             Some(w) if !trust.contains(w) => return Err(ShareError::UntrustedEpoch),
-            Some(_) => {}
+            Some(w) => *w,
+        };
+        if state.counted_wrapper(folder, epoch, &me) != Some(&wrapper) {
+            return Err(ShareError::UntrustedEpoch);
         }
         let wrapped = state
             .wrapped_key(folder, epoch, &me)
@@ -417,7 +450,13 @@ impl Run<'_, '_> {
             Some(c) if crypto::key_matches(&key, c, state.relay_fp(), folder, epoch) => {}
             _ => return Err(ShareError::BadKey),
         }
-        self.keys.insert((*folder, epoch), key.clone());
+        self.keys.insert(
+            (*folder, epoch),
+            CachedKey {
+                key: key.clone(),
+                wrapper,
+            },
+        );
         Ok(key)
     }
 
@@ -487,12 +526,13 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    /// Whether `member` is confirmed for `folder` since its last loss of access there
-    /// (`patina_link::team::trust::confirmed_in`): it got a key of the folder wrapped by this
-    /// device or a member it checked, later in the log than the last time it lost READ there.
-    /// Only such members get keys without a new "Confirm device" (rekeys, re-wraps) – being
-    /// checked (paired) is not enough on its own, and access given back by anyone (an
-    /// Unblock, rights) does not restore it.
+    /// Whether `member` is confirmed for `folder` (`patina_link::team::trust::confirmed_in`):
+    /// this device checked it and it counts in the folder – a counting member wrapped it a
+    /// key of a counting epoch after its last loss of READ there. Only such members get keys
+    /// without a new "Confirm device" (rekeys, re-wraps) – being checked (paired) is not
+    /// enough on its own, a key it holds from its own or another non-counting member's epoch
+    /// does not count, and access given back by anyone (an Unblock, rights) restores
+    /// nothing.
     fn confirmed_here(&mut self, folder: &FolderId, member: &MemberId) -> bool {
         let trust = self.trust();
         self.slot.ledger.as_ref().is_some_and(|l| {
@@ -512,6 +552,7 @@ impl Run<'_, '_> {
             .effective_rights(&me, &folder)
             .contains(Rights::MANAGE)
             || state.needs_rekey(&folder)
+            || !state.counts(&folder, &me)
         {
             return Ok(());
         }
@@ -547,11 +588,16 @@ impl Run<'_, '_> {
     /// `extra`, a member just confirmed – nobody else: a new recipient needs "Confirm
     /// device", whatever its role, and also when it is trusted already. Who held the previous
     /// epoch does not count (anyone with MANAGE, also the relay's admin code, can start one
-    /// for anyone).
+    /// for anyone). Only a device that counts in the folder starts one ([`ShareError::NoKey`]
+    /// otherwise: its epoch would not count), and it keeps the new key only once the log
+    /// carries this key's commitment for the new epoch.
     fn rekey(&mut self, folder: FolderId, extra: Option<MemberId>) -> Result<()> {
         let trust = self.trust();
         let state = self.state()?;
         let me = self.me();
+        if !state.counts(&folder, &me) {
+            return Err(ShareError::NoKey);
+        }
         let old = state.current_epoch(&folder).ok_or(ShareError::NoKey)?;
         let new = old + 1;
         let relay_fp = *state.relay_fp();
@@ -587,10 +633,32 @@ impl Run<'_, '_> {
         if !self.act_if(start, |s| s.current_epoch(&folder) == Some(old))? {
             return Ok(());
         }
-        self.keys.insert((folder, new), key.clone());
+        self.cache_own(&key, folder, new)?;
         for member in readers {
             self.give_key(&key, folder, new, member)?;
         }
+        Ok(())
+    }
+
+    /// Caches a key this device made (a new folder, a rekey) once the log carries its
+    /// commitment for `epoch` and this device's own wrap of it.
+    fn cache_own(&mut self, key: &FolderKey, folder: FolderId, epoch: u32) -> Result<()> {
+        let state = self.state()?;
+        let me = self.me();
+        match state.key_commit(&folder, epoch) {
+            Some(c) if crypto::key_matches(key, c, state.relay_fp(), &folder, epoch) => {}
+            _ => return Err(ShareError::BadKey),
+        }
+        if state.wrapper_of(&folder, epoch, &me) != Some(&me) {
+            return Err(ShareError::NoKey);
+        }
+        self.keys.insert(
+            (folder, epoch),
+            CachedKey {
+                key: key.clone(),
+                wrapper: me,
+            },
+        );
         Ok(())
     }
 
@@ -623,7 +691,7 @@ impl Run<'_, '_> {
         all.extend(state.subtree(&folder).into_iter().filter(|f| *f != folder));
         for f in all {
             let state = self.state()?;
-            if !state.effective_rights(&me, &f).contains(Rights::MANAGE) {
+            if !state.effective_rights(&me, &f).contains(Rights::MANAGE) || !state.counts(&f, &me) {
                 continue;
             }
             if state.needs_rekey(&f) {
@@ -634,8 +702,10 @@ impl Run<'_, '_> {
     }
 
     /// "Confirm device" for a member this device checked: the keys of `folder` and its
-    /// subfolders where it reads and this device manages. A wrap by a member this device did
-    /// not check (it cannot be replaced) is answered with a new epoch that includes it.
+    /// subfolders where it reads and this device manages and counts: the wrap by this device
+    /// makes the member count there. A current wrap the member holds that does not count, or
+    /// that is by a member this device did not check (it cannot be replaced), is answered
+    /// with a new epoch that includes it.
     fn confirm(&mut self, folder: FolderId, member: MemberId) -> Result<()> {
         let trust = self.trust();
         let me = self.me();
@@ -654,15 +724,16 @@ impl Run<'_, '_> {
             let state = self.state()?;
             if !state.effective_rights(&me, &f).contains(Rights::MANAGE)
                 || state.may_read(&member, &f).is_err()
+                || !state.counts(&f, &me)
             {
                 continue;
             }
             let Some(epoch) = state.current_epoch(&f) else {
                 continue;
             };
-            let foreign = state
-                .wrapper_of(&f, epoch, &member)
-                .is_some_and(|w| !trust.contains(w));
+            let foreign = state.wrapper_of(&f, epoch, &member).is_some_and(|w| {
+                !trust.contains(w) || state.counted_wrapper(&f, epoch, &member) != Some(w)
+            });
             let missing = state.wrapped_key(&f, epoch, &member).is_none();
             let renew = self.must_rekey(f)?;
             // A folder whose key this device does not hold (somebody else's) is not its to
@@ -721,9 +792,9 @@ impl Run<'_, '_> {
             name_sealed,
             commit: Some(commit),
         })?;
-        self.keys.insert((id, 0), key);
         let me = self.me();
-        self.give(id, 0, me)?;
+        self.give_key(&key, id, 0, me)?;
+        self.cache_own(&key, id, 0)?;
         Ok(id)
     }
 

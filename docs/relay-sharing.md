@@ -26,7 +26,8 @@ sender itself checked end to end (see [Who gets keys](#who-gets-keys)).
 4. **A colleague joins**: pair with their device the same way (level **Trusted** on both
    sides), give it rights, and confirm it. The colleague's own folders stay closed to you until
    the colleague, paired with you, confirms you there, and the same holds for your second
-   device.
+   device. Being admin does not get you in either: a key you make for their folder yourself (a
+   new epoch) is refused by every device, and nobody's Patina hands you a key because of it.
 
 Each device publishes its binding by itself on its next sync, once its keys exist and the
 keyring is unlocked.
@@ -44,14 +45,21 @@ relay's operator can make any device a member or an admin. Each Patina checks fo
 There is no global "trusted" mark and nobody confirms devices for others. Patina hands a folder
 key only to a member it checked, only after **Confirm device** in that folder, and never on its
 own. It takes keys only from members it checked, and shows items written by anybody else as
-"unverified" without opening them. Unpairing or blocking a device under Remote access →
+"unverified" without opening them.
+
+On top, a member must **count** in the folder. The creator counts from the start; anyone else
+counts once a different member who counts confirmed it there (handed it a key). Losing read
+access ends that. Making a key for yourself never counts: a device, paired or not, that starts a
+new key of its own (for example an admin by code, or a device whose access was taken away and
+given back) gets no key from anybody because of it, and nobody uses its key. Unpairing or blocking a device under Remote access →
 Devices, or the end of its pairing, takes it out at once.
 
 ### New device with access
 
 A folder lists under **New device with access** every member that may read it (by its rights,
-also inherited, or as an admin) and that you did not check, or that has no key of the folder's
-current epoch yet: a newly approved device, a colleague's new laptop, a device that got rights
+also inherited, or as an admin) and that you did not check, that does not count in the folder
+(nobody who counts confirmed it there, or not since it last lost access – also an admin holding
+only a key it made itself), or that has no key of the folder's current epoch yet: a newly approved device, a colleague's new laptop, a device that got rights
 just now, but also a device that someone else (possibly the relay's operator) made admin. Each
 row shows the device's name, its **fingerprint** and how your Patina sees it:
 
@@ -127,12 +135,13 @@ the device again, which renews the key.
 
 When a member loses read access (removed, blocked, rights changed), the folder gets a new
 key before anything new is written to it. The manager's Patina wraps it for the readers it
-checked and that were confirmed in this folder since they last lost access to it; the managers
+checked and that count in this folder (confirmed since they last lost access to it); the managers
 who checked the other readers hand it on to them on their next sync. The member who lost access
 does not get it, and nobody new does.
 **A loss of access needs a new confirmation:** a member whose read access to a folder was taken
-away (rights, block) gets its keys again only after a new **Confirm device** there, whoever
-gives the access back (possibly the relay's operator). A folder whose current
+away (rights, block) gets its keys again only after a new **Confirm device** there by a member
+who checked it and counts, whoever gives the access back (possibly the relay's operator), and
+also when it starts a new key of its own. A folder whose current
 key comes from a device you did not check ("Key from an unconfirmed device") is not written
 to until somebody who manages it renews the key.
 

@@ -8,8 +8,10 @@
 //! - [`Anchors`]: this device's identity (to sign its own binding) and the paired devices that
 //!   count, taken from the device registry when a sharing job starts.
 //! - [`TrustSet`]: the checked set for one verified state, with the [`Trust`] of every member.
-//! - [`new_devices`]: per folder, the members with READ that this device did not check, or
-//!   that it checked but that hold no key of the folder's current epoch ("new device with
+//! - [`new_devices`]: per folder, the members with READ that this device did not check, that
+//!   do not count in the folder (`State::counts`: never confirmed there by a counting member,
+//!   or not since their last loss – also an admin that holds keys only from an epoch it
+//!   started itself), or that hold no key of the folder's current epoch ("new device with
 //!   access"); keys go to them only after "Confirm device" (`share::Op::Confirm`), which is
 //!   offered only for checked members.
 
@@ -172,14 +174,15 @@ pub struct NewDevice {
     pub trust: Trust,
     /// It already holds a key of the current epoch (from somebody else).
     pub has_key: bool,
-    /// This device may confirm it here: the member is trusted, this device manages the folder
-    /// and holds its current key from a trusted member.
+    /// This device may confirm it here: the member is trusted, this device manages and counts
+    /// in the folder and holds its current key under the rule of `share`.
     pub can_confirm: bool,
 }
 
-/// Every (folder, member) with READ where the member is not this device and either is not in
-/// the trust set, or is but holds no key of the current epoch. `has_key(folder)`: this device
-/// holds a usable (trusted) key of the folder's current epoch.
+/// Every (folder, member) with READ where the member is not this device and is not in the
+/// trust set, does not count in the folder, or holds no key of the current epoch.
+/// `has_key(folder)`: this device holds a usable (checked, counting) key of the folder's
+/// current epoch.
 pub fn new_devices(
     state: &State,
     me: &MemberId,
@@ -188,7 +191,8 @@ pub fn new_devices(
 ) -> Vec<NewDevice> {
     let mut out = Vec::new();
     for (folder, f) in state.folders() {
-        let manage = state.effective_rights(me, folder).contains(Rights::MANAGE);
+        let manage =
+            state.effective_rights(me, folder).contains(Rights::MANAGE) && state.counts(folder, me);
         let mine = has_key(folder);
         for (id, m) in state.members() {
             if id == me
@@ -199,7 +203,7 @@ pub fn new_devices(
             }
             let t = trust.of(id);
             let held = state.wrapped_key(folder, f.epoch, id).is_some();
-            if t.is_trusted() && held {
+            if t.is_trusted() && held && state.counts(folder, id) {
                 continue;
             }
             out.push(NewDevice {
