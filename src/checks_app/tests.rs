@@ -356,3 +356,45 @@ fn texts_in_german() {
     );
     assert_eq!(tr("Open issue in browser"), "Issue im Browser öffnen");
 }
+
+#[test]
+fn presentation_mode_masks_the_card() {
+    use crate::evidence::redact::Category;
+    let mut checks = PaneChecks::default();
+    checks.card = true;
+    checks.view = View::Done(
+        Box::new(Shown {
+            vendor: "Linux".to_owned(),
+            items: vec![checks::ShownItem {
+                key: "filesystems".to_owned(),
+                label: "Full file systems".to_owned(),
+                status: Level::Warn,
+                detail: "91% on 192.0.2.7:/export".to_owned(),
+            }],
+            ..Shown::default()
+        }),
+        "12:00".to_owned(),
+    );
+    let id = test_env::app().focused().id;
+    crate::present_view::start_recording();
+    drop(card(id, &checks));
+    let plain = crate::present_view::take_shown();
+    assert!(
+        plain.iter().any(|text| text.contains("192.0.2.7")),
+        "{plain:?}"
+    );
+    let masker = crate::present::Masker::new(&[Category::Ip], &[], Vec::new(), Vec::new());
+    crate::present_view::set(Some(std::rc::Rc::new(masker)));
+    crate::present_view::start_recording();
+    drop(card(id, &checks));
+    let masked = crate::present_view::take_shown();
+    crate::present_view::set(None);
+    assert!(
+        masked.iter().any(|text| text.contains("Full file systems")),
+        "{masked:?}"
+    );
+    assert!(
+        !masked.iter().any(|text| text.contains("192.0.2.7")),
+        "{masked:?}"
+    );
+}

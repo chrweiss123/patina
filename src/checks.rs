@@ -260,9 +260,16 @@ pub enum Refusal {
     Dangerous(String),
 }
 
-/// Whether `command` may run: the profile's allow rules, then the live protection with the
+/// Longest command sent.
+const MAX_COMMAND_CHARS: usize = 512;
+
+/// Whether `command` may run: the framework's own floor (one line, no shell syntax that chains,
+/// substitutes or redirects), the profile's allow rules, then the live protection with the
 /// built-in rules and the user's own `rules` (a command either list names is never run).
 pub fn allowed(command: &str, rules: &[String]) -> Result<(), Refusal> {
+    if let Some(why) = shell_syntax(command) {
+        return Err(Refusal::NotAllowed(why.to_owned()));
+    }
     check_profiles::validate_command(command).map_err(Refusal::NotAllowed)?;
     let builtin = crate::config::default_confirm_commands();
     if let Some(rule) = crate::guard::dangerous(command, &builtin)
@@ -271,6 +278,26 @@ pub fn allowed(command: &str, rules: &[String]) -> Result<(), Refusal> {
         return Err(Refusal::Dangerous(rule));
     }
     Ok(())
+}
+
+/// The floor every command must pass, whatever a profile (built-in or the user's own file)
+/// allows: the remote side may hand it to a shell, so nothing that ends a command, starts
+/// another, substitutes one or redirects into a file. A `|` is left to the profile's rules (the
+/// output filter of network devices' command lines); `None`: it passes.
+fn shell_syntax(command: &str) -> Option<&'static str> {
+    if command.trim().is_empty() || command.chars().count() > MAX_COMMAND_CHARS {
+        return Some("empty or too long");
+    }
+    if command.chars().any(crate::cleantext::is_hidden) {
+        return Some("control or invisible characters");
+    }
+    if command.contains([';', '&', '`', '>', '<'])
+        || command.contains("$(")
+        || command.contains("${")
+    {
+        return Some("shell syntax");
+    }
+    None
 }
 
 /// Device output made safe for the profile: invalid UTF-8 replaced, control and invisible
@@ -405,6 +432,8 @@ pub struct Job {
     /// The user's own live protection rules (the built-in ones always apply).
     pub rules: Vec<String>,
     pub cancel: Cancel,
+    /// What the suggested issue must not contain (see [`private_words`]).
+    pub private: Vec<String>,
 }
 
 /// What a run found.
@@ -502,8 +531,56 @@ fn line(text: &str, max: usize) -> String {
     one_line_max(text, max)
 }
 
-fn shown_unsupported(unsupported: &check_profiles::Unsupported) -> ShownUnsupported {
+/// `text` with every `private` word (host name, its first label, user; at least two
+/// characters) replaced by `<host>`, ignoring ASCII case: the suggested issue never names the
+/// host, whatever the profile put in it.
+fn scrub(text: &str, private: &[String]) -> String {
+    let mut out = text.to_owned();
+    for word in private.iter().filter(|word| word.chars().count() >= 2) {
+        let lower_word = word.to_ascii_lowercase();
+        let mut result = String::with_capacity(out.len());
+        let mut rest = out.as_str();
+        loop {
+            let lower = rest.to_ascii_lowercase();
+            match lower.find(&lower_word) {
+                // ASCII lowercasing keeps byte offsets.
+                Some(at) => {
+                    result.push_str(&rest[..at]);
+                    result.push_str("<host>");
+                    rest = &rest[at + lower_word.len()..];
+                }
+                None => {
+                    result.push_str(rest);
+                    break;
+                }
+            }
+        }
+        out = result;
+    }
+    out
+}
+
+/// The words of `launch` a suggested issue must not contain: the host, its first label, the
+/// user.
+pub fn private_words(launch: &Launch) -> Vec<String> {
+    let host = crate::hosts::comparable_host(&launch.host);
+    let mut words = vec![host.clone()];
+    if let Some((first, _)) = host.split_once('.') {
+        if first.parse::<u32>().is_err() {
+            words.push(first.to_owned());
+        }
+    }
+    words.extend(launch.user.clone());
+    words.retain(|word| !word.is_empty());
+    words
+}
+
+fn shown_unsupported(
+    unsupported: &check_profiles::Unsupported,
+    private: &[String],
+) -> ShownUnsupported {
     let (title, body) = check_profiles::enhancement_issue(unsupported);
+    let (title, body) = (scrub(&title, private), scrub(&body, private));
     ShownUnsupported {
         vendor: unsupported
             .vendor
@@ -556,7 +633,7 @@ impl Job {
         let (id, version) = match self.profiles.detect(&probed) {
             Detected::Profile { id, version } => (id, version),
             Detected::Unsupported(unsupported) => {
-                shown.unsupported = Some(shown_unsupported(&unsupported));
+                shown.unsupported = Some(shown_unsupported(&unsupported, &self.private));
                 shown.vendor = unsupported
                     .vendor
                     .as_deref()
@@ -595,7 +672,7 @@ impl Job {
             })
             .collect();
         if let Some(unsupported) = &report.unsupported {
-            shown.unsupported = Some(shown_unsupported(unsupported));
+            shown.unsupported = Some(shown_unsupported(unsupported, &self.private));
         }
         Outcome::Done(Box::new(shown))
     }
@@ -902,6 +979,57 @@ mod tests {
     }
 
     #[test]
+    fn the_framework_refuses_shell_syntax_whatever_a_profile_allows() {
+        for command in [
+            "cat /proc/loadavg;id",
+            "cat /proc/loadavg & id",
+            "cat /proc/loadavg > /tmp/x",
+            "cat < /etc/shadow",
+            "echo `id`",
+            "echo $(id)",
+            "echo ${HOME}",
+            "cat /proc/loadavg\nid",
+            "cat /proc/loadavg\u{0}",
+            "cat\u{202E} /proc/loadavg",
+            " ",
+        ] {
+            assert!(shell_syntax(command).is_some(), "{command:?}");
+        }
+        assert!(shell_syntax(&"a".repeat(513)).is_some());
+        for command in [
+            "show interfaces terse | no-more",
+            "show version",
+            "cat /proc/loadavg",
+            "show log | include ^Gi.*up$",
+        ] {
+            assert_eq!(shell_syntax(command), None, "{command:?}");
+        }
+    }
+
+    #[test]
+    fn the_suggested_issue_never_names_the_host_or_the_user() {
+        let words = private_words(&launch("SW01.dc1.example.net", Some("netops")));
+        assert_eq!(words, ["sw01.dc1.example.net", "sw01", "netops"]);
+        assert_eq!(
+            scrub("Device sw01 (SW01.DC1.example.net), user NetOps: Ü", &words),
+            "Device <host> (<host>), user <host>: Ü"
+        );
+        // An address's first number is no name of its own.
+        assert_eq!(private_words(&launch("192.0.2.7", None)), ["192.0.2.7"]);
+        let shown = shown_unsupported(
+            &check_profiles::Unsupported {
+                vendor: Some("sw01 AcmeOS".to_owned()),
+                version: Some("9.1".to_owned()),
+                reason: "netops@sw01 said hello".to_owned(),
+            },
+            &words,
+        );
+        assert!(!shown.issue_title.to_lowercase().contains("sw01"));
+        assert!(!shown.issue_body.to_lowercase().contains("sw01"));
+        assert!(!shown.issue_body.to_lowercase().contains("netops"));
+    }
+
+    #[test]
     fn device_output_loses_control_characters() {
         let raw = b"ok\x1b]52;c;aGk=\x07\r\nnext\tcol\x00\xff\xe2\x80\xaeend";
         let clean = clean_output(raw);
@@ -970,6 +1098,7 @@ mod tests {
             off: strings(off),
             rules: strings(rules),
             cancel: Cancel::default(),
+            private: private_words(&host),
         }
     }
 
@@ -1151,11 +1280,14 @@ mod tests {
     #[test]
     fn device_text_is_cleaned_and_cut_for_the_card() {
         let long = format!("\u{1b}[2J{}\u{202E}", "x".repeat(5000));
-        let shown = shown_unsupported(&check_profiles::Unsupported {
-            vendor: Some(long.clone()),
-            version: Some("1\n2\r\u{7}".to_owned()),
-            reason: long.clone(),
-        });
+        let shown = shown_unsupported(
+            &check_profiles::Unsupported {
+                vendor: Some(long.clone()),
+                version: Some("1\n2\r\u{7}".to_owned()),
+                reason: long.clone(),
+            },
+            &[],
+        );
         for text in [
             shown.vendor.as_deref().unwrap(),
             shown.version.as_deref().unwrap(),

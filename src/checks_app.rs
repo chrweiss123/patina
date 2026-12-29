@@ -273,7 +273,9 @@ impl App {
                     }
                     continue;
                 };
-                if !pane.checks.due(now, interval) {
+                // After a network warning the shared connection may be dead: no run until the
+                // pane reconnects (it would only wait for its time limits).
+                if pane.net_warning.is_some() || !pane.checks.due(now, interval) {
                     continue;
                 }
                 let Some(job) = make_job(&self.checks, &settings, launch, dir, &rules) else {
@@ -411,6 +413,7 @@ fn make_job(
         let _ = (&mut master, &mut channel);
     }
     Some(Job {
+        private: checks::private_words(&launch),
         master,
         channel,
         profiles,
