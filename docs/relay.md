@@ -280,6 +280,11 @@ as the state folder). It does **not** contain the identity key (`identity.key`):
 it separately and safely. Without it a restored relay has another fingerprint, every device has
 to pin it again, and its team log no longer verifies.
 
+An object file that is damaged or larger than any object may be (a disk fault, a manual edit)
+is left out of the backup with a warning that names it, by the same rule by which the relay
+does not serve it (it logs "skipped" at start). So every backup that is written can be restored.
+Remove such a file, or restore an older backup that still has it intact.
+
 `restore` checks the whole file (known paths only, sizes, the team log's chain and signatures
 against the identity key in the state folder, and the `[storage]` limits of the config) before it
 changes anything; the identity key stays as it is. It refuses a state folder that already holds

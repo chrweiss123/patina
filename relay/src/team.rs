@@ -155,6 +155,20 @@ fn restores_control(action: &Action) -> bool {
     )
 }
 
+/// The envelope in an object file's `bytes`, if they are one whole envelope of exactly
+/// `folder` and `object`. What fails this is damaged: [`Team::open`] serves no such file and a
+/// backup leaves it out (so that every backup can be restored), both with a warning.
+/// The size cap is checked by the reader ([`crate::config::MAX_OBJECT_BYTES_CAP`]).
+pub(crate) fn stored_envelope(
+    folder: &FolderId,
+    object: &ObjectId,
+    bytes: &[u8],
+) -> Option<Envelope> {
+    Envelope::decode(bytes)
+        .ok()
+        .filter(|e| e.folder == *folder && e.object == *object)
+}
+
 /// Decodes and verifies raw log entries for the relay with public key `relay`: links, both
 /// signatures and every rule, as a client does. The state at the head, or which entry fails
 /// and why.
@@ -216,9 +230,7 @@ impl Team {
                     crate::teamstore::hex_id(&object)
                 );
                 let env = match files.get(&folder, &object) {
-                    Ok(Some(bytes)) => Envelope::decode(&bytes)
-                        .ok()
-                        .filter(|e| e.folder == folder && e.object == object),
+                    Ok(Some(bytes)) => stored_envelope(&folder, &object, &bytes),
                     // Gone since it was listed.
                     Ok(None) => continue,
                     Err(e) => {
@@ -326,9 +338,14 @@ impl Team {
     /// (approved, blocked or removed), keys no longer valid at this relay (`valid`: revoked or
     /// never redeemed) and entries older than [`PENDING_MAX_AGE`] of keys that are not
     /// connected now (`connected`). How many went.
+    ///
+    /// `valid` was read at `valid_at` (unix seconds, taken before the read): an entry queued
+    /// at or after that moment may belong to a key redeemed since, so it is not dropped for
+    /// missing from `valid`; the next sweep, with a fresh read, decides.
     pub fn prune_pending(
         &self,
         valid: &HashSet<AccessVerifier>,
+        valid_at: u64,
         connected: &HashSet<AccessVerifier>,
         now: u64,
     ) -> Result<usize, String> {
@@ -336,7 +353,7 @@ impl Team {
         let keep = |p: &crate::teamstore::PendingKey| {
             crate::codes::parse_hex::<32>(&p.verifier).is_some_and(|key| {
                 inner.state.status_of(&MemberId(key)).is_none()
-                    && valid.contains(&key)
+                    && (valid.contains(&key) || p.since >= valid_at)
                     && (connected.contains(&key) || p.since.saturating_add(PENDING_MAX_AGE) > now)
             })
         };
@@ -1012,14 +1029,17 @@ mod tests {
             since,
         };
         // The Admin (a member now, as after a failed queue write), a fresh key, a revoked
-        // one, an old one, an old one that is connected right now, and garbage.
+        // one, an old one, an old one that is connected right now, garbage, and a key queued
+        // after the key list was read (redeemed since, so not in `valid` yet).
+        let read_at = now - 1;
         team.files
             .update_pending(|q| {
                 q.push(entry(admin.verifier(), now));
                 q.push(entry([1; 32], now));
-                q.push(entry([2; 32], now));
+                q.push(entry([2; 32], read_at - 1));
                 q.push(entry([3; 32], old));
                 q.push(entry([4; 32], old));
+                q.push(entry([5; 32], read_at));
                 q.push(PendingKey {
                     verifier: "zz".into(),
                     name: "x".into(),
@@ -1029,20 +1049,40 @@ mod tests {
             .unwrap();
         let valid: HashSet<AccessVerifier> = [admin.verifier(), [1; 32], [3; 32], [4; 32]].into();
         let connected: HashSet<AccessVerifier> = [[4; 32]].into();
-        assert_eq!(team.prune_pending(&valid, &connected, now).unwrap(), 4);
-        let left: Vec<String> = team
-            .files
-            .pending()
-            .unwrap()
-            .into_iter()
-            .map(|p| p.verifier)
-            .collect();
         assert_eq!(
-            left,
-            vec![crate::codes::hex(&[1; 32]), crate::codes::hex(&[4; 32])]
+            team.prune_pending(&valid, read_at, &connected, now)
+                .unwrap(),
+            4
+        );
+        let left = || -> Vec<String> {
+            team.files
+                .pending()
+                .unwrap()
+                .into_iter()
+                .map(|p| p.verifier)
+                .collect()
+        };
+        assert_eq!(
+            left(),
+            vec![
+                crate::codes::hex(&[1; 32]),
+                crate::codes::hex(&[4; 32]),
+                crate::codes::hex(&[5; 32])
+            ]
         );
         // Nothing more to drop: nothing is written.
-        assert_eq!(team.prune_pending(&valid, &connected, now).unwrap(), 0);
+        assert_eq!(
+            team.prune_pending(&valid, read_at, &connected, now)
+                .unwrap(),
+            0
+        );
+        // A later sweep whose read is newer than the entry: a key still missing from it is
+        // not valid, and its entry goes.
+        assert_eq!(team.prune_pending(&valid, now, &connected, now).unwrap(), 1);
+        assert_eq!(
+            left(),
+            vec![crate::codes::hex(&[1; 32]), crate::codes::hex(&[4; 32])]
+        );
         // A status (from memory) counts only the waiting keys, for an approver; a waiting key
         // sees that it waits.
         let status = |key: &AccessVerifier| {

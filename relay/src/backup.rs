@@ -44,6 +44,9 @@ pub struct Summary {
     pub log_entries: usize,
     pub objects: usize,
     pub bytes: u64,
+    /// Object files a backup left out because they are damaged or larger than an object may
+    /// be (their paths in the state folder); the relay does not serve them either.
+    pub skipped: Vec<String>,
 }
 
 /// What a path in a backup names.
@@ -152,6 +155,30 @@ fn read_listed(path: &Path) -> Result<Vec<u8>, String> {
     file.read_to_end(&mut out)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(out)
+}
+
+/// Reads the snapshot of an object (it must exist) and keeps it only if a restore takes it and
+/// the relay serves it: at most [`MAX_OBJECT_BYTES_CAP`] bytes and one whole envelope of
+/// exactly this folder and object (the rule of `Team::open`). `None` for anything else; an
+/// error only if the file cannot be read.
+fn read_object(
+    path: &Path,
+    folder: &teamstore::Id,
+    object: &teamstore::Id,
+) -> Result<Option<Vec<u8>>, String> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let max = Item::Object(*folder, *object).max();
+    let mut out = Vec::new();
+    file.take(max + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let fits =
+        out.len() as u64 <= max && crate::team::stored_envelope(folder, object, &out).is_some();
+    Ok(fits.then_some(out))
 }
 
 fn temp_name(dir: &Path, base: &str) -> PathBuf {
@@ -350,8 +377,16 @@ pub fn backup(state: &Path, target: &Path) -> Result<Summary, String> {
             summary.bytes += bytes.len() as u64;
         }
         for (folder, object) in shot.objects {
-            let bytes = read_listed(&snap.join(snap_name(&folder, &object)))?;
-            out.entry(&Item::Object(folder, object), &bytes)?;
+            let item = Item::Object(folder, object);
+            let Some(bytes) =
+                read_object(&snap.join(snap_name(&folder, &object)), &folder, &object)?
+            else {
+                // A restore would refuse the whole file for an oversized one; a damaged one
+                // is of no use to anyone. Reported, not copied.
+                summary.skipped.push(item.path());
+                continue;
+            };
+            out.entry(&item, &bytes)?;
             summary.objects += 1;
             summary.bytes += bytes.len() as u64;
         }
@@ -712,6 +747,22 @@ mod tests {
         Dir(dir)
     }
 
+    /// The stored bytes of a real envelope (sealed and signed by a throwaway key) of exactly
+    /// `folder` and `object`, as `Team::open` serves and a backup takes them.
+    fn sealed(folder: teamstore::Id, object: teamstore::Id, body: &[u8]) -> Vec<u8> {
+        use patina_link::team::crypto::{Envelope, FolderKey, Kind, Plaintext};
+        let plain = Plaintext {
+            kind: Kind::Snippet,
+            name: "n".into(),
+            body: body.to_vec().into(),
+        };
+        let writer = patina_link::AccessKey::generate().unwrap();
+        let key = FolderKey::generate().unwrap();
+        Envelope::seal(&writer, &key, &[0; 48], folder, object, 1, 0, &plain)
+            .unwrap()
+            .encode()
+    }
+
     /// A real team log of two entries (genesis, settings) of a new relay identity, written
     /// to `state` with the identity key.
     pub(crate) fn real_log(state: &Path) -> crate::identity::Identity {
@@ -759,9 +810,14 @@ mod tests {
         let team = TeamStore::open(&state).unwrap();
         team.add_pending(&[4; 32], "phone").unwrap();
         let limits = Storage::default();
-        team.put(&[1; 16], &[1; 16], b"one", &limits).unwrap();
-        team.put(&[1; 16], &[2; 16], b"two", &limits).unwrap();
-        team.put(&[2; 16], &[3; 16], &[9; 5000], &limits).unwrap();
+        for (folder, object, body) in [
+            ([1; 16], [1; 16], &b"one"[..]),
+            ([1; 16], [2; 16], b"two"),
+            ([2; 16], [3; 16], &[9; 5000]),
+        ] {
+            team.put(&folder, &object, &sealed(folder, object, body), &limits)
+                .unwrap();
+        }
         state
     }
 
@@ -820,8 +876,11 @@ mod tests {
         assert_eq!(ta.load().unwrap(), tb.load().unwrap());
         assert_eq!(ta.pending().unwrap(), tb.pending().unwrap());
         assert_eq!(tb.folders().unwrap(), vec![[1; 16], [2; 16]]);
-        assert_eq!(tb.get(&[2; 16], &[3; 16]).unwrap().unwrap(), vec![9; 5000]);
-        assert_eq!(tb.total_bytes().unwrap(), 5006);
+        for (folder, object) in [([1; 16], [1; 16]), ([1; 16], [2; 16]), ([2; 16], [3; 16])] {
+            let got = tb.get(&folder, &object).unwrap().unwrap();
+            assert_eq!(got, ta.get(&folder, &object).unwrap().unwrap());
+        }
+        assert_eq!(tb.total_bytes().unwrap(), ta.total_bytes().unwrap());
         assert_eq!(
             fs::read(fresh.join(crate::identity::IDENTITY_FILE)).unwrap(),
             identity
@@ -863,18 +922,27 @@ mod tests {
             target.join(crate::identity::IDENTITY_FILE),
         )
         .unwrap();
-        // The objects: 3, 3 and 5000 bytes; two in folder 1.
+        // The objects: two small ones in folder 1, one larger in folder 2.
+        let team = TeamStore::open(&state).unwrap();
+        let sizes: Vec<u64> = [[1; 16], [2; 16]]
+            .iter()
+            .flat_map(|f| team.list(f).unwrap())
+            .map(|(_, size)| size)
+            .collect();
+        let largest = *sizes.iter().max().unwrap();
+        let total: u64 = sizes.iter().sum();
+        let largest = usize::try_from(largest).unwrap();
         for (limits, what) in [
             (
                 Storage {
-                    max_object_bytes: 4999,
+                    max_object_bytes: largest - 1,
                     ..Storage::default()
                 },
                 "max_object_bytes",
             ),
             (
                 Storage {
-                    max_total_bytes: 5005,
+                    max_total_bytes: total - 1,
                     ..Storage::default()
                 },
                 "max_total_bytes",
@@ -892,8 +960,8 @@ mod tests {
             assert!(TeamStore::open(&target).unwrap().is_empty().unwrap());
         }
         let exact = Storage {
-            max_object_bytes: 5000,
-            max_total_bytes: 5006,
+            max_object_bytes: largest,
+            max_total_bytes: total,
             max_objects_per_folder: 2,
             ..Storage::default()
         };
@@ -917,6 +985,57 @@ mod tests {
         )
         .unwrap();
         fs::rename(&stage, state.join(RESTORE_NEW)).unwrap();
+    }
+
+    #[test]
+    fn a_backup_leaves_out_damaged_objects_and_still_restores() {
+        let root = temp("damaged");
+        let state = filled(&root.0);
+        let dir = state
+            .join(TEAM_DIR)
+            .join(OBJECTS_DIR)
+            .join(teamstore::hex_id(&[1; 16]));
+        let good = fs::read(dir.join(teamstore::hex_id(&[1; 16]))).unwrap();
+        // Garbage, a whole envelope under another object's name, a file beyond any object
+        // size (a restore refuses the whole backup for that) and one at that size that is no
+        // envelope: none is served by the relay, none goes into the backup.
+        let cap = MAX_OBJECT_BYTES_CAP;
+        let bad: [(teamstore::Id, Vec<u8>); 4] = [
+            ([7; 16], b"garbage".to_vec()),
+            ([8; 16], good),
+            ([9; 16], vec![0; cap + 1]),
+            ([10; 16], vec![0; cap]),
+        ];
+        for (object, bytes) in &bad {
+            fs::write(dir.join(teamstore::hex_id(object)), bytes).unwrap();
+        }
+        let file = root.0.join("b");
+        let summary = backup(&state, &file).unwrap();
+        assert_eq!((summary.log_entries, summary.objects), (2, 3));
+        let left_out: Vec<String> = bad
+            .iter()
+            .map(|(object, _)| Item::Object([1; 16], *object).path())
+            .collect();
+        assert_eq!(summary.skipped, left_out);
+        // The backup restores, with the good objects only.
+        let fresh = root.0.join("fresh");
+        Store::open(&fresh).unwrap();
+        fs::copy(
+            state.join(crate::identity::IDENTITY_FILE),
+            fresh.join(crate::identity::IDENTITY_FILE),
+        )
+        .unwrap();
+        let restored = restore(&fresh, &file, false, &Storage::default()).unwrap();
+        assert_eq!(restored.objects, 3);
+        assert!(restored.skipped.is_empty());
+        let tb = TeamStore::open(&fresh).unwrap();
+        let ids: Vec<teamstore::Id> = tb
+            .list(&[1; 16])
+            .unwrap()
+            .into_iter()
+            .map(|(o, _)| o)
+            .collect();
+        assert_eq!(ids, vec![[1; 16], [2; 16]]);
     }
 
     #[test]
@@ -973,6 +1092,10 @@ mod tests {
         let store = Store::open(&state).unwrap();
         let team = TeamStore::open(&state).unwrap();
         let snap = temp_name(&state, "backup");
+        let (one, two) = (
+            team.get(&[1; 16], &[1; 16]).unwrap().unwrap(),
+            team.get(&[1; 16], &[2; 16]).unwrap().unwrap(),
+        );
         let shot = snapshot(&store, &team, &snap).unwrap();
         // The lock is free again: the relay goes on while the file is written.
         let limits = Storage::default();
@@ -986,11 +1109,11 @@ mod tests {
         assert_eq!(shot.objects.len(), 3);
         assert_eq!(
             fs::read(snap.join(snap_name(&[1; 16], &[1; 16]))).unwrap(),
-            b"one"
+            one
         );
         assert_eq!(
             fs::read(snap.join(snap_name(&[1; 16], &[2; 16]))).unwrap(),
-            b"two"
+            two
         );
         assert_eq!(shot.log_len, Some(log.len() as u64));
         assert!(fs::metadata(snap.join(LOG_FILE)).unwrap().len() > log.len() as u64);
@@ -1062,12 +1185,10 @@ mod tests {
             .flat_map(|s| s["names"].as_array().unwrap())
             .map(|n| n.as_str().unwrap())
             .collect();
-        // Hard links for the snapshot, folders removed (remove_dir_all uses unlinkat), the
-        // locks, renames and syncs.
+        // Hard links for the snapshot (std's hard_link is linkat on Linux), folders removed
+        // (remove_dir_all is unlinkat with AT_REMOVEDIR), the locks, renames and syncs.
         for call in [
-            "link",
             "linkat",
-            "rmdir",
             "unlinkat",
             "flock",
             "rename",
@@ -1079,6 +1200,10 @@ mod tests {
             "getdents64",
         ] {
             assert!(allowed.contains(&call), "{call}");
+        }
+        // Nothing calls the old forms: the profile stays minimal.
+        for call in ["link", "rmdir"] {
+            assert!(!allowed.contains(&call), "{call}");
         }
         // A restore whose staging folder still holds something after the swap finishes all
         // the same (it never sticks on one step, so `serve` cannot fail on it forever).

@@ -165,6 +165,23 @@ fn admin_codes_backup_and_restore() {
         ok && text.contains("not in the backup: the identity key"),
         "{text}"
     );
+    assert!(!text.contains("left out"), "{text}");
+    // A damaged object file is left out with a warning that names it; the backup still works
+    // (and restores, see backup.rs).
+    let objects = dir.join("state/team/objects").join("11".repeat(16));
+    std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
+        .create(&objects)
+        .unwrap();
+    std::fs::write(objects.join("22".repeat(16)), b"garbage").unwrap();
+    let damaged = dir.join("damaged.backup");
+    let (ok, text) = run(&config, &["backup", damaged.to_str().unwrap()]);
+    let name = format!("team/objects/{}/{}", "11".repeat(16), "22".repeat(16));
+    assert!(
+        ok && text.contains(", 0 objects, ")
+            && text.contains("left out: 1 damaged object file(s)")
+            && text.contains(&format!("warning: {name} left out of the backup")),
+        "{text}"
+    );
 
     // Into the same, used state folder: only with --force.
     let (ok, text) = run(&config, &["restore", backup.to_str().unwrap()]);

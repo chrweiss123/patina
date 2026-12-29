@@ -1202,13 +1202,18 @@ fn the_example_config_is_valid() {
 }
 
 /// Against a relay started elsewhere (the container in CI):
-/// `PATINA_RELAY_SMOKE="<port> <fingerprint> <invitation code>"`, relay on 127.0.0.1.
+/// `PATINA_RELAY_SMOKE="<port> <fingerprint> <invitation code> [<admin code>]"`, relay on
+/// 127.0.0.1. With an admin code the device then makes the team with a folder and one object,
+/// so the relay writes its team log and an object file (CI backs them up in the container).
 #[test]
 #[ignore = "needs a running relay; CI starts the container for it"]
 fn external_relay_smoke() {
     let spec = std::env::var("PATINA_RELAY_SMOKE").expect("PATINA_RELAY_SMOKE");
-    let [port, fingerprint, code] = spec.split_whitespace().collect::<Vec<_>>()[..] else {
-        panic!("PATINA_RELAY_SMOKE: port fingerprint code");
+    let fields = spec.split_whitespace().collect::<Vec<_>>();
+    let (port, fingerprint, code, admin_code) = match fields[..] {
+        [port, fingerprint, code] => (port, fingerprint, code, None),
+        [port, fingerprint, code, admin] => (port, fingerprint, code, Some(admin)),
+        _ => panic!("PATINA_RELAY_SMOKE: port fingerprint code [admin-code]"),
     };
     let options = Options {
         host: "127.0.0.1".into(),
@@ -1228,6 +1233,115 @@ fn external_relay_smoke() {
     client.close();
     let mut again = Client::connect(&options).unwrap();
     again.auth(&key).unwrap();
+    if let Some(admin_code) = admin_code {
+        team_smoke(&mut again, &key, admin_code);
+    }
+}
+
+/// What the container smoke does with an admin code, here against a relay in-process: the
+/// team log and an object file exist afterwards, so a backup makes hard links of both.
+#[test]
+fn the_smoke_team_leaves_a_log_and_an_object_for_the_backup() {
+    let relay = start("tls", "", "");
+    let (mut client, key) = relay.joined(tls());
+    let code = relay.store().new_admin_code().unwrap();
+    team_smoke(&mut client, &key, &code);
+    let file = relay.dir.join("smoke.backup");
+    let summary = patina_relay::backup::backup(&relay.dir.join("state"), &file).unwrap();
+    assert_eq!((summary.log_entries, summary.objects), (4, 1));
+    assert!(summary.skipped.is_empty());
+}
+
+/// The team as Patina makes it, in short: genesis with the admin code, a storage key, a root
+/// folder with its key handed to the device itself, and one object in it.
+fn team_smoke(client: &mut Client, key: &AccessKey, admin_code: &str) {
+    use patina_link::kem::KemSecretKey;
+    use patina_link::team::crypto::{
+        key_commitment, seal_name, wrap_folder_key, Envelope, FolderKey, Kind, Plaintext,
+    };
+    use patina_link::team::wire::{Reply, Request};
+    use patina_link::team::{
+        relay_fingerprint, Action, AdminCode, Features, MemberId, Proposal, Settings,
+    };
+    fn ask(client: &mut Client, req: &Request) -> Reply {
+        Reply::decode(&client.team_request(7, &req.encode()).unwrap()).unwrap()
+    }
+    fn append(client: &mut Client, key: &AccessKey, action: Action, code: Option<AdminCode>) {
+        let fp = relay_fingerprint(client.identity().unwrap());
+        let Reply::Status(s) = ask(client, &Request::Status) else {
+            panic!("status")
+        };
+        let now = patina_relay::store::now();
+        let proposal = Proposal::sign_as_actor(key, &fp, s.next_seq, s.head, now, action).unwrap();
+        let reply = ask(
+            client,
+            &Request::Append {
+                proposal,
+                admin_code: code,
+            },
+        );
+        assert!(matches!(reply, Reply::Appended { .. }), "{reply:?}");
+    }
+    let fp = relay_fingerprint(client.identity().unwrap());
+    let me = MemberId(key.verifier());
+    let settings = Settings {
+        default_features: Features::ALL,
+        ..Settings::default()
+    };
+    let code = AdminCode::parse(admin_code).expect("admin code");
+    append(client, key, Action::Genesis { settings }, Some(code));
+    let storage = KemSecretKey::generate().unwrap();
+    let kem_public = storage.public_key();
+    append(
+        client,
+        key,
+        Action::StorageKey {
+            kem_public: kem_public.clone(),
+        },
+        None,
+    );
+    let (folder, object) = ([1; 16], [2; 16]);
+    let folder_key = FolderKey::generate().unwrap();
+    append(
+        client,
+        key,
+        Action::Folder {
+            id: folder,
+            parent: None,
+            epoch: 0,
+            name_rev: 0,
+            name_sealed: seal_name(&folder_key, &folder, 0, 0, "ci").unwrap(),
+            commit: Some(key_commitment(&folder_key, &fp, &folder, 0)),
+        },
+        None,
+    );
+    let wrapped = wrap_folder_key(&folder_key, &kem_public, &fp, &folder, 0, &me).unwrap();
+    append(
+        client,
+        key,
+        Action::FolderKey {
+            folder,
+            epoch: 0,
+            recipient: me,
+            wrapped,
+            commit: None,
+        },
+        None,
+    );
+    let plain = Plaintext {
+        kind: Kind::Snippet,
+        name: "ci".into(),
+        body: b"through the container".to_vec().into(),
+    };
+    let envelope = Envelope::seal(key, &folder_key, &fp, folder, object, 1, 0, &plain).unwrap();
+    let reply = ask(
+        client,
+        &Request::Put {
+            envelope,
+            base_version: 0,
+        },
+    );
+    assert_eq!(reply, Reply::Stored { version: 1 });
 }
 
 /// A hand-made relay that sends the first frame after its hello in two halves with a pause:

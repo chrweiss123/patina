@@ -96,6 +96,18 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
                 "backup written to {file}: store.json, {} log entries, {} objects, {} bytes",
                 summary.log_entries, summary.objects, summary.bytes
             );
+            if !summary.skipped.is_empty() {
+                println!(
+                    "left out: {} damaged object file(s), see the warnings",
+                    summary.skipped.len()
+                );
+            }
+            for path in &summary.skipped {
+                eprintln!(
+                    "warning: {path} left out of the backup: damaged or larger than an object \
+                     may be (the relay does not serve it either); remove the file"
+                );
+            }
             println!(
                 "not in the backup: the identity key ({IDENTITY_FILE}). Keep a copy of it \
                  separately and safely: without it a restored relay has another fingerprint \
