@@ -29,7 +29,8 @@
 //! with a warning, when one of its commands fails [`check_command`]: printable ASCII only, no
 //! shell character that chains, redirects, substitutes, quotes or expands history (`;`, `&`,
 //! `|`, `<`, `>`, `` ` ``, `$`, `(`, `)`, `{`, `}`, `\`, `!`, `#`, quotes), no `VAR=value` in
-//! front, no program that runs other programs (shells, interpreters, `env`, `xargs`,
+//! front, file patterns (`*`, `?`, `[`) only in paths from `/` or `~/` (a pattern in the
+//! working folder could turn into an option such as `-delete`), no program that runs other programs (shells, interpreters, `env`, `xargs`,
 //! `timeout`, …) or reaches the network, no program known to change the system (`rm`, `kill`,
 //! package managers, editors, …) and for some dual-use programs only their reading forms
 //! (`systemctl status`, `crontab -l`, `find` without `-exec`/`-delete`, …). `sudo` only where
@@ -113,6 +114,9 @@ pub enum Refusal {
     ShellChar(char),
     /// `VAR=value` in front of the command.
     Assignment,
+    /// A file pattern (`*`, `?`, `[`) in the program name or in a word that is not a path
+    /// from `/` or `~/` (it could turn into an option such as `-delete`).
+    Pattern,
     /// `sudo` where the set does not allow it, or with options.
     Sudo,
     /// A program that runs other programs or reaches the network.
@@ -138,6 +142,10 @@ impl Refusal {
             ),
             Refusal::Assignment => {
                 tr("a variable assignment in front of the command is not allowed").to_owned()
+            }
+            Refusal::Pattern => {
+                tr("a file pattern (* ? [) is only allowed in a path that starts with / or ~/")
+                    .to_owned()
             }
             Refusal::Sudo => tr("sudo is not allowed here (or has options)").to_owned(),
             Refusal::Runs(word) => fill(
@@ -284,6 +292,25 @@ const RUNNERS: &[&str] = &[
     "gpg2",
     "xxd",
     "virsh",
+    "nmap",
+    "zless",
+    "zmore",
+    "capsh",
+    "setpriv",
+    "sg",
+    "newgrp",
+    "systemd-nspawn",
+    "systemd-cat",
+    "openvt",
+    "chrt",
+    "taskset",
+    "coredumpctl",
+    "xdg-open",
+    "notify-send",
+    "ssh-copy-id",
+    "fc",
+    "fg",
+    "bg",
 ];
 
 /// Programs that change the system (or whose usual use does).
@@ -412,6 +439,56 @@ const CHANGERS: &[&str] = &[
     "bzip2",
     "xz",
     "split",
+    "csplit",
+    "bunzip2",
+    "unxz",
+    "zstd",
+    "unzstd",
+    "cpio",
+    "7z",
+    "7za",
+    "unrar",
+    "ebtables",
+    "arptables",
+    "conntrack",
+    "semanage",
+    "setsebool",
+    "apparmor_parser",
+    "aa-enforce",
+    "aa-complain",
+    "aa-disable",
+    "wg",
+    "ipsec",
+    "tune2fs",
+    "e2label",
+    "resize2fs",
+    "blockdev",
+    "blkdiscard",
+    "losetup",
+    "lvm",
+    "vgchange",
+    "gpasswd",
+    "chsh",
+    "chfn",
+    "systemd-tmpfiles",
+    "chvt",
+    "iw",
+    "wpa_cli",
+    "rfkill",
+    "hdparm",
+    // Shell builtins that change the shell the next commands run in.
+    "history",
+    "cd",
+    "pushd",
+    "popd",
+    "export",
+    "unset",
+    "alias",
+    "unalias",
+    "trap",
+    "ulimit",
+    "umask",
+    "disown",
     // Commands of network devices that leave the reading mode or change the device.
     "configure",
     "conf",
@@ -488,6 +565,14 @@ pub fn check_command(command: &str, sudo: bool, confirm: &[String]) -> Result<()
     if first.contains('=') {
         return Err(Refusal::Assignment);
     }
+    let pattern = |word: &str| word.contains(['*', '?', '[']);
+    if pattern(first)
+        || words[1..]
+            .iter()
+            .any(|word| pattern(word) && !word.starts_with('/') && !word.starts_with("~/"))
+    {
+        return Err(Refusal::Pattern);
+    }
     let name = program(first);
     if RUNNERS.contains(&name) {
         return Err(Refusal::Runs(name.to_owned()));
@@ -512,10 +597,20 @@ fn reading_form(name: &str, args: &[&str]) -> Result<(), ()> {
         .copied()
         .filter(|arg| !arg.starts_with('-'))
         .collect();
+    // A short option cluster (`-Tc`) that holds `flag`.
+    let short = |flag: char| {
+        args.iter()
+            .any(|arg| arg.starts_with('-') && !arg.starts_with("--") && arg.contains(flag))
+    };
     let ok = match name {
-        "systemctl" => positional
-            .first()
-            .is_none_or(|word| SYSTEMCTL_READS.contains(word)),
+        // `-H HOST` reaches another host over ssh.
+        "systemctl" => {
+            !short('H')
+                && !args.iter().any(|arg| arg.starts_with("--host"))
+                && positional
+                    .first()
+                    .is_none_or(|word| SYSTEMCTL_READS.contains(word))
+        }
         "crontab" => {
             // `crontab -l` or `crontab -u USER -l`.
             let mut rest = args.iter();
@@ -536,19 +631,34 @@ fn reading_form(name: &str, args: &[&str]) -> Result<(), ()> {
                 "-exec" | "-execdir" | "-ok" | "-okdir" | "-delete" | "-fls"
             ) || arg.starts_with("-fprint")
         }),
-        // `-batch FILE` runs the commands of a file.
+        // `-batch FILE` runs the commands of a file; ip takes any prefix of an option and
+        // one or two dashes.
         "ip" => !args.iter().any(|arg| {
-            IP_CHANGES.contains(arg) || matches!(*arg, "-b" | "-batch" | "--batch" | "-force")
+            let option = if arg.starts_with("--") {
+                &arg[1..]
+            } else {
+                arg
+            };
+            IP_CHANGES.contains(arg)
+                || option == "-b"
+                || (option.len() >= 3
+                    && ("-batch".starts_with(option) || "-force".starts_with(option)))
         }),
-        // `-K` closes sockets.
-        "ss" => !args.iter().any(|arg| {
-            *arg == "--kill"
-                || (arg.starts_with('-') && !arg.starts_with("--") && arg.contains('K'))
-        }),
-        // `-o FILE` writes the result into a file.
-        "sort" => !args
-            .iter()
-            .any(|arg| arg.starts_with("-o") || arg.starts_with("--output")),
+        // `-K` closes sockets, `-D FILE` writes into a file.
+        "ss" => {
+            !short('K')
+                && !short('D')
+                && !args
+                    .iter()
+                    .any(|arg| arg.starts_with("--kill") || arg.starts_with("--diag"))
+        }
+        // `-o FILE` writes the result into a file, `--compress-program` runs one.
+        "sort" => {
+            !short('o')
+                && !args
+                    .iter()
+                    .any(|arg| arg.starts_with("--output") || arg.starts_with("--compress"))
+        }
         // A second file name is where it writes.
         "uniq" => positional.len() <= 1,
         "iptables" | "ip6tables" | "iptables-legacy" | "iptables-nft" => {
@@ -578,13 +688,17 @@ fn reading_form(name: &str, args: &[&str]) -> Result<(), ()> {
                         )
                 })
         }
-        "date" => !args
-            .iter()
-            .any(|arg| *arg == "-s" || arg.starts_with("--set") || arg.starts_with("-s")),
-        "hostname" => positional.is_empty() && !options(&["-F", "--file", "-b", "--boot"]),
-        "hostnamectl" | "timedatectl" | "localectl" => positional
-            .first()
-            .is_none_or(|word| matches!(*word, "status" | "show")),
+        "date" => !short('s') && !args.iter().any(|arg| arg.starts_with("--set")),
+        "hostname" => {
+            positional.is_empty() && !short('F') && !short('b') && !options(&["--file", "--boot"])
+        }
+        "hostnamectl" | "timedatectl" | "localectl" => {
+            !short('H')
+                && !args.iter().any(|arg| arg.starts_with("--host"))
+                && positional
+                    .first()
+                    .is_none_or(|word| matches!(*word, "status" | "show"))
+        }
         "journalctl" => !args.iter().any(|arg| {
             arg.starts_with("--vacuum")
                 || matches!(
@@ -598,21 +712,53 @@ fn reading_form(name: &str, args: &[&str]) -> Result<(), ()> {
                         | "--update-catalog"
                 )
         }),
-        "dmesg" => !args.iter().any(|arg| {
-            matches!(
-                *arg,
-                "-c" | "-C" | "--clear" | "--read-clear" | "-D" | "-E" | "-n"
-            ) || arg.starts_with("--console")
-        }),
-        "resolvectl" => positional.first().is_none_or(|word| {
-            matches!(*word, "status" | "query" | "statistics" | "dns" | "domain")
-        }),
-        "loginctl" => positional.first().is_none_or(|word| {
-            word.starts_with("list-")
-                || word.starts_with("show-")
-                || *word == "user-status"
-                || *word == "session-status"
-        }),
+        "dmesg" => {
+            !['c', 'C', 'D', 'E', 'n'].into_iter().any(short)
+                && !args.iter().any(|arg| {
+                    arg.starts_with("--clear")
+                        || arg.starts_with("--read-clear")
+                        || arg.starts_with("--console")
+                })
+        }
+        // `dns LINK SERVER` and `domain LINK NAME` set, with at most a link they show.
+        "resolvectl" => match positional.first() {
+            None => true,
+            Some(&("status" | "query" | "statistics")) => true,
+            Some(&("dns" | "domain")) => positional.len() <= 2,
+            Some(_) => false,
+        },
+        "loginctl" => {
+            !short('H')
+                && !args.iter().any(|arg| arg.starts_with("--host"))
+                && positional.first().is_none_or(|word| {
+                    word.starts_with("list-")
+                        || word.starts_with("show-")
+                        || *word == "user-status"
+                        || *word == "session-status"
+                })
+        }
+        // `-C` compiles a magic file into the working folder.
+        "file" => !short('C') && !options(&["--compile"]),
+        // `-C` clears and `-S` sets the records.
+        "lastlog" => !short('C') && !short('S') && !options(&["--clear", "--set"]),
+        "faillock" => !options(&["--reset"]),
+        "pam_tally2" => !short('r') && !options(&["--reset"]),
+        // Tests, switches and offline runs change the drive.
+        "smartctl" => {
+            !['s', 't', 'X', 'o', 'S'].into_iter().any(short)
+                && !args.iter().any(|arg| {
+                    [
+                        "--smart",
+                        "--test",
+                        "--abort",
+                        "--offlineauto",
+                        "--saveauto",
+                        "--set",
+                    ]
+                    .iter()
+                    .any(|option| arg.starts_with(option))
+                })
+        }
         _ => true,
     };
     if ok {

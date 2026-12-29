@@ -19,6 +19,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "eine Variablenzuweisung vor dem Befehl ist nicht erlaubt",
     ),
     (
+        "a file pattern (* ? [) is only allowed in a path that starts with / or ~/",
+        "ein Dateimuster (* ? [) ist nur in einem Pfad erlaubt, der mit / oder ~/ beginnt",
+    ),
+    (
         "sudo is not allowed here (or has options)",
         "sudo ist hier nicht erlaubt (oder hat Optionen)",
     ),

@@ -70,6 +70,19 @@ fn reading_commands_pass() {
         "hostname -f",
         "show version",
         "terminal length 0",
+        "ip -6 route",
+        "ip -s -f inet addr",
+        "ip --brief addr",
+        "ss -s",
+        "dmesg -T",
+        "date -u",
+        "sort -n /etc/passwd",
+        "resolvectl dns eth0",
+        "smartctl -a /dev/sda",
+        "ls -la /etc/cron.d/*",
+        "cat ~/.ssh/id_*.pub",
+        "lastlog",
+        "file /tmp/x",
     ] {
         assert_eq!(check(command), Ok(()), "{command}");
     }
@@ -180,6 +193,39 @@ fn programs_that_run_others_or_change_things_are_refused() {
         ("uniq /tmp/a /etc/hosts", "uniq"),
         ("loginctl terminate-session 3", "loginctl"),
         ("timedatectl set-time 10:00", "timedatectl"),
+        ("ip -ba /tmp/cmds", "ip"),
+        ("ip --batch /tmp/cmds", "ip"),
+        ("ip -b /tmp/cmds", "ip"),
+        ("ip -fo -b /tmp/cmds", "ip"),
+        ("ip netns exec blue id", "ip"),
+        ("ss -tD /tmp/x", "ss"),
+        ("ss --diag=/tmp/x", "ss"),
+        ("sort -uo /etc/passwd /tmp/x", "sort"),
+        ("sort --compress-program=evil /tmp/x", "sort"),
+        ("dmesg -Tc", "dmesg"),
+        ("dmesg --read-clear", "dmesg"),
+        ("date -us 2020-01-01", "date"),
+        ("hostname -Fb /tmp/x", "hostname"),
+        ("systemctl -H ops@web-1.example.com status", "systemctl"),
+        ("systemctl --host=web-1.example.com status", "systemctl"),
+        ("timedatectl -H web-1.example.com status", "timedatectl"),
+        (
+            "loginctl --host web-1.example.com list-sessions",
+            "loginctl",
+        ),
+        ("resolvectl dns eth0 192.0.2.53", "resolvectl"),
+        ("resolvectl domain eth0 example.net", "resolvectl"),
+        ("resolvectl flush-caches", "resolvectl"),
+        ("file -C -m /tmp/magic", "file"),
+        ("lastlog -C -u ops", "lastlog"),
+        ("faillock --user ops --reset", "faillock"),
+        ("smartctl -t long /dev/sda", "smartctl"),
+        ("smartctl --smart=off /dev/sda", "smartctl"),
+        ("history -c", "history"),
+        ("cd /tmp", "cd"),
+        ("export PATH", "export"),
+        ("csplit /tmp/x 10", "csplit"),
+        ("wg set wg0 peer x remove", "wg"),
     ] {
         assert_eq!(
             check(command),
@@ -188,6 +234,33 @@ fn programs_that_run_others_or_change_things_are_refused() {
         );
     }
     assert_eq!(check("LD_PRELOAD=/tmp/x.so id"), Err(Refusal::Assignment));
+    for (command, word) in [
+        ("nmap --script x 192.0.2.7", "nmap"),
+        ("coredumpctl debug", "coredumpctl"),
+        ("fc -s", "fc"),
+        ("taskset -c 0 id", "taskset"),
+        ("setpriv --reuid=0 id", "setpriv"),
+    ] {
+        assert_eq!(check(command), Err(Refusal::Runs(word.into())), "{command}");
+    }
+}
+
+#[test]
+fn file_patterns_only_in_paths_from_the_root_or_home() {
+    // A pattern in the working folder can turn into an option (a file named `-delete`).
+    for command in [
+        "find * -name x",
+        "ls -la *",
+        "cat ?",
+        "ls [a-z]*",
+        "/usr/bin/r* -rf /tmp/x",
+        "/usr/bin/i?",
+        "cat ~ops/*",
+    ] {
+        assert_eq!(check(command), Err(Refusal::Pattern), "{command}");
+    }
+    assert_eq!(check("ls -la /tmp/*"), Ok(()));
+    assert_eq!(check("ls -la ~/.config/*"), Ok(()));
 }
 
 #[test]
