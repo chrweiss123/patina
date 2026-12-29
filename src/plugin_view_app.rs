@@ -5,10 +5,11 @@
 //! A plugin view (one sidebar a plugin declares) can be shown in any number of places at once:
 //! the plugin sidebar of each window and any number of panes. Each place is an instance
 //! (`plugin_panel_app::Open`): it keeps what the user did in it (scroll positions, the selected
-//! row, unfolded rows, filter and form texts), while the plugin's tree is shared: an answer to
-//! an event of one instance updates all of them, and a further instance shows what the others
-//! show at once. The calls are shared too ([`Channel`]): one queue per plugin view, so calls of
-//! one view never overlap, however many instances there are.
+//! row, unfolded rows, filter and form texts), while the view has one tree, held by its
+//! [`Channel`] and shown by every instance: an answer to an event of one instance changes it
+//! once for all of them (an API 5 `update` applies to the tree the plugin sent last, whichever
+//! instance asked), and a further instance shows it at once. The calls are the channel's too:
+//! one queue per plugin view, so calls of one view never overlap, however many instances.
 //!
 //! Every new instance (and the sidebar each time it is shown, as before) sends `open`: for the
 //! plugin `open` means "show what you hold now", so the answer refreshes every instance, and a
@@ -34,6 +35,7 @@ use iced::{Element, Length, Padding, Task};
 use crate::i18n::tr;
 use crate::icons::Glyph;
 use crate::plugin::actlog::Outcome;
+use crate::plugin::layout::{self, Change, Layout};
 use crate::plugin::ui::{Event, Tree};
 use crate::plugin::Right;
 use crate::plugin_panel_app::{self, panel_message, Open, MAX_QUEUE};
@@ -79,6 +81,12 @@ pub(crate) struct Channel {
     /// The call that runs is that `open`: its answer may not send the user on again.
     pub calling_redirect: bool,
     pub queue: VecDeque<Event>,
+    /// The view's one tree as the plugin sent it last (every instance shows this one; API 5
+    /// updates apply to it). Kept after the last instance closed: the plugin's next answer may
+    /// build on it.
+    pub tree: Option<Arc<Tree>>,
+    /// API 5: the view's layout tree instead of `tree`.
+    pub layout: Option<Arc<Layout>>,
     /// Tests: every event handed to the plugin.
     #[cfg(test)]
     pub sent: Vec<Event>,
@@ -139,6 +147,16 @@ impl Channels {
             .map(|(key, _)| key.clone())
             .collect()
     }
+}
+
+/// What an answer makes of a view's one tree.
+pub(crate) enum Shared {
+    /// It stays (the answer had no tree).
+    Keep,
+    /// A new tree of elements (API 3 and 4, or `panel` in API 5).
+    Tree(Arc<Tree>),
+    /// A new or updated layout tree (API 5).
+    Layout(Arc<Layout>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -257,17 +275,78 @@ impl App {
     pub(crate) fn plugin_view_instance(&self, plugin: &str, panel: &str, scope: String) -> Open {
         let mut open = Open::new(plugin, panel);
         open.scope = scope;
-        let shown: Option<(Option<Arc<Tree>>, Option<String>)> = self
-            .plugin_instances()
-            .find(|(other, _)| other.is(plugin, panel) && other.tree.is_some())
-            .map(|(other, _)| (other.tree.clone(), other.error.clone()));
-        if let Some((tree, error)) = shown {
-            if let Some(tree) = tree {
-                open.adopt(tree);
+        if let Some(channel) = self.plugin_channels.get(plugin, panel) {
+            if let Some(tree) = &channel.tree {
+                open.adopt(tree.clone());
             }
-            open.error = error;
+            open.layout = channel.layout.clone();
         }
+        // Why another instance cannot be read says the same here.
+        open.error = self
+            .plugin_instances()
+            .find(|(other, _)| other.is(plugin, panel))
+            .and_then(|(other, _)| other.error.clone());
         open
+    }
+
+    /// What `tree` or `layout` of an answer makes of the one tree of view `panel` of `plugin`:
+    /// an update is applied to a copy of the layout tree the plugin sent last, all or nothing.
+    /// `Err`: why the answer is refused (the tree stays as it was).
+    pub(crate) fn plugin_view_change(
+        &self,
+        plugin: &str,
+        panel: &str,
+        tree: Option<Tree>,
+        layout: Option<Change>,
+    ) -> Result<Shared, String> {
+        match (tree, layout) {
+            (Some(tree), _) => Ok(Shared::Tree(Arc::new(tree))),
+            (None, Some(Change::Full(layout))) => Ok(Shared::Layout(Arc::new(*layout))),
+            (None, Some(Change::Update(patches))) => {
+                let Some(current) = self
+                    .plugin_channels
+                    .get(plugin, panel)
+                    .and_then(|channel| channel.layout.as_deref())
+                else {
+                    return Err("update without a layout".to_owned());
+                };
+                let mut next = current.clone();
+                layout::apply(&mut next, patches)?;
+                Ok(Shared::Layout(Arc::new(next)))
+            }
+            (None, None) => Ok(Shared::Keep),
+        }
+    }
+
+    /// Makes `shared` the one tree of view `panel` of `plugin` and shows it in every instance
+    /// (each keeps what the user did in it).
+    pub(crate) fn plugin_view_share(&mut self, plugin: &str, panel: &str, shared: Shared) {
+        let channel = self.plugin_channels.entry(plugin, panel);
+        match &shared {
+            Shared::Keep => {}
+            Shared::Tree(tree) => {
+                channel.tree = Some(tree.clone());
+                channel.layout = None;
+            }
+            Shared::Layout(layout) => {
+                channel.layout = Some(layout.clone());
+                channel.tree = None;
+            }
+        }
+        for open in self.plugin_instances_mut(plugin, panel) {
+            match &shared {
+                Shared::Keep => open.error = None,
+                Shared::Tree(tree) => {
+                    open.layout = None;
+                    open.adopt(tree.clone());
+                }
+                Shared::Layout(layout) => {
+                    open.tree = None;
+                    open.layout = Some(layout.clone());
+                    open.error = None;
+                }
+            }
+        }
     }
 
     /// A plugin view has the focus: the terminal focused last in the visible tab gets it
@@ -538,21 +617,28 @@ impl App {
             Message::PluginView(Msg::Focus(id))
         };
         let title = mouse_area(container(title).width(Length::Fill).clip(true)).on_press(press);
-        let header = row![
-            title,
-            sidebar::header_button(
+        let mut header = row![title]
+            .spacing(dim::space_xs())
+            .align_y(iced::Alignment::Center);
+        // Maximised: the way back to the other panes (a terminal has its pill for it).
+        if tab.panes.maximized().is_some() {
+            header = header.push(sidebar::header_button(
+                Glyph::Restore,
+                tr("Restore"),
+                Message::PaneRestore,
+            ));
+        }
+        let header = header
+            .push(sidebar::header_button(
                 Glyph::Clock,
                 tr("Read again"),
                 Message::PluginView(Msg::Pane(id, plugin_panel_app::Msg::Reload)),
-            ),
-            sidebar::header_button(
+            ))
+            .push(sidebar::header_button(
                 Glyph::Close,
                 tr("Close pane"),
-                Message::PluginView(Msg::Close(id))
-            ),
-        ]
-        .spacing(dim::space_xs())
-        .align_y(iced::Alignment::Center);
+                Message::PluginView(Msg::Close(id)),
+            ));
         let body = self
             .plugin_panel_body(open)
             .map(move |message| to_pane(id, message));
@@ -583,4 +669,4 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

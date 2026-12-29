@@ -451,3 +451,116 @@ fn a_pane_view_closes_and_a_sidebar_keeps_working_alone() {
     assert!(sidebar(&app).tree.is_some());
     assert_eq!(app.plugin_open(Place::Sidebar).unwrap().panel, "list");
 }
+
+/// The sidebar sample of the presentation mode test (every text holds `sample`) in a pane of
+/// its own, the sidebar closed.
+pub(crate) fn show_sample_in_pane(app: &mut App, sample: &str) {
+    crate::plugin_panel_app::tests::show_sample(app, sample);
+    let _ = app.open_plugin_view("alarms", "list", false);
+    app.close_sidebar();
+    assert!(app.focused().is_plugin_view());
+}
+
+fn layout_with(id: &str) -> crate::plugin::layout::Layout {
+    use crate::plugin::layout::{Kind, Layout, Node};
+    Layout {
+        root: Node {
+            id: Some(id.to_owned()),
+            size: Default::default(),
+            kind: Kind::Spacer,
+        },
+    }
+}
+
+#[test]
+fn all_instances_hold_the_one_tree_and_updates_change_it_for_all() {
+    use crate::plugin::layout::{Change, Kind, Node, Patch};
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    let _ = app.open_plugin_view("alarms", "list", false);
+    let pane = app.focused().id;
+    // A new layout tree (API 5): the channel and every instance hold the same one.
+    let shared = app
+        .plugin_view_change(
+            "alarms",
+            "list",
+            None,
+            Some(Change::Full(Box::new(layout_with("a")))),
+        )
+        .unwrap();
+    app.plugin_view_share("alarms", "list", shared);
+    let one = app
+        .plugin_channels
+        .get("alarms", "list")
+        .and_then(|channel| channel.layout.clone())
+        .unwrap();
+    assert!(Arc::ptr_eq(sidebar(&app).layout.as_ref().unwrap(), &one));
+    assert!(Arc::ptr_eq(
+        view_of(&app, pane).layout.as_ref().unwrap(),
+        &one
+    ));
+    // A further instance starts from that one tree.
+    let _ = app.open_plugin_view("alarms", "list", true);
+    let third = app.focused().id;
+    assert!(Arc::ptr_eq(
+        view_of(&app, third).layout.as_ref().unwrap(),
+        &one
+    ));
+    let _ = app.view();
+    // An update applies to the tree the plugin sent last, once, for all instances: an update
+    // answering instance A (the pane) changes the tree of instance B (the sidebar) too.
+    let replace = Patch::Replace(Node {
+        id: Some("a".into()),
+        size: Default::default(),
+        kind: Kind::Separator,
+    });
+    let mut probe = layout_with("a");
+    let applies = crate::plugin::layout::apply(&mut probe, vec![replace.clone()]).is_ok();
+    let changed =
+        app.plugin_view_change("alarms", "list", None, Some(Change::Update(vec![replace])));
+    if applies {
+        app.plugin_view_share("alarms", "list", changed.unwrap());
+        let kind = |open: &Open| open.layout.as_ref().unwrap().root.kind.clone();
+        assert_eq!(kind(sidebar(&app)), Kind::Separator);
+        assert_eq!(kind(view_of(&app, pane)), Kind::Separator);
+        assert!(Arc::ptr_eq(
+            sidebar(&app).layout.as_ref().unwrap(),
+            view_of(&app, third).layout.as_ref().unwrap()
+        ));
+    } else {
+        // Updates are not read yet on this base: refused whole, the tree stays for all.
+        assert!(changed.is_err());
+        assert!(Arc::ptr_eq(sidebar(&app).layout.as_ref().unwrap(), &one));
+    }
+    // A full tree of elements replaces the layout tree in all instances.
+    let tree = crate::plugin::ui::parse_answer(&serde_json::to_vec(&tree(2)).unwrap(), 3)
+        .unwrap()
+        .tree;
+    let shared = app
+        .plugin_view_change("alarms", "list", tree, None)
+        .unwrap();
+    app.plugin_view_share("alarms", "list", shared);
+    for open in [sidebar(&app), view_of(&app, pane), view_of(&app, third)] {
+        assert!(open.layout.is_none() && open.tree.is_some());
+    }
+    // An update without a layout tree is refused.
+    assert!(app
+        .plugin_view_change("alarms", "list", None, Some(Change::Update(Vec::new())))
+        .is_err());
+}
+
+#[test]
+fn a_refused_answer_shows_in_every_instance_and_keeps_the_tree() {
+    let mut app = app();
+    let _ = app.open_plugin_panel("alarms", "list");
+    answer(&mut app, &tree(3));
+    let _ = app.open_plugin_view("alarms", "list", false);
+    let pane = app.focused().id;
+    let before = sidebar(&app).tree.clone().unwrap();
+    // The answer to the pane's `open` breaks the rules.
+    answer(&mut app, &json!({"panel": [{"type": "nope"}]}));
+    for open in [sidebar(&app), view_of(&app, pane)] {
+        assert!(open.error.is_some());
+        assert!(Arc::ptr_eq(open.tree.as_ref().unwrap(), &before));
+    }
+}

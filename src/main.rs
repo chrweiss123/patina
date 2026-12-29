@@ -4123,10 +4123,12 @@ impl App {
             Message::Paste(Some(text)) => {
                 // While the search bar or the rename field is open, nothing reaches the
                 // shell, also not from the context menu or a middle click.
+                // Nor into a plugin view (no terminal; its fields take a paste themselves).
                 if self.any_open(Modal::blocks_paste)
                     || self.focused().search.is_some()
                     || self.focused().rename.is_some()
                     || self.w.tab_rename.is_some()
+                    || self.focused().is_plugin_view()
                 {
                     return Task::none();
                 }

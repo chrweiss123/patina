@@ -1092,7 +1092,7 @@ type Surface = (&'static str, fn(&mut App, BlockRef) -> bool);
 fn presentation_mode_masks_bars_headers_menus_and_notices() {
     use crate::view::ViewEvent;
     crate::i18n::set_language(crate::i18n::Lang::En);
-    let surfaces: [Surface; 19] = [
+    let surfaces: [Surface; 20] = [
         ("notice", |app, _| {
             app.show_toast(format!("Command finished in {SAMPLE}"));
             true
@@ -1239,6 +1239,10 @@ fn presentation_mode_masks_bars_headers_menus_and_notices() {
         ("presentation menu", |app, _| {
             let _ = app.present_open_menu();
             false
+        }),
+        ("plugin view in a pane", |app, _| {
+            crate::plugin_view_app::tests::show_sample_in_pane(app, SAMPLE);
+            true
         }),
     ];
     for (what, open) in surfaces {

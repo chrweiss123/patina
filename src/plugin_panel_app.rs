@@ -94,8 +94,11 @@ pub struct State {
 pub struct Open {
     pub plugin: String,
     pub panel: String,
-    /// The plugin's tree, shared with the other instances of the view.
+    /// The plugin's tree, shared with the other instances of the view (the view's channel
+    /// holds it too, see `plugin_view_app::Channel`).
     pub tree: Option<Arc<Tree>>,
+    /// API 5: the plugin's layout tree instead, shared the same way.
+    pub layout: Option<Arc<crate::plugin::layout::Layout>>,
     /// Why the last answer was not used.
     pub error: Option<String>,
     /// Makes the ids of its widgets its own ("" for the sidebar), so that scrolling or focusing
@@ -579,18 +582,18 @@ impl App {
                 return self.plugin_panel_failed(plugin, panel, error.message(), failure);
             }
         };
+        // The one tree of the view, changed once (an API 5 `update` applies to the tree the
+        // plugin sent last, whichever instance asked); one that breaks the rules is refused whole.
+        let shared = match self.plugin_view_change(plugin, panel, answer.tree, answer.layout) {
+            Ok(shared) => shared,
+            Err(error) => return self.plugin_panel_failed(plugin, panel, error, true),
+        };
         if let Some(found) = self.plugins.find_mut(plugin) {
             found.failures.record(false);
         }
         self.plugins.record(plugin, Right::Panel, None, Outcome::Ok);
-        // Every instance of the view shows the new tree (each keeps what the user did in it).
-        let tree = answer.tree.map(Arc::new);
-        for open in self.plugin_instances_mut(plugin, panel) {
-            match &tree {
-                Some(tree) => open.adopt(tree.clone()),
-                None => open.error = None,
-            }
-        }
+        // Every instance of the view shows it (each keeps what the user did in it).
+        self.plugin_view_share(plugin, panel, shared);
         let actions = self.plugin_panel_actions(plugin, answer.actions, user, click, redirect);
         let ask = match ask {
             Some(ask) => self.plugin_file_ask(plugin, None, ask),
@@ -1161,6 +1164,8 @@ impl App {
         }
         let mut fills = false;
         match &open.tree {
+            // API 5: the layout tree is drawn by the layout view (P30, builder l2).
+            None if open.layout.is_some() => {}
             None if calling => parts.push(overlay::hint(tr("Loading…"))),
             None => {}
             Some(tree) => {

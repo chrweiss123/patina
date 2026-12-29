@@ -47,6 +47,26 @@ it, a button, a row action, submitting a form; never on a selection or while you
   "Copy text to the clipboard", `clipboard`), through the clipboard history, which keeps no
   secrets.
 
+## As a pane or tab
+
+A plugin sidebar can also be shown in a pane or a tab of its own, as wide and high as you
+like: choose "Open “…” as pane" or "Open “…” as tab" in the command palette (there is a pair
+for every sidebar of a running plugin), or the two small buttons in the sidebar's title.
+
+- The pane has a small header with the sidebar's title, **F5**/the clock button to read it
+  again and a button to close it. Drag the title to move the pane, as a terminal's name;
+  split, close, maximise and swap work as for any pane.
+- The same sidebar may be open in several places at once (the sidebar of each window, any
+  number of panes and tabs). They all show the same content: what the plugin answers to one
+  of them shows in all. Each keeps its own scroll position, selection, unfolded rows and
+  typed filter text. The plugin still gets one event at a time.
+- A pane with a plugin sidebar has no terminal: keys go to the sidebar (only shortcuts pass),
+  and it never takes part in a broadcast, search, recording or the input editor. When the
+  plugin puts a line into the input editor or opens a host beside a pane, the terminal you
+  used last gets it.
+- The [session](session.md) keeps these panes and tabs and shows them again at the next
+  start. It needs no right beyond `panel`.
+
 ## Rights and limits
 
 Sidebars need the right "Sidebars of its own" (`panel`), which you confirm once with the other

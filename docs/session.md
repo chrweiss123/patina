@@ -15,6 +15,11 @@ and broadcast starts off. A saved host or user name that fails the usual
 checks turns that pane into a plain shell; a group whose saved tabs do not fit
 together comes back as plain tabs.
 
+A pane or tab that shows a [plugin sidebar](plugin-sidebars.md#as-a-pane-or-tab)
+is saved by the plugin's name and the sidebar's id only (never what it showed). It
+comes back and asks the plugin again; if the plugin is gone or switched off, the
+pane says so. Patina versions before 2.3.1 start a shell in its place.
+
 The state is written to `$XDG_STATE_HOME/patina/session.json`, by default
 `~/.local/state/patina/session.json` (directory mode 700, file mode 600),
 when you close the window, when Patina is ended with SIGTERM or SIGHUP (for
