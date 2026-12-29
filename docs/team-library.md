@@ -5,6 +5,10 @@ A team library is a git repository with snippets, runbooks, host lists, rules,
 click, shows every change before it applies it, and never overwrites one of your
 own items without asking.
 
+Teams with a [relay](relay-management.md) can also share snippets and runbooks in
+end-to-end encrypted folders on the relay, without git: see
+[Sharing over a relay](relay-sharing.md).
+
 ## What it needs
 
 - `git` on the computer. Patina runs it directly (never through a shell) with your

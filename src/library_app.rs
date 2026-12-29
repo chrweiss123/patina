@@ -201,6 +201,8 @@ pub struct State {
     pub hosts_file: Option<PathBuf>,
     /// Patina's data folder for the plugin stores (`None`: no plugin data).
     pub data_dir: Option<PathBuf>,
+    /// The team library source "Relay" (shared folders over a relay).
+    pub relay: crate::remote::team::share_app::Shares,
     /// Tests: git jobs run at once, on the calling thread.
     #[cfg(test)]
     pub run_now: bool,
@@ -1815,6 +1817,7 @@ impl App {
                 Task::none()
             }
             Request::Expanded => Task::none(),
+            Request::Relay(request) => self.relay_library_request(request),
         };
         self.library_page_refresh();
         Task::batch([task, self.library_candidates_job()])
@@ -1962,6 +1965,69 @@ impl App {
             Ok(_) | Err(_) => (tr("The copy could not be made.").to_owned(), true),
         };
         self.library_status(id, text, error);
+    }
+
+    /// The text of an own snippet or runbook (`name`: the runbook's file name), for the team
+    /// library source "Relay".
+    pub(crate) fn library_own_text(&self, kind: Kind, name: &str) -> Option<String> {
+        let path = format!("{}/{name}", kind.folder());
+        self.library_local()
+            .get(kind, &path, name)
+            .map(|item| items::render(&item))
+    }
+
+    /// The own snippets and runbooks (names; runbooks by file name), for "Relay".
+    pub(crate) fn library_own_names(&self) -> Vec<(Kind, String)> {
+        let local = self.library_local();
+        let mut out: Vec<(Kind, String)> = local
+            .snippets
+            .list
+            .iter()
+            .map(|s| (Kind::Snippet, s.name.clone()))
+            .collect();
+        if let Some(folder) = &local.runbooks {
+            if let Ok((entries, _)) = crate::runbook::list(folder) {
+                for entry in entries {
+                    let file = entry
+                        .path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or_default();
+                    if runbook_name_ok(file) {
+                        out.push((Kind::Runbook, file.to_owned()));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Adds the item text `text` of `kind` called `name` as a new own item (a free name when
+    /// it is taken), for "Relay"; its name here.
+    pub(crate) fn library_add_own(
+        &mut self,
+        kind: Kind,
+        name: &str,
+        text: &str,
+    ) -> Result<String, String> {
+        let failed = || tr("It could not be added to your own items.").to_owned();
+        let item = items::parse(kind, text.as_bytes()).ok_or_else(failed)?;
+        let item = match kind {
+            Kind::Snippet => item.renamed(name),
+            _ => item,
+        };
+        let file = if runbook_name_ok(name) {
+            name.to_owned()
+        } else {
+            format!("{}.md", layout::slug(name))
+        };
+        let path = format!("{}/{file}", kind.folder());
+        let mut local = self.library_local();
+        let result = local.put(kind, &path, None, item);
+        if self.library_write(local) > 0 {
+            return Err(failed());
+        }
+        result
     }
 
     /// Reads the own items no library holds for the page, off the window's thread (only
@@ -2156,6 +2222,7 @@ impl App {
             page.unreadable = self.library.bad;
             page.trim();
         }
+        self.relay_library_refresh();
     }
 }
 

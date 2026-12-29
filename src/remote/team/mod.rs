@@ -25,11 +25,17 @@
 //!   automatically for Admins made by code (`Member::admin_by_code`).
 
 pub mod app;
+pub mod cache;
 pub mod keys;
 pub mod ledger;
 pub mod page;
+pub mod share;
+pub mod share_app;
+pub mod share_page;
 pub mod transport;
 pub mod view;
 
+#[cfg(test)]
+mod share_tests;
 #[cfg(test)]
 mod tests;

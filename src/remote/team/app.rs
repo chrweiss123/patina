@@ -25,7 +25,7 @@ use crate::{App, Message};
 
 /// A slot travelling back from its job.
 #[derive(Clone)]
-pub struct Returned(Arc<Mutex<Option<Slot>>>);
+pub struct Returned(pub(super) Arc<Mutex<Option<Slot>>>);
 
 impl std::fmt::Debug for Returned {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -42,7 +42,13 @@ pub enum Job {
     Sync,
     Activate(zeroize::Zeroizing<String>),
     Act(patina_link::team::Action),
-    Invite { name: String, uses: u32, days: u32 },
+    Invite {
+        name: String,
+        uses: u32,
+        days: u32,
+    },
+    /// A step of the team library source "Relay" (`share.rs`).
+    Share(super::share::Work),
 }
 
 /// The management of every registered relay.
@@ -145,6 +151,8 @@ impl Manager {
             let _ = keys.delete(&fingerprint);
             if let Some(dir) = cache {
                 let _ = std::fs::remove_file(ledger::cache_path(&dir, &fingerprint));
+                // The relay library's cache of encrypted objects too.
+                let _ = std::fs::remove_file(super::cache::path(&dir, &fingerprint));
             }
         }
     }
@@ -192,6 +200,7 @@ fn run(
             slot.invitation = Some(zeroize::Zeroizing::new(line));
             Ok(())
         }
+        Job::Share(work) => super::share::run(slot, &mut *link, &ctx, work),
     }
 }
 
@@ -235,6 +244,7 @@ impl App {
     pub(crate) fn remote_team_finished(&mut self, done: Msg) -> Task<Message> {
         let removed = self.remote_paths.team.finished(&done.0, &done.1);
         self.remote_team_refresh();
+        self.relay_library_finished(&done.0);
         match removed {
             Some(fingerprint) => {
                 let cleanup = self.remote_paths.team.cleanup(fingerprint);
