@@ -233,6 +233,8 @@ pub enum Command {
     /// The focused pane's selection marked for "Compare outputs" (`true`), or compared with
     /// the marked output (`false`); see `outdiff_app.rs`.
     SelectionCompare(bool),
+    /// The decoder card with the focused pane's selection (see `decoder_app.rs`).
+    DecodeSelection,
     /// Something to do with the focused pane's selected block, else its newest finished one
     /// (the same as in the block's menu).
     Block(crate::menu::BlockOp),
@@ -659,6 +661,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     actions(snapshot, &mut entries);
     copy_markdown(snapshot, &mut entries);
     selection_compare(snapshot, &mut entries);
+    decode_selection(snapshot, &mut entries);
     block_entries(snapshot, &mut entries);
     reset_pane_zoom(snapshot, &mut entries);
     tab_choices(snapshot, &mut entries);
@@ -762,6 +765,20 @@ fn copy_markdown(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
         None,
         Command::CopyAsMarkdown,
     ));
+}
+
+/// "Decode selection" (SOC tools), while something is selected.
+fn decode_selection(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
+    if snapshot.has_selection {
+        out.push(bilingual_entry(
+            "selection:decode".to_owned(),
+            Kind::Action,
+            "Decode selection",
+            None,
+            None,
+            Command::DecodeSelection,
+        ));
+    }
 }
 
 /// "Compare outputs" with the selection, while something is selected.

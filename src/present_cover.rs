@@ -438,6 +438,37 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             app.w.outdiff = Some(State::new(source("left"), source("right")));
             single(true)
         }
+        Modal::Decoder => {
+            use crate::decoder::Decoder;
+            use crate::decoder_card::{Msg, State};
+            use crate::plugin::file::encode_base64;
+            let (input, decoder) = match variant {
+                // The sample in base64, decoded.
+                0 => (encode_base64(SAMPLE.as_bytes()), Some(Decoder::Base64)),
+                // The sample in a JWT's payload.
+                1 => (
+                    format!(
+                        "{}.{}.c2ln",
+                        encode_base64(br#"{"alg":"HS256"}"#).trim_end_matches('='),
+                        encode_base64(format!("{{\"sub\":\"{SAMPLE}\"}}").as_bytes())
+                            .trim_end_matches('=')
+                            .replace('+', "-")
+                            .replace('/', "_")
+                    ),
+                    Some(Decoder::Jwt),
+                ),
+                // The sample itself, not decoded yet.
+                2 => (SAMPLE.to_owned(), None),
+                _ => return None,
+            };
+            let mut state = State::new(&input);
+            if let Some(decoder) = decoder {
+                state.apply(&Msg::Decode(decoder));
+                assert_eq!(state.error, None, "{variant}");
+            }
+            app.w.decoder = Some(state);
+            Some(true)
+        }
         Modal::Case => open_case(app, variant),
         Modal::DropCard => {
             use crate::dnd_app::{Card, Item, Outcome, Stage};

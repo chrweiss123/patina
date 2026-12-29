@@ -44,6 +44,9 @@ mod conntype;
 mod copyfmt;
 mod cpu_time;
 mod crashlog;
+mod decoder;
+mod decoder_app;
+mod decoder_card;
 mod divider;
 mod dnd;
 mod dnd_app;
@@ -974,6 +977,8 @@ struct Win {
     table: Option<table_card::State>,
     /// The open comparison of two outputs ("Compare outputs"), otherwise `None`.
     outdiff: Option<outdiff_card::State>,
+    /// The open decoder card (SOC tools), otherwise `None`.
+    decoder: Option<decoder_card::State>,
     /// The open card of watch mode (its form or its runs), otherwise `None`.
     watch_card: Option<watch_card::State>,
     /// The open card "Case file", otherwise `None`.
@@ -1363,6 +1368,8 @@ enum Message {
     Table(table_card::Msg),
     /// The comparison of two outputs (see `outdiff_app.rs`).
     OutDiff(outdiff_card::Msg),
+    /// The decoder card (see `decoder_app.rs`).
+    Decoder(decoder_card::Msg),
     /// The card "Documentation from command blocks" (see `ai/docs_app.rs`).
     Docs(ai::docs_card::Msg),
     /// The card "Case file" and its work in the background (see `case_app.rs`).
@@ -4206,6 +4213,7 @@ impl App {
             Message::Evidence(event) => return self.evidence_event(event),
             Message::Table(message) => return self.table_message(message),
             Message::OutDiff(message) => return self.outdiff_message(message),
+            Message::Decoder(message) => return self.decoder_message(message),
             Message::Docs(message) => return self.docs_message(message),
             Message::Case(event) => return self.case_event(event),
             Message::CopyPromptHost(id) => return self.copy_prompt_host(id),
@@ -4301,6 +4309,7 @@ impl App {
             menu::Message::ResetTerminal(id) => self.reset_terminal(id),
             menu::Message::Watch(pane) => self.watch_menu(pane),
             menu::Message::AskAi(pane) => self.ai_message(ai::chat_app::Msg::AskSelection(pane)),
+            menu::Message::Decode(pane) => self.open_decoder(pane),
             menu::Message::AiLevel(pane) => self.ai_message(ai::chat_app::Msg::ChooseLevel(pane)),
             menu::Message::AiAssist(pane) => self.agent_message(ai::agent::app::Msg::OpenFor(pane)),
             menu::Message::SaveScrollback(_)
@@ -6912,6 +6921,9 @@ impl App {
         }
         if let Some(card) = &win.outdiff {
             layers.push(outdiff_card::view(card, appear(anim::Key::OutDiff)).map(Message::OutDiff));
+        }
+        if let Some(card) = &win.decoder {
+            layers.push(decoder_card::view(card, appear(anim::Key::Decoder)).map(Message::Decoder));
         }
         layers.extend(self.docs_layer(win, appear(anim::Key::Docs)));
         if let Some(card) = &win.case_card {
@@ -10166,6 +10178,7 @@ impl App {
             }
             Command::CopyAsMarkdown => self.copy_markdown(self.focused().id),
             Command::SelectionCompare(mark) => self.selection_compare(mark),
+            Command::DecodeSelection => self.open_decoder(self.focused().id),
             Command::Block(op) => self.palette_block_action(op),
             Command::ResetPaneZoom => {
                 let id = self.focused().id;

@@ -33,6 +33,7 @@ mod de_conn;
 mod de_connection;
 mod de_core;
 mod de_crash;
+mod de_decoder;
 mod de_display;
 mod de_dnd;
 mod de_docs;
@@ -124,7 +125,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 113] = [
+const TABLES: [&[(&str, &str)]; 114] = [
     de_layout::ENTRIES,
     de_forms::ENTRIES,
     de_store::ENTRIES,
@@ -208,6 +209,7 @@ const TABLES: [&[(&str, &str)]; 113] = [
     de_clipboard::ENTRIES,
     de_table::ENTRIES,
     de_outdiff::ENTRIES,
+    de_decoder::ENTRIES,
     de_watch::ENTRIES,
     de_jobs::ENTRIES,
     de_coding_agents::ENTRIES,

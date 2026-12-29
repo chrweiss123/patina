@@ -66,6 +66,8 @@ pub enum Message {
     Watch(PaneId),
     /// "Ask AI about the selection": the AI chat with the pane's selection attached.
     AskAi(PaneId),
+    /// "Decode selection": the decoder card with the pane's selection (see `decoder_app.rs`).
+    Decode(PaneId),
     /// "AI level for this pane…": the AI panel with the pane's classification level.
     AiLevel(PaneId),
     /// "AI assistance for this pane": the AI agent's panel for this pane.
@@ -523,6 +525,13 @@ pub const ENTRIES: &[EntryDef] = &[
         Some("Only with a selection and the AI assistant set up"),
     ),
     def(
+        "decode_selection",
+        "Decode selection",
+        Place::Pane,
+        Elsewhere::Palette("selection:decode"),
+        Some("Only with a selection"),
+    ),
+    def(
         "ai_assist",
         "AI assistance for this pane",
         Place::Pane,
@@ -738,6 +747,7 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::ResetTerminal(_) => Some("reset_terminal"),
         Message::Watch(_) => Some("watch"),
         Message::AskAi(_) => Some("ask_ai"),
+        Message::Decode(_) => Some("decode_selection"),
         Message::AiLevel(_) => Some("ai_level"),
         Message::AiAssist(_) => Some("ai_assist"),
         Message::Vpn(_) => Some("vpn"),
@@ -892,6 +902,15 @@ pub fn extras(state: &State) -> Vec<Extra> {
                 message: Message::AskAi(pane),
             });
         }
+    }
+    // The selection to the decoder card (over a block too: a token in an output is selected
+    // there).
+    if let (Some(pane), true, false) = (state.reset, state.can_copy, state.block_only) {
+        extras.push(Extra {
+            label: "Decode selection",
+            glyph: Glyph::Search,
+            message: Message::Decode(pane),
+        });
     }
     // The AI agent for this pane.
     if let (Some(pane), true, false) = (state.reset, state.setup.ai, state.block_only) {

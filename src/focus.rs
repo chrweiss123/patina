@@ -293,6 +293,8 @@ pub enum Scope {
     Table,
     /// The comparison of two outputs.
     OutDiff,
+    /// The decoder card (SOC tools).
+    Decoder,
     /// The card "Documentation from command blocks".
     Docs,
     /// The card of watch mode.
