@@ -102,6 +102,9 @@ hint_vpn = true            # the same for panes with a VPN
 guest_minutes = 60         # a guest's one-time code and access, 5 to 480
 idle_minutes = 15          # guests end after this long without typing in Patina, 1 to 240
 
+[secrets]                  # Patina Secrets (see Secrets)
+lock_after_minutes = 10    # the vault locks after this long without use, 1 to 720; always when the screen locks
+
 [meter]                    # performance meter in the title bar
 enabled = false
 interval_ms = 2000         # 500 to 60000

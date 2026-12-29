@@ -1807,6 +1807,73 @@ people's. The steps are in
 - **XChaCha subkey.** libcrux's XChaCha20-Poly1305 does not wipe the HChaCha
   subkey it derives on the stack (a library limitation).
 
+## Patina Secrets: the vault (2.4)
+
+The [vault](docs/secrets.md) is one file, `secrets/vault` in the data folder
+([format](docs/formats.md#secrets-vault)), that holds named secrets.
+
+**Threat model.** The vault protects its content against someone who gets the
+file (a stolen disk or backup, another account that can read it) and against
+changes to the file. It does not protect against code running as you while the
+vault is unlocked: such code can read Patina's memory like any other secret
+store's. It does not hide that a vault exists, nor its rough size.
+
+**How it is protected.**
+
+- The key (256 bits) is HKDF-SHA-512 over Argon2id (RFC 9106, version 0x13) of
+  the password with a 32-byte salt from the kernel (`getrandom`), and, with a
+  security key, its FIDO2 `hmac-secret` answer (both are needed). Argon2id runs
+  with 512 MiB, 3 passes and 4 lanes (0.61 s measured on the reference laptop,
+  an Intel i7-1365U); never below 256 MiB and 3 passes. The parameters are in
+  the header: a vault with weaker ones than the current target is encrypted
+  again on unlock, and a header below the minimum or above 4 GiB, 16 passes or
+  16 lanes is refused before any key work (no unbounded allocation from a file).
+  The Argon2 memory is reserved without aborting and wiped after use.
+- XChaCha20-Poly1305 (RustCrypto `chacha20poly1305`) with a fresh 192-bit
+  random nonce from the kernel for every write; the whole header is the
+  associated data, so no field can be changed or swapped. The ciphertext
+  length must match the file exactly. A wrong password, a wrong security key
+  and any changed byte after the magic line give one and the same error. The
+  plaintext is padded to 1 KiB and checked strictly after decryption (sorted,
+  unique names, limits, zero padding).
+- The security key is driven through the libfido2 command line tools
+  (`fido2-token`, `fido2-cred`, `fido2-assert`) by absolute path, with
+  arguments only, an empty environment, no controlling terminal, a time limit
+  and an output cap. Patina does not trust their answer: the echoed challenge
+  and relying party (`patina:secrets`), the relying party hash and the
+  user-presence flag in the authenticator data, and the ES256 signature over
+  authenticator data and a fresh random challenge are checked against the
+  credential's public key from the authenticated header. The same check makes
+  the fresh touch of the "confirm and touch" level.
+- Key, password and every decrypted value live in buffers with pages of their
+  own: `mlock`ed (a failure, such as the limit of locked memory, is logged
+  once and not fatal), `MADV_DONTDUMP`, `MADV_WIPEONFORK`, wiped on drop. No
+  type of the vault prints a value (`Debug` hides it), and no log line or error
+  message contains one.
+- The vault locks after the idle time (`[secrets] lock_after_minutes`, measured
+  on `CLOCK_BOOTTIME`, so sleep counts) and on a screen lock (logind `Lock`,
+  `ScreenSaver.ActiveChanged`); locking drops and wipes the key and all values.
+- The file is read without following a link or waiting on a FIFO, with a
+  16 MiB limit, and written atomically (folder 700, file 600, flushed, then the
+  folder flushed).
+
+**Accepted limits.**
+
+- The password is used as typed (no Unicode normalisation): type it the same
+  way on every keyboard layout.
+- The text fields of the GUI that take a password or a value hold their own
+  copy until they are cleared; the vault wipes only its own buffers.
+- When the limit of locked memory is reached, further buffers are used
+  unlocked (and may be swapped); they are still wiped.
+- `aws-lc-rs`' HKDF does not promise to wipe its intermediate key, and the
+  `chacha20poly1305` crate wipes its key copy only when its cipher is dropped
+  (right after each use).
+- The touch check verifies a signature from the credential set up for the
+  vault; it cannot tell a real key from a program that holds that credential's
+  private key (a hardware key never gives it out).
+
+## Other protections
+
 ## Other protections
 
 See also the [Security](docs/security.md) page of the documentation.

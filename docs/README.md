@@ -41,6 +41,7 @@ for writing plugins.
 - [Sharing over a relay](relay-sharing.md): end-to-end encrypted folders with snippets and runbooks on your relay, rights and keys
 - [Shared ssh connections](ssh-sharing.md): one login per host for all its panes
 - [Password filler](password-filler.md): saved passwords from the system keyring at a password prompt, inserted on request
+- [Secrets](secrets.md): an encrypted vault of your own for passwords and tokens, with a security key as optional second factor
 - [tmux](tmux.md): tmux windows on an SSH host as tabs, tmux panes as panes
 - [Host cockpit](host-cockpit.md): all hosts with tags, search, a reachability check on click
 - [Host info](host-info.md): notes with a level and documentation links per host, pattern or group

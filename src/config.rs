@@ -132,6 +132,8 @@ pub struct Settings {
     pub workspaces: crate::workspaces::Workspaces,
     /// Live sharing: hints, guests' times, the outer layer (see `remote/share/settings.rs`).
     pub sharing: crate::remote::share::settings::ShareSettings,
+    /// Patina Secrets: when the vault locks itself (see `secrets/`).
+    pub secrets: crate::secrets::SecretSettings,
 }
 
 /// Plugins: the master switch. Which plugins are installed, enabled and allowed what lives
@@ -1075,6 +1077,7 @@ impl Settings {
             .clamp(EDITOR_HISTORY_RANGE.0, EDITOR_HISTORY_RANGE.1);
         self.meter = self.meter.clamped();
         self.sharing = self.sharing.clone().clamped();
+        self.secrets = self.secrets.clone().clamped();
         self.broadcast
             .confirm_commands
             .truncate(MAX_CONFIRM_COMMANDS);
@@ -1585,6 +1588,7 @@ fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
                         | "plugins"
                         | "menu"
                         | "sharing"
+                        | "secrets"
                 );
                 if skipping {
                     reader.dropped += 1;
@@ -2179,6 +2183,16 @@ impl Reader<'_> {
             ("meter", _) => self.meter_pair(key, &name, value),
             ("extras", _) => self.extras_pair(key, &name, value),
             ("sharing", _) => self.sharing_pair(key, &name, value),
+            ("secrets", "lock_after_minutes") => {
+                use crate::secrets::LOCK_MINUTES;
+                self.out.secrets.lock_after_minutes = self.int_in(
+                    &name,
+                    &value,
+                    (LOCK_MINUTES.0, LOCK_MINUTES.2),
+                    base.secrets.lock_after_minutes,
+                );
+                true
+            }
             ("recording", "folder") => {
                 self.out.recording.folder = self.text(&name, &value, &base.recording.folder);
                 true
@@ -3261,6 +3275,13 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!("hint_vpn = {}\n", sharing.hint_vpn));
     out.push_str(&format!("guest_minutes = {}\n", sharing.guest_minutes));
     out.push_str(&format!("idle_minutes = {}\n\n", sharing.idle_minutes));
+
+    let secrets = settings.secrets.clone().clamped();
+    out.push_str("[secrets]\n");
+    out.push_str(&format!(
+        "lock_after_minutes = {}\n\n",
+        secrets.lock_after_minutes
+    ));
 
     let hidden: Vec<String> = settings
         .menu

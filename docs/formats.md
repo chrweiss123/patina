@@ -9,12 +9,12 @@ and what stays stable.
 |---|---|---|
 | config | `~/.config/patina/` (`$XDG_CONFIG_HOME`) | your settings and lists |
 | state | `~/.local/state/patina/` (`$XDG_STATE_HOME`) | session, histories, log, crash reports, the caches of relay teams |
-| data | `~/.local/share/patina/` (`$XDG_DATA_HOME`) | installed plugins and their data, plugin keys, repository cache, team libraries |
+| data | `~/.local/share/patina/` (`$XDG_DATA_HOME`) | installed plugins and their data, plugin keys, repository cache, team libraries, the encrypted secrets vault |
 | cache | `~/.cache/patina/` (`$XDG_CACHE_HOME`) | update downloads (emptied before and after) |
 | runtime | `$XDG_RUNTIME_DIR/patina/` | the instance socket, temporary files |
 | recording folder | `~/Documents/patina-protokolle/` or the folder set in the settings | evidence logs, scrollback saves, exports of the log |
 | system | `/etc/patina/policy.toml` | the policy of your administrator (read only) |
-| keyring | the Secret Service of your desktop | every secret: plugin tokens and secret plugin settings, API keys and tokens, saved passwords, VPN, relay and device keys |
+| keyring | the Secret Service of your desktop | plugin tokens and secret plugin settings, API keys and tokens, saved passwords, VPN, relay and device keys (the [secrets vault](#secrets-vault) is a file of its own) |
 
 Patina's folders get mode 700 and its files mode 600. Patina never follows a link when it
 writes a file, reads every file with a size limit and writes nowhere else unless you choose
@@ -67,6 +67,7 @@ rename or delete one (see [Drag and drop](drag-and-drop.md) and the
 | `plugin-keys.toml` | data | the public keys of plugin authors you trusted | `version = 1` | internal | no | 0.8.0 |
 | `repos/<id>/state.toml` (+ `index.json`) | data | the cache of a plugin repository | `version = 1` | internal | no | 0.12.0 |
 | `plugin-data/<plugin>/store.json` | data | what a plugin stores between runs | `"version": 1` | internal | no | 2.0.0 |
+| `secrets/vault` | data | the [secrets vault](#secrets-vault), encrypted as a whole (names too) | first line `PATINA-SECRETS-VAULT 1` | yes | no | 2.4.0 |
 | `library/<id>/library.json` (+ `repo.git/`) | data | a [team library](team-library.md): name, URL, branch, what was last synced, the bare clone | `"version": 1` | internal | no | 2.0.0 |
 | `patina.log`, `plugins.log`, `rules.log`, `crash-<time>.txt` | state | logs and crash reports (text for people) | none | – | no | 0.6.0 to 0.11.0 |
 | `ai-requests.log` | state | the [AI request log](ai-assistant.md#request-log): one tab-separated line per request, no content | none | – | no | 2.0.0 |
@@ -84,6 +85,37 @@ Plugin archives (`.patina-plugin`), plugin manifests and the repository `index.j
 the [plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/), which describes
 their formats and API levels. Shell integration scripts, scrollback temp files and update
 downloads are written anew each time and are no data formats.
+
+## Secrets vault
+
+`secrets/vault` in the data folder (folder 700, file 600, written to a temporary file, flushed
+and renamed into place, never through a link) holds the secrets of Patina Secrets. Everything
+but the header is encrypted; numbers are big-endian.
+
+| Part | Bytes | Content |
+|---|---|---|
+| magic line | 23 | `PATINA-SECRETS-VAULT 1` and a line feed |
+| KDF | 1 + 12 | `1` = Argon2id version 0x13 (RFC 9106); memory in KiB, passes, lanes (`u32` each) |
+| salt | 32 | random from the kernel, new for every password |
+| cipher | 1 + 24 | `1` = XChaCha20-Poly1305; the nonce, random from the kernel, new for every write |
+| second factor | 1 (+ …) | `0` none; `1` FIDO2 `hmac-secret`: credential id length (`u16`), credential id (1 to 1024 bytes), `hmac-secret` salt (32), credential public key (P-256, uncompressed, 65) |
+| length | 4 | length of the ciphertext with its 16-byte tag |
+| ciphertext | rest | the entries; nothing may follow |
+
+The key (256 bits) is HKDF-SHA-512 over the Argon2id output of the password and, with a
+security key, its `hmac-secret` answer: both are needed. The whole header is the associated
+data of the encryption, so changing any byte of it, or of the ciphertext, makes the file not
+open; Patina then says the same as for a wrong password. Argon2id needs at least 256 MiB and 3
+passes; Patina writes 512 MiB, 3 passes, 4 lanes. A vault written with weaker parameters than
+the current ones is encrypted again with them when it is unlocked (a later version can raise
+them); one with parameters below the minimum or above 4 GiB, 16 passes or 16 lanes is refused.
+
+The plaintext is the number of entries (`u32`), then per entry, sorted by name: name (`u8`
+length), value (`u32` length), user name (flag `u8`, then `u16` length), note (`u32` length),
+approval level (`u8`: 0 free, 1 confirm, 2 confirm and touch, 3 blocked), created and changed
+(`i64` Unix seconds), the places where it is used (`u16` count, each `u16` length and UTF-8
+text). Zero bytes pad it to a multiple of 1 KiB, so the file size tells little about the
+content. The file is at most 16 MiB.
 
 ## patina-relay
 

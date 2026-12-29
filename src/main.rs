@@ -186,6 +186,7 @@ mod schemes;
 mod scrollback_io;
 mod search;
 mod search_index;
+mod secrets;
 mod selection_text;
 mod semsearch;
 mod semsearch_app;
@@ -1240,6 +1241,8 @@ struct App {
     ai: ai::Ai,
     /// The semantic search's index (see `semsearch_app.rs`).
     semsearch: semsearch_app::Shared,
+    /// Patina Secrets: the vault, locked or unlocked (see `secrets/`).
+    secrets: secrets::Secrets,
 }
 
 /// The state the animations were last started from.
@@ -1387,6 +1390,8 @@ enum Message {
     QuitSignal,
     /// Regular chores: write the remembered layout if it changed, look for new ssh/tsh connections.
     Housekeeping,
+    /// The check while the vault is unlocked: idle time and screen lock (see `secrets/`).
+    SecretsTick,
     /// New settings (from the settings dialog): stored, saved and applied (boxed: the
     /// settings are large and messages are moved around a lot; see `Message::settings_changed`).
     SettingsChanged(Box<config::Settings>),
@@ -2057,6 +2062,7 @@ impl App {
             remote_paths,
             remote_shells: remote::shells_app::State::default(),
             library: library_app::State::at_start(),
+            secrets: secrets::Secrets::new(secrets::default_path()),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -4117,6 +4123,9 @@ impl App {
                 // Nobody can be asked: kept shells keep running (the service ends with the login).
                 self.persist_keep_on_signal();
                 return self.quit();
+            }
+            Message::SecretsTick => {
+                self.secrets.tick(&self.settings.secrets);
             }
             Message::Housekeeping => {
                 self.clip_expire();
@@ -7142,6 +7151,10 @@ impl App {
         // connections are recorded for the host history.
         if self.housekeeping_wanted() {
             subscriptions.push(Subscription::run(housekeeping_ticks));
+        }
+        // While the vault is unlocked: it locks after the idle time and on a screen lock.
+        if self.secrets.is_unlocked() {
+            subscriptions.push(Subscription::run(secrets_ticks));
         }
         // Redraws of panes whose output came within a frame of their last picture.
         if self.frame_pace.wants_ticks(Instant::now()) {
@@ -10944,6 +10957,10 @@ const HOUSEKEEPING_INTERVAL: Duration = Duration::from_secs(3);
 /// Ticks for `Message::Housekeeping`; the first one comes after one interval.
 fn housekeeping_ticks() -> impl iced::futures::Stream<Item = Message> {
     ticker::every(HOUSEKEEPING_INTERVAL, || Message::Housekeeping)
+}
+
+fn secrets_ticks() -> impl iced::futures::Stream<Item = Message> {
+    ticker::every(std::time::Duration::from_secs(5), || Message::SecretsTick)
 }
 
 impl Pane {
