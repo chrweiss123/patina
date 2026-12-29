@@ -2033,8 +2033,8 @@ fn a_loss_of_access_voids_confirmations_until_a_trusted_wrap_after_it() {
     }
     let trusted = [&a, &b, &c];
     assert!(confirmed(&t, ROOT, &b, &trusted) && confirmed(&t, SUB, &c, &trusted));
-    // Only for members of the set, and only through a wrap by one.
-    assert!(!confirmed(&t, ROOT, &b, &[&a]) && !confirmed(&t, ROOT, &b, &[&b, &c]));
+    // Only for members of the set (counting is the log's, the same for every client).
+    assert!(!confirmed(&t, ROOT, &b, &[&a]) && !confirmed(&t, ROOT, &b, &[&a, &c]));
 
     // Rights taken (inherited away in SUB too) and given back by the operator at once: the
     // loss is on record in both folders and the regrant restores nothing.
@@ -2097,4 +2097,90 @@ fn objects_count_only_from_keys_wrapped_after_the_writers_last_loss() {
     let new = Envelope::seal(&b, &k1, &fp, ROOT, [2; 16], 1, 1, &p).unwrap();
     t.state.check_envelope(&new).unwrap();
     assert!(t.state.check_envelope(&by_b).is_err());
+}
+
+// ---- review P29-4: who counts in a folder ---------------------------------------------------
+
+/// The (epoch, member) pairs whose objects pass `check_envelope`'s key rule in `f`.
+fn object_counts(t: &Team, f: FolderId, epoch: u32, m: &AccessKey) -> bool {
+    let fp = *t.state.relay_fp();
+    let k = FolderKey::from_bytes(&[epoch as u8; 32]);
+    let p = Plaintext {
+        kind: Kind::Snippet,
+        name: "s".into(),
+        body: b"b".to_vec().into(),
+    };
+    let env = Envelope::seal(m, &k, &fp, f, [7; 16], 1, epoch, &p).unwrap();
+    t.state.check_envelope(&env).is_ok()
+}
+
+#[test]
+fn only_wraps_by_counting_members_of_counting_epochs_make_a_member_count() {
+    let (mut t, a, b, c) = team3();
+    let op = key();
+    t.run(&op, Action::AdminByCode, true).unwrap();
+    for k in [&a, &b, &c, &op] {
+        t.act(k, skey()).unwrap();
+    }
+    // b creates its folder (MANAGE on a subfolder of a's root): b counts, nobody else does.
+    t.act(&a, folder(ROOT, None)).unwrap();
+    t.act(&a, fkey(ROOT, 0, &a)).unwrap();
+    t.act(&a, rights(ROOT, &b, Some(Rights::MANAGE))).unwrap();
+    t.act(&a, rights(ROOT, &c, Some(Rights::WRITE))).unwrap();
+    t.act(&b, folder(SUB, Some(ROOT))).unwrap();
+    t.act(&b, fkey(SUB, 0, &b)).unwrap();
+    let counts = |t: &Team, m: &AccessKey| t.state.counts(&SUB, &id(m));
+    assert!(counts(&t, &b) && !counts(&t, &a) && !counts(&t, &op) && !counts(&t, &c));
+    assert!(t.state.counted_wrapper(&SUB, 0, &id(&b)) == Some(&id(&b)));
+    assert!(object_counts(&t, SUB, 0, &b));
+
+    // Attack A: the admin by code (MANAGE everywhere) starts an epoch of its own in b's
+    // folder, for itself and then for b and c. Neither the epoch nor any of its wraps
+    // counts, nobody joins, and objects under it do not pass.
+    t.act(&op, fkey_new(SUB, 1, &op)).unwrap();
+    t.act(&op, fkey(SUB, 1, &b)).unwrap();
+    t.act(&op, fkey(SUB, 1, &c)).unwrap();
+    assert!(!t.state.folder(&SUB).unwrap().counted_epochs.contains(&1));
+    assert!(!counts(&t, &op) && !counts(&t, &c));
+    assert_eq!(t.state.counted_wrapper(&SUB, 1, &id(&b)), None);
+    assert!(!object_counts(&t, SUB, 1, &op) && !object_counts(&t, SUB, 1, &c));
+    // a (an Admin too) holds the operator's epoch from it and still does not count.
+    t.act(&op, fkey(SUB, 1, &a)).unwrap();
+    assert!(!counts(&t, &a));
+
+    // b, counting, starts epoch 2 and confirms c: c counts and its objects pass.
+    t.act(&b, fkey_new(SUB, 2, &b)).unwrap();
+    t.act(&b, fkey(SUB, 2, &c)).unwrap();
+    assert!(counts(&t, &c) && object_counts(&t, SUB, 2, &c));
+    assert_eq!(t.state.counted_wrapper(&SUB, 2, &id(&c)), Some(&id(&b)));
+    // c, now counting, may confirm a member in turn (a wrap by a *different* counting member).
+    t.act(&b, rights(SUB, &c, Some(Rights::MANAGE))).unwrap();
+    t.act(&c, fkey(SUB, 2, &a)).unwrap();
+    assert!(counts(&t, &a));
+
+    // Attack B: c is revoked (rights taken by an Admin); the operator gives it MANAGE back. c
+    // starts an epoch of its own and wraps it for a: c does not count again, and nothing it
+    // starts does.
+    t.act(&a, rights(SUB, &c, Some(Rights::NONE))).unwrap();
+    assert!(!counts(&t, &c));
+    t.act(&op, rights(SUB, &c, Some(Rights::MANAGE))).unwrap();
+    t.act(&b, fkey_new(SUB, 3, &b)).unwrap();
+    t.act(&c, fkey_new(SUB, 4, &c)).unwrap();
+    t.act(&c, fkey(SUB, 4, &a)).unwrap();
+    assert!(!counts(&t, &c) && !object_counts(&t, SUB, 4, &c));
+    assert!(!t.state.folder(&SUB).unwrap().counted_epochs.contains(&4));
+    assert_eq!(t.state.counted_wrapper(&SUB, 4, &id(&a)), None);
+    assert!(
+        !object_counts(&t, SUB, 2, &c),
+        "its old objects stop counting too"
+    );
+    // Two non-counting members cannot make each other count either.
+    t.act(&c, fkey(SUB, 4, &op)).unwrap();
+    t.act(&op, fkey_new(SUB, 5, &op)).unwrap();
+    t.act(&op, fkey(SUB, 5, &c)).unwrap();
+    assert!(!counts(&t, &c) && !counts(&t, &op));
+    // A counting member's wrap after the loss (the "Confirm device" click) counts again.
+    t.act(&b, fkey_new(SUB, 6, &b)).unwrap();
+    t.act(&b, fkey(SUB, 6, &c)).unwrap();
+    assert!(counts(&t, &c) && object_counts(&t, SUB, 6, &c));
 }

@@ -194,18 +194,31 @@ pub struct Folder {
     /// started it. Clients refuse an unwrapped key that does not match.
     pub commits: BTreeMap<u32, KeyCommit>,
     /// Who started each epoch: the creator for epoch 0, else the actor of the first
-    /// `FolderKey` of that epoch. Clients use an epoch only when they trust its starter.
+    /// `FolderKey` of that epoch.
     pub started_by: BTreeMap<u32, MemberId>,
-    /// Who wrapped each key: (epoch, recipient) → actor. Clients unwrap only keys wrapped by
-    /// members they trust.
+    /// Who wrapped each key: (epoch, recipient) → actor of the newest wrap. Clients unwrap
+    /// only keys wrapped by members they checked.
     pub wrapped_by: BTreeMap<(u32, MemberId), MemberId>,
-    /// The seq of each wrap: (epoch, recipient) → seq of its `FolderKey` entry.
-    pub wrapped_at: BTreeMap<(u32, MemberId), u64>,
     /// The seq of each member's last loss of READ on this folder (rights taken or inherited
-    /// away, a demotion, a block, a removal). Wraps from before it no longer confirm the
-    /// member ([`super::trust::confirmed_in`]) and no longer make its objects count
-    /// ([`State::check_envelope`]).
+    /// away, a demotion, a block, a removal).
     pub lost: BTreeMap<MemberId, u64>,
+    /// The members that **count** in this folder, folded in log order: the creator from the
+    /// creation; a member R once a different member W wraps it a key of a counting epoch
+    /// while W counts (after R's last loss, as the fold is in order); any loss of READ takes
+    /// R out. Self-wraps and relay roles never make anybody count. Clients hand keys on only
+    /// to counting members and take keys only from counting wraps ([`super::trust`]).
+    pub counting: BTreeSet<MemberId>,
+    /// The epochs that count: the creation's, and every epoch whose starter counted when it
+    /// started it.
+    pub counted_epochs: BTreeSet<u32>,
+    /// The newest wrap of (epoch, recipient) counts: its wrapper counted at the wrap and the
+    /// epoch counts. (A later wrap of the same pair that does not count removes it.)
+    pub counted_wraps: BTreeSet<(u32, MemberId)>,
+    /// (epoch, member) → the seq of the newest counting way the member got that epoch's key
+    /// (the creation, starting a counting epoch while counting, or a counting wrap). Objects
+    /// count only from a key got this way after the writer's last loss
+    /// ([`State::check_envelope`]).
+    pub counted_keys: BTreeMap<(u32, MemberId), u64>,
 }
 
 /// An invitation as the log knows it.
@@ -828,8 +841,12 @@ impl State {
                             commits: commit.iter().map(|c| (*epoch, *c)).collect(),
                             started_by: BTreeMap::from([(*epoch, *actor)]),
                             wrapped_by: BTreeMap::new(),
-                            wrapped_at: BTreeMap::new(),
                             lost: BTreeMap::new(),
+                            // Whoever creates a folder makes its key and counts in it.
+                            counting: BTreeSet::from([*actor]),
+                            counted_epochs: BTreeSet::from([*epoch]),
+                            counted_wraps: BTreeSet::new(),
+                            counted_keys: BTreeMap::from([((*epoch, *actor), seq)]),
                         },
                     );
                 }
@@ -855,6 +872,8 @@ impl State {
                 commit,
             } => {
                 if let Some(f) = self.folders.get_mut(folder) {
+                    // Whether the wrapper counts here before this entry.
+                    let counts = f.counting.contains(actor);
                     if *epoch > f.epoch {
                         f.epoch = *epoch;
                         f.needs_rekey = false;
@@ -864,9 +883,21 @@ impl State {
                             f.commits.insert(*epoch, *c);
                         }
                         f.started_by.insert(*epoch, *actor);
+                        // An epoch counts only if its starter counts when it starts it.
+                        if counts {
+                            f.counted_epochs.insert(*epoch);
+                            f.counted_keys.insert((*epoch, *actor), seq);
+                        }
                     }
                     f.wrapped_by.insert((*epoch, *recipient), *actor);
-                    f.wrapped_at.insert((*epoch, *recipient), seq);
+                    if counts && f.counted_epochs.contains(epoch) {
+                        f.counted_wraps.insert((*epoch, *recipient));
+                        f.counted_keys.insert((*epoch, *recipient), seq);
+                        // A self-wrap changes nothing: the wrapper counts already.
+                        f.counting.insert(*recipient);
+                    } else {
+                        f.counted_wraps.remove(&(*epoch, *recipient));
+                    }
                     f.keys
                         .entry(*epoch)
                         .or_default()
@@ -881,11 +912,21 @@ impl State {
             }
         }
         if let Some(m) = affected {
-            for id in reading {
-                if !self.effective_rights(&m, &id).contains(Rights::READ) {
-                    if let Some(f) = self.folders.get_mut(&id) {
-                        f.lost.insert(m, seq);
-                    }
+            // A loss of READ – where the member read or counted before – is on record and
+            // takes it out of the counting members.
+            let lost: Vec<FolderId> = self
+                .folders
+                .iter()
+                .filter(|(id, f)| {
+                    (reading.contains(id) || f.counting.contains(&m))
+                        && !self.effective_rights(&m, id).contains(Rights::READ)
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            for id in lost {
+                if let Some(f) = self.folders.get_mut(&id) {
+                    f.lost.insert(m, seq);
+                    f.counting.remove(&m);
                 }
             }
             self.flag_rekey(&m);
@@ -1159,6 +1200,29 @@ impl State {
         f.wrapped_by.get(&(epoch, *recipient))
     }
 
+    /// Whether `member` counts in the folder now (see [`Folder::counting`]).
+    pub fn counts(&self, folder: &FolderId, member: &MemberId) -> bool {
+        self.folders
+            .get(folder)
+            .is_some_and(|f| f.counting.contains(member))
+    }
+
+    /// The wrapper of the newest wrap of `epoch` for `recipient` if that wrap counts (see
+    /// [`Folder::counted_wraps`]): its wrapper counted at the wrap and the epoch counts. Also
+    /// after a new storage key of the recipient (the wrap itself is history).
+    pub fn counted_wrapper(
+        &self,
+        folder: &FolderId,
+        epoch: u32,
+        recipient: &MemberId,
+    ) -> Option<&MemberId> {
+        let f = self.folders.get(folder)?;
+        if !f.counted_wraps.contains(&(epoch, *recipient)) {
+            return None;
+        }
+        f.wrapped_by.get(&(epoch, *recipient))
+    }
+
     /// Whether `member` ever received the key of `epoch` (also for a replaced storage key).
     pub fn held(&self, folder: &FolderId, epoch: u32, member: &MemberId) -> bool {
         self.folders
@@ -1235,8 +1299,9 @@ impl State {
 
     /// A client's check of an envelope it received, before it opens it: the folder exists,
     /// the writer is an Active member with WRITE now, the epoch is not in the future and the
-    /// writer held that epoch's key – through a wrap later in the log than its last loss of
-    /// READ on the folder, if it had one. Returns the writer's public access key for
+    /// writer counts at that epoch: it got the epoch's key in a counting way (see
+    /// [`Folder::counted_keys`]) later in the log than its last loss of READ on the folder,
+    /// if it had one. Returns the writer's public access key for
     /// [`super::crypto::Envelope::open`]. Objects of writers who lost access since fail here
     /// (show them as unverified): a removed or blocked member still holds old keys and could
     /// otherwise, with a colluding relay (and an Unblock), slip in objects under an old epoch.
@@ -1254,23 +1319,21 @@ impl State {
         {
             return Err(TeamError::NotAuthorized);
         }
-        let held = f
-            .held
-            .get(&env.epoch)
-            .is_some_and(|h| h.contains(&env.writer));
-        if env.epoch > f.epoch || !held {
+        if env.epoch > f.epoch {
             return Err(TeamError::BadEpoch);
         }
-        // A writer that lost READ here since it got this epoch's key (a block undone by an
-        // Unblock, rights taken and given back) wrote outside its access: only a wrap after
-        // the loss counts.
-        if let Some(lost) = f.lost.get(&env.writer) {
-            if f.wrapped_at
-                .get(&(env.epoch, env.writer))
-                .is_none_or(|at| at <= lost)
-            {
-                return Err(TeamError::BadEpoch);
-            }
+        // The writer counts at its write epoch: it got that epoch's key in a counting way
+        // (`Folder::counted_keys`), later than its last loss of READ here. A writer that lost
+        // access since (a block undone by an Unblock, rights taken and given back) or that
+        // holds the key only from an epoch it or another non-counting member started (the
+        // operator, a member never confirmed here) wrote outside its access.
+        let lost = f.lost.get(&env.writer);
+        if !f
+            .counted_keys
+            .get(&(env.epoch, env.writer))
+            .is_some_and(|at| lost.is_none_or(|l| at > l))
+        {
+            return Err(TeamError::BadEpoch);
         }
         self.member_key(&env.writer).ok_or(TeamError::UnknownMember)
     }
