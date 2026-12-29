@@ -44,13 +44,14 @@ by anybody else as "unverified" without opening them. A member that nobody you t
 checked gets nothing from you and reads nothing you write, whatever its role.
 
 **Confirming is passed on.** Whoever you confirm can confirm others, and you then trust those
-too. Confirm only devices you checked yourself. Blocking or removing a member, or unpairing its
+too, and whom they confirm. Confirm only devices whose owner you would let confirm others. Blocking or removing a member, or unpairing its
 device, takes back its own trust and that of the members only it confirmed.
 
 ### New device with access
 
 A folder lists under **New device with access** every member that may read it (by its rights,
-also inherited, or as an admin) and has no key of yours yet: a newly approved device, a
+also inherited, or as an admin) and that you do not trust yet, or that has no key of the
+folder's current epoch yet: a newly approved device, a
 colleague's new laptop, a device that got rights just now, but also a device that someone
 else (possibly the relay's operator) made admin. Each row shows the device's name, its
 **fingerprint** and how your Patina sees it:
