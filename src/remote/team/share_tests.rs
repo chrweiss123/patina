@@ -108,6 +108,15 @@ impl Device {
         AccessKey::from_code(&credentials.access_key).unwrap()
     }
 
+    /// The log position the page shows after this device's last job (its slot's state), as
+    /// a click on "Confirm device" carries it.
+    fn seen(&self, entry: &Relay) -> u64 {
+        self.manager
+            .slot(&entry.name)
+            .and_then(|s| s.ledger.as_ref())
+            .map_or(u64::MAX, |l| l.state().next_seq())
+    }
+
     fn state(&self, entry: &Relay) -> patina_link::team::State {
         self.manager
             .slot(&entry.name)
@@ -268,6 +277,7 @@ fn sharing_round_trip_conflict_copy_rekey_and_a_cache_without_plaintext() {
         Op::Confirm {
             folder: ops_folder,
             member: laptop_id,
+            seen: admin.seen(&entry),
         },
     );
     assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
@@ -360,7 +370,13 @@ fn sharing_round_trip_conflict_copy_rekey_and_a_cache_without_plaintext() {
         let mode = std::fs::metadata(&objects.0).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         for (path, bytes) in &files {
-            for plain in [secret, "df -hT", "Disk check", "Operations-Team", "SOD-Shift"] {
+            for plain in [
+                secret,
+                "df -hT",
+                "Disk check",
+                "Operations-Team",
+                "SOD-Shift",
+            ] {
                 assert!(!contains(bytes, plain), "{plain} in {path:?}");
             }
         }
@@ -564,6 +580,7 @@ fn the_operator_gets_no_key_and_its_epoch_is_never_used() {
         Op::Confirm {
             folder: ops_folder,
             member: proxy_id,
+            seen: admin.seen(&entry),
         },
     );
     assert_eq!(done.notice.as_ref().map(|n| n.1), Some(true), "{done:?}");
@@ -582,6 +599,7 @@ fn the_operator_gets_no_key_and_its_epoch_is_never_used() {
         Op::Confirm {
             folder: ops_folder,
             member: laptop_id,
+            seen: admin.seen(&entry),
         },
     );
     assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
@@ -1173,6 +1191,7 @@ fn a_revoked_device_gets_no_key_again_without_a_new_confirm() {
             Op::Confirm {
                 folder: ops_folder,
                 member: m,
+                seen: admin.seen(&entry),
             },
         );
         assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
@@ -1226,6 +1245,7 @@ fn a_revoked_device_gets_no_key_again_without_a_new_confirm() {
         Op::Confirm {
             folder: ops_folder,
             member: colleague_id,
+            seen: admin.seen(&entry),
         },
     );
     assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
@@ -1294,6 +1314,7 @@ fn a_revoked_device_gets_no_key_again_without_a_new_confirm() {
         Op::Confirm {
             folder: ops_folder,
             member: colleague_id,
+            seen: admin.seen(&entry),
         },
     );
     assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
@@ -1335,6 +1356,7 @@ fn unpairing_a_device_takes_it_out_of_trust() {
         Op::Confirm {
             folder: ops_folder,
             member: laptop_id,
+            seen: admin.seen(&entry),
         },
     );
     assert!(matches!(
@@ -1355,6 +1377,7 @@ fn unpairing_a_device_takes_it_out_of_trust() {
         Op::Confirm {
             folder: ops_folder,
             member: laptop_id,
+            seen: admin.seen(&entry),
         },
     );
     assert_eq!(done.notice.as_ref().map(|n| n.1), Some(true), "{done:?}");
@@ -1398,6 +1421,7 @@ fn own_folders_own_devices_and_a_colleague() {
         Op::Confirm {
             folder: ops_folder,
             member: kim_id,
+            seen: admin.seen(&entry),
         },
     );
     assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
@@ -1441,6 +1465,7 @@ fn own_folders_own_devices_and_a_colleague() {
         Op::Confirm {
             folder: kims,
             member: laptop_id,
+            seen: admin.seen(&entry),
         },
     );
     assert!(admin
@@ -1453,6 +1478,7 @@ fn own_folders_own_devices_and_a_colleague() {
         Op::Confirm {
             folder: ops_folder,
             member: laptop_id,
+            seen: admin.seen(&entry),
         },
     );
     // The colleague paired with the admin confirms the admin in its folder.
@@ -1474,6 +1500,7 @@ fn own_folders_own_devices_and_a_colleague() {
         Op::Confirm {
             folder: kims,
             member: admin_id,
+            seen: kim.seen(&entry),
         },
     );
     let done = admin.share(&entry, Op::Sync);
@@ -1495,6 +1522,7 @@ fn own_folders_own_devices_and_a_colleague() {
         Op::Confirm {
             folder: kims,
             member: laptop_id,
+            seen: kim.seen(&entry),
         },
     );
     assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
@@ -1548,6 +1576,7 @@ fn a_reader_checked_only_by_another_member_gets_the_new_epoch_through_it() {
         Op::Confirm {
             folder: ops_folder,
             member: laptop_id,
+            seen: admin.seen(&entry),
         },
     );
     let done = admin.share(
@@ -1569,6 +1598,7 @@ fn a_reader_checked_only_by_another_member_gets_the_new_epoch_through_it() {
         Op::Confirm {
             folder: ops_folder,
             member: kim_id,
+            seen: laptop.seen(&entry),
         },
     );
     assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
@@ -1646,6 +1676,7 @@ fn kims_folder(
         Op::Confirm {
             folder: kims,
             member: laptop_id,
+            seen: kim.seen(entry),
         },
     );
     assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
@@ -1755,6 +1786,7 @@ fn an_admin_by_code_gets_no_key_of_a_colleagues_folder_by_an_epoch_of_its_own() 
         Op::Confirm {
             folder: kims,
             member: admin_id,
+            seen: kim.seen(&entry),
         },
     );
     assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
@@ -1804,6 +1836,7 @@ fn a_revoked_device_does_not_come_back_by_an_epoch_of_its_own() {
             Op::Confirm {
                 folder: ops_folder,
                 member: m,
+                seen: admin.seen(&entry),
             },
         );
     }
@@ -1895,6 +1928,7 @@ fn a_revoked_device_does_not_come_back_by_an_epoch_of_its_own() {
         Op::Confirm {
             folder: ops_folder,
             member: laptop_id,
+            seen: admin.seen(&entry),
         },
     );
     assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
@@ -1939,6 +1973,7 @@ fn a_cached_key_is_dropped_once_its_wrapper_is_unpaired() {
         Op::Confirm {
             folder: ops_folder,
             member: laptop_id,
+            seen: admin.seen(&entry),
         },
     );
     put(&mut admin, &entry, ops_folder, "Uptime");
@@ -2076,6 +2111,7 @@ fn a_stale_decision_does_not_bring_a_revoked_device_back() {
         Op::Confirm {
             folder: kims,
             member: laptop_id,
+            seen: kim.seen(&entry),
         },
     );
     let state = kim.state(&entry);
@@ -2088,10 +2124,82 @@ fn a_stale_decision_does_not_bring_a_revoked_device_back() {
         Op::Confirm {
             folder: kims,
             member: laptop_id,
+            seen: kim.seen(&entry),
         },
     );
     assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
     assert!(kim.state(&entry).counts(&kims, &laptop_id));
+    let done = laptop.share(&entry, Op::Sync);
+    assert!(opened(&done).iter().any(|i| i.0 == "One"));
+}
+
+/// Review P29-6, L1: a click carries the log position of the library it was shown on. A
+/// management refresh that pulls a loss and an Unblock into the slot after the page was
+/// built does not let that click confirm: no key, a plain message, the notice stays. A click
+/// on a page that shows the loss works.
+#[test]
+fn a_click_on_a_page_older_than_a_loss_confirms_nothing() {
+    let (relay, entry, mut admin, mut laptop) = team();
+    let laptop_id = laptop.id(&entry);
+    let (mut kim, _kim_id, kims) = kims_folder(&relay, &entry, &mut admin, &mut laptop);
+    // The page shows the laptop with "Confirm device" (it lost access once already).
+    raw_act(&mut admin, &entry, Action::Block { member: laptop_id });
+    raw_act(&mut admin, &entry, Action::Unblock { member: laptop_id });
+    put(&mut kim, &entry, kims, "One");
+    let done = kim.share(&entry, Op::Sync);
+    let row = library(&done)
+        .new_devices
+        .iter()
+        .find(|d| d.folder == kims && d.member == laptop_id)
+        .expect("the laptop is listed");
+    assert!(row.can_confirm, "{row:?}");
+    let shown = library(&done).seq;
+    assert_eq!(shown, kim.seen(&entry));
+
+    // A new loss and Unblock reach Kim's slot through a management refresh only.
+    raw_act(&mut admin, &entry, Action::Block { member: laptop_id });
+    raw_act(&mut admin, &entry, Action::Unblock { member: laptop_id });
+    assert_eq!(kim.job(&entry, Job::Sync).error, None);
+    assert!(kim.seen(&entry) > shown);
+    let done = kim.share(
+        &entry,
+        Op::Confirm {
+            folder: kims,
+            member: laptop_id,
+            seen: shown,
+        },
+    );
+    assert_eq!(
+        done.notice,
+        Some((share::ShareError::NotConfirmed.message(), true)),
+        "{done:?}"
+    );
+    let state = kim.state(&entry);
+    let epoch = state.current_epoch(&kims).unwrap();
+    assert!(state.wrapped_key(&kims, epoch, &laptop_id).is_none());
+    assert!(!state.counts(&kims, &laptop_id));
+    assert!(listed(&done, kims, laptop_id), "the notice stays");
+
+    // A click on the page that shows the loss confirms it.
+    let seen = library(&done).seq;
+    let done = kim.share(
+        &entry,
+        Op::Confirm {
+            folder: kims,
+            member: laptop_id,
+            seen,
+        },
+    );
+    assert_eq!(
+        done.notice,
+        Some((
+            crate::i18n::tr("The device was confirmed and got the folder key.").to_owned(),
+            false
+        )),
+        "{done:?}"
+    );
+    assert!(kim.state(&entry).counts(&kims, &laptop_id));
+    assert!(!listed(&done, kims, laptop_id));
     let done = laptop.share(&entry, Op::Sync);
     assert!(opened(&done).iter().any(|i| i.0 == "One"));
 }

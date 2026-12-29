@@ -1714,8 +1714,10 @@ people's. The steps are in
   Every wrap is checked again on each state it is signed on (also after a
   `Stale` answer, when the log moved): the recipient is Active, reads the
   folder, is in the checked set, lost no read access there since the list
-  was made (for "Confirm device": since the state the page showed) and, in
-  a rekey or re-wrap, still counts. A recipient that fails gets nothing.
+  was made (for "Confirm device": since the log position the click carries,
+  that of the page the notice was shown on, so a loss a later refresh
+  brought in voids the click) and, in a rekey or re-wrap, still counts. A
+  recipient that fails gets nothing, and such a click says "Not confirmed".
 - **Objects and names.** XChaCha20-Poly1305 with a random 192-bit nonce per
   encryption and per-folder keys from HKDF-SHA-512; the associated data binds
   folder, object, version, epoch and writer, and the writer signs the whole

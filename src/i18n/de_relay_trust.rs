@@ -18,6 +18,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The device was confirmed and got the folder key.",
         "Das Gerät wurde bestätigt und hat den Ordnerschlüssel erhalten.",
     ),
+    (
+        "Not confirmed: the device's access changed in the meantime. Check it again.",
+        "Nicht bestätigt: Der Zugriff des Geräts hat sich inzwischen geändert. Prüfe es noch einmal.",
+    ),
     ("bound itself to its paired device", "hat sich an sein gekoppeltes Gerät gebunden"),
     (
         "New device with access: {who} ({trust})",

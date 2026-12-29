@@ -96,8 +96,14 @@ pub enum Op {
     },
     /// "Confirm device" on the "new device with access" notice: `member` (which this device
     /// must have checked itself: a paired Own/Trusted device) gets the current and older keys
-    /// of `folder` and of every subfolder where it reads and this device manages.
-    Confirm { folder: FolderId, member: MemberId },
+    /// of `folder` and of every subfolder where it reads and this device manages. `seen`: the
+    /// log position ([`Library::seq`]) of the library the notice was shown from; a member
+    /// that lost access at or after it is not confirmed by this click.
+    Confirm {
+        folder: FolderId,
+        member: MemberId,
+        seen: u64,
+    },
     /// Stores an object: new (`base: None`) or a new version of `(object, version)`.
     Put {
         folder: FolderId,
@@ -136,6 +142,9 @@ pub enum ShareError {
     Changed,
     /// "Confirm device" for a member this device did not check end to end itself.
     Unconfirmed,
+    /// "Confirm device" gave the member no key of the folder: its access changed after the
+    /// state the page showed (a loss, no longer checked, rights), or it holds none anyway.
+    NotConfirmed,
     /// This device's key of the folder's current epoch comes from a member it did not check
     /// (or it has none while it held an older one), and it does not manage the folder.
     UntrustedEpoch,
@@ -172,6 +181,7 @@ impl ShareError {
             ShareError::NoSharing => tr("This device is no active member with sharing at this relay.").to_owned(),
             ShareError::Changed => tr("It was changed by somebody else meanwhile and was not deleted; look at the new version first.").to_owned(),
             ShareError::Unconfirmed => tr("You did not check this device: pair with it (Remote access → Devices, with the 8-digit comparison) to confirm it.").to_owned(),
+            ShareError::NotConfirmed => tr("Not confirmed: the device's access changed in the meantime. Check it again.").to_owned(),
             ShareError::UntrustedEpoch => tr("The folder's current key comes from a device you did not check: it is not used. Somebody who manages the folder has to renew its key.").to_owned(),
         }
     }
@@ -268,6 +278,8 @@ pub struct Library {
     pub new_devices: Vec<NewDevice>,
     /// This device trusts nobody else yet: show the hint to pair devices.
     pub pair_hint: bool,
+    /// The log position (next sequence number) of the state this library was built from.
+    pub seq: u64,
 }
 
 /// What a finished job hands back (beside the slot).
@@ -315,9 +327,9 @@ struct Run<'a, 'b> {
     anchors: Arc<Anchors>,
     /// The trust set of the state with this head (computed again when the log moved).
     trust: Option<(patina_link::team::Hash, TrustSet)>,
-    /// The log position of the state the page showed when this job was asked for (the
-    /// verified state before this job's sync): a member a click confirms must have lost no
-    /// access at or after it.
+    /// The log position of the verified state before this job's sync: an upper bound for
+    /// the position a click names (`Op::Confirm::seen`; the slot may have moved past the
+    /// page through a management job, so the click's own position is the one that counts).
     base: u64,
 }
 
@@ -767,7 +779,10 @@ impl Run<'_, '_> {
     /// makes the member count there. A current wrap the member holds that does not count, or
     /// that is by a member this device did not check (it cannot be replaced), is answered
     /// with a new epoch that includes it.
-    fn confirm(&mut self, folder: FolderId, member: MemberId) -> Result<()> {
+    /// `seen`: the log position the page showed (never later than the state before this job,
+    /// `base`); a member that lost access at or after it is not confirmed by the click.
+    fn confirm(&mut self, folder: FolderId, member: MemberId, seen: u64) -> Result<()> {
+        let since = seen.min(self.base);
         let trust = self.trust();
         let me = self.me();
         if member == me || !trust.contains(&member) {
@@ -802,11 +817,11 @@ impl Run<'_, '_> {
             if !renew && self.key(&f, epoch).is_none() {
                 continue;
             }
-            // The click was based on the state the page showed (`base`): a member that lost
+            // The click was based on the state the page showed (`since`): a member that lost
             // access after it is not confirmed by it.
-            let to = To::Confirmed { since: self.base };
+            let to = To::Confirmed { since };
             if renew || foreign {
-                self.rekey(f, Some((member, self.base)))?;
+                self.rekey(f, Some((member, since)))?;
             } else if missing {
                 self.give_all(f, member, to)?;
             }
@@ -1091,6 +1106,7 @@ impl Run<'_, '_> {
             new_devices: new_devices(&state, &me, &trust, &|f| with_key.contains(f)),
             pair_hint: trust.only_me(),
             trust,
+            seq: state.next_seq(),
         }
     }
 
@@ -1185,8 +1201,22 @@ impl Run<'_, '_> {
                 self.tidy(folder)?;
                 done(tr("Rights changed.").to_owned())
             }
-            Op::Confirm { folder, member } => {
-                self.confirm(folder, member)?;
+            Op::Confirm {
+                folder,
+                member,
+                seen,
+            } => {
+                self.confirm(folder, member, seen)?;
+                // Said only when the member now holds a counting key of the folder's current
+                // epoch (the notice is gone); otherwise nothing confirmed it and it stays.
+                let state = self.state()?;
+                let holds = state.current_epoch(&folder).is_some_and(|e| {
+                    state.wrapped_key(&folder, e, &member).is_some()
+                        && state.counts(&folder, &member)
+                });
+                if !holds {
+                    return Err(ShareError::NotConfirmed);
+                }
                 done(tr("The device was confirmed and got the folder key.").to_owned())
             }
             Op::Put {
@@ -1252,7 +1282,7 @@ pub fn run(
         keys: work.keys.clone(),
         ..Done::default()
     };
-    // The state the page showed (the last verified one), before this job looks again.
+    // The last verified state, before this job looks again.
     let shown = slot.ledger.as_ref().map(|l| l.state().next_seq());
     let synced = ledger::sync(slot, link, ctx);
     if let Err(e) = synced {

@@ -69,6 +69,8 @@ fn page(new_devices: Vec<NewDevice>) -> share_page::State {
                 ],
                 items: Vec::new(),
                 admin: true,
+                // The log position the banners were made on: a click carries it.
+                seq: 7,
                 ..Library::default()
             }),
             conflicts: Default::default(),
@@ -183,7 +185,8 @@ fn confirming_asks_to_compare_out_of_band_and_sends_only_on_the_second_click() {
             "home".into(),
             Op::Confirm {
                 folder: OPS,
-                member: LAPTOP
+                member: LAPTOP,
+                seen: 7,
             }
         ))
     );

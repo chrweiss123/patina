@@ -582,9 +582,11 @@ the set and counts in the folder. A client
   did not check them), so a new epoch reaches every confirmed reader along the pairings;
 - checks each recipient again on every state a wrap is signed on (also after `Stale`): Active,
   `READ` there now, in its set, no loss of `READ` there at or after the log position the
-  recipient list was made on (for "Confirm device": the state the page showed, the verified
-  state before the job's sync) and, in a rekey or re-wrap, still counting; otherwise it appends
-  nothing for that recipient. (The log cannot check this: an entry is always signed on the head
+  recipient list was made on (for "Confirm device": the position the click carries, that of
+  the state the library page with the notice was built from, at most the verified state before
+  the job's sync) and, in a rekey or re-wrap, still counting; otherwise it appends
+  nothing for that recipient, and a "Confirm device" that leaves the member without a counting
+  key of the folder's current epoch reports it as not confirmed. (The log cannot check this: an entry is always signed on the head
   it follows, so it carries no trace of when the client decided.);
 - accepts a key only if itself or a member of its set wrapped it, that wrap counts (so the
   wrapper counted at the wrap and the epoch's starter when it started it) and the key matches

@@ -203,7 +203,16 @@ impl State {
                 if !self.may_confirm_device(&relay, &folder, &member) {
                     return None;
                 }
-                return Some(Request::Op(relay, Op::Confirm { folder, member }));
+                // The log position of the library the notice was shown from.
+                let seen = self.relay(&relay)?.library.as_ref()?.seq;
+                return Some(Request::Op(
+                    relay,
+                    Op::Confirm {
+                        folder,
+                        member,
+                        seen,
+                    },
+                ));
             }
             Msg::Do(Request::NotNow { relay, member }) => {
                 if self
