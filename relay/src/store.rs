@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 
 pub const STORE_FILE: &str = "store.json";
 const LOCK_FILE: &str = "store.lock";
+/// Held by `serve` for its whole run (see [`serve_lock`]).
+const SERVE_LOCK_FILE: &str = "serve.lock";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Invite {
@@ -59,6 +61,52 @@ pub struct Data {
     /// Missing in stores of older relays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admin_code: Option<String>,
+    /// When the admin code stops working (Unix seconds). A code without it (stores of 2.3
+    /// test builds) counts as expired.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_code_expires: Option<u64>,
+}
+
+impl Data {
+    /// The hash of the admin code while it is unused and not expired.
+    fn open_admin_code(&self, now: u64) -> Option<codes::Hash> {
+        if self.admin_code_expires.is_none_or(|until| now >= until) {
+            return None;
+        }
+        codes::parse_hex(self.admin_code.as_deref()?)
+    }
+}
+
+/// An admin code taken by [`Store::admin_code_take`]: it goes back into the store when this is
+/// dropped without [`TakenAdminCode::keep`] (the entry it was for was not written).
+pub struct TakenAdminCode<'a> {
+    store: &'a Store,
+    hash: String,
+    expires: u64,
+    kept: bool,
+}
+
+impl TakenAdminCode<'_> {
+    /// The code did its work: it stays used up.
+    pub fn keep(mut self) {
+        self.kept = true;
+    }
+}
+
+impl Drop for TakenAdminCode<'_> {
+    fn drop(&mut self) {
+        if self.kept {
+            return;
+        }
+        // Back only when no new code was issued meanwhile; a failure leaves it used up,
+        // which is the safe side (`patina-relay admin-code` issues a new one).
+        let _ = self.store.update(|data| {
+            if data.admin_code.is_none() {
+                data.admin_code = Some(self.hash.clone());
+                data.admin_code_expires = Some(self.expires);
+            }
+        });
+    }
 }
 
 pub fn now() -> u64 {
@@ -87,6 +135,27 @@ pub(crate) fn lock_dir(dir: &Path) -> Result<Locked, String> {
         .map_err(|e| format!("store lock: {e}"))?;
     file.lock().map_err(|e| format!("store lock: {e}"))?;
     Ok(Locked(file))
+}
+
+/// Held while `serve` runs; released when it ends (also on a crash: the kernel drops it).
+pub struct ServeLock(#[allow(dead_code, reason = "held only for its lock")] File);
+
+/// The lock `serve` holds for its whole run, so `restore` (and a second relay) can tell that
+/// a relay runs on the state folder `dir`. `None` when another process holds it.
+pub fn serve_lock(dir: &Path) -> Result<Option<ServeLock>, String> {
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(dir.join(SERVE_LOCK_FILE))
+        .map_err(|e| format!("serve lock: {e}"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(ServeLock(file))),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(format!("serve lock: {e}")),
+    }
 }
 
 /// Checks that an existing folder belongs to this user and has mode 0700.
@@ -214,47 +283,64 @@ impl Store {
         }
     }
 
-    /// Replaces store.json with `bytes` (a restore, under the lock the caller holds); they must
-    /// parse as a store.
-    pub(crate) fn replace_unlocked(&self, bytes: &[u8]) -> Result<(), String> {
-        let data: Data =
-            serde_json::from_slice(bytes).map_err(|e| format!("store.json in the backup: {e}"))?;
-        self.write_unlocked(&data)
+    /// A new one-time admin code (replacing an unused one) that works for the default 24
+    /// hours; returns the code to show once. Only its hash is stored.
+    pub fn new_admin_code(&self) -> Result<zeroize::Zeroizing<String>, String> {
+        self.new_admin_code_valid(crate::config::Admin::default().code_valid_secs)
     }
 
-    /// A new one-time admin code (replacing an unused one); returns the code to show once.
-    /// Only its hash is stored.
-    pub fn new_admin_code(&self) -> Result<zeroize::Zeroizing<String>, String> {
+    /// [`Store::new_admin_code`] with a code that works for `valid_secs` (`[admin]`).
+    pub fn new_admin_code_valid(
+        &self,
+        valid_secs: u64,
+    ) -> Result<zeroize::Zeroizing<String>, String> {
         let (code, hash) = codes::new_admin_code();
-        self.update(|data| data.admin_code = Some(codes::hex(&hash)))?;
+        let expires = now().saturating_add(valid_secs);
+        self.update(|data| {
+            data.admin_code = Some(codes::hex(&hash));
+            data.admin_code_expires = Some(expires);
+        })?;
         Ok(code)
     }
 
-    /// Whether an unused admin code exists.
+    /// Whether an unused admin code exists that has not expired.
     pub fn admin_code_open(&self) -> Result<bool, String> {
-        Ok(self.read()?.admin_code.is_some())
+        Ok(self.admin_code_until()?.is_some())
+    }
+
+    /// When the unused admin code stops working; `None` when there is none or it expired.
+    pub fn admin_code_until(&self) -> Result<Option<u64>, String> {
+        let data = self.read()?;
+        Ok(data.open_admin_code(now()).and(data.admin_code_expires))
     }
 
     /// Checks a typed admin code against the stored hash (constant time) and, when it
-    /// matches, consumes it (written durably before this returns `true`): a code works once.
-    /// `false` for a wrong, malformed or used code; the caller counts that as a failed attempt
-    /// in the brake.
-    pub fn admin_code_check_and_consume(&self, typed: &str) -> Result<bool, String> {
+    /// matches and has not expired, takes it out of the store (written durably before this
+    /// returns): a code works once, also when several requests race. The caller keeps it
+    /// ([`TakenAdminCode::keep`]) once the entry it was for is written; dropped instead, it
+    /// goes back. `None` for a wrong, malformed, expired or used code; the caller counts
+    /// that as a failed attempt in the brake.
+    pub fn admin_code_take(&self, typed: &str) -> Result<Option<TakenAdminCode<'_>>, String> {
         // A malformed code is compared against a hash all the same (no timing difference).
         let parsed = codes::admin_code_hash(typed);
         let valid = parsed.is_some();
         let hash = parsed.unwrap_or([0; codes::HASH_LEN]);
-        self.update(|data| {
-            let stored = data
-                .admin_code
-                .as_deref()
-                .and_then(codes::parse_hex::<{ codes::HASH_LEN }>);
+        let now = now();
+        // Built after the lock is released: its drop takes the lock again.
+        let taken = self.update(|data| {
+            let stored = data.open_admin_code(now);
             let found = codes::find(&hash, stored.iter().map(|h| (h, ()))).is_some() && valid;
-            if found {
-                data.admin_code = None;
+            if !found {
+                return None;
             }
-            found
-        })
+            Some((data.admin_code.take()?, data.admin_code_expires.take()?))
+        })?;
+        Ok(taken.map(|(hash, expires)| TakenAdminCode {
+            store: self,
+            hash,
+            expires,
+            kept: false,
+        }))
     }
 
     /// Read, change and write back under the lock; expired invitations are dropped on the way.
@@ -455,29 +541,87 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Whether `typed` is the open admin code; used up when it is.
+    fn use_code(store: &Store, typed: &str) -> bool {
+        store
+            .admin_code_take(typed)
+            .unwrap()
+            .map(|t| t.keep())
+            .is_some()
+    }
+
     #[test]
     fn an_admin_code_works_once_and_only_its_hash_is_stored() {
         let dir = temp();
         let store = Store::open(&dir).unwrap();
-        assert!(!store.admin_code_open().unwrap());
-        assert!(!store.admin_code_check_and_consume("anything").unwrap());
+        assert_eq!(store.admin_code_until().unwrap(), None);
+        assert!(!use_code(&store, "anything"));
         let first = store.new_admin_code().unwrap();
         // A new code replaces an unused one.
         let code = store.new_admin_code().unwrap();
-        assert!(!store.admin_code_check_and_consume(&first).unwrap());
+        assert!(!use_code(&store, &first));
         let text = fs::read_to_string(store.path()).unwrap();
         assert!(!text.contains(code.as_str()) && !text.contains(&code.replace('-', "")));
-        assert!(store.admin_code_open().unwrap());
-        assert!(!store.admin_code_check_and_consume("short").unwrap());
-        assert!(store
-            .admin_code_check_and_consume(&code.to_lowercase())
-            .unwrap());
+        let until = store.admin_code_until().unwrap().unwrap();
+        assert!(until > now() + 86_000 && until <= now() + 86_400);
+        assert!(!use_code(&store, "short"));
+        assert!(use_code(&store, &code.to_lowercase()));
         // Used: the second attempt fails, and the hash is gone from the file.
-        assert!(!store.admin_code_check_and_consume(&code).unwrap());
-        assert!(!store.admin_code_open().unwrap());
+        assert!(!use_code(&store, &code));
+        assert_eq!(store.admin_code_until().unwrap(), None);
         assert!(!fs::read_to_string(store.path())
             .unwrap()
             .contains("admin_code"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_admin_code_expires() {
+        let dir = temp();
+        let store = Store::open(&dir).unwrap();
+        let code = store.new_admin_code_valid(3600).unwrap();
+        store
+            .update(|d| d.admin_code_expires = Some(now() - 1))
+            .unwrap();
+        assert_eq!(store.admin_code_until().unwrap(), None);
+        assert!(!use_code(&store, &code));
+        // Without an expiry (a store of a 2.3 test build): expired as well.
+        let code = store.new_admin_code().unwrap();
+        store.update(|d| d.admin_code_expires = None).unwrap();
+        assert!(!use_code(&store, &code));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_taken_admin_code_comes_back_unless_kept() {
+        let dir = temp();
+        let store = Store::open(&dir).unwrap();
+        let code = store.new_admin_code().unwrap();
+        let until = store.admin_code_until().unwrap();
+        let taken = store.admin_code_take(&code).unwrap().unwrap();
+        // Taken: nobody else can use it meanwhile.
+        assert!(store.admin_code_take(&code).unwrap().is_none());
+        assert_eq!(store.admin_code_until().unwrap(), None);
+        // The entry failed: the code works again, with its old expiry.
+        drop(taken);
+        assert_eq!(store.admin_code_until().unwrap(), until);
+        // A code issued meanwhile is never overwritten by the one that comes back.
+        let taken = store.admin_code_take(&code).unwrap().unwrap();
+        let newer = store.new_admin_code().unwrap();
+        drop(taken);
+        assert!(!use_code(&store, &code));
+        assert!(use_code(&store, &newer));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_serve_lock_is_held_once() {
+        let dir = temp();
+        Store::open(&dir).unwrap();
+        let held = serve_lock(&dir).unwrap().expect("free");
+        assert!(serve_lock(&dir).unwrap().is_none());
+        drop(held);
+        assert!(serve_lock(&dir).unwrap().is_some());
         fs::remove_dir_all(dir).unwrap();
     }
 

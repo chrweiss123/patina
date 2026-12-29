@@ -1463,6 +1463,44 @@ fn a_relay_of_another_protocol_version_is_named_as_such() {
 }
 
 #[test]
+fn a_stranger_claiming_another_version_gets_an_identity_warning() {
+    // Someone in between with their own key answers like an older relay: the pin is checked
+    // before the version, so Patina warns about the identity instead of advising an update.
+    let older = |identity: &Identity, nonce: [u8; 32], exporter: &[u8]| {
+        let (hello, _) = patina_link::relay::relay_hello(identity.key(), &nonce, exporter).unwrap();
+        let RelayFrame::Hello {
+            challenge,
+            bound,
+            identity,
+            signature,
+            ..
+        } = hello
+        else {
+            panic!()
+        };
+        RelayFrame::Hello {
+            version: 1,
+            challenge,
+            bound,
+            identity,
+            signature,
+        }
+    };
+    let stranger = Identity::generate().unwrap();
+    let (port, server) = fake_relay(stranger, older);
+    let options = Options {
+        host: "127.0.0.1".into(),
+        port,
+        mode: Mode::Tls,
+        fingerprint: Identity::generate().unwrap().fingerprint(),
+        timeout: Duration::from_secs(5),
+    };
+    let err = Client::connect(&options).err().unwrap();
+    assert!(matches!(err, Error::Identity), "{err:?}");
+    server.join().unwrap();
+}
+
+#[test]
 fn team_requests_are_answered_with_their_id() {
     let relay = start("tls", "", "");
     let (mut a, _) = relay.joined(tls());

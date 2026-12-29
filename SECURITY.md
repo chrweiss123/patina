@@ -1695,8 +1695,11 @@ folders (that hands over the keys), and they pair with and confirm others. The s
   the remaining readers. Clients write only to an epoch started by a member
   they trust.
 - **Admin code.** 25 Crockford base32 characters (125 random bits), shown
-  once, used once; the relay stores only its SHA-384 hash and compares in
-  constant time. Wrong codes go through the brake of failed attempts.
+  once, used once (only by an entry the relay wrote), valid for 24 hours
+  (`[admin] code_valid_secs`); the relay stores only its SHA-384 hash and
+  expiry and compares in constant time. `init` prints none unless it runs on
+  a terminal, so no code reaches the journal; `restore` never brings one
+  back. Wrong codes go through the brake of failed attempts.
   Invitations made in Patina keep only the code's hash on the relay, like
   `patina-relay invite`.
 - **Limits.** Appends are rate limited per member (Admins a burst of 600,
@@ -1762,7 +1765,7 @@ folders (that hands over the keys), and they pair with and confirm others. The s
 - **Backups and restore.** A backup is checked against damage, not signed:
   `restore` verifies its team log against the identity key, but not
   `store.json` (invitations and access keys), so keep backups as safe as the
-  state folder. `restore` does not notice a running relay: stop it first.
+  state folder. `restore` refuses while a relay runs on the state folder.
 - **XChaCha subkey.** libcrux's XChaCha20-Poly1305 does not wipe the HChaCha
   subkey it derives on the stack (a library limitation).
 

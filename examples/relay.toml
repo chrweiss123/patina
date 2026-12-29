@@ -59,6 +59,11 @@ member_log_bytes_per_day = 4194304
 # SetFeatures, SetSettings (8 MiB, at least 98308).
 admin_log_reserve_bytes = 8388608
 
+[admin]
+# How long an admin code from `patina-relay admin-code` works, in seconds (24 hours; at most
+# 30 days). After that it is refused and a new one must be issued.
+code_valid_secs = 86400
+
 # Access keys listed by hand; `patina-relay key new <id>` prints a key for the device and its
 # entry here. The verifier is a hash of the key's public half, not a secret: this file grants
 # nobody access when it leaks. Keys from invitations (`patina-relay invite`) live in the state
