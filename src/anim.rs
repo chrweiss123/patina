@@ -138,6 +138,10 @@ pub enum Key {
     Docs,
     /// The card "Case file".
     Case,
+    /// The card "Timeline".
+    Timeline,
+    /// The card "Triage sets".
+    Triage,
     WhatsNew,
     SnippetCard,
     /// The card of watch mode.

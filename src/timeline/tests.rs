@@ -235,6 +235,7 @@ fn added_events_are_found_in_the_case_file() {
     }
     let found: Vec<bool> = events.iter().map(|event| in_case(&case, event)).collect();
     assert_eq!(found, [false, false, true, false, true, false]);
+    assert_eq!(in_case_all(&case, &events), found);
     // The entries hold what the events said.
     let block = &case.entries[1];
     assert_eq!(block.kind, CaseKind::Block);

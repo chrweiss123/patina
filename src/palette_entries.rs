@@ -187,6 +187,10 @@ pub enum Command {
     EvidenceLogs,
     /// Something to do with case files (see `case_app.rs`).
     Case(crate::case_card::Cmd),
+    /// The card "Timeline" (see `timeline_app.rs`).
+    Timeline,
+    /// The card "Triage sets" (see `triage_app.rs`).
+    Triage,
     /// A new tab with the profile of this name (the same as a choice in the menu at "+").
     NewTabWithProfile(String),
     /// Insert the snippet of this name into the focused pane (asks for placeholder values first;
@@ -709,6 +713,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     watch(snapshot, &mut entries);
     evidence_logs(&mut entries);
     case_entries(&mut entries);
+    soc_entries(&mut entries);
     profiles(snapshot, &mut entries);
     snippets(snapshot, &mut entries);
     plugin_commands(snapshot, &mut entries);
@@ -1070,6 +1075,23 @@ fn case_entries(out: &mut Vec<PaletteEntry>) {
             None,
             None,
             Command::Case(cmd),
+        ));
+    }
+}
+
+/// The SOC tools: the timeline of all panes and the triage sets, always.
+fn soc_entries(out: &mut Vec<PaletteEntry>) {
+    for (id, english, command) in [
+        ("soc:timeline", "Timeline of all panes…", Command::Timeline),
+        ("soc:triage", "Run a triage set…", Command::Triage),
+    ] {
+        out.push(bilingual_entry(
+            id.to_owned(),
+            Kind::Recording,
+            english,
+            None,
+            None,
+            command,
         ));
     }
 }

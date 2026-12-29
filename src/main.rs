@@ -249,6 +249,8 @@ mod theme;
 mod themefile;
 mod ticker;
 mod timeline;
+mod timeline_app;
+mod timeline_card;
 mod timestamp;
 mod tip;
 mod titlebar;
@@ -261,6 +263,8 @@ mod toolcheck;
 mod transfer;
 mod transfer_app;
 mod triage;
+mod triage_app;
+mod triage_card;
 mod tunnel_app;
 mod tunnel_list;
 mod tunnels;
@@ -980,6 +984,10 @@ struct Win {
     watch_card: Option<watch_card::State>,
     /// The open card "Case file", otherwise `None`.
     case_card: Option<case_card::State>,
+    /// The open card "Timeline", otherwise `None`.
+    timeline: Option<timeline_card::State>,
+    /// The open card "Triage sets" (with a set's run), otherwise `None`.
+    triage: Option<triage_card::State>,
     /// Transitions in flight (overlay appearance, tab hover and selection).
     anims: anim::Anims<anim::Key>,
     /// What the animations were last synchronised with (to spot what changed).
@@ -1369,6 +1377,8 @@ enum Message {
     Docs(ai::docs_card::Msg),
     /// The card "Case file" and its work in the background (see `case_app.rs`).
     Case(case_app::Event),
+    Timeline(timeline_app::Event),
+    Triage(triage_app::Event),
     /// The `user@host` pill of a pane was clicked: copy its host name.
     CopyPromptHost(PaneId),
     /// New window size.
@@ -4079,9 +4089,10 @@ impl App {
             Message::SearchKey(keyboard::Event::KeyReleased { .. }) => self.end_evidence_reveal(),
             Message::SearchKey(_) => {}
             Message::CommandFinished { pane, info } => {
+                let triage = self.triage_command_finished(pane, &info);
                 self.progress_ended(pane);
                 self.git_command_finished(pane);
-                let agent = self.agent_command_finished(pane, &info);
+                let agent = Task::batch([self.agent_command_finished(pane, &info), triage]);
                 self.rules.queue(rules_app::Queued::CommandEnd {
                     pane,
                     info: info.clone(),
@@ -4209,7 +4220,13 @@ impl App {
             Message::Table(message) => return self.table_message(message),
             Message::OutDiff(message) => return self.outdiff_message(message),
             Message::Docs(message) => return self.docs_message(message),
-            Message::Case(event) => return self.case_event(event),
+            Message::Case(event) => {
+                let task = self.case_event(event);
+                self.timeline_sync_case();
+                return task;
+            }
+            Message::Timeline(event) => return self.timeline_event(event),
+            Message::Triage(event) => return self.triage_event(event),
             Message::CopyPromptHost(id) => return self.copy_prompt_host(id),
             Message::WindowResized(size) => {
                 self.tmux_force_size();
@@ -6920,6 +6937,18 @@ impl App {
             layers.push(
                 case_card::view(card, self.case.as_ref(), appear(anim::Key::Case))
                     .map(|msg| Message::Case(case_app::Event::Ui(msg))),
+            );
+        }
+        if let Some(card) = &win.timeline {
+            layers.push(
+                timeline_card::view(card, appear(anim::Key::Timeline))
+                    .map(|msg| Message::Timeline(timeline_app::Event::Ui(msg))),
+            );
+        }
+        if let Some(card) = &win.triage {
+            layers.push(
+                triage_card::view(card, appear(anim::Key::Triage))
+                    .map(|msg| Message::Triage(triage_app::Event::Ui(msg))),
             );
         }
         // The settings dialog covers everything, the menu included.
@@ -10156,6 +10185,8 @@ impl App {
             }
             Command::EvidenceLogs => self.open_evidence_logs(),
             Command::Case(cmd) => self.case_command(cmd),
+            Command::Timeline => self.open_timeline(),
+            Command::Triage => self.open_triage(),
             Command::Broadcast(choice) => self.broadcast_choice(choice),
             Command::ToggleBroadcastPane => {
                 let id = self.focused().id;

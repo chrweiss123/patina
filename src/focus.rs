@@ -299,6 +299,10 @@ pub enum Scope {
     Watch,
     /// The card "Case file".
     Case,
+    /// The card "Timeline".
+    Timeline,
+    /// The card "Triage sets".
+    Triage,
 }
 
 /// What a control sends when it is activated or adjusted.

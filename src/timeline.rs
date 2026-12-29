@@ -362,21 +362,117 @@ pub fn draft(event: &Event, output: String) -> Draft {
     }
 }
 
-/// Whether `case` has `event` already: an entry of the same kind, time and title (a block's
-/// command) or text (a note), from the same pane.
-pub fn in_case(case: &Case, event: &Event) -> bool {
+/// What makes a case entry the same as an event: kind, time, pane, title and (a note) text.
+type CaseKey = (CaseKind, Option<Millis>, String, String, String);
+
+fn event_key(event: &Event) -> CaseKey {
     let (kind, title, text) = case_shape(event);
     let title = crate::cleantext::cut_bytes(&crate::cleantext::one_line(&title), case::MAX_TITLE)
         .to_owned();
-    let text = case::clean_text(&text).0;
-    let pane = case::stored_value(&event.pane);
-    case.entries.iter().any(|entry| {
-        entry.kind == kind
-            && entry.when == Some(event.at)
-            && entry.pane == pane
-            && entry.title == title
-            && (kind == CaseKind::Block || entry.text == text)
-    })
+    let text = if kind == CaseKind::Block {
+        String::new()
+    } else {
+        case::clean_text(&text).0
+    };
+    (
+        kind,
+        Some(event.at),
+        case::stored_value(&event.pane),
+        title,
+        text,
+    )
+}
+
+fn entry_key(entry: &case::Entry) -> CaseKey {
+    let text = if entry.kind == CaseKind::Block {
+        String::new()
+    } else {
+        entry.text.clone()
+    };
+    (
+        entry.kind,
+        entry.when,
+        entry.pane.clone(),
+        entry.title.clone(),
+        text,
+    )
+}
+
+/// Whether `case` has `event` already: an entry of the same kind, time and title (a block's
+/// command) or text (a note), from the same pane.
+#[cfg(test)]
+pub fn in_case(case: &Case, event: &Event) -> bool {
+    let key = event_key(event);
+    case.entries.iter().any(|entry| entry_key(entry) == key)
+}
+
+/// [`in_case`] for every event (one pass over the case).
+pub fn in_case_all(case: &Case, events: &[Event]) -> Vec<bool> {
+    let keys: std::collections::HashSet<CaseKey> = case.entries.iter().map(entry_key).collect();
+    events
+        .iter()
+        .map(|event| keys.contains(&event_key(event)))
+        .collect()
+}
+
+/// Why a typed export path cannot be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PathError {
+    Empty,
+    /// Not absolute and not under `~/`.
+    NotAbsolute,
+    /// A control character, a name starting with a dot, too long.
+    Invalid,
+    /// It does not end in the format's extension.
+    Extension,
+}
+
+impl PathError {
+    /// English text (the translation key).
+    pub fn message(self) -> &'static str {
+        match self {
+            PathError::Empty => "Type the path of the file.",
+            PathError::NotAbsolute => "The path must start with / or ~/.",
+            PathError::Invalid => "The path cannot be used.",
+            PathError::Extension => "The file name must end in the extension of the format.",
+        }
+    }
+}
+
+/// The file a typed path names for `format`: absolute or under `~/`, ending in the format's
+/// extension, a name that does not start with a dot.
+pub fn export_path(
+    typed: &str,
+    home: Option<&std::path::Path>,
+    format: Format,
+) -> Result<std::path::PathBuf, PathError> {
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return Err(PathError::Empty);
+    }
+    if typed.len() > crate::ai::docs::MAX_PATH || typed.chars().any(char::is_control) {
+        return Err(PathError::Invalid);
+    }
+    let path = match (typed.strip_prefix("~/"), home) {
+        (Some(rest), Some(home)) => home.join(rest),
+        (Some(_), None) => return Err(PathError::NotAbsolute),
+        (None, _) if typed.starts_with('/') => std::path::PathBuf::from(typed),
+        (None, _) => return Err(PathError::NotAbsolute),
+    };
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    if name.is_empty() || name.starts_with('.') {
+        return Err(PathError::Invalid);
+    }
+    if !name
+        .to_ascii_lowercase()
+        .ends_with(&format!(".{}", format.extension()))
+    {
+        return Err(PathError::Extension);
+    }
+    Ok(path)
 }
 
 /// The output of a logged command: its output lines, cut to `max` bytes (`true`: cut).
@@ -687,9 +783,6 @@ fn json<'a>(
     });
     serde_json::to_string_pretty(&value).unwrap_or_default() + "\n"
 }
-
-/// The label of an export's file name: "timeline".
-pub const FILE_LABEL: &str = "timeline";
 
 #[cfg(test)]
 mod tests;

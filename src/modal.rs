@@ -43,6 +43,10 @@ pub(crate) enum Modal {
     OutDiff,
     /// The card "Case file".
     Case,
+    /// The card "Timeline".
+    Timeline,
+    /// The card "Triage sets" (approval and run).
+    Triage,
     /// The card "Documentation from command blocks".
     Docs,
     /// The "Open hosts" dialog.
@@ -77,7 +81,7 @@ pub(crate) enum Modal {
 
 impl Modal {
     /// The order in which a pressed key looks for an open one (the first open one gets it).
-    pub(crate) const KEY_ORDER: [Modal; 29] = [
+    pub(crate) const KEY_ORDER: [Modal; 31] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -92,6 +96,8 @@ impl Modal {
         Modal::Table,
         Modal::OutDiff,
         Modal::Case,
+        Modal::Timeline,
+        Modal::Triage,
         Modal::Docs,
         Modal::HostDialog,
         Modal::SnippetCard,
@@ -111,7 +117,7 @@ impl Modal {
 
     /// The same for a key a text field captured: the fields of the picker and the pane choice
     /// come before click mode.
-    pub(crate) const FIELD_ORDER: [Modal; 29] = [
+    pub(crate) const FIELD_ORDER: [Modal; 31] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
@@ -126,6 +132,8 @@ impl Modal {
         Modal::Table,
         Modal::OutDiff,
         Modal::Case,
+        Modal::Timeline,
+        Modal::Triage,
         Modal::Docs,
         Modal::HostDialog,
         Modal::SnippetCard,
@@ -181,6 +189,8 @@ impl Modal {
             Modal::Table => anim::Key::Table,
             Modal::OutDiff => anim::Key::OutDiff,
             Modal::Case => anim::Key::Case,
+            Modal::Timeline => anim::Key::Timeline,
+            Modal::Triage => anim::Key::Triage,
             Modal::Docs => anim::Key::Docs,
             Modal::HostDialog => anim::Key::HostDialog,
             Modal::SnippetCard => anim::Key::SnippetCard,
@@ -219,6 +229,8 @@ impl App {
             Modal::Table => w.table.is_some(),
             Modal::OutDiff => w.outdiff.is_some(),
             Modal::Case => w.case_card.is_some(),
+            Modal::Timeline => w.timeline.is_some(),
+            Modal::Triage => w.triage.is_some(),
             Modal::Docs => w.docs.is_some(),
             Modal::HostDialog => w.host_dialog.is_some(),
             Modal::SnippetCard => w.snippet_card.is_some(),
@@ -329,6 +341,17 @@ impl App {
             // a question or closes it.
             Modal::Docs => self.docs_key(key, modifiers, captured),
             Modal::Case => self.case_key(key, modifiers),
+            // Its fields take the keys; Escape (which a text field captures) still closes it.
+            Modal::Timeline if captured => {
+                if escape {
+                    self.timeline_key(key, modifiers)
+                } else {
+                    Task::none()
+                }
+            }
+            Modal::Timeline => self.timeline_key(key, modifiers),
+            // Escape goes back, closes or stops a run; Ctrl+Enter runs an approved set.
+            Modal::Triage => self.triage_key(key, modifiers, captured),
             // Its fields take the keys; Escape (which a text field captures) still cancels.
             Modal::HostDialog if captured => {
                 if escape {

@@ -135,6 +135,10 @@ fn programs_that_run_others_or_change_things_are_refused() {
         ("ssh root@db-1.example.net", "ssh"),
         ("less /var/log/syslog", "less"),
         ("top", "top"),
+        ("tcpdump -w /tmp/x", "tcpdump"),
+        ("busctl call org.freedesktop.login1", "busctl"),
+        ("docker exec x id", "docker"),
+        ("openssl enc -out /tmp/x", "openssl"),
         ("vim /etc/hosts", "vim"),
     ] {
         assert_eq!(check(command), Err(Refusal::Runs(word.into())), "{command}");
@@ -169,6 +173,13 @@ fn programs_that_run_others_or_change_things_are_refused() {
         ("copy running-config startup-config", "copy"),
         ("reload", "reload"),
         ("hostnamectl set-hostname x", "hostnamectl"),
+        ("ss -tK dst 192.0.2.7", "ss"),
+        ("ss --kill", "ss"),
+        ("ip -batch /tmp/cmds", "ip"),
+        ("sort -o /etc/passwd /tmp/x", "sort"),
+        ("uniq /tmp/a /etc/hosts", "uniq"),
+        ("loginctl terminate-session 3", "loginctl"),
+        ("timedatectl set-time 10:00", "timedatectl"),
     ] {
         assert_eq!(
             check(command),

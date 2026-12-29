@@ -256,6 +256,34 @@ const RUNNERS: &[&str] = &[
     "top",
     "htop",
     "atop",
+    "tcpdump",
+    "tshark",
+    "busctl",
+    "dbus-send",
+    "gdbus",
+    "machinectl",
+    "docker",
+    "podman",
+    "kubectl",
+    "crictl",
+    "ctr",
+    "lxc",
+    "mysql",
+    "psql",
+    "sqlite3",
+    "redis-cli",
+    "mongo",
+    "mongosh",
+    "mail",
+    "mailx",
+    "sendmail",
+    "openssl",
+    "ssh-keygen",
+    "ssh-add",
+    "gpg",
+    "gpg2",
+    "xxd",
+    "virsh",
 ];
 
 /// Programs that change the system (or whose usual use does).
@@ -508,7 +536,21 @@ fn reading_form(name: &str, args: &[&str]) -> Result<(), ()> {
                 "-exec" | "-execdir" | "-ok" | "-okdir" | "-delete" | "-fls"
             ) || arg.starts_with("-fprint")
         }),
-        "ip" => !args.iter().any(|arg| IP_CHANGES.contains(arg)),
+        // `-batch FILE` runs the commands of a file.
+        "ip" => !args.iter().any(|arg| {
+            IP_CHANGES.contains(arg) || matches!(*arg, "-b" | "-batch" | "--batch" | "-force")
+        }),
+        // `-K` closes sockets.
+        "ss" => !args.iter().any(|arg| {
+            *arg == "--kill"
+                || (arg.starts_with('-') && !arg.starts_with("--") && arg.contains('K'))
+        }),
+        // `-o FILE` writes the result into a file.
+        "sort" => !args
+            .iter()
+            .any(|arg| arg.starts_with("-o") || arg.starts_with("--output")),
+        // A second file name is where it writes.
+        "uniq" => positional.len() <= 1,
         "iptables" | "ip6tables" | "iptables-legacy" | "iptables-nft" => {
             options(&["-L", "--list", "-S", "--list-rules"])
                 && args.iter().all(|arg| {

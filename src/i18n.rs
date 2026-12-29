@@ -111,10 +111,12 @@ mod de_table;
 mod de_tabs;
 mod de_terminal;
 mod de_time;
+mod de_timeline;
 mod de_tips;
 mod de_tmux;
 mod de_toolcheck;
 mod de_transfer;
+mod de_triage;
 mod de_trust;
 mod de_tunnels;
 mod de_updates;
@@ -124,7 +126,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 113] = [
+const TABLES: [&[(&str, &str)]; 115] = [
     de_layout::ENTRIES,
     de_forms::ENTRIES,
     de_store::ENTRIES,
@@ -238,6 +240,8 @@ const TABLES: [&[(&str, &str)]; 113] = [
     de_trust::ENTRIES,
     de_panels::ENTRIES,
     de_misc::ENTRIES,
+    de_timeline::ENTRIES,
+    de_triage::ENTRIES,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
