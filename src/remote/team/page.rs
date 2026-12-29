@@ -121,6 +121,8 @@ impl State {
         let act = |action: Action| relay.clone().map(|relay| Request::Act { relay, action });
         match msg {
             Msg::Open(name) => {
+                // A typed admin code belongs to the relay it was typed for: never sent elsewhere.
+                self.code = Zeroizing::default();
                 if self.open.as_ref() == Some(&name) {
                     self.open = None;
                     return None;
@@ -134,6 +136,9 @@ impl State {
             Msg::ShowActivate(open) => {
                 self.activate_open = open;
                 self.input_error = None;
+                if !open {
+                    self.code = Zeroizing::default();
+                }
             }
             Msg::Code(code) => self.code = code,
             Msg::Activate => {
@@ -174,7 +179,14 @@ impl State {
             Msg::Feature(member, bit, on) => {
                 let (_, snap) = self.snapshot()?;
                 let current = match member {
-                    Some(id) => snap.members.iter().find(|m| m.id == id)?.effective,
+                    // The stored override (or the default), also for blocked members, whose
+                    // effective features are none.
+                    Some(id) => snap
+                        .members
+                        .iter()
+                        .find(|m| m.id == id)?
+                        .features
+                        .unwrap_or(snap.settings.default_features),
                     None => snap.settings.default_features,
                 };
                 let bits = if on {
@@ -484,7 +496,8 @@ fn members<'a>(snap: &Snapshot, rows: &mut Vec<Element<'a, Message>>) {
             .spacing(dim::space_m())
             .align_y(Alignment::Center);
         if m.role != Role::Admin {
-            controls = controls.push(feature_switches(Some(id), m.effective));
+            let own = m.features.unwrap_or(snap.settings.default_features);
+            controls = controls.push(feature_switches(Some(id), own));
             if m.features.is_some() {
                 controls = controls.push(button_of(
                     tr("Default"),

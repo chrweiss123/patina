@@ -230,10 +230,7 @@ impl App {
     pub(crate) fn remote_paths_message(&mut self, msg: Msg) -> Task<Message> {
         match msg {
             Msg::Tick => return self.remote_paths_tick(),
-            Msg::Team(done) => {
-                self.remote_team_finished(done);
-                return Task::none();
-            }
+            Msg::Team(done) => return self.remote_team_finished(done),
             Msg::Added(Ok(relay)) => {
                 let state = &mut self.remote_paths;
                 let name = relay.name.clone();
@@ -576,20 +573,12 @@ impl App {
                 };
                 state.paths.remove_relay(&name);
                 changed = true;
-                state.team.forget(&name);
+                let cleanup = state.team.forget(&relay);
                 let store = Arc::clone(&state.store);
-                let team_keys = Arc::clone(&state.team.keys);
-                let team_cache = state.team.cache.clone();
                 Task::perform(
                     crate::updater::blocking(move || {
                         // The relay's management data goes with it (pins, storage key, cache).
-                        let _ = team_keys.delete(&relay.fingerprint);
-                        if let Some(dir) = team_cache {
-                            let _ = std::fs::remove_file(crate::remote::team::ledger::cache_path(
-                                &dir,
-                                &relay.fingerprint,
-                            ));
-                        }
+                        cleanup();
                         store
                             .delete(&relay.fingerprint)
                             .map(|()| {
