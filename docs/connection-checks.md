@@ -1,10 +1,12 @@
 # Connection checks
 
-Patina can look at the health of a server while you work on it: failed
-systemd units, the load, full file systems, the last reboot and pending
-updates. The result is a badge in the pane header (**Checks OK**,
-**Checks: 1 warning**, **Checks: 2 bad**); a click on it opens a card with
-each item as OK, Warning, Bad or Unknown.
+Patina can look at the health of a server or network device while you work
+on it: on Linux failed systemd units, the load, full file systems, the last
+reboot and pending updates; on switches and routers the interfaces, interface
+errors, uptime and version. The result is a badge in the pane header
+(**Checks OK**, **Checks: 1 warning**, **Checks: 2 bad**); a click on it
+opens a card with each item as OK, Warning, Bad or Unknown. Which devices
+Patina knows, and how to add your own, is in [Check profiles](check-profiles.md).
 
 ## Off unless you opt in
 
@@ -19,8 +21,10 @@ Nothing is checked until you name hosts or host lists. Settings →
   panes in the tabs of such a group, are checked.
 - **Check every**: 1 to 60 minutes (default 5). **Run now** in the card
   checks at once.
-- One switch per check (failed units, load, file systems, last reboot,
-  pending updates).
+- One switch per Linux check (failed units, load, file systems, last
+  reboot, pending updates). A switch goes by the check's key, so it applies
+  to every Linux profile (`linux`, `linux-debian`, `linux-rhel` and your own
+  `linux-…` ones).
 
 The keys in the configuration file are in `[checks]` (see
 [Configuration file](configuration.md)).
@@ -55,28 +59,39 @@ as for any ssh call. RemoteCommand needs OpenSSH 7.6 or newer.
 Host and user go to ssh as separate arguments, validated as for every host
 pane; no shell runs on this computer.
 
+## Which device it is
+
+Patina runs the probe commands of the [profiles](check-profiles.md#how-a-device-is-recognised)
+one by one and stops as soon as one profile is certain: a Linux server gets
+the probes of your own profiles, `cat /etc/version`, the VyOS probe and
+`cat /etc/os-release`, never the built-in `show` or `display` probes. When a probe is refused or gets no answer, Patina stops there:
+the badge says **Checks: unknown** and nothing else runs.
+
 ## Read-only, always
 
 - The commands come from check profiles only. Right before it runs, each
-  command must pass the profile's read-only rules and the
-  [live host](live-hosts.md) protection: a command the built-in list or your
-  own "Commands that need confirmation on live hosts" names is never run
-  (the card says so).
-- Whatever a profile allows (also one of your own), Patina itself runs only
-  commands it knows to read: `show …`, `display …`, `uname`, `uptime`, `df`,
-  `free`, `cat` of files under `/proc` and `/sys` and a few release files,
-  `systemctl` with reading verbs only, `apt list`, `dnf`/`yum` with `-C`,
-  `zypper --no-refresh` with listing verbs, `pacman -Qu` and similar. A pipe
-  may only lead to a filter (`include`, `exclude`, `count`, `grep`, `head` …).
-  Quotes, `;`, `&`, `>`, `<`, `` ` ``, `$(…)`, brackets and backslashes are
-  refused, and with them every way into a shell or a configuration mode.
+  command must pass three gates; a command one of them refuses is never sent
+  and the card says so:
+  1. Patina's own floor: one line of plain ASCII without any shell syntax
+     (no `;`, `|`, `&`, `$`, `<`, `>`, quotes, backticks, brackets, globs or
+     `#`), starting with a command the profiles may use.
+  2. The [command rule of the profiles](check-profiles.md#allowed-commands):
+     read-only commands with their allowed arguments, the same rule a
+     profile file is checked with when it is loaded.
+  3. The [live host](live-hosts.md) protection: a command the built-in list
+     or your own "Commands that need confirmation on live hosts" names is
+     never run.
 - Nothing is installed, written or configured on the server, and no
   configuration mode is entered. Pending updates are read from the package
   cache only: `apt list --upgradable` reads it, `dnf -C` uses it without a
   refresh. A check never refreshes the cache.
 - Each command has 10 seconds, a whole run 60 seconds; output beyond 64 KiB
-  counts as no answer. A pane runs one check at a time, and closing the pane
-  ends a running check.
+  counts as no answer. A pane runs one check at a time, at most four run in
+  all, and closing the pane ends a running check.
+- A check that was not run or got no answer shows as **Unknown** with the
+  reason, never as OK. Network devices often send no exit code, so ssh ends
+  with 255: their output counts only while the shared connection is still
+  there afterwards, and an empty one never.
 
 Output from the server is untrusted: control and invisible characters are
 removed and every text in the card is one line of limited length. In
@@ -85,13 +100,16 @@ other text.
 
 ## Devices without a profile
 
-When no profile knows the device, the card shows ⓘ with the reason and
-**Suggest support …**. That shows a prefilled GitHub issue (vendor, version,
-reason; no host name, address or user) for you to read. Only your click on
-**Open issue in browser** opens it in the browser; Patina sends nothing
-itself.
+When no profile knows the device, or not its software version, the card
+shows ⓘ with the reason and **Suggest support …**. That shows a prefilled
+GitHub issue (vendor, version, reason; no host name, address, serial number,
+user or output) for you to read. Only your click on **Open issue in
+browser** opens it in the browser; Patina sends nothing itself.
 
 ## Own profiles
 
 Profiles are data files. Your own go into the folder `check-profiles` beside
-the configuration file (`~/.config/patina/check-profiles/`).
+the configuration file (`~/.config/patina/check-profiles/`); see
+[Check profiles](check-profiles.md). Patina reads them once, before the first
+check runs; restart Patina after a change. Problems with a file show as a
+notice.

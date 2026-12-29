@@ -1,8 +1,8 @@
 # Check profiles
 
-The connection checks recognise a device and read the output of a few read-only commands.
-How they do that for one kind of device is a check profile: a small text file. Patina has
-profiles built in, and you can add your own or replace a built-in one.
+The [connection checks](connection-checks.md) recognise a device and read the output of a
+few read-only commands. How they do that for one kind of device is a check profile: a small
+text file. Patina has profiles built in, and you can add your own or replace a built-in one.
 
 ## Built-in profiles
 
@@ -30,9 +30,12 @@ Pending updates never refresh a package cache: they show what the host already k
 ## How a device is recognised
 
 Each profile names a probe command (such as `show version`) and a pattern for its output.
-Patina runs the probe commands in the order of the profiles and takes the first profile
-whose pattern matches. The version is read from the output and compared with the versions
-the profile supports. A device no profile recognises, or a version outside the range, shows
+Patina runs the probe commands one by one in the order of the profiles and takes the first
+profile whose pattern matches; it stops as soon as that is certain, so a Linux host never
+gets the `show` and `display` probes. A probe that is refused or gets no answer ends the
+detection (the badge says unknown). A check whose command was a probe uses the probe's
+output. The version is read from the output and compared with the versions the profile
+supports. A device no profile recognises, or a version outside the range, shows
 an ⓘ with the reason and a prepared GitHub issue "Support for <vendor> <version>". You see
 the issue before anything is sent; it holds no host names, addresses, serial numbers or
 command output.
@@ -47,8 +50,13 @@ Put files ending in `.toml` into the folder `check-profiles` next to the config 
 
 A file whose `id` is that of a built-in profile replaces it. Other profiles are tried before
 the built-in ones, in the order of their file names. At most 32 files of 64 KiB each are
-read. A file with a mistake is not used, or the check with the mistake is left out; the
-warning names the file and line.
+read, once, before the first check runs (restart Patina after a change). A file with a
+mistake is not used, or the check with the mistake is left out; the warning names the file
+and line.
+
+The checks of a profile whose id is `linux` or starts with `linux-` get a switch in the
+settings. A switch goes by the check's `key`: switched off, it is off in every profile with
+that key.
 
 ## The format
 
@@ -163,4 +171,6 @@ or line breaks), and it must start with one of:
 Words that change or act on a device are refused anywhere in a command: `configure`,
 `conf`, `edit`, `set`, `delete`, `commit`, `write`, `copy`, `request`, `reload`, `reboot`,
 `clear`, `reset`, `debug`, `install`, `upgrade`, `update`, `shell`, `start`, `ping` and
-more. The checks test every command again right before they run it.
+more. The checks test every command again right before they run it, together with
+Patina's own floor against shell syntax and the live host protection (see
+[Connection checks](connection-checks.md#read-only-always)).
