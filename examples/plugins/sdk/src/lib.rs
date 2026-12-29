@@ -165,6 +165,19 @@ pub struct Request {
     /// The host name of a host entry's `menu` call or of a `hover` call (API 4, never the user).
     #[serde(default)]
     pub host: Option<String>,
+    /// The button of a `card_action` call and what its card was made for (API 5).
+    #[serde(default)]
+    pub action: Option<String>,
+    #[serde(default)]
+    pub card: Option<CardContext>,
+}
+
+/// What a card was made for, in a `card_action` call (API 5).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct CardContext {
+    /// The host name of the `hover` call the card answered (lower case).
+    #[serde(default)]
+    pub host: String,
 }
 
 /// The local time zone (API 3).
@@ -341,6 +354,10 @@ pub enum Call<'a> {
     /// The pointer rests on this host name (API 4, right `hover.host`): answer with
     /// [`Response::card`] (or [`Response::empty`] for none). It makes no requests.
     Hover(&'a str),
+    /// The user clicked button `action` of the plugin's card for `host` (API 5, right
+    /// `hover.host`, see [`extend::Card::action`]). Answer as for a command; it may also open
+    /// one of the plugin's sidebars ([`Action::OpenPanel`]). It makes no requests.
+    CardAction { action: &'a str, host: &'a str },
     /// A call this crate does not know (a newer Patina): answer with [`Response::empty`].
     Other,
 }
@@ -368,6 +385,10 @@ impl Request {
             "panel" => Call::Panel(self.panel.as_deref().unwrap_or_default()),
             "menu" => Call::Menu(self.menu.as_deref().unwrap_or_default()),
             "hover" => Call::Hover(self.host.as_deref().unwrap_or_default()),
+            "card_action" => Call::CardAction {
+                action: self.action.as_deref().unwrap_or_default(),
+                host: self.card.as_ref().map_or("", |card| card.host.as_str()),
+            },
             _ => Call::Other,
         }
     }
@@ -424,7 +445,8 @@ impl Request {
         self.settings.get(key)?.as_bool()
     }
 
-    /// The entries of the list field `key` (empty: none, no such field, or another kind).
+    /// The entries of the list field `key`, or the chosen values of the multi-select `key`
+    /// (API 5) (empty: none, no such field, or another kind).
     pub fn setting_list(&self, key: &str) -> Vec<&str> {
         self.settings
             .get(key)
@@ -585,9 +607,16 @@ pub enum Action {
     /// Run one of the plugin's own palette commands, with that command's rights (only in
     /// answers to `panel` calls the user started: opening, a button, a row action, a submit).
     Command { id: String },
-    /// Show another of the plugin's sidebars (only in answers to `panel` calls).
+    /// Show another of the plugin's sidebars (only in answers to `panel` calls). API 5: also in
+    /// answers to the calls the user started: a command (palette or shortcut), a context menu
+    /// entry, a card's button. The id must be one of the manifest's `[[panel]]`s, else Patina
+    /// refuses the whole answer.
     #[serde(rename = "open_panel")]
     OpenPanel { id: String },
+    /// The line at the foot of the plugin's settings page, or `None` to take it away (API 5,
+    /// from any call that may show a notice). Patina keeps it while the plugin runs.
+    #[serde(rename = "settings_footer")]
+    SettingsFooter(Option<display::Footer>),
 }
 
 /// A request for Patina to make (API 2, right `network`): HTTPS to a server of the manifest's
@@ -1019,8 +1048,50 @@ mod tests {
             },
             Call::Menu(id) => Response::status(id, 5),
             Call::Hover(host) => Response::card(extend::Card::new(host).line("2 alarms")),
+            Call::CardAction { action, .. } => {
+                Response::empty().with_actions(vec![Action::OpenPanel {
+                    id: action.to_owned(),
+                }])
+            }
             Call::Status | Call::File(_) | Call::Other => Response::empty(),
         }
+    }
+
+    #[test]
+    fn card_actions_and_the_settings_footer_of_api_five() {
+        let click: Request = serde_json::from_str(
+            r#"{"api":5,"call":"card_action","action":"alarms","card":{"host":"web01"},"lang":"en"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            click.call(),
+            Call::CardAction {
+                action: "alarms",
+                host: "web01"
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(echo_command(&click)).unwrap(),
+            serde_json::json!({"actions": [{"open_panel": {"id": "alarms"}}]})
+        );
+        let footer = Response::empty().with_actions(vec![
+            Action::SettingsFooter(Some(
+                display::Footer::new("last fetch 12:00").color(panel::Color::Success),
+            )),
+            Action::SettingsFooter(None),
+        ]);
+        assert_eq!(
+            serde_json::to_value(footer).unwrap(),
+            serde_json::json!({"actions": [
+                {"settings_footer": {"text": "last fetch 12:00", "color": "success"}},
+                {"settings_footer": null}
+            ]})
+        );
+        let header = (0..10).fold(
+            display::Header::new("", display::Tone::Info),
+            |header, n| header.counter_v5(n, panel::Color::Orange),
+        );
+        assert_eq!(header.counters.len(), display::MAX_COUNTERS_V5);
     }
 
     #[test]

@@ -1536,6 +1536,19 @@ mod tests {
         assert_eq!(sdk::MAX_TIP_CHARS, display::MAX_TIP_CHARS);
         assert_eq!(sdk::MAX_NOTIFY_TITLE, display::MAX_NOTIFY_TITLE);
         assert_eq!(sdk::MAX_NOTIFY_BODY, display::MAX_NOTIFY_BODY);
+        // API 5: counters, the settings footer, the buttons of a card.
+        assert_eq!(sdk::MAX_COUNTERS_V5, display::MAX_COUNTERS_V5);
+        assert_eq!(sdk_display::MAX_COUNTERS_V5, display::MAX_COUNTERS_V5);
+        assert_eq!(sdk_display::MAX_COUNTERS, display::MAX_COUNTERS);
+        assert_eq!(sdk::MAX_SETTINGS_FOOTER, display::MAX_FOOTER_CHARS);
+        assert_eq!(
+            sdk::MAX_CARD_ACTIONS,
+            super::super::extend::MAX_CARD_ACTIONS
+        );
+        assert_eq!(
+            sdk::MAX_CARD_ACTION_LABEL,
+            super::super::extend::MAX_CARD_ACTION_LABEL
+        );
         assert_eq!(
             crate::plugin_display::ITEM_CHARS,
             48,

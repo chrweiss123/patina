@@ -73,6 +73,14 @@ pub const MAX_TIP_CHARS: usize = 300;
 /// The longest title and body of a desktop notification, in characters (API 3).
 pub const MAX_NOTIFY_TITLE: usize = 60;
 pub const MAX_NOTIFY_BODY: usize = 200;
+/// The most counters of a header element of a plugin of API 5 (API 4: 4).
+pub const MAX_COUNTERS_V5: usize = 8;
+/// The longest line at the foot of a plugin's settings page, in characters (API 5).
+pub const MAX_SETTINGS_FOOTER: usize = 200;
+/// The most buttons of a card on a host name (API 5), and the longest label shown, in
+/// characters.
+pub const MAX_CARD_ACTIONS: usize = 4;
+pub const MAX_CARD_ACTION_LABEL: usize = 24;
 /// The shortest interval of a timer, in seconds (API 3); the manifest's `timer_min_interval` may
 /// ask for a longer one.
 pub const MIN_TIMER_SECS: u32 = 1;
