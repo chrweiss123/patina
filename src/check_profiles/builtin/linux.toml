@@ -1,0 +1,48 @@
+# Any other Linux: start-of-day checks without pending updates (the package manager is not
+# known). Tried after the profiles of the distributions.
+id = "linux"
+vendor = "Linux"
+probe = "cat /etc/os-release"
+detect = '^ID="?[A-Za-z0-9._-]+'
+version = '^VERSION_ID="?(?P<version>[0-9][0-9.]*)'
+
+[[check]]
+key = "failed-units"
+label = "Failed units"
+command = "systemctl --failed --no-legend --plain --no-pager"
+rule = "count"
+pattern = '^(?P<name>\S+\.(service|socket|mount|timer|path|target|device|scope|slice|swap|automount))\s'
+bad = 1
+
+[[check]]
+key = "load"
+label = "Load per CPU"
+command = "cat /proc/loadavg /proc/cpuinfo"
+rule = "value"
+# The 15-minute average, divided by the number of processors.
+pattern = '^[0-9.]+ [0-9.]+ (?P<value>[0-9.]+) [0-9]+/[0-9]+ [0-9]+$'
+per = '^processor\s*:'
+detail = "{value} per CPU"
+warn = 1.0
+bad = 2.0
+
+[[check]]
+key = "filesystems"
+label = "File systems"
+command = "df -P -l -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs"
+rule = "each"
+pattern = '^\S+\s+[0-9]+\s+[0-9]+\s+[0-9]+\s+(?P<value>[0-9]+)%\s+(?P<name>/.*)$'
+detail = "{name}: {value} %"
+warn = 85
+bad = 95
+
+[[check]]
+key = "last-reboot"
+label = "Last reboot"
+command = "cat /proc/uptime"
+rule = "value"
+pattern = '^(?P<value>[0-9]+(\.[0-9]+)?) [0-9.]+$'
+scale = 86400
+lower = true
+detail = "{value} days ago"
+warn = 1

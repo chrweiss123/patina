@@ -1,0 +1,44 @@
+# Cisco NX-OS (Nexus).
+id = "cisco-nxos"
+vendor = "Cisco NX-OS"
+probe = "show version"
+detect = '^Cisco Nexus Operating System \(NX-OS\) Software'
+version = '^\s*(NXOS|system):\s+version (?P<version>\S+)'
+min_version = "6.0"
+max_version = "10"
+
+[[check]]
+key = "interfaces"
+label = "Interfaces"
+command = "show interface brief"
+rule = "count"
+# Down for any reason but "Administratively down".
+pattern = '^(?P<name>(Eth|Po)\S+)\s+\S+\s+eth\s+\S+\s+down\s+([^A\s]|A[^d])'
+expect = '^Ethernet\s+VLAN\s+Type'
+
+[[check]]
+key = "interface-errors"
+label = "Interface errors"
+command = "show interface counters errors"
+rule = "each"
+# Each port line names a block; all its counters (in every table) are added.
+block = '^(?P<name>(Eth|Po|mgmt)[0-9]\S*)\s'
+pattern = '\s(?P<value>[0-9]+)\b'
+detail = "{name}: {value} errors"
+warn = 100
+bad = 10000
+
+[[check]]
+key = "uptime"
+label = "Uptime"
+command = "show version"
+rule = "info"
+pattern = '^Kernel uptime is (?P<value>.+)$'
+warn_match = '^0 day'
+
+[[check]]
+key = "version"
+label = "Version"
+command = "show version"
+rule = "info"
+pattern = '^\s*(NXOS|system):\s+version (?P<value>\S+)'

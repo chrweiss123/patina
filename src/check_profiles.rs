@@ -1,270 +1,555 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Connection check profiles: STAND-IN of the profile engine (the real one, with data files,
-//! vendor detection and output parsing, replaces this file). It holds exactly the items of the
-//! contract between the framework (`checks.rs`, `checks_app.rs`) and the engine, and one small
-//! built-in Linux profile, so the framework can be built and tested on its own.
+//! Check profiles: how the connection checks recognise a device and read the output of their
+//! read-only commands (see docs/check-profiles.md).
+//!
+//! A profile is a small TOML file (`format.rs`): an id and vendor, a probe command with a
+//! pattern that recognises the device and captures its software version, the versions it
+//! supports, and its checks (a read-only command and a rule that reads the output, `rules.rs`).
+//! Built-in profiles are compiled in; files in `check-profiles/` next to the config file add
+//! profiles or replace built-in ones with the same id.
+//!
+//! This module only reads text: it runs nothing. The runner asks for the probe commands, runs
+//! them, lets [`Profiles::detect`] pick a profile, runs the commands of the enabled checks and
+//! hands the outputs to [`Profiles::evaluate`]. Every command a profile names passed
+//! [`validate_command`] when the profile was loaded; the runner checks it again before it runs
+//! it.
+//!
+//! Trust: user profile files and device output are untrusted (sizes are bounded before
+//! anything is read or allocated, patterns run on a linear engine with limits, nothing panics);
+//! [`enhancement_issue`] puts no host data into what may leave the machine.
 
-/// How a checked item stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+mod command;
+mod format;
+mod issue;
+mod matcher;
+mod rules;
+#[cfg(test)]
+mod tests;
+
+use std::path::{Path, PathBuf};
+
+use crate::i18n::{fill, tr};
+
+pub use command::validate_command;
+pub use issue::enhancement_issue;
+
+use format::Profile;
+
+/// Largest profile file that is read, in bytes.
+pub const MAX_FILE_BYTES: u64 = 64 << 10;
+/// Most user profile files that are read.
+pub const MAX_USER_FILES: usize = 32;
+/// Longest probe output that detection reads, in bytes.
+const MAX_PROBE_BYTES: usize = 64 << 10;
+
+/// The result of one check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Status {
     Ok,
     Warn,
     Bad,
+    /// The output could not be read (no answer, an error, an output not understood).
     Unknown,
 }
 
-/// One checked item.
-#[derive(Clone, Debug, PartialEq, Eq)]
+impl Status {
+    /// How much attention it needs: Ok < Unknown < Warn < Bad.
+    pub fn rank(self) -> u8 {
+        match self {
+            Status::Ok => 0,
+            Status::Unknown => 1,
+            Status::Warn => 2,
+            Status::Bad => 3,
+        }
+    }
+}
+
+/// One line of a report.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Item {
+    /// The check's key (stable, for settings).
     pub key: String,
+    /// The check's label, translated for the built-in ones.
     pub label: String,
     pub status: Status,
+    /// What was found, one line, cut.
     pub detail: String,
 }
 
-/// A device no profile supports.
+/// Why a device is not supported.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unsupported {
+    /// The vendor, when a profile or the probe output named one Patina knows.
     pub vendor: Option<String>,
+    /// The software version, when it was recognised (cleaned, see `issue::clean_version`).
     pub version: Option<String>,
+    /// A sentence for the user.
     pub reason: String,
 }
 
-/// The result of one run.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The result of all checks of one device.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Report {
     pub profile: String,
     pub vendor: String,
+    /// The software version, when the probe output was among the outputs.
     pub version: Option<String>,
     pub items: Vec<Item>,
     pub unsupported: Option<Unsupported>,
 }
 
-/// What one command gave.
+impl Report {
+    /// The status that needs the most attention (`Ok` for no items).
+    pub fn status(&self) -> Status {
+        self.items
+            .iter()
+            .map(|item| item.status)
+            .max_by_key(|status| status.rank())
+            .unwrap_or(Status::Ok)
+    }
+}
+
+/// What a command gave.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CommandOutput {
     pub stdout: String,
+    /// The exit code; `None` when the device sent none (many network devices).
     pub exit: Option<i32>,
     pub timed_out: bool,
 }
 
-/// What the probe found.
+/// What [`Profiles::detect`] found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Detected {
     Profile { id: String, version: Option<String> },
     Unsupported(Unsupported),
 }
 
-/// The loaded profiles.
-#[derive(Debug)]
-pub struct Profiles {
-    _private: (),
-}
-
-const PROBE: &str = "uname -s";
-const CHECKS: [(&str, &str, &str); 5] = [
+/// The built-in profiles, in the order they are tried: the probes that cost least on the
+/// devices that do not answer them come first, and a more specific profile before a general
+/// one with the same probe.
+const BUILT_IN: &[(&str, &str)] = &[
     (
-        "failed_units",
-        "Failed systemd units",
-        "systemctl --failed --no-legend --plain",
+        "unifi-switch",
+        include_str!("check_profiles/builtin/unifi-switch.toml"),
     ),
-    ("load", "Load", "cat /proc/loadavg"),
-    ("filesystems", "Full file systems", "df -P"),
-    ("last_reboot", "Last reboot", "cat /proc/uptime"),
-    ("updates", "Pending updates", "apt list --upgradable"),
+    ("vyos", include_str!("check_profiles/builtin/vyos.toml")),
+    (
+        "unifi-gateway",
+        include_str!("check_profiles/builtin/unifi-gateway.toml"),
+    ),
+    (
+        "linux-debian",
+        include_str!("check_profiles/builtin/linux-debian.toml"),
+    ),
+    (
+        "linux-rhel",
+        include_str!("check_profiles/builtin/linux-rhel.toml"),
+    ),
+    ("linux", include_str!("check_profiles/builtin/linux.toml")),
+    ("junos", include_str!("check_profiles/builtin/junos.toml")),
+    (
+        "cisco-nxos",
+        include_str!("check_profiles/builtin/cisco-nxos.toml"),
+    ),
+    (
+        "cisco-ios",
+        include_str!("check_profiles/builtin/cisco-ios.toml"),
+    ),
+    (
+        "aruba-cx",
+        include_str!("check_profiles/builtin/aruba-cx.toml"),
+    ),
+    (
+        "aruba-aoss",
+        include_str!("check_profiles/builtin/aruba-aoss.toml"),
+    ),
+    (
+        "hpe-comware",
+        include_str!("check_profiles/builtin/hpe-comware.toml"),
+    ),
 ];
 
+/// The labels and detail templates of the built-in profiles: shown translated. (A user
+/// profile's own texts are shown as written.)
+const BUILT_IN_TEXTS: &[&str] = &[
+    "Interfaces",
+    "Interface errors",
+    "Uptime",
+    "Version",
+    "Failed units",
+    "Load per CPU",
+    "File systems",
+    "Last reboot",
+    "Pending updates",
+    "{value} per CPU",
+    "{value} days ago",
+    "{name}: {value} %",
+    "{name}: {value} errors",
+];
+
+/// A text of a profile as it is shown: translated when it is one of the built-in ones.
+fn shown(text: &str) -> String {
+    BUILT_IN_TEXTS
+        .iter()
+        .find(|known| **known == text)
+        .map_or_else(|| text.to_owned(), |known| tr(known).to_owned())
+}
+
+/// The folder of the user's profiles: `check-profiles/` next to the config file.
+pub fn user_dir(config_file: &Path) -> PathBuf {
+    config_file.with_file_name("check-profiles")
+}
+
+/// The loaded profiles, in the order detection tries them.
+#[derive(Clone, Debug)]
+pub struct Profiles {
+    list: Vec<Profile>,
+}
+
 impl Profiles {
-    /// The built-in profiles and those of `user_dir`, with warnings about files left out.
-    pub fn load(_user_dir: Option<&std::path::Path>) -> (Profiles, Vec<String>) {
-        (Profiles { _private: () }, Vec::new())
-    }
-
-    /// Read-only commands that identify the device.
-    pub fn probe_commands(&self) -> Vec<String> {
-        vec![PROBE.to_owned()]
-    }
-
-    /// The profile of the device the probe answers come from.
-    pub fn detect(&self, probe: &[(String, CommandOutput)]) -> Detected {
-        let answer = probe
+    /// The built-in profiles and those in `user_dir` (`*.toml`; a file whose id is that of a
+    /// built-in profile replaces it in its place, new profiles are tried first, in the order of
+    /// their file names). The warnings name the file and what was left out.
+    pub fn load(user_dir: Option<&Path>) -> (Profiles, Vec<String>) {
+        let mut warnings = Vec::new();
+        let mut list: Vec<Profile> = BUILT_IN
             .iter()
-            .find(|(command, _)| command == PROBE)
-            .map(|(_, output)| output.stdout.trim());
-        match answer {
-            Some("Linux") => Detected::Profile {
-                id: "linux".to_owned(),
-                version: None,
-            },
-            other => Detected::Unsupported(Unsupported {
-                vendor: other.filter(|text| !text.is_empty()).map(str::to_owned),
-                version: None,
-                reason: "No profile knows this device.".to_owned(),
-            }),
-        }
-    }
-
-    /// `(key, label)` of the checks of profile `id`.
-    pub fn checks(&self, id: &str) -> Vec<(String, String)> {
-        if id != "linux" {
-            return Vec::new();
-        }
-        CHECKS
-            .iter()
-            .map(|(key, label, _)| ((*key).to_owned(), (*label).to_owned()))
-            .collect()
-    }
-
-    /// The commands of the enabled checks of profile `id`.
-    pub fn commands(&self, id: &str, enabled: &dyn Fn(&str) -> bool) -> Vec<String> {
-        if id != "linux" {
-            return Vec::new();
-        }
-        CHECKS
-            .iter()
-            .filter(|(key, _, _)| enabled(key))
-            .map(|(_, _, command)| (*command).to_owned())
-            .collect()
-    }
-
-    /// The items of profile `id` from the outputs of its commands.
-    pub fn evaluate(&self, id: &str, outputs: &[(String, CommandOutput)]) -> Report {
-        let items = CHECKS
-            .iter()
-            .filter_map(|(key, label, command)| {
-                let (_, output) = outputs.iter().find(|(run, _)| run == command)?;
-                let (status, detail) = if output.timed_out || output.exit.is_none() {
-                    (Status::Unknown, "no answer".to_owned())
-                } else {
-                    evaluate_one(key, output)
-                };
-                Some(Item {
-                    key: (*key).to_owned(),
-                    label: (*label).to_owned(),
-                    status,
-                    detail,
-                })
+            .filter_map(|(name, text)| match format::parse(text) {
+                Ok((profile, _)) => Some(profile),
+                Err(err) => {
+                    // Tested; it cannot happen in a release.
+                    warnings.push(format!("{name}: {err}"));
+                    None
+                }
             })
             .collect();
+        let mut added: Vec<Profile> = Vec::new();
+        if let Some(dir) = user_dir {
+            for (name, path) in user_files(dir, &mut warnings) {
+                let shown_name = format!("check-profiles/{name}");
+                let text = match crate::config::read_bounded(&path, MAX_FILE_BYTES) {
+                    Ok(Some(text)) => text,
+                    Ok(None) => continue,
+                    Err(err) => {
+                        warnings.push(fill(
+                            tr("{file}: cannot be read: {error}"),
+                            &[
+                                ("file", &shown_name),
+                                (
+                                    "error",
+                                    &crate::cleantext::one_line_max(&err.to_string(), 120),
+                                ),
+                            ],
+                        ));
+                        continue;
+                    }
+                };
+                let profile = match format::parse(&text) {
+                    Ok((profile, problems)) => {
+                        warnings.extend(
+                            problems
+                                .into_iter()
+                                .map(|problem| format!("{shown_name}: {problem}")),
+                        );
+                        profile
+                    }
+                    Err(err) => {
+                        warnings.push(fill(
+                            tr("{file}: the profile is not used: {problem}"),
+                            &[("file", &shown_name), ("problem", &err)],
+                        ));
+                        continue;
+                    }
+                };
+                if added.iter().any(|p| p.id == profile.id) {
+                    warnings.push(fill(
+                        tr("{file}: another file already has the id “{id}”; this one is not used."),
+                        &[("file", &shown_name), ("id", &profile.id)],
+                    ));
+                } else if let Some(slot) = list.iter_mut().find(|p| p.id == profile.id) {
+                    *slot = profile.clone();
+                    added.push(profile);
+                } else {
+                    added.push(profile);
+                }
+            }
+        }
+        let built_in_ids: Vec<&str> = list.iter().map(|p| p.id.as_str()).collect();
+        let mut ordered: Vec<Profile> = added
+            .iter()
+            .filter(|p| !built_in_ids.contains(&p.id.as_str()))
+            .cloned()
+            .collect();
+        ordered.extend(list);
+        (Profiles { list: ordered }, warnings)
+    }
+
+    fn get(&self, id: &str) -> Option<&Profile> {
+        self.list.iter().find(|p| p.id == id)
+    }
+
+    /// The ids of the profiles, in the order detection tries them.
+    pub fn ids(&self) -> Vec<String> {
+        self.list.iter().map(|p| p.id.clone()).collect()
+    }
+
+    /// The read-only commands that identify a device, in the order of the profiles. Run them
+    /// in this order and call [`Profiles::detect`] with the outputs so far after each: once it
+    /// gives a profile, the rest need not run.
+    pub fn probe_commands(&self) -> Vec<String> {
+        let mut commands: Vec<String> = Vec::new();
+        for profile in &self.list {
+            if !commands.contains(&profile.probe) {
+                commands.push(profile.probe.clone());
+            }
+        }
+        commands
+    }
+
+    /// The profile of the device whose probe outputs are `probe` (command, output). The
+    /// profiles are tried in order; a profile whose probe is not among the outputs stops the
+    /// search (an earlier profile must not lose against a later one only because its probe
+    /// did not run yet), so with the outputs of the first probes it gives a profile only when
+    /// that is certain. A profile that recognises the device but not a supported version gives
+    /// `Unsupported` with the vendor and version.
+    pub fn detect(&self, probe: &[(String, CommandOutput)]) -> Detected {
+        for profile in &self.list {
+            let Some((_, output)) = probe.iter().find(|(command, _)| *command == profile.probe)
+            else {
+                return Detected::Unsupported(Unsupported {
+                    vendor: None,
+                    version: None,
+                    reason: tr("Not all probe commands were run.").to_owned(),
+                });
+            };
+            if output.timed_out {
+                continue;
+            }
+            let lines = rules::lines(crate::cleantext::cut_bytes(&output.stdout, MAX_PROBE_BYTES));
+            let Ok(detect) = matcher::compile(&profile.detect) else {
+                continue;
+            };
+            let budget = matcher::Budget::new(matcher::OUTPUT_BUDGET);
+            if !matches_some_line(&detect, &lines, &budget) {
+                continue;
+            }
+            let version = version_of(profile, &lines);
+            if profile.has_range() {
+                let reason = match version.as_deref().map(|v| (v, format::parse_version(v))) {
+                    Some((_, Some(parts))) if profile.supports(&parts) => None,
+                    Some((version, _)) => Some(fill(
+                        tr("{vendor} {version} is not among the versions the profile “{id}” supports ({range})."),
+                        &[
+                            ("vendor", &profile.vendor),
+                            ("version", version),
+                            ("id", &profile.id),
+                            ("range", &profile.range_text),
+                        ],
+                    )),
+                    None => Some(fill(
+                        tr("The software version of this {vendor} device was not recognised."),
+                        &[("vendor", &profile.vendor)],
+                    )),
+                };
+                if let Some(reason) = reason {
+                    return Detected::Unsupported(Unsupported {
+                        vendor: Some(profile.vendor.clone()),
+                        version,
+                        reason,
+                    });
+                }
+            }
+            return Detected::Profile {
+                id: profile.id.clone(),
+                version,
+            };
+        }
+        let answered: Vec<&str> = probe
+            .iter()
+            .filter(|(_, output)| !output.timed_out && !output.stdout.trim().is_empty())
+            .map(|(_, output)| crate::cleantext::cut_bytes(&output.stdout, MAX_PROBE_BYTES))
+            .collect();
+        if answered.is_empty() {
+            return Detected::Unsupported(Unsupported {
+                vendor: None,
+                version: None,
+                reason: tr("The device did not answer the probe commands.").to_owned(),
+            });
+        }
+        let vendor = answered.iter().find_map(|text| issue::guess_vendor(text));
+        let version = vendor.and_then(|_| answered.iter().find_map(|text| guess_version(text)));
+        Detected::Unsupported(Unsupported {
+            vendor: vendor.map(str::to_owned),
+            version,
+            reason: tr("No check profile recognises this device.").to_owned(),
+        })
+    }
+
+    /// The checks of profile `id`: (key, label), for the settings.
+    pub fn checks(&self, id: &str) -> Vec<(String, String)> {
+        self.get(id)
+            .map(|profile| {
+                profile
+                    .checks
+                    .iter()
+                    .map(|check| (check.key.clone(), shown(&check.label)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The commands of the checks of profile `id` whose key `enabled` accepts, each once.
+    pub fn commands(&self, id: &str, enabled: &dyn Fn(&str) -> bool) -> Vec<String> {
+        let mut commands: Vec<String> = Vec::new();
+        for check in self.get(id).into_iter().flat_map(|p| &p.checks) {
+            if enabled(&check.key) && !commands.contains(&check.command) {
+                commands.push(check.command.clone());
+            }
+        }
+        commands
+    }
+
+    /// The report of profile `id` from the outputs of its commands (command, output). A check
+    /// whose command is not among the outputs (it was not enabled) is left out.
+    pub fn evaluate(&self, id: &str, outputs: &[(String, CommandOutput)]) -> Report {
+        let Some(profile) = self.get(id) else {
+            return Report {
+                profile: id.to_owned(),
+                vendor: String::new(),
+                version: None,
+                items: Vec::new(),
+                unsupported: Some(Unsupported {
+                    vendor: None,
+                    version: None,
+                    reason: tr("This check profile does not exist (any more).").to_owned(),
+                }),
+            };
+        };
+        let output_of = |command: &str| {
+            outputs
+                .iter()
+                .find(|(c, _)| c == command)
+                .map(|(_, output)| output)
+        };
+        let items = profile
+            .checks
+            .iter()
+            .filter_map(|check| {
+                output_of(&check.command).map(|output| rules::evaluate(check, output))
+            })
+            .collect();
+        let version = output_of(&profile.probe)
+            .filter(|output| !output.timed_out)
+            .and_then(|output| {
+                version_of(
+                    profile,
+                    &rules::lines(crate::cleantext::cut_bytes(&output.stdout, MAX_PROBE_BYTES)),
+                )
+            });
         Report {
-            profile: id.to_owned(),
-            vendor: "Linux".to_owned(),
-            version: None,
+            profile: profile.id.clone(),
+            vendor: profile.vendor.clone(),
+            version,
             items,
             unsupported: None,
         }
     }
 }
 
-fn evaluate_one(key: &str, output: &CommandOutput) -> (Status, String) {
-    let text = output.stdout.trim();
-    match key {
-        "failed_units" => {
-            let count = text.lines().filter(|line| !line.trim().is_empty()).count();
-            let status = if count == 0 { Status::Ok } else { Status::Bad };
-            (status, format!("{count} failed"))
+/// The `*.toml` files of `dir` (not hidden, regular files), sorted by name, at most
+/// [`MAX_USER_FILES`].
+fn user_files(dir: &Path, warnings: &mut Vec<String>) -> Vec<(String, PathBuf)> {
+    let read = match std::fs::read_dir(dir) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(err) => {
+            warnings.push(fill(
+                tr("check-profiles: the folder cannot be read: {error}"),
+                &[(
+                    "error",
+                    &crate::cleantext::one_line_max(&err.to_string(), 120),
+                )],
+            ));
+            return Vec::new();
         }
-        "load" => match text
-            .split_whitespace()
-            .next()
-            .and_then(|v| v.parse::<f64>().ok())
-        {
-            Some(load) if load < 4.0 => (Status::Ok, format!("{load}")),
-            Some(load) if load < 8.0 => (Status::Warn, format!("{load}")),
-            Some(load) => (Status::Bad, format!("{load}")),
-            None => (Status::Unknown, String::new()),
-        },
-        "filesystems" => {
-            let fullest = text
-                .lines()
-                .skip(1)
-                .filter_map(|line| {
-                    line.split_whitespace()
-                        .nth(4)?
-                        .strip_suffix('%')?
-                        .parse::<u32>()
-                        .ok()
-                })
-                .max()
-                .unwrap_or(0);
-            let status = match fullest {
-                0..=84 => Status::Ok,
-                85..=94 => Status::Warn,
-                _ => Status::Bad,
-            };
-            (status, format!("{fullest}%"))
-        }
-        "last_reboot" => match text
-            .split_whitespace()
-            .next()
-            .and_then(|v| v.parse::<f64>().ok())
-        {
-            Some(seconds) => (
-                Status::Ok,
-                format!("{} days ago", (seconds / 86_400.0) as u64),
-            ),
-            None => (Status::Unknown, String::new()),
-        },
-        "updates" => {
-            let count = text
-                .lines()
-                .filter(|line| line.contains("upgradable"))
-                .count();
-            let status = if count == 0 { Status::Ok } else { Status::Warn };
-            (status, format!("{count} pending"))
-        }
-        _ => (Status::Unknown, String::new()),
+        Ok(read) => read,
+    };
+    let mut files: Vec<(String, PathBuf)> = read
+        .flatten()
+        .take(MAX_USER_FILES * 20)
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let stem = name.strip_suffix(".toml")?;
+            let path = entry.path();
+            // A link is followed (profiles may live in a dotfiles repository); what it points
+            // to must be a regular file, and `read_bounded` checks that again on the open file.
+            let usable = !stem.is_empty()
+                && !name.starts_with('.')
+                && name.chars().count() <= 64
+                && !name.chars().any(crate::cleantext::is_hidden)
+                && path.is_file();
+            usable.then(|| (name.clone(), path))
+        })
+        .collect();
+    files.sort();
+    if files.len() > MAX_USER_FILES {
+        warnings.push(fill(
+            tr("check-profiles: more than {count} files; the later ones are not read."),
+            &[("count", &MAX_USER_FILES.to_string())],
+        ));
+        files.truncate(MAX_USER_FILES);
     }
+    files
 }
 
-/// The read-only allow rules of commands (the framework calls it again before every run).
-pub fn validate_command(cmd: &str) -> Result<(), String> {
-    if cmd.is_empty() || cmd.len() > 256 {
-        return Err("empty or too long".to_owned());
+fn matches_some_line(pattern: &matcher::Pattern, lines: &[&str], budget: &matcher::Budget) -> bool {
+    for line in lines {
+        if budget.spent() {
+            return false;
+        }
+        if pattern.is_match(line) {
+            return true;
+        }
     }
-    if cmd.chars().any(|c| {
-        c.is_control()
-            || matches!(
-                c,
-                ';' | '|'
-                    | '&'
-                    | '$'
-                    | '`'
-                    | '<'
-                    | '>'
-                    | '('
-                    | ')'
-                    | '\\'
-                    | '\''
-                    | '"'
-                    | '*'
-                    | '?'
-                    | '~'
-                    | '{'
-                    | '}'
-                    | '#'
-                    | '!'
-            )
-    }) {
-        return Err("characters a shell would read".to_owned());
-    }
-    let allowed = PROBE == cmd || CHECKS.iter().any(|(_, _, command)| *command == cmd);
-    if allowed {
-        Ok(())
-    } else {
-        Err("not a known read-only command".to_owned())
-    }
+    false
 }
 
-/// The title and body of an enhancement issue for `unsupported`, without host data.
-pub fn enhancement_issue(unsupported: &Unsupported) -> (String, String) {
-    let vendor = unsupported.vendor.as_deref().unwrap_or("unknown vendor");
-    let version = unsupported.version.as_deref().unwrap_or("unknown version");
-    (
-        format!("Connection checks: support {vendor}"),
-        format!(
-            "Please add a connection check profile.\n\nVendor: {vendor}\nVersion: {version}\nReason: {}\n",
-            unsupported.reason
-        ),
+/// The version of `profile` in the probe output `lines`: group `version` (or the first group)
+/// of the version pattern, cleaned.
+fn version_of(profile: &Profile, lines: &[&str]) -> Option<String> {
+    let pattern = matcher::compile(profile.version.as_deref()?).ok()?;
+    let budget = matcher::Budget::new(matcher::OUTPUT_BUDGET);
+    for line in lines {
+        if budget.spent() {
+            return None;
+        }
+        if let Some(found) = pattern.find(line) {
+            let raw = found.group("version").or_else(|| {
+                (pattern.group_count() > 0)
+                    .then(|| found.index(1))
+                    .flatten()
+            })?;
+            return issue::clean_version(raw);
+        }
+    }
+    None
+}
+
+/// A version in the output of a device no profile knows (`Software image version: 4.30.1F`,
+/// `Version 7.2.5`): a line that also says "software" first, then any line.
+fn guess_version(text: &str) -> Option<String> {
+    let pattern = matcher::compile(
+        r"(?i)\bversion\s*:?\s*v?(?P<version>[0-9]+(?:\.[0-9]+)+[A-Za-z0-9.()-]*)",
     )
+    .ok()?;
+    let lines = rules::lines(text);
+    let lines = &lines[..lines.len().min(200)];
+    let software = lines
+        .iter()
+        .filter(|line| line.to_ascii_lowercase().contains("software"));
+    software.chain(lines.iter()).find_map(|line| {
+        pattern
+            .find(line)
+            .and_then(|f| f.group("version").and_then(issue::clean_version))
+    })
 }

@@ -1,0 +1,22 @@
+
+--------------------------------------------------------------------------------
+Port   VRF          Status IP Address                              Speed    MTU
+--------------------------------------------------------------------------------
+mgmt0  --           up     192.0.2.20                              1000     1500
+
+--------------------------------------------------------------------------------
+Ethernet      VLAN    Type Mode   Status  Reason                   Speed     Port
+Interface                                                                    Ch #
+--------------------------------------------------------------------------------
+Eth1/1        1       eth  trunk  up      none                       25G(D) 10
+Eth1/2        1       eth  trunk  up      none                       25G(D) 10
+Eth1/3        100     eth  access down    Link not connected         auto(D) --
+Eth1/4        100     eth  access down    Administratively down      auto(D) --
+Eth1/5        100     eth  access down    XCVR not inserted          auto(D) --
+Eth1/49       1       eth  trunk  up      none                      100G(D) --
+
+--------------------------------------------------------------------------------
+Port-channel VLAN    Type Mode   Status  Reason                    Speed   Protocol
+Interface
+--------------------------------------------------------------------------------
+Po10         1       eth  trunk  up      none                       25G(D)  lacp

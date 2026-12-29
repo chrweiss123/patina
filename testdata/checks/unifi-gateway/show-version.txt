@@ -1,0 +1,7 @@
+Version:      v4.4.57
+Build ID:     5578372
+Build on:     01/12/23 08:24
+Copyright:    2012-2023 Ubiquiti, Inc.
+HW model:     UniFi-Gateway-3
+HW S/N:       000000000001
+Uptime:       08:00:01 up 60 days,  4:45,  1 user,  load average: 0.08, 0.05, 0.01

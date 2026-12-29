@@ -27,6 +27,13 @@ mod changelog;
 mod check_profiles;
 mod checks;
 mod checks_app;
+// Used by the connection checks (the runner and the card come separately).
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "the runner and the card of the connection checks use it"
+)]
+mod check_profiles;
 mod cleantext;
 mod cliphistory;
 mod cliphistory_app;

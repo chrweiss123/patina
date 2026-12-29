@@ -1,0 +1,18 @@
+Interface 1/1/1 is up
+ Admin state is up
+ Link state: up for 12 days (since Thu Dec 17 03:14:07 UTC 2026)
+ Description: uplink
+ Hardware: Ethernet, MAC Address: 00:00:5e:00:53:30
+ Statistics            RX                   TX                Total
+ ---------------- -------------------- -------------------- ----------------
+  Packets                    123456789            98765432            222222221
+  Errors                             2                   1                    3
+  CRC/FCS                            2                  n/a                   2
+
+Interface 1/1/2 is down
+ Admin state is up
+ Link state: down
+ Statistics            RX                   TX                Total
+ ---------------- -------------------- -------------------- ----------------
+  Packets                            0                   0                    0
+  Errors                           400                  50                  450
