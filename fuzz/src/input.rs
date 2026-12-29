@@ -152,7 +152,14 @@ fn check_replace(list: &hosts::ParsedList, replace: &hostedit::Replace) {
 
 fn is_web(uri: &str) -> bool {
     let lower = uri.get(..8).unwrap_or(uri).to_ascii_lowercase();
-    lower.starts_with("http://") || lower.starts_with("https://")
+    lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("ftp://")
+}
+
+fn is_never(uri: &str) -> bool {
+    let lower = uri.get(..11).unwrap_or(uri).to_ascii_lowercase();
+    ["javascript:", "data:", "vbscript:"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
 }
 
 /// The guard's promises for a link whose cells show `text` and whose target is `uri`.
@@ -160,11 +167,18 @@ pub(crate) fn check_link(text: &str, uri: &str) {
     let verdict = hyperlinks::decide(text, uri);
     let accepted = hyperlinks::accept(uri);
     if verdict != Verdict::Ignore || accepted {
-        assert!(is_web(uri), "a non-web target is usable: {uri:?}");
+        assert!(!is_never(uri), "a forbidden scheme is usable: {uri:?}");
+        let kind = links::classify(uri);
         assert!(
-            links::validate_link(uri).is_ok(),
+            kind.is_ok(),
             "a target that fails the link check is usable: {uri:?}"
         );
+        if matches!(kind, Ok(links::Kind::File | links::Kind::Other)) {
+            assert!(
+                verdict != Verdict::Open,
+                "a file or other-scheme target opens without asking: {uri:?}"
+            );
+        }
         assert!(
             uri.len() <= hyperlinks::MAX_URI_BYTES,
             "an oversized target is usable"
@@ -177,7 +191,7 @@ pub(crate) fn check_link(text: &str, uri: &str) {
     if links::validate_link(uri).is_ok() {
         assert!(
             is_web(uri),
-            "the link check let a non-web URL through: {uri:?}"
+            "the web link check let a non-web URL through: {uri:?}"
         );
         // What the opener gets is still a valid link to the same host.
         let escaped = links::for_opener(uri);
