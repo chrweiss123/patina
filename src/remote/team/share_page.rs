@@ -14,6 +14,7 @@ use patina_link::team::crypto::Kind;
 use patina_link::team::{FolderId, MemberId, ObjectId, Rights, Role};
 
 use super::share::{rights_label, Content, FolderView, ItemView, Library, Op, RightsRow};
+use super::trust::NewDevice;
 use crate::i18n::{count_text, fill, tr};
 use crate::present_view::text;
 use crate::settings_library::Msg as LibraryMsg;
@@ -342,6 +343,14 @@ fn relay_rows<'a>(state: &'a State, relay: &'a RelayRow) -> Vec<Element<'a, Mess
     }
     for (index, folder) in library.folders.iter().enumerate() {
         rows.push(folder_row(state, relay, library, folder, index, idle));
+        for (n, device) in library
+            .new_devices
+            .iter()
+            .filter(|d| d.folder == folder.id)
+            .enumerate()
+        {
+            rows.push(new_device_row(relay, folder, device, n, idle));
+        }
         if open(Some(folder.id), FormKind::Folder) {
             rows.push(folder_form(state, relay, Some(folder.id)));
         }
@@ -349,7 +358,7 @@ fn relay_rows<'a>(state: &'a State, relay: &'a RelayRow) -> Vec<Element<'a, Mess
             rows.push(share_form(state, relay, folder.id, idle));
         }
         if open(Some(folder.id), FormKind::Rights) {
-            rows.push(rights_form(relay, folder, idle));
+            rows.push(rights_form(relay, folder));
         }
         let items: Vec<&ItemView> = library
             .items
@@ -534,11 +543,7 @@ pub fn rights_choices(mine: Rights) -> Vec<(Option<Rights>, String)> {
     out
 }
 
-fn rights_form<'a>(
-    relay: &'a RelayRow,
-    folder: &'a FolderView,
-    idle: bool,
-) -> Element<'a, Message> {
+fn rights_form<'a>(relay: &'a RelayRow, folder: &'a FolderView) -> Element<'a, Message> {
     let mut rows = column![muted(
         tr("Rights are inherited by the subfolders unless set there. Who loses read access keeps what they already fetched; new objects get a new key.").to_owned()
     )]
@@ -592,27 +597,51 @@ fn rights_form<'a>(
             rows = rows.push(note_hint(
                 tr("Made admin with the relay's admin code — the relay's operator can do that. Patina never hands such an admin the folder key on its own: give it only if you know who this is.").to_owned(),
             ));
-            let give: Element<'a, Message> = row![
-                space::horizontal(),
-                button_of(
-                    tr("Give folder key"),
-                    ButtonKind::Danger,
-                    idle.then(|| {
-                        act(Request::Op(
-                            relay.name.clone(),
-                            Op::GiveKey {
-                                folder: folder.id,
-                                member: member.member,
-                            },
-                        ))
-                    }),
-                )
-            ]
-            .into();
-            rows = rows.push(give);
         }
     }
     row![indent(folder.depth + 1), rows].into()
+}
+
+/// "New device with access" in a folder: who, its fingerprint, how this device sees it, and
+/// "Confirm device" when this device may hand it the key (the only way a key goes out to a
+/// new recipient).
+fn new_device_row<'a>(
+    relay: &'a RelayRow,
+    folder: &'a FolderView,
+    device: &'a NewDevice,
+    index: usize,
+    idle: bool,
+) -> Element<'a, Message> {
+    let who = if crate::present_view::active() {
+        fill(tr("Device {n}"), &[("n", &(index + 1).to_string())])
+    } else if device.name.is_empty() {
+        device.fingerprint.clone()
+    } else {
+        format!("{} · {}", device.name, device.fingerprint)
+    };
+    let text = fill(
+        tr("New device with access: {who} ({trust})"),
+        &[("who", &who), ("trust", &device.trust.label())],
+    );
+    let mut line = row![note_hint(text)]
+        .spacing(dim::space_s())
+        .align_y(Alignment::Center);
+    if device.can_confirm {
+        line = line.push(space::horizontal()).push(button_of(
+            tr("Confirm device"),
+            ButtonKind::Secondary,
+            idle.then(|| {
+                act(Request::Op(
+                    relay.name.clone(),
+                    Op::Confirm {
+                        folder: folder.id,
+                        member: device.member,
+                    },
+                ))
+            }),
+        ));
+    }
+    row![indent(folder.depth + 1), line].into()
 }
 
 fn item_row<'a>(

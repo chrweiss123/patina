@@ -6,8 +6,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Too large for the relay.", "Zu groß für das Relay."),
     ("The relay's storage is full.", "Der Speicher des Relays ist voll."),
     (
-        "This device has no key for this folder yet: somebody who manages the folder has to sync once to hand it over.",
-        "Dieses Gerät hat noch keinen Schlüssel für diesen Ordner: Jemand, der den Ordner verwaltet, muss einmal synchronisieren, um ihn zu übergeben.",
+        "This device has no key for this folder yet: somebody who manages the folder has to confirm this device.",
+        "Dieses Gerät hat noch keinen Schlüssel für diesen Ordner: Jemand, der den Ordner verwaltet, muss dieses Gerät bestätigen.",
     ),
     (
         "A member lost access to this folder: somebody who manages it has to renew its key before anything can be written.",
@@ -32,7 +32,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("No access", "Kein Zugriff"),
     ("Folder “{name}” created.", "Ordner „{name}“ angelegt."),
     ("Rights changed.", "Rechte geändert."),
-    ("The folder key was handed over.", "Der Ordnerschlüssel wurde übergeben."),
     ("Shared “{name}”.", "„{name}“ geteilt."),
     (
         "“{name}” was changed by somebody else meanwhile. Nothing was overwritten: yours was stored as “{copy}”.",
@@ -92,7 +91,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Made admin with the relay's admin code — the relay's operator can do that. Patina never hands such an admin the folder key on its own: give it only if you know who this is.",
         "Mit dem Admin-Code des Relays zum Admin gemacht – das kann der Betreiber des Relays. Patina gibt einem solchen Admin den Ordnerschlüssel nie von selbst: Gib ihn nur, wenn du weißt, wer das ist.",
     ),
-    ("Give folder key", "Ordnerschlüssel geben"),
     (
         "Delete it for everybody in this folder?",
         "Für alle in diesem Ordner löschen?",

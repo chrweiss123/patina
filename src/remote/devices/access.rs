@@ -738,6 +738,32 @@ impl Registry {
     // Paired devices
     // -------------------------------------------------------------------------------------
 
+    /// The anchors of relay sharing's trust set (`remote::team::trust`): name, fingerprint and
+    /// pinned device key of every paired device whose level counts as Own or Trusted (after
+    /// the policy) and that is not blocked. Guests never count.
+    pub fn team_anchors(&self) -> Vec<(String, Fingerprint, patina_link::sign::VerifyingKey)> {
+        let inner = self.lock();
+        inner
+            .book
+            .devices
+            .iter()
+            .filter(|device| !device.blocked && !inner.keyless(device))
+            .filter(|device| {
+                matches!(
+                    inner.rules.level(device.grant.level),
+                    Some(TrustLevel::Own | TrustLevel::Trusted)
+                )
+            })
+            .map(|device| {
+                (
+                    device.name.clone(),
+                    device.fingerprint(),
+                    device.identity.device.signing_key.clone(),
+                )
+            })
+            .collect()
+    }
+
     /// The devices for the management page.
     pub fn list(&self) -> Vec<Listed> {
         let inner = self.lock();

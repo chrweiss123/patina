@@ -15,6 +15,7 @@ use zeroize::Zeroizing;
 use super::app::{Job, Manager};
 use super::share::{self, Body, Content, Done, FolderView, Keys, Op, SyncStatus, Work};
 use super::share_page::{self, FormKind};
+use super::trust::Anchors;
 use super::view::Snapshot;
 use crate::remote::paths::access::{AccessStore, MemoryStore};
 use crate::remote::paths::relay::tests::{join, start, TestRelay};
@@ -27,6 +28,8 @@ struct Device {
     store: Arc<MemoryStore>,
     keys: Keys,
     cache: TempDir,
+    /// This device's identity and the paired devices that count for trust.
+    anchors: Arc<Anchors>,
 }
 
 impl Device {
@@ -41,6 +44,7 @@ impl Device {
             store,
             keys: Keys::new(),
             cache,
+            anchors: Arc::new(Anchors::default()),
         }
     }
 
@@ -60,6 +64,7 @@ impl Device {
         let work = Work {
             op,
             keys: self.keys.clone(),
+            anchors: Arc::clone(&self.anchors),
             out: Arc::clone(&out),
         };
         self.job(entry, Job::Share(work));
@@ -414,7 +419,7 @@ fn an_admin_made_by_code_gets_no_folder_key_without_an_explicit_click() {
     // The click.
     let done = admin.share(
         &entry,
-        Op::GiveKey {
+        Op::Confirm {
             folder: tooc,
             member: ops_id,
         },
@@ -599,6 +604,7 @@ fn taking_an_item_adds_an_own_snippet_or_runbook_and_the_page_renders() {
             },
         ],
         admin: true,
+        ..Library::default()
     };
     app.library.relay.set_library("home", library.clone());
     let _ = app.relay_library_request(Request::Take {
@@ -663,6 +669,7 @@ fn folder_item_and_member_names_are_hidden_in_presentation_mode() {
             },
         }],
         admin: true,
+        ..Library::default()
     };
     let state = share_page::State {
         relays: vec![RelayRow {

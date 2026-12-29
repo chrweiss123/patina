@@ -199,6 +199,7 @@ impl App {
         let work = Work {
             op,
             keys: share.keys.clone(),
+            anchors: Arc::new(super::trust::Anchors::of(self.remote_devices.registry())),
             out: Arc::clone(&out),
         };
         let store = Arc::clone(&self.remote_paths.store);
