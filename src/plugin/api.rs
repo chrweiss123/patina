@@ -1403,6 +1403,79 @@ mod tests {
     }
 
     #[test]
+    fn a_card_action_call_names_the_button_and_the_card() {
+        let call = Call::CardAction {
+            action: "connect".into(),
+            host: "web01".into(),
+        };
+        let json: serde_json::Value =
+            serde_json::from_slice(&request_json(&call, 5, Lang::En)).unwrap();
+        assert_eq!(json["call"], "card_action");
+        assert_eq!(json["action"], "connect");
+        assert_eq!(json["card"], serde_json::json!({"host": "web01"}));
+        assert!(json.get("host").is_none() && json.get("screen").is_none());
+        // The user's own click: like a command's answer, it may type, never publish or fetch.
+        assert!(call.may_send() && !call.may_publish());
+        assert_eq!(call.fetch_origin(), None);
+    }
+
+    #[test]
+    fn api5_actions_open_panels_only_where_the_user_started_and_set_the_footer() {
+        let parse =
+            |call: &Call, json: &str, api: u32| parse_output(call, json.as_bytes(), "p", "P", api);
+        let command = Call::Command {
+            id: "show".into(),
+            context: None,
+        };
+        let card = Call::CardAction {
+            action: "a".into(),
+            host: "h".into(),
+        };
+        let open = r#"{"actions":[{"open_panel":{"id":"alarms"}}]}"#;
+        for call in [&command, &card] {
+            assert_eq!(
+                parse(call, open, 5),
+                Ok(Output::Actions(vec![Action::OpenPanel {
+                    id: "alarms".into()
+                }]))
+            );
+        }
+        for background in [
+            Call::Status,
+            Call::Refresh,
+            Call::Start,
+            Call::Timer { name: "t".into() },
+        ] {
+            assert!(parse(&background, open, 5).is_err(), "{background:?}");
+        }
+        for broken in [
+            r#"{"actions":[{"open_panel":{"id":"../x"}}]}"#,
+            r#"{"actions":[{"open_panel":{"id":"a","extra":1}}]}"#,
+            r#"{"actions":[{"open_panel":"alarms"}]}"#,
+        ] {
+            assert!(parse(&command, broken, 5).is_err(), "{broken}");
+        }
+        let footer = r#"{"actions":[{"settings_footer":{"text":"ok","color":"success"}},{"settings_footer":null}]}"#;
+        assert_eq!(
+            parse(&Call::Status, footer, 5),
+            Ok(Output::Actions(vec![
+                Action::SettingsFooter(Some(("ok".into(), super::super::ui::Color::Success))),
+                Action::SettingsFooter(None),
+            ]))
+        );
+        // API 4 (and older) answers with them are refused as before, with the same words.
+        let unknown = invalid("the answer is not valid JSON of the plugin API");
+        for api in [2, 3, 4] {
+            assert_eq!(parse(&command, open, api), Err(unknown.clone()), "{api}");
+            assert_eq!(
+                parse(&Call::Status, footer, api),
+                Err(unknown.clone()),
+                "{api}"
+            );
+        }
+    }
+
+    #[test]
     fn the_sdk_removes_exactly_the_characters_a_send_may_not_hold() {
         for c in (0..=0x10_FFFF).filter_map(char::from_u32) {
             assert_eq!(

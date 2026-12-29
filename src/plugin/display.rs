@@ -504,4 +504,35 @@ mod tests {
             assert!(footer_of(bad).is_err(), "{bad}");
         }
     }
+
+    /// A sidebar's answer (`ui::parse_answer`) carries the footer and up to 8 counters from
+    /// API 5 on; an API 4 one is refused or limited as before.
+    #[test]
+    fn sidebar_answers_carry_the_api5_display_actions() {
+        use super::super::ui::{parse_answer, PanelAction};
+        let footer = br#"{"actions":[{"settings_footer":{"text":"ok"}},{"settings_footer":null}]}"#;
+        let answer = parse_answer(footer, 5).unwrap();
+        assert!(matches!(
+            answer.actions.as_slice(),
+            [
+                PanelAction::SettingsFooter(Some(_)),
+                PanelAction::SettingsFooter(None)
+            ]
+        ));
+        assert!(parse_answer(footer, 4).is_err());
+        let long = format!(
+            r#"{{"actions":[{{"settings_footer":{{"text":"{}"}}}}]}}"#,
+            "x".repeat(MAX_FOOTER_CHARS + 1)
+        );
+        assert!(parse_answer(long.as_bytes(), 5).is_err());
+        let counters: Vec<String> = (0..MAX_COUNTERS_V5)
+            .map(|n| format!(r#"{{"count":{n}}}"#))
+            .collect();
+        let header = format!(
+            r#"{{"actions":[{{"header":{{"counters":[{}]}}}}]}}"#,
+            counters.join(",")
+        );
+        assert!(parse_answer(header.as_bytes(), 5).is_ok());
+        assert!(parse_answer(header.as_bytes(), 4).is_err());
+    }
 }
