@@ -970,7 +970,7 @@ fn an_object_exactly_at_the_limit_is_stored_served_reopened_backed_up_and_restor
 }
 
 #[test]
-fn a_damaged_object_file_does_not_keep_the_relay_down() {
+fn a_damaged_object_file_does_not_keep_the_relay_down_nor_spoil_a_backup() {
     let mut relay = start("");
     let mut a = relay.activated(Features::ALL);
     relay.storage_key(&mut a);
@@ -1011,17 +1011,47 @@ fn a_damaged_object_file_does_not_keep_the_relay_down() {
         );
         assert_eq!(err(get(&mut a, f, o)), ReplyError::NotFound);
     }
-    assert_eq!(get(&mut a, f, [1; 16]), Reply::Object(env));
-    let Reply::Objects { items, .. } = ask(
-        &mut a,
-        &Request::List {
-            folder: f,
-            after: None,
-        },
-    ) else {
-        panic!()
+    assert_eq!(get(&mut a, f, [1; 16]), Reply::Object(env.clone()));
+    let list = |a: &mut Dev| {
+        let Reply::Objects { items, .. } = ask(
+            a,
+            &Request::List {
+                folder: f,
+                after: None,
+            },
+        ) else {
+            panic!()
+        };
+        items.len()
     };
-    assert_eq!(items.len(), 1);
+    assert_eq!(list(&mut a), 1);
+    // A backup leaves the three out by the same rule and names them, so it restores: an
+    // oversized object would make the restore refuse the whole file.
+    let file = relay.dir.join("relay.backup");
+    let summary = patina_relay::backup::backup(&relay.state_dir(), &file).unwrap();
+    assert_eq!(summary.objects, 1);
+    let skipped: Vec<String> = [[2; 16], [3; 16], [4; 16]]
+        .iter()
+        .map(|o| {
+            format!(
+                "team/objects/{}/{}",
+                patina_relay::teamstore::hex_id(&f),
+                patina_relay::teamstore::hex_id(o)
+            )
+        })
+        .collect();
+    assert_eq!(summary.skipped, skipped);
+    relay.stop();
+    let storage = Config::load(&relay.dir.join("relay.toml")).unwrap().storage;
+    let restored = patina_relay::backup::restore(&relay.state_dir(), &file, true, &storage);
+    assert_eq!(restored.unwrap().objects, 1);
+    for o in [[2; 16], [3; 16], [4; 16]] {
+        assert!(!folder.join(patina_relay::teamstore::hex_id(&o)).exists());
+    }
+    relay.restart();
+    relay.reconnect(&mut a).unwrap();
+    assert_eq!(get(&mut a, f, [1; 16]), Reply::Object(env));
+    assert_eq!(list(&mut a), 1);
 }
 
 #[test]

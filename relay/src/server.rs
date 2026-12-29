@@ -236,6 +236,8 @@ impl Relay {
     async fn sweep(self: Arc<Self>) {
         loop {
             sleep(SWEEP).await;
+            // Before the read: queue entries from this moment on may be newer than it.
+            let read_at = crate::store::now();
             let Some(keys) = self.key_ids() else { continue };
             let valid: HashSet<AccessVerifier> = keys.iter().map(|(h, _)| *h).collect();
             // Blocked and removed members too (normally ended right when the entry is
@@ -261,7 +263,7 @@ impl Relay {
             // And keys that wait for nothing any more leave it.
             match self
                 .team
-                .prune_pending(&valid, &connected, crate::store::now())
+                .prune_pending(&valid, read_at, &connected, crate::store::now())
             {
                 Ok(0) => {}
                 Ok(n) => self.log(&format!("pending: {n} stale entries removed")),
