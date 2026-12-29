@@ -2,9 +2,9 @@
 
 `patina-relay` is a small program you run yourself, for Patina devices that cannot reach each
 other directly (both behind NAT, no WireGuard between them). It only passes on end-to-end
-encrypted frames between random addresses. It never sees a terminal's content, never sees who
-the devices are and stores nothing about them. Patina has no preset relay: you register yours
-(Settings → Remote access → Relays) with the invitation the relay prints.
+encrypted frames between random addresses. It never sees a terminal's content or who the
+devices are. Patina has no preset relay: you register yours (Settings → Remote access → Relays)
+with the invitation the relay prints.
 
 ## What the operator can see
 
@@ -13,6 +13,7 @@ the devices are and stores nothing about them. Patina has no preset relay: you r
 | That a connection with access key `laptop` exists, how long, how many bytes | What is typed or shown: every frame is sealed end to end between the devices |
 | The client's IP address while connected (for limits and the brake; never logged) | Which device it is: no device keys, names or fingerprints reach the relay |
 | 16-byte addresses (hashes of per-relay address keys) and which of them exchange frames | Which address belongs to which device on another relay: each device has its own address key per relay |
+| With team management: the team log (display names of approved devices and invitations, roles, rights, features, the folder tree), object ids, versions, sizes and times | Folder and object names, shared contents, folder keys: they are end to end encrypted |
 
 The log holds only time, access key id and data volume. On disk the relay keeps its config
 (read-only), its identity key, and in `store.json` the open invitations (SHA-384 of the code) and
@@ -77,8 +78,9 @@ spaces and dashes do not matter. The relay stores only a SHA-384 hash of it; wro
 as failed attempts for the brake.
 
 `patina-relay admin-code` issues a new code (an unused one stops working). It works while the
-relay runs. Whoever runs the relay can make themselves admin this way; the team log shows every
-admin who joined by code, so the other members see it.
+relay runs. Whoever runs the relay can make themselves admin this way, but not secretly: the
+team log shows every such admin as `admin-by-code`, and Patina gives them no folder keys unless
+a member decides to.
 
 Until a code is used, the relay works as before (no management, nothing in `team/`).
 
@@ -88,15 +90,16 @@ Once a device activated management with the admin code, the relay keeps a **team
 `team/log.bin`. Every change in it (approving a device, roles, blocking, features, settings,
 invitations, folders, rights, folder keys) is signed by a member's access key in Patina and
 countersigned by the relay; every device checks the whole chain with the same rules. The
-operator has no way to change the team from the command line: the only operator path is
-`patina-relay admin-code`, and an admin made with it shows in the log as `admin-by-code`.
+operator cannot change the team from the command line; the only operator path is a new admin
+code (see above).
 
 What the relay enforces once the team exists:
 
 - Blocked and removed devices are refused when they connect (their open connections end within
   two seconds). Devices that are not members yet (also those that existed before activation and
   freshly invited ones) wait in `team/pending.json`: they can read the team's status and log,
-  nothing else, until an Admin or Approver approves them in Patina.
+  nothing else, until an Admin or Approver (or any member, if the team allows it) approves
+  them in Patina.
 - Forwarding (remote access and live sharing) needs the feature *remote access* or *live
   sharing*. The relay cannot tell the two apart, both are end to end encrypted; Patina keeps
   them apart.
@@ -118,9 +121,7 @@ patina-relay team pending         # devices waiting for approval
 ```
 
 A team log that does not verify (a flipped bit, a missing or reordered entry) stops the relay
-with the entry and the reason; it is never shortened or repaired. `restore` refuses a backup
-whose log does not verify against the relay's identity key (the key must be in the state folder
-for that).
+with the entry and the reason; it is never shortened or repaired: restore a backup.
 
 ## Three ways to run it
 
@@ -223,8 +224,10 @@ no answer at all.
 
 Shared storage has its own limits in `[storage]`: `max_object_bytes` (one encrypted object,
 default 65536, at most 102400 because an object travels in one frame), `max_total_bytes` (all
-objects, default 256 MiB) and `max_objects_per_folder` (default 10000). A write beyond them is
-refused; nothing is dropped.
+objects with their envelopes, default 256 MiB) and `max_objects_per_folder` (default 10000). A
+write beyond them is refused; nothing is dropped. Fixed limits of the team: each member may
+append 600 entries at once, then 10 per second; the team log holds at most 256 MiB, the approval
+queue 1000 keys.
 
 ## Backup and restore
 
@@ -234,14 +237,17 @@ patina-relay restore /srv/backup/relay.backup    # relay stopped; --force to rep
 ```
 
 The backup is one file (mode 0600) with `store.json`, the team log, the approval queue and the
-encrypted objects, plus a SHA-384 checksum against damage. It does **not** contain the identity
-key (`identity.key`): keep a copy of it separately and safely. Without it a restored relay has
-another fingerprint, every device has to pin it again, and its team log no longer verifies.
+encrypted objects, plus a SHA-384 checksum against damage (not a signature: keep backups as safe
+as the state folder). It does **not** contain the identity key (`identity.key`): keep a copy of
+it separately and safely. Without it a restored relay has another fingerprint, every device has
+to pin it again, and its team log no longer verifies.
 
-`restore` checks the whole file (known paths only, sizes, the team log) before it changes
-anything, then swaps the data in at once; the identity key stays as it is. It refuses a state
-folder that already holds invitations, access keys or team data unless `--force` is given, which
-replaces them (it never merges). The file format is described in `relay/src/backup.rs`.
+`restore` checks the whole file (known paths only, sizes, the team log's chain and signatures
+against the identity key in the state folder) before it changes anything, then swaps the data in
+at once; the identity key stays as it is. It refuses a state folder that already holds
+invitations, access keys or team data unless `--force` is given, which replaces them (it never
+merges). It does not notice a running relay: stop it first. The file format is described in
+`relay/src/backup.rs`.
 
 ## Protocol (outer layer)
 
@@ -263,3 +269,6 @@ Older relays and older Patina versions (protocol 1) are refused both ways with a
   devices notice (end to end) but cannot prevent it. Use several relays to route around one.
 - The relay does not authenticate devices to each other; that is the job of the end-to-end
   handshake between paired devices.
+- With team management the operator can still withhold entries or objects and make a device of
+  its own Admin (visible in the log); see "Relay management and sharing" in
+  [SECURITY.md](https://github.com/chrweiss123/patina/blob/main/SECURITY.md).
