@@ -164,7 +164,9 @@ own in the install review:
   pointer, else the pane's host), named after the plugin. A click hands the plugin only what the
   entry is for.
 * **Host cards**: while the pointer rests on a host name in the output, a card of the plugin
-  shows at the bottom of the pane (asked once a minute at most per name).
+  shows right below the name, or above it in the bottom rows, never over it (asked once a
+  minute at most per name). A card button (API 5) takes a click only after the pointer has
+  moved onto the card, so a click meant for the name never lands on a button.
 * **Badges** in the header row of panes to the hosts the plugin names, such as "2 alarms".
 * **Header bar entries**: up to two short texts beside the meter, the plugin named in the
   tooltip. They show also while the meter is off; hide them in Settings → Performance meter.
