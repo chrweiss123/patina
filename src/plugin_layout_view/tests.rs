@@ -1404,3 +1404,96 @@ pub(crate) fn show_sample(app: &mut crate::App, sample: &str) {
     answer(app, &json!({}));
     show(app, layout);
 }
+
+/// Review M1: the widget states of list items follow their keys, not their places, so a field's
+/// focus or a held button stays with its item when one above goes or the list scrolls.
+#[test]
+fn list_children_are_keyed_by_item_key() {
+    let items = |keys: &[&str]| keys.iter().map(|key| item(key, None)).collect::<Vec<_>>();
+    let before = list_of("l", items(&["a", "b", "c", "d"]), false);
+    let after = list_of("l", items(&["b", "c", "d"]), false);
+    let (Kind::List(before), Kind::List(after)) = (&before.kind, &after.kind) else {
+        unreachable!()
+    };
+    let old = list_child_keys("l", before, 0, 4);
+    let new = list_child_keys("l", after, 0, 3);
+    // "a" went above: "c" keeps its key though it moved up one place.
+    assert_eq!(old[3], new[2]);
+    assert_eq!(new[2], list_child_key("l", ListChild::Item("c")));
+    // The rooms above and below have keys of their own, and each list its own keys.
+    assert_eq!(old[0], new[0]);
+    assert_eq!(old.last(), new.last());
+    let unique: std::collections::HashSet<u64> = old.iter().copied().collect();
+    assert_eq!(unique.len(), old.len());
+    assert_ne!(
+        list_child_key("l", ListChild::Item("c")),
+        list_child_key("m", ListChild::Item("c"))
+    );
+    // A window scrolled by one: the same keys for the items both windows build.
+    let long = list_of("l", items(&["a", "b", "c", "d", "e"]), false);
+    let Kind::List(long) = &long.kind else {
+        unreachable!()
+    };
+    assert_eq!(
+        list_child_keys("l", long, 0, 3)[2..4],
+        list_child_keys("l", long, 1, 4)[1..3]
+    );
+    // And the view builds with them (laid out like the sidebar does).
+    let layout = tree(col(vec![list_of("l", items(&["a", "b", "c"]), false)]));
+    let mut state = LayoutState::default();
+    state.refresh(&layout);
+    lay_out(&layout, &state, 340.0);
+}
+
+/// Review L1: open items are estimated once per tree and width, not on every frame.
+#[test]
+fn open_item_heights_are_estimated_once_per_tree_and_width() {
+    let mut open = item(
+        "a",
+        Some(col(vec![label("the details of a, long enough to wrap")])),
+    );
+    open.open = Some(true);
+    let layout = tree(col(vec![list_of("l", vec![open, item("b", None)], false)]));
+    let mut state = LayoutState::default();
+    state.refresh(&layout);
+    let count = || ESTIMATED.with(std::cell::Cell::get);
+    ESTIMATED.with(|estimated| estimated.set(0));
+    drop::<Element<'_, LayoutMsg>>(view(&layout, &state, 340.0, &NoHost, same));
+    let first = count();
+    assert!(first > 0);
+    drop::<Element<'_, LayoutMsg>>(view(&layout, &state, 340.0, &NoHost, same));
+    assert_eq!(
+        count(),
+        first,
+        "the second frame adds the kept heights only"
+    );
+    // Another width: estimated again.
+    drop::<Element<'_, LayoutMsg>>(view(&layout, &state, 500.0, &NoHost, same));
+    assert!(count() > first);
+    // A new tree: too.
+    let again = count();
+    state.refresh(&layout);
+    drop::<Element<'_, LayoutMsg>>(view(&layout, &state, 500.0, &NoHost, same));
+    assert!(count() > again);
+}
+
+/// Review L3: a table or list in a closed section does not stop the layout from scrolling.
+#[test]
+fn a_closed_section_does_not_take_the_height_left() {
+    let mut closed = section("more", false, false);
+    if let Kind::Section { children, .. } = &mut closed.kind {
+        children.push(list_of("l", vec![item("a", None)], false));
+    }
+    let layout = tree(col(vec![label("top"), closed]));
+    let mut state = LayoutState::default();
+    state.refresh(&layout);
+    assert!(
+        !fills(&state, None, &layout.root),
+        "closed: the tree scrolls"
+    );
+    update(&mut state, &layout, LayoutMsg::Section(slot("more")));
+    assert!(
+        fills(&state, None, &layout.root),
+        "open: the list takes the height"
+    );
+}

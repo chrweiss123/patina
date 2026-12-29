@@ -251,7 +251,6 @@ fn keys_in_a_plugin_view_never_reach_a_session() {
         (Key::Character("x".into()), Some("x")),
         (Key::Named(Named::Enter), None),
         (Key::Named(Named::Backspace), None),
-        (Key::Named(Named::Escape), None),
         (Key::Character("d".into()), Some("d")),
     ] {
         let _ = app.update(key_press(key, Modifiers::empty(), text));
@@ -607,15 +606,53 @@ fn an_api_5_update_answering_a_pane_changes_the_sidebar_too() {
         sidebar(&app).layout.as_ref().unwrap(),
         view_of(&app, pane).layout.as_ref().unwrap()
     ));
-    // An update that does not apply is refused whole, in every instance.
+    // An update that does not apply is refused whole, in every instance: its timers too.
     let _ = app.update(pane_message(pane, plugin_panel_app::Msg::Reload));
     answer(
         &mut app,
-        &json!({"update": [{"replace": {"type": "text", "id": "gone", "text": "x"}}]}),
+        &json!({"update": [{"replace": {"type": "text", "id": "gone", "text": "x"}}],
+            "timers": [{"name": "poll", "every_secs": 30}]}),
     );
     for open in [sidebar(&app), view_of(&app, pane)] {
         assert!(open.error.is_some());
         assert!(format!("{:?}", open.layout.as_ref().unwrap().find("t")).contains("two"));
     }
+    assert!(app.plugins.find("alarms").unwrap().timers.is_empty());
+    // The same timers with an update that applies are taken.
+    let _ = app.update(pane_message(pane, plugin_panel_app::Msg::Reload));
+    answer(
+        &mut app,
+        &json!({"update": [{"replace": {"type": "text", "id": "t", "text": "three"}}],
+            "timers": [{"name": "poll", "every_secs": 30}]}),
+    );
+    assert!(!app.plugins.find("alarms").unwrap().timers.is_empty());
     let _ = app.view();
+}
+
+#[test]
+fn escape_in_a_view_pane_goes_back_to_the_terminal_used_last() {
+    let mut app = app();
+    let terminal = app.focused().id;
+    let _ = app.open_plugin_view("alarms", "list", false);
+    let view = app.focused().id;
+    assert_ne!(view, terminal);
+    let _ = app.pane_by_id(terminal).unwrap().session.take_sent();
+    let _ = app.update(key_press(
+        Key::Named(Named::Escape),
+        Modifiers::empty(),
+        None,
+    ));
+    assert_eq!(app.focused().id, terminal);
+    // The Esc itself reached no session.
+    assert!(app
+        .pane_by_id(terminal)
+        .unwrap()
+        .session
+        .take_sent()
+        .is_empty());
+    // A tab of plugin views only: the view keeps the keyboard.
+    let _ = app.open_plugin_view("alarms", "list", true);
+    let alone = app.focused().id;
+    let _ = app.plugin_view_key(&Key::Named(Named::Escape), Modifiers::default(), None);
+    assert_eq!(app.focused().id, alone);
 }

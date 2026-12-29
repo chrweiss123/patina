@@ -67,7 +67,8 @@ for every sidebar of a running plugin), or the two small buttons in the sidebar'
   of them shows in all, an `update` of an API 5 layout too. Each keeps its own scroll
   position, selection, unfolded rows and typed filter text (in a layout: its own typed
   fields, open sections and list items). The plugin still gets one event at a time.
-- A pane with a plugin sidebar has no terminal: keys go to the sidebar (only shortcuts pass),
+- A pane with a plugin sidebar has no terminal: keys go to the sidebar (only shortcuts pass;
+  **Esc** gives the keyboard back to the terminal of the tab you used last),
   and it never takes part in a broadcast, search, recording or the input editor. When the
   plugin puts a line into the input editor or opens a host beside a pane, the terminal you
   used last gets it.

@@ -135,9 +135,39 @@ pub struct ListState {
     pub offset: f32,
     /// 0: not reported yet.
     pub height: f32,
+    /// The estimated heights of open items: estimating walks an item's whole `expand`, and the
+    /// view asks for every item's height on every frame (dropped with a new tree or width).
+    extents: std::cell::RefCell<Extents>,
+}
+
+/// Heights of open items by key, for one room and scale.
+#[derive(Debug, Default)]
+struct Extents {
+    /// The room and the UI scale they were estimated for.
+    room: f32,
+    scale: f32,
+    by_key: HashMap<String, f32>,
 }
 
 impl ListState {
+    /// The height of open item `key` in `room` pixels: estimated once (`estimate`), then kept
+    /// until the tree, the room or the UI scale changes.
+    fn open_extent(&self, key: &str, room: f32, estimate: impl FnOnce() -> f32) -> f32 {
+        let mut extents = self.extents.borrow_mut();
+        let scale = dim::scaled(1.0);
+        if extents.room != room || extents.scale != scale {
+            extents.room = room;
+            extents.scale = scale;
+            extents.by_key.clear();
+        }
+        if let Some(&height) = extents.by_key.get(key) {
+            return height;
+        }
+        let height = estimate();
+        extents.by_key.insert(key.to_owned(), height);
+        height
+    }
+
     fn view_height(&self) -> f32 {
         if self.height > 0.0 {
             self.height
@@ -225,6 +255,8 @@ impl LayoutState {
                 Kind::List(list) => {
                     let mut state = self.lists.remove(id).unwrap_or_default();
                     state.open.retain(|key, _| list.index.contains_key(key));
+                    // A new tree: its items may have changed under the same keys.
+                    state.extents.get_mut().by_key.clear();
                     lists.insert(id.to_owned(), state);
                 }
                 _ => {}
@@ -1043,6 +1075,12 @@ thread_local! {
     static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+// Tests: the number of open items estimated since the last reset.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static ESTIMATED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The view of `layout` about `width` pixels wide; `wrap` makes the caller's message.
 pub fn view<'a, M: Clone + 'a, H: Host<'a, M>>(
     layout: &'a Layout,
@@ -1051,7 +1089,7 @@ pub fn view<'a, M: Clone + 'a, H: Host<'a, M>>(
     host: &'a H,
     wrap: fn(LayoutMsg) -> M,
 ) -> Element<'a, M> {
-    let fills = fills(&layout.root);
+    let fills = fills(state, None, &layout.root);
     let cx = Cx {
         state,
         host,
@@ -1081,17 +1119,30 @@ pub fn view<'a, M: Clone + 'a, H: Host<'a, M>>(
 }
 
 /// Whether `node` takes the height left (a list, a scroll or a table outside any scroll): then
-/// the tree is not scrolled as a whole.
-fn fills(node: &Node) -> bool {
+/// the tree is not scrolled as a whole. A collapsible section counts only while it is open
+/// (`state`; `item`: the list item it is in).
+fn fills(state: &LayoutState, item: Option<(&str, &str)>, node: &Node) -> bool {
     let fill_height = matches!(
         node.size.height,
         layout::Length::Auto | layout::Length::Fill(_)
     );
+    let any = |children: &[Node]| children.iter().any(|child| fills(state, item, child));
     match &node.kind {
         Kind::List(_) | Kind::Scroll(_) => fill_height,
         Kind::Table(_) => true,
-        Kind::Row { stack, .. } | Kind::Column(stack) => stack.children.iter().any(fills),
-        Kind::Section { children, .. } => children.iter().any(fills),
+        Kind::Row { stack, .. } | Kind::Column(stack) => any(&stack.children),
+        Kind::Section {
+            children,
+            collapsible,
+            open,
+            ..
+        } => {
+            let shown = match node.id.as_deref().filter(|_| *collapsible) {
+                Some(id) => state.section_open(&Slot::new(id, item), *open),
+                None => true,
+            };
+            shown && any(children)
+        }
         _ => false,
     }
 }
@@ -1132,7 +1183,9 @@ fn lengths<M, H>(cx: &Cx<'_, M, H>, node: &Node) -> (Length, Length) {
     // A container of a list (scroll, table) that takes the height left takes it as well.
     let tall = match node.kind {
         Kind::List(_) | Kind::Scroll(_) => true,
-        Kind::Row { .. } | Kind::Column(_) | Kind::Section { .. } => !cx.scroll && fills(node),
+        Kind::Row { .. } | Kind::Column(_) | Kind::Section { .. } => {
+            !cx.scroll && fills(cx.state, cx.item, node)
+        }
         _ => false,
     };
     let height = match length(node.size.height, tall) {
@@ -2178,15 +2231,54 @@ fn multi_view<'a, M: Clone + 'a, H>(
         .into()
 }
 
-/// The height of item `item` of a list as laid out (closed: `item_height`; open: estimated).
-fn item_extent(list: &List, item: &Item, open: bool, room: f32) -> f32 {
+/// The height of item `item` of a list as laid out (closed: `item_height`; open: estimated,
+/// once per tree and width while `state` is there).
+fn item_extent(state: Option<&ListState>, list: &List, item: &Item, open: bool, room: f32) -> f32 {
     let closed = dim::scaled(list.item_height);
     match (&item.expand, open) {
         (Some(expand), true) => {
-            closed + estimate(expand, room - 2.0 * dim::space_l()) + 2.0 * dim::space_s()
+            let measure = || {
+                #[cfg(test)]
+                ESTIMATED.with(|count| count.set(count.get() + 1));
+                closed + estimate(expand, room - 2.0 * dim::space_l()) + 2.0 * dim::space_s()
+            };
+            match state {
+                Some(state) => state.open_extent(&item.key, room, measure),
+                None => measure(),
+            }
         }
         _ => closed,
     }
+}
+
+/// A child of a list's column: the room above the items built, an item, the room below.
+#[derive(Hash)]
+pub enum ListChild<'a> {
+    Above,
+    Item(&'a str),
+    Below,
+}
+
+/// The key of `child` of list `list`: the widget state of a list item (a field's focus, a
+/// button held down) stays with its key when it moves (see `keyed_state`).
+pub fn list_child_key(list: &str, child: ListChild<'_>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    list.hash(&mut hasher);
+    child.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The keys of the children of list `id` with items `first..last` built.
+pub fn list_child_keys(id: &str, list: &List, first: usize, last: usize) -> Vec<u64> {
+    std::iter::once(list_child_key(id, ListChild::Above))
+        .chain(
+            list.items[first..last]
+                .iter()
+                .map(|item| list_child_key(id, ListChild::Item(&item.key))),
+        )
+        .chain(std::iter::once(list_child_key(id, ListChild::Below)))
+        .collect()
 }
 
 /// A keyed list: only the items in view (and [`OVERSCAN`] more) are built.
@@ -2210,7 +2302,7 @@ fn list_view<'a, M: Clone + 'a, H: Host<'a, M>>(
     // Looked up once: a long list asks for every item's height on every frame.
     let opened = open_items(cx.state, id, list);
     let open = |index: usize| opened.binary_search(&index).is_ok();
-    let extent = |index: usize| item_extent(list, &list.items[index], open(index), room);
+    let extent = |index: usize| item_extent(state, list, &list.items[index], open(index), room);
     let (first, last, above, below) =
         window(list.items.len(), &extent, spacing, offset, view, OVERSCAN);
     let mut parts: Vec<Element<'a, M>> = Vec::with_capacity(last - first + 2);
@@ -2234,7 +2326,9 @@ fn list_view<'a, M: Clone + 'a, H: Host<'a, M>>(
     parts.push(Space::new().height(Length::Fixed(below)).into());
     let wrap = cx.wrap;
     let list_id = id.to_owned();
-    let scroll = scrollable(column(parts).width(Length::Fill))
+    let keys = list_child_keys(id, list, first, last);
+    let items = crate::keyed_state::keyed(keys, column(parts).width(Length::Fill));
+    let scroll = scrollable(items)
         .id(list_scroll_id(&cx.state.scope, id))
         .direction(theme::scroll_vertical())
         .style(theme::scrollbar_style)

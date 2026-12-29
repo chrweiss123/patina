@@ -69,20 +69,44 @@ impl Place {
     }
 }
 
+/// An event waiting for its call, and who caused it.
+pub(crate) struct Queued {
+    pub event: Event,
+    /// The user caused it (a click, opening the view from the palette, …); false: a plugin's
+    /// own answer (`open_panel`) or Patina itself (a view restored, the plugins loaded again).
+    /// Only the answer to an event of the user may act for the user (see
+    /// [`Queued::user_started`]).
+    pub by_user: bool,
+}
+
+impl Queued {
+    /// Whether the answer may act for the user: run a command, open a host, type into the
+    /// input editor, ask for a file, open settings or another view (`Event::user_started`,
+    /// and the user caused it).
+    pub(crate) fn user_started(&self) -> bool {
+        self.by_user && self.event.user_started()
+    }
+
+    /// Whether it is a click of the user in the view (only then may the answer copy).
+    pub(crate) fn clicked(&self) -> bool {
+        self.by_user && self.event.clicked()
+    }
+}
+
 /// The calls of one plugin view, shared by all its instances.
 #[derive(Default)]
 pub(crate) struct Channel {
     /// The call that runs (its number): answers of other calls are dropped.
     pub calling: Option<u64>,
-    /// The event of that call was started by the user (`Event::user_started`).
+    /// The event of that call was started by the user ([`Queued::user_started`]).
     pub calling_user: bool,
-    /// That event was a click in the view (`Event::clicked`): only then may it copy.
+    /// That event was a click of the user in the view ([`Queued::clicked`]): only then may it
+    /// copy.
     pub calling_click: bool,
-    /// The waiting `open` comes from an `open_panel` in an answer.
-    pub redirected: bool,
-    /// The call that runs is that `open`: its answer may not send the user on again.
+    /// The call that runs is an `open` the user did not cause (a plugin's `open_panel`, a
+    /// restored view): its answer may not send the user on to another view.
     pub calling_redirect: bool,
-    pub queue: VecDeque<Event>,
+    pub queue: VecDeque<Queued>,
     /// The view's one tree as the plugin sent it last (every instance shows this one; API 5
     /// updates apply to it). Kept after the last instance closed: the plugin's next answer may
     /// build on it.
@@ -95,13 +119,31 @@ pub(crate) struct Channel {
 }
 
 impl Channel {
-    /// Queues `event` (it replaces a waiting one of the same kind, see `Event::replaces`).
+    /// Queues `event` of the user (it replaces a waiting one of the same kind, see
+    /// `Event::replaces`).
     pub(crate) fn push(&mut self, event: Event) {
-        self.queue.retain(|older| !event.replaces(older));
+        self.queue_event(event, true);
+    }
+
+    /// Queues `event` that the user did not cause (a plugin's answer, Patina itself): its
+    /// answer may only show the view, never act for the user.
+    pub(crate) fn push_unasked(&mut self, event: Event) {
+        self.queue_event(event, false);
+    }
+
+    fn queue_event(&mut self, event: Event, by_user: bool) {
+        // One that replaces a waiting event of the user stays the user's (an `open` the user
+        // asked for is still the user's when a plugin asks for one too).
+        let mut by_user = by_user;
+        self.queue.retain(|older| {
+            let replaced = event.replaces(&older.event);
+            by_user |= replaced && older.by_user;
+            !replaced
+        });
         if self.queue.len() == MAX_QUEUE {
             self.queue.pop_front();
         }
-        self.queue.push_back(event);
+        self.queue.push_back(Queued { event, by_user });
     }
 }
 
@@ -265,6 +307,38 @@ impl App {
             });
             sidebar.chain(panes)
         })
+    }
+
+    /// Brings up view `panel` of `plugin` where it is open already, without reading it again:
+    /// the sidebar of this window, else a pane of this window (its tab is shown). Open only in
+    /// another window: that window keeps it, nothing moves here.
+    pub(crate) fn plugin_view_bring(&mut self, plugin: &str, panel: &str) -> Task<Message> {
+        let in_sidebar = self
+            .w
+            .plugin_panel
+            .open
+            .as_ref()
+            .is_some_and(|open| open.is(plugin, panel));
+        if in_sidebar {
+            self.focus_sidebar(crate::sidebar::Panel::Plugin);
+            return crate::focus::release_text();
+        }
+        let pane = self.w.tabs.iter().find_map(|tab| {
+            tab.panes.iter().find_map(|(_, pane)| {
+                pane.plugin_view
+                    .as_deref()
+                    .filter(|open| open.is(plugin, panel))
+                    .map(|_| pane.id)
+            })
+        });
+        if let Some((index, _)) = pane.and_then(|pane| self.locate(pane)) {
+            self.select_tab(index);
+            if let Some(pane) = pane {
+                self.plugin_view_focus(pane);
+            }
+            return crate::focus::release_text();
+        }
+        Task::none()
     }
 
     /// Whether view `panel` of `plugin` has an instance anywhere.
@@ -481,9 +555,10 @@ impl App {
         if pane.title == tr("Plugin sidebar") {
             pane.title = format!("{} · {}", view.panel, view.plugin);
         }
+        // Patina reads it, not the user: its answer only shows the view.
         self.plugin_channels
             .entry(&view.plugin, &view.panel)
-            .push(Event::Open);
+            .push_unasked(Event::Open);
         Some(pane)
     }
 
@@ -499,7 +574,7 @@ impl App {
         for (plugin, panel) in views {
             self.plugin_channels
                 .entry(&plugin, &panel)
-                .push(Event::Open);
+                .push_unasked(Event::Open);
             let title = self.plugin_panel_title(&Open::new(&plugin, &panel));
             titles.insert((plugin, panel), title);
         }
@@ -619,6 +694,14 @@ impl App {
         }
         if let Some(task) = self.plugin_panel_key_at(Place::Pane(id), key, modifiers) {
             return Some(task);
+        }
+        // Esc: back to the terminal of the tab used last, as from the sidebar (a field of the
+        // view gives up the keyboard). A tab of plugin views only keeps the focus.
+        if matches!(key, Key::Named(Named::Escape)) && modifiers.is_empty() {
+            if self.plugin_view_to_terminal() {
+                return Some(crate::focus::release_text());
+            }
+            return Some(Task::none());
         }
         // The shortcut of a plugin command (API 4).
         if !matches!(key, Key::Named(Named::Escape)) && self.open_field().is_none() {
