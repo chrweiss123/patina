@@ -25,6 +25,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Das Protokoll hat sich beim Signieren ständig geändert; bitte noch einmal versuchen.",
     ),
     (
+        "Somebody changed this meanwhile, so nothing was signed. Look at the current state and switch it again if it is still needed.",
+        "Jemand hat das inzwischen geändert, deshalb wurde nichts signiert. Schau dir den aktuellen Stand an und schalte es noch einmal um, wenn du es weiterhin brauchst.",
+    ),
+    (
         "This is not an admin code: 25 letters and digits, as patina-relay printed it.",
         "Das ist kein Admin-Code: 25 Buchstaben und Ziffern, so wie patina-relay ihn ausgegeben hat.",
     ),

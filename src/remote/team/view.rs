@@ -122,6 +122,9 @@ pub struct Snapshot {
     /// The last problem, translated.
     pub error: Option<String>,
     pub busy: bool,
+    /// The verified log lets this device approve waiting devices (Admins, Approvers, and
+    /// Members while "Every member may approve devices" is on): the relay's own rule.
+    pub approver: bool,
     /// The invitation line just made (shown once).
     pub invitation: Option<SecretLine>,
     /// How this device sees each member (the end-to-end trust anchor).
@@ -136,6 +139,15 @@ impl Snapshot {
         self.team
             && self.membership == Some(Membership::Active)
             && matches!(self.role, Some(Role::Admin | Role::Approver))
+    }
+
+    /// Whether the approval queue (with its "Approve" buttons) is shown: to those who manage,
+    /// and to Members while the team lets every member approve – the same rule the relay
+    /// applies (`State::can_approve`). Nothing else of the management part goes with it.
+    pub fn approves(&self) -> bool {
+        self.team
+            && self.membership == Some(Membership::Active)
+            && (self.manages() || self.approver)
     }
 
     /// Admin only: roles, features, settings, invitations.
@@ -179,6 +191,7 @@ impl Snapshot {
         };
         let state = ledger.state();
         snap.settings = *state.settings();
+        snap.approver = me.is_some_and(|m| state.can_approve(&m));
         snap.members = state
             .members()
             .iter()
@@ -239,7 +252,10 @@ pub fn who(state: &State, id: &MemberId, me: Option<MemberId>) -> String {
         return tr("this device").to_owned();
     }
     match state.member(id).map(|m| m.name.as_str()) {
-        Some(name) if !name.is_empty() => format!("{name} ({})", id.short()),
+        // A device approved without a name of its own is named by its short fingerprint.
+        Some(name) if !name.is_empty() && name != id.short() => {
+            format!("{name} ({})", id.short())
+        }
         _ => id.short(),
     }
 }

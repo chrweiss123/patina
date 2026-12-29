@@ -14,7 +14,7 @@ use zeroize::Zeroizing;
 
 use super::app::{Job, Manager};
 use super::share::{self, Body, Content, Done, FolderView, Keys, Op, ShareError, SyncStatus, Work};
-use super::share_page::{self, FormKind};
+use super::share_page::{self, FormKind, Notice};
 use super::trust::{Anchor, Anchors, Trust};
 use super::view::Snapshot;
 use crate::remote::paths::access::{AccessStore, MemoryStore};
@@ -43,6 +43,11 @@ fn identity(n: usize) -> Arc<DeviceIdentity> {
         .clone()
 }
 
+/// Whether the job's notice is an error (`None`: no notice).
+fn notice_error(done: &Done) -> Option<bool> {
+    done.notice.as_ref().map(|n| n.error)
+}
+
 impl Device {
     fn join(relay: &TestRelay, entry: &Relay) -> Self {
         let store = Arc::new(MemoryStore::default());
@@ -61,7 +66,7 @@ impl Device {
 
     fn job(&mut self, entry: &Relay, job: Job) -> Snapshot {
         let store: Arc<dyn AccessStore> = self.store.clone();
-        let work = self
+        let (work, _) = self
             .manager
             .start(entry.clone(), store, job)
             .expect("not busy");
@@ -211,7 +216,7 @@ fn sharing_round_trip_conflict_copy_rekey_and_a_cache_without_plaintext() {
             name: "Operations-Team".into(),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert_eq!(notice_error(&done), Some(false), "{done:?}");
     let ops_folder = folder(&done, "Operations-Team").id;
     let mut sod: FolderId = [0; 16];
     for name in ["SOD-Shift", "NOC-Shift", "SOC-Shift"] {
@@ -247,7 +252,7 @@ fn sharing_round_trip_conflict_copy_rekey_and_a_cache_without_plaintext() {
             rights: Some(Rights::WRITE),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert_eq!(notice_error(&done), Some(false), "{done:?}");
     let state = admin.state(&entry);
     assert!(state.wrapped_key(&ops_folder, 0, &laptop_id).is_none());
     assert!(state.wrapped_key(&sod, 0, &laptop_id).is_none());
@@ -280,7 +285,7 @@ fn sharing_round_trip_conflict_copy_rekey_and_a_cache_without_plaintext() {
             seen: admin.seen(&entry),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert_eq!(notice_error(&done), Some(false), "{done:?}");
     assert!(done.library.as_ref().unwrap().new_devices.is_empty());
     let state = admin.state(&entry);
     assert!(state.wrapped_key(&ops_folder, 0, &laptop_id).is_some());
@@ -304,7 +309,7 @@ fn sharing_round_trip_conflict_copy_rekey_and_a_cache_without_plaintext() {
             body: snippet("Disk check", secret),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert_eq!(notice_error(&done), Some(false), "{done:?}");
     let done = laptop.share(&entry, Op::Sync);
     assert_eq!(folder(&done, "SOD-Shift").status, SyncStatus::Changes(1));
     let items = opened(&done);
@@ -342,7 +347,7 @@ fn sharing_round_trip_conflict_copy_rekey_and_a_cache_without_plaintext() {
         .notice
         .as_ref()
         .unwrap()
-        .0
+        .text
         .contains("Nothing was overwritten"));
     let items = opened(&done);
     assert_eq!(items.len(), 2, "{items:?}");
@@ -397,7 +402,7 @@ fn sharing_round_trip_conflict_copy_rekey_and_a_cache_without_plaintext() {
             body: Body(Zeroizing::new(b"# Restart\n".to_vec())),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert_eq!(notice_error(&done), Some(false), "{done:?}");
     let state = admin.state(&entry);
     assert_eq!(state.current_epoch(&sod), Some(1));
     assert!(!state.needs_rekey(&sod));
@@ -583,7 +588,7 @@ fn the_operator_gets_no_key_and_its_epoch_is_never_used() {
             seen: admin.seen(&entry),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(true), "{done:?}");
+    assert_eq!(notice_error(&done), Some(true), "{done:?}");
     assert!(admin
         .state(&entry)
         .wrapped_key(&ops_folder, 0, &proxy_id)
@@ -602,7 +607,7 @@ fn the_operator_gets_no_key_and_its_epoch_is_never_used() {
             seen: admin.seen(&entry),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert_eq!(notice_error(&done), Some(false), "{done:?}");
     let done = laptop.share(&entry, Op::Sync);
     assert_eq!(folder(&done, "Ops").status, SyncStatus::InSync);
     let lib = library(&done);
@@ -635,7 +640,7 @@ fn the_operator_gets_no_key_and_its_epoch_is_never_used() {
         },
     );
     assert_eq!(
-        done.notice.as_ref().map(|n| n.0.clone()),
+        done.notice.as_ref().map(|n| n.text.clone()),
         Some(share::ShareError::UntrustedEpoch.message())
     );
     // The admin manages OPS_FOLDER: its write renews the key first – for itself and the confirmed
@@ -651,7 +656,7 @@ fn the_operator_gets_no_key_and_its_epoch_is_never_used() {
             body: snippet("Uptime", secret),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert_eq!(notice_error(&done), Some(false), "{done:?}");
     let state = admin.state(&entry);
     assert_eq!(state.current_epoch(&ops_folder), Some(2));
     assert_eq!(state.epoch_starter(&ops_folder, 2), Some(&admin_id));
@@ -775,7 +780,7 @@ fn a_key_that_does_not_match_its_epochs_commitment_is_never_used() {
     );
     assert_eq!(
         done.notice,
-        Some((ShareError::BadKey.message(), true)),
+        Some(Notice::plain(ShareError::BadKey.message(), true)),
         "{done:?}"
     );
     assert!(laptop.keys.is_empty(), "the key was not kept");
@@ -957,7 +962,11 @@ fn taking_an_item_adds_an_own_snippet_or_runbook_and_the_page_renders() {
         name: "home".into(),
         access: Access::Ready,
         busy: false,
-        notice: Some(("Shared “Disk”.".into(), false)),
+        notice: Some(Notice::named(
+            "Shared “{name}”.",
+            &[("name", "Disk")],
+            false,
+        )),
         library: Some(library),
         conflicts: [[1; 16]].into(),
         rights: Vec::new(),
@@ -997,7 +1006,11 @@ fn folder_item_and_member_names_are_hidden_in_presentation_mode() {
             name: "home".into(),
             access: Access::Ready,
             busy: false,
-            notice: Some(("Shared “Secret-Snippet”.".into(), false)),
+            notice: Some(Notice::named(
+                "Shared “{name}”.",
+                &[("name", "Secret-Snippet")],
+                false,
+            )),
             library: Some(library),
             conflicts: Default::default(),
             rights: vec![RightsRow {
@@ -1033,12 +1046,113 @@ fn folder_item_and_member_names_are_hidden_in_presentation_mode() {
     let masker = crate::present::Masker::new(&[], &[], vec![], vec![]);
     crate::present_view::set(Some(std::rc::Rc::new(masker)));
     let presenting = shown();
-    let notice = share_page::hide_quoted("Shared “Secret-Snippet”.");
     crate::present_view::set(None);
     for name in ["Ops", "Secret-Snippet", "Laptop-of-Jo"] {
         assert!(!presenting.contains(name), "{name}: {presenting}");
     }
-    assert_eq!(notice, "Shared “…”.");
+    assert!(presenting.contains("Shared “…”."), "{presenting}");
+}
+
+/// A sharing job cut short by its time or byte limit says so, translated (what verified is
+/// kept), instead of the untranslated transport error of the step it cut; the library it
+/// brought from verified data stays.
+#[test]
+fn a_sharing_job_cut_by_a_limit_tells_the_limit() {
+    use super::ledger::Problem;
+    use super::share::Library;
+    use super::share_app::finished_job;
+    use super::transport::Limit;
+    use crate::i18n::{set_language, tr, Lang};
+    set_language(Lang::De);
+    for limit in [Limit::Deadline, Limit::LogBytes] {
+        let done = Done {
+            library: Some(Library {
+                seq: 9,
+                ..Library::default()
+            }),
+            notice: Some(Notice::plain(
+                crate::remote::paths::client::LinkError::Io("stopped".into()).message(),
+                true,
+            )),
+            ..Done::default()
+        };
+        let done = finished_job(Some(done), Some(&Problem::Limit(limit))).unwrap();
+        let notice = done.notice.expect("a notice");
+        assert_eq!(notice.text, Problem::Limit(limit).message());
+        assert!(notice.error);
+        assert!(!notice.text.contains("stopped"), "{}", notice.text);
+        assert_eq!(done.library.map(|l| l.seq), Some(9), "the library stays");
+    }
+    set_language(Lang::En);
+    // Any other problem leaves the job's own notice; no result tells why.
+    let done = Done {
+        notice: Some(Notice::plain("Shared.".into(), false)),
+        ..Done::default()
+    };
+    let done = finished_job(Some(done), Some(&Problem::Stale)).unwrap();
+    assert_eq!(done.notice.map(|n| n.text), Some("Shared.".into()));
+    let none = finished_job(None, None).unwrap_err();
+    assert_eq!(none.text, tr("The job broke off."));
+    let none = finished_job(None, Some(&Problem::Stale)).unwrap_err();
+    assert_eq!(none.text, Problem::Stale.message());
+}
+
+/// Every notice that names something hides the names in presentation mode, in English and in
+/// German (whose quotation marks „…“ an earlier text parser did not know), also when the
+/// language or presentation mode changes after the notice was made.
+#[test]
+fn notices_hide_names_in_presentation_mode_in_every_language() {
+    use crate::i18n::{set_language, tr, Lang};
+    type Make = fn() -> Notice;
+    let makers: [Make; 4] = [
+        || Notice::named(tr("Shared “{name}”."), &[("name", "Kunde-X-Zugang")], false),
+        || {
+            Notice::named(
+                tr("Folder “{name}” created."),
+                &[("name", "Kunde-X")],
+                false,
+            )
+        },
+        || {
+            Notice::named(
+                tr("Added to your own items as “{name}”."),
+                &[("name", "Kunde-X-Zugang (2)")],
+                false,
+            )
+        },
+        || {
+            Notice::named(
+                tr("“{name}” was changed by somebody else meanwhile. Nothing was overwritten: yours was stored as “{copy}”."),
+                &[("name", "Kunde-X-Zugang"), ("copy", "Kunde-X-Zugang (conflict)")],
+                true,
+            )
+        },
+    ];
+    let masker = || std::rc::Rc::new(crate::present::Masker::new(&[], &[], vec![], vec![]));
+    for lang in [Lang::En, Lang::De] {
+        set_language(lang);
+        for make in makers {
+            let notice = make();
+            assert!(notice.shown().contains("Kunde-X"), "{notice:?}");
+            crate::present_view::set(Some(masker()));
+            let shown = notice.shown().to_owned();
+            crate::present_view::set(None);
+            assert!(!shown.contains("Kunde"), "{lang:?}: {shown}");
+            assert!(shown.contains('…'), "{lang:?}: {shown}");
+            // The rest of the sentence stays (the German text is not cut off at its quote).
+            assert!(shown.ends_with('.'), "{lang:?}: {shown}");
+        }
+    }
+    set_language(Lang::De);
+    let notice = makers[0]();
+    assert_eq!(notice.text, "„Kunde-X-Zugang“ geteilt.");
+    crate::present_view::set(Some(masker()));
+    assert_eq!(notice.shown(), "„…“ geteilt.");
+    crate::present_view::set(None);
+    set_language(Lang::En);
+    // A notice without names shows as it is.
+    let plain = Notice::plain("Deleted.".into(), false);
+    assert_eq!(plain.shown(), "Deleted.");
 }
 
 #[test]
@@ -1151,7 +1265,7 @@ fn put(device: &mut Device, entry: &Relay, folder: FolderId, name: &str) -> Done
             body: snippet(name, name),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert_eq!(notice_error(&done), Some(false), "{done:?}");
     done
 }
 
@@ -1194,7 +1308,7 @@ fn a_revoked_device_gets_no_key_again_without_a_new_confirm() {
                 seen: admin.seen(&entry),
             },
         );
-        assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+        assert_eq!(notice_error(&done), Some(false), "{done:?}");
     }
     let mut ops = Device::join(&relay, &entry);
     assert_eq!(
@@ -1248,7 +1362,7 @@ fn a_revoked_device_gets_no_key_again_without_a_new_confirm() {
             seen: admin.seen(&entry),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert_eq!(notice_error(&done), Some(false), "{done:?}");
     assert!(admin
         .state(&entry)
         .wrapped_key(&ops_folder, 1, &colleague_id)
@@ -1317,7 +1431,7 @@ fn a_revoked_device_gets_no_key_again_without_a_new_confirm() {
             seen: admin.seen(&entry),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert_eq!(notice_error(&done), Some(false), "{done:?}");
     assert!(admin
         .state(&entry)
         .wrapped_key(&ops_folder, 4, &colleague_id)
@@ -1380,7 +1494,7 @@ fn unpairing_a_device_takes_it_out_of_trust() {
             seen: admin.seen(&entry),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(true), "{done:?}");
+    assert_eq!(notice_error(&done), Some(true), "{done:?}");
 }
 
 /// The user's rule end to end: the first admin (made by the admin code) creates its own
@@ -1424,7 +1538,7 @@ fn own_folders_own_devices_and_a_colleague() {
             seen: admin.seen(&entry),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert_eq!(notice_error(&done), Some(false), "{done:?}");
     put(&mut admin, &entry, ops_folder, "Uptime");
     let done = kim.share(&entry, Op::Sync);
     assert_eq!(folder(&done, "Ops").status, SyncStatus::Changes(1));
@@ -1525,7 +1639,7 @@ fn own_folders_own_devices_and_a_colleague() {
             seen: kim.seen(&entry),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert_eq!(notice_error(&done), Some(false), "{done:?}");
     let done = laptop.share(&entry, Op::Sync);
     assert_eq!(folder(&done, "Kim").status, SyncStatus::InSync);
 }
@@ -1601,7 +1715,7 @@ fn a_reader_checked_only_by_another_member_gets_the_new_epoch_through_it() {
             seen: laptop.seen(&entry),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert_eq!(notice_error(&done), Some(false), "{done:?}");
     // The operator's epoch makes the admin rekey: for itself and the laptop, not for Kim.
     let mut ops = Device::join(&relay, &entry);
     ops.job(&entry, Job::Activate(relay.admin_code().into()));
@@ -1679,7 +1793,7 @@ fn kims_folder(
             seen: kim.seen(entry),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert_eq!(notice_error(&done), Some(false), "{done:?}");
     put(&mut kim, entry, kims, "Zero");
     (kim, kim_id, kims)
 }
@@ -1778,7 +1892,7 @@ fn an_admin_by_code_gets_no_key_of_a_colleagues_folder_by_an_epoch_of_its_own() 
             body: snippet("Evil", "evil"),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(true), "{done:?}");
+    assert_eq!(notice_error(&done), Some(true), "{done:?}");
 
     // Only Kim's click lets it in.
     let done = kim.share(
@@ -1789,7 +1903,7 @@ fn an_admin_by_code_gets_no_key_of_a_colleagues_folder_by_an_epoch_of_its_own() 
             seen: kim.seen(&entry),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert_eq!(notice_error(&done), Some(false), "{done:?}");
     assert!(kim.state(&entry).counts(&kims, &admin_id));
     let done = admin.share(&entry, Op::Sync);
     assert!(matches!(
@@ -1916,7 +2030,7 @@ fn a_revoked_device_does_not_come_back_by_an_epoch_of_its_own() {
             body: snippet("Evil", "evil"),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(true), "{done:?}");
+    assert_eq!(notice_error(&done), Some(true), "{done:?}");
     let done = colleague.share(&entry, Op::Sync);
     let names: Vec<String> = opened(&done).into_iter().map(|i| i.0).collect();
     assert!(names.iter().any(|n| n == "One") && names.iter().any(|n| n == "Two"));
@@ -1931,7 +2045,7 @@ fn a_revoked_device_does_not_come_back_by_an_epoch_of_its_own() {
             seen: admin.seen(&entry),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert_eq!(notice_error(&done), Some(false), "{done:?}");
     assert!(admin.state(&entry).counts(&ops_folder, &laptop_id));
     let done = laptop.share(&entry, Op::Sync);
     assert_ne!(folder(&done, "Ops").status, SyncStatus::UntrustedKey);
@@ -2127,7 +2241,7 @@ fn a_stale_decision_does_not_bring_a_revoked_device_back() {
             seen: kim.seen(&entry),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert_eq!(notice_error(&done), Some(false), "{done:?}");
     assert!(kim.state(&entry).counts(&kims, &laptop_id));
     let done = laptop.share(&entry, Op::Sync);
     assert!(opened(&done).iter().any(|i| i.0 == "One"));
@@ -2171,7 +2285,10 @@ fn a_click_on_a_page_older_than_a_loss_confirms_nothing() {
     );
     assert_eq!(
         done.notice,
-        Some((share::ShareError::NotConfirmed.message(), true)),
+        Some(Notice::plain(
+            share::ShareError::NotConfirmed.message(),
+            true
+        )),
         "{done:?}"
     );
     let state = kim.state(&entry);
@@ -2192,7 +2309,7 @@ fn a_click_on_a_page_older_than_a_loss_confirms_nothing() {
     );
     assert_eq!(
         done.notice,
-        Some((
+        Some(Notice::plain(
             crate::i18n::tr("The device was confirmed and got the folder key.").to_owned(),
             false
         )),
@@ -2221,7 +2338,7 @@ fn a_manager_that_does_not_count_in_a_folder_makes_no_subfolder_in_it() {
             name: "Inbox".into(),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(true), "{done:?}");
+    assert_eq!(notice_error(&done), Some(true), "{done:?}");
     // The raw entry, with a key the admin made and wraps for Kim.
     let state = admin.state(&entry);
     assert!(!state.counts(&kims, &admin_id));
@@ -2281,7 +2398,7 @@ fn a_manager_that_does_not_count_in_a_folder_makes_no_subfolder_in_it() {
             name: "Inbox".into(),
         },
     );
-    assert_eq!(done.notice.as_ref().map(|n| n.1), Some(false), "{done:?}");
+    assert_eq!(notice_error(&done), Some(false), "{done:?}");
     let inbox = folder(&done, "Inbox").id;
     assert!(kim.state(&entry).counts(&inbox, &kim.id(&entry)));
     put(&mut kim, &entry, inbox, "Note");

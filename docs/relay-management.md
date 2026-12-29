@@ -31,15 +31,18 @@ only when a member that paired with it confirms it there. The steps are in
 - **Admin**: everything – roles, features, settings, blocking anyone. The last admin cannot
   be demoted or blocked.
 - **Approver**: approves waiting devices and blocks or unblocks plain members.
-- **Member**: uses the relay within its features.
+- **Member**: uses the relay within its features. While an admin has turned on **Every member
+  may approve devices**, members approve waiting devices too.
 
 The **Management** section with the queue, the devices, the settings and the log is shown to
-admins and approvers only; members see their own status.
+admins and approvers only; members see their own status, and the queue while every member
+may approve devices.
 
 ## Queue and devices
 
 A new device waits for an approval when it first connects (also your own other devices that
-used the relay before activation). **Approve** makes it a member under the name it gave: it may
+used the relay before activation). **Approve** makes it a member under the name it gave (a
+device without a usable name gets its short fingerprint as its name): it may
 then use the relay, but it gets folder keys only once a device that checked it end to end
 confirms it (see [Who gets keys](relay-sharing.md#who-gets-keys)). A device is
 identified by a short fingerprint of its access key for this relay; your own is marked
@@ -59,6 +62,10 @@ whether a device may connect to others at all; remote access and session sharing
 apart by the Patina devices themselves. An approved device with neither remote access nor
 session sharing is refused when it connects to others; its relay status then says that the
 relay admin has not enabled them.
+
+A switch changes only its own setting or feature, on the newest log: what another admin
+changed meanwhile stays. If somebody switched that same setting meanwhile, nothing is signed
+and the section says so.
 
 ## Invitations
 

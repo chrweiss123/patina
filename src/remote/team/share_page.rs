@@ -46,7 +46,7 @@ pub struct RelayRow {
     pub name: String,
     pub access: Access,
     pub busy: bool,
-    pub notice: Option<(String, bool)>,
+    pub notice: Option<Notice>,
     pub library: Option<Library>,
     /// Folders with a conflict copy since the last sync by hand.
     pub conflicts: BTreeSet<FolderId>,
@@ -294,28 +294,47 @@ fn folder_name(folder: &FolderView, index: usize) -> String {
         .unwrap_or_else(|| tr("(locked folder)").to_owned())
 }
 
-/// A notice in presentation mode: the names in it (between “ and ”) hidden.
-pub fn hide_quoted(text: &str) -> String {
-    if !crate::present_view::active() {
-        return text.to_owned();
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut inside = false;
-    for c in text.chars() {
-        match c {
-            '“' => {
-                inside = true;
-                out.push_str("“…");
-            }
-            '”' => {
-                inside = false;
-                out.push(c);
-            }
-            _ if inside => {}
-            _ => out.push(c),
+/// A notice of the "Relay library" sections: the outcome of a job or a click.
+///
+/// A notice that names something (a snippet, a folder) is made from its `tr()` template twice:
+/// with the names, and with every name replaced by "…" for presentation mode. So hiding never
+/// parses translated text, and no language or quotation mark can let a name through.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub text: String,
+    pub error: bool,
+    /// The text with the names hidden.
+    masked: String,
+}
+
+impl Notice {
+    /// A notice that names nothing.
+    pub fn plain(text: String, error: bool) -> Self {
+        Self {
+            masked: text.clone(),
+            text,
+            error,
         }
     }
-    out
+
+    /// `template` (translated) filled with `names`; in presentation mode with "…" instead.
+    pub fn named(template: &str, names: &[(&str, &str)], error: bool) -> Self {
+        let hidden: Vec<(&str, &str)> = names.iter().map(|(key, _)| (*key, "…")).collect();
+        Self {
+            text: fill(template, names),
+            masked: fill(template, &hidden),
+            error,
+        }
+    }
+
+    /// The text to show now (presentation mode decides).
+    pub fn shown(&self) -> &str {
+        if crate::present_view::active() {
+            &self.masked
+        } else {
+            &self.text
+        }
+    }
 }
 
 fn item_name(name: &str, index: usize) -> String {
@@ -330,7 +349,7 @@ fn member_name(row: &RightsRow, index: usize) -> String {
     if crate::present_view::active() {
         return fill(tr("Device {n}"), &[("n", &(index + 1).to_string())]);
     }
-    if row.name.is_empty() {
+    if row.name.is_empty() || row.name == row.short {
         row.short.clone()
     } else {
         format!("{} · {}", row.name, row.short)
@@ -364,8 +383,8 @@ fn relay_rows<'a>(state: &'a State, relay: &'a RelayRow) -> Vec<Element<'a, Mess
         .spacing(dim::space_xxs())
         .width(Length::Fill);
     match &relay.notice {
-        Some((text, true)) => head = head.push(error_hint(hide_quoted(text))),
-        Some((text, false)) => head = head.push(muted(hide_quoted(text))),
+        Some(n) if n.error => head = head.push(error_hint(n.shown().to_owned())),
+        Some(n) => head = head.push(muted(n.shown().to_owned())),
         None => {}
     }
     let mut buttons = row![head]

@@ -13,12 +13,13 @@ use patina_link::team::crypto::Kind;
 use patina_link::team::FolderId;
 use zeroize::Zeroizing;
 
-use super::app::{Job, Returned};
+use super::app::Job;
+use super::ledger::Problem;
 use super::share::{self, Body, Content, Done, Keys, Library, Op, Work};
-use super::share_page::{Access, Candidate, FormKind, RelayRow, Request};
+use super::share_page::{Access, Candidate, FormKind, Notice, RelayRow, Request};
 use super::trust::{Anchors, TrustSet};
 use super::trust_page::NotNow;
-use crate::i18n::{fill, tr};
+use crate::i18n::tr;
 use crate::library::layout::Kind as ItemKind;
 use crate::{App, Message};
 
@@ -44,7 +45,7 @@ struct TrustMemo {
 struct RelayShare {
     keys: Keys,
     library: Option<Library>,
-    notice: Option<(String, bool)>,
+    notice: Option<Notice>,
     conflicts: BTreeSet<FolderId>,
     /// Where the running job leaves its result.
     out: Option<Arc<Mutex<Option<Done>>>>,
@@ -55,6 +56,20 @@ impl Shares {
     #[cfg(test)]
     pub fn set_library(&mut self, relay: &str, library: Library) {
         self.relays.entry(relay.to_owned()).or_default().library = Some(library);
+    }
+
+    /// Forgets a removed relay: its folder keys, library, notice and running job's result are
+    /// dropped at once, so nothing of them reaches a relay added again under the same name.
+    pub fn forget(&mut self, relay: &str) {
+        self.relays.remove(relay);
+        self.trust.remove(relay);
+        self.not_now.retain(|name| name != relay);
+    }
+
+    /// Tests: whether anything of `relay` is kept (keys, library, notice, a job's result).
+    #[cfg(test)]
+    pub fn knows(&self, relay: &str) -> bool {
+        self.relays.contains_key(relay)
     }
 
     /// Tests: whether "Not now" hid `member`'s banners on `relay`.
@@ -74,6 +89,25 @@ impl RelayShare {
         self.notice = done.notice;
         if let Some(folder) = done.conflict {
             self.conflicts.insert(folder);
+        }
+    }
+}
+
+/// What a finished sharing job leaves for the page: its result, or (`Err`) why it ended
+/// without one. A limit that cut the job short is told as such – what verified is kept –, not
+/// as the error of the step it cut (the job itself ends `Ok` after a failed step).
+pub(super) fn finished_job(done: Option<Done>, problem: Option<&Problem>) -> Result<Done, Notice> {
+    match done {
+        Some(mut done) => {
+            if let Some(limit @ Problem::Limit(_)) = problem {
+                done.notice = Some(Notice::plain(limit.message(), true));
+            }
+            Ok(done)
+        }
+        None => {
+            let text =
+                problem.map_or_else(|| tr("The job broke off.").to_owned(), Problem::message);
+            Err(Notice::plain(text, true))
         }
     }
 }
@@ -128,7 +162,8 @@ impl App {
                 let text = item_kind(candidate.kind)
                     .and_then(|kind| self.library_own_text(kind, &candidate.name));
                 let Some(text) = text else {
-                    self.relay_library_notice(&relay, tr("It could not be read.").to_owned(), true);
+                    let text = tr("It could not be read.").to_owned();
+                    self.relay_library_notice(&relay, Notice::plain(text, true));
                     return Task::none();
                 };
                 // The folder holds it already (same kind and name): a new version of it.
@@ -183,26 +218,26 @@ impl App {
                 match result {
                     Ok(name) => self.relay_library_notice(
                         &relay,
-                        fill(
+                        Notice::named(
                             tr("Added to your own items as “{name}”."),
                             &[("name", &name)],
+                            false,
                         ),
-                        false,
                     ),
-                    Err(e) => self.relay_library_notice(&relay, e, true),
+                    Err(e) => self.relay_library_notice(&relay, Notice::plain(e, true)),
                 }
                 Task::none()
             }
         }
     }
 
-    fn relay_library_notice(&mut self, relay: &str, text: String, error: bool) {
+    fn relay_library_notice(&mut self, relay: &str, notice: Notice) {
         self.library
             .relay
             .relays
             .entry(relay.to_owned())
             .or_default()
-            .notice = Some((text, error));
+            .notice = Some(notice);
         self.relay_library_refresh();
     }
 
@@ -228,7 +263,7 @@ impl App {
             out: Arc::clone(&out),
         };
         let store = Arc::clone(&self.remote_paths.store);
-        let Some(job) = self.remote_paths.team.start(relay, store, Job::Share(work)) else {
+        let Some((job, lost)) = self.remote_paths.team.start(relay, store, Job::Share(work)) else {
             return Task::none();
         };
         share.out = Some(out);
@@ -236,29 +271,25 @@ impl App {
         self.remote_team_refresh();
         self.relay_library_refresh();
         Task::perform(crate::updater::blocking(job), move |r| {
-            let done = r.unwrap_or_else(|_| (name, Returned(Arc::new(Mutex::new(None)))));
-            Message::RemotePaths(crate::remote::paths::app::Msg::Team(done))
+            Message::RemotePaths(crate::remote::paths::app::Msg::Team(r.unwrap_or(lost)))
         })
     }
 
     /// A job of `relay`'s management came back: a sharing job's result is taken over.
     pub(crate) fn relay_library_finished(&mut self, relay: &str) {
-        // Why a job ended before its sharing step (no connection, refused, keyring).
+        // Why a job ended before its sharing step (no connection, refused, keyring), or that
+        // it stopped at its time or byte limit.
         let problem = self
             .remote_paths
             .team
             .slot(relay)
-            .and_then(|s| s.problem.as_ref())
-            .map(|p| p.message());
+            .and_then(|s| s.problem.clone());
         if let Some(share) = self.library.relay.relays.get_mut(relay) {
             if let Some(out) = share.out.take() {
                 let done = out.lock().ok().and_then(|mut d| d.take());
-                match done {
-                    Some(done) => share.take(done),
-                    None => {
-                        let text = problem.unwrap_or_else(|| tr("The job broke off.").to_owned());
-                        share.notice = Some((text, true));
-                    }
+                match finished_job(done, problem.as_ref()) {
+                    Ok(done) => share.take(done),
+                    Err(notice) => share.notice = Some(notice),
                 }
             }
         }
@@ -298,12 +329,10 @@ impl App {
 
     /// The "Relay library" sections show the relays as they are now.
     pub(crate) fn relay_library_refresh(&mut self) {
-        let names: Vec<String> = crate::policy::current()
+        let relays = crate::policy::current()
             .remote
-            .effective(&self.remote_paths.paths.relays)
-            .into_iter()
-            .map(|r| r.name)
-            .collect();
+            .effective(&self.remote_paths.paths.relays);
+        let names: Vec<String> = relays.iter().map(|r| r.name.clone()).collect();
         self.library
             .relay
             .relays
@@ -361,7 +390,9 @@ impl App {
                 trust: library.map(|l| l.trust.clone()).unwrap_or_default(),
                 new_devices,
                 first_steps: library.is_some_and(|l| l.pair_hint && l.admin),
-                busy: slot.is_some_and(|s| s.busy),
+                busy: relays
+                    .iter()
+                    .any(|r| r.name == name && self.remote_paths.team.busy(r)),
                 access,
                 notice: share.and_then(|s| s.notice.clone()),
                 library: share.and_then(|s| s.library.clone()),

@@ -5,17 +5,19 @@
 //! Everything happens on a click: opening the section syncs that relay once, each button
 //! sends one signed change and syncs again. "Activate management…" takes the relay's admin
 //! code. The management part (queue, devices, invitations, settings, the verified log) is
-//! shown only to Admins and Approvers.
+//! shown only to Admins and Approvers; the queue also to Members while the team lets every
+//! member approve devices.
 
 use std::collections::BTreeMap;
 
 use iced::widget::{column, row};
 use iced::{Alignment, Element, Length};
 use patina_link::team::{
-    valid_name, Action, AdminCode, Features, MemberId, Role, Settings, Status,
+    valid_name, Action, AdminCode, Features, MemberId, Role, State as TeamState, Status,
 };
 use zeroize::Zeroizing;
 
+use super::ledger::Problem;
 use super::view::{features_text, role_name, MemberRow, Snapshot};
 use crate::i18n::{fill, tr};
 use crate::present_view::text;
@@ -41,6 +43,13 @@ pub enum Request {
     },
     /// Sign and append one change.
     Act { relay: String, action: Action },
+    /// Switch one field of the settings or of a feature set to `on`: the action is made from
+    /// the state it is signed on (see [`Toggle::action`]), never from the page's snapshot.
+    Toggle {
+        relay: String,
+        toggle: Toggle,
+        on: bool,
+    },
     /// Create an invitation (Admin).
     Invite {
         relay: String,
@@ -54,6 +63,60 @@ pub enum Request {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingKey {
     MembersCanApprove,
+}
+
+/// One switch of the "Management" part: a team setting, or one feature of a member's own set
+/// or of the default set (`None`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Toggle {
+    Setting(SettingKey),
+    Feature(Option<MemberId>, Features),
+}
+
+impl Toggle {
+    /// The action that switches this field to `on` on `state` and leaves every other field as
+    /// `state` has it (so a change another admin made meanwhile stays). The page showed the
+    /// field as `!on`; when it is `on` already, or the member is gone, somebody changed it
+    /// meanwhile: [`Problem::Changed`], and nothing is signed.
+    pub fn action(&self, state: &TeamState, on: bool) -> Result<Action, Problem> {
+        match *self {
+            Toggle::Setting(SettingKey::MembersCanApprove) => {
+                let mut settings = *state.settings();
+                if settings.members_can_approve == on {
+                    return Err(Problem::Changed);
+                }
+                settings.members_can_approve = on;
+                Ok(Action::SetSettings { settings })
+            }
+            Toggle::Feature(member, bit) => {
+                let default = state.settings().default_features;
+                let current = match member {
+                    // The stored override (or the default), also for blocked members, whose
+                    // effective features are none – as the switches show it.
+                    Some(id) => state
+                        .member(&id)
+                        .filter(|m| m.status != Status::Removed)
+                        .ok_or(Problem::Changed)?
+                        .features
+                        .unwrap_or(default),
+                    None => default,
+                };
+                if current.contains(bit) == on {
+                    return Err(Problem::Changed);
+                }
+                let bits = if on {
+                    current.bits() | bit.bits()
+                } else {
+                    current.bits() & !bit.bits()
+                };
+                let features = Features::from_bits(bits).ok_or(Problem::Protocol)?;
+                Ok(Action::SetFeatures {
+                    member,
+                    features: Some(features),
+                })
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -173,10 +236,13 @@ impl State {
             Msg::Approve(member) => {
                 let (_, snap) = self.snapshot()?;
                 let pending = snap.pending.iter().find(|p| p.id == member)?;
+                // The name goes into the signed log that every member reads: a device without a
+                // usable name of its own gets its short fingerprint, which reads the same in
+                // every language.
                 let name = if valid_name(&pending.name) {
                     pending.name.clone()
                 } else {
-                    format!("device {}", member.short())
+                    member.short()
                 };
                 return act(Action::Approve { member, name });
             }
@@ -196,29 +262,14 @@ impl State {
                 }
             }
             Msg::Role(member, role) => return act(Action::SetRole { member, role }),
+            // Only the switched field travels: the job makes the action from the state it signs
+            // on, so a change made meanwhile by another admin is neither reverted nor signed over.
             Msg::Feature(member, bit, on) => {
-                let (_, snap) = self.snapshot()?;
-                let current = match member {
-                    // The stored override (or the default), also for blocked members, whose
-                    // effective features are none.
-                    Some(id) => snap
-                        .members
-                        .iter()
-                        .find(|m| m.id == id)?
-                        .features
-                        .unwrap_or(snap.settings.default_features),
-                    None => snap.settings.default_features,
-                };
-                let bits = if on {
-                    current.bits() | bit.bits()
-                } else {
-                    current.bits() & !bit.bits()
-                };
-                let features = Features::from_bits(bits)?;
-                return act(Action::SetFeatures {
-                    member,
-                    features: Some(features),
-                });
+                return relay.map(|relay| Request::Toggle {
+                    relay,
+                    toggle: Toggle::Feature(member, bit),
+                    on,
+                })
             }
             Msg::DefaultFeatures(member) => {
                 return act(Action::SetFeatures {
@@ -227,12 +278,11 @@ impl State {
                 })
             }
             Msg::Setting(key, on) => {
-                let (_, snap) = self.snapshot()?;
-                let mut settings: Settings = snap.settings;
-                match key {
-                    SettingKey::MembersCanApprove => settings.members_can_approve = on,
-                }
-                return act(Action::SetSettings { settings });
+                return relay.map(|relay| Request::Toggle {
+                    relay,
+                    toggle: Toggle::Setting(key),
+                    on,
+                })
             }
             Msg::Withdraw(id) => return act(Action::Withdraw { id }),
             Msg::InviteName(t) => self.invite_name = t,
@@ -335,8 +385,10 @@ pub fn section_of(state: &State) -> Option<Element<'_, Message>> {
         )));
     }
     activation(state, &snap, &mut rows);
-    if snap.manages() {
+    if snap.approves() {
         queue(&snap, &mut rows);
+    }
+    if snap.manages() {
         members(state, &snap, &mut rows);
         if snap.admin() {
             defaults(&snap, &mut rows);
@@ -435,11 +487,11 @@ fn queue<'a>(snap: &Snapshot, rows: &mut Vec<Element<'a, Message>>) {
     for (i, p) in snap.pending.iter().enumerate() {
         rows.push(
             row![
-                column![muted(format!(
-                    "{} · {}",
-                    shown_name(&p.name, i),
+                column![muted(if p.name.is_empty() {
                     shown_id(&p.short)
-                ))]
+                } else {
+                    format!("{} · {}", shown_name(&p.name, i), shown_id(&p.short))
+                })]
                 .width(Length::Fill),
                 button_of(
                     tr("Approve"),
@@ -458,7 +510,7 @@ fn member_label(snap: &Snapshot, m: &MemberRow, i: usize) -> String {
     let mut parts = Vec::new();
     if m.me {
         parts.push(tr("this device").to_owned());
-    } else if !m.name.is_empty() {
+    } else if !m.name.is_empty() && m.name != m.short {
         parts.push(shown_name(&m.name, i));
     }
     parts.push(shown_id(&m.short));
@@ -551,7 +603,7 @@ fn remove_confirmation<'a>(
     i: usize,
     rows: &mut Vec<Element<'a, Message>>,
 ) {
-    let who = if m.name.is_empty() {
+    let who = if m.name.is_empty() || m.name == m.short {
         shown_id(&m.short)
     } else {
         shown_name(&m.name, i)
