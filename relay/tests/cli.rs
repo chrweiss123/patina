@@ -132,13 +132,22 @@ fn admin_codes_backup_and_restore() {
         !ok && text.contains("run `patina-relay init` first"),
         "{text}"
     );
+    // Not on a terminal (as under systemd, where the output lands in the journal): no code.
     let (ok, text) = run(&config, &["init"]);
-    assert!(ok, "{text}");
+    assert!(
+        ok && text.contains("no admin code made") && !text.contains("one-time admin code"),
+        "{text}"
+    );
+    let store = std::fs::read_to_string(dir.join("state/store.json")).unwrap_or_default();
+    assert!(!store.contains("admin_code"), "{store}");
+    let (ok, text) = run(&config, &["admin-code"]);
+    assert!(ok && text.contains("valid until "), "{text}");
+    assert!(!text.contains("previous unused admin code"), "{text}");
     let first = admin_code(&text);
     assert_eq!(first.len(), 29);
     let store = std::fs::read_to_string(dir.join("state/store.json")).unwrap();
     assert!(
-        store.contains("admin_code") && !store.contains(&first),
+        store.contains("admin_code_expires") && !store.contains(&first),
         "{store}"
     );
     // A second init keeps the identity and issues no code.
@@ -164,6 +173,9 @@ fn admin_codes_backup_and_restore() {
     assert!(ok && text.contains("restored from"), "{text}");
     let (_, list) = run(&config, &["invites"]);
     assert!(list.contains("laptop"), "{list}");
+    // The backup's admin code is not restored: it may have been used since.
+    let (ok, text) = run(&config, &["team", "status"]);
+    assert!(ok && text.contains("admin code open: no"), "{text}");
     let (ok, _) = run(&config, &["restore", backup.to_str().unwrap(), "--forse"]);
     assert!(!ok);
     std::fs::remove_dir_all(dir).unwrap();

@@ -17,9 +17,10 @@ usage: patina-relay [--config FILE] [COMMAND]
 
 commands:
   serve                     run the relay (the default)
-  init                      create the state folder, the identity key and a one-time
-                            admin code
-  admin-code                issue a new one-time admin code (replaces an unused one)
+  init                      create the state folder and the identity key; on a terminal
+                            also a one-time admin code
+  admin-code                issue a new one-time admin code (replaces an unused one;
+                            valid for [admin] code_valid_secs, default 24h)
   fingerprint               print the identity fingerprint clients pin
   invite [--name NAME] [--valid DURATION] [--uses N]
                             create an invitation code (default: 24h, one use)
@@ -82,7 +83,8 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
             load_identity(&config.state_dir)?;
             let store = Store::open(&config.state_dir)?;
             let replaced = store.admin_code_open()?;
-            print_admin_code(&store.new_admin_code()?);
+            let code = store.new_admin_code_valid(config.admin.code_valid_secs)?;
+            print_admin_code(&code, config.admin.code_valid_secs);
             if replaced {
                 println!("(the previous unused admin code no longer works)");
             }
@@ -178,12 +180,26 @@ fn init(config: &Config) -> Result<(), String> {
         .and_then(|()| file.sync_all())
         .map_err(|e| format!("{}: {e}", path.display()))?;
     println!("identity created: {}", identity.fingerprint());
-    print_admin_code(&store.new_admin_code()?);
+    // Run by a service manager (the unit's ExecStartPre) the output lands in a log that
+    // others may read: no code then; the operator asks for one when needed.
+    if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+        let code = store.new_admin_code_valid(config.admin.code_valid_secs)?;
+        print_admin_code(&code, config.admin.code_valid_secs);
+    } else {
+        println!(
+            "no admin code made (not run on a terminal, so it would end up in a log): run \
+             `patina-relay admin-code` as the relay's user when you activate management"
+        );
+    }
     Ok(())
 }
 
-fn print_admin_code(code: &str) {
+fn print_admin_code(code: &str, valid_secs: u64) {
     println!("one-time admin code (shown once, only its hash is stored): {code}");
+    println!(
+        "valid until {} (then refused: issue a new one)",
+        log::utc(patina_relay::store::now().saturating_add(valid_secs))
+    );
     println!(
         "enter it in Patina (Settings, Remote access, the relay, Activate management) to make \
          that device the relay's admin; `patina-relay admin-code` issues a new one"
@@ -218,10 +234,10 @@ fn team_command(config: &Config, args: &[String]) -> Result<(), String> {
             let (state, _) = load()?;
             let Some(genesis) = state.genesis_hash() else {
                 println!("no team yet (management not activated; everything works as before)");
-                println!(
-                    "admin code open: {}",
-                    Store::open(&config.state_dir)?.admin_code_open()?
-                );
+                match Store::open(&config.state_dir)?.admin_code_until()? {
+                    Some(until) => println!("admin code open: until {}", log::utc(until)),
+                    None => println!("admin code open: no (`patina-relay admin-code` issues one)"),
+                }
                 return Ok(());
             };
             println!("team active, genesis {}", codes::hex(&genesis[..16]));

@@ -127,6 +127,25 @@ impl Default for Storage {
     }
 }
 
+/// The relay admin code (`[admin]`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Admin {
+    /// How long a new admin code works, seconds (default 24 hours, at most 30 days); after
+    /// that it is refused and `patina-relay admin-code` must issue a new one.
+    #[serde(default = "d_code_valid")]
+    pub code_valid_secs: u64,
+}
+
+impl Default for Admin {
+    fn default() -> Self {
+        toml::from_str("").expect("defaults")
+    }
+}
+
+/// The longest validity of an admin code.
+pub const MAX_ADMIN_CODE_SECS: u64 = 30 * 86_400;
+
 /// An access key the operator listed by hand (`patina-relay key new <id>` prints the entry).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -150,6 +169,8 @@ pub struct Config {
     pub limits: Limits,
     #[serde(default)]
     pub storage: Storage,
+    #[serde(default)]
+    pub admin: Admin,
     #[serde(default)]
     pub access_keys: Vec<AccessKeyEntry>,
 }
@@ -235,6 +256,11 @@ impl Config {
                 crate::teamstore::MAX_LOG_BYTES - record
             ));
         }
+        if !(1..=MAX_ADMIN_CODE_SECS).contains(&self.admin.code_valid_secs) {
+            return Err(format!(
+                "admin.code_valid_secs must be between 1 and {MAX_ADMIN_CODE_SECS} (30 days)"
+            ));
+        }
         if self.listen.mode == Mode::Ws
             && !self.listen.address.ip().is_loopback()
             && !self.listen.allow_plain_remote
@@ -265,6 +291,9 @@ impl Config {
 
 fn default_mode() -> Mode {
     Mode::Tls
+}
+fn d_code_valid() -> u64 {
+    86_400
 }
 fn yes() -> bool {
     true
@@ -346,6 +375,24 @@ mod tests {
         assert!(parse("admin_log_reserve_bytes = 268337148\n").is_ok());
         assert!(parse("admin_log_reserve_bytes = 268337149\n").is_err());
         assert!(parse("colour = 1\n").is_err());
+    }
+
+    #[test]
+    fn the_admin_code_validity_is_bounded() {
+        let base = "state_dir = \"/s\"\n[listen]\naddress = \"0.0.0.0:7443\"\n";
+        assert_eq!(Config::parse(base).unwrap().admin.code_valid_secs, 86_400);
+        let parse = |line: &str| Config::parse(&format!("{base}[admin]\n{line}\n"));
+        assert_eq!(
+            parse("code_valid_secs = 3600")
+                .unwrap()
+                .admin
+                .code_valid_secs,
+            3600
+        );
+        assert!(parse("code_valid_secs = 2592000").is_ok());
+        assert!(parse("code_valid_secs = 2592001").is_err());
+        assert!(parse("code_valid_secs = 0").is_err());
+        assert!(parse("colour = 1").is_err());
     }
 
     #[test]

@@ -495,15 +495,13 @@ impl Team {
             ));
             return Outcome::error(ReplyError::QuotaExceeded);
         }
-        // The code is checked (and used up) last, so a stale or refused entry never burns it.
+        // The code is checked (and taken) last, so a stale or refused entry never burns it;
+        // it goes back when the entry is not written (dropped before `keep` below).
+        let mut taken_code = None;
         if let Some(code) = &admin_code {
-            match ctx.store.admin_code_check_and_consume(code.as_str()) {
-                Ok(true) => (ctx.log)(&format!(
-                    "admin code used: {} by {}",
-                    proposal.action.kind(),
-                    me.short()
-                )),
-                Ok(false) => {
+            match ctx.store.admin_code_take(code.as_str()) {
+                Ok(Some(taken)) => taken_code = Some(taken),
+                Ok(None) => {
                     return Outcome {
                         failed_attempt: true,
                         ..Outcome::error(ReplyError::BadCode)
@@ -557,6 +555,14 @@ impl Team {
                 let _ = ctx.store.team_withdraw(team);
             }
             return Outcome::error(ReplyError::Internal);
+        }
+        if let Some(taken) = taken_code {
+            taken.keep();
+            (ctx.log)(&format!(
+                "admin code used: {} by {}",
+                action.kind(),
+                me.short()
+            ));
         }
         if let Action::Withdraw { id } = &action {
             if let Err(e) = ctx.store.team_withdraw(&crate::codes::hex(id)) {
