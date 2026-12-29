@@ -33,6 +33,8 @@ use crate::{App, Message};
 
 /// How often the panes are looked at.
 const TICK: Duration = Duration::from_secs(15);
+/// How long the saved host lists are used again before they are read anew.
+const LISTS_REUSE: Duration = Duration::from_secs(60);
 /// Width of the card (before scaling).
 const CARD_WIDTH: f32 = 420.0;
 /// The profile of Linux servers, whose checks the settings switch on and off.
@@ -58,8 +60,8 @@ pub(crate) enum View {
 #[derive(Debug, Default)]
 pub(crate) struct PaneChecks {
     pub(crate) view: View,
-    /// The run under way.
-    running: Option<Cancel>,
+    /// The run under way: its number (an answer of another run is ignored) and its cancel.
+    running: Option<(u64, Cancel)>,
     /// When the last run started.
     last: Option<Instant>,
     /// "Run now" was asked for (runs at the next look, or after the running one).
@@ -85,7 +87,7 @@ impl PaneChecks {
 
     /// Ends a run under way.
     fn stop(&mut self) {
-        if let Some(cancel) = self.running.take() {
+        if let Some((_, cancel)) = self.running.take() {
             cancel.cancel();
         }
     }
@@ -111,6 +113,10 @@ impl PaneChecks {
 pub(crate) struct State {
     /// The profiles, loaded at the first run.
     profiles: Option<Arc<Profiles>>,
+    /// The number of the last run started.
+    last_run: u64,
+    /// The saved host lists and when they were read (read again after [`LISTS_REUSE`]).
+    lists: Option<(Instant, Vec<crate::hosts::lists::HostList>)>,
     /// Tests: the fake ssh run instead of the real one.
     #[cfg(test)]
     pub(crate) fake_ssh: Option<std::path::PathBuf>,
@@ -119,9 +125,10 @@ pub(crate) struct State {
 #[derive(Clone, Debug)]
 pub enum Msg {
     Tick,
-    /// A run of `pane` ended.
+    /// Run `run` of `pane` ended.
     Done {
         pane: PaneId,
+        run: u64,
         outcome: Outcome,
     },
     /// The badge: opens or closes the card.
@@ -156,8 +163,8 @@ impl App {
     pub(crate) fn checks_message(&mut self, msg: Msg) -> Task<Message> {
         match msg {
             Msg::Tick => self.checks_tick(Instant::now()),
-            Msg::Done { pane, outcome } => {
-                self.checks_done(pane, outcome);
+            Msg::Done { pane, run, outcome } => {
+                self.checks_done(pane, run, outcome);
                 Task::none()
             }
             Msg::Toggle(id) => {
@@ -213,12 +220,13 @@ impl App {
     /// no longer (or not yet) checked.
     fn checks_tick(&mut self, now: Instant) -> Task<Message> {
         let jobs = self.checks_due(now);
-        Task::batch(jobs.into_iter().map(|(pane, job)| {
+        Task::batch(jobs.into_iter().map(|(pane, run, job)| {
             Task::perform(
                 crate::updater::blocking(move || job.run()),
                 move |outcome| {
                     Message::Checks(Msg::Done {
                         pane,
+                        run,
                         outcome: outcome.unwrap_or(Outcome::Cancelled),
                     })
                 },
@@ -227,21 +235,18 @@ impl App {
     }
 
     /// The runs due at `now` (marked as running), and every pane's badge brought up to date.
-    pub(crate) fn checks_due(&mut self, now: Instant) -> Vec<(PaneId, Job)> {
+    pub(crate) fn checks_due(&mut self, now: Instant) -> Vec<(PaneId, u64, Job)> {
         let settings = self.settings.checks.clone();
         if settings.is_off() && !self.checks_shown() {
             return Vec::new();
         }
-        let lists = if checks::needs_lists(&settings) {
-            crate::hosts::lists::saved()
-        } else {
-            Vec::new()
-        };
-        let dir = self.mux.dir().ok();
+        let lists = self.checks_lists(&settings, now);
         let rules = self.settings.broadcast.confirm_commands.clone();
-        if !settings.is_off() && dir.is_some() {
+        if !settings.is_off() {
             self.checks_load_profiles();
         }
+        // The socket folder, looked up once and only for a pane that needs it.
+        let mut dir: Option<Option<std::path::PathBuf>> = None;
         let metrics = self.metrics;
         let interval = settings.interval();
         let mut jobs = Vec::new();
@@ -263,7 +268,11 @@ impl App {
                     }
                     continue;
                 };
-                let usable = dir.as_ref().filter(|_| pane.shared);
+                let usable = if pane.shared {
+                    dir.get_or_insert_with(|| self.mux.dir().ok()).as_ref()
+                } else {
+                    None
+                };
                 let Some(dir) = usable else {
                     if pane.checks.view != View::NeedsShared {
                         pane.change_strip(maximised, metrics, |pane| {
@@ -286,10 +295,12 @@ impl App {
                         pane.checks.view = View::Waiting;
                     }
                 });
+                self.checks.last_run += 1;
+                let run = self.checks.last_run;
                 pane.checks.soon = false;
                 pane.checks.last = Some(now);
-                pane.checks.running = Some(job.cancel.clone());
-                jobs.push((pane.id, job));
+                pane.checks.running = Some((run, job.cancel.clone()));
+                jobs.push((pane.id, run, job));
             }
         }
         jobs
@@ -312,6 +323,26 @@ impl App {
                 )
             })
             .collect()
+    }
+
+    /// The saved host lists when `settings` names any (read again after [`LISTS_REUSE`]).
+    fn checks_lists(
+        &mut self,
+        settings: &checks::Settings,
+        now: Instant,
+    ) -> Vec<crate::hosts::lists::HostList> {
+        if !checks::needs_lists(settings) {
+            self.checks.lists = None;
+            return Vec::new();
+        }
+        if let Some((at, lists)) = &self.checks.lists {
+            if now.saturating_duration_since(*at) < LISTS_REUSE {
+                return lists.clone();
+            }
+        }
+        let lists = crate::hosts::lists::saved();
+        self.checks.lists = Some((now, lists.clone()));
+        lists
     }
 
     /// Whether any pane shows a badge (a switched-off setting takes them away at the next look).
@@ -339,16 +370,17 @@ impl App {
     }
 
     /// The answer of a run: shown if the pane still waits for it.
-    fn checks_done(&mut self, id: PaneId, outcome: Outcome) {
+    fn checks_done(&mut self, id: PaneId, run: u64, outcome: Outcome) {
         let metrics = self.metrics;
         for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
             for (maximised, pane) in tab.panes_mut_flagged() {
                 if pane.id != id {
                     continue;
                 }
-                if pane.checks.running.take().is_none() {
+                if !matches!(pane.checks.running, Some((current, _)) if current == run) {
                     return;
                 }
+                pane.checks.running = None;
                 let view = match outcome {
                     Outcome::Cancelled => return,
                     Outcome::NoShared => View::NeedsShared,

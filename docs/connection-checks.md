@@ -50,7 +50,13 @@ pane; no shell runs on this computer.
 - The commands come from check profiles only. Right before it runs, each
   command must pass the profile's read-only rules and the
   [live host](live-hosts.md) protection: a command the built-in list or your
-  own "Commands that ask first" names is never run (the card says so).
+  own "Commands that need confirmation on live hosts" names is never run
+  (the card says so).
+- Whatever a profile allows (also one of your own), Patina itself refuses a
+  command that chains, substitutes or redirects (`;`, `&`, `>`, `<`, `` ` ``,
+  `$(…)`), starts a shell, enters a configuration mode (`configure`, `edit`,
+  `set`, `commit`, `write`, `copy` …) or asks a package or service manager for
+  a change (`install`, `upgrade`, `update`, `remove`, `stop` …).
 - Nothing is installed, written or configured on the server, and no
   configuration mode is entered. Pending updates are read from the package
   cache only: `apt list --upgradable` reads it, `dnf -C` uses it without a

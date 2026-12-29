@@ -297,6 +297,107 @@ fn shell_syntax(command: &str) -> Option<&'static str> {
     {
         return Some("shell syntax");
     }
+    writing_word(command)
+}
+
+/// Words that start a command (or a `|` segment) that changes something, enters a
+/// configuration mode, starts a shell or reaches elsewhere, on servers and network devices.
+const WRITING_FIRST: [&str; 52] = [
+    "configure",
+    "config",
+    "conf",
+    "edit",
+    "set",
+    "delete",
+    "commit",
+    "rollback",
+    "write",
+    "wr",
+    "copy",
+    "erase",
+    "reload",
+    "request",
+    "clear",
+    "debug",
+    "undebug",
+    "start",
+    "load",
+    "save",
+    "redirect",
+    "append",
+    "tee",
+    "restart",
+    "reboot",
+    "shutdown",
+    "poweroff",
+    "halt",
+    "kill",
+    "rm",
+    "mv",
+    "cp",
+    "dd",
+    "touch",
+    "mkdir",
+    "chmod",
+    "chown",
+    "sudo",
+    "su",
+    "doas",
+    "sh",
+    "bash",
+    "zsh",
+    "python",
+    "python3",
+    "perl",
+    "curl",
+    "wget",
+    "nc",
+    "ssh",
+    "scp",
+    "eval",
+];
+
+/// Words that, anywhere before the first `|`, ask a package manager or a service manager to
+/// change something (or to refresh the package cache).
+const WRITING_ANY: [&str; 17] = [
+    "install",
+    "reinstall",
+    "upgrade",
+    "dist-upgrade",
+    "full-upgrade",
+    "update",
+    "remove",
+    "purge",
+    "autoremove",
+    "downgrade",
+    "refresh",
+    "makecache",
+    "stop",
+    "enable",
+    "disable",
+    "mask",
+    "isolate",
+];
+
+/// The writing word of `command`, if it has one (see [`WRITING_FIRST`], [`WRITING_ANY`]);
+/// case is ignored, a path is reduced to its file name (`/bin/rm` is `rm`).
+fn writing_word(command: &str) -> Option<&'static str> {
+    let lower = command.to_lowercase();
+    for (index, segment) in lower.split('|').enumerate() {
+        let mut words = segment.split_whitespace();
+        let first = words.next();
+        let first = first.map(|word| word.rsplit('/').next().unwrap_or(word));
+        if first.is_some_and(|first| WRITING_FIRST.contains(&first)) {
+            return Some("a command that changes something");
+        }
+        if index == 0
+            && segment
+                .split_whitespace()
+                .any(|word| WRITING_ANY.contains(&word))
+        {
+            return Some("a command that changes something");
+        }
+    }
     None
 }
 
@@ -378,7 +479,7 @@ fn run_program(
         match rx.recv_timeout(Duration::from_millis(20)) {
             Ok(Ok(bytes)) if bytes.len() > max => break Err(Ended::TooLarge),
             Ok(Ok(bytes)) => break Ok(bytes),
-            Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => break Ok(Vec::new()),
+            Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => break Err(Ended::NotStarted),
             Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
                 break Err(Ended::TimedOut)
             }
@@ -992,6 +1093,29 @@ mod tests {
             "cat /proc/loadavg\u{0}",
             "cat\u{202E} /proc/loadavg",
             " ",
+            // Configuration modes, writes, shells and package or service changes.
+            "configure terminal",
+            "conf t",
+            "edit",
+            "set system host-name x",
+            "request system reboot",
+            "copy running-config startup-config",
+            "write memory",
+            "show running-config | redirect flash:x",
+            "show configuration | save /tmp/x",
+            "df -P | tee /etc/motd",
+            "cat /proc/loadavg | sh",
+            "cat /proc/loadavg | /bin/bash",
+            "apt-get update",
+            "apt install nginx",
+            "dnf upgrade",
+            "zypper refresh",
+            "dnf makecache",
+            "systemctl stop nginx",
+            "systemctl enable --now x",
+            "/usr/bin/rm -r /x",
+            "SUDO cat /etc/shadow",
+            "start shell",
         ] {
             assert!(shell_syntax(command).is_some(), "{command:?}");
         }
@@ -1001,6 +1125,16 @@ mod tests {
             "show version",
             "cat /proc/loadavg",
             "show log | include ^Gi.*up$",
+            "show interfaces status | include disabled",
+            "display interface brief",
+            "show system uptime",
+            "systemctl --failed --no-legend --plain",
+            "apt list --upgradable",
+            "dnf -C check-update",
+            "zypper --no-refresh list-updates",
+            "df -P",
+            "who -b",
+            "uptime -s",
         ] {
             assert_eq!(shell_syntax(command), None, "{command:?}");
         }

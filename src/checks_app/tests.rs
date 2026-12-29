@@ -137,9 +137,9 @@ fn view(app: &App, id: PaneId) -> View {
 fn run_due(app: &mut App, now: Instant) -> usize {
     let jobs = app.checks_due(now);
     let count = jobs.len();
-    for (pane, job) in jobs {
+    for (pane, run, job) in jobs {
         let outcome = job.run();
-        let _ = app.checks_message(Msg::Done { pane, outcome });
+        let _ = app.checks_message(Msg::Done { pane, run, outcome });
     }
     count
 }
@@ -212,6 +212,21 @@ fn at_most_one_run_per_pane_at_a_time() {
     // Due again much later and asked for, but the first one still runs.
     let _ = app.checks_message(Msg::RunNow(id));
     assert!(app.checks_due(now + Duration::from_secs(3600)).is_empty());
+    // The answer of another run is not taken for this one's.
+    let (pane, run, _) = &jobs[0];
+    let _ = app.checks_message(Msg::Done {
+        pane: *pane,
+        run: run + 1,
+        outcome: Outcome::NoShared,
+    });
+    assert_eq!(view(&app, id), View::Waiting);
+    assert!(app.any_pane(id).unwrap().checks.running.is_some());
+    let _ = app.checks_message(Msg::Done {
+        pane: *pane,
+        run: *run,
+        outcome: Outcome::NoShared,
+    });
+    assert_eq!(view(&app, id), View::NeedsShared);
     drop(jobs);
 }
 
@@ -268,7 +283,7 @@ fn switching_off_takes_the_badge_away_and_closing_the_pane_ends_its_run() {
     // A run under way ends when its pane closes.
     app.settings.checks.hosts = "web01.example.com".to_owned();
     let jobs = app.checks_due(Instant::now());
-    let cancel = jobs[0].1.cancel.clone();
+    let cancel = jobs[0].2.cancel.clone();
     assert!(!cancel.is_cancelled());
     let handle = app.tab().focus;
     let _ = app.close_pane(handle);
