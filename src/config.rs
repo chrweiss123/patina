@@ -5980,6 +5980,24 @@ mod tests {
     }
 
     #[test]
+    fn the_lock_time_of_the_vault_is_read_leniently_and_written_back() {
+        assert_eq!(parse("").settings.secrets.lock_after_minutes, 10);
+        let report = parse("[secrets]\nlock_after_minutes = 30\n");
+        assert_eq!(report.notices, Vec::<String>::new());
+        assert_eq!(report.settings.secrets.lock_after_minutes, 30);
+        assert!(serialize(&report.settings).contains("[secrets]\nlock_after_minutes = 30\n"));
+        // Out of range: limited with a notice; not a number: the default with a notice.
+        let report = parse("[secrets]\nlock_after_minutes = 0\n");
+        assert_eq!(report.settings.secrets.lock_after_minutes, 1);
+        assert_eq!(report.notices.len(), 1);
+        let report = parse("[secrets]\nlock_after_minutes = 100000\n");
+        assert_eq!(report.settings.secrets.lock_after_minutes, 720);
+        let report = parse("[secrets]\nlock_after_minutes = \"soon\"\nunknown = 1\n");
+        assert_eq!(report.settings.secrets.lock_after_minutes, 10);
+        assert_eq!(report.notices.len(), 2, "{:?}", report.notices);
+    }
+
+    #[test]
     fn syntax_errors_skip_only_the_bad_line() {
         let report = parse("[general]\ncheck_updates = false\nlanguage = \"de\" garbage\n= 5\nrestore_session = \"unterminated\n[appearance\n");
         assert!(!report.settings.general.check_updates);

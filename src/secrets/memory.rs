@@ -203,7 +203,7 @@ impl Drop for LockedBytes {
     fn drop(&mut self) {
         self.wipe();
         #[cfg(test)]
-        LIVE.with(|live| live.set(live.get() - 1));
+        LIVE.with(|live| live.set(live.get().wrapping_sub(1)));
         match &mut self.storage {
             Storage::Empty | Storage::Heap(_) => {}
             Storage::Mapped {

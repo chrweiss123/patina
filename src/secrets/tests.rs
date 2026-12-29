@@ -611,6 +611,19 @@ fn the_password_and_the_security_key_can_be_changed() {
     drop(vault);
     assert!(unlock(&dir, "third password", &NoFido).is_err());
     let mut vault = unlock(&dir, "third password", &key).unwrap();
+    // A rekey that cannot be written (the file changed meanwhile) leaves the vault as it was.
+    let mut request = vault.rekey_request(
+        pw("third password"),
+        pw("fourth password"),
+        FactorChange::Keep,
+    );
+    request.policy = TEST_POLICY;
+    let new = request.derive(&key, None).unwrap();
+    let mut other = unlock(&dir, "third password", &key).unwrap();
+    other.put(name("b"), entry("from the other")).unwrap();
+    assert_eq!(vault.apply_rekey(new).err(), Some(Error::ChangedElsewhere));
+    drop((vault, other));
+    let mut vault = unlock(&dir, "third password", &key).unwrap();
     // Remove the key.
     let mut request = vault.rekey_request(
         pw("third password"),
