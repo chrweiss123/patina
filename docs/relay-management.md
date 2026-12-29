@@ -45,15 +45,20 @@ apart by the Patina devices themselves.
 
 ## Invitations
 
-Invitations are made on the relay with `patina-relay invite`; the log lists the ones it
-recorded, and admins can withdraw them in Patina.
+Admins create invitations in the section: a label, how many devices may use it (default 1)
+and for how many days (default 7). Patina makes the code, the relay keeps only its hash, and
+the log records the label, expiry and uses. The invitation line is shown once to copy and
+hand over (hidden in presentation mode); the new device adds the relay with it and then waits
+for an approval if that setting is on. **Withdraw** ends an invitation. Invitations made with
+`patina-relay invite` on the relay work as before.
 
 ## The log
 
 Every change is an entry signed by the device that made it and countersigned by the relay.
 Patina checks the whole chain and every rule, pins the log's first entry on first contact
 (its fingerprint is shown) and remembers the newest entry: a relay that shows another log,
-a shorter one or a fork is refused, and nothing of it is used. The verified entries are kept
+a shorter one or a fork is refused, and nothing of it is used. If the operator really started
+the relay over, remove the relay in Patina and add it again. The verified entries are kept
 in Patina's state folder (`team/`, private file modes); they are signed and public to the
 members, nothing secret.
 

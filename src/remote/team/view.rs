@@ -10,6 +10,7 @@ use patina_relay::codes::hex;
 
 use super::ledger::Slot;
 use crate::i18n::{fill, tr};
+use crate::remote::paths::relays::{Mode, Relay};
 
 /// A member as listed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +64,41 @@ pub struct LogRow {
     pub text: String,
 }
 
+/// A secret text for the page (an invitation line): wiped, never printed by `Debug`.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct SecretLine(pub zeroize::Zeroizing<String>);
+
+impl std::fmt::Debug for SecretLine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SecretLine(..)")
+    }
+}
+
+/// The line `patina-relay invite` prints for Patina, for an invitation made here.
+pub fn invitation_line(relay: &Relay, code: &str) -> String {
+    let host = if relay.host.contains(':') {
+        format!("[{}]", relay.host)
+    } else {
+        relay.host.clone()
+    };
+    let path = if relay.mode == Mode::Tls {
+        ""
+    } else {
+        relay.path.as_str()
+    };
+    let fingerprint: String = relay
+        .fingerprint
+        .as_str()
+        .chars()
+        .filter(|c| *c != ':')
+        .collect();
+    format!(
+        "patina-relay://{host}:{}{path}?mode={}&fp={fingerprint}&code={code}",
+        relay.port,
+        relay.mode.key()
+    )
+}
+
 /// One relay's management for the page.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Snapshot {
@@ -86,6 +122,8 @@ pub struct Snapshot {
     /// The last problem, translated.
     pub error: Option<String>,
     pub busy: bool,
+    /// The invitation line just made (shown once).
+    pub invitation: Option<SecretLine>,
 }
 
 impl Snapshot {
@@ -108,6 +146,7 @@ impl Snapshot {
             busy: slot.busy,
             error: slot.problem.as_ref().map(|p| p.message()),
             genesis: slot.genesis.map(|g| fingerprint(&g)),
+            invitation: slot.invitation.clone().map(SecretLine),
             ..Snapshot::default()
         };
         let me = slot.me;

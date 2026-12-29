@@ -696,3 +696,81 @@ fn team_items_round_trip_and_refuse_unknown_lines() {
         "2026-01-01 01:02"
     );
 }
+
+/// Runs one job of `manager` to its end, as the window does off the UI thread.
+fn run_job(
+    manager: &mut super::app::Manager,
+    entry: &crate::remote::paths::relays::Relay,
+    store: &std::sync::Arc<crate::remote::paths::access::MemoryStore>,
+    job: super::app::Job,
+) -> Snapshot {
+    let store: std::sync::Arc<dyn crate::remote::paths::access::AccessStore> = store.clone();
+    let work = manager.start(entry.clone(), store, job).expect("not busy");
+    let (name, returned) = work();
+    manager.finished(&name, &returned);
+    manager.snapshot(&name)
+}
+
+#[test]
+fn management_works_against_the_real_relay() {
+    use super::app::{Job, Manager};
+    use crate::remote::paths::access::MemoryStore;
+    use crate::remote::paths::relay::tests::{join, start};
+    use crate::remote::paths::relays::Mode;
+    use std::sync::Arc;
+
+    let relay = start("tls");
+    let entry = relay.entry("home", Mode::Tls);
+    let admin_store = Arc::new(MemoryStore::default());
+    join(&relay, &entry, &admin_store);
+    let mut admin = Manager::default();
+    // Before activation: no team, nothing to manage.
+    let snap = run_job(&mut admin, &entry, &admin_store, Job::Sync);
+    assert!(snap.known && !snap.team, "{snap:?}");
+    let code = relay.admin_code().to_lowercase();
+    let snap = run_job(&mut admin, &entry, &admin_store, Job::Activate(code.into()));
+    assert_eq!(snap.error, None);
+    assert!(snap.admin(), "{snap:?}");
+    assert_eq!(snap.log.len(), 2, "genesis and the storage key");
+
+    // A device that joins now waits for an approval.
+    let laptop_store = Arc::new(MemoryStore::default());
+    join(&relay, &entry, &laptop_store);
+    let mut laptop = Manager::default();
+    let snap = run_job(&mut laptop, &entry, &laptop_store, Job::Sync);
+    assert_eq!(snap.membership, Some(Membership::Pending), "{snap:?}");
+    let snap = run_job(&mut admin, &entry, &admin_store, Job::Sync);
+    assert_eq!(snap.pending.len(), 1, "{snap:?}");
+    let member = snap.pending[0].id;
+    let approve = Action::Approve {
+        member,
+        name: "Laptop".into(),
+    };
+    let snap = run_job(&mut admin, &entry, &admin_store, Job::Act(approve));
+    assert_eq!(snap.error, None);
+    assert!(snap.pending.is_empty());
+    let snap = run_job(&mut laptop, &entry, &laptop_store, Job::Sync);
+    assert_eq!(snap.error, None);
+    assert_eq!(snap.membership, Some(Membership::Active));
+    assert!(!snap.manages());
+
+    // An invitation made here redeems at the relay.
+    let job = Job::Invite {
+        name: "Phone".into(),
+        uses: 1,
+        days: 1,
+    };
+    let snap = run_job(&mut admin, &entry, &admin_store, job);
+    assert_eq!(snap.error, None);
+    assert_eq!(snap.invites.len(), 1);
+    let line = snap.invitation.expect("the line is shown once").0;
+    let invite = crate::remote::paths::relays::parse_invite(&line).expect("a valid line");
+    assert_eq!(invite.fingerprint, entry.fingerprint);
+    use crate::remote::paths::client::Connector as _;
+    crate::remote::paths::relay::RelayConnector
+        .redeem(&entry, &invite.code)
+        .unwrap();
+    // The next job forgets the line.
+    let snap = run_job(&mut admin, &entry, &admin_store, Job::Sync);
+    assert!(snap.invitation.is_none());
+}

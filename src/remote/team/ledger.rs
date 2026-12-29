@@ -17,7 +17,9 @@ use std::path::{Path, PathBuf};
 
 use patina_link::kem::KemSecretKey;
 use patina_link::sign::VerifyingKey;
-use patina_link::team::wire::{Membership, PendingDevice, Reply, ReplyError, Request, StatusReply};
+use patina_link::team::wire::{
+    InviteCode, Membership, PendingDevice, Reply, ReplyError, Request, StatusReply,
+};
 use patina_link::team::{
     Action, AdminCode, ApplyContext, Entry, Features, Hash, MemberId, Proposal, Settings, State,
     TeamError, MAX_ENTRY_LEN,
@@ -249,6 +251,8 @@ pub struct Slot {
     pub problem: Option<Problem>,
     /// A sync or action is running.
     pub busy: bool,
+    /// The invitation line made by the last job (shown once, never kept).
+    pub invitation: Option<Zeroizing<String>>,
 }
 
 /// What a sync or an action needs besides the connection.
@@ -450,14 +454,35 @@ pub fn storage_key(ctx: &Context) -> Result<KemSecretKey, Problem> {
     Ok(key)
 }
 
-/// Signs `action` on the verified head and appends it; `Stale` → sync and sign again.
-/// `admin_code` only for `Genesis` and `AdminByCode`.
+/// What travels with an `Append` besides the proposal.
+#[derive(Clone, Debug)]
+enum Extra {
+    None,
+    /// The one-time admin code (`Genesis`, `AdminByCode`).
+    AdminCode(AdminCode),
+    /// The invitation's code (`Invite`, sent as `AppendInvite`).
+    Invite(InviteCode),
+}
+
+/// Signs `action` on the verified head and appends it; `Stale` → sync and sign again, at most
+/// [`MAX_TRIES`] times. `admin_code` only for `Genesis` and `AdminByCode`.
 pub fn act(
     slot: &mut Slot,
     link: &mut dyn Transport,
     ctx: &Context,
     action: Action,
     admin_code: Option<AdminCode>,
+) -> Result<(), Problem> {
+    let extra = admin_code.map_or(Extra::None, Extra::AdminCode);
+    append(slot, link, ctx, action, extra)
+}
+
+fn append(
+    slot: &mut Slot,
+    link: &mut dyn Transport,
+    ctx: &Context,
+    action: Action,
+    extra: Extra,
 ) -> Result<(), Problem> {
     for _ in 0..MAX_TRIES {
         refresh(slot, link, ctx)?;
@@ -473,13 +498,24 @@ pub fn act(
         )
         .map_err(|_| Problem::Protocol)?;
         let local = ApplyContext {
-            relay_authorized: admin_code.is_some(),
+            relay_authorized: matches!(extra, Extra::AdminCode(_)),
         };
         state.check(&proposal, local).map_err(Problem::Rule)?;
-        match link.request(&Request::Append {
-            proposal,
-            admin_code: admin_code.clone(),
-        })? {
+        let request = match &extra {
+            Extra::None => Request::Append {
+                proposal,
+                admin_code: None,
+            },
+            Extra::AdminCode(code) => Request::Append {
+                proposal,
+                admin_code: Some(code.clone()),
+            },
+            Extra::Invite(code) => Request::AppendInvite {
+                proposal,
+                code: code.clone(),
+            },
+        };
+        match link.request(&request)? {
             Reply::Appended { .. } => return refresh(slot, link, ctx),
             Reply::Error(ReplyError::Stale { .. }) => continue,
             Reply::Error(e) => return Err(Problem::Refused(e)),
@@ -487,6 +523,29 @@ pub fn act(
         }
     }
     Err(Problem::Stale)
+}
+
+/// Creates an invitation (Admin): a fresh code made here, its hash kept by the relay, the
+/// event (id, label, expiry, uses) in the log. Returns the code, to hand over once.
+pub fn invite(
+    slot: &mut Slot,
+    link: &mut dyn Transport,
+    ctx: &Context,
+    name: &str,
+    uses: u32,
+    valid_secs: u64,
+) -> Result<Zeroizing<String>, Problem> {
+    let (code, _) = patina_relay::codes::new_invite_code();
+    let wire_code = InviteCode::new(&code).ok_or(Problem::Protocol)?;
+    let id = *patina_relay::codes::random::<8>();
+    let action = Action::Invite {
+        id,
+        name: name.to_owned(),
+        expires: ctx.now.saturating_add(valid_secs),
+        uses,
+    };
+    append(slot, link, ctx, action, Extra::Invite(wire_code))?;
+    Ok(code)
 }
 
 /// Activates management with an admin code: `Genesis` on a relay without a team (this device

@@ -20,8 +20,8 @@ use super::view::{features_text, role_name, MemberRow, Snapshot};
 use crate::i18n::{fill, tr};
 use crate::present_view::text;
 use crate::settings_pages::{
-    button_of, error_hint, field_button, muted, note_hint, secret_row, section, segmented_of,
-    setting, switch_with,
+    button_of, error_hint, field, field_button, muted, note_hint, secret_row, section,
+    segmented_of, setting, switch_with,
 };
 use crate::settings_ui::Message;
 use crate::theme::{dim, ButtonKind};
@@ -41,6 +41,13 @@ pub enum Request {
     },
     /// Sign and append one change.
     Act { relay: String, action: Action },
+    /// Create an invitation (Admin).
+    Invite {
+        relay: String,
+        name: String,
+        uses: u32,
+        days: u32,
+    },
 }
 
 /// A switch of the team settings.
@@ -68,6 +75,10 @@ pub enum Msg {
     DefaultFeatures(MemberId),
     Setting(SettingKey, bool),
     Withdraw([u8; 8]),
+    InviteName(String),
+    InviteUses(String),
+    InviteDays(String),
+    CreateInvite,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -81,6 +92,23 @@ pub struct State {
     pub code: Zeroizing<String>,
     /// A problem with the input (not from the relay).
     pub input_error: Option<String>,
+    /// A new invitation: its label, uses and days (empty: 1 and 7).
+    pub invite_name: String,
+    pub invite_uses: String,
+    pub invite_days: String,
+}
+
+/// The ids of the invitation fields (keyboard focus).
+pub const INVITE_NAME_FIELD: &str = "remote-relay-invite-name";
+pub const INVITE_USES_FIELD: &str = "remote-relay-invite-uses";
+pub const INVITE_DAYS_FIELD: &str = "remote-relay-invite-days";
+
+/// A number field: empty → `default`; `None` outside `1..=max`.
+fn number(text: &str, default: u32, max: u32) -> Option<u32> {
+    match text.trim() {
+        "" => Some(default),
+        t => t.parse().ok().filter(|n| (1..=max).contains(n)),
+    }
 }
 
 impl State {
@@ -177,6 +205,33 @@ impl State {
                 return act(Action::SetSettings { settings });
             }
             Msg::Withdraw(id) => return act(Action::Withdraw { id }),
+            Msg::InviteName(t) => self.invite_name = t,
+            Msg::InviteUses(t) => self.invite_uses = t,
+            Msg::InviteDays(t) => self.invite_days = t,
+            Msg::CreateInvite => {
+                let relay = relay?;
+                let name = self.invite_name.trim().to_owned();
+                let (Some(uses), Some(days)) = (
+                    number(&self.invite_uses, 1, 1000),
+                    number(&self.invite_days, 7, 365),
+                ) else {
+                    self.input_error = Some(tr("Uses: 1 to 1000; days: 1 to 365.").to_owned());
+                    return None;
+                };
+                if !valid_name(&name) {
+                    self.input_error =
+                        Some(tr("Give the invitation a label (up to 64 characters).").to_owned());
+                    return None;
+                }
+                self.input_error = None;
+                self.invite_name.clear();
+                return Some(Request::Invite {
+                    relay,
+                    name,
+                    uses,
+                    days,
+                });
+            }
         }
         None
     }
@@ -256,7 +311,7 @@ pub fn section_of(state: &State) -> Option<Element<'_, Message>> {
         if snap.admin() {
             defaults(&snap, &mut rows);
         }
-        invites(&snap, &mut rows);
+        invites(state, &snap, &mut rows);
         log(&snap, &mut rows);
     }
     let title = fill(tr("Management of “{relay}”"), &[("relay", relay)]);
@@ -492,12 +547,8 @@ fn defaults<'a>(snap: &Snapshot, rows: &mut Vec<Element<'a, Message>>) {
     ));
 }
 
-fn invites<'a>(snap: &Snapshot, rows: &mut Vec<Element<'a, Message>>) {
+fn invites<'a>(state: &'a State, snap: &Snapshot, rows: &mut Vec<Element<'a, Message>>) {
     rows.push(heading(tr("Invitations")));
-    rows.push(muted(
-        tr("Invitations are made on the relay with patina-relay invite; the log lists them here.")
-            .to_owned(),
-    ));
     for i in &snap.invites {
         let mut line = row![column![muted(format!(
             "{} · {} · {}",
@@ -520,6 +571,76 @@ fn invites<'a>(snap: &Snapshot, rows: &mut Vec<Element<'a, Message>>) {
             ));
         }
         rows.push(line.into());
+    }
+    if !snap.admin() {
+        return;
+    }
+    if let Some(line) = &snap.invitation {
+        if crate::present_view::active() {
+            rows.push(note_hint(
+                tr("The new invitation line is hidden while presentation mode is on.").to_owned(),
+            ));
+        } else {
+            rows.push(note_hint(
+                tr("Hand this line to the new device once (it adds the relay with it); Patina does not show it again.")
+                    .to_owned(),
+            ));
+            rows.push(
+                row![
+                    column![text(line.0.to_string())
+                        .size(dim::font_small())
+                        .font(crate::fonts::TERMINAL_FONT)]
+                    .width(Length::Fill),
+                    button_of(
+                        tr("Copy"),
+                        ButtonKind::Secondary,
+                        Some(Message::CopyText(line.0.to_string())),
+                    ),
+                ]
+                .spacing(dim::space_m())
+                .align_y(Alignment::Center)
+                .into(),
+            );
+        }
+    }
+    let can = !snap.busy && !state.invite_name.trim().is_empty();
+    rows.push(
+        row![
+            field(
+                INVITE_NAME_FIELD,
+                tr("Label, e.g. Laptop of Sam"),
+                &state.invite_name,
+                |t| msg(Msg::InviteName(t)),
+                Length::FillPortion(3),
+            ),
+            field(
+                INVITE_USES_FIELD,
+                tr("Uses (1)"),
+                &state.invite_uses,
+                |t| msg(Msg::InviteUses(t)),
+                Length::FillPortion(1),
+            ),
+            field(
+                INVITE_DAYS_FIELD,
+                tr("Days (7)"),
+                &state.invite_days,
+                |t| msg(Msg::InviteDays(t)),
+                Length::FillPortion(1),
+            ),
+            button_of(
+                tr("Create invitation"),
+                ButtonKind::Primary,
+                can.then_some(msg(Msg::CreateInvite)),
+            ),
+        ]
+        .spacing(dim::space_m())
+        .align_y(Alignment::Center)
+        .into(),
+    );
+    if let Some(e) = &state.input_error {
+        if !state.activate_open {
+            rows.push(error_hint(e.clone()));
+        }
     }
 }
 

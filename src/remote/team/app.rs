@@ -42,6 +42,7 @@ pub enum Job {
     Sync,
     Activate(zeroize::Zeroizing<String>),
     Act(patina_link::team::Action),
+    Invite { name: String, uses: u32, days: u32 },
 }
 
 /// The management of every registered relay.
@@ -88,6 +89,7 @@ impl Manager {
         if slot.busy {
             return None;
         }
+        slot.invitation = None;
         let mut work = slot.clone();
         slot.busy = true;
         work.busy = false;
@@ -156,8 +158,12 @@ fn run(
     match job {
         Job::Sync => ledger::sync(slot, &mut *link, &ctx),
         Job::Activate(code) => ledger::activate(slot, &mut *link, &ctx, &code),
-        Job::Act(action) => {
-            ledger::act(slot, &mut *link, &ctx, action, None)?;
+        Job::Act(action) => ledger::act(slot, &mut *link, &ctx, action, None),
+        Job::Invite { name, uses, days } => {
+            let valid = u64::from(days) * 86_400;
+            let code = ledger::invite(slot, &mut *link, &ctx, &name, uses, valid)?;
+            let line = super::view::invitation_line(relay, &code);
+            slot.invitation = Some(zeroize::Zeroizing::new(line));
             Ok(())
         }
     }
@@ -170,6 +176,12 @@ impl App {
             Request::Sync(name) => (name, Job::Sync),
             Request::Activate { relay, code } => (relay, Job::Activate(code)),
             Request::Act { relay, action } => (relay, Job::Act(action)),
+            Request::Invite {
+                relay,
+                name,
+                uses,
+                days,
+            } => (relay, Job::Invite { name, uses, days }),
         };
         let rules = crate::policy::current().remote.clone();
         let Some(relay) = rules
