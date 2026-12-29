@@ -38,8 +38,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Vergleiche diesen Fingerabdruck mit der Person, der das Gerät gehört, auf einem anderen Weg – am Telefon oder persönlich, nie über das Relay oder eine Nachricht, die es verändern könnte:",
     ),
     (
-        "Confirm only if it matches. Patina then hands this device the keys of the folders you manage, and other members see that you confirmed it.",
-        "Bestätige nur, wenn er übereinstimmt. Patina gibt diesem Gerät dann die Schlüssel der Ordner, die du verwaltest, und andere Mitglieder sehen, dass du es bestätigt hast.",
+        "Confirm only if it matches. Patina then hands this device the keys of this folder and of its subfolders that it may read and you manage, and other members see that you confirmed it.",
+        "Bestätige nur, wenn er übereinstimmt. Patina gibt diesem Gerät dann die Schlüssel dieses Ordners und seiner Unterordner, die es lesen darf und du verwaltest, und andere Mitglieder sehen, dass du es bestätigt hast.",
     ),
     (
         "It gets no folder key from this device. Pair with it first (Remote access → Devices, 8-digit comparison), or ask a member who did to confirm it.",

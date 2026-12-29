@@ -114,7 +114,7 @@ pub fn banner<'a>(
             muted(label(&device.trust)),
             muted(tr("Compare this fingerprint with the device's owner out of band, by phone or in person, never over the relay or a message it could change:").to_owned()),
             text(fingerprint).size(dim::font_ui()),
-            muted(tr("Confirm only if it matches. Patina then hands this device the keys of the folders you manage, and other members see that you confirmed it.").to_owned()),
+            muted(tr("Confirm only if it matches. Patina then hands this device the keys of this folder and of its subfolders that it may read and you manage, and other members see that you confirmed it.").to_owned()),
             row![
                 space::horizontal(),
                 button_of(tr("Cancel"), ButtonKind::Secondary, Some(actions.cancel)),
