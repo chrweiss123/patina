@@ -890,7 +890,7 @@ fn ready<T>(future: impl std::future::Future<Output = T>) -> T {
 }
 
 /// Lays out and draws `layout` `width` wide with the software renderer, as the sidebar would.
-fn lay_out(layout: &Layout, state: &LayoutState, width: f32) {
+fn lay_out(layout: &Layout, state: &LayoutState, width: f32) -> iced::advanced::layout::Node {
     let renderer = ready(<iced::Renderer as Headless>::new(
         crate::fonts::UI_FONT,
         Pixels(14.0),
@@ -923,6 +923,27 @@ fn lay_out(layout: &Layout, state: &LayoutState, width: f32) {
         mouse::Cursor::Unavailable,
         &bounds,
     );
+    node
+}
+
+#[test]
+fn a_list_takes_the_height_left() {
+    let layout = tree(col(vec![label("Alarms"), alarm_list(50)]));
+    let mut state = LayoutState::default();
+    state.refresh(&layout);
+    let root = lay_out(&layout, &state, 340.0);
+    assert_eq!(root.size().height, 900.0);
+    let column = &root.children()[0];
+    let list = &column.children()[1];
+    assert!(list.size().height > 800.0, "{:?}", list.size());
+    // Inside a scroll a list is as high as a nested one at most.
+    let scrolled = tree(node(Kind::Scroll(Box::new(col(vec![
+        label("Alarms"),
+        alarm_list(50),
+    ])))));
+    state.refresh(&scrolled);
+    let root = lay_out(&scrolled, &state, 340.0);
+    assert_eq!(root.size().height, 900.0);
 }
 
 #[test]

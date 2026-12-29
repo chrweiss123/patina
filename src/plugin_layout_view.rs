@@ -731,24 +731,52 @@ pub fn window(
     height: f32,
     overscan: usize,
 ) -> (usize, usize, f32, f32) {
+    let step = |index: usize| extent(index) + if index + 1 < count { spacing } else { 0.0 };
     let (mut y, mut first, mut last) = (0.0_f32, None, count);
-    let mut tops = Vec::new();
     for index in 0..count {
-        let next = y + extent(index) + if index + 1 < count { spacing } else { 0.0 };
+        let next = y + step(index);
         if first.is_none() && next > offset {
             first = Some(index);
         }
-        if first.is_some() && last == count && y >= offset + height {
+        if first.is_some() && y >= offset + height {
             last = index;
+            break;
         }
-        tops.push(y);
         y = next;
     }
-    let total = y;
     let first = first.unwrap_or(count).saturating_sub(overscan);
     let last = (last.max(first) + overscan).min(count);
-    let top = |index: usize| tops.get(index).copied().unwrap_or(total);
-    (first, last, top(first), (total - top(last)).max(0.0))
+    // The room above the first item built and below the last one.
+    let (mut above, mut built, mut below) = (0.0_f32, 0.0_f32, 0.0_f32);
+    for index in 0..count {
+        let part = if index < first {
+            &mut above
+        } else if index < last {
+            &mut built
+        } else {
+            &mut below
+        };
+        *part += step(index);
+    }
+    (first, last, above, below)
+}
+
+/// The indices of the open items of list `id` (in order): an item with `expand` that the user
+/// opened, or that opens at first and the user left as it is.
+fn open_items(state: &LayoutState, id: &str, list: &List) -> Vec<usize> {
+    let chosen = state.list(id).map(|state| &state.open);
+    list.items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.expand.is_some())
+        .filter(|(_, item)| {
+            chosen
+                .and_then(|chosen| chosen.get(&item.key))
+                .copied()
+                .unwrap_or(item.open.unwrap_or(false))
+        })
+        .map(|(index, _)| index)
+        .collect()
 }
 
 /// The estimated height of `node` laid out `width` wide (pixels, scaled), for open list items.
@@ -1085,7 +1113,12 @@ fn length(value: layout::Length, fill: bool) -> Length {
 /// The width and height of `node` as iced lengths.
 fn lengths<M, H>(cx: &Cx<'_, M, H>, node: &Node) -> (Length, Length) {
     let width = length(node.size.width, wide_by_default(&node.kind));
-    let tall = matches!(node.kind, Kind::List(_) | Kind::Scroll(_));
+    // A container of a list (scroll, table) that takes the height left takes it as well.
+    let tall = match node.kind {
+        Kind::List(_) | Kind::Scroll(_) => true,
+        Kind::Row { .. } | Kind::Column(_) | Kind::Section { .. } => !cx.scroll && fills(node),
+        _ => false,
+    };
     let height = match length(node.size.height, tall) {
         Length::Fill | Length::FillPortion(_) if cx.scroll => Length::Shrink,
         height => height,
@@ -1323,6 +1356,7 @@ fn limits<'a, M: 'a>(
                 .height(Length::Fixed(0.0))
         ]
         .width(width)
+        .height(height)
         .into();
     }
     if let Some(least) = size.min_height {
@@ -1332,6 +1366,7 @@ fn limits<'a, M: 'a>(
                 .width(Length::Fixed(0.0))
                 .height(Length::Fixed(dim::scaled(least)))
         ]
+        .width(width)
         .height(height)
         .into();
     }
@@ -1387,7 +1422,14 @@ fn frame_style(frame: Frame, highlighted: bool) -> container::Style {
             },
             ..container::Style::default()
         },
-        Frame::Inset => overlay::inset_style(radius)(&iced::Theme::Dark),
+        Frame::Inset => container::Style {
+            background: Some(iced::Background::Color(t.inset)),
+            border: iced::Border {
+                radius: radius.into(),
+                ..iced::Border::default()
+            },
+            ..container::Style::default()
+        },
     }
 }
 
@@ -1430,7 +1472,7 @@ fn section_view<'a, M: Clone + 'a, H: Host<'a, M>>(
             .spacing(dim::space_xs())
             .align_y(Alignment::Center);
             if let Some(title) = title {
-                head = head.push(overlay::section_label(title));
+                head = head.push(overlay::section_label(&present_view::shown(title)));
             }
             parts.push(
                 button(head)
@@ -1440,7 +1482,8 @@ fn section_view<'a, M: Clone + 'a, H: Host<'a, M>>(
                     .into(),
             );
         }
-        (None, Some(title)) => parts.push(overlay::section_label(title)),
+        // Masked before the label is upper-cased: the masking may not know the capitals.
+        (None, Some(title)) => parts.push(overlay::section_label(&present_view::shown(title))),
         (None, None) => {}
     }
     if open {
@@ -2148,7 +2191,9 @@ fn list_view<'a, M: Clone + 'a, H: Host<'a, M>>(
     });
     let spacing = dim::scaled(list.spacing);
     let room = cx.room;
-    let open = |index: usize| cx.state.item_open(id, &list.items[index]);
+    // Looked up once: a long list asks for every item's height on every frame.
+    let opened = open_items(cx.state, id, list);
+    let open = |index: usize| opened.binary_search(&index).is_ok();
     let extent = |index: usize| item_extent(list, &list.items[index], open(index), room);
     let (first, last, above, below) =
         window(list.items.len(), &extent, spacing, offset, view, OVERSCAN);
