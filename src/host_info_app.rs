@@ -190,7 +190,7 @@ impl App {
             }
             // As a link in the terminal: checked again (it came through the view), and a text
             // that claims another host, a look-alike host or user information asks first.
-            Msg::Open(text, url) => self.open_hyperlink(&text, &text, &url, false),
+            Msg::Open(text, url) => self.open_hyperlink(&text, &text, &url, false, false),
         }
         Task::none()
     }

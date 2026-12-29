@@ -2193,6 +2193,21 @@ fn image_rows(settings: &Settings) -> Vec<Element<'_, Message>> {
     rows
 }
 
+/// "Open links with": the keys held for a click on a link, or off.
+fn link_modifier_row(settings: &Settings) -> Element<'_, Message> {
+    use crate::config::LinkModifier;
+    let options = vec![
+        (LinkModifier::Ctrl, tr("Ctrl+click").to_owned()),
+        (LinkModifier::CtrlShift, tr("Ctrl+Shift+click").to_owned()),
+        (LinkModifier::Off, tr("Off").to_owned()),
+    ];
+    setting(
+        tr("Open links with").to_owned(),
+        Some(tr("Web, mail, file and program links in the terminal. Off: a click only selects; the context menu still offers \u{201c}Open link\u{201d}.").to_owned()),
+        segmented(options, settings.terminal.link_modifier, Change::LinkModifier),
+    )
+}
+
 pub fn terminal<'a>(
     settings: &'a Settings,
     edits: &'a Edits,
@@ -2231,6 +2246,7 @@ pub fn terminal<'a>(
         Some(tr("Also copy to the clipboard when text is selected (the primary selection is always set).").to_owned()),
         switch(settings.terminal.copy_on_select, Change::CopyOnSelect),
     ));
+    history.push(link_modifier_row(settings));
     history.push(clipboard_history_row(settings));
     page(vec![
         section(

@@ -410,6 +410,7 @@ fn menu_entry_row<'a>(entry: &EntryDef, shown: bool, keymap: &Keymap) -> Element
     let elsewhere = match entry.elsewhere {
         Elsewhere::Shortcut(action) => keymap.shortcut_label(action),
         Elsewhere::Palette(_) => String::new(),
+        Elsewhere::Click => tr("Ctrl+click").to_owned(),
     };
     let elsewhere = if elsewhere.is_empty() {
         tr("Command palette").to_owned()

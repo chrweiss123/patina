@@ -33,17 +33,30 @@
   off and the others stay as the shell set them. The `user@host` of an ended ssh connection
   leaves the header. "Reset terminal" (context menu and command palette) does the same on
   request; nothing is sent to the shell and the screen's content stays.
-- Ctrl+click on an `http`/`https` address opens it in the browser; holding Ctrl over it
-  shows its real target at the bottom edge of the pane. An address with a user name in
-  front of the host or with a non-ASCII host asks first, as program links do. Hidden text
-  (SGR 8, or text in its own background colour) ends an address, so what opens is what is
-  shown.
+- **Links.** Addresses in the output are links: `http://`, `https://`, `ftp://`, `file://`
+  and `mailto:`, also when they wrap over several rows and in ssh, tmux and mosh panes.
+  Punctuation and unbalanced closing brackets at the end are not part of the address
+  (`(see https://example.org/a).` opens `https://example.org/a`; a balanced pair as in
+  `…/wiki/Rust_(language)` stays). Ctrl+click opens a link with its default program
+  (`xdg-open`: the browser, the mail program, …); a plain click only selects. Holding Ctrl
+  over a link underlines it and shows its real target at the bottom edge of the pane.
+  Right click on a link: "Open link" (as a Ctrl+click) and "Copy link" (the real target).
+  `terminal.link_modifier` (Settings → Terminal → "Open links with") makes it
+  Ctrl+Shift+click or switches the click off ([Configuration](configuration.md)).
+- **What asks first.** `http`, `https`, `ftp` and `mailto` open directly unless Patina has a
+  reason to ask (below). A `mailto:` link may only hold addresses, a subject and a body, so
+  no `cc`/`bcc` can be slipped in. `file://` links (only with an empty host, `localhost` or
+  this computer's name) always ask, showing the path, and only open from a local pane, never
+  from an ssh, tmux, mosh, serial or host pane. Any other scheme a program sends (`ssh:`,
+  `vscode:`, …) asks and shows the whole target. `javascript:`, `data:` and `vbscript:` are
+  never opened. An address with a user name in front of the host or with a non-ASCII host
+  asks first, as program links do. Hidden text (SGR 8, or text in its own background
+  colour) ends an address, so what opens is what is shown.
 - Links that programs send (OSC 8, e.g. `ls --hyperlink`, `gcc`, `ripgrep`) are underlined
   subtly. Hover one to see its real target at the bottom edge of the pane (long
   addresses shortened in the path, never in the host; non-ASCII host names in punycode) and the whole link
-  underlined; Ctrl+click opens it. Only `http` and `https` targets that pass the same check
-  as plain addresses count; everything else (`file:`, `javascript:`, `ssh:`, …) is plain
-  text. Patina asks first ("Open anyway?", Cancel is the default) if anything in the link
+  underlined; Ctrl+click opens it. Their targets go through the same check and rules as
+  plain addresses. Patina also asks first ("Open anyway?", Cancel is the default) if anything in the link
   text (any word, such as "Log in at paypal.com", also with punctuation or symbols around
   it or cut into several links, an IP address or an `[IPv6]` literal; text glued to the link
   counts, hidden text and text in its own background colour do not) looks like an address

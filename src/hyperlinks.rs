@@ -4,15 +4,17 @@
 //!
 //! The terminal stores the link on the cells. Patina only ever looks at it to
 //!
-//! * underline text whose link is usable (http/https that passes
-//!   [`links::validate_link`], the same check plain URLs go through),
+//! * underline text whose link is usable (it passes [`links::classify`], the same check
+//!   plain URLs go through),
 //! * show the real target while the pointer is over it, and
 //! * open it on Ctrl+click, after the decision of [`decide`].
 //!
-//! Everything else (`file:`, `javascript:`, `ssh:`, custom schemes, relative or
-//! empty targets, targets over [`MAX_URI_BYTES`]) is ignored: not underlined, not
-//! clickable, treated as plain text. Programs cannot make Patina do anything
-//! else: the `id=` parameter only groups the cells of one link.
+//! Web links (http, https, ftp) and `mailto:` follow the rules below; `file://` (only on
+//! this computer, and only opened from a local pane) and any other scheme (`ssh:`,
+//! `vscode:`, …) always ask first and show the whole target. `javascript:`, `data:`,
+//! `vbscript:`, relative or empty targets and targets over [`MAX_URI_BYTES`] are ignored:
+//! not underlined, not clickable, treated as plain text. Programs cannot make Patina do
+//! anything else: the `id=` parameter only groups the cells of one link.
 //!
 //! # When Patina asks before opening
 //!
@@ -59,7 +61,7 @@ const MAX_TEXT_CHARS: usize = 4096;
 
 /// Is the target of a hyperlink usable (see the module documentation)?
 pub fn accept(uri: &str) -> bool {
-    uri.len() <= MAX_URI_BYTES && links::validate_link(uri).is_ok()
+    uri.len() <= MAX_URI_BYTES && links::classify(uri).is_ok()
 }
 
 /// What to do when the user Ctrl+clicks a hyperlink.
@@ -85,6 +87,11 @@ pub enum Why {
     /// The visible text is longer than [`MAX_TEXT_CHARS`]: it cannot be checked to its end, so Patina
     /// asks rather than trust the part it did not read.
     LongText,
+    /// A `file://` link: the file opens with its default program.
+    File,
+    /// Another scheme than http, https, ftp or mailto (or a `mailto:` whose text names
+    /// another host): handed to the program set up for it.
+    Scheme,
 }
 
 /// Characters that separate the pieces of the visible text: white space, quotes, brackets (round, curly,
@@ -256,16 +263,49 @@ fn comparable(host: &str) -> Option<String> {
 /// the word an e-mail address, which claims nothing).
 pub fn decide_in_word(text: &str, word: &str, uri: &str) -> Verdict {
     match decide(word, uri) {
-        Verdict::Ask(why @ (Why::TextDiffers | Why::LongText)) => Verdict::Ask(why),
+        Verdict::Ask(why @ (Why::TextDiffers | Why::LongText | Why::Scheme)) => Verdict::Ask(why),
         _ => decide(text, uri),
     }
 }
 
 /// The decision for a link whose cells show `text` and whose target is `uri`.
 pub fn decide(text: &str, uri: &str) -> Verdict {
-    if !accept(uri) {
+    if uri.len() > MAX_URI_BYTES {
         return Verdict::Ignore;
     }
+    match links::classify(uri) {
+        Err(_) => Verdict::Ignore,
+        Ok(links::Kind::Web) => decide_web(text, uri),
+        Ok(links::Kind::Mail) => decide_mail(text, uri),
+        Ok(links::Kind::File) => Verdict::Ask(Why::File),
+        Ok(links::Kind::Other) => Verdict::Ask(Why::Scheme),
+    }
+}
+
+/// A `mailto:` link opens the mail program right away (nothing is sent), unless its text
+/// claims a host that is none of the addresses' domains; then it asks, showing the target.
+fn decide_mail(text: &str, uri: &str) -> Verdict {
+    if text.chars().nth(MAX_TEXT_CHARS).is_some() {
+        return Verdict::Ask(Why::LongText);
+    }
+    let after = &uri["mailto:".len()..];
+    let addresses = after.split('?').next().unwrap_or_default();
+    let domains: Vec<String> = addresses
+        .split(',')
+        .filter_map(|address| address.rsplit_once('@'))
+        .filter_map(|(_, domain)| comparable(domain))
+        .collect();
+    if claimed_hosts(text)
+        .iter()
+        .any(|claimed| !domains.contains(claimed))
+    {
+        return Verdict::Ask(Why::Scheme);
+    }
+    Verdict::Open
+}
+
+/// The rules of the module documentation for a web link.
+fn decide_web(text: &str, uri: &str) -> Verdict {
     let host = urlhost::split(uri).host;
     let Some(target) = comparable(host) else {
         return Verdict::Ignore;
@@ -418,7 +458,12 @@ pub fn has_link<T>(term: &Term<T>, line: i32, col: usize) -> bool {
 /// The text of the hover pill: the real target, shortened in the middle, with an
 /// internationalised host in its punycode form.
 pub fn pill_text(uri: &str, max_chars: usize) -> String {
-    urlhost::display_url_short(uri, max_chars)
+    if links::classify(uri) == Ok(links::Kind::Web) {
+        urlhost::display_url_short(uri, max_chars)
+    } else {
+        // No host to keep whole: the target, shortened in the middle.
+        urlhost::truncate_middle(&urlhost::printable(uri), max_chars)
+    }
 }
 
 /// Which side of the pane the pill sits on: bottom left, unless the pointer is in
@@ -453,11 +498,7 @@ mod tests {
             ("", false),
             ("javascript:alert(1)", false),
             ("JavaScript://example.org/%0aalert(1)", false),
-            ("file:///etc/passwd", false),
-            ("ftp://example.org", false),
             ("data:text/html,x", false),
-            ("ssh://host", false),
-            ("vscode://file/x", false),
             ("example.org", false),
             ("/relative/path", false),
             ("http://", false),
@@ -476,6 +517,82 @@ mod tests {
             assert_eq!(accept(uri), expected, "{uri:?}");
             assert_eq!(links::is_openable(uri), expected, "{uri:?}");
         }
+    }
+
+    #[test]
+    fn other_schemes_ask_and_forbidden_ones_are_ignored() {
+        use Verdict::*;
+        let table: &[(&str, &str, Verdict)] = &[
+            // ftp is a web link: the same rules as https.
+            ("ftp.example.org", "ftp://ftp.example.org/pub/", Open),
+            ("paypal.com", "ftp://evil.example/", Ask(Why::TextDiffers)),
+            // mailto opens the mail program, unless its text names another host.
+            ("mailto:help@example.org", "mailto:help@example.org", Open),
+            ("Write to us", "mailto:help@example.org?subject=Hi", Open),
+            ("help@example.org", "mailto:help@example.org", Open),
+            (
+                "support at paypal.com",
+                "mailto:x@evil.example",
+                Ask(Why::Scheme),
+            ),
+            ("mail", "mailto:a@example.org?bcc=evil@example.org", Ignore),
+            // file:// and other schemes always ask; what they show does not matter.
+            ("hosts", "file:///etc/hosts", Ask(Why::File)),
+            ("file:///etc/hosts", "file:///etc/hosts", Ask(Why::File)),
+            ("x", "file://elsewhere.example/etc/hosts", Ignore),
+            ("host", "ssh://host", Ask(Why::Scheme)),
+            (
+                "main.rs:12",
+                "vscode://file/src/main.rs:12",
+                Ask(Why::Scheme),
+            ),
+            // Never, whatever the text.
+            ("x", "javascript:alert(1)", Ignore),
+            ("x", "data:text/html,x", Ignore),
+            ("x", "vbscript:x", Ignore),
+        ];
+        for (text, uri, expected) in table {
+            assert_eq!(decide(text, uri), *expected, "{text:?} -> {uri:?}");
+            assert_eq!(accept(uri), *expected != Ignore, "{uri:?}");
+        }
+        // Text glued to a mail link can add a claim.
+        assert_eq!(
+            decide_in_word("us", "paypal.com/us", "mailto:a@evil.example"),
+            Ask(Why::Scheme)
+        );
+        // A cut link of another scheme still asks for its own reason.
+        assert_eq!(decide_link("x", "x", "ssh://host", true), Ask(Why::Scheme));
+        assert_eq!(
+            decide_link("x", "x", "mailto:a@example.org", true),
+            Ask(Why::LongText)
+        );
+    }
+
+    #[test]
+    fn program_links_of_other_schemes_are_underlined_and_ask() {
+        let term = term_with(3, 40, &format!("{}\r\n", osc8("ssh://host", None, "text")));
+        let span = span_at(&term, 0, 1).expect("a link");
+        assert_eq!(span.link.url, "ssh://host");
+        assert_eq!(span.verdict(), Verdict::Ask(Why::Scheme));
+        let term = term_with(
+            3,
+            40,
+            &format!("{}\r\n", osc8("file:///etc/hosts", None, "hosts")),
+        );
+        assert_eq!(
+            span_at(&term, 0, 1).unwrap().verdict(),
+            Verdict::Ask(Why::File)
+        );
+    }
+
+    #[test]
+    fn the_pill_shows_targets_without_a_host_whole() {
+        assert_eq!(
+            pill_text("mailto:a@example.org", 80),
+            "mailto:a@example.org"
+        );
+        assert_eq!(pill_text("file:///etc/hosts", 80), "file:///etc/hosts");
+        assert!(pill_text(&format!("ssh://host/{}", "a".repeat(200)), 40).contains('\u{2026}'));
     }
 
     #[test]
@@ -777,9 +894,13 @@ mod tests {
             ("click", "https://a%zz.com/", Ignore),
             ("click", "https://%D0%B0pple.com/", Ignore),
             // Not usable at all.
-            ("https://example.com", "file:///etc/passwd", Ignore),
+            (
+                "https://example.com",
+                "file://elsewhere.example/etc/passwd",
+                Ignore,
+            ),
             ("click", "javascript:alert(1)", Ignore),
-            ("click", "ssh://example.com", Ignore),
+            ("click", "ssh://example.com/\u{7}", Ignore),
             ("click", "", Ignore),
             ("click", "https://example.com/\n", Ignore),
         ];
@@ -973,9 +1094,8 @@ mod tests {
     #[test]
     fn ignored_targets_are_plain_text() {
         for uri in [
-            "file:///etc/passwd",
+            "file://elsewhere.example/etc/passwd",
             "javascript:alert(1)",
-            "ssh://host",
             "data:text/html,x",
             "relative/path",
         ] {

@@ -263,6 +263,13 @@ pub const ENTRIES: &[Entry] = &[
     row(
         Terminal,
         Some("Scrollback and selection"),
+        "Open links with",
+    )
+    .key("terminal.link_modifier")
+    .keywords(&["url", "link", "hyperlink", "ctrl", "browser"]),
+    row(
+        Terminal,
+        Some("Scrollback and selection"),
         "Clipboard history",
     )
     .key("terminal.clipboard_history_minutes")

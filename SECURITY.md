@@ -1230,7 +1230,7 @@ every key.
   line breaks and tabs: control and invisible (direction) characters are removed.
   The Markdown subset renders headings, lists, emphasis, code and links; nothing
   in a note runs or is sent anywhere.
-- **Links open only on a click.** Only `http` and `https` addresses are kept
+- **Links open only on a click.** Only `http`, `https` and `ftp` addresses are kept
   (`links::validate_link`, checked again before opening); they open through the
   same opener as other links, as one argument without a shell. Nothing opens when
   a card shows. A label that names another host, an international host name or
@@ -1652,9 +1652,16 @@ See also the [Security](docs/security.md) page of the documentation.
 - **Paste.** Pasted text loses C0 control characters except tab, line feed
   and carriage return, DEL and C1 control characters, with or without
   bracketed paste.
-- **Links.** Only `http` and `https`, opened without a shell. A link whose
-  text pretends another host, or whose text is too long or cut to be checked,
-  asks first. Clickable host names only fill in the quick connect.
+- **Links.** Opened only on a click, as one argument to `xdg-open` without a
+  shell, after `links::classify`: no control, white space or direction
+  characters, at most 2048 characters, a proper scheme. `http`, `https` and
+  `ftp` need a valid host; `mailto:` only addresses, a subject (without line
+  breaks) and a body, never `cc`, `bcc` or other headers. `file://` (empty host,
+  `localhost` or this computer's name) always asks and only opens from a local
+  pane; any other scheme a program sends asks and shows the whole target;
+  `javascript:`, `data:` and `vbscript:` never open. A link whose text pretends
+  another host, or whose text is too long or cut to be checked, asks first.
+  Clickable host names only fill in the quick connect.
 - **Signals.** SIGTERM and SIGHUP end Patina cleanly (session saved,
   evidence logs finished; with persistent sessions on, the shells keep running
   in the session service). A repeat within 2 seconds is part of the same burst

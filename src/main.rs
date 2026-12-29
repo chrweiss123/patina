@@ -95,6 +95,7 @@ mod layouts;
 mod library;
 mod library_app;
 mod linkcard;
+mod linkmenu;
 mod links;
 mod listwindow;
 mod logging;
@@ -920,6 +921,8 @@ struct Win {
     pending_run: Option<guard::PendingRun>,
     /// A link from a program (OSC 8) waiting for the answer to "open anyway?".
     link_confirm: Option<linkcard::Pending>,
+    /// The link under the right click while the context menu is open (see `linkmenu.rs`).
+    link_menu: Option<linkmenu::Target>,
     /// A snippet for other panes waiting for the answer to "insert anyway?".
     snippet_scope_confirm: Option<snippet_scope::Pending>,
     /// The open palette lists the snippets for other panes too (dimmed); off at every opening.
@@ -4232,6 +4235,8 @@ impl App {
                 self.share_message(remote::share::app::Msg::Open(Some(pane)))
             }
             menu::Message::Docs(pane) => self.host_docs(pane),
+            menu::Message::OpenLink(pane) => self.menu_open_link(pane),
+            menu::Message::CopyLink(pane) => self.menu_copy_link(pane),
             menu::Message::DisconnectShared(pane) => {
                 self.sharing_message(sshmux_app::Msg::Disconnect(pane))
             }
@@ -6017,19 +6022,28 @@ impl App {
             // The same way as Ctrl+Shift+V: blocked states, the live-host guard, confirmations.
             ViewEvent::PasteClipboard => return iced::clipboard::read().map(Message::Paste),
             // A plain URL is its own text: user information and internationalised hosts ask.
-            ViewEvent::OpenLink(url) => self.open_hyperlink(&url, &url, &url, false),
+            ViewEvent::OpenLink(url) => {
+                let local = pane.shows_local_folder();
+                self.open_hyperlink(&url, &url, &url, false, local)
+            }
             ViewEvent::OpenHyperlink {
                 uri,
                 text,
                 word,
                 cut,
-            } => self.open_hyperlink(&text, &word, &uri, cut),
+            } => {
+                let local = pane.shows_local_folder();
+                self.open_hyperlink(&text, &word, &uri, cut, local)
+            }
             ViewEvent::OpenHost(target) => return self.open_host_link(&target),
             ViewEvent::ContextMenu { position, block } => {
                 let block = block.map(|block| menu::BlockRef { pane: id, block });
                 let click = Some((position, pane.metrics(metrics).height));
                 let scrollback = blocks_app::scrollback_entries(pane, viewer, click);
                 let mut state = Self::pane_menu(pane, position, block, copy_extras, scrollback);
+                let link = linkmenu::at_click(pane, position, pane.metrics(metrics));
+                state.link = link.as_ref().map(|_| id);
+                self.w.link_menu = link;
                 self.finish_menu(id, &mut state);
                 self.w.menu = Some(state);
                 self.w.profile_menu = None;
@@ -6318,6 +6332,7 @@ impl App {
             origin: &pane.origin,
             putty: self.settings.extras.putty_mode,
             host_links: self.settings.extras.ctrl_click_hosts,
+            link_modifier: self.settings.terminal.link_modifier,
             dim: extras_app::pane_dim(&self.settings.extras, ctx.several, focused),
             stamps: self
                 .settings
@@ -8663,10 +8678,19 @@ impl App {
     /// Ctrl+click on a link: opens it, asks first or does nothing, as
     /// `hyperlinks::decide_link` says. `text` is what the link's cells show, `word` the
     /// visible word it is part of (for a plain URL all three are the URL), `cut` whether the
-    /// link goes on beyond what was read.
-    fn open_hyperlink(&mut self, text: &str, word: &str, uri: &str, cut: bool) {
+    /// link goes on beyond what was read, `local` whether the pane shows this computer
+    /// (`file://` links only open there).
+    fn open_hyperlink(&mut self, text: &str, word: &str, uri: &str, cut: bool, local: bool) {
         match hyperlinks::decide_link(text, word, uri, cut) {
             hyperlinks::Verdict::Open => self.open_link(uri),
+            hyperlinks::Verdict::Ask(hyperlinks::Why::File) if !local => {
+                self.show_toast(tr("File links only open in local panes.").to_owned());
+            }
+            hyperlinks::Verdict::Ask(hyperlinks::Why::File) if !links::file_may_open(uri) => {
+                self.show_toast(
+                    tr("Programs and launchers are not opened from file links.").to_owned(),
+                );
+            }
             hyperlinks::Verdict::Ask(why) => {
                 self.w.menu = None;
                 self.w.profile_menu = None;
@@ -8676,7 +8700,7 @@ impl App {
                 focus::clear(focus::Scope::LinkConfirm);
             }
             hyperlinks::Verdict::Ignore => {
-                log::debug!("a link from a program was ignored (not http or https, or not valid)")
+                log::debug!("a link was ignored (a scheme that is never opened, or not valid)")
             }
         }
     }

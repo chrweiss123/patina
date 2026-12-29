@@ -21,6 +21,7 @@ mod de_blocks;
 mod de_broadcast;
 mod de_broadcast_menu;
 mod de_case;
+mod de_clicklinks;
 mod de_clipboard;
 mod de_cockpit;
 mod de_coding_agents;
@@ -116,7 +117,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 105] = [
+const TABLES: [&[(&str, &str)]; 106] = [
     de_forms::ENTRIES,
     de_store::ENTRIES,
     de_agent::ENTRIES,
@@ -160,6 +161,7 @@ const TABLES: [&[(&str, &str)]; 105] = [
     de_case::ENTRIES,
     de_profiles::ENTRIES,
     de_links::ENTRIES,
+    de_clicklinks::ENTRIES,
     de_snippets::ENTRIES,
     de_layouts::ENTRIES,
     de_schemes::ENTRIES,

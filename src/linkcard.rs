@@ -54,7 +54,13 @@ impl Pending {
     /// The target for display: the host (in its ASCII form) is always whole, user information is shown as `…@`,
     /// the path is shortened in the middle.
     pub fn target(&self) -> String {
-        urlhost::display_url_short(&self.uri, TARGET_CHARS)
+        crate::hyperlinks::pill_text(&self.uri, TARGET_CHARS)
+    }
+
+    /// The scheme of the target (`ssh`, `mailto`, …), made printable.
+    pub fn scheme(&self) -> String {
+        let scheme = self.uri.split(':').next().unwrap_or_default();
+        urlhost::printable(&scheme.to_ascii_lowercase())
     }
 }
 
@@ -85,6 +91,14 @@ pub fn question(pending: &Pending) -> String {
         Why::LongText => fill(
             tr("The text of this link is too long to be checked. It leads to {host}. Open anyway?"),
             &[("host", &host)],
+        ),
+        Why::File => {
+            tr("This link opens a file on this computer with its default program. Open anyway?")
+                .to_owned()
+        }
+        Why::Scheme => fill(
+            tr("This {scheme}: link is handed to the program set up for it. Open anyway?"),
+            &[("scheme", &pending.scheme())],
         ),
     }
 }
@@ -148,6 +162,18 @@ pub fn dialog(pending: &Pending, anim: f32, shown: Option<usize>) -> Element<'_,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_and_other_schemes_show_the_whole_target() {
+        let file = Pending::new("hosts", "file:///etc/hosts", Why::File);
+        assert_eq!(file.target(), "file:///etc/hosts");
+        assert!(question(&file).contains("file on this computer"));
+        let ssh = Pending::new("host", "SSH://admin@host", Why::Scheme);
+        assert_eq!(ssh.target(), "SSH://admin@host");
+        assert!(question(&ssh).contains("ssh: link"));
+        let mail = Pending::new("paypal.com", "mailto:x@evil.example", Why::Scheme);
+        assert_eq!(mail.target(), "mailto:x@evil.example");
+    }
 
     #[test]
     fn the_question_for_a_user_name_shows_the_real_host_in_both_languages() {

@@ -42,6 +42,7 @@ cursor_shape = "block"     # "block", "beam", "underline"
 cursor_blink = false
 scrollback_lines = 10000   # 0 to 100000
 copy_on_select = false
+link_modifier = "ctrl"     # click on a link opens it with: "ctrl", "ctrl_shift", "off" (see Mouse)
 clipboard_history_minutes = 15 # clipboard history, 0 (off) to 120
 highlight_user_host = true # prompt's user@host in bold colour, label in the pane header
 images = true              # kitty graphics and Sixel images (see Images)
@@ -277,6 +278,8 @@ and change nothing. `open_settings` cannot be hidden.
 | `vpn`                 | VPN for this pane or turn it off         | pane          |
 | `share`               | Share pane                               | pane          |
 | `docs`                | Open documentation                       | pane          |
+| `open_link`           | Open link                                | pane          |
+| `copy_link`           | Copy link                                | pane          |
 | `block.copy_command`  | Copy command                             | command block |
 | `block.copy_output`   | Copy output                              | command block |
 | `block.copy_block`    | Copy command and output                  | command block |
