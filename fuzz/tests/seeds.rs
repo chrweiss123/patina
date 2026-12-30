@@ -480,3 +480,13 @@ fn settings_file() {
 fn ssh_config() {
     run("ssh_config", patina_fuzz::ssh_config);
 }
+
+#[test]
+fn core_chord() {
+    run("core_chord", patina_fuzz::core_chord);
+}
+
+#[test]
+fn core_args() {
+    run("core_args", patina_fuzz::core_args);
+}

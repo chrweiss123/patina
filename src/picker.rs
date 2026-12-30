@@ -829,7 +829,7 @@ impl Picker {
         let row = button(container(line).center_y(Length::Fill))
             .width(Length::Fill)
             .height(Length::Fixed(dim::list_row_height()))
-            .padding([0.0, dim::scaled(10.0)])
+            .padding([0.0, dim::space_m()])
             .on_press(Msg::Click(index))
             .style(overlay::row_style(highlighted, dim::radius_button_large()));
         // The pitch of the rows (`row_height()`) includes the gap below each.
@@ -860,7 +860,7 @@ impl Picker {
             .width(Length::Fill)
             .style(overlay::bare_input_style);
         let user = container(user)
-            .padding([0.0, dim::scaled(10.0)])
+            .padding([0.0, dim::space_m()])
             .width(Length::Fixed(dim::scaled(170.0)))
             .height(Length::Fixed(dim::scaled(30.0)))
             .align_y(iced::alignment::Vertical::Center)
@@ -873,7 +873,7 @@ impl Picker {
         .spacing(dim::space_l())
         .align_y(iced::Alignment::Center);
         container(line)
-            .padding([dim::scaled(14.0), dim::space_xl()])
+            .padding([dim::space_l(), dim::space_xl()])
             .width(Length::Fill)
             .into()
     }
@@ -976,7 +976,7 @@ impl Picker {
         .spacing(dim::space_l())
         .align_y(iced::Alignment::Center);
         let footer = container(footer)
-            .padding([dim::scaled(10.0), dim::space_xl()])
+            .padding([dim::space_m(), dim::space_xl()])
             .width(Length::Fill)
             .style(overlay::footer_style(CardKind::Panel.radius()));
         content = content.push(overlay::divider()).push(footer);

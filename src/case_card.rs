@@ -498,7 +498,7 @@ fn case_view<'a>(state: &'a State, open: &'a Open, height: f32) -> Element<'a, M
     let t = theme::tokens();
     let case = &open.case;
     let (tag, kind) = if case.intact() {
-        (tr("Unchanged"), PillKind::Verdigris)
+        (tr("Unchanged"), PillKind::Success)
     } else {
         (tr("Changed"), PillKind::Copper)
     };

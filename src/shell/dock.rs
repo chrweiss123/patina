@@ -4,7 +4,8 @@
 //! inner edge for the width. Dragging a tab out of the strip drags the view (it becomes a pane,
 //! see [`super::drop_overlay`]). The pure part is [`width_after`] and [`readout`].
 
-use iced::widget::{column, container, row, text};
+use crate::present_view::text;
+use iced::widget::{column, container, row};
 use iced::{Alignment, Background, Element, Length, Padding};
 use patina_ids::{DockId, ViewId};
 use patina_layout::{Axis, MAX_DOCK_WIDTH, MIN_DOCK_WIDTH};

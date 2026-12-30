@@ -257,7 +257,7 @@ fn available_row<'a>(state: &'a State, plugin: &'a AvailableRow) -> Element<'a, 
         .spacing(dim::space_l())
         .align_y(Alignment::Center),
     )
-    .padding([dim::scaled(10.0), dim::space_l()])
+    .padding([dim::space_m(), dim::space_l()])
     .width(Length::Fill)
     .into()
 }
@@ -470,7 +470,7 @@ fn add_field<'a>(
         .on_input(on_input)
         .on_submit(msg(Msg::AddCheck))
         .size(dim::font_ui())
-        .padding([dim::scaled(10.0), dim::space_l()])
+        .padding([dim::space_m(), dim::space_l()])
         .width(Length::Fill)
         .style(overlay::input_style(dim::radius_button_large()));
     focus::control(input, Spec::text(id.into()), dim::radius_button_large())

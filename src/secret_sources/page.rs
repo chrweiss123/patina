@@ -373,7 +373,7 @@ fn field<'a>(
         .id(id)
         .on_input(input(which))
         .size(dim::font_ui())
-        .padding([dim::scaled(10.0), dim::space_l()])
+        .padding([dim::space_m(), dim::space_l()])
         .width(Length::Fixed(dim::scaled(320.0)))
         .style(overlay::input_style(dim::radius_button_large()));
     if let Some(submit) = submit {
@@ -391,7 +391,7 @@ fn line<'a>(label: &str, control: Element<'a, Message>) -> Element<'a, Message> 
     ]
     .spacing(dim::space_xl())
     .align_y(Alignment::Center)
-    .padding([dim::scaled(6.0), 0.0])
+    .padding([dim::space_s(), 0.0])
     .into()
 }
 
@@ -547,7 +547,7 @@ fn source_block<'a>(
                 overlay::hint(entry_details(entry)),
             ]
             .spacing(dim::space_xxs())
-            .padding([dim::scaled(4.0), 0.0])
+            .padding([dim::space_xs(), 0.0])
             .into(),
         );
     }

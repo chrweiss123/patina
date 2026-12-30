@@ -221,7 +221,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
             ]
             .spacing(dim::space_xl())
             .align_y(Alignment::Center)
-            .padding([dim::scaled(10.0), 0.0])
+            .padding([dim::space_m(), 0.0])
             .into(),
         );
     }

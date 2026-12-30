@@ -400,7 +400,7 @@ fn color_row<'a>(state: &State, lit: &dyn Fn(Choice) -> bool) -> Element<'a, Mes
     container(content)
         .center_y(Length::Fixed(dim::menu_row_height()))
         .width(Length::Fill)
-        .padding([0.0, dim::scaled(10.0)])
+        .padding([0.0, dim::space_m()])
         .into()
 }
 

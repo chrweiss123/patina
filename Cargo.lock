@@ -3498,6 +3498,7 @@ dependencies = [
  "patina-rights",
  "patina-when",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

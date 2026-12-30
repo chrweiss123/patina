@@ -339,7 +339,7 @@ impl State {
         let row = button(container(line).center_y(Length::Fill))
             .width(Length::Fill)
             .height(Length::Fixed(dim::list_row_height()))
-            .padding([0.0, dim::scaled(10.0)])
+            .padding([0.0, dim::space_m()])
             .on_press(Msg::Click(index))
             .style(overlay::row_style(
                 index == self.highlight,
@@ -476,7 +476,7 @@ impl State {
         .spacing(dim::space_l())
         .align_y(iced::Alignment::Center);
         container(line)
-            .padding([dim::scaled(10.0), dim::space_xl()])
+            .padding([dim::space_m(), dim::space_xl()])
             .width(Length::Fill)
             .style(overlay::footer_style(CardKind::Panel.radius()))
             .into()

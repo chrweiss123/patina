@@ -503,7 +503,7 @@ fn diff_row<'a>(state: &'a State, line: Line) -> Element<'a, Msg> {
                 .size(dim::font_caption())
                 .color(theme::tokens().text_weak),
             )
-            .padding([dim::scaled(2.0), dim::space_s()])
+            .padding([dim::space_xxs(), dim::space_s()])
             .width(Length::Fill)
             .center_x(Length::Fill)
             .into();
@@ -530,7 +530,7 @@ fn toggle<'a>(on: bool, label: &str, message: Msg) -> Element<'a, Msg> {
         .spacing(dim::space_s())
         .align_y(iced::Alignment::Center),
     )
-    .padding([dim::scaled(4.0), dim::space_s()])
+    .padding([dim::space_xs(), dim::space_s()])
     .on_press(message.clone())
     .style(theme::button_style_with_radius(
         ButtonKind::Ghost,

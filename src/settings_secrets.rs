@@ -679,7 +679,7 @@ fn hidden_field<'a>(
         .id(id)
         .on_input(input(field))
         .size(dim::font_ui())
-        .padding([dim::scaled(10.0), dim::space_l()])
+        .padding([dim::space_m(), dim::space_l()])
         .width(Length::Fixed(dim::scaled(280.0)))
         .style(overlay::input_style(dim::radius_button_large()));
     if let Some(submit) = submit {
@@ -699,7 +699,7 @@ fn plain_field<'a>(
         .id(id)
         .on_input(on_input)
         .size(dim::font_ui())
-        .padding([dim::scaled(10.0), dim::space_l()])
+        .padding([dim::space_m(), dim::space_l()])
         .width(Length::Fixed(dim::scaled(280.0)))
         .style(overlay::input_style(dim::radius_button_large()));
     focus::control(input, Spec::text(id.into()), dim::radius_button_large())
@@ -714,7 +714,7 @@ fn form_line<'a>(label: &str, control: Element<'a, Message>) -> Element<'a, Mess
     ]
     .spacing(dim::space_xl())
     .align_y(Alignment::Center)
-    .padding([dim::scaled(6.0), 0.0])
+    .padding([dim::space_s(), 0.0])
     .into()
 }
 

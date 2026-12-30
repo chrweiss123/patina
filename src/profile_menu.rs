@@ -341,7 +341,7 @@ fn row_of(item: &Item, highlighted: bool) -> Element<'_, Message> {
         .on_press(item.choice())
         .width(Length::Fill)
         .height(Length::Fixed(dim::menu_row_height()))
-        .padding([0.0, dim::scaled(10.0)])
+        .padding([0.0, dim::space_m()])
         .style(overlay::row_style(highlighted, dim::radius_button()))
         .into()
 }

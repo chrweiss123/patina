@@ -1421,7 +1421,7 @@ fn dry_view<'a>(state: &'a State, editor: &'a Editor) -> Element<'a, Message> {
         }
     }
     overlay::inset(content)
-        .padding([dim::scaled(10.0), dim::space_l()])
+        .padding([dim::space_m(), dim::space_l()])
         .width(Length::Fill)
         .into()
 }
