@@ -153,7 +153,7 @@ editor, hosts, snippets, themes, the Modules page) and cannot be switched off.
 | `tunnels` | `tunnels.*`, `vpn.*` | Tunnels, VPN | `tunnel.*`, `vpn.*` | switchable |
 | `blocks` | `blocks.*` | Command blocks | none of its own | switchable |
 | `filler` | `filler.*` (password filler) | none | `secrets.read` | switchable |
-| `presentation` | `presentation.*` | Presentation mode | none of its own | switchable |
+| `presentation` | `presentation.*` (`toggle`) | Presentation mode | none of its own | moved |
 | `clipboard` | `clipboard.*` | Clipboard history | `clipboard.history` | moved |
 | `preview` | `preview.*` (`open`, `selection`, `reload`, `find`, `copy`, `source`, `wrap`, `follow`) | File preview | none of its own | moved |
 
@@ -164,6 +164,16 @@ the same prefix. `preview` (the file preview pane, `src/modules/preview/`) is th
 has moved: its commands stay rows of the command table with the module as owner, its settings
 section is owned by it, and its pane type is in its manifest. Switched off, its open previews are
 dropped from memory and their panes show the placeholder of an unknown pane type.
+
+`presentation` has moved too: the command with its shortcut (`presentation.toggle`), the header button
+with its menu and the settings rows live in `src/modules/presentation/`. The masking engine (`present.rs`,
+`present_view.rs`, `present_app.rs`) is core security infrastructure and stays: it masks everything else
+whether or not the module is on. Switching the module off while presentation mode is on ends the mode
+explicitly (with a notice); nothing can switch the mode on while the module is off.
+
+The texts of a module that has moved are Fluent messages. Code that has no `App` reads them with
+`crate::modules::mt("<module>", "<id>")` (a `&'static str`), `mta` (text arguments) and `mtn` (a count that
+picks the plural form); the central table `src/i18n/de_*.rs` no longer holds them.
 
 ## Notes for the plugin wiring
 

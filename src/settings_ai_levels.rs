@@ -161,7 +161,7 @@ impl Form {
             }
             Msg::Redact(on) => settings.redact = on,
             Msg::Category(category, on) => {
-                settings.categories = crate::present_settings::ticked(
+                settings.categories = crate::modules::presentation::settings::ticked(
                     std::mem::take(&mut settings.categories),
                     category,
                     on,

@@ -23,15 +23,13 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use iced::{Element, Point, Task};
+use iced::{Point, Task};
 
 use crate::evidence::redact::Category;
 use crate::hosts::lists::{HostList, ListUser};
-use crate::i18n::{count_text, tr};
+use crate::modules::{mt, mtn};
 use crate::present::Masker;
-use crate::present_menu;
-use crate::settings_ui::{Change, Message as SettingsMessage};
-use crate::{App, Message, Win, WinKey};
+use crate::{App, Message, WinKey};
 
 /// What the masking was built from: categories, own patterns, hosts, users, and the values
 /// of the unlocked vault (their `secrets::mask::generation`).
@@ -174,6 +172,11 @@ impl App {
 
     /// Switches presentation mode on or off.
     pub(crate) fn present_toggle(&mut self) -> Task<Message> {
+        // Switching it on belongs to the module (command, shortcut, button): while that is off
+        // nothing turns the mode on. Switching it off always works.
+        if !self.present.on && !self.modules.is_enabled(crate::modules::presentation::ID) {
+            return Task::none();
+        }
         self.present.on = !self.present.on;
         if self.present.on {
             // An open palette's titles were cut unmasked, and a cut name or address is no
@@ -189,8 +192,7 @@ impl App {
                 users.extend(host.user);
             }
             self.present_sync();
-            let mut notice =
-                tr("Presentation mode is on: the screen and copies are masked.").to_owned();
+            let mut notice = mt(crate::modules::presentation::ID, "toast-on").to_owned();
             let skipped = self.present.masker.as_deref().map_or(0, Masker::skipped);
             if skipped > 0 {
                 notice.push(' ');
@@ -202,7 +204,7 @@ impl App {
             self.present.built = None;
             self.present.listed = Default::default();
             self.present_redraw();
-            self.show_toast(tr("Presentation mode is off.").to_owned());
+            self.show_toast(mt(crate::modules::presentation::ID, "toast-off").to_owned());
         }
         Task::none()
     }
@@ -214,7 +216,7 @@ impl App {
             return;
         }
         if self.present.copied.take() {
-            self.show_toast(tr("Copied masked: presentation mode is on.").to_owned());
+            self.show_toast(mt(crate::modules::presentation::ID, "toast-copied").to_owned());
         }
         let (hosts, users) = self.present_names();
         let built = (
@@ -342,96 +344,17 @@ impl App {
         known_users.extend(users.iter().map(|user| (*user).to_owned()));
         self.present_sync();
     }
-
-    /// Right click on the button: opens its menu (or closes it).
-    pub(crate) fn present_open_menu(&mut self) -> Task<Message> {
-        if self.present.menu.take().is_some() {
-            return Task::none();
-        }
-        self.w.menu = None;
-        self.w.profile_menu = None;
-        self.w.broadcast_menu = None;
-        self.w.tab_menu = None;
-        let wide = self.tab().ring().is_some();
-        let anchor = crate::titlebar::presentation_anchor(self.w.window_width, wide);
-        self.present.menu = Some((self.w.key, anchor));
-        crate::focus::release_text()
-    }
-
-    /// The menu as a layer over the window `win`, while it is open there.
-    pub(crate) fn present_menu<'a>(&self, win: &Win, anim: f32) -> Option<Element<'a, Message>> {
-        let (key, position) = self.present.menu?;
-        (key == win.key).then(|| {
-            present_menu::overlay(
-                position,
-                self.present.on,
-                &self.settings.presentation.mask,
-                anim,
-            )
-            .map(Message::PresentMenu)
-        })
-    }
-
-    /// A choice in the menu: a tick changes the setting and keeps the menu open.
-    pub(crate) fn present_menu_message(&mut self, message: present_menu::Message) -> Task<Message> {
-        match message {
-            present_menu::Message::Close => {
-                self.present.menu = None;
-                Task::none()
-            }
-            present_menu::Message::Choose(present_menu::Choice::Toggle) => self.present_toggle(),
-            present_menu::Message::Choose(present_menu::Choice::Mask(category)) => {
-                let on = !self.settings.presentation.mask.contains(&category);
-                let settings = Change::PresentationMask(category, on).applied_to(&self.settings);
-                Task::done(Message::SettingsChanged(Box::new(settings)))
-            }
-            present_menu::Message::Choose(present_menu::Choice::Settings) => {
-                self.present.menu = None;
-                self.open_settings();
-                self.settings_message(SettingsMessage::Select(
-                    crate::settings_ui::Category::Privacy,
-                ))
-            }
-        }
-    }
 }
 
 /// The notice that own patterns cannot be used.
 fn skipped_text(count: usize) -> String {
-    count_text(
-        count,
-        "1 own pattern cannot be used and is skipped.",
-        "{count} own patterns cannot be used and are skipped.",
-    )
+    mtn(crate::modules::presentation::ID, "skipped", count)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::hosts::lists::ListHost;
-    use crate::i18n::tr;
-
-    #[test]
-    fn the_menu_opens_the_settings_page_of_the_presentation_mode() {
-        let mut app = crate::test_env::app();
-        let _ = app.present_menu_message(present_menu::Message::Choose(
-            present_menu::Choice::Settings,
-        ));
-        assert_eq!(
-            app.settings_dialog.as_ref().map(|dialog| dialog.category),
-            Some(crate::settings_ui::Category::Privacy)
-        );
-    }
-
-    #[test]
-    fn ticking_keeps_the_order_of_the_categories() {
-        let mask = crate::present_settings::ticked(vec![Category::Email], Category::Ip, true);
-        assert_eq!(mask, vec![Category::Ip, Category::Email]);
-        assert_eq!(
-            crate::present_settings::ticked(mask, Category::Email, false),
-            vec![Category::Ip]
-        );
-    }
 
     #[test]
     fn hosts_of_evidence_logs_and_case_entries_are_known() {
@@ -597,7 +520,7 @@ mod tests {
         let toast = app.w.toast.as_ref().map(|toast| toast.text.clone());
         assert_eq!(
             toast.as_deref(),
-            Some(tr("Copied masked: presentation mode is on."))
+            Some(mt(crate::modules::presentation::ID, "toast-copied"))
         );
         // Off: copies are as they were.
         let _ = app.present_toggle();

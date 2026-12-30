@@ -122,11 +122,6 @@ const TABLE_2X: [(&str, &str, Option<&str>); 63] = [
     ),
     ("job_overview", "jobs.overview", Some("ctrl+shift+alt+j")),
     (
-        "toggle_presentation",
-        "presentation.toggle",
-        Some("ctrl+shift+alt+p"),
-    ),
-    (
         "switch_workspace",
         "workspace.switch",
         Some("ctrl+shift+alt+w"),

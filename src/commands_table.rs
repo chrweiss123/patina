@@ -405,13 +405,6 @@ pub static ROWS: &[Row] = &[
         Some(""),
     ),
     row(
-        "presentation.toggle",
-        "Presentation mode on or off",
-        Some("ctrl+shift+alt+p"),
-        Some(""),
-    )
-    .owner("presentation"),
-    row(
         "workspace.switch",
         "Switch workspace…",
         Some("ctrl+shift+alt+w"),
