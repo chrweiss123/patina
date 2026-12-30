@@ -23,7 +23,6 @@ on:
       - 'docs/configuration.md'
       - 'docs/formats.md'
       - 'docs/policy.md'
-      - 'docs/plugins/tutorial/hello-plugin/manifest.toml'
   pull_request:
   workflow_dispatch:
   workflow_call:

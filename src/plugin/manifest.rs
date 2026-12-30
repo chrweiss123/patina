@@ -315,7 +315,7 @@ impl Manifest {
 // The rights a plugin may ask for
 // ---------------------------------------------------------------------------
 
-/// The rights of plugin API 7 (docs/plugins-7-wit.md); `events.<kind>` is any kind.
+/// The rights of plugin API 7 (docs/plugins/src/interface.md); `events.<kind>` is any kind.
 pub const RIGHTS: &[&str] = &[
     "log",
     "net.fetch",

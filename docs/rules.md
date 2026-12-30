@@ -34,7 +34,6 @@ stops after 25 ms and very large patterns are refused.
   host and LIVE for live hosts. Cancel is the default; Enter, Space and Tab
   never run it, only a click on Run or **Ctrl+Enter**. The live host warning
   still follows.
-- Hand the event to a plugin with the right `rule.events`.
 
 Only one rule command per prompt: once a rule put a command into a pane, no
 other rule does until the next prompt.

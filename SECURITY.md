@@ -48,325 +48,100 @@ noted in the changelog.
 Plugins (see [Plugins](docs/plugins.md)) are the largest attack surface
 Patina has: code from someone else that runs inside it. They are kept small:
 
-- **Sandbox.** A plugin is a WebAssembly module run by Wasmtime 36 (LTS). It
-  gets no WASI, so no files, network, programs, clock or randomness of its
-  own (requests to approved servers are made by Patina on its behalf, see
-  "Network right" below). Modules of API 1 and 2 get no imports at all; a
-  module of API 3 may import exactly the five functions of its own key-value
-  store (see "Plugin API v3 (2.0)" below). Every call runs in a fresh
-  instance; for API 1 and 2 nothing (such as screen text) carries over to a
-  later call, an API 3 plugin keeps only what it writes to its store. A
-  call gets 128 MiB of memory, a fuel
-  budget of 2·10⁹ and a wall-clock limit of 2 seconds (epoch interruption, so
-  a loop of cheap but slow operations is stopped too). Input and output are
-  bounded, the answer is strict JSON, traps and panics are errors. All plugins
-  share one worker thread with a queue of 64 calls, started only when a plugin
-  is enabled. A plugin that fails three times in a row (its own traps, invalid
-  answers or time-outs) is suspended; a call that only waited behind another
-  plugin and never ran counts against nobody.
-- **Rights.** A plugin asks for rights in its manifest. At install, the
-  review lists every right, server and channel the plugin requests, all
-  pre-selected within the system policy; the user confirms the list once (and
-  may deselect items first) and can revoke any right later. An update signed
-  with the same key pre-selects only what it newly requests and keeps revoked
-  items off; an update with a different key, or an unsigned file replacing a
-  signed plugin, requires an explicit acknowledgement and starts with
-  low-risk rights only and no servers. Administrators who want stricter
-  defaults use `deny_rights` and `allowed_servers` in the system policy.
-  `screen.read` gives the active pane's screen, only when you run one of the
-  plugin's commands. A plugin with `screen.read` and `pane.send`, with `screen.read` and
-  the network, or (API 3) with `screen.read` and `channel.publish`, is marked as
-  **powerful** everywhere (from API 4 on, `menu.selection` and `hover.host` count like
-  `screen.read`), and its palette commands say which it can do; the
-  review warns when screen and network together let a plugin send what a pane
-  shows to its servers, or screen and publishing let it put that into its
-  channels through its store. `rule.events`
-  (sensitive) gives a plugin the events of the user's rules that
-  name it; `rule.suggest` lets it suggest rules (see "Rules" below). Both need
-  manifest API 2. `files` and `programs` are known but always refused. Rights
-  are checked at every action.
-- **Text into panes.** A send is at most 4 KiB, holds no control characters
-  other than tab and line feed and nothing that hides or reorders text, and is
-  limited to 5 per 10 seconds (status hints to one per second). Text for a
-  live pane or several panes (broadcast) always goes through a confirmation
-  that shows the whole text, control characters made visible, and says
-  whether Enter is pressed after it; the confirmed text goes only to the panes
-  the question named, and if one of them left the broadcast meanwhile nothing
-  is sent. Invisible characters show in a snippet's preview as they are sent
-  (as "�"). Snippets from plugins never press Enter
-  by themselves. A plugin snippet whose text holds a line break always goes
-  through the same confirmation first, whatever the panes are, because without
-  bracketed paste each line runs as it arrives; one-line plugin snippets are
-  inserted at once.
-- **Archive.** A `.patina-plugin` file is a strict tar subset: fixed member
-  names, no paths, links or extensions, checked sizes and checksums (at most
-  32 MiB, the module 16 MiB, the manifest 64 KiB). It is installed into
-  `$XDG_DATA_HOME/patina/plugins/<name>/` (folders 700, files 600, written
-  atomically, never through links).
-- **Signatures.** Plugins can be signed with minisign. The key is remembered
-  at the first install (trust on first use) and checked again on every load;
-  the module's signature is bound to the manifest's, so parts of different
-  versions do not verify together. Unsigned plugins and plugins whose key
-  changed are shown in a warning box and can only be installed after ticking
-  "I trust this plugin" / "I trust the new key". The key stays remembered
-  after a plugin is removed, so an unsigned file of the same name later gets
-  the step-down warning.
-- **Network right.** A plugin of manifest API 2 may name up to eight servers
-  in `[network]` (DNS names with an optional port; no IP addresses, wildcards
-  or paths). The servers are part of the install review (pre-selected, see
-  "Rights") and can be switched off one by one there or in the plugin's
-  details. An update signed with the same key keeps the approvals; an
-  unsigned file or another key starts with every server off, and an import
-  ticks only those the other computer approved. The limits below are those of
-  API 2; API 3 raises some of them (see "Plugin API v3 (2.0)"). Every request is checked
-  before it is made: HTTPS only, an approved server and port, no user
-  information or fragment, GET or POST with a body of at most 16 KiB, at most
-  eight headers from a short allow-list; Patina rebuilds the URL from the
-  checked parts. Certificates are checked against the system's CA bundle
-  (Mozilla's roots when there is none); the proxy comes from the environment;
-  no cookies, no compression, and redirects are never followed (a 3xx goes
-  back to the plugin, and a new request passes the same check). Limits: ten
-  requests a minute per plugin (refused ones count), two requests per answer
-  and at most two rounds per exchange, 5 seconds to connect, 15 seconds per
-  request, 30 seconds per exchange, 64 KiB per response body. Revoking a
-  server, removing the token, switching the plugin off, removing it or a
-  suspension ends its running requests at once, and their answers no longer
-  reach the plugin.
-- **API tokens.** A plugin of API 2 may ask for one token (`[secret]`: label,
-  header, optional prefix, the servers it is for). Patina keeps it only in the
-  system keyring (Secret Service, such as GNOME Keyring or KWallet, over an
-  encrypted session), never in a file, the config, a log or an export; without
-  a keyring nothing is stored. The item is bound to the plugin's name and its
-  signing key. Installing an unsigned file, a file signed with another key or
-  a version whose `[secret]` sends the token in another header, after another
-  prefix or to other servers removes the saved token first (nothing is
-  installed if the keyring cannot remove it); the review says whether the
-  token stays. The plugin never sees the token: Patina adds it only to
-  requests that ask for it and only for approved servers it is meant for, a
-  plugin cannot set that header itself, and the token is replaced by `•••`
-  wherever a response repeats it. Background requests never ask to unlock the
-  keyring; only a click does. Limits: on Linux any program of your user can
-  read Secret Service items (there is no per-application lock); a server that
-  echoes the token re-encoded (base64, URL encoding) is not caught; the token
-  is in Patina's memory while a request that carries it runs.
-- **Data channels.** A plugin of API 2 may publish small JSON values in up to
-  four channels of its own, always under its own name (`<plugin>.<channel>`),
-  and read channels of other plugins only when you approve each channel for
-  that reader. Only background calls publish, never a command or its
-  follow-ups, so with API 1 and 2 screen text cannot flow into a channel (an
-  API 3 plugin can, through its store: see "powerful" above). At most 16 KiB of
-  JSON per value and one value per channel in 10 seconds; channels live in
-  memory only and go when their plugin stops. A reader with the network right
-  could send what it reads to its servers; that is why each channel is
-  approved per reader and the page names the publisher.
-- **Action log.** Every plugin action is logged with time, plugin, right, pane
-  and outcome in `plugins.log` (state folder, rotated), never with its content.
-  Network requests are logged with server, status, size and whether a token
-  was sent (never path, query, headers or body); channel publishes with their
-  size and reads with the number of new values (never the data).
+- **Sandbox.** A plugin is a WebAssembly component run by Wasmtime 36 (LTS),
+  or a few Lua files run by Lua 5.4 built into Patina. A component gets no
+  WASI, so no files, network, programs, clock or randomness of its own; it
+  may import only what `wit/patina-plugin.wit` offers, and only for the rights
+  it was given. A Lua script sees `string`, `table`, `math`, `utf8` and the
+  table `patina`; no bytecode is ever loaded, and `require` finds only the
+  files of its own package. Every call runs in a fresh instance with 128 MiB
+  of memory, a fuel budget of 2·10⁹ and a wall-clock limit of 2 seconds;
+  nothing carries over to the next call except what the plugin keeps in its
+  store. All plugins share one worker with a queue of 64 calls; a trap, an
+  exhausted budget or a refused answer ends the call, never Patina.
+- **Rights.** A plugin asks for rights in `plugin.toml`, each with a reason:
+  one per host function (`pane.read`, `net.fetch`, `store`, ...) and one per
+  place it may appear in (`dock.sidebar`, `dock.pane`, `dock.mark`,
+  `dock.hover`, `dock.menu`, `dock.command`, ...). The install review lists
+  every right and every network target, each with a switch of its own; a
+  right that is not switched on is never granted and the plugin has to cope
+  without it. Rights that read panes or use the network, and combinations
+  that can send what a pane shows to a server, are marked powerful. The
+  consent is kept apart from the package: an update cannot widen it, and
+  every right the update newly asks for is asked again.
+- **Checked on every call.** Each host function and each dock point goes
+  through the rights engine when it is used (see "Rights and the system
+  policy" below), so a right the user took back or the system policy denies
+  stops working at once. A component that imports more than it has rights
+  for, or a plugin that registers in `init` what `plugin.toml` did not
+  declare, is refused.
+- **What Patina checks in an answer.** Patina draws every plugin's interface
+  itself from a tree of nodes: the tree is checked before it is drawn (one
+  parent per node, no cycles, limits for nodes, depth, text and weight, icons
+  from a fixed list, colours only as theme tokens, never RGB). A plugin never
+  runs code in the interface: a button names a command, and the command goes
+  through the rights check of whoever runs it. Marks use patterns of a
+  linear-time matcher with a size limit. Texts from a plugin are plain text
+  and masked in presentation mode like all others.
+- **Network.** `net.fetch` reaches only the targets of `[net]` that the user
+  approved for this plugin, over HTTPS with the certificates of the system,
+  and the system policy can narrow them (`only = ["net.fetch=host:443"]`).
+  Request and answer sizes, headers and timeouts are limited. A request can
+  name a secret of Patina's secret store: Patina adds its value, and the
+  plugin never sees it; a plugin can only ask whether a secret exists.
+- **Archive.** A `.patina-plugin` file is a strict tar subset: no compression,
+  fixed member names that the manifest must list one by one, no link, no
+  path with `..`, size limits per member (component 8 MiB, whole package
+  24 MiB), a `HASHES` list over every file. It is checked completely before
+  anything is written and unpacked into a folder of Patina's own (folders
+  700, files 600). Every start checks the installed files, their hashes and
+  the signer again.
+- **Signatures.** A package is signed with a hybrid key (Ed25519 and
+  ML-DSA-87); both must verify. Patina remembers the signing key of a plugin
+  (the SHA-256 fingerprint, 64 hex digits) when it is first installed, and
+  keeps it after the plugin is removed. An update with another key, or an
+  unsigned one, is refused unless the user accepts it explicitly; the review
+  says so.
+- **Own data.** A plugin's store (key-value, mode 600 in a 700 folder) is its
+  own: it reaches no other plugin's data, no files and no network. It is
+  limited per plugin (16 MiB at most; `[plugins] store_mib` in the system
+  policy lowers it or turns it off), removed with the plugin, and the keys
+  and values have size limits.
 - **Off switches.** `patina --no-plugins` or `PATINA_NO_PLUGINS=1` start a
-  separate Patina without any plugin; `[plugins] enabled = false` switches all
-  of them off. `patina --check-plugin <file>` checks a file and calls it once
-  without installing it or touching the installed plugins; it reports servers,
-  requests, token and channels but never sends a request or reads a token.
-- **Plugin settings.** Settings fields of a plugin (`[[setting]]`, API 2) are
-  checked against the manifest's rules when you save and when they are read;
-  a stored value that is not valid any more falls back to its default. The
-  values are kept in `plugin-settings/<name>.toml` in the config folder (mode
-  600, outside the plugin's folder) and go to the plugin with every call. An
-  update signed with another key, or an unsigned update of a plugin that was
-  signed, starts them from the defaults (they are not handed to another
-  publisher's file). Secret fields are kept in the system keyring like the `[secret]` token and
-  never reach the plugin.
+  separate Patina without any plugin; `[plugins] enabled = false` switches
+  all of them off.
+- **Plugin tool.** `patina --plugin-tool` (keygen, pack, verify, index,
+  fingerprint) makes and checks packages and repositories offline. It never
+  installs anything and touches no installed plugin.
 
 ## Plugin repositories
 
 A plugin repository is a folder on a web server with a signed list of plugins
 (see [Plugin repositories](docs/plugins.md#plugin-repositories)). Patina comes
-with the official one (<https://chrweiss123.github.io/patina/plugins/>, the
-example plugins); the system policy and the user can add more.
+with none: the user adds a repository, and the system policy can add some or
+forbid them.
 
 - **Only on request.** Patina contacts a repository only when you press Fetch,
-  Check (adding one), Install, Update or Replace, or when you turned on the
-  daily check of the lists (off by default). Nothing is fetched at start or
-  when the settings open, and nothing is installed without your review.
-- **Transport.** HTTPS only, certificates checked against the system's trusted
-  roots, no redirects followed (a moved repository is an error that names the
-  new address), the proxy of the environment, no cookies, no compression.
-  Timeouts (10 seconds to connect, 15 per read, 30 per list, key or signature,
-  120 per plugin file) and size limits: the list 1 MiB, its signature and the
-  key 4 KiB, a plugin file 32 MiB, at most 500 entries per list.
-- **Pinned key.** Adding a repository fetches its minisign key and shows it;
-  if you typed the owner's key, it must match. From then on the key is pinned:
-  Patina never takes a new key from the server. A list signed with another key
-  blocks the repository ("signed with a different key"); only removing and
-  adding it again (after checking the new key) trusts another one. The
-  official repository's key is the release key built into Patina
-  (`assets/minisign.pub`).
-- **Signed list, no rollback.** `index.json` must carry a valid signature of
-  the pinned key whose trusted comment names the list's own `generated` time,
-  so a signature cannot be moved to another list. A list older than the last
-  one accepted from that repository is refused. A repository that fails one
-  of these checks is blocked: its cached list is not used and none of its
-  plugins is offered until a Fetch succeeds again. The cache (folder 700,
-  files 600) is checked with the pinned key again whenever it is read.
-- **Checksums and signed plugins.** Before anything is written, a plugin file
-  must have exactly the size and SHA-256 of its entry, be a valid plugin
-  archive, be signed (unsigned plugins cannot come from a repository) with the
-  key its entry names, and its manifest must say the same as the entry (name,
-  version, texts, API, rights, servers). Patina must be new enough
-  (`min_patina`), a downgrade is refused, and so is a plugin signed with
-  another key than the version installed before (install that one from a file
-  if you trust the new key).
-- **Plugin updates.** An update goes through the install review, which shows
-  the changes: new rights, servers, channels to read and token fields, and
-  what is no longer asked for. Rights of the installed version stay on when
-  the update is signed with the same key, and new rights and servers are
-  pre-selected; what you switched off stays off. Plugins from a trusted source
-  skip the review (see "Plugin API v3 (2.0)").
-- **Logged.** Every request is a line in the plugin action log (time,
-  repository, what: key, list, signature or plugin; server, status, size,
-  outcome), also one the system policy refused before it was made; never a
-  path, query or body.
-- **Policy.** `[plugin_repos]` and `[[plugin_repo]]` (see "System policy"
-  below) are checked again before every request.
-
-## Plugin API v3 (2.0)
-
-Plugin API 3 is made for real plugins, such as a company
-plugin that lists and filters the alarms of a monitoring system. Its stance:
-the rights are explained in the manifest and confirmed once as a list at
-install; after that there are no further questions, no confirmation per
-function or call. Limits are generous and exist only against crashes, hangs
-and filling memory or disk. What stays fixed: the WebAssembly sandbox,
-network only to the servers named in the manifest, and no plugin can crash
-Patina. Stricter settings belong in the system policy. Plugins of API 1 and 2
-keep their old limits and behave as before.
-
-- **Trusted sources.** A user can mark a plugin repository (address plus
-  pinned key) or a plugin signing key as trusted; this is an explicit action
-  with one confirmation that explains the effect. Plugins from a trusted
-  source install and update without the rights review and receive the rights,
-  servers and channels their manifest requests, minus anything the user
-  revoked for the installed version, and always within the system policy
-  (`deny_rights`, `allowed_servers`, `[[allowed_plugin]]`). Trust does not
-  weaken verification: repository indexes are still checked against the
-  pinned key, files against their entries (size, SHA-256, signing key), and
-  signatures must verify. A changed signing key, an unsigned file replacing a
-  signed plugin, and plugins from export files always get the review. Each
-  trusted install is logged per right in the action log, and the rights stay
-  visible on the plugin's tile. Administrators can disable or restrict trusted
-  sources with `[plugins] trusted_sources`, `trusted_repos` and
-  `trusted_keys`.
-- **Timers and the clock.** Timers and the clock need no right: a timer only
-  calls the plugin itself, never more often than every second or than the
-  manifest's `timer_min_interval`, and its call can do nothing beyond the
-  rights the user granted (timer calls never type into a pane). Every request
-  carries the current time and the local time zone.
-- **Larger calls.** Answers of up to 16 MiB, up to 64 actions per answer, up
-  to 120 network requests a minute (still only to the approved servers) and
-  128 MiB of memory per call are limits against crashes and loops, not new
-  powers; the 2-second time limit per call stays, and grows only with the
-  size of a large request.
-- **Network.** Plugin API 3 raises the size of network answers a plugin may
-  receive (16 MiB, up to 64 MiB if its manifest asks, shown as part of the
-  network right at install) and lets plugins choose timeouts of up to 300
-  seconds. The servers stay the approved ones of the manifest, HTTPS only, no
-  redirects, tokens only to their servers. Compressed answers are unpacked by
-  Patina within the same limit, so a gzip bomb stops at the limit. Large
-  answers raise the plugin's memory limit for that one call in proportion,
-  capped at 1 GiB; the WebAssembly sandbox and its time and fuel limits stay.
-- **Key-value store.** Plugins of API 3 may import exactly five host
-  functions, those of their own key-value store
-  (`plugin-data/<name>/store.json`, mode 600 in a 700 folder). They reach no
-  other plugin's data, no files and no network; memory passed to them is
-  bounds-checked and a bad pointer ends the call. The store needs no right: it
-  holds only what the plugin itself wrote. Limits (16 MiB per plugin, 1 KiB
-  keys) only guard against filling the disk or the memory; administrators can
-  lower them or turn stores off with `[plugins] store_mib` in the system
-  policy. Stores are written atomically without following links, kept on
-  updates (not on one from another publisher), removed with the plugin and
-  never exported.
-- **Notices, header element, desktop notifications.** Notices need no right
-  and are limited to 10 a minute per plugin; the header element belongs to the
-  right `status`; desktop notifications need the right `notify` (confirmed
-  once at install, deniable via `deny_rights` in policy.toml), are limited to
-  10 a minute, start `notify-send` without a shell with fixed options and
-  `--`, and carry no markup. Every text a plugin shows is cleaned to one line
-  without hidden characters, cut to fixed limits, always shown beside the
-  plugin's name, and masked in presentation mode (desktop notifications
-  included). Icons come only from Patina's own set. A click on a notice or
-  header element runs a plugin command only as the palette would (right
-  `palette`, only commands of the manifest).
-- **Host subtitles and badges.** They are display text only. They are made
-  one line, control, bidi and invisible characters are removed, they are cut
-  to 160/24 characters, and presentation mode masks them. They never change
-  how a host is connected, and they need no right beyond `hosts`.
-- **Sidebars.** Plugin sidebars (right `panel`) are drawn by Patina; plugins
-  never render anything themselves. A plugin answer is a JSON tree, checked
-  strictly before anything is shown: a broken tree is refused whole with the
-  place of the error, and limits on size, depth, rows and text guard against
-  crashes and hangs, not against normal use. Every text goes through
-  presentation-mode masking. Actions from a sidebar take the normal paths:
-  opening a host is validated like the host picker, and live-host protection
-  applies; text goes into the input editor and is never run without the user
-  pressing Enter; a host or another sidebar opens, a line goes into the editor
-  and a plugin command runs only in answer to something the user did in the
-  sidebar (never to a selection or typing), and only with the rights confirmed
-  at install. At most
-  8 such actions per sidebar answer. Notices, the header element, desktop
-  notifications and timers in a sidebar answer take the same paths, rights
-  and rate limits as in any other answer. The `panel` right is confirmed once
-  with the other rights at install and can be denied with `deny_rights`.
-  Plugin API 4 adds, only in answer to something the user started: opening
-  the plugin's own settings page; and only after a click in the sidebar (a
-  button, tile or badge, a row action or a submit, not its opening): copying a
-  text to the clipboard (right `clipboard`), which goes through the clipboard
-  history (no secrets kept) and presentation-mode masking. `open_host` may choose a tab or a split and may
-  mark the pane live; it can never lift the live-host protection. Sidebar
-  answers may publish to the plugin's own channels (a sidebar call never
-  carries screen content), and so may commands of a plugin without
-  `screen.read`.
-- **Forms.** Forms are declarative: a plugin sends a JSON description that
-  Patina validates (generous limits against exhaustion: 500 fields, 5,000
-  entries per list, nesting 4 deep) and draws itself; plugins never run code
-  in the UI and only receive the values the user entered, as events.
-- **Files.** A plugin has no file-system access. The answer to a
-  user-started command or sidebar action may ask Patina to save a content or
-  to let the user open a file. Patina shows its own dialog, and nothing
-  happens without the user's confirmation there. Saving creates a new file
-  with mode 0600 and never replaces an existing file or writes through a
-  symbolic link. Opening reads only a regular file (no link is followed, no
-  pipes or devices), checked against the plugin's extensions and size limit
-  (at most 64 MiB; a file to save is bounded by the 16 MiB answer limit). The
-  plugin receives only the chosen file's name, never its path or folder.
-  Background calls cannot open the dialog, nor can the answer to a dialog the
-  user cancelled, and in presentation mode the dialog's paths and names are
-  masked. No separate right is needed because
-  every use is confirmed by the user; the `files` right for direct access
-  remains unavailable.
-
-## Plugin API v4 (2.2)
-
-API 4 lets a plugin add context menu entries, cards on host names, badges in
-pane headers, entries in the header bar and shortcuts for its commands. Each is declared in the
-manifest and is a right of its own (`menu.pane`, `menu.selection`,
-`menu.host`, `hover.host`, `pane.badge`, `shortcut`, `status.bar`) in the
-install review;
-an API 3 manifest does not know them. A plugin gets only what the entry is
-for: the selection only for a selection entry (`menu.selection`, off at
-first), a host name only for a host entry or a card (`hover.host`, off at
-first), never the user of `user@host`. A pane entry gets only whether the
-pane is live. The console of an SSH tunnel has no plugin entries and asks for
-no cards. Badges name hosts; Patina matches them to panes, so the plugin
-does not learn which panes are open. Menu and hover calls make no network
-requests. Every text is plain text in one line with length limits, prefixed
-with the plugin's title where it could pass for Patina's, and masked in
-presentation mode before it is cut. Hover calls run on a background thread,
-one at a time per plugin, at most 20 a minute, with cards cached for a minute.
-Plugin shortcuts never take a chord from Patina's own actions. Header bar
-entries are at most two per plugin, name the plugin in the tooltip and can be
-hidden by the user.
+  Install or Update. Nothing is fetched at start or when the settings open,
+  and nothing is installed without your review.
+- **Transport.** HTTPS only, certificates checked, timeouts and size limits.
+- **Pinned key.** A repository is added with the fingerprint of its key
+  (64 hex digits). Patina shows the fingerprint it found; you compare it with
+  the one the owner published elsewhere. From then on every list must be
+  signed by exactly that key; a list signed by another key is refused.
+- **Signed list, no rollback.** The list is signed with the same hybrid
+  scheme, bound to its purpose so that a package signature is no list
+  signature. A list older than the last one accepted from the repository is
+  refused, so an old version cannot be brought back. A list that does not
+  hold plugins of API 7 is refused.
+- **Checksums.** Before anything is written, a package must have the size and
+  SHA-256 of its entry, a valid archive, the signer the entry names, and a
+  manifest that says the same as the entry (name, version, texts, rights).
+  It then goes through the same review as a file.
+- **Policy.** `[[plugin_repo]]` tables (with `key` the 64-digit fingerprint)
+  give every user repositories they cannot remove; `plugin.repo.use` and
+  `plugin.repo.add` in the rights rules forbid or limit them. Both are checked
+  again before every request.
 
 ## SSH tunnels
 
@@ -563,11 +338,11 @@ A second host pane to the same host and user reuses the open ssh connection
 ## Rules and automatic runs
 
 Rules (see [Rules](docs/rules.md)) let output, a command's end, a connection
-or a plugin channel cause an action. Since any program in a pane can print
+or a data channel cause an action. Since any program in a pane can print
 text, the output is treated as hostile:
 
-- **Who makes rules.** Only the user, in Settings → Rules or `rules.toml`, by
-  accepting a plugin's suggestion one by one, or by fetching a team library
+- **Who makes rules.** Only the user, in Settings → Rules or `rules.toml`, or by
+  fetching a team library
   (its rules always arrive switched off and never automatic). A rule Patina cannot use is
   kept but switched off with the reason, never a crash. An import lists the
   rules it adds or changes and marks new allow-list entries "Check".
@@ -627,22 +402,9 @@ text, the output is treated as hostile:
   scanned output (the first 256 KiB of a block); each search stops after
   25 ms, and all rules of one event get 50 ms. A stopped search is logged as
   over budget.
-- **Rules from plugins.** A plugin with `rule.suggest` may offer up to 8
-  rules in a strict format (unknown keys drop the suggestion; no keys for
-  enabled, automatic, cooldown or origin). Each one is checked like a rule of
-  the user, shown with its origin and must be accepted one by one; it is
-  accepted without automatic runs, its plugin action can only reach that
-  plugin, and a channel trigger only names a channel that plugin may read.
-  The system policy can forbid rules from plugins.
-- **Rule events to plugins.** A rule can hand its event to a plugin with
-  `rule.events`; the command and values (screen text) are only included when
-  the plugin also has `screen.read`, channel data only for a channel it may
-  read. The answer may only show a status hint (no send, publish or fetch);
-  one event at a time and at most 10 a minute.
-- **Files.** `rules.toml` (config folder), `rules.log` (state folder, rotated,
-  2 × 256 KiB) and `rule-suggestions` (state folder, handled suggestion ids)
-  have mode 600 in folders with mode 700, are written atomically or with
-  `O_NOFOLLOW`, and a link at their path is never followed. The rule log holds
+- **Files.** `rules.toml` (config folder) and `rules.log` (state folder, rotated,
+  2 × 256 KiB) have mode 600 in folders with mode 700, are written atomically or
+  with `O_NOFOLLOW`, and a link at their path is never followed. The rule log holds
   time, rule, pane, host (valid host names only), action and result, never
   output or commands.
 
@@ -863,7 +625,8 @@ every key.
   still has its signature checked with that key); every plugin action goes
   through the rights check, which includes the policy; every plugin request is
   checked against the allowed servers right before it would be made; every
-  repository request is checked against `[plugin_repos]` before it is made;
+  repository request is checked against the rights `plugin.repo.use` and
+  `plugin.repo.add` before it is made;
   the ssh command of a tunnel is not built when `[tunnels]` forbids it; an
   evidence log does not start (by hand, by the shortcut or automatically) when
   `[recording]` forbids it, and the input history is neither read nor written
@@ -966,7 +729,7 @@ every key.
 - **Job overview.** The job overview shows command texts read from the screen
   only while it is open, cleaned to one line and cut; they are never logged or
   saved, and nothing in a row is a link.
-- **Git info and the GitHub plugin.** For local panes Patina reads the Git
+- **Git info.** For local panes Patina reads the Git
   state of the pane's folder with exactly three read-only commands
   (`git config -z --show-scope --list`, `git status --porcelain=v2`,
   `git log -1`), started without a shell, with fixed arguments,
@@ -981,13 +744,8 @@ every key.
   repository checked in as plain files. It never fetches, pulls, pushes or
   writes, never looks at panes of hosts, tmux panes or panes with ssh in the
   foreground, skips folders the user cannot read and relies on Git's
-  `safe.directory` for repositories of other users. Plugins only get the branch and the remote's host and path
-  (never credentials from the URL) with the right `pane.git`, which is off at
-  install and logged at every hand-over. The official GitHub plugin contacts
-  only `api.github.com` (an approved server, off until the user approves it),
-  sends it the repository path and branch, and uses a token only from the
-  system keyring that Patina adds to its requests; the plugin never sees the
-  token, and it is never logged.
+  `safe.directory` for repositories of other users. A plugin gets
+  none of it.
 - **Host cockpit.** The reachability check opens a TCP connection to the ssh
   port of a host only when the user asks for it (or, with `hosts.auto_check`,
   off by default, to the first 20 hosts shown), sends nothing and closes it at
@@ -1530,8 +1288,8 @@ the network.
 - `ring` is in the build only because `boringtun` needs it for one
   constant-time comparison; it is no TLS or crypto provider anywhere, and
   `cargo deny` refuses it everywhere else.
-- `minisign-verify`: the Ed25519 signature check of updates and plugin
-  repositories.
+- `minisign-verify`: the Ed25519 signature check of updates (plugins and
+  their repositories use the hybrid signature, see "Plugins").
 - `getrandom`, `zeroize`, `subtle`: randomness of the operating system, wiping
   secrets, constant-time comparisons.
 - `x25519-dalek` 2 (through `boringtun`): WireGuard of the pane VPN, unrelated
@@ -2051,7 +1809,7 @@ See also the [Security](docs/security.md) page of the documentation.
   copies it. The system policy can turn it off (`[clipboard] history`).
 - **Export and import.** Export files get mode 600 and are never written over
   an existing file or through a link. They never hold the session, histories,
-  plugin tokens or other secrets, trusted signing keys, the plugin action log,
+  secrets, the signing keys remembered for plugins, the rights given to plugins,
   host lists marked "Only on this device" (nor their hosts in layouts,
   snippets and saved broadcast selections, nor notes only they hold) or the
   settings of this computer (font size, interface size, blur, log level,
@@ -2263,9 +2021,9 @@ for a change to the documentation alone only the documentation checks):
   [`fuzz/README.md`](fuzz/README.md)): over their seeds on every push, briefly
   in every full run, longer in the nightly run.
 - The example plugins and their SDK are linted, tested, built for WebAssembly,
-  packed (signed and unsigned) and checked with `patina --check-plugin`; the
-  official plugin repository is built from them in a dry run with a throwaway
-  key and checked with `patina --plugin-tool verify`. The handbook and the
+  packed (signed and unsigned) and checked with `patina --plugin-tool verify`;
+  a plugin repository is built from them in a dry run with a throwaway key
+  and checked with `patina --plugin-tool verify`. The handbook and the
   plugin documentation are built into one site and every link and anchor is
   checked.
 - Conformance tests: vttest compared with tmux, the answers to queries

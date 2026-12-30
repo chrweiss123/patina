@@ -2,8 +2,8 @@
 
 Plugins of API 7 are WebAssembly components of the world `plugin`
 ([`wit/patina-plugin.wit`](../../wit/patina-plugin.wit), explained in
-[docs/plugins-7-wit.md](../../docs/plugins-7-wit.md)), or a few Lua files
-([docs/plugins-7-lua.md](../../docs/plugins-7-lua.md)). They run in a sandbox without any system
+[docs/plugins/src/interface.md](../../docs/plugins/src/interface.md)), or a few Lua files
+([docs/plugins/src/lua.md](../../docs/plugins/src/lua.md)). They run in a sandbox without any system
 interface and can only do what the user allows with the rights confirmed at install. This
 folder is a Cargo workspace of its own (not part of Patina's build); the JavaScript example has
 its own `package.json`.
@@ -74,7 +74,7 @@ patina --plugin-tool verify alarm-list-1.0.0.patina-plugin
 `pack --component <file.wasm>` takes the component from another place. The key is hybrid
 (Ed25519 and ML-DSA-87); keep the `.key` file private and out of the repository. A repository
 of packages is `index` and `verify` of a folder (see
-[docs/plugins/src/api7-repository.md](../../docs/plugins/src/api7-repository.md)).
+[docs/plugins/src/repository.md](../../docs/plugins/src/repository.md)).
 
 ## Tests
 
