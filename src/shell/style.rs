@@ -2,7 +2,8 @@
 //! The one place where design tokens become iced values, plus the small look-alike parts the
 //! shell and its tests share (chips and buttons of the mockups).
 
-use iced::widget::{button, container, text};
+use crate::present_view::text;
+use iced::widget::{button, container};
 use iced::{border, Background, Border, Color, Element, Length, Padding};
 use patina_tokens::{Rgba, Tokens};
 

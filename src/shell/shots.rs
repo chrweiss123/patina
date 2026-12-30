@@ -8,11 +8,12 @@
 
 use std::rc::Rc;
 
+use crate::present_view::text;
 use iced::advanced::layout::{Layout, Limits, Node as LNode};
 use iced::advanced::renderer::{Headless, Style};
 use iced::advanced::widget::{Id, Operation, Tree};
 use iced::advanced::{clipboard, mouse, Renderer as _, Shell};
-use iced::widget::{column, container, row, text, Space};
+use iced::widget::{column, container, row, Space};
 use iced::{Alignment, Background, Element, Event, Length, Padding, Point, Rectangle, Size};
 use patina_ids::{DockId, PaneId, PaneKind, ViewId};
 use patina_layout::{Axis, Edge, Leaf, Node, Window};
