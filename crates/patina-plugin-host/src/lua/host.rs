@@ -413,7 +413,21 @@ pub(super) fn build(
     Ok(h)
 }
 
-/// What Lua throws when the allocator refuses (the message of `lmem.c`).
+/// What a script catches when memory runs out: the message of `lmem.c` when the allocator of Lua
+/// refused, or an error of `mlua` (a library function of the host could not allocate).
 fn is_memory_error(v: &Value) -> bool {
-    matches!(v, Value::String(s) if s.as_bytes().as_ref() == b"not enough memory")
+    fn deep(e: &mlua::Error) -> bool {
+        match e {
+            mlua::Error::MemoryError(_) => true,
+            mlua::Error::CallbackError { cause, .. } | mlua::Error::WithContext { cause, .. } => {
+                deep(cause)
+            }
+            _ => false,
+        }
+    }
+    match v {
+        Value::String(s) => s.as_bytes().as_ref() == b"not enough memory",
+        Value::Error(e) => deep(e),
+        _ => false,
+    }
 }

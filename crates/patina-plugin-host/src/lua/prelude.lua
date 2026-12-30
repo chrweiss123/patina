@@ -42,7 +42,20 @@ local function guard(ok, ...)
   return false, ...
 end
 E.pcall = function(f, ...) return guard(rawpcall(f, ...)) end
-E.xpcall = function(f, h, ...) return guard(rawxpcall(f, h, ...)) end
+-- The message handler of Lua runs at the place of the error, and when the error comes from the
+-- instruction hook, with the hook switched off: a handler that loops could never be stopped. So
+-- the native xpcall gets a handler of ours and the script's handler runs afterwards, protected,
+-- with the hook on. (With no debug library a handler has nothing to look at but the error.)
+local function same(e) return e end
+local function handled(h, ok, ...)
+  if ok then return true, ... end
+  local err = ...
+  H.failed(err)
+  local hok, v = rawpcall(h, err)
+  if not hok then H.failed(v) end
+  return false, v
+end
+E.xpcall = function(f, h, ...) return handled(h, rawxpcall(f, same, ...)) end
 
 -- A finalizer runs with the instruction hook off: it could never be stopped.
 local nativeset = G.setmetatable
