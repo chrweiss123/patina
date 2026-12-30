@@ -360,27 +360,23 @@ pub enum Powerful {
     Network,
     /// Both.
     SendsAndNetwork,
-    /// API 3: it may read the screen and publish in its channels (through its store).
-    Channels,
 }
 
 impl Powerful {
-    /// From the rights the plugin of manifest API `api` was granted.
-    pub fn of(api: u32, rights: &std::collections::BTreeSet<crate::plugin::Right>) -> Powerful {
-        use crate::plugin::Right;
-        if !rights.iter().any(|right| right.reads_panes()) {
+    /// From the rights the plugin was granted (see `Catalog::powerful_set`: reading panes
+    /// together with a way out).
+    pub fn of(rights: &std::collections::BTreeSet<String>) -> Powerful {
+        let has = |right: &str| rights.contains(right);
+        if !["pane.read", "pane.selection", "pane.cwd"]
+            .into_iter()
+            .any(has)
+        {
             return Powerful::No;
         }
-        match (
-            rights.contains(&Right::PaneSend),
-            rights.contains(&Right::Network),
-        ) {
+        match (has("pane.send"), has("net.fetch")) {
             (true, true) => Powerful::SendsAndNetwork,
             (true, false) => Powerful::Sends,
             (false, true) => Powerful::Network,
-            (false, false) if api >= 3 && rights.contains(&Right::ChannelPublish) => {
-                Powerful::Channels
-            }
             (false, false) => Powerful::No,
         }
     }
@@ -1380,26 +1376,6 @@ fn plugin_commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
                     panel: command.id.clone(),
                 },
             });
-            // The same view in a pane or a tab of its own (see `plugin_view_app.rs`).
-            for (tab, kind, text) in [
-                (false, "pane", tr("Open “{view}” as pane")),
-                (true, "tab", tr("Open “{view}” as tab")),
-            ] {
-                out.push(PaletteEntry {
-                    dimmed: false,
-                    id: format!("plugin-{kind}:{}:{}", command.plugin, command.id),
-                    kind: Kind::Plugin,
-                    title: fill(text, &[("view", &plain(&command.title))]),
-                    alt_title: None,
-                    hint: Some(fill(tr("Plugin sidebar: {plugin}"), &[("plugin", &plugin)])),
-                    shortcut: None,
-                    command: Command::PluginView {
-                        plugin: command.plugin.clone(),
-                        panel: command.id.clone(),
-                        tab,
-                    },
-                });
-            }
             continue;
         }
         let hint = fill(
@@ -1412,9 +1388,6 @@ fn plugin_commands(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
                 Powerful::SendsAndNetwork => tr(
                     "Plugin: {plugin} · reads the screen, sends text and can send it to its servers",
                 ),
-                Powerful::Channels => {
-                    tr("Plugin: {plugin} · reads the screen and can publish it in its channels")
-                }
             },
             &[("plugin", &plugin)],
         );

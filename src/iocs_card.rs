@@ -4,11 +4,6 @@
 //! filter by kind; ticked values (or, with none ticked, every shown one) are copied or saved as a
 //! plain list, CSV or JSON, defanged on request. The app's part is `iocs_app.rs`.
 //!
-//! Enrichment is a plugin's: a plugin with the right `ioc.enrich` (API 6) gets a button; a click
-//! sends it the ticked values, and only those (at most `enrich::MAX_VALUES`). Its verdict, text
-//! and link then show in the value's row; the link opens only on a click and only if it is an
-//! `https` link (`enrich::link_ok`).
-//!
 //! Every value, text and path is shown through `present_view`, so presentation mode masks them;
 //! a copy is masked too (`App::copy_to_clipboard`). At most [`MAX_DRAWN`] rows are drawn.
 //!
@@ -28,8 +23,6 @@ use crate::focus::{self, Effect, Scope, Spec};
 use crate::i18n::{count_text, fill, tr};
 use crate::iocs::{self, Format, Found, Ioc, Kind};
 use crate::overlay::{self, CardKind, Place};
-use crate::plugin::enrich::{Enrichment, Verdict};
-use crate::plugin::CallError;
 use crate::theme::{self, dim, ButtonKind, PillKind};
 use crate::{cleantext, fonts};
 
@@ -37,8 +30,6 @@ use crate::{cleantext, fonts};
 pub const MAX_DRAWN: usize = 500;
 /// Characters of a value drawn before it is cut.
 const VALUE_CHARS: usize = 100;
-/// Characters of an enrichment's text drawn.
-const ENRICH_CHARS: usize = crate::plugin::enrich::MAX_TEXT;
 
 /// The id of the path field.
 pub fn path_id() -> Id {
@@ -66,25 +57,7 @@ pub enum Msg {
     Saved(Result<String, String>),
     /// Scan number `0` in the background finished (an older scan's result is dropped).
     Scanned(u64, Arc<Found>),
-    /// Ask plugin `0` (its name) about the ticked values.
-    Enrich(String),
-    /// A plugin's answer to an `enrich` call; `sent`: the values it carried.
-    Enriched {
-        plugin: String,
-        load: u64,
-        sent: Arc<Vec<String>>,
-        result: Arc<Result<Vec<u8>, CallError>>,
-    },
-    /// Open the link of a value's enrichment (its value).
-    OpenLink(String),
     Close,
-}
-
-/// A plugin that can enrich, as the card shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Enricher {
-    pub name: String,
-    pub title: String,
 }
 
 /// The open card.
@@ -94,8 +67,6 @@ pub struct State {
     pub source: String,
     /// The number of the scan this card waits for.
     pub scan: u64,
-    /// The plugins that may enrich (read when the card opens and at every message).
-    pub enrichers: Vec<Enricher>,
     /// `None` while the scan runs.
     pub found: Option<Found>,
     pub filter: Option<Kind>,
@@ -107,10 +78,6 @@ pub struct State {
     pub saving: bool,
     /// What the last copy or save did (or why it failed: `error`).
     pub note: Option<(String, bool)>,
-    /// What plugins said, by value: the plugin's title and its enrichment.
-    pub enriched: HashMap<String, (String, Enrichment)>,
-    /// The plugin asked right now.
-    pub asking: Option<String>,
     pub focus: focus::Ring,
 }
 
@@ -120,7 +87,6 @@ impl State {
         Self {
             source,
             scan,
-            enrichers: Vec::new(),
             found: None,
             filter: None,
             ticked: BTreeSet::new(),
@@ -129,8 +95,6 @@ impl State {
             path,
             saving: false,
             note: None,
-            enriched: HashMap::new(),
-            asking: None,
             focus: focus::Ring::starting_at(0),
         }
     }
@@ -285,16 +249,7 @@ fn control<'a>(label: String, kind: ButtonKind, message: Option<Msg>) -> Element
     )
 }
 
-fn verdict_kind(verdict: Verdict) -> PillKind {
-    match verdict {
-        Verdict::Malicious => PillKind::Live,
-        Verdict::Suspicious => PillKind::Copper,
-        Verdict::Harmless => PillKind::Verdigris,
-        Verdict::Unknown => PillKind::Neutral,
-    }
-}
-
-/// One value's row: tick, kind, value, count, copy; under it what a plugin said.
+/// One value's row: tick, kind, value, count, copy.
 fn value_row<'a>(state: &'a State, index: usize, ioc: &'a Ioc) -> Element<'a, Msg> {
     let t = theme::tokens();
     let ticked = state.ticked.contains(&index);
@@ -328,46 +283,7 @@ fn value_row<'a>(state: &'a State, index: usize, ioc: &'a Ioc) -> Element<'a, Ms
     ]
     .spacing(dim::space_m())
     .align_y(iced::Alignment::Center);
-    let Some((plugin, enrichment)) = state.enriched.get(&ioc.value) else {
-        return line.into();
-    };
-    let mut said = row![
-        overlay::pill(
-            tr(enrichment.verdict.label()),
-            verdict_kind(enrichment.verdict)
-        ),
-        text(plugin.clone())
-            .size(dim::font_caption())
-            .color(t.text_tertiary),
-    ]
-    .spacing(dim::space_s())
-    .align_y(iced::Alignment::Center);
-    if let Some(note) = &enrichment.text {
-        said = said.push(
-            text(cleantext::one_line_max(note, ENRICH_CHARS))
-                .size(dim::font_small())
-                .color(t.text_secondary)
-                .wrapping(text::Wrapping::None),
-        );
-    }
-    if let Some(link) = &enrichment.link {
-        // The host it leads to, so the user sees where before the click.
-        let host = crate::urlhost::host_of(link).unwrap_or_default();
-        said = said.push(control(
-            fill(tr("Open {host}"), &[("host", &host)]),
-            ButtonKind::Ghost,
-            Some(Msg::OpenLink(ioc.value.clone())),
-        ));
-    }
-    column![
-        line,
-        container(said).padding(Padding {
-            left: dim::scaled(30.0),
-            ..Padding::ZERO
-        })
-    ]
-    .spacing(dim::space_xs())
-    .into()
+    line.into()
 }
 
 /// The chips that filter by kind, with their counts.
@@ -403,41 +319,6 @@ fn chips<'a>(state: &'a State, found: &'a Found) -> Element<'a, Msg> {
         .wrap()
         .vertical_spacing(dim::space_s())
         .into()
-}
-
-/// The lookup buttons of the plugins that can enrich.
-fn lookups<'a>(state: &'a State) -> Option<Element<'a, Msg>> {
-    let enrichers = &state.enrichers;
-    if enrichers.is_empty() {
-        return None;
-    }
-    let ticked = state.ticked.len();
-    let ready = state.asking.is_none() && (1..=crate::plugin::enrich::MAX_VALUES).contains(&ticked);
-    let mut buttons: Vec<Element<'a, Msg>> = enrichers
-        .iter()
-        .map(|enricher| {
-            control(
-                fill(tr("Look up with {plugin}"), &[("plugin", &enricher.title)]),
-                ButtonKind::Secondary,
-                ready.then(|| Msg::Enrich(enricher.name.clone())),
-            )
-        })
-        .collect();
-    let hint = if state.asking.is_some() {
-        tr("Asking the plugin…").to_owned()
-    } else if ticked > crate::plugin::enrich::MAX_VALUES {
-        tr("Tick at most 50 values for a lookup.").to_owned()
-    } else {
-        tr("Only the ticked values go to the plugin.").to_owned()
-    };
-    buttons.push(overlay::hint(hint));
-    Some(
-        iced::widget::Row::with_children(buttons)
-            .spacing(dim::space_s())
-            .wrap()
-            .vertical_spacing(dim::space_s())
-            .into(),
-    )
 }
 
 /// The export controls: format, copy, path and save.
@@ -574,9 +455,6 @@ fn panel<'a>(state: &'a State, width: f32, list_height: f32, anim: f32) -> Eleme
                 t.copper_text,
             ));
         }
-        if let Some(lookups) = lookups(state) {
-            body = body.push(lookups);
-        }
         body = body.push(export_row(state));
         column![body, footer(state)].spacing(dim::scaled(18.0))
     });
@@ -706,27 +584,10 @@ mod tests {
         let mut full =
             card("hxxp://evil[.]example[.]com/x 192.0.2.1 d41d8cd98f00b204e9800998ecf8427e");
         full.apply(&Msg::Toggle(0));
-        full.enriched.insert(
-            "192.0.2.1".into(),
-            (
-                "Intel".into(),
-                Enrichment {
-                    value: "192.0.2.1".into(),
-                    verdict: Verdict::Malicious,
-                    text: Some("Seen in 12 reports".into()),
-                    link: Some("https://intel.example.com/x".into()),
-                },
-            ),
-        );
         full.note = Some(("Saved".into(), false));
         let empty = card("nothing here");
         let scanning = State::scanning("Scrollback".into(), 1, String::new());
-        let mut bare = card("192.0.2.1");
-        bare.enrichers.clear();
-        full.enrichers = vec![Enricher {
-            name: "intel".into(),
-            title: "Intel".into(),
-        }];
+        let bare = card("192.0.2.1");
         for lang in [Lang::En, Lang::De] {
             set_language(lang);
             assert!(!values_text(2).is_empty());

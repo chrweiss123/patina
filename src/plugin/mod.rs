@@ -23,6 +23,8 @@ pub mod net;
 pub mod repo;
 pub mod secret;
 pub mod sign;
+pub mod sources;
+pub mod store;
 pub mod trust;
 
 #[cfg(test)]

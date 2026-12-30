@@ -142,6 +142,10 @@ struct Raw {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RepoError {
+    /// A repository address that is not `https://` and a DNS name and a plain path.
+    BadUrl,
+    /// A repository address with `http://`.
+    HttpsOnly,
     TooLarge,
     NotUtf8,
     BadJson(String),
@@ -170,6 +174,8 @@ pub enum RepoError {
 impl fmt::Display for RepoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            RepoError::BadUrl => write!(f, "the address is not valid (https://, a name, no query)"),
+            RepoError::HttpsOnly => write!(f, "repositories are reached with https:// only"),
             RepoError::TooLarge => write!(f, "the list is too large"),
             RepoError::NotUtf8 => write!(f, "the list is not text"),
             RepoError::BadJson(e) => write!(f, "the list is not valid: {e}"),

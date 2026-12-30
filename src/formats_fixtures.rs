@@ -101,7 +101,6 @@ const COVERAGE: [(&str, Option<Kind>, &str, &[&str]); 28] = [
         "0.11.0",
         &["0.11.0", "1.0.0"],
     ),
-    ("rule-suggestions", None, "0.11.0", &["0.11.0"]),
     ("rules.log", None, "0.11.0", &["0.11.0"]),
     (
         "policy.toml",
@@ -581,10 +580,6 @@ fn old_state_files_read_cleanly() {
         crate::whatsnew::read_last_seen(&dir().join("0.6.0")).as_deref(),
         Some("0.6.0")
     );
-    let suggestions = crate::rules_suggest::Store::open(Some(&dir().join("0.11.0")));
-    assert!(suggestions.handled("disk-watch", "disk-full"));
-    assert!(suggestions.handled("disk-watch", "inode-low"));
-    assert!(!suggestions.handled("disk-watch", "x"));
 
     // The crash marker of 0.6: the report it names is seen, a newer one is not.
     let temp = TempDir::new();

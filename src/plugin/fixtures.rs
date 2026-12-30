@@ -106,3 +106,7 @@ pub fn small(manifest: &str, key: Option<&SigningKey>) -> Vec<u8> {
         .to_bytes()
         .unwrap()
 }
+
+/// Two fingerprints of keys that exist nowhere (for lists of keys in tests).
+pub const KEY_A: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+pub const KEY_B: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
