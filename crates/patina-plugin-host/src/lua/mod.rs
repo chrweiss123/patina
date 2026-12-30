@@ -9,7 +9,7 @@
 //!
 //! Every call runs in a fresh Lua state: `main.lua` runs again from the top and then the
 //! function of the call (`init`, `on_event`, `view`, ...) is called. Nothing survives a call
-//! except what the script keeps in `patina.store`. See `docs/plugins-6-lua.md`.
+//! except what the script keeps in `patina.store`. See `docs/plugins-7-lua.md`.
 
 #[macro_use]
 mod convert;

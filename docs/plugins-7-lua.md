@@ -1,6 +1,6 @@
-# Plugin API 6: Lua scripts
+# Plugin API 7: Lua scripts
 
-A plugin of API 6 may be a few Lua files instead of a WebAssembly component. It implements the
+A plugin of API 7 may be a few Lua files instead of a WebAssembly component. It implements the
 same exports, sees the same imports (as the table `patina`) and gets the same rights, limits and
 checks. The host is `crates/patina-plugin-host/src/lua/`.
 

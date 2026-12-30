@@ -389,7 +389,7 @@ fn big_strings_are_refused_before_they_are_made() {
     let r = eval("return ('x'):rep(17 * 1024 * 1024)").unwrap_err();
     assert!(matches!(r, CallError::Trap(m) if m.contains("too large")));
     assert_eq!(ok("return #('x'):rep(1000, ',')"), "1999");
-    let r = eval("local s = ('x'):rep(10 * 1024 * 1024) return #s:gsub('x', 'yy')").unwrap_err();
+    let r = eval("local y = ('y'):rep(9 * 1024 * 1024) return #('x x x'):gsub('x', y)").unwrap_err();
     assert!(
         matches!(&r, CallError::Trap(m) if m.contains("too large")),
         "{r:?}"
