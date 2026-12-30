@@ -14,7 +14,8 @@ use crate::plugin::{fixtures, CallError, Caller, Right};
 use crate::plugin_app::Plugins;
 use crate::plugin_panel_app::{self, panel_message, Open};
 use crate::session::PaneId;
-use crate::session_state::{Layout, PaneSnap, ViewSnap};
+use crate::session_state::testing::Layout;
+use crate::session_state::{PaneSnap, ViewSnap};
 use crate::test_env::key_press;
 use crate::{App, Message};
 
@@ -320,7 +321,7 @@ fn the_session_keeps_plugin_views_and_brings_them_back() {
     }
     let mut views = Vec::new();
     for tab in &snapshot.tabs {
-        views_of(&tab.layout, &mut views);
+        views_of(&crate::session_state::testing::tree(tab), &mut views);
     }
     assert_eq!(
         views,
@@ -400,9 +401,9 @@ fn a_restored_view_of_a_missing_or_switched_off_plugin_says_so() {
 #[test]
 fn the_session_reads_plugin_views_leniently() {
     // A value of the wrong shape counts as absent; names a manifest never allows are dropped.
-    let json = r#"{"type": "pane", "cwd": "/tmp", "plugin_view": 5}"#;
-    let layout: Layout = serde_json::from_str(json).unwrap();
-    assert_eq!(layout.pane().plugin_view, None);
+    let json = r#"{"cwd": "/tmp", "plugin_view": 5}"#;
+    let pane: PaneSnap = serde_json::from_str(json).unwrap();
+    assert_eq!(pane.plugin_view, None);
     let bad = PaneSnap {
         plugin_view: Some(ViewSnap {
             plugin: "../etc".into(),
@@ -422,9 +423,9 @@ fn the_session_reads_plugin_views_leniently() {
         .plugin_view
         .is_some());
     // A terminal pane writes no such key (older files stay byte for byte the same).
-    let plain = serde_json::to_string(&Layout::from(PaneSnap::default())).unwrap();
+    let plain = serde_json::to_string(&PaneSnap::default()).unwrap();
     assert!(!plain.contains("plugin_view"));
-    let with = serde_json::to_string(&Layout::from(good)).unwrap();
+    let with = serde_json::to_string(&good).unwrap();
     assert!(with.contains("plugin_view"));
 }
 

@@ -868,8 +868,7 @@ mod tests {
         ),
         (
             Kind::Layouts,
-            "[[layout]]\nname = \"Work\"\n[[layout.tab]]\nsplit = \"pane\"\n[[layout.tab.pane]]\n\
-             cwd = \"/srv\"\n",
+            "[[layout]]\nname = \"Work\"\n[[layout.tab]]\nname = \"Dev\"\n",
         ),
         (
             Kind::Rules,

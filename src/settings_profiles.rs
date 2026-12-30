@@ -731,7 +731,7 @@ mod tests {
 
     #[test]
     fn a_profile_rename_updates_the_panes_of_saved_layouts() {
-        use crate::session_state::Layout as Tree;
+        use crate::session_state::testing::Layout as Tree;
         let pane = |profile: Option<&str>| Tree::Pane {
             cwd: None,
             name: None,
@@ -743,11 +743,11 @@ mod tests {
         };
         let mut settings = settings_with(&["Work", "Play"]);
         let tree = Tree::Split {
-            axis: crate::session_state::SplitAxis::Vertical,
+            axis: crate::session_state::testing::SplitAxis::Vertical,
             ratio: 0.5,
             a: Box::new(pane(Some("work"))),
             b: Box::new(Tree::Split {
-                axis: crate::session_state::SplitAxis::Horizontal,
+                axis: crate::session_state::testing::SplitAxis::Horizontal,
                 ratio: 0.5,
                 a: Box::new(pane(Some("Play"))),
                 b: Box::new(pane(None)),
@@ -759,8 +759,7 @@ mod tests {
             active: 0,
             tabs: vec![crate::layouts::SavedTab {
                 options: Default::default(),
-                focus: 0,
-                tree,
+                page: crate::session_state::testing::page(tree, 0),
             }],
             windows: Vec::new(),
             shown: Vec::new(),
@@ -770,7 +769,9 @@ mod tests {
         let _ = state.update(Msg::Name("Office".into()), &settings);
         let settings = state.flush(&settings).unwrap();
         let mut profiles = Vec::new();
-        let mut stack = vec![&settings.layouts.list[0].tabs[0].tree];
+        let tree =
+            crate::session_state::testing::Layout::of(&settings.layouts.list[0].tabs[0].page.root);
+        let mut stack = vec![&tree];
         while let Some(node) = stack.pop() {
             match node {
                 Tree::Split { a, b, .. } => {

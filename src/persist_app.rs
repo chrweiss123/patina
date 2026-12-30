@@ -125,7 +125,7 @@ impl Kept {
                 .tabs
                 .iter()
                 .zip(&held)
-                .all(|(tab, ids)| tab.layout.leaf_count() == ids.len());
+                .all(|(tab, ids)| tab.leaf_count() == ids.len());
         let layouts = if fits && layouts.len() == clean.tabs.len() {
             layouts
         } else {
@@ -143,15 +143,6 @@ impl Kept {
 /// Per held shell of a kept layout (`Link::layout`): the name of its pane (else of its tab) and
 /// the host the pane was connected to, as far as the window gave them.
 pub(crate) fn kept_labels(json: &[u8]) -> HashMap<u64, (String, String)> {
-    fn leaves<'a>(layout: &'a session_state::Layout, out: &mut Vec<&'a session_state::Layout>) {
-        match layout {
-            session_state::Layout::Split { a, b, .. } => {
-                leaves(a, out);
-                leaves(b, out);
-            }
-            pane => out.push(pane),
-        }
-    }
     let Some(Checked {
         snapshot,
         held: Some(held),
@@ -164,13 +155,11 @@ pub(crate) fn kept_labels(json: &[u8]) -> HashMap<u64, (String, String)> {
     };
     let mut labels = HashMap::new();
     for (tab, ids) in snapshot.tabs.iter().zip(&held) {
-        let mut panes = Vec::new();
-        leaves(&tab.layout, &mut panes);
-        for (pane, id) in panes.into_iter().zip(ids) {
-            let (Some(id), session_state::Layout::Pane { name, launch, .. }) = (id, pane) else {
+        for (pane, id) in tab.panes().into_iter().zip(ids) {
+            let (Some(id), session_state::PaneSnap { name, launch, .. }) = (id, pane) else {
                 continue;
             };
-            let name = name.clone().or_else(|| tab.options.name.clone());
+            let name = name.or_else(|| tab.options.name.clone());
             let host = launch.as_ref().map(|l| l.host().to_owned());
             labels.insert(*id, (name.unwrap_or_default(), host.unwrap_or_default()));
         }
@@ -869,13 +858,17 @@ pub(crate) mod tests {
     fn make_second_leaf_a_host(link: &Link) {
         let json = link.layout().unwrap().expect("a kept layout");
         let mut kept: Kept = serde_json::from_slice(&json).unwrap();
-        let session_state::Layout::Split { b, .. } = &mut kept.snapshot.tabs[0].layout else {
+        let tab = &mut kept.snapshot.tabs[0];
+        let focus = session_state::testing::focus(tab);
+        let mut tree = session_state::testing::tree(tab);
+        let session_state::testing::Layout::Split { b, .. } = &mut tree else {
             panic!("a split");
         };
-        **b = session_state::Layout::from(PaneSnap {
+        **b = session_state::testing::Layout::from(PaneSnap {
             launch: session_state::LaunchSnap::new("example.org", Some("me"), hosts::Connect::Ssh),
             ..PaneSnap::default()
         });
+        tab.page = session_state::testing::page(tree, focus);
         // Its ssh was started with the shared connection options.
         kept.shared = vec![kept.held[0][1].expect("a held shell")];
         link.set_layout(&serde_json::to_vec(&kept).unwrap())

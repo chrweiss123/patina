@@ -11,7 +11,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::*;
-use crate::session_state::{self, Layout, ViewSnap};
+use crate::session_state::testing::Layout;
+use crate::session_state::{self, ViewSnap};
 use crate::test_dir::TempDir;
 
 /// The folders of 2.3.0 copied into a temporary home: (config folder `<config home>/patina`,
@@ -204,7 +205,7 @@ fn panes_of(snapshot: &session_state::Snapshot) -> Vec<Vec<Seen>> {
         .iter()
         .map(|tab| {
             let mut out = Vec::new();
-            panes(&tab.layout, &mut out);
+            panes(&session_state::testing::tree(tab), &mut out);
             out
         })
         .collect()

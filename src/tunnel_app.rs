@@ -1968,7 +1968,7 @@ esac
         assert_eq!(app.focused().id, id, "the console has the focus");
         // Never in the session, never in a broadcast.
         let snap = App::tab_snap(app.tab());
-        assert_eq!(snap.layout.leaf_count(), 1);
+        assert_eq!(snap.leaf_count(), 1);
         let ids: Vec<PaneId> = app.tab().panes.iter().map(|(_, pane)| pane.id).collect();
         let _ = app.start_ring(&ids, true);
         assert!(app.pane_by_id(id).unwrap().ring.is_none());

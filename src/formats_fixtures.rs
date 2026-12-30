@@ -280,9 +280,11 @@ fn old_side_files_read_cleanly() {
         ("0.7.0", &["Ops", "Plain"][..]),
         ("0.8.0", &["Ops", "Plain", "Two windows"][..]),
     ] {
+        // The panes of a tab are `[[layout.tab.pane]]` tables there: 3.0 does not read them
+        // (a tab has one shell), says so and keeps the rest.
         let parsed = crate::layouts::parse(&fixture(version, "layouts.toml"));
-        assert!(!parsed.lossy(), "{version}: {:?}", parsed.notices());
-        assert!(parsed.notices().is_empty(), "{version}");
+        assert!(parsed.lossy(), "{version}");
+        assert_eq!(parsed.dropped(), 0, "{version}");
         let found: Vec<&str> = parsed
             .layouts
             .list
@@ -324,6 +326,17 @@ fn old_side_files_migrate_once_with_a_backup() {
         let path = temp.0.join(spec(kind).file);
         fs::write(&path, &old).unwrap();
         let (notice, text) = save_side_file(kind, &path, &old);
+        if kind == Kind::Layouts {
+            // The panes of 2.x are not read, so the file cannot be kept as it is: the
+            // plain backup of a file that loses content, with its notice.
+            assert_eq!(
+                fs::read_to_string(config::backup_path(&path)).unwrap(),
+                old,
+                "{version}/{name}"
+            );
+            assert!(notice.is_some(), "{version}/{name}");
+            continue;
+        }
         let backup = migration_backup_path(&path, 0, 1);
         assert_eq!(
             fs::read_to_string(&backup).unwrap(),
@@ -526,18 +539,14 @@ fn old_plugin_files_read_cleanly_and_are_backed_up_once() {
 
 #[test]
 fn old_state_files_read_cleanly() {
+    // The sessions of 2.x keep their tabs as a tree of splits: 3.0 keeps pages and reads
+    // none of them (the start is one fresh tab).
     for version in ["0.4.0", "0.5.0", "0.5.1", "0.6.0", "0.7.0", "0.8.0"] {
-        let snapshot = crate::session_state::load(&dir().join(version).join("session.json"))
-            .unwrap_or_else(|| panic!("{version}/session.json"));
-        assert_eq!(snapshot.active, 1, "{version}");
-        assert!(snapshot.tabs.len() >= 2, "{version}");
-        assert_eq!(snapshot.tabs[0].focus, 1, "{version}");
+        assert!(
+            crate::session_state::load(&dir().join(version).join("session.json")).is_none(),
+            "{version}/session.json"
+        );
     }
-    let snapshot = crate::session_state::load(&dir().join("0.8.0/session.json")).unwrap();
-    assert_eq!(snapshot.tabs.len(), 3);
-    assert_eq!(snapshot.windows.len(), 2);
-    let snapshot = crate::session_state::load(&dir().join("0.5.1/session.json")).unwrap();
-    assert_eq!(crate::session_state::groups(&snapshot), [vec![1]]);
 
     let hosts = crate::hosts::history::load(&dir().join("0.5.0/host-history.json")).unwrap();
     assert_eq!(hosts.len(), 3);

@@ -40,21 +40,20 @@ use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use iced::widget::pane_grid::{self, Configuration};
-use patina_layout::Node;
+use patina_ids::TabId;
+use patina_layout::{Leaf, Node, Page};
 
-use crate::pages::Axis;
 use crate::session::PaneId;
 use serde::{Deserialize, Serialize};
 
 use crate::hosts::{self, Connect};
 
 /// Schema version of the file; other versions are ignored.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 // Bounds against hostile files, far above what the app produces in practice (it
 // enforces no limits itself). The JSON parser's recursion limit (128 levels)
-// caps the readable nesting anyway; `MAX_DEPTH` stays well below it.
+// caps the readable nesting anyway; the layout crate allows less.
 const MAX_TABS: usize = 256;
 /// Most windows of a session.
 pub const MAX_WINDOWS: usize = 16;
@@ -62,10 +61,7 @@ pub const MAX_WINDOWS: usize = 16;
 const MIN_WINDOW_SIDE: f32 = 100.0;
 const MAX_WINDOW_SIDE: f32 = 16384.0;
 const MAX_PANES_PER_TAB: usize = 256;
-const MAX_DEPTH: usize = 100;
 const MAX_PATH_BYTES: usize = 4096;
-pub(crate) const MIN_RATIO: f32 = 0.1;
-pub(crate) const MAX_RATIO: f32 = 0.9;
 const FILE_NAME: &str = "session.json";
 const DIR_NAME: &str = "patina";
 
@@ -115,10 +111,10 @@ pub struct TabSnap {
     /// Fixed tab title (tabs of a host group); `None`: the focused pane's title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// Focused pane, counted in leaves of `layout` (depth first, `a` before `b`).
-    #[serde(default)]
-    pub focus: usize,
-    pub layout: Layout,
+    /// The panes and how they are split: a `patina_layout::Page` (tree with weights, the focused
+    /// pane). Every leaf is a `terminal` whose `state` is a [`PaneSnap`].
+    #[serde(with = "page_json")]
+    pub page: Page,
     /// The host group this tab belongs to. Build it with [`GroupSnap::new`] and the
     /// snapshot with [`Snapshot::new`]; read it back through [`groups`].
     #[serde(
@@ -257,67 +253,6 @@ pub struct LaunchSnap {
     connect: Connect,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SplitAxis {
-    Horizontal,
-    Vertical,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-pub enum Layout {
-    Split {
-        axis: SplitAxis,
-        ratio: f32,
-        a: Box<Layout>,
-        b: Box<Layout>,
-    },
-    Pane {
-        #[serde(default)]
-        cwd: Option<String>,
-        #[serde(default)]
-        name: Option<String>,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "lenient"
-        )]
-        launch: Option<LaunchSnap>,
-        #[serde(
-            default,
-            skip_serializing_if = "is_false",
-            deserialize_with = "lenient"
-        )]
-        excluded: bool,
-        /// Name of the profile the shell was started with (`None`: files of older versions,
-        /// host panes). Only the name: never the shell, arguments or variables.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "lenient"
-        )]
-        profile: Option<String>,
-        /// The coding agent (`agents::AGENTS`, by program name) that ran in the foreground of a
-        /// local shell when it was saved (`None`: files of older versions, none ran). Only the
-        /// name: the command that resumes it comes from Patina's own table.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "lenient"
-        )]
-        agent: Option<String>,
-        /// The plugin view the pane showed instead of a terminal (Patina 2.3.1; `None`: files of
-        /// older versions, a terminal). Older versions ignore it and start a shell there.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "lenient"
-        )]
-        plugin_view: Option<ViewSnap>,
-    },
-}
-
 /// A plugin view in a pane (see `plugin_view_app.rs`): the plugin and its view, by name only.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewSnap {
@@ -332,24 +267,45 @@ impl ViewSnap {
     }
 }
 
-/// Per-pane data of a snapshot.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// Per-pane data of a snapshot: the `state` of a `terminal` leaf.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PaneSnap {
     pub cwd: Option<String>,
     pub name: Option<String>,
     /// The host connection of a host pane; `None` for a plain shell.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub launch: Option<LaunchSnap>,
     /// Excluded from broadcast.
+    #[serde(skip_serializing_if = "is_false", deserialize_with = "lenient")]
     pub excluded: bool,
-    /// The profile the shell was started with, by name.
+    /// The profile the shell was started with, by name. Only the name: never the shell,
+    /// arguments or variables.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub profile: Option<String>,
-    /// The coding agent in the foreground of a local shell, by program name (see `agents.rs`).
+    /// The coding agent (`agents::AGENTS`, by program name) that ran in the foreground of a
+    /// local shell when it was saved. Only the name: the command that resumes it comes from
+    /// Patina's own table.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub agent: Option<String>,
     /// The plugin view the pane shows instead of a terminal.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub plugin_view: Option<ViewSnap>,
 }
 
 impl PaneSnap {
+    /// The leaf of a `terminal` pane with this id and this state.
+    pub fn leaf(&self, id: u64) -> Leaf {
+        let mut leaf = crate::pages::leaf(id);
+        leaf.state = serde_json::to_value(self).unwrap_or_default();
+        leaf
+    }
+
+    /// The state of a leaf; what is not understood counts as absent (a plain shell).
+    pub fn of_leaf(leaf: &Leaf) -> Self {
+        serde_json::from_value(leaf.state.clone()).unwrap_or_default()
+    }
+
     /// The saved connection, only if it passes the host and user checks. Use this,
     /// not the field, to decide whether a restored pane is a host pane.
     pub fn valid_launch(&self) -> Option<&LaunchSnap> {
@@ -521,178 +477,110 @@ where
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
-impl From<PaneSnap> for Layout {
-    fn from(pane: PaneSnap) -> Self {
-        let PaneSnap {
-            cwd,
-            name,
-            launch,
-            excluded,
-            profile,
-            agent,
-            plugin_view,
-        } = pane;
-        Self::Pane {
-            cwd,
-            name,
-            launch,
-            excluded,
-            profile,
-            agent,
-            plugin_view,
-        }
-    }
-}
-
-impl From<Axis> for SplitAxis {
-    fn from(axis: Axis) -> Self {
-        match axis {
-            Axis::Horizontal => Self::Horizontal,
-            Axis::Vertical => Self::Vertical,
-        }
-    }
-}
-
-impl From<SplitAxis> for Axis {
-    fn from(axis: SplitAxis) -> Self {
-        match axis {
-            SplitAxis::Horizontal => Self::Horizontal,
-            SplitAxis::Vertical => Self::Vertical,
-        }
-    }
-}
-
-impl From<SplitAxis> for pane_grid::Axis {
-    fn from(axis: SplitAxis) -> Self {
-        match axis {
-            SplitAxis::Horizontal => Self::Horizontal,
-            SplitAxis::Vertical => Self::Vertical,
-        }
-    }
-}
-
-impl Layout {
-    /// Builds the tree from the layout of a tab; `leaf` supplies the per-pane data. A split of
-    /// more parts becomes a chain of binary splits (the file format of this version).
-    pub fn from_node(node: &Node, leaf: &dyn Fn(PaneId) -> PaneSnap) -> Self {
-        Self::from_node_except(node, &|_| false, leaf).unwrap_or_else(|| PaneSnap::default().into())
+impl TabSnap {
+    /// The data of every pane of the tab, in reading order (a leaf of another kind counts as a
+    /// plain pane).
+    pub fn panes(&self) -> Vec<PaneSnap> {
+        self.page
+            .root
+            .leaves()
+            .into_iter()
+            .map(PaneSnap::of_leaf)
+            .collect()
     }
 
-    /// Like [`Layout::from_node`], without the leaves `skip` names: a split with one side left
-    /// out becomes its other side. `None` when every leaf is left out.
-    pub fn from_node_except(
-        node: &Node,
-        skip: &dyn Fn(PaneId) -> bool,
-        leaf: &dyn Fn(PaneId) -> PaneSnap,
-    ) -> Option<Self> {
-        match node {
-            Node::Leaf(l) => (!skip(l.id.0)).then(|| leaf(l.id.0).into()),
-            // A stack shows one item; the file keeps that one.
-            Node::Stack { items, active } => items
-                .get(*active)
-                .and_then(|item| Self::from_node_except(item, skip, leaf)),
-            Node::Split { axis, parts } => {
-                let kept: Vec<(f32, Self)> = parts
-                    .iter()
-                    .filter_map(|p| Some((p.weight, Self::from_node_except(&p.node, skip, leaf)?)))
-                    .collect();
-                Self::chain((*axis).into(), kept)
-            }
-        }
-    }
-
-    /// The parts of a split as a chain of binary splits; the ratio of each is the share of the
-    /// part among itself and the rest.
-    fn chain(axis: SplitAxis, mut parts: Vec<(f32, Self)>) -> Option<Self> {
-        if parts.is_empty() {
-            return None;
-        }
-        let (weight, first) = parts.remove(0);
-        let rest: f32 = parts.iter().map(|(w, _)| *w).sum();
-        let ratio = weight / (weight + rest);
-        Some(match Self::chain(axis, parts) {
-            None => first,
-            Some(rest) => Self::Split {
-                axis,
-                ratio: if ratio.is_finite() { ratio } else { 0.5 },
-                a: Box::new(first),
-                b: Box::new(rest),
-            },
-        })
-    }
-
-    /// The data of a leaf (a split has none: the default).
-    pub(crate) fn pane(&self) -> PaneSnap {
-        match self {
-            Self::Pane {
-                cwd,
-                name,
-                launch,
-                excluded,
-                profile,
-                agent,
-                plugin_view,
-            } => PaneSnap {
-                cwd: cwd.clone(),
-                name: name.clone(),
-                launch: launch.clone(),
-                excluded: *excluded,
-                profile: profile.clone(),
-                agent: agent.clone(),
-                plugin_view: plugin_view.clone(),
-            },
-            Self::Split { .. } => PaneSnap::default(),
-        }
-    }
-
-    /// Turns the tree into a pane grid configuration. `make` creates the content
-    /// of a leaf; if it fails (`None`), the split collapses onto the other side.
-    /// `None` only if no leaf could be created at all.
-    pub fn to_configuration<T>(
-        &self,
-        make: &mut dyn FnMut(PaneSnap) -> Option<T>,
-    ) -> Option<Configuration<T>> {
-        match self {
-            Self::Pane { .. } => make(self.pane()).map(Configuration::Pane),
-            Self::Split { axis, ratio, a, b } => {
-                let a = a.to_configuration(make);
-                let b = b.to_configuration(make);
-                match (a, b) {
-                    (Some(a), Some(b)) => Some(Configuration::Split {
-                        axis: (*axis).into(),
-                        ratio: *ratio,
-                        a: Box::new(a),
-                        b: Box::new(b),
-                    }),
-                    (one, other) => one.or(other),
-                }
-            }
-        }
-    }
-
-    /// The number of panes of the layout.
+    /// The number of panes of the tab.
     pub fn leaf_count(&self) -> usize {
-        match self {
-            Self::Pane { .. } => 1,
-            Self::Split { a, b, .. } => a.leaf_count() + b.leaf_count(),
-        }
+        self.page.root.leaves().len()
+    }
+
+    /// A tab of one pane.
+    pub fn single(pane: &PaneSnap) -> Page {
+        Page::new(TabId(1), pane.leaf(1))
     }
 }
 
-/// Index (among the created panes) of the pane to focus after a restore.
-/// `origins[i]` is the snapshot leaf index the i-th created pane came from;
-/// leaves whose shell failed to start are missing. Falls back to the first pane
-/// if the saved focus is among the missing ones.
-pub fn restored_focus(origins: &[usize], saved_focus: usize) -> usize {
-    origins
+/// The page of a tab as the session keeps it: the tree of `page` with the data of every pane
+/// from `data`, without the panes `skip` names (their room goes to a neighbour). No zoom: the
+/// full tree is kept. `None` when every pane is left out.
+pub fn snapshot_page(
+    page: &Page,
+    skip: &dyn Fn(PaneId) -> bool,
+    data: &dyn Fn(PaneId) -> PaneSnap,
+) -> Option<Page> {
+    let mut page = page.clone();
+    page.id = TabId(1);
+    page.title = None;
+    page.zoom = None;
+    crate::pages::map_leaves(&mut page.root, &mut |leaf| {
+        *leaf = data(leaf.id.0).leaf(leaf.id.0);
+    });
+    let skipped: Vec<PaneId> = page
+        .root
+        .leaves()
         .iter()
-        .position(|origin| *origin == saved_focus)
-        .unwrap_or(0)
+        .map(|leaf| leaf.id.0)
+        .filter(|id| skip(*id))
+        .collect();
+    for id in skipped {
+        page.close(patina_ids::PaneId(id)).ok()?;
+    }
+    Some(page)
 }
 
-/// The panes of a live grid in the order used by `TabSnap::focus`.
+/// The page of a restored tab: `saved` with the panes that did not start taken out (their
+/// room goes to a neighbour) and the others named by the ids they got (`started`: saved id to
+/// new id). The focus is the saved one, or the first pane if that did not start. `None` if no
+/// pane started.
+pub fn restored_page(saved: &Page, started: &HashMap<PaneId, PaneId>) -> Option<Page> {
+    let mut page = saved.clone();
+    page.zoom = None;
+    let focus = saved.focus.0;
+    let failed: Vec<PaneId> = saved
+        .root
+        .leaves()
+        .iter()
+        .map(|leaf| leaf.id.0)
+        .filter(|id| !started.contains_key(id))
+        .collect();
+    for id in failed {
+        page.close(patina_ids::PaneId(id)).ok()?;
+    }
+    crate::pages::map_leaves(&mut page.root, &mut |leaf| {
+        if let Some(new) = started.get(&leaf.id.0) {
+            leaf.id = patina_ids::PaneId(*new);
+        }
+    });
+    let first = page.root.first_visible()?;
+    page.focus = started
+        .get(&focus)
+        .map_or(first, |new| patina_ids::PaneId(*new));
+    Some(page)
+}
+
+/// The panes of a live tab in reading order.
 pub fn leaf_handles(node: &Node) -> Vec<PaneId> {
     node.leaves().iter().map(|l| l.id.0).collect()
+}
+
+/// `Page` in a session file: the JSON of `patina_layout` with `{"format": 1}`; a page that
+/// breaks a rule of the crate is refused (with the whole file).
+mod page_json {
+    use patina_layout::Page;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(page: &Page, out: S) -> Result<S::Ok, S::Error> {
+        let mut value = serde_json::to_value(page).map_err(serde::ser::Error::custom)?;
+        if let Some(map) = value.as_object_mut() {
+            map.insert("format".to_owned(), patina_layout::FORMAT.into());
+        }
+        value.serialize(out)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Page, D::Error> {
+        let value = serde_json::Value::deserialize(input)?;
+        Page::from_json(&value.to_string()).map_err(serde::de::Error::custom)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -725,10 +613,9 @@ pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
             );
             break;
         }
-        let mut panes = 0;
-        let Some(layout) = sanitize_layout(tab.layout, 0, &mut panes, &mut dropped_launches) else {
+        let Some(page) = sanitize_page(tab.page, &mut dropped_launches) else {
             eprintln!(
-                "Session: tab {} is not restored (more than {MAX_PANES_PER_TAB} panes or nested deeper than {MAX_DEPTH})",
+                "Session: tab {} is not restored (more than {MAX_PANES_PER_TAB} panes)",
                 index + 1
             );
             // A dropped tab shifts the ones behind it.
@@ -737,7 +624,6 @@ pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
             }
             continue;
         };
-        let focus = if tab.focus < panes { tab.focus } else { 0 };
         let title = tab
             .title
             .as_deref()
@@ -748,8 +634,7 @@ pub fn sanitize(snapshot: Snapshot) -> Option<Snapshot> {
         });
         tabs.push(TabSnap {
             title,
-            focus,
-            layout,
+            page,
             group,
             options: tab.options.sanitized(),
         });
@@ -902,37 +787,19 @@ fn kept_windows(parts: Vec<WindowSnap>, kept: &[usize]) -> Vec<WindowSnap> {
     windows
 }
 
-fn sanitize_layout(
-    layout: Layout,
-    depth: usize,
-    panes: &mut usize,
-    dropped_launches: &mut usize,
-) -> Option<Layout> {
-    if depth > MAX_DEPTH {
+/// The panes of a tab as they may be restored (see `clean_pane`); `None` if there are too
+/// many. The page itself is checked when it is read (`page_json`).
+fn sanitize_page(mut page: Page, dropped_launches: &mut usize) -> Option<Page> {
+    if page.root.leaves().len() > MAX_PANES_PER_TAB {
         return None;
     }
-    match layout {
-        leaf @ Layout::Pane { .. } => {
-            *panes += 1;
-            if *panes > MAX_PANES_PER_TAB {
-                return None;
-            }
-            let pane = leaf.pane();
-            *dropped_launches += usize::from(pane.launch.as_ref().is_some_and(|l| !l.is_valid()));
-            Some(clean_pane(pane).into())
-        }
-        Layout::Split { axis, ratio, a, b } => {
-            let ratio = clamp_ratio(ratio);
-            let a = sanitize_layout(*a, depth + 1, panes, dropped_launches)?;
-            let b = sanitize_layout(*b, depth + 1, panes, dropped_launches)?;
-            Some(Layout::Split {
-                axis,
-                ratio,
-                a: Box::new(a),
-                b: Box::new(b),
-            })
-        }
-    }
+    crate::pages::map_leaves(&mut page.root, &mut |leaf| {
+        let pane = PaneSnap::of_leaf(leaf);
+        *dropped_launches += usize::from(pane.launch.as_ref().is_some_and(|l| !l.is_valid()));
+        let id = leaf.id.0;
+        *leaf = clean_pane(pane).leaf(id);
+    });
+    Some(page)
 }
 
 /// The data of a pane as it may be restored: a directory, names and a connection that would
@@ -962,15 +829,6 @@ pub(crate) fn clean_pane(pane: PaneSnap) -> PaneSnap {
             .and_then(crate::profiles::sanitize_name),
         agent,
         plugin_view,
-    }
-}
-
-/// A split ratio within its limits (one that is not a number: half and half).
-pub(crate) fn clamp_ratio(ratio: f32) -> f32 {
-    if ratio.is_finite() {
-        ratio.clamp(MIN_RATIO, MAX_RATIO)
-    } else {
-        0.5
     }
 }
 
@@ -1075,7 +933,20 @@ pub fn default_file() -> Option<PathBuf> {
 /// anything but a regular file: a FIFO there must not hang the start, and a link is not followed.
 pub fn load(file: &Path) -> Option<Snapshot> {
     let text = String::from_utf8(read_regular(file, MAX_FILE_BYTES)?).ok()?;
-    sanitize(serde_json::from_str(&text).ok()?)
+    match serde_json::from_str(&text) {
+        Ok(snapshot) => sanitize(snapshot),
+        Err(error) => {
+            // Only where it went wrong, never what the file holds.
+            log::warn!(
+                target: "session",
+                "the session file is not used: {:?} at line {} column {}",
+                error.classify(),
+                error.line(),
+                error.column()
+            );
+            None
+        }
+    }
 }
 
 /// Writes the snapshot atomically: directory mode 700 (a symbolic link in its place is refused),
@@ -1243,8 +1114,196 @@ pub fn lock_is_free(file: &Path) -> bool {
     std::io::Error::last_os_error().raw_os_error() != Some(libc::EWOULDBLOCK)
 }
 
+/// The 2.x binary tree as a builder of pages for the tests: they write a tree of panes with
+/// ratios and read it back, the file holds the page.
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum SplitAxis {
+        Horizontal,
+        Vertical,
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum Layout {
+        Split {
+            axis: SplitAxis,
+            ratio: f32,
+            a: Box<Layout>,
+            b: Box<Layout>,
+        },
+        Pane {
+            cwd: Option<String>,
+            name: Option<String>,
+            launch: Option<LaunchSnap>,
+            excluded: bool,
+            profile: Option<String>,
+            agent: Option<String>,
+            plugin_view: Option<ViewSnap>,
+        },
+    }
+
+    impl From<PaneSnap> for Layout {
+        fn from(p: PaneSnap) -> Self {
+            Self::Pane {
+                cwd: p.cwd,
+                name: p.name,
+                launch: p.launch,
+                excluded: p.excluded,
+                profile: p.profile,
+                agent: p.agent,
+                plugin_view: p.plugin_view,
+            }
+        }
+    }
+
+    impl Layout {
+        pub fn pane(&self) -> PaneSnap {
+            match self {
+                Self::Pane {
+                    cwd,
+                    name,
+                    launch,
+                    excluded,
+                    profile,
+                    agent,
+                    plugin_view,
+                } => PaneSnap {
+                    cwd: cwd.clone(),
+                    name: name.clone(),
+                    launch: launch.clone(),
+                    excluded: *excluded,
+                    profile: profile.clone(),
+                    agent: agent.clone(),
+                    plugin_view: plugin_view.clone(),
+                },
+                Self::Split { .. } => PaneSnap::default(),
+            }
+        }
+
+        /// Whether both trees split the same way with the same ratios (within rounding),
+        /// whatever the panes hold.
+        pub fn same_shape(&self, other: &Self) -> bool {
+            match (self, other) {
+                (Self::Pane { .. }, Self::Pane { .. }) => true,
+                (
+                    Self::Split { axis, ratio, a, b },
+                    Self::Split {
+                        axis: axis2,
+                        ratio: ratio2,
+                        a: a2,
+                        b: b2,
+                    },
+                ) => {
+                    axis == axis2
+                        && (ratio - ratio2).abs() < 1e-4
+                        && a.same_shape(a2)
+                        && b.same_shape(b2)
+                }
+                _ => false,
+            }
+        }
+
+        pub fn leaf_count(&self) -> usize {
+            match self {
+                Self::Pane { .. } => 1,
+                Self::Split { a, b, .. } => a.leaf_count() + b.leaf_count(),
+            }
+        }
+
+        fn node(&self, next: &mut u64) -> Node {
+            match self {
+                Self::Pane { .. } => {
+                    *next += 1;
+                    Node::Leaf(self.pane().leaf(*next))
+                }
+                Self::Split { axis, ratio, a, b } => {
+                    let axis = match axis {
+                        SplitAxis::Horizontal => patina_layout::Axis::Horizontal,
+                        SplitAxis::Vertical => patina_layout::Axis::Vertical,
+                    };
+                    let a = a.node(next);
+                    Node::binary(axis, *ratio, a, b.node(next))
+                }
+            }
+        }
+
+        /// The tree as a page; the pane at reading position `focus` is the focused one.
+        pub fn page(&self, focus: usize) -> Page {
+            let mut next = 0;
+            let root = self.node(&mut next);
+            let ids = leaf_handles(&root);
+            let focus = ids.get(focus).or(ids.first()).copied().unwrap_or(1);
+            Page {
+                id: TabId(1),
+                title: None,
+                root,
+                focus: patina_ids::PaneId(focus),
+                zoom: None,
+            }
+        }
+
+        /// The binary tree of a page (a split of more parts is a chain).
+        pub fn of(node: &Node) -> Self {
+            match node {
+                Node::Leaf(leaf) => PaneSnap::of_leaf(leaf).into(),
+                Node::Stack { items, active } => Self::of(&items[*active]),
+                Node::Split { axis, parts } => {
+                    let axis = match axis {
+                        patina_layout::Axis::Horizontal => SplitAxis::Horizontal,
+                        patina_layout::Axis::Vertical => SplitAxis::Vertical,
+                    };
+                    chain(axis, parts)
+                }
+            }
+        }
+    }
+
+    fn chain(axis: SplitAxis, parts: &[patina_layout::Part]) -> Layout {
+        match parts {
+            [only] => Layout::of(&only.node),
+            [first, rest @ ..] => {
+                let all: f32 = parts.iter().map(|p| p.weight).sum();
+                Layout::Split {
+                    axis,
+                    ratio: first.weight / all,
+                    a: Box::new(Layout::of(&first.node)),
+                    b: Box::new(chain(axis, rest)),
+                }
+            }
+            [] => PaneSnap::default().into(),
+        }
+    }
+
+    /// The page of a tab written as a tree.
+    pub fn page(layout: Layout, focus: usize) -> Page {
+        layout.page(focus)
+    }
+
+    /// The tree of a tab.
+    pub fn tree(tab: &TabSnap) -> Layout {
+        Layout::of(&tab.page.root)
+    }
+
+    /// The reading position of the focused pane.
+    pub fn focus(tab: &TabSnap) -> usize {
+        focus_of(&tab.page)
+    }
+
+    /// The reading position of the focused pane of a page.
+    pub fn focus_of(page: &Page) -> usize {
+        leaf_handles(&page.root)
+            .iter()
+            .position(|id| *id == page.focus.0)
+            .unwrap_or(0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::testing::{self, Layout, SplitAxis};
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
@@ -1333,24 +1392,25 @@ mod tests {
                     options: TabOptions::default(),
                     title: None,
                     group: None,
-                    focus: 0,
-                    layout: pane("/usr", None),
+                    page: crate::session_state::testing::page(pane("/usr", None), 0),
                 },
                 TabSnap {
                     options: TabOptions::default(),
                     title: None,
                     group: None,
-                    focus: 2,
-                    layout: split(
-                        SplitAxis::Vertical,
-                        0.3,
-                        pane("/tmp", Some("build")),
+                    page: crate::session_state::testing::page(
                         split(
-                            SplitAxis::Horizontal,
-                            0.7,
-                            pane("/usr/bin", None),
-                            pane("/", Some("logs")),
+                            SplitAxis::Vertical,
+                            0.3,
+                            pane("/tmp", Some("build")),
+                            split(
+                                SplitAxis::Horizontal,
+                                0.7,
+                                pane("/usr/bin", None),
+                                pane("/", Some("logs")),
+                            ),
                         ),
+                        2,
                     ),
                 },
             ],
@@ -1361,28 +1421,80 @@ mod tests {
         crate::test_dir::TempDir::sub(tag)
     }
 
+    /// More panes in a tab than a session keeps.
+    fn too_wide() -> Layout {
+        let mut wide = pane("/", None);
+        for _ in 0..MAX_PANES_PER_TAB {
+            wide = split(SplitAxis::Vertical, 0.5, wide, pane("/", None));
+        }
+        wide
+    }
+
+    /// A session text written with the 2.x tree (`layout` per tab: panes with `cwd`, `launch` ...
+    /// and binary splits) as the file of this version: the same panes as a page. What a pane
+    /// holds is carried over as it is, so a hostile field stays hostile.
+    fn upgrade(old: &str) -> String {
+        use serde_json::{json, Value};
+        fn node(v: &Value, next: &mut u64) -> Value {
+            if v.get("type") == Some(&json!("split")) {
+                let ratio = v.get("ratio").and_then(Value::as_f64).unwrap_or(0.5);
+                let a = node(&v["a"], next);
+                let b = node(&v["b"], next);
+                return json!({"type": "split", "axis": v["axis"], "parts": [
+                    {"weight": ratio, "node": a}, {"weight": 1.0 - ratio, "node": b}]});
+            }
+            *next += 1;
+            let mut state = v.clone();
+            if let Some(map) = state.as_object_mut() {
+                map.remove("type");
+            }
+            json!({"type": "leaf", "id": *next, "kind": "terminal", "state": state})
+        }
+        let mut v: Value = serde_json::from_str(old).expect("old session text");
+        if v["version"] == json!(1) {
+            v["version"] = json!(VERSION);
+        }
+        if let Some(tabs) = v["tabs"].as_array_mut() {
+            for tab in tabs {
+                let Some(map) = tab.as_object_mut() else {
+                    continue;
+                };
+                let Some(layout) = map.remove("layout") else {
+                    continue;
+                };
+                let focus = map.remove("focus").and_then(|f| f.as_u64()).unwrap_or(0) + 1;
+                let mut next = 0;
+                let root = node(&layout, &mut next);
+                map.insert(
+                    "page".into(),
+                    json!({"format": 1, "id": 1, "root": root, "focus": focus.min(next)}),
+                );
+            }
+        }
+        v.to_string()
+    }
+
     #[test]
-    fn layout_round_trips_through_a_pane_grid() {
+    fn a_tab_page_round_trips_through_the_panes_of_a_tab() {
         let snapshot = sample();
-        let layout = &snapshot.tabs[1].layout;
-        let mut next = 0;
-        let config = layout
-            .to_configuration(&mut |leaf| {
-                next += 1;
-                Some((next, leaf))
-            })
-            .unwrap();
-        let state = crate::pages::Panes::from_configuration(config, &|(n, _)| *n as u64).unwrap();
+        let tab = &snapshot.tabs[1];
+        let contents: HashMap<PaneId, PaneSnap> = tab
+            .page
+            .root
+            .leaves()
+            .into_iter()
+            .map(|leaf| (leaf.id.0, PaneSnap::of_leaf(leaf)))
+            .collect();
+        let state = crate::pages::Panes::from_valid_page(tab.page.clone(), contents).unwrap();
         assert_eq!(state.len(), 3);
-        let handles = leaf_handles(state.layout());
-        assert_eq!(handles.len(), 3);
-        let back = Layout::from_node(state.layout(), &|handle| {
-            state.get(handle).unwrap().1.clone()
-        });
-        assert_eq!(&back, layout);
+        assert_eq!(leaf_handles(state.layout()).len(), 3);
+        let back = snapshot_page(state.page(), &|_| false, &|id| {
+            state.get(id).unwrap().clone()
+        })
+        .unwrap();
+        assert_eq!(back, tab.page);
         // Leaves are numbered in snapshot order.
-        let order: Vec<i32> = handles.iter().map(|h| state.get(*h).unwrap().0).collect();
-        assert_eq!(order, vec![1, 2, 3]);
+        assert_eq!(leaf_handles(&back.root), vec![1, 2, 3]);
     }
 
     #[test]
@@ -1398,30 +1510,17 @@ mod tests {
                 pane("/c", None),
             ),
         );
-        let mut next = 0;
-        let state = crate::pages::Panes::from_configuration(
-            layout
-                .to_configuration(&mut |leaf| {
-                    next += 1;
-                    Some((next, leaf))
-                })
-                .unwrap(),
-            &|(n, _)| *n,
-        )
-        .unwrap();
-        let grid = &state;
-        let leaf = |handle: PaneId| grid.get(handle).unwrap().1.clone();
-        let named = |cwd: &'static str| {
-            move |handle: PaneId| grid.get(handle).unwrap().1.cwd.as_deref() == Some(cwd)
+        let page = layout.page(0);
+        let leaf = |id: PaneId| PaneSnap::of_leaf(page.root.find(patina_ids::PaneId(id)).unwrap());
+        let named = |cwd: &'static str| move |id: PaneId| leaf(id).cwd.as_deref() == Some(cwd);
+        let tree = |skip: &dyn Fn(PaneId) -> bool| {
+            snapshot_page(&page, skip, &leaf).map(|page| Layout::of(&page.root))
         };
-        // Nothing left out: as `from_node`.
-        assert_eq!(
-            Layout::from_node_except(state.layout(), &|_| false, &leaf),
-            Some(Layout::from_node(state.layout(), &leaf))
-        );
+        // Nothing left out: as it is.
+        assert_eq!(tree(&|_| false), Some(layout.clone()));
         // "/c" left out: its split becomes "/b".
         assert_eq!(
-            Layout::from_node_except(state.layout(), &named("/c"), &leaf),
+            tree(&named("/c")),
             Some(split(
                 SplitAxis::Vertical,
                 0.5,
@@ -1430,46 +1529,43 @@ mod tests {
             ))
         );
         // "/a" left out: the other side as it is.
-        assert_eq!(
-            Layout::from_node_except(state.layout(), &named("/a"), &leaf),
-            Some(split(
-                SplitAxis::Horizontal,
-                0.7,
-                pane("/b", None),
-                pane("/c", None)
-            ))
-        );
-        assert_eq!(
-            Layout::from_node_except(state.layout(), &|_| true, &leaf),
-            None
-        );
+        let rest = tree(&named("/a")).unwrap();
+        let Layout::Split { axis, ratio, .. } = rest else {
+            panic!("a split")
+        };
+        assert_eq!(axis, SplitAxis::Horizontal);
+        assert!((ratio - 0.7).abs() < 1e-5);
+        assert_eq!(tree(&|_| true), None);
     }
 
     #[test]
     fn failing_leaves_collapse_the_split() {
         let layout = split(SplitAxis::Vertical, 0.5, pane("/a", None), pane("/b", None));
-        let mut calls = 0;
-        let config = layout
-            .to_configuration(&mut |leaf| {
-                calls += 1;
-                (calls == 2).then_some(leaf)
-            })
-            .unwrap();
-        assert!(
-            matches!(config, Configuration::Pane(PaneSnap { cwd: Some(ref c), .. }) if c == "/b")
-        );
-        assert!(layout.to_configuration::<()>(&mut |_| None).is_none());
+        let saved = layout.page(0);
+        // Only the second shell started, and got the id 7.
+        let page = restored_page(&saved, &HashMap::from([(2, 7)])).unwrap();
+        assert_eq!(Layout::of(&page.root), pane("/b", None));
+        assert_eq!((leaf_handles(&page.root), page.focus.0), (vec![7], 7));
+        assert!(restored_page(&saved, &HashMap::new()).is_none());
     }
 
     #[test]
     fn focus_follows_the_saved_leaf_when_shells_fail() {
-        // Leaves [A, B, C], focus on B. A failed: created panes are [B, C].
-        assert_eq!(restored_focus(&[1, 2], 1), 0);
-        assert_eq!(restored_focus(&[0, 1, 2], 1), 1);
-        assert_eq!(restored_focus(&[0, 2], 2), 1);
+        let layout = split(
+            SplitAxis::Vertical,
+            0.5,
+            pane("/a", None),
+            split(SplitAxis::Vertical, 0.5, pane("/b", None), pane("/c", None)),
+        );
+        // Leaves [A, B, C] (ids 1, 2, 3), focus on B. A failed: B and C got ids 11 and 12.
+        let saved = layout.page(1);
+        let page = restored_page(&saved, &HashMap::from([(2, 11), (3, 12)])).unwrap();
+        assert_eq!((leaf_handles(&page.root), page.focus.0), (vec![11, 12], 11));
+        let page = restored_page(&saved, &HashMap::from([(1, 10), (2, 11), (3, 12)])).unwrap();
+        assert_eq!(page.focus.0, 11);
         // The focused leaf itself failed: the first pane.
-        assert_eq!(restored_focus(&[0, 2], 1), 0);
-        assert_eq!(restored_focus(&[], 0), 0);
+        let page = restored_page(&saved, &HashMap::from([(1, 10), (3, 12)])).unwrap();
+        assert_eq!((leaf_handles(&page.root), page.focus.0), (vec![10, 12], 10));
     }
 
     #[test]
@@ -1482,8 +1578,7 @@ mod tests {
                 options: TabOptions::default(),
                 title: None,
                 group: None,
-                focus: 0,
-                layout: pane(&format!("/t{i}"), None),
+                page: crate::session_state::testing::page(pane(&format!("/t{i}"), None), 0),
             })
             .collect();
         save(
@@ -1499,14 +1594,19 @@ mod tests {
         let loaded = load(&file).unwrap();
         assert_eq!(loaded.tabs.len(), MAX_TABS);
         assert_eq!(
-            loaded.tabs[MAX_TABS - 1].layout,
+            testing::tree(&loaded.tabs[MAX_TABS - 1]),
             pane(&format!("/t{}", MAX_TABS - 1), None)
         );
         assert_eq!(loaded.active, 3);
         // A tab nested as deep as allowed, with as many panes as allowed, still loads.
         let mut chain = pane("/", None);
-        for _ in 0..MAX_DEPTH {
-            chain = split(SplitAxis::Vertical, 0.5, chain, pane("/", None));
+        for level in 1..patina_layout::MAX_DEPTH {
+            let axis = if level % 2 == 0 {
+                SplitAxis::Horizontal
+            } else {
+                SplitAxis::Vertical
+            };
+            chain = split(axis, 0.5, chain, pane("/", None));
         }
         let mut wide = pane("/", None);
         while wide.leaf_count() < MAX_PANES_PER_TAB {
@@ -1522,21 +1622,19 @@ mod tests {
                     options: TabOptions::default(),
                     title: None,
                     group: None,
-                    focus: MAX_DEPTH,
-                    layout: chain,
+                    page: crate::session_state::testing::page(chain, patina_layout::MAX_DEPTH),
                 },
                 TabSnap {
                     options: TabOptions::default(),
                     title: None,
                     group: None,
-                    focus: 200,
-                    layout: wide,
+                    page: crate::session_state::testing::page(wide, 200),
                 },
             ],
         };
         save(&file, &snapshot).unwrap();
         assert_eq!(load(&file), Some(snapshot));
-        const { assert!(MAX_TABS >= 256 && MAX_PANES_PER_TAB >= 256 && MAX_DEPTH >= 64) };
+        const { assert!(MAX_TABS >= 256 && MAX_PANES_PER_TAB >= 256) };
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1652,8 +1750,7 @@ mod tests {
     fn tab_with(options: TabOptions) -> TabSnap {
         TabSnap {
             title: None,
-            focus: 0,
-            layout: pane("/tmp", None),
+            page: crate::session_state::testing::page(pane("/tmp", None), 0),
             group: None,
             options,
         }
@@ -1758,24 +1855,17 @@ mod tests {
                 options: TabOptions::default(),
                 title: None,
                 group: None,
-                focus: 7,
-                layout,
+                page: crate::session_state::testing::page(layout, 7),
             }],
         };
         let clean = sanitize(snapshot).unwrap();
         assert_eq!(clean.active, 0);
-        assert_eq!(clean.tabs[0].focus, 0);
-        let Layout::Split { ratio, a, b, .. } = &clean.tabs[0].layout else {
+        let Layout::Split { a, b, .. } = &testing::tree(&clean.tabs[0]) else {
             panic!()
         };
-        assert_eq!(*ratio, 0.5);
-        let Layout::Split {
-            ratio, a: x, b: y, ..
-        } = &**a
-        else {
+        let Layout::Split { a: x, b: y, .. } = &**a else {
             panic!()
         };
-        assert_eq!(*ratio, MAX_RATIO);
         assert_eq!(
             **x,
             Layout::Pane {
@@ -1808,26 +1898,34 @@ mod tests {
             name.as_ref().unwrap().chars().count(),
             crate::panename::MAX_NAME_CHARS
         );
-        let low = sanitize(Snapshot {
-            windows: Vec::new(),
-            version: VERSION,
-            active: 0,
-            tabs: vec![TabSnap {
-                options: TabOptions::default(),
-                title: None,
-                group: None,
-                focus: 0,
-                layout: split(SplitAxis::Vertical, -3.0, pane("/", None), pane("/", None)),
-            }],
-        })
-        .unwrap();
-        assert!(matches!(low.tabs[0].layout, Layout::Split { ratio, .. } if ratio == MIN_RATIO));
+    }
+
+    #[test]
+    fn weights_outside_the_limits_are_put_right_when_a_file_is_read() {
+        let dir = temp_dir("weights");
+        let file = dir.join("session.json");
+        let text = |first: f64| {
+            upgrade(&format!(
+                r#"{{"version":1,"active":0,"tabs":[{{"layout":{{"type":"split","axis":"vertical","ratio":{first},
+                "a":{{"type":"pane","cwd":"/a"}},"b":{{"type":"pane","cwd":"/b"}}}}}}]}}"#
+            ))
+        };
+        std::fs::write(&file, text(0.0001)).unwrap();
+        let loaded = load(&file).unwrap();
+        let Layout::Split { ratio, .. } = testing::tree(&loaded.tabs[0]) else {
+            panic!("a split")
+        };
+        assert!(ratio >= patina_layout::MIN_SHARE - 1e-6, "{ratio}");
+        // A weight that is not positive is no layout at all.
+        std::fs::write(&file, text(-1.0)).unwrap();
+        assert_eq!(load(&file), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn sanitize_enforces_limits_and_version() {
         let mut snapshot = sample();
-        snapshot.version = 2;
+        snapshot.version = VERSION + 1;
         assert_eq!(sanitize(snapshot), None);
         let mut snapshot = sample();
         snapshot.version = 0;
@@ -1838,8 +1936,7 @@ mod tests {
                 options: TabOptions::default(),
                 title: None,
                 group: None,
-                focus: 0,
-                layout: pane("/", None),
+                page: crate::session_state::testing::page(pane("/", None), 0),
             })
             .collect();
         let many = sanitize(Snapshot {
@@ -1850,15 +1947,9 @@ mod tests {
         })
         .unwrap();
         assert_eq!(many.tabs.len(), MAX_TABS);
-        // Too many panes or too deep: the tab is dropped, the active index follows.
-        let mut chain = pane("/", None);
-        for _ in 0..MAX_DEPTH + 2 {
-            chain = split(SplitAxis::Vertical, 0.5, chain, pane("/", None));
-        }
-        let mut wide = pane("/", None);
-        for _ in 0..MAX_PANES_PER_TAB {
-            wide = split(SplitAxis::Vertical, 0.5, wide, pane("/", None));
-        }
+        // Too many panes: the tab is dropped, the active index follows.
+        let chain = too_wide();
+        let wide = too_wide();
         let cleaned = sanitize(Snapshot {
             windows: Vec::new(),
             version: VERSION,
@@ -1868,36 +1959,32 @@ mod tests {
                     options: TabOptions::default(),
                     title: None,
                     group: None,
-                    focus: 0,
-                    layout: chain,
+                    page: crate::session_state::testing::page(chain, 0),
                 },
                 TabSnap {
                     options: TabOptions::default(),
                     title: None,
                     group: None,
-                    focus: 0,
-                    layout: wide,
+                    page: crate::session_state::testing::page(wide, 0),
                 },
                 TabSnap {
                     options: TabOptions::default(),
                     title: None,
                     group: None,
-                    focus: 0,
-                    layout: pane("/a", None),
+                    page: crate::session_state::testing::page(pane("/a", None), 0),
                 },
                 TabSnap {
                     options: TabOptions::default(),
                     title: None,
                     group: None,
-                    focus: 0,
-                    layout: pane("/b", None),
+                    page: crate::session_state::testing::page(pane("/b", None), 0),
                 },
             ],
         })
         .unwrap();
         assert_eq!(cleaned.tabs.len(), 2);
         assert_eq!(cleaned.active, 1);
-        assert_eq!(cleaned.tabs[1].layout, pane("/b", None));
+        assert_eq!(testing::tree(&cleaned.tabs[1]), pane("/b", None));
         // Nothing usable at all.
         assert_eq!(
             sanitize(Snapshot {
@@ -1920,8 +2007,14 @@ mod tests {
             &b""[..],
             b"not json",
             b"{\"version\":1}",
-            b"{\"version\":1,\"active\":0,\"tabs\":[{\"layout\":{\"type\":\"nope\"}}]}",
-            b"{\"version\":99,\"active\":0,\"tabs\":[{\"layout\":{\"type\":\"pane\"}}]}",
+            b"{\"version\":2,\"active\":0,\"tabs\":[{\"page\":{\"nope\":1}}]}",
+            b"{\"version\":2,\"active\":0,\"tabs\":[{\"layout\":{\"type\":\"pane\"}}]}",
+            b"{\"version\":99,\"active\":0,\"tabs\":[{\"page\":{\"format\":1,\"id\":1,\"root\":{\"type\":\"leaf\",\"id\":1,\"kind\":\"terminal\"},\"focus\":1}}]}",
+            // Pages that break a rule of the layout crate: an unknown pane in the focus, a
+            // pane twice, a weight below zero, a kind that is no id.
+            b"{\"version\":2,\"active\":0,\"tabs\":[{\"page\":{\"format\":1,\"id\":1,\"root\":{\"type\":\"leaf\",\"id\":1,\"kind\":\"terminal\"},\"focus\":2}}]}",
+            b"{\"version\":2,\"active\":0,\"tabs\":[{\"page\":{\"format\":1,\"id\":1,\"root\":{\"type\":\"leaf\",\"id\":1,\"kind\":\"Terminal!\"},\"focus\":1}}]}",
+            b"{\"version\":2,\"active\":0,\"tabs\":[{\"page\":{\"id\":1,\"root\":{\"type\":\"leaf\",\"id\":1,\"kind\":\"terminal\"},\"focus\":1}}]}",
             b"{\"version\":1,\"active\":-1,\"tabs\":[]}",
             b"\xff\xfe\x00",
         ] {
@@ -1930,9 +2023,9 @@ mod tests {
         }
         // Absurd nesting is rejected by the parser's recursion limit, not by a stack overflow.
         let deep = format!(
-            "{{\"version\":1,\"active\":0,\"tabs\":[{{\"layout\":{}{}}}]}}",
-            "{\"type\":\"split\",\"axis\":\"vertical\",\"ratio\":0.5,\"b\":{\"type\":\"pane\"},\"a\":".repeat(5000),
-            "{\"type\":\"pane\"}"
+            "{{\"version\":2,\"active\":0,\"tabs\":[{{\"page\":{{\"format\":1,\"id\":1,\"focus\":1,\"root\":{}{}}}}}]}}",
+            "{\"type\":\"split\",\"axis\":\"vertical\",\"parts\":[{\"weight\":0.5,\"node\":{\"type\":\"leaf\",\"id\":1,\"kind\":\"terminal\"}},{\"weight\":0.5,\"node\":".repeat(5000),
+            "{\"type\":\"leaf\",\"id\":2,\"kind\":\"terminal\"}"
         );
         write(deep.as_bytes());
         assert_eq!(load(&file), None);
@@ -1944,10 +2037,10 @@ mod tests {
         write(big.as_bytes());
         assert_eq!(load(&file), None);
         // Unknown extra fields and missing optional ones are fine.
-        write(b"{\"version\":1,\"active\":0,\"extra\":true,\"tabs\":[{\"layout\":{\"type\":\"pane\",\"cwd\":\"/tmp\"}}]}");
+        write(upgrade(r#"{"version":1,"active":0,"extra":true,"tabs":[{"layout":{"type":"pane","cwd":"/tmp","unknown":[1]}}]}"#).as_bytes());
         let loaded = load(&file).unwrap();
         assert_eq!(
-            loaded.tabs[0].layout,
+            testing::tree(&loaded.tabs[0]),
             Layout::Pane {
                 cwd: Some("/tmp".to_owned()),
                 name: None,
@@ -1978,8 +2071,7 @@ mod tests {
             options: TabOptions::default(),
             title: Some(format!("{name} tab")),
             group: Some(GroupSnap::new(key, name)),
-            focus: 0,
-            layout,
+            page: crate::session_state::testing::page(layout, 0),
         }
     }
 
@@ -2001,53 +2093,23 @@ mod tests {
                 index,
                 count,
             }),
-            focus: 0,
-            layout: pane("/", None),
+            page: crate::session_state::testing::page(pane("/", None), 0),
         }
     }
 
     #[test]
-    fn old_format_files_load_unchanged() {
-        // Exactly what version 0.5.0 wrote: no launch, excluded or group fields.
-        let old = r#"{
-          "version": 1,
-          "active": 1,
-          "tabs": [
-            { "focus": 0, "layout": { "type": "pane", "cwd": "/usr", "name": null } },
-            { "title": "DNS live (1/2)", "focus": 1, "layout": {
-                "type": "split", "axis": "vertical", "ratio": 0.5,
-                "a": { "type": "pane", "cwd": null, "name": null },
-                "b": { "type": "pane", "cwd": "/tmp", "name": "build" } } }
-          ]
-        }"#;
+    fn a_file_of_2x_is_not_read_and_the_new_one_has_no_extras() {
+        // The 2.x file (a `layout` tree per tab) is not migrated: it is no session.
+        let old = r#"{"version": 1, "active": 0, "tabs": [
+            { "focus": 0, "layout": { "type": "pane", "cwd": "/usr", "name": null } } ]}"#;
         let dir = temp_dir("old-format");
         let file = dir.join("session.json");
         std::fs::write(&file, old).unwrap();
-        let loaded = load(&file).unwrap();
-        assert_eq!(loaded.active, 1);
-        assert_eq!(loaded.tabs.len(), 2);
-        assert_eq!(loaded.tabs[1].title.as_deref(), Some("DNS live (1/2)"));
-        assert!(loaded.tabs.iter().all(|tab| tab.group.is_none()));
-        assert!(groups(&loaded).is_empty());
-        assert_eq!(
-            loaded.tabs[1].layout,
-            split(
-                SplitAxis::Vertical,
-                0.5,
-                Layout::Pane {
-                    cwd: None,
-                    name: None,
-                    launch: None,
-                    excluded: false,
-                    profile: None,
-                    agent: None,
-                    plugin_view: None,
-                },
-                pane("/tmp", Some("build"))
-            )
-        );
-        // A session without the new data is written in the old shape, so older
-        // versions of the app read it as before.
+        assert_eq!(load(&file), None);
+        // The same panes in the new shape load.
+        std::fs::write(&file, upgrade(old)).unwrap();
+        assert_eq!(load(&file).unwrap().tabs.len(), 1);
+        // A session without hosts, groups or exclusions has none of their keys.
         let json = serde_json::to_string(&sample()).unwrap();
         for key in ["launch", "excluded", "group", "profile"] {
             assert!(!json.contains(key), "{json}");
@@ -2072,8 +2134,7 @@ mod tests {
                     options: TabOptions::default(),
                     title: None,
                     group: None,
-                    focus: 0,
-                    layout: pane("/usr", Some("mine")),
+                    page: crate::session_state::testing::page(pane("/usr", Some("mine")), 0),
                 },
                 group_tab(41, "DNS live", grid),
                 group_tab(
@@ -2115,12 +2176,8 @@ mod tests {
             "{text}"
         );
 
-        // Through a pane grid, per pane, in leaf order.
-        let mut leaves = Vec::new();
-        loaded.tabs[1].layout.to_configuration(&mut |leaf| {
-            leaves.push(leaf);
-            Some(())
-        });
+        // Per pane, in leaf order.
+        let leaves = loaded.tabs[1].panes();
         let first = leaves[0].valid_launch().unwrap();
         assert_eq!(
             (first.host(), first.user(), first.connect()),
@@ -2133,17 +2190,12 @@ mod tests {
             ("fe80::1%eth0", None, Connect::Tsh)
         );
         assert!(leaves[1].excluded);
-        let mut plain = Vec::new();
-        loaded.tabs[0].layout.to_configuration(&mut |leaf| {
-            plain.push(leaf);
-            Some(())
-        });
-        assert_eq!(plain[0].valid_launch(), None);
+        assert_eq!(loaded.tabs[0].panes()[0].valid_launch(), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn excluded_survives_a_pane_grid_and_json() {
+    fn excluded_survives_the_panes_and_json() {
         let layout = split(
             SplitAxis::Horizontal,
             0.4,
@@ -2158,29 +2210,28 @@ mod tests {
             },
             pane("/", None),
         );
-        let mut next = 0;
-        let state = crate::pages::Panes::from_configuration(
-            layout
-                .to_configuration(&mut |leaf| {
-                    next += 1;
-                    Some((next, leaf))
-                })
-                .unwrap(),
-            &|(n, _)| *n,
-        )
-        .unwrap();
-        let back = Layout::from_node(state.layout(), &|handle| {
-            state.get(handle).unwrap().1.clone()
+        let page = layout.page(1);
+        let contents = page
+            .root
+            .leaves()
+            .into_iter()
+            .map(|leaf| (leaf.id.0, PaneSnap::of_leaf(leaf)))
+            .collect();
+        let state = crate::pages::Panes::from_valid_page(page, contents).unwrap();
+        let back = snapshot_page(state.page(), &|_| false, &|id| {
+            state.get(id).unwrap().clone()
         });
-        assert_eq!(back, layout);
+        assert_eq!(
+            back.map(|page| Layout::of(&page.root)),
+            Some(layout.clone())
+        );
         let snapshot = Snapshot::new(
             0,
             vec![TabSnap {
                 options: TabOptions::default(),
                 title: None,
                 group: None,
-                focus: 1,
-                layout,
+                page: testing::page(layout, 1),
             }],
         );
         let json = serde_json::to_string(&snapshot).unwrap();
@@ -2201,8 +2252,9 @@ mod tests {
         let json = r#"{"version":1,"active":0,"tabs":[{"layout":{"type":"split","axis":"vertical","ratio":0.5,
             "a":{"type":"pane","cwd":"/tmp","name":"web01","launch":{"host":"web01","user":"root;id","connect":"ssh"},"excluded":true},
             "b":{"type":"pane","launch":{"host":"db1","connect":"tsh"}}}}]}"#;
-        let loaded = sanitize(serde_json::from_str(json).unwrap()).unwrap();
-        let Layout::Split { a, b, .. } = &loaded.tabs[0].layout else {
+        let loaded = sanitize(serde_json::from_str(&upgrade(json)).unwrap()).unwrap();
+        let tree = testing::tree(&loaded.tabs[0]);
+        let Layout::Split { a, b, .. } = &tree else {
             panic!()
         };
         // The pane stays (a plain shell in its directory), only its launch is gone.
@@ -2252,7 +2304,7 @@ mod tests {
         );
         let dir = temp_dir("hostile-groups");
         let file = dir.join("session.json");
-        std::fs::write(&file, &json).unwrap();
+        std::fs::write(&file, upgrade(&json)).unwrap();
         // Nothing of this rejects the session.
         let loaded = load(&file).unwrap();
         assert_eq!(loaded.tabs.len(), 5);
@@ -2271,13 +2323,7 @@ mod tests {
         assert_eq!(groups(&loaded), vec![vec![0], vec![1]]);
         // No launch survives: option-like host, control characters, oversized host,
         // unknown connect value, wrong shapes. Wrong shapes elsewhere count as absent.
-        let mut leaves = Vec::new();
-        for tab in &loaded.tabs {
-            tab.layout.to_configuration(&mut |leaf| {
-                leaves.push(leaf);
-                Some(())
-            });
-        }
+        let leaves: Vec<PaneSnap> = loaded.tabs.iter().flat_map(TabSnap::panes).collect();
         assert_eq!(leaves.len(), 7);
         assert!(
             leaves
@@ -2303,8 +2349,7 @@ mod tests {
                     options: TabOptions::default(),
                     title: None,
                     group: None,
-                    focus: 0,
-                    layout: pane("/", None),
+                    page: crate::session_state::testing::page(pane("/", None), 0),
                 },
                 group_tab(7, "web", pane("/", None)),
                 group_tab(3, "db", pane("/", None)),
@@ -2458,8 +2503,7 @@ mod tests {
                 options: TabOptions::default(),
                 title: None,
                 group: None,
-                focus: 0,
-                layout: with.clone(),
+                page: crate::session_state::testing::page(with.clone(), 0),
             }],
         );
         save(&file, &snapshot).unwrap();
@@ -2468,12 +2512,7 @@ mod tests {
             .contains("\"profile\": \"Work\""));
         assert_eq!(load(&file).unwrap(), snapshot);
         // The profile is per pane, through a pane grid.
-        let mut seen = Vec::new();
-        with.to_configuration(&mut |leaf| {
-            seen.push(leaf.profile);
-            Some(())
-        });
-        assert_eq!(seen, [Some("Work".to_owned())]);
+        assert_eq!(with.pane().profile, Some("Work".to_owned()));
 
         // Files without the field, with a wrong type, or with a hostile name.
         for (text, expected) in [
@@ -2487,11 +2526,12 @@ mod tests {
             ),
             (r#"{"type":"pane","profile":"\u001b"}"#, None),
         ] {
-            let json =
-                format!(r#"{{"version":1,"active":0,"tabs":[{{"focus":0,"layout":{text}}}]}}"#);
+            let json = upgrade(&format!(
+                r#"{{"version":1,"active":0,"tabs":[{{"focus":0,"layout":{text}}}]}}"#
+            ));
             std::fs::write(&file, json).unwrap();
             let loaded = load(&file).unwrap_or_else(|| panic!("{text} should load"));
-            let Layout::Pane { profile, .. } = &loaded.tabs[0].layout else {
+            let Layout::Pane { profile, .. } = &testing::tree(&loaded.tabs[0]) else {
                 panic!()
             };
             assert_eq!(profile.as_deref(), expected, "{text}");
@@ -2518,8 +2558,7 @@ mod tests {
                 options: TabOptions::default(),
                 title: None,
                 group: None,
-                focus: 0,
-                layout: with.clone(),
+                page: crate::session_state::testing::page(with.clone(), 0),
             }],
         );
         save(&file, &snapshot).unwrap();
@@ -2527,25 +2566,23 @@ mod tests {
             .unwrap()
             .contains("\"agent\": \"claude\""));
         assert_eq!(load(&file).unwrap(), snapshot);
-        let mut seen = Vec::new();
-        with.to_configuration(&mut |leaf| {
-            seen.push(leaf.agent);
-            Some(())
-        });
-        assert_eq!(seen, [Some("claude".to_owned())]);
+        assert_eq!(with.pane().agent, Some("claude".to_owned()));
         // Without an agent the field is not written: the file stays as older versions wrote it.
         let without = Snapshot::new(
             0,
             vec![TabSnap {
-                layout: Layout::Pane {
-                    cwd: Some("/tmp".into()),
-                    name: None,
-                    launch: None,
-                    excluded: false,
-                    profile: None,
-                    agent: None,
-                    plugin_view: None,
-                },
+                page: crate::session_state::testing::page(
+                    Layout::Pane {
+                        cwd: Some("/tmp".into()),
+                        name: None,
+                        launch: None,
+                        excluded: false,
+                        profile: None,
+                        agent: None,
+                        plugin_view: None,
+                    },
+                    0,
+                ),
                 ..snapshot.tabs[0].clone()
             }],
         );
@@ -2569,11 +2606,12 @@ mod tests {
             ),
             (r#"{"type":"pane","agent":"codex"}"#, Some("codex")),
         ] {
-            let json =
-                format!(r#"{{"version":1,"active":0,"tabs":[{{"focus":0,"layout":{text}}}]}}"#);
+            let json = upgrade(&format!(
+                r#"{{"version":1,"active":0,"tabs":[{{"focus":0,"layout":{text}}}]}}"#
+            ));
             std::fs::write(&file, json).unwrap();
             let loaded = load(&file).unwrap_or_else(|| panic!("{text} should load"));
-            let Layout::Pane { agent, .. } = &loaded.tabs[0].layout else {
+            let Layout::Pane { agent, .. } = &testing::tree(&loaded.tabs[0]) else {
                 panic!()
             };
             assert_eq!(agent.as_deref(), expected, "{text}");
@@ -2697,13 +2735,10 @@ mod tests {
 
     #[test]
     fn a_dropped_tab_leaves_its_window() {
-        let mut chain = pane("/", None);
-        for _ in 0..MAX_DEPTH + 2 {
-            chain = split(SplitAxis::Vertical, 0.5, chain, pane("/", None));
-        }
+        let chain = too_wide();
         let mut tabs = plain_tabs(5);
         // Window 2 shows its second tab, which is dropped: the next one is shown.
-        tabs[3].layout = chain.clone();
+        tabs[3].page = chain.page(0);
         let snapshot = Snapshot {
             version: VERSION,
             active: 1,
@@ -2716,8 +2751,8 @@ mod tests {
         assert_eq!(clean.windows[1].active, 1);
         assert_eq!(clean.active, 1);
         // A window without tabs goes; the one window left keeps its size.
-        tabs[2].layout = chain.clone();
-        tabs[4].layout = chain;
+        tabs[2].page = chain.page(0);
+        tabs[4].page = chain.page(0);
         let snapshot = Snapshot {
             version: VERSION,
             active: 1,

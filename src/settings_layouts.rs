@@ -385,7 +385,7 @@ mod tests {
     use super::*;
     use crate::keymap::Keymap;
     use crate::layouts::{SavedLayout, SavedTab};
-    use crate::session_state::Layout as Tree;
+    use crate::session_state::testing::Layout as Tree;
     use crate::session_state::TabOptions;
     use crate::settings_ui::{Message as UiMessage, Outcome, State as UiState};
 
@@ -398,16 +398,18 @@ mod tests {
             active: 0,
             tabs: vec![SavedTab {
                 options: TabOptions::default(),
-                focus: 0,
-                tree: Tree::Pane {
-                    cwd: Some("/tmp".into()),
-                    name: None,
-                    launch: None,
-                    excluded: false,
-                    profile: None,
-                    agent: None,
-                    plugin_view: None,
-                },
+                page: crate::session_state::testing::page(
+                    Tree::Pane {
+                        cwd: Some("/tmp".into()),
+                        name: None,
+                        launch: None,
+                        excluded: false,
+                        profile: None,
+                        agent: None,
+                        plugin_view: None,
+                    },
+                    0,
+                ),
             }],
         }
     }

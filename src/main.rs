@@ -118,6 +118,8 @@ mod outdiff_app;
 mod outdiff_card;
 mod overlay;
 mod pages;
+#[cfg(test)]
+mod pages_app_tests;
 mod palette;
 mod palette_entries;
 mod palette_match;
@@ -2211,36 +2213,29 @@ impl App {
         // The panes of a tab count against the pane limit while the tab is built.
         let unplaced = self.recovery.unplaced;
         for (index, saved) in snapshot.tabs.iter().enumerate() {
-            // Per created pane (in leaf order): its leaf index in the snapshot.
-            let mut origins = Vec::new();
-            let mut leaf_index = 0;
-            let config = saved.layout.to_configuration(&mut |leaf| {
-                let origin = leaf_index;
-                leaf_index += 1;
+            // The panes of the tab in reading order: the id each had in the file and the pane
+            // that was made for it (a shell that fails to start leaves its place).
+            let mut made: HashMap<PaneId, Pane> = HashMap::new();
+            for (origin, leaf) in saved.page.root.leaves().into_iter().enumerate() {
                 self.persist.next = self.persist.held_at(index, origin);
-                let pane = self.spawn_from_snap(size, leaf, home.clone())?;
+                let snap = session_state::PaneSnap::of_leaf(leaf);
+                let Some(pane) = self.spawn_from_snap(size, snap, home.clone()) else {
+                    continue;
+                };
                 self.count_unplaced(&pane);
-                origins.push(origin);
-                Some(pane)
-            });
+                made.insert(leaf.id.0, pane);
+            }
             // Nothing starts until the tab is pushed (or dropped) below.
             self.recovery.unplaced = unplaced;
-            let Some(config) = config else {
+            let started: HashMap<PaneId, PaneId> =
+                made.iter().map(|(old, pane)| (*old, pane.id)).collect();
+            let Some(page) = session_state::restored_page(&saved.page, &started) else {
                 continue;
             };
-            let Some(mut panes) = pages::Panes::from_configuration(config, &|pane: &Pane| pane.id)
-            else {
+            let contents = made.into_values().map(|pane| (pane.id, pane)).collect();
+            let Some(panes) = pages::Panes::from_valid_page(page, contents) else {
                 continue;
             };
-            // Shells that failed to start shift the leaves; map the saved focus through them.
-            let focus = panes
-                .order()
-                .get(session_state::restored_focus(&origins, saved.focus))
-                .copied();
-            let Some(focus) = focus else {
-                continue;
-            };
-            panes.set_focus(focus);
             if index == snapshot.active {
                 self.w.active = self.w.tabs.len();
             }
@@ -2348,7 +2343,7 @@ impl App {
 
     /// What the session keeps of `tab`.
     fn tab_snap(tab: &Tab) -> session_state::TabSnap {
-        use session_state::{GroupSnap, Layout, PaneSnap, TabSnap};
+        use session_state::{GroupSnap, PaneSnap, TabSnap};
         let leaf = |handle| {
             tab.panes
                 .get(handle)
@@ -2356,20 +2351,16 @@ impl App {
         };
         // Tunnel consoles are never kept (a tab never holds only those).
         let console = |handle| tab.panes.get(handle).is_some_and(Pane::is_tunnel);
-        let layout = Layout::from_node_except(tab.panes.layout(), &console, &leaf)
-            .unwrap_or_else(|| Layout::from_node(tab.panes.layout(), &leaf));
-        let focus = session_state::leaf_handles(tab.panes.layout())
-            .into_iter()
-            .filter(|handle| !console(*handle))
-            .position(|h| h == tab.focus());
+        let page = session_state::snapshot_page(tab.panes.page(), &console, &leaf)
+            .or_else(|| session_state::snapshot_page(tab.panes.page(), &|_| false, &leaf))
+            .unwrap_or_else(|| TabSnap::single(&PaneSnap::default()));
         let group = tab
             .group
             .as_ref()
             .map(|tag| GroupSnap::new(tag.id, &tag.name));
         TabSnap {
             title: tab.title.clone(),
-            focus: focus.unwrap_or(0),
-            layout,
+            page,
             group,
             options: tab.options(),
         }
@@ -15551,7 +15542,8 @@ mod tests {
 
     #[test]
     fn restore_rebuilds_tabs_layout_ratios_and_directories() {
-        use session_state::{Layout, Snapshot, SplitAxis, TabSnap};
+        use session_state::testing::{Layout, SplitAxis};
+        use session_state::{Snapshot, TabSnap};
         let dir = state_dir("restore");
         let file = dir.join("patina").join("session.json");
         let pane = |cwd: &str| Layout::Pane {
@@ -15583,15 +15575,13 @@ mod tests {
                     options: session_state::TabOptions::default(),
                     title: None,
                     group: None,
-                    focus: 1,
-                    layout: nested.clone(),
+                    page: crate::session_state::testing::page(nested.clone(), 1),
                 },
                 TabSnap {
                     options: session_state::TabOptions::default(),
                     title: None,
                     group: None,
-                    focus: 0,
-                    layout: pane("/usr"),
+                    page: crate::session_state::testing::page(pane("/usr"), 0),
                 },
             ],
         };
@@ -15603,22 +15593,8 @@ mod tests {
         assert_eq!(app.w.tabs[0].panes.len(), 3);
         assert_eq!(app.w.tabs[1].panes.len(), 1);
         // Ratios and nesting survive.
-        let rebuilt = Layout::from_node(app.w.tabs[0].panes.layout(), &|_| {
-            session_state::PaneSnap::default()
-        });
-        let mut next = 0u64;
-        let reference = pages::Panes::from_configuration(
-            nested
-                .to_configuration(&mut |_| {
-                    next += 1;
-                    Some(next)
-                })
-                .unwrap(),
-            &|id: &u64| *id,
-        )
-        .unwrap();
-        let blank = Layout::from_node(reference.layout(), &|_| session_state::PaneSnap::default());
-        assert_eq!(rebuilt, blank);
+        let rebuilt = Layout::of(app.w.tabs[0].panes.layout());
+        assert!(rebuilt.same_shape(&nested), "{rebuilt:?} vs {nested:?}");
         // The focused pane is the second leaf; directories are restored, a vanished one becomes home.
         let handles = session_state::leaf_handles(app.w.tabs[0].panes.layout());
         assert_eq!(app.w.tabs[0].focus(), handles[1]);
@@ -16752,10 +16728,12 @@ mod tests {
     }
 
     /// Number of host launches saved in `layout`.
-    fn saved_launches(layout: &session_state::Layout) -> usize {
+    fn saved_launches(layout: &session_state::testing::Layout) -> usize {
         match layout {
-            session_state::Layout::Pane { launch, .. } => usize::from(launch.is_some()),
-            session_state::Layout::Split { a, b, .. } => saved_launches(a) + saved_launches(b),
+            session_state::testing::Layout::Pane { launch, .. } => usize::from(launch.is_some()),
+            session_state::testing::Layout::Split { a, b, .. } => {
+                saved_launches(a) + saved_launches(b)
+            }
         }
     }
 
@@ -16792,7 +16770,7 @@ mod tests {
         let launches: usize = snapshot
             .tabs
             .iter()
-            .map(|tab| saved_launches(&tab.layout))
+            .map(|tab| saved_launches(&session_state::testing::tree(tab)))
             .sum();
         assert_eq!(launches, 4, "the shell beside web01 is no host pane");
         let group = snapshot.tabs[1].group.clone().unwrap();
@@ -17080,10 +17058,7 @@ mod tests {
         app.split_focused(Axis::Vertical);
         let _ = app.update(Message::Housekeeping);
         let saved = session_state::load(&file).unwrap();
-        assert_eq!(
-            (saved.tabs.len(), saved.tabs[0].layout.leaf_count()),
-            (1, 2)
-        );
+        assert_eq!((saved.tabs.len(), saved.tabs[0].leaf_count()), (1, 2));
 
         // Structural change plus window close request: written before exiting.
         app.new_tab();
@@ -20912,8 +20887,8 @@ mod tests {
         app.settings.profiles.list.push(work);
         app.new_tab_with(Some("Work"));
         let snapshot = app.snapshot();
-        let leaf = |tab: &session_state::TabSnap| match &tab.layout {
-            session_state::Layout::Pane { profile, .. } => profile.clone(),
+        let leaf = |tab: &session_state::TabSnap| match &session_state::testing::tree(tab) {
+            session_state::testing::Layout::Pane { profile, .. } => profile.clone(),
             _ => panic!("one pane"),
         };
         assert_eq!(leaf(&snapshot.tabs[0]), Some("Default".to_owned()));
@@ -22327,16 +22302,18 @@ mod tests {
                         name: Some((*tab).to_owned()),
                         ..session_state::TabOptions::default()
                     },
-                    focus: 0,
-                    tree: session_state::Layout::Pane {
-                        cwd: Some(cwd.to_owned()),
-                        name: None,
-                        launch: None,
-                        excluded: false,
-                        profile: None,
-                        agent: None,
-                        plugin_view: None,
-                    },
+                    page: crate::session_state::testing::page(
+                        session_state::testing::Layout::Pane {
+                            cwd: Some(cwd.to_owned()),
+                            name: None,
+                            launch: None,
+                            excluded: false,
+                            profile: None,
+                            agent: None,
+                            plugin_view: None,
+                        },
+                        0,
+                    ),
                 })
                 .collect(),
         }
@@ -22352,11 +22329,12 @@ mod tests {
         let cwd = dir.to_str().unwrap().to_owned();
         let mut app = app_with_config(&dir);
         let mut ops = layout_of("Ops", &cwd, &["api"]);
-        ops.tabs[0].tree = session_state::Layout::Split {
-            axis: session_state::SplitAxis::Vertical,
+        let first = session_state::testing::Layout::of(&ops.tabs[0].page.root);
+        let tree = session_state::testing::Layout::Split {
+            axis: session_state::testing::SplitAxis::Vertical,
             ratio: 0.3,
-            a: Box::new(ops.tabs[0].tree.clone()),
-            b: Box::new(session_state::Layout::Pane {
+            a: Box::new(first),
+            b: Box::new(session_state::testing::Layout::Pane {
                 cwd: None,
                 name: Some("web".into()),
                 launch: session_state::LaunchSnap::new("web01", Some("admin"), hosts::Connect::Ssh),
@@ -22366,7 +22344,7 @@ mod tests {
                 plugin_view: None,
             }),
         };
-        ops.tabs[0].focus = 1;
+        ops.tabs[0].page = session_state::testing::page(tree, 1);
         let mut changed = app.settings.clone();
         changed.layouts.list.push(ops.clone());
         let _ = app.update(Message::settings_changed(changed));
@@ -22532,16 +22510,18 @@ mod tests {
             0,
             vec![session_state::TabSnap {
                 title: None,
-                focus: 0,
-                layout: session_state::Layout::Pane {
-                    cwd: Some(cwd.clone()),
-                    name: None,
-                    launch: None,
-                    excluded: false,
-                    profile: None,
-                    agent: None,
-                    plugin_view: None,
-                },
+                page: crate::session_state::testing::page(
+                    session_state::testing::Layout::Pane {
+                        cwd: Some(cwd.clone()),
+                        name: None,
+                        launch: None,
+                        excluded: false,
+                        profile: None,
+                        agent: None,
+                        plugin_view: None,
+                    },
+                    0,
+                ),
                 group: None,
                 options: session_state::TabOptions {
                     name: Some("Rest".into()),
@@ -22645,16 +22625,18 @@ mod tests {
             0,
             vec![session_state::TabSnap {
                 title: None,
-                focus: 0,
-                layout: session_state::Layout::Pane {
-                    cwd: Some(cwd.clone()),
-                    name: None,
-                    launch: None,
-                    excluded: false,
-                    profile: None,
-                    agent: None,
-                    plugin_view: None,
-                },
+                page: crate::session_state::testing::page(
+                    session_state::testing::Layout::Pane {
+                        cwd: Some(cwd.clone()),
+                        name: None,
+                        launch: None,
+                        excluded: false,
+                        profile: None,
+                        agent: None,
+                        plugin_view: None,
+                    },
+                    0,
+                ),
                 group: None,
                 options: session_state::TabOptions {
                     name: Some("Rest".into()),

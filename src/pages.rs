@@ -109,7 +109,10 @@ impl<T> Panes<T> {
     }
 
     /// The page: the tree, the focus, the zoom.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "read by the session code of the next step")
+    )]
     pub fn page(&self) -> &Page {
         &self.page
     }
@@ -362,7 +365,10 @@ impl<T> Panes<T> {
     }
 
     /// Gives every part of every split the same share (the shell widgets' "equalize").
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "used by the shell widgets (stage 2)")
+    )]
     pub fn equalize(&mut self) {
         self.page.equalize();
         self.sync_ratios();
@@ -427,6 +433,15 @@ impl<T> Panes<T> {
                 }
             }
         }
+    }
+}
+
+/// Visits every leaf of a tree (also the hidden ones of a stack).
+pub fn map_leaves(node: &mut Node, f: &mut dyn FnMut(&mut Leaf)) {
+    match node {
+        Node::Leaf(l) => f(l),
+        Node::Split { parts, .. } => parts.iter_mut().for_each(|p| map_leaves(&mut p.node, f)),
+        Node::Stack { items, .. } => items.iter_mut().for_each(|n| map_leaves(n, f)),
     }
 }
 

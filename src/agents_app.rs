@@ -714,14 +714,18 @@ mod tests {
         let id = app.focused().id;
         app.any_pane_mut(id).unwrap().agent.tracker = Some(Tracker::new(claude(), Instant::now()));
         let snapshot = app.snapshot();
-        let crate::session_state::Layout::Pane { agent, .. } = &snapshot.tabs[0].layout else {
+        let crate::session_state::testing::Layout::Pane { agent, .. } =
+            &crate::session_state::testing::tree(&snapshot.tabs[0])
+        else {
             panic!("one pane");
         };
         assert_eq!(agent.as_deref(), Some("claude"));
         // Without an agent: nothing.
         app.any_pane_mut(id).unwrap().agent.forget();
         let snapshot = app.snapshot();
-        let crate::session_state::Layout::Pane { agent, .. } = &snapshot.tabs[0].layout else {
+        let crate::session_state::testing::Layout::Pane { agent, .. } =
+            &crate::session_state::testing::tree(&snapshot.tabs[0])
+        else {
             panic!("one pane");
         };
         assert_eq!(*agent, None);
