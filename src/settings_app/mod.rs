@@ -5,14 +5,20 @@
 
 mod bridge;
 pub mod file;
+mod hooks;
+pub mod items;
+pub mod page;
 mod rights;
 mod schema;
+pub mod search;
 mod table;
+pub mod terms;
 mod titles;
 
-pub use bridge::{apply, is_plain, plain_values};
-pub use schema::core_schema;
-pub use titles::{Catalog, SearchTitles};
+#[cfg(test)]
+pub use bridge::apply;
+pub use schema::{core_schema, is_core_section};
+pub use titles::Catalog;
 
 #[cfg(test)]
 mod tests;

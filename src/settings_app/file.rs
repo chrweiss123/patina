@@ -40,19 +40,23 @@ pub fn read(path: &Path) -> Option<Read_> {
         return Some(Read_::Unusable(unusable(&e.to_string())));
     }
     if bytes.len() > MAX_INPUT {
-        return Some(Read_::Unusable(tr(
-            "The settings file is too large and was ignored.",
-        )
-        .to_owned()));
+        return Some(Read_::Unusable(
+            tr("The settings file is too large and was ignored.").to_owned(),
+        ));
     }
     Some(match String::from_utf8(bytes) {
         Ok(text) => Read_::Text(text),
-        Err(_) => Read_::Unusable(tr("The settings file is not valid UTF-8 text and was ignored.").to_owned()),
+        Err(_) => Read_::Unusable(
+            tr("The settings file is not valid UTF-8 text and was ignored.").to_owned(),
+        ),
     })
 }
 
 fn unusable(why: &str) -> String {
-    fill(tr("The settings file could not be read: {error}"), &[("error", why)])
+    fill(
+        tr("The settings file could not be read: {error}"),
+        &[("error", why)],
+    )
 }
 
 /// `report` with the values of the file over it. A value the file has but the schema refuses
@@ -69,7 +73,9 @@ pub fn overlay(mut report: LoadReport, current: &Settings, own: Read_) -> LoadRe
     let (store, issues) = Store::from_toml(&schema, &text);
     // Nothing but garbage: the settings stay as they are, like a config file nobody can read.
     if !issues.is_empty()
-        && issues.iter().all(|i| matches!(i.kind, IssueKind::Syntax(_)))
+        && issues
+            .iter()
+            .all(|i| matches!(i.kind, IssueKind::Syntax(_)))
         && store.to_toml().trim().is_empty()
     {
         report.notices.push(
@@ -121,7 +127,12 @@ fn notices(issues: &[Issue]) -> Vec<String> {
     let mut out: Vec<String> = shown
         .iter()
         .take(MAX_NOTICES)
-        .map(|i| fill(tr("The settings file: {problem}"), &[("problem", &i.to_string())]))
+        .map(|i| {
+            fill(
+                tr("The settings file: {problem}"),
+                &[("problem", &i.to_string())],
+            )
+        })
         .collect();
     if shown.len() > MAX_NOTICES {
         out.push(fill(
@@ -136,7 +147,8 @@ fn notices(issues: &[Issue]) -> Vec<String> {
 /// keys of `previous` (the file as it is) that the schema does not know.
 pub fn text_for(settings: &Settings, previous: Option<&str>) -> String {
     let schema = core_schema();
-    let mut store = previous.map_or_else(|| Store::new(&schema), |t| Store::from_toml(&schema, t).0);
+    let mut store =
+        previous.map_or_else(|| Store::new(&schema), |t| Store::from_toml(&schema, t).0);
     for (key, value) in bridge::plain_values(settings) {
         // A value the schema refuses cannot come from the settings (the bounds are tested); keep
         // the one in the file then.

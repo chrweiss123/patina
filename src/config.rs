@@ -4283,7 +4283,9 @@ fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
 /// Atomic write of the settings: see `write_atomic`. Does not look at what it replaces.
 #[cfg(test)]
 pub fn save_to(path: &Path, settings: &Settings) -> io::Result<()> {
-    write_atomic(path, |file| file.write_all(config_text(settings).as_bytes()))?;
+    write_atomic(path, |file| {
+        file.write_all(config_text(settings).as_bytes())
+    })?;
     crate::settings_app::file::write(path, settings)
 }
 

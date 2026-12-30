@@ -17,8 +17,6 @@ pub(super) enum K {
     Float(f64, f64, f64),
     /// Free text (one line).
     Text,
-    /// Several lines of text.
-    Area,
     Path,
     /// `(stored value, English title)`.
     Choice(&'static [(&'static str, &'static str)]),
@@ -115,35 +113,141 @@ pub(super) struct SectionDef {
 
 /// The owners are the module ids of the built-in features (`core` stays always on).
 pub(super) const SECTIONS: &[SectionDef] = &[
-    SectionDef { id: "general", owner: "core", title: "General", order: 10 },
-    SectionDef { id: "appearance", owner: "core", title: "Appearance", order: 20 },
-    SectionDef { id: "terminal", owner: "core", title: "Terminal", order: 30 },
-    SectionDef { id: "editor", owner: "core", title: "Input editor", order: 31 },
-    SectionDef { id: "notifications", owner: "core", title: "Notifications", order: 32 },
-    SectionDef { id: "agents", owner: "agents", title: "Coding agents", order: 33 },
-    SectionDef { id: "clipboard", owner: "clipboard", title: "Clipboard history", order: 34 },
-    SectionDef { id: "files", owner: "files", title: "File browser", order: 35 },
-    SectionDef { id: "blocks", owner: "blocks", title: "Command blocks", order: 36 },
-    SectionDef { id: "soc", owner: "soc", title: "SOC tools", order: 37 },
-    SectionDef { id: "case", owner: "case", title: "Evidence log", order: 38 },
-    SectionDef { id: "meter", owner: "core", title: "Performance meter", order: 40 },
-    SectionDef { id: "hosts", owner: "core", title: "Hosts", order: 50 },
-    SectionDef { id: "checks", owner: "checks", title: "Connection checks", order: 51 },
-    SectionDef { id: "broadcast", owner: "broadcast", title: "Broadcast", order: 52 },
-    SectionDef { id: "relay", owner: "relay", title: "Remote access", order: 60 },
-    SectionDef { id: "presentation", owner: "presentation", title: "Presentation mode", order: 70 },
-    SectionDef { id: "secrets", owner: "secrets", title: "Secrets", order: 71 },
-    SectionDef { id: "extras", owner: "core", title: "Extras", order: 80 },
-    SectionDef { id: "ai", owner: "ai", title: "AI assistant", order: 90 },
-    SectionDef { id: "plugins", owner: "core", title: "Plugins", order: 91 },
-    SectionDef { id: "system", owner: "core", title: "System", order: 100 },
+    SectionDef {
+        id: "general",
+        owner: "core",
+        title: "General",
+        order: 10,
+    },
+    SectionDef {
+        id: "appearance",
+        owner: "core",
+        title: "Appearance",
+        order: 20,
+    },
+    SectionDef {
+        id: "terminal",
+        owner: "core",
+        title: "Terminal",
+        order: 30,
+    },
+    SectionDef {
+        id: "editor",
+        owner: "core",
+        title: "Input editor",
+        order: 31,
+    },
+    SectionDef {
+        id: "notifications",
+        owner: "core",
+        title: "Notifications",
+        order: 32,
+    },
+    SectionDef {
+        id: "agents",
+        owner: "agents",
+        title: "Coding agents",
+        order: 33,
+    },
+    SectionDef {
+        id: "clipboard",
+        owner: "clipboard",
+        title: "Clipboard history",
+        order: 34,
+    },
+    SectionDef {
+        id: "files",
+        owner: "files",
+        title: "File browser",
+        order: 35,
+    },
+    SectionDef {
+        id: "blocks",
+        owner: "blocks",
+        title: "Command blocks",
+        order: 36,
+    },
+    SectionDef {
+        id: "soc",
+        owner: "soc",
+        title: "SOC tools",
+        order: 37,
+    },
+    SectionDef {
+        id: "case",
+        owner: "case",
+        title: "Evidence log",
+        order: 38,
+    },
+    SectionDef {
+        id: "meter",
+        owner: "core",
+        title: "Performance meter",
+        order: 40,
+    },
+    SectionDef {
+        id: "hosts",
+        owner: "core",
+        title: "Hosts",
+        order: 50,
+    },
+    SectionDef {
+        id: "checks",
+        owner: "checks",
+        title: "Connection checks",
+        order: 51,
+    },
+    SectionDef {
+        id: "broadcast",
+        owner: "broadcast",
+        title: "Broadcast",
+        order: 52,
+    },
+    SectionDef {
+        id: "relay",
+        owner: "relay",
+        title: "Remote access",
+        order: 60,
+    },
+    SectionDef {
+        id: "presentation",
+        owner: "presentation",
+        title: "Presentation mode",
+        order: 70,
+    },
+    SectionDef {
+        id: "secrets",
+        owner: "secrets",
+        title: "Secrets",
+        order: 71,
+    },
+    SectionDef {
+        id: "extras",
+        owner: "core",
+        title: "Extras",
+        order: 80,
+    },
+    SectionDef {
+        id: "ai",
+        owner: "ai",
+        title: "AI assistant",
+        order: 90,
+    },
+    SectionDef {
+        id: "plugins",
+        owner: "core",
+        title: "Plugins",
+        order: 91,
+    },
+    SectionDef {
+        id: "system",
+        owner: "core",
+        title: "System",
+        order: 100,
+    },
 ];
 
-const LANGUAGES: &[(&str, &str)] = &[
-    ("auto", "Automatic"),
-    ("en", "English"),
-    ("de", "Deutsch"),
-];
+const LANGUAGES: &[(&str, &str)] = &[("auto", "Automatic"), ("en", "English"), ("de", "Deutsch")];
 const LEVELS: &[(&str, &str)] = &[
     ("error", "Error"),
     ("warn", "Warn"),
@@ -213,31 +317,32 @@ use Category as C;
 /// All plain settings, in the order of their pages.
 pub(super) const ROWS: &[Row] = &[
     // General
-    row("general.language", "general", C::General, "Language")
+    row("general.language", "general", C::General, "Language").words("english deutsch sprache")
         .kind(K::Choice(LANGUAGES))
-        .words("sprache"),
-    row("general.check_updates", "general", C::General, "Check for updates automatically")
+        ,
+    row("general.check_updates", "general", C::General, "Check for updates automatically").words("update version")
         .lock("settings.pin.check-updates"),
-    row("general.restore_session", "general", C::General, "Restore session at startup")
+    row("general.restore_session", "general", C::General, "Restore session at startup").words("session sitzung")
         .help("Reopens tabs, splits, folders and pane names."),
-    row("general.persistent_sessions", "general", C::General, "Keep shells running in the background")
+    row("general.persistent_sessions", "general", C::General, "Keep shells running in the background").words("persistent session background detach tmux hintergrund sitzung")
         .lock("settings.pin.persistent-sessions")
         .help("When you close Patina, it asks whether your shells and ssh connections keep running. The next start brings them back with their tabs and output. Applies to shells opened from now on."),
-    row("general.animations", "general", C::General, "Animations"),
+    row("general.animations", "general", C::General, "Animations").words("motion bewegung"),
     row("dropdown.height", "general", C::General, "Height")
         .kind(K::Int(10, 100, 10))
         .group("Dropdown window"),
     row("dropdown.width", "general", C::General, "Width")
         .kind(K::Int(20, 100, 10))
         .group("Dropdown window"),
-    row("dropdown.screen", "general", C::General, "Screen")
+    row("dropdown.screen", "general", C::General, "Screen").words("monitor bildschirm")
         .kind(K::Choice(SCREENS))
-        .group("Dropdown window"),
+        .group("Dropdown window")
+        .help("Follow: the screen of the last Patina window."),
     row("dropdown.always_on_top", "general", C::General, "Always on top").group("Dropdown window"),
     row("dropdown.hide_on_unfocus", "general", C::General, "Hide when another app is focused")
         .group("Dropdown window"),
     // Start (page Layouts)
-    row("general.on_start", "general", C::Layouts, "On start")
+    row("general.on_start", "general", C::Layouts, "On start").words("start layout")
         .kind(K::Choice(ON_START))
         .group("When Patina starts")
         .help("Start layout: only the start layout. Both: the start layout, then the other tabs of the last session. Starting Patina again while it runs opens one new window with a fresh tab."),
@@ -248,42 +353,42 @@ pub(super) const ROWS: &[Row] = &[
         .kind(K::Float(8.0, 32.0, 1.0))
         .group("Font")
         .help("The same value as zoom (Ctrl+Plus / Ctrl+Minus)."),
-    row("appearance.ligatures", "appearance", C::Appearance, "Ligatures")
+    row("appearance.ligatures", "appearance", C::Appearance, "Ligatures").words("ligature ligaturen fira code")
         .group("Font")
         .help("Draws combinations such as => and == as one symbol when the font has them (JetBrains Mono does). The cursor and selections still work per character."),
     row("appearance.ui_scale", "appearance", C::Appearance, "Interface size")
         .kind(K::Int(70, 200, 5))
         .help("Scales bars, buttons and dialogs. The terminal text keeps its own size."),
-    row("appearance.background_opacity", "appearance", C::Appearance, "Background opacity")
+    row("appearance.background_opacity", "appearance", C::Appearance, "Background opacity").words("transparent")
         .kind(K::Int(30, 100, 5))
         .group("Transparency")
         .help("Below 100 % the desktop shows through the terminal area; tabs, bars and menus stay opaque. Light schemes stay more readable with a higher opacity."),
-    row("appearance.blur", "appearance", C::Appearance, "Blur behind the terminal")
+    row("appearance.blur", "appearance", C::Appearance, "Blur behind the terminal").words("kde wayland")
         .group("Transparency")
         .adv(),
     // Terminal
-    row("terminal.cursor_shape", "terminal", C::Terminal, "Cursor shape")
+    row("terminal.cursor_shape", "terminal", C::Terminal, "Cursor shape").words("block beam underline")
         .kind(K::Choice(CURSORS))
         .group("Cursor"),
     row("terminal.cursor_blink", "terminal", C::Terminal, "Cursor blink").group("Cursor"),
-    row("terminal.scrollback_lines", "terminal", C::Terminal, "Scrollback lines")
+    row("terminal.scrollback_lines", "terminal", C::Terminal, "Scrollback lines").words("history verlauf")
         .kind(K::Int(0, 100_000, 1000))
         .group("Scrollback and selection"),
-    row("terminal.copy_on_select", "terminal", C::Terminal, "Copy on select")
+    row("terminal.copy_on_select", "terminal", C::Terminal, "Copy on select").words("clipboard zwischenablage")
         .group("Scrollback and selection")
         .help("Also copy to the clipboard when text is selected (the primary selection is always set)."),
-    row("terminal.link_modifier", "terminal", C::Terminal, "Open links with")
+    row("terminal.link_modifier", "terminal", C::Terminal, "Open links with").words("url link hyperlink ctrl browser")
         .kind(K::Choice(LINKS))
         .group("Scrollback and selection")
         .help("Web, mail, file and program links in the terminal. Off: a click only selects; the context menu still offers \u{201c}Open link\u{201d}."),
-    row("terminal.images", "terminal", C::Terminal, "Show images in the terminal (kitty graphics, Sixel)")
+    row("terminal.images", "terminal", C::Terminal, "Show images in the terminal (kitty graphics, Sixel)").words("sixel kitty bilder")
         .group("Images")
         .help("Only direct transfer; files and shared memory are refused. Limits: 4096×4096-pixel images (16 MP), 128 MiB per pane."),
     row("terminal.images_ssh", "terminal", C::Terminal, "Also in ssh panes")
         .group("Images")
         .when("setting.terminal.images")
         .help("Panes of a host and panes with ssh or tsh in the foreground. Output from other machines is trusted less, so this is off unless you turn it on."),
-    row("shell.integration", "terminal", C::Terminal, "Shell integration")
+    row("shell.integration", "terminal", C::Terminal, "Shell integration").words("osc 133 prompt blocks")
         .group("Shell")
         .adv()
         .restart()
@@ -292,22 +397,52 @@ pub(super) const ROWS: &[Row] = &[
         .group("Shell")
         .adv()
         .help("Colours user@host in the prompt in bold (verdigris; copper for root, red on live hosts) and shows it in the pane's header row. A colour hint only: output can never trigger anything, and the confirmation before dangerous commands applies only to panes opened as live hosts. Without the shell integration (ssh, other shells) it also estimates where commands start and end; such blocks are marked as estimated."),
-    row("terminal.git_info", "terminal", C::Terminal, "Git info in the pane header")
+    row("terminal.git_info", "terminal", C::Terminal, "Git info in the pane header").words("git branch zweig commit")
         .group("Shell")
         .adv()
         .help("Shows branch, changed files, ahead/behind and the last commit of the folder a local pane is in. Patina only runs read-only git commands on this computer (never fetch, pull or push) and never looks at panes of hosts."),
-    row("terminal.kitty_keyboard", "terminal", C::Terminal, "Kitty keyboard protocol")
+    row("terminal.kitty_keyboard", "terminal", C::Terminal, "Kitty keyboard protocol").words("csi u kitty tastatur")
         .group("Keyboard")
         .adv()
         .help("Programs that ask for it (such as Neovim, Helix or fish 4) get every key with its modifiers unambiguously. Off: all programs get the classic xterm keys. Patina's shortcuts are not affected."),
+    row("terminal.log_highlight", "soc", C::Terminal, "Highlight log output").words("ioc ip hash log analyse")
+        .group("Log highlighting")
+        .help("Colours IP addresses, hashes, URLs, timestamps and error words in the terminal, and entries of your IOC lists in a strong style. A click on a coloured text copies it. A profile can switch it on or off for its own panes (log_highlight)."),
+    row("terminal.time_hover", "soc", C::Terminal, "Timestamps in UTC and local time").words("utc zeitzone time zone epoch unix syslog zeitstempel")
+        .group("Log highlighting")
+        .help("The pointer over a timestamp in the output (ISO 8601, syslog, web server logs, Unix time in seconds or milliseconds) shows it in UTC and in local time. A time without a zone is taken as local time and marked so."),
+    row("terminal.ioc_files", "soc", C::Terminal, "IOC lists")
+        .kind(K::Paths)
+        .group("Log highlighting")
+        .adv(),
+    // Notifications
+    row("notifications.enabled", "notifications", C::Terminal, "Notify when long commands finish").words("notify benachrichtigung")
+        .group("Notifications")
+        .help("Shows a short notice with the exit code and marks the tab when a command ends where you cannot see it (another tab or window, a maximised pane, the hidden dropdown); a click on the notice shows the pane. Commands are recognised by the shell integration, or by a prompt with user@host coming back."),
+    row("notifications.finished_after_secs", "notifications", C::Terminal, "Only for commands that ran at least").words("delay seconds sekunden")
+        .kind(K::Int(1, 3600, 5))
+        .when("setting.notifications.enabled")
+        .group("Notifications")
+        .adv(),
+    row("notifications.desktop", "notifications", C::Terminal, "Desktop notifications")
+        .group("Notifications")
+        .help("Off by default. Sent with notify-send, also while the window is in the background: program name, exit code and duration, nothing else. Only for local panes with the shell integration."),
+    row("notifications.agents", "agents", C::Terminal, "Watch coding agents").words("agent claude codex aider ki resume")
+        .group("Notifications")
+        .help("Marks the tab and shows a notice when a coding agent (claude, codex, aider, …) in a pane waits for your input, and after a restart offers to resume it. Your desktop notifications setting applies."),
+    row("notifications.agent_quiet_secs", "agents", C::Terminal, "Also count silence as waiting after").words("agent quiet silence stille timeout")
+        .kind(K::Int(0, 3600, 10))
+        .when("setting.notifications.agents")
+        .group("Notifications")
+        .help("A question or approval prompt at the bottom of the agent's screen is the main sign that it waits. Silence alone counts only after this time; Off: never."),
     // Input editor
-    row("editor.enabled", "editor", C::Terminal, "Use the input editor in new panes")
+    row("editor.enabled", "editor", C::Terminal, "Use the input editor in new panes").words("editor ctrl+shift+j")
         .group("Input editor")
         .help("A text field under the terminal for the command line: mouse, selection, several lines (Shift+Enter), suggestions. Active only while the shell waits at a recognised prompt, never in full-screen programs or at password prompts."),
-    row("editor.suggestions", "editor", C::Terminal, "Show suggestions while typing")
+    row("editor.suggestions", "editor", C::Terminal, "Show suggestions while typing").words("suggestion autocomplete vorschlag")
         .group("Input editor")
         .help("The newest matching command of this host, or a snippet, appears grey after the cursor; Tab or → takes it. Ctrl+R lists all suggestions."),
-    row("editor.history", "editor", C::Terminal, "Input history")
+    row("editor.history", "editor", C::Terminal, "Input history").words("history verlauf")
         .kind(K::Choice(HISTORY))
         .lock("settings.pin.editor-history")
         .group("Input editor"),
@@ -315,88 +450,58 @@ pub(super) const ROWS: &[Row] = &[
         .kind(K::Int(10, 10_000, 100))
         .when("setting.editor.history != \"off\"")
         .group("Input editor"),
-    // Notifications
-    row("notifications.enabled", "notifications", C::Terminal, "Notify when long commands finish")
-        .group("Notifications")
-        .help("Shows a short notice with the exit code and marks the tab when a command ends where you cannot see it (another tab or window, a maximised pane, the hidden dropdown); a click on the notice shows the pane. Commands are recognised by the shell integration, or by a prompt with user@host coming back."),
-    row("notifications.finished_after_secs", "notifications", C::Terminal, "Only for commands that ran at least")
-        .kind(K::Int(1, 3600, 5))
-        .when("setting.notifications.enabled")
-        .group("Notifications")
-        .adv(),
-    row("notifications.desktop", "notifications", C::Terminal, "Desktop notifications")
-        .group("Notifications")
-        .help("Also shows the notices as notifications of the desktop."),
-    row("notifications.agents", "agents", C::Terminal, "Watch coding agents")
-        .group("Notifications")
-        .help("Marks the tab and shows a notice when a coding agent (claude, codex, aider, …) in a pane waits for your input, and after a restart offers to resume it. Your desktop notifications setting applies."),
-    row("notifications.agent_quiet_secs", "agents", C::Terminal, "Also count silence as waiting after")
-        .kind(K::Int(0, 3600, 10))
-        .when("setting.notifications.agents")
-        .group("Notifications")
-        .help("A question or approval prompt at the bottom of the agent's screen is the main sign that it waits. Silence alone counts only after this time; Off: never."),
     // Clipboard, files, blocks, SOC
-    row("terminal.clipboard_history_minutes", "clipboard", C::Terminal, "Clipboard history")
+    row("terminal.clipboard_history_minutes", "clipboard", C::Terminal, "Clipboard history").words("clipboard zwischenablage verlauf history")
         .kind(K::Int(0, 120, 5))
         .lock("settings.pin.clipboard-history")
         .group("Scrollback and selection")
         .help("Patina's own copies, kept only in memory for this long. Copies with a password or key are never kept."),
-    row("terminal.files_follow", "files", C::Terminal, "File browser follows the pane's folder")
+    row("terminal.files_follow", "files", C::Terminal, "File browser follows the pane's folder").words("osc 7 cwd folder ordner sftp dateibrowser")
         .group("Shell")
         .adv()
         .help("While the file browser is open, it shows the folder of the focused pane when that changes: the folder its shell reports (OSC 7) or, for a local shell, the one the system knows. A host's folder is only shown while the file browser is connected to that pane's host; it never connects by itself."),
-    row("terminal.log_highlight", "soc", C::Terminal, "Highlight log output")
-        .group("Log highlighting")
-        .help("Colours IP addresses, hashes, URLs, timestamps and error words in the terminal, and entries of your IOC lists in a strong style. A click on a coloured text copies it. A profile can switch it on or off for its own panes (log_highlight)."),
-    row("terminal.time_hover", "soc", C::Terminal, "Timestamps in UTC and local time")
-        .group("Log highlighting")
-        .help("The pointer over a timestamp in the output (ISO 8601, syslog, web server logs, Unix time in seconds or milliseconds) shows it in UTC and in local time. A time without a zone is taken as local time and marked so."),
-    row("terminal.ioc_files", "soc", C::Terminal, "IOC lists")
-        .kind(K::Paths)
-        .group("Log highlighting")
-        .adv(),
-    row("terminal.csv_formula_guard", "soc", C::Terminal, "Guard CSV copies against formulas")
+    row("terminal.csv_formula_guard", "soc", C::Terminal, "Guard CSV copies against formulas").words("csv table tabelle excel injection formel")
         .group("Shell")
         .adv()
         .help("The table view's Copy as CSV puts a ' before cells that start with =, +, -, @, a tab or a carriage return, so a spreadsheet shows them as text instead of running them as formulas. Plain numbers stay as they are."),
     // Evidence log
-    row("recording.folder", "case", C::Terminal, "Folder for evidence logs")
+    row("recording.folder", "case", C::Terminal, "Folder for evidence logs").words("recording aufzeichnung")
         .kind(K::Path)
         .group("Evidence log")
         .adv()
         .help("Where evidence logs are saved (readable only by you). Empty: the default shown in grey. The logs can contain sensitive data."),
-    row("recording.keep_days", "case", C::Terminal, "Delete evidence logs after")
+    row("recording.keep_days", "case", C::Terminal, "Delete evidence logs after").words("retention")
         .kind(K::Int(0, 3650, 1))
         .group("Evidence log")
         .adv()
         .help("Logs in the folder that were last written longer ago are deleted, at start and once a day. Only files Patina named, never running logs. Off: kept forever."),
-    row("recording.auto_hosts", "case", C::Terminal, "Start automatically for hosts")
+    row("recording.auto_hosts", "case", C::Terminal, "Start automatically for hosts").words("auto live")
         .kind(K::Text)
         .lock("settings.pin.recording")
         .group("Evidence log"),
-    row("recording.redact", "case", C::Terminal, "Redact by default")
+    row("recording.redact", "case", C::Terminal, "Redact by default").words("redact schwärzen token password passwort secret")
         .kind(K::Set(CATEGORIES))
         .group("Evidence log")
         .help("Ticked in the export and used by “Copy block as evidence”."),
-    row("recording.redact_patterns", "case", C::Terminal, "Own patterns")
+    row("recording.redact_patterns", "case", C::Terminal, "Own patterns").words("redact schwärzen regex muster")
         .kind(K::Texts)
         .group("Evidence log")
         .help("One regular expression per line (no look-around, no backreferences)."),
     // Performance meter (the page draws the sources itself; the keys live here)
-    row("meter.enabled", "meter", C::Meter, "Show the performance meter")
+    row("meter.enabled", "meter", C::Meter, "Show the performance meter").words("cpu ram load")
         .help("Values of this computer in the header bar, between search and broadcast. A click shows the last minutes and the busiest processes."),
-    row("meter.clock", "meter", C::Meter, "Clock").kind(K::Choice(CLOCKS)),
+    row("meter.clock", "meter", C::Meter, "Clock").kind(K::Choice(CLOCKS)).words("utc uhr"),
     row("meter.interval_ms", "meter", C::Meter, "Interval")
         .kind(K::Int(500, 60_000, 500))
         .adv()
         .help("How often the values are read (0.5 to 60 s)."),
     row("meter.items", "meter", C::Meter, "Shown values").kind(K::Texts),
-    row("meter.thresholds", "meter", C::Meter, "Thresholds").kind(K::Texts),
-    row("meter.vpn_interfaces", "meter", C::Meter, "VPN interfaces")
+    row("meter.thresholds", "meter", C::Meter, "Thresholds").kind(K::Texts).adv(),
+    row("meter.vpn_interfaces", "meter", C::Meter, "VPN interfaces").words("vpn anyconnect")
         .kind(K::Texts)
         .group("Sources")
         .adv(),
-    row("meter.vpn_by_type", "meter", C::Meter, "Detect tunnels by type")
+    row("meter.vpn_by_type", "meter", C::Meter, "Detect tunnels by type").words("wireguard tun")
         .group("Sources")
         .adv(),
     row("meter.vpn_names", "meter", C::Meter, "VPN names")
@@ -413,14 +518,14 @@ pub(super) const ROWS: &[Row] = &[
         .kind(K::Text)
         .group("Sources")
         .adv(),
-    row("meter.gpu_card", "meter", C::Meter, "Graphics card").kind(K::Text).group("Sources").adv(),
+    row("meter.gpu_card", "meter", C::Meter, "Graphics card").kind(K::Text).group("Sources").adv().words("gpu nvidia"),
     row("meter.hidden_plugins", "meter", C::Meter, "Plugin entries").kind(K::Texts).adv(),
     // Hosts
     row("hosts.per_tab", "hosts", C::Hosts, "Hosts per tab")
         .kind(K::Int(1, 64, 1))
         .group("Groups")
         .help("Larger groups are spread over several tabs."),
-    row("hosts.layout", "hosts", C::Hosts, "Layout")
+    row("hosts.layout", "hosts", C::Hosts, "Layout").words("grid")
         .kind(K::Choice(GROUP_LAYOUT))
         .group("Groups"),
     row("hosts.keep_ended_connections", "hosts", C::Hosts, "Keep panes open when a connection ends")
@@ -441,21 +546,20 @@ pub(super) const ROWS: &[Row] = &[
         .when("setting.hosts.share_connections")
         .group("Shared ssh connections"),
     row("hosts.ssh_config", "hosts", C::Hosts, "SSH config (~/.ssh/config)").group("Sources").adv(),
-    row("hosts.lists", "hosts", C::Hosts, "Host lists").group("Sources").adv(),
-    row("hosts.history", "hosts", C::Hosts, "History").group("Sources").adv(),
-    row("hosts.teleport", "hosts", C::Hosts, "Teleport (tsh)")
+    row("hosts.lists", "hosts", C::Hosts, "Host lists").group("Sources"),
+    row("hosts.history", "hosts", C::Hosts, "History").group("Sources"),
+    row("hosts.teleport", "hosts", C::Hosts, "Teleport (tsh)").words("tsh")
         .group("Sources")
         .adv()
         .help("Used only when tsh is installed and you are logged in."),
     row("hosts.auto_check", "checks", C::Hosts, "Check connections automatically")
-        .group("Connection checks")
-        .adv(),
+        .group("Connection checks"),
     // Broadcast
     row("broadcast.live_pattern", "broadcast", C::Hosts, "Live host pattern")
         .kind(K::Text)
         .group("Live hosts")
         .help("Comma-separated, e.g. -live-, *-prod-*"),
-    row("broadcast.confirm_commands", "broadcast", C::Hosts, "Commands that need confirmation on live hosts")
+    row("broadcast.confirm_commands", "broadcast", C::Hosts, "Commands that need confirmation on live hosts").words("confirm bestätigen rückfrage")
         .kind(K::Texts)
         .group("Live hosts")
         .help("One per line. Options may come in any order; sudo and the like are ignored."),
@@ -478,11 +582,11 @@ pub(super) const ROWS: &[Row] = &[
     row("sharing.guest_minutes", "relay", C::Remote, "Guests may watch for")
         .kind(K::Int(5, 480, 5))
         .group("Sharing"),
-    row("sharing.idle_minutes", "relay", C::Remote, "Guests stop watching after")
+    row("sharing.idle_minutes", "relay", C::Remote, "Guests stop watching after").words("idle leerlauf")
         .kind(K::Int(1, 240, 1))
         .group("Sharing"),
     // Privacy and secrets
-    row("presentation.mask", "presentation", C::Privacy, "Mask")
+    row("presentation.mask", "presentation", C::Privacy, "Mask").words("ip host user token password email")
         .kind(K::Set(CATEGORIES))
         .group("Presentation mode"),
     row("secrets.lock_after_minutes", "secrets", C::Secrets, "Lock the vault after")
@@ -500,7 +604,7 @@ pub(super) const ROWS: &[Row] = &[
     row("extras.clean_paste", "extras", C::Extras, "Clean up pasted text")
         .group("Copy and paste")
         .help("Typographic quotes, dashes, special spaces and invisible characters become plain ones before pasting; a short hint says how many."),
-    row("extras.putty_mode", "extras", C::Extras, "PuTTY mode")
+    row("extras.putty_mode", "extras", C::Extras, "PuTTY mode").words("putty right click")
         .group("Copy and paste")
         .help("Selecting copies to the clipboard at once, a right click pastes, Shift+right click opens the menu. Includes copy on select."),
     row("extras.ctrl_click_hosts", "extras", C::Extras, "Ctrl+click on host names")
@@ -516,13 +620,13 @@ pub(super) const ROWS: &[Row] = &[
         .kind(K::Int(10, 70, 10))
         .when("setting.extras.dim_inactive_panes")
         .group("Display and control"),
-    row("extras.block_timestamps", "blocks", C::Extras, "Start time at command blocks")
+    row("extras.block_timestamps", "blocks", C::Extras, "Start time at command blocks").words("timestamp zeitstempel")
         .group("Display and control")
         .help("Shows when each command started at the right end of its prompt line, in the time zone below (the same as the performance meter's clock). Needs the shell integration."),
     row("extras.tab_progress", "extras", C::Extras, "Progress in the tab")
         .group("Display and control")
         .help("Programs that report their progress (OSC 9;4) show it as a thin bar in their tab."),
-    row("extras.visual_bell", "extras", C::Extras, "Visual bell")
+    row("extras.visual_bell", "extras", C::Extras, "Visual bell").words("bell glocke")
         .group("Display and control")
         .help("The bell makes the pane light up briefly (at most once a second) and marks its tab while it is in the background. No sound."),
     row("extras.focus_follows_mouse", "extras", C::Extras, "Focus follows the mouse")
@@ -534,7 +638,7 @@ pub(super) const ROWS: &[Row] = &[
     row("extras.confirm_close_running", "extras", C::Extras, "Ask before closing running programs")
         .group("Display and control")
         .help("Closing a pane, tab or window asks first when a program other than the shell still runs there."),
-    row("extras.word_boundaries", "extras", C::Extras, "Word boundaries for double click")
+    row("extras.word_boundaries", "extras", C::Extras, "Word boundaries for double click").words("double click doppelklick select")
         .kind(K::Choice(WORDS))
         .group("Hosts and groups")
         .adv(),
@@ -544,10 +648,9 @@ pub(super) const ROWS: &[Row] = &[
         .group("Hosts and groups")
         .adv()
         .help("Space and tab always end a word."),
-    row("menu.hidden", "extras", C::Extras, "Hidden menu entries")
+    row("menu.hidden", "extras", C::Extras, "Context menu")
         .kind(K::Texts)
-        .group("Context menu")
-        .adv(),
+        .group("Context menu"),
     // AI
     row("search.enabled", "ai", C::Ai, "Use the semantic search")
         .when("ai.provider")
@@ -567,12 +670,11 @@ pub(super) const ROWS: &[Row] = &[
         .lock("settings.pin.plugins")
         .help("Plugins run in a sandbox and can only do what you allow."),
     // System
-    row("general.single_instance", "system", C::System, "One Patina for all windows")
+    row("general.single_instance", "system", C::System, "One Patina for all windows").words("single instance instanz")
         .restart()
         .help("Starting Patina again opens a window in the running one (patina --toggle always reaches the Patina with the dropdown window). Applies from the next start."),
-    row("general.log_level", "system", C::System, "Log level").kind(K::Choice(LEVELS)),
-    row("appearance.software_rendering", "system", C::System, "Software rendering")
+    row("general.log_level", "system", C::System, "Log level").kind(K::Choice(LEVELS)).words("debug log trace"),
+    row("appearance.software_rendering", "system", C::System, "Software rendering").words("gpu graphics driver wgpu grafik treiber")
         .restart()
-        .words("gpu graphics driver treiber")
         .help("Draws without the graphics card: slower, but works without a suitable graphics driver. Takes effect after a restart of Patina."),
 ];

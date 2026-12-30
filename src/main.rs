@@ -204,13 +204,12 @@ mod serial_port;
 mod session;
 mod session_state;
 mod settings_ai;
-mod settings_app;
 mod settings_ai_levels;
+mod settings_app;
 mod settings_conn;
 mod settings_editor;
 mod settings_extras;
 mod settings_hosts;
-mod settings_index;
 mod settings_keys;
 mod settings_layouts;
 mod settings_library;
@@ -4846,6 +4845,13 @@ impl App {
         if self.settings_dialog.is_none() {
             focus::clear(focus::Scope::Settings);
             let mut dialog = settings_ui::State::new();
+            // No module host is wired in yet: nothing beyond the core settings.
+            dialog.set_active(
+                &patina_docks::ActiveContributions::default(),
+                &[],
+                &self.settings,
+            );
+            dialog.settings_reloaded(&self.settings);
             dialog.selections.open(&self.selections.list);
             dialog.editor.file_left = self.editor_history.file_left();
             dialog.editor.show(self.editor_history.hosts());
@@ -4980,6 +4986,8 @@ impl App {
                 self.rules_page_refresh();
                 task
             }
+            // Settings of modules and plugins: nothing in the application reads them yet.
+            settings_ui::Outcome::Extra(_) => Task::none(),
             settings_ui::Outcome::Rules(request) => self.rules_request(request),
             settings_ui::Outcome::Plugins(request) => self.plugin_request(request),
             settings_ui::Outcome::Ai(request) => self.ai_settings_request(request),
@@ -13908,13 +13916,20 @@ mod tests {
         let set = |app: &mut App, change| {
             let _ = app.update(Message::Settings(settings_ui::Message::Set(change)));
         };
-        set(&mut app, settings_ui::Change::CheckUpdates(false));
-        set(&mut app, settings_ui::Change::RestoreSession(false));
-        set(&mut app, settings_ui::Change::CursorBlink(true));
-        set(&mut app, settings_ui::Change::CopyOnSelect(true));
-        set(
+        let item = |app: &mut App, key: &'static str, value: patina_settings::Value| {
+            let _ = app.update(Message::Settings(settings_ui::Message::Item(
+                settings_app::items::Msg::Set(key, value),
+            )));
+        };
+        use patina_settings::Value;
+        item(&mut app, "general.check_updates", Value::Bool(false));
+        item(&mut app, "general.restore_session", Value::Bool(false));
+        item(&mut app, "terminal.cursor_blink", Value::Bool(true));
+        item(&mut app, "terminal.copy_on_select", Value::Bool(true));
+        item(
             &mut app,
-            settings_ui::Change::CursorShape(config::CursorShapeSetting::Beam),
+            "terminal.cursor_shape",
+            Value::Text("beam".into()),
         );
         set(
             &mut app,
@@ -13932,15 +13947,9 @@ mod tests {
         let saved = config::load_from(&dir.join("patina").join("config.toml")).settings;
         assert_eq!(saved, app.settings);
         // Language applies at once.
-        set(
-            &mut app,
-            settings_ui::Change::Language(config::LanguageSetting::German),
-        );
+        item(&mut app, "general.language", Value::Text("de".into()));
         assert_eq!(i18n::language(), i18n::Lang::De);
-        set(
-            &mut app,
-            settings_ui::Change::Language(config::LanguageSetting::English),
-        );
+        item(&mut app, "general.language", Value::Text("en".into()));
         assert_eq!(i18n::language(), i18n::Lang::En);
         // Typed numbers: invalid input is not applied, valid input is.
         let input = |app: &mut App, message| {
@@ -13948,7 +13957,10 @@ mod tests {
         };
         input(
             &mut app,
-            settings_ui::Message::ScrollbackInput("abc".into()),
+            settings_ui::Message::Item(settings_app::items::Msg::Input(
+                "terminal.scrollback_lines",
+                "abc".into(),
+            )),
         );
         assert_eq!(
             app.settings.terminal.scrollback_lines,
@@ -13956,7 +13968,10 @@ mod tests {
         );
         input(
             &mut app,
-            settings_ui::Message::ScrollbackInput("100001".into()),
+            settings_ui::Message::Item(settings_app::items::Msg::Input(
+                "terminal.scrollback_lines",
+                "100001".into(),
+            )),
         );
         assert_eq!(
             app.settings.terminal.scrollback_lines,
@@ -13964,12 +13979,27 @@ mod tests {
         );
         input(
             &mut app,
-            settings_ui::Message::ScrollbackInput("2500".into()),
+            settings_ui::Message::Item(settings_app::items::Msg::Input(
+                "terminal.scrollback_lines",
+                "2500".into(),
+            )),
         );
         assert_eq!(app.settings.terminal.scrollback_lines, 2500);
-        input(&mut app, settings_ui::Message::FontSizeInput("40".into()));
+        input(
+            &mut app,
+            settings_ui::Message::Item(settings_app::items::Msg::Input(
+                "appearance.font_size",
+                "40".into(),
+            )),
+        );
         assert_eq!(app.settings.appearance.font_size, DEFAULT_FONT_SIZE);
-        input(&mut app, settings_ui::Message::FontSizeInput("18".into()));
+        input(
+            &mut app,
+            settings_ui::Message::Item(settings_app::items::Msg::Input(
+                "appearance.font_size",
+                "18".into(),
+            )),
+        );
         assert_eq!(app.settings.appearance.font_size, 18.0);
         assert_eq!(app.metrics.font_size, 18.0);
         // Zoom with the keys while the dialog is open: the field shows the new value.
@@ -13977,11 +14007,7 @@ mod tests {
         assert_eq!(app.settings.appearance.font_size, 19.0);
         let dialog = app.settings_dialog.as_ref().expect("still open");
         // Only the font size field gives up its text; other typed numbers stay.
-        assert_eq!(dialog.edits.font_size, None);
-        assert_eq!(
-            settings_pages::font_size_text(dialog.edits.font_size.as_deref(), 19.0),
-            "19"
-        );
+        assert!(!dialog.items.text.contains_key("appearance.font_size"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -18163,41 +18189,42 @@ mod tests {
             select_page(&mut app, category);
             let count = focus::slots(focus::Scope::Settings).len();
             for index in settings_ui::SIDEBAR_STOPS..count {
-                let Some(settings_ui::Message::Set(change)) =
+                let Some(message) =
                     focus::press::<settings_ui::Message>(focus::Scope::Settings, index)
                 else {
                     continue;
                 };
-                if !matches!(
-                    change,
-                    Change::CheckUpdates(_)
-                        | Change::RestoreSession(_)
-                        | Change::PersistentSessions(_)
-                        | Change::Animations(_)
-                        | Change::CopyOnSelect(_)
-                        | Change::HighlightUserHost(_)
-                        | Change::GitInfo(_)
-                        | Change::FilesFollow(_)
-                        | Change::CursorBlink(_)
-                        | Change::ShellIntegration(_)
-                        | Change::NotifyEnabled(_)
-                        | Change::NotifyDesktop(_)
-                        | Change::HostsSshConfig(_)
-                        | Change::HostsLists(_)
-                        | Change::HostsHistory(_)
-                        | Change::HostsTeleport(_)
-                        | Change::HostsKeepEnded(_)
-                        | Change::BroadcastGroupsDefault(_)
-                ) {
-                    continue;
-                }
+                // What the switch must do to the settings.
+                let expected: Box<dyn Fn(&config::Settings) -> config::Settings> = match message {
+                    settings_ui::Message::Item(settings_app::items::Msg::Set(
+                        key,
+                        patina_settings::Value::Bool(on),
+                    )) => Box::new(move |before| {
+                        settings_app::apply(before, [(key, &patina_settings::Value::Bool(on))])
+                    }),
+                    settings_ui::Message::Set(change) => {
+                        if !matches!(
+                            change,
+                            Change::HostsSshConfig(_)
+                                | Change::HostsLists(_)
+                                | Change::HostsHistory(_)
+                                | Change::HostsTeleport(_)
+                                | Change::HostsKeepEnded(_)
+                                | Change::BroadcastGroupsDefault(_)
+                        ) {
+                            continue;
+                        }
+                        Box::new(move |before| change.clone().applied_to(before))
+                    }
+                    _ => continue,
+                };
                 for key in [Named::Space, Named::Enter] {
                     let before = app.settings.clone();
                     focus_slot(&mut app, index);
                     dialog_key(&mut app, key, Modifiers::empty());
                     assert_eq!(
                         app.settings,
-                        change.clone().applied_to(&before),
+                        expected(&before),
                         "{category:?} slot {index} {key:?}"
                     );
                     assert_ne!(app.settings, before);
@@ -18209,8 +18236,7 @@ mod tests {
             }
         }
         assert_eq!(
-            flipped,
-            4 + 8 + 6,
+            flipped, 28,
             "every switch of the General, Terminal and Hosts pages"
         );
     }
@@ -18389,9 +18415,10 @@ mod tests {
             .find(|&i| {
                 matches!(
                     focus::press::<settings_ui::Message>(focus::Scope::Settings, i),
-                    Some(settings_ui::Message::Set(
-                        settings_ui::Change::CheckUpdates(_)
-                    ))
+                    Some(settings_ui::Message::Item(settings_app::items::Msg::Set(
+                        "general.check_updates",
+                        _
+                    )))
                 )
             })
             .unwrap();
@@ -18427,8 +18454,8 @@ mod tests {
     }
 
     fn type_ui_scale(app: &mut App, text: &str) {
-        let _ = app.update(Message::Settings(settings_ui::Message::UiScaleInput(
-            text.to_owned(),
+        let _ = app.update(Message::Settings(settings_ui::Message::Item(
+            settings_app::items::Msg::Input(settings_ui::UI_SCALE_FIELD, text.to_owned()),
         )));
     }
 
@@ -18439,7 +18466,13 @@ mod tests {
         // The field takes the Escape itself: it arrives as a captured key.
         let _ = app.update(Message::SearchKey(escape_event()));
         assert!(app.settings_dialog.is_some());
-        assert_eq!(app.settings_dialog.as_ref().unwrap().edits.ui_scale, None);
+        assert!(!app
+            .settings_dialog
+            .as_ref()
+            .unwrap()
+            .items
+            .text
+            .contains_key(settings_ui::UI_SCALE_FIELD));
         // The next Escape closes the dialog without applying the 80 %.
         escape(&mut app);
         assert!(app.settings_dialog.is_none());
@@ -18457,9 +18490,10 @@ mod tests {
             app.settings_dialog
                 .as_ref()
                 .unwrap()
-                .edits
-                .ui_scale
-                .as_deref(),
+                .items
+                .text
+                .get(settings_ui::UI_SCALE_FIELD)
+                .map(String::as_str),
             Some("150")
         );
         let _ = app.close_settings();
@@ -18670,7 +18704,8 @@ mod tests {
             .find(|&i| {
                 matches!(
                     focus::press::<settings_ui::Message>(focus::Scope::Settings, i),
-                    Some(settings_ui::Message::Set(settings_ui::Change::CursorShape(
+                    Some(settings_ui::Message::Item(settings_app::items::Msg::Set(
+                        "terminal.cursor_shape",
                         _
                     )))
                 )

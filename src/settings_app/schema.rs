@@ -3,7 +3,6 @@
 
 use super::bridge;
 use super::table::{Row, K, ROWS, SECTIONS};
-use patina_ids::MsgRef;
 use patina_settings::{Choice, Item, Kind, Schema, Section, Value};
 
 /// The message id of the title of a row (`settings.<key>.title`, dots and underscores as dashes).
@@ -37,10 +36,6 @@ pub(super) fn kind_of(row: &Row) -> Kind {
         K::Text => Kind::Text {
             secret: false,
             multiline: false,
-        },
-        K::Area => Kind::Text {
-            secret: false,
-            multiline: true,
         },
         K::Path => Kind::Path,
         K::Choice(list) => Kind::Choice(choices(row.key, list)),
@@ -97,6 +92,11 @@ pub fn core_schema() -> Schema {
         .fold(Schema::builder(), |b, s| b.section(s))
         .build()
         .expect("the core schema is valid")
+}
+
+/// Whether a section is one of the core (built from the table), not one a plugin added.
+pub fn is_core_section(id: &str) -> bool {
+    SECTIONS.iter().any(|def| def.id == id)
 }
 
 /// The row of a core key.

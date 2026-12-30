@@ -10,8 +10,9 @@ use std::collections::BTreeMap;
 
 /// The value of every plain setting in `settings`, by key.
 pub fn plain_values(settings: &Settings) -> BTreeMap<String, Value> {
-    let entries: BTreeMap<String, config::Value> =
-        config::entries(&config::serialize(settings)).into_iter().collect();
+    let entries: BTreeMap<String, config::Value> = config::entries(&config::serialize(settings))
+        .into_iter()
+        .collect();
     ROWS.iter()
         .map(|row| {
             let value = entries.get(row.key).map_or_else(
@@ -19,7 +20,7 @@ pub fn plain_values(settings: &Settings) -> BTreeMap<String, Value> {
                     K::Texts | K::Paths | K::Set(_) => Value::List(Vec::new()),
                     _ => Value::Text(String::new()),
                 },
-                |v| from_config(v),
+                from_config,
             );
             (row.key.to_owned(), value)
         })

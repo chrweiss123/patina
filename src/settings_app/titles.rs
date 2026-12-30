@@ -33,6 +33,17 @@ fn core_texts() -> &'static HashMap<String, &'static str> {
     })
 }
 
+/// message id of a title -> the words that find the item besides its title (both languages).
+fn core_words() -> &'static HashMap<String, &'static str> {
+    static WORDS: OnceLock<HashMap<String, &'static str>> = OnceLock::new();
+    WORDS.get_or_init(|| {
+        ROWS.iter()
+            .filter(|row| !row.words.is_empty())
+            .map(|row| (title_id(row.key), row.words))
+            .collect()
+    })
+}
+
 /// The texts of the window: the core's and those added by modules and plugins (already in the
 /// shown language: a module or plugin brings its own catalogue).
 #[derive(Clone, Debug, Default)]
@@ -67,9 +78,10 @@ impl Titles for SearchTitles<'_> {
     fn text(&self, _owner: &ModuleId, id: &MsgRef) -> String {
         match core_texts().get(id.as_str()) {
             Some(english) => format!(
-                "{} {}",
+                "{} {} {}",
                 tr(english),
-                tr_in(other_language(), english)
+                tr_in(other_language(), english),
+                core_words().get(id.as_str()).copied().unwrap_or_default()
             ),
             None => self.0.shown(id),
         }

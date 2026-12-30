@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+use super::bridge::{is_plain, plain_values};
 use super::file;
 use super::table::{K, ROWS};
 use super::*;
@@ -97,7 +98,11 @@ fn sets_and_lists_round_trip() {
 fn every_text_of_the_table_is_translated() {
     use crate::i18n::tests::has_german;
     let mut missing: Vec<&str> = titles::english_texts()
-        .filter(|t| !has_german(t) && !(t.len() == 1 || matches!(*t, "English" | "Deutsch" | "UTC" | "CPU" | "RAM" | "VPN")))
+        .filter(|t| {
+            !(has_german(t)
+                || t.len() == 1
+                || matches!(*t, "English" | "Deutsch" | "UTC" | "CPU" | "RAM" | "VPN"))
+        })
         .collect();
     missing.sort_unstable();
     missing.dedup();
@@ -131,10 +136,22 @@ fn the_file_holds_only_changed_values_keeps_unknown_keys_and_round_trips() {
     assert_eq!(file::text_for(&settings, None).trim(), "");
     settings.extras.visual_bell = true;
     settings.hosts.per_tab = 30;
-    let text = file::text_for(&settings, Some("[future]\nthing = 3\n[plugin.alarm]\nlimit = 9\n"));
-    assert!(text.contains("visual_bell = true") && text.contains("per_tab = 30"), "{text}");
-    assert!(text.contains("thing = 3") && text.contains("limit = 9"), "unknown keys stay: {text}");
-    assert!(!text.contains("animations"), "defaults are not written: {text}");
+    let text = file::text_for(
+        &settings,
+        Some("[future]\nthing = 3\n[plugin.alarm]\nlimit = 9\n"),
+    );
+    assert!(
+        text.contains("visual_bell = true") && text.contains("per_tab = 30"),
+        "{text}"
+    );
+    assert!(
+        text.contains("thing = 3") && text.contains("limit = 9"),
+        "unknown keys stay: {text}"
+    );
+    assert!(
+        !text.contains("animations"),
+        "defaults are not written: {text}"
+    );
     let back = file::overlay(
         config::LoadReport::default(),
         &Settings::default(),
@@ -152,7 +169,10 @@ fn the_config_text_has_no_plain_values_and_no_empty_tables() {
     for (key, _) in config::entries(&text) {
         assert!(!is_plain(&key), "{key}");
     }
-    assert!(!text.contains("[extras]") && !text.contains("[broadcast]"), "{text}");
+    assert!(
+        !text.contains("[extras]") && !text.contains("[broadcast]"),
+        "{text}"
+    );
     assert!(text.contains("version = 1"));
 }
 
@@ -172,4 +192,142 @@ fn a_file_of_garbage_is_unusable_and_a_big_one_is_refused() {
     let path = dir.0.join("settings.toml");
     std::fs::write(&path, vec![b'#'; patina_settings::MAX_INPUT + 1]).unwrap();
     assert!(matches!(file::read(&path), Some(Read_::Unusable(_))));
+}
+
+mod search_tests {
+    use super::super::search::{find, Goal};
+    use super::super::terms::Feature;
+    use super::super::{core_schema, Catalog};
+    use crate::settings_ui::Category;
+
+    fn hits(query: &str) -> Vec<(Category, String)> {
+        let schema = core_schema();
+        find(
+            &schema,
+            &Catalog::default(),
+            &patina_when::Context::default(),
+            query,
+            |_: Feature| true,
+        )
+        .into_iter()
+        .map(|found| (found.page, found.label))
+        .collect()
+    }
+
+    fn has(query: &str, label: &str) -> bool {
+        hits(query).iter().any(|(_, l)| l == label)
+    }
+
+    #[test]
+    fn items_are_found_by_title_key_keyword_and_the_other_language() {
+        assert!(has("scrollback", "Scrollback lines"));
+        assert!(has("terminal.scrollback_lines", "Scrollback lines"));
+        for query in ["redact", "schwärzen", "muster"] {
+            assert!(
+                hits(query).iter().any(|(p, _)| *p == Category::Terminal),
+                "{query}"
+            );
+        }
+        for query in ["gpu", "graphics", "driver", "treiber", "software"] {
+            assert!(has(query, "Software rendering"), "{query}");
+        }
+        for query in ["confirmation", "bestätigen"] {
+            assert!(
+                has(query, "Commands that need confirmation on live hosts"),
+                "{query}"
+            );
+        }
+        let german = crate::i18n::tr_in(crate::i18n::Lang::De, "Scrollback lines");
+        let word = german
+            .split_whitespace()
+            .max_by_key(|w| w.chars().count())
+            .unwrap();
+        assert!(has(word, "Scrollback lines"), "{word}");
+    }
+
+    #[test]
+    fn a_hit_leads_to_the_row_on_its_page() {
+        let schema = core_schema();
+        let found = find(
+            &schema,
+            &Catalog::default(),
+            &patina_when::Context::default(),
+            "blur",
+            |_| true,
+        );
+        let blur = found
+            .iter()
+            .find(|f| f.label == "Blur behind the terminal")
+            .expect("found");
+        assert_eq!(blur.page, Category::Appearance);
+        assert!(blur.advanced);
+        assert_eq!(blur.goal, Goal::Row("Blur behind the terminal".into()));
+    }
+
+    #[test]
+    fn items_whose_condition_is_false_are_not_found() {
+        let schema = core_schema();
+        let off = patina_when::Context::default();
+        let found = find(&schema, &Catalog::default(), &off, "ssh panes", |_| true);
+        assert!(!found.iter().any(|f| f.label == "Also in ssh panes"));
+        let mut on = patina_when::Context::default();
+        on.set("setting.terminal.images", patina_when::Value::Bool(true));
+        let found = find(&schema, &Catalog::default(), &on, "ssh panes", |_| true);
+        assert!(found.iter().any(|f| f.label == "Also in ssh panes"));
+    }
+}
+
+/// A valid value other than the default, for the items a control can set to one click.
+fn other_than_default(item: &patina_settings::Item) -> Option<Value> {
+    match (&item.kind, &item.default) {
+        (Kind::Bool, Value::Bool(b)) => Some(Value::Bool(!b)),
+        (Kind::Int { min, max, .. }, Value::Int(d)) => {
+            Some(Value::Int(if d == min { *max } else { *min }))
+        }
+        (Kind::Float { min, max, .. }, Value::Float(d)) => {
+            Some(Value::Float(if d == min { *max } else { *min }))
+        }
+        (Kind::Choice(choices), Value::Text(d)) => choices
+            .iter()
+            .find(|c| &c.value != d)
+            .map(|c| Value::Text(c.value.clone())),
+        _ => None,
+    }
+}
+
+#[test]
+fn every_item_changes_exactly_its_setting() {
+    use super::items::{Msg, Out, State};
+    let schema = core_schema();
+    let base = Settings::default();
+    let values = plain_values(&base);
+    let mut checked = 0;
+    for item in schema.items() {
+        let Some(other) = other_than_default(item) else {
+            continue;
+        };
+        let mut state = State::default();
+        let out = state.update(
+            Msg::Set(super::items::intern(&item.key).unwrap(), other.clone()),
+            &schema,
+            &base,
+            &values,
+        );
+        let Some(Out::Apply(next)) = out else {
+            panic!(
+                "{}: {other:?} was not applied: {:?}",
+                item.key, state.errors
+            );
+        };
+        let after = plain_values(&next);
+        for (key, value) in &after {
+            if key == &item.key {
+                assert_eq!(value, &other, "{key}");
+            } else {
+                assert_eq!(value, &values[key], "{} changed {key}", item.key);
+            }
+        }
+        checked += 1;
+    }
+    assert!(checked > 60, "{checked}");
 }
