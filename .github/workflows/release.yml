@@ -85,23 +85,24 @@ jobs:
           path: plugin-examples-raw
       - name: Build the official plugin repository
         if: ${{ !inputs.dry_run }}
-        # The example plugins, packed and signed with the release key (the official repository's
-        # key built into Patina), listed in index.json, signed and checked with
-        # assets/minisign.pub. Published with the package repositories below at
+        # The example plugins, packed and signed with the plugin repository key (a hybrid
+        # Ed25519 + ML-DSA-87 key made with `patina --plugin-tool keygen`; not the minisign key of
+        # the release files), listed in index.json, signed and checked against the fingerprint of
+        # assets/plugin-repo.pub. Published with the package repositories below at
         # https://chrweiss123.github.io/patina/plugins/ (plain versions only). Not in out/:
         # these are no release assets.
         env:
-          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
-          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+          PLUGIN_REPO_KEY: ${{ secrets.PLUGIN_REPO_KEY }}
         run: |
+          [ -n "$PLUGIN_REPO_KEY" ] || { echo "::error::the secret PLUGIN_REPO_KEY is not set"; exit 1; }
+          [ -f assets/plugin-repo.pub ] || { echo "::error::assets/plugin-repo.pub is missing"; exit 1; }
           umask 077
           keys=$(mktemp -d)
           trap 'rm -rf "$keys"' EXIT
-          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$keys/release.key"
-          printf '%s\n' "$MINISIGN_PASSWORD" > "$keys/pass"
+          printf '%s\n' "$PLUGIN_REPO_KEY" > "$keys/release.key"
           umask 022
           sh ci/plugin-repo.sh "$GITHUB_WORKSPACE/bin/patina" plugin-examples-raw \
-            "$RUNNER_TEMP/site-extra/plugins" "$keys/release.key" assets/minisign.pub "$keys/pass"
+            "$RUNNER_TEMP/site-extra/plugins" "$keys/release.key" assets/plugin-repo.pub
       - name: The documentation
         # The handbook, the plugin book and the SDK's API reference of the job plugin-docs,
         # published with the package repositories below at
