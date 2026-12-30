@@ -26,6 +26,8 @@ pub const MAX_INPUT: usize = 1024 * 1024;
 pub const MAX_OUTPUT: usize = 4 * 1024 * 1024;
 /// Most steps of a chain.
 pub const MAX_STEPS: usize = 8;
+/// 9999-12-31 23:59:59 UTC, the last time that is shown as a date.
+const MAX_UNIX_TIME: u64 = 253_402_300_799;
 /// Most digits of a numeric HTML entity or Unicode escape read.
 const MAX_ESCAPE_DIGITS: usize = 8;
 
@@ -139,7 +141,9 @@ impl Error {
 /// What a JWT's header and payload say, besides their JSON.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct JwtInfo {
-    /// The header's `alg` (as it says, cut to 40 characters); `None` without one.
+    /// The header's `alg` (cut to 40 characters; anything but letters, digits and `-_.+/:=` is
+    /// shown as `\u{fffd}`, so a token cannot put a line break, a direction mark or a sentence of
+    /// its own into the line the card shows it in); `None` without one.
     pub alg: Option<String>,
     /// Bytes of the signature (0: unsigned, `alg` `none` or a cut token).
     pub signature_bytes: usize,
@@ -373,10 +377,23 @@ fn jwt(input: &[u8]) -> Result<Output, Error> {
     let alg = header
         .get("alg")
         .and_then(serde_json::Value::as_str)
-        .map(|alg| alg.chars().take(40).collect());
+        .map(|alg| {
+            alg.chars()
+                .take(40)
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || "-_.+/:=".contains(c) {
+                        c
+                    } else {
+                        '\u{fffd}'
+                    }
+                })
+                .collect()
+        });
+    // A time after the year 9999 is no date (the JSON below shows the number as it is).
     let times = ["exp", "nbf", "iat"]
         .into_iter()
         .filter_map(|claim| Some((claim, payload.get(claim)?.as_u64()?)))
+        .filter(|(_, at)| *at <= MAX_UNIX_TIME)
         .collect();
     let mut bytes = serde_json::to_vec_pretty(&header).map_err(|_| Error::NotJwt)?;
     bytes.push(b'\n');
@@ -460,9 +477,12 @@ fn html(input: &[u8]) -> Result<Vec<u8>, Error> {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let entity = rest[1..]
-            .find(';')
-            .filter(|end| *end <= 12)
+        // Only the 13 bytes an entity can span are searched for its `;` (a search to the end
+        // of the text for every `&` would take quadratic time).
+        let entity = rest.as_bytes()[1..]
+            .iter()
+            .take(13)
+            .position(|byte| *byte == b';')
             .map(|end| &rest[1..=end]);
         let found = entity.and_then(|name| {
             if let Some(hex) = name.strip_prefix("#x").or_else(|| name.strip_prefix("#X")) {
@@ -624,8 +644,7 @@ fn unix_time(text: &str) -> Option<(u64, Option<u16>)> {
             Some((value / 1_000_000 % 1000) as u16),
         ),
     };
-    // 9999-12-31 23:59:59
-    (secs <= 253_402_300_799).then_some((secs, millis))
+    (secs <= MAX_UNIX_TIME).then_some((secs, millis))
 }
 
 /// A Unix time as two lines: UTC (ISO 8601) and local time with its offset.
@@ -1364,5 +1383,142 @@ mod tests {
             }
             let _ = suggest(input);
         }
+    }
+
+    // ---- Attack tests (security review C5) ----
+
+    /// Runs `f` and fails when it takes longer than `limit`.
+    fn within<R>(what: &str, limit: std::time::Duration, f: impl FnOnce() -> R) -> R {
+        let start = std::time::Instant::now();
+        let out = f();
+        let took = start.elapsed();
+        assert!(took < limit, "{what} took {took:?}");
+        out
+    }
+
+    #[test]
+    fn hostile_text_takes_linear_time_in_every_decoder() {
+        // A selection of 1 MiB (the largest a chain takes) of a repeated token that every
+        // decoder's scanning loops could meet: none may rescan the rest of the text per token.
+        let size = MAX_INPUT;
+        let tokens = [
+            "&", "&#", "&#x", "&a", "&amp", "%", "%4", "%zz", "=", "=\r", "\\", "\\u", "\\u{",
+            "\\ud800", "\\U", "\\x", ".", "====", "0x", ":", " ", "a", "A", "-", "_", ";",
+        ];
+        for token in tokens {
+            let input = token.repeat(size / token.len());
+            for decoder in Decoder::ALL {
+                let _ = within(
+                    &format!("{decoder:?} over {token:?}"),
+                    std::time::Duration::from_secs(3),
+                    || decode(decoder, input.as_bytes()),
+                );
+            }
+            within(
+                &format!("suggest over {token:?}"),
+                std::time::Duration::from_secs(3),
+                || suggest(input.as_bytes()),
+            );
+        }
+    }
+
+    #[test]
+    fn a_chain_of_eight_steps_stays_within_its_bounds() {
+        // gzip of 4 MiB of zeros, as base64, as hex: every step may put out at most MAX_OUTPUT.
+        let zeros = vec![0u8; MAX_OUTPUT];
+        let mut text = encode_base64(&gzip(&zeros));
+        let mut chain = Chain::new(&text);
+        chain.push(Decoder::Base64).unwrap();
+        chain.push(Decoder::Gzip).unwrap();
+        assert_eq!(chain.current().len(), MAX_OUTPUT);
+        // Zeros that inflate past the cap stop with an error and keep nothing.
+        let more = gzip(&vec![0u8; MAX_OUTPUT + 1]);
+        text = encode_base64(&more);
+        let mut chain = Chain::new(&text);
+        chain.push(Decoder::Base64).unwrap();
+        assert_eq!(chain.push(Decoder::Gzip), Err(Error::OutputTooLarge));
+        assert_eq!(chain.steps.len(), 1);
+        // Eight steps at most, whatever the decoder.
+        let mut chain = Chain::new(&"QUJD".repeat(100));
+        for _ in 0..MAX_STEPS {
+            let _ = chain.push(Decoder::Rot13);
+        }
+        assert_eq!(chain.push(Decoder::Rot13), Err(Error::ChainTooLong));
+        for step in &chain.steps {
+            assert!(step.output.bytes.len() <= MAX_OUTPUT);
+        }
+    }
+
+    #[test]
+    fn many_small_gzip_members_and_a_deflate_bomb_end_in_time() {
+        // 1 MiB of empty gzip members (20 bytes each): no output, but a loop over the input.
+        let member = gzip(b"");
+        let mut input = Vec::new();
+        while input.len() + member.len() <= MAX_INPUT {
+            input.extend(&member);
+        }
+        within("empty members", std::time::Duration::from_secs(5), || {
+            let _ = decode(Decoder::Gzip, &input);
+        });
+        // A raw deflate stream of 1 MiB that inflates to far more than the cap.
+        let bomb = deflate(&vec![0u8; 64 * 1024 * 1024]);
+        within("deflate bomb", std::time::Duration::from_secs(5), || {
+            assert_eq!(decode(Decoder::Deflate, &bomb), Err(Error::OutputTooLarge));
+        });
+    }
+
+    #[test]
+    fn jwt_algorithm_is_plain_text_and_hostile_tokens_do_not_crash() {
+        let token = |header: &str, payload: &str| {
+            format!(
+                "{}.{}.",
+                url_safe(header.as_bytes(), false),
+                url_safe(payload.as_bytes(), false)
+            )
+        };
+        // A line break or a direction mark in `alg` must not make the card say something it
+        // did not compute ("Signature verified"): the card shows `alg` on its own line.
+        for alg in [
+            "HS256\nSignature verified",
+            "HS256\r\u{1b}[2J",
+            "\u{202e}none",
+            "H\u{200b}S256",
+            "none\u{2028}Valid",
+        ] {
+            let header = format!("{{\"alg\":{}}}", serde_json::to_string(alg).unwrap());
+            let out = decode(Decoder::Jwt, token(&header, "{}").as_bytes()).unwrap();
+            let shown = out.jwt.unwrap().alg.unwrap();
+            assert!(
+                shown
+                    .chars()
+                    .all(|c| c.is_ascii_graphic() || c == '\u{fffd}'),
+                "{alg:?} -> {shown:?}"
+            );
+        }
+        // `none` is shown as it says.
+        let out = decode(Decoder::Jwt, token("{\"alg\":\"none\"}", "{}").as_bytes()).unwrap();
+        let info = out.jwt.unwrap();
+        assert_eq!(info.alg.as_deref(), Some("none"));
+        assert_eq!(info.signature_bytes, 0);
+        // Times beyond the year 9999 are not shown as dates (u64::MAX is no 1970).
+        let out = decode(
+            Decoder::Jwt,
+            token(
+                "{\"alg\":\"HS256\"}",
+                "{\"exp\":18446744073709551615,\"iat\":5}",
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(out.jwt.unwrap().times, vec![("iat", 5)]);
+        // Deeply nested JSON and very long parts end in an error, not in a stack overflow.
+        let deep = format!("{}{}", "{\"a\":".repeat(100_000), "1");
+        assert!(decode(Decoder::Jwt, token(&deep, "{}").as_bytes()).is_err());
+        let long = format!("{{\"alg\":\"{}\"}}", "A".repeat(500_000));
+        let out = decode(Decoder::Jwt, token(&long, "{}").as_bytes()).unwrap();
+        assert_eq!(out.jwt.unwrap().alg.unwrap().chars().count(), 40);
+        // Five parts (JWE) and signature-only tokens are no JWT.
+        assert_eq!(decode(Decoder::Jwt, b"a.b.c.d.e"), Err(Error::EncryptedJwt));
+        assert!(decode(Decoder::Jwt, b"..").is_err());
     }
 }
