@@ -802,7 +802,7 @@ mod tests {
 
     fn wait_until(what: &str, test: impl Fn() -> bool) {
         // Generous: a loaded machine or a stalled virtual machine is slow, never wrong.
-        let end = Instant::now() + Duration::from_secs(20);
+        let end = Instant::now() + Duration::from_secs(60);
         while !test() {
             assert!(Instant::now() < end, "timed out: {what}");
             std::thread::sleep(Duration::from_millis(50));

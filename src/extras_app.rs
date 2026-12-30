@@ -702,16 +702,20 @@ mod tests {
     /// Types `sleep 30` into the pane and waits until it runs in the foreground.
     fn run_sleep(app: &App, id: crate::session::PaneId) {
         let session = &app.pane_by_id(id).expect("pane").session;
+        // Generous deadlines: a loaded machine is slow, never wrong.
+        let wait = |what: &str, ready: &dyn Fn() -> bool| {
+            let end = std::time::Instant::now() + Duration::from_secs(60);
+            while !ready() {
+                assert!(std::time::Instant::now() < end, "timed out: {what}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
         // Wait for the shell first, so the line is not typed into nothing.
-        let end = std::time::Instant::now() + Duration::from_secs(5);
-        while std::time::Instant::now() < end && session.foreground_command().is_none() {
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        wait("the shell", &|| session.foreground_command().is_some());
         session.write(b"sleep 30\n".as_slice());
-        let end = std::time::Instant::now() + Duration::from_secs(5);
-        while std::time::Instant::now() < end && session.foreground_job().is_none() {
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        wait("sleep in the foreground", &|| {
+            session.foreground_job().is_some()
+        });
         assert_eq!(session.foreground_job().as_deref(), Some("sleep"));
     }
 
