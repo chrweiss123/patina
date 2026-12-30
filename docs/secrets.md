@@ -67,7 +67,8 @@ vault is unlocked).
   (Patina remembers the paths in `kdbx_files` of the [`[secrets]` section](configuration.md),
   never the password); **Remove** takes a file off the list (the file stays).
 - **Scripts** sets the level for every script access (`script_access`) and shows the recent
-  accesses of the [access log](#scripts), with **Clear log**.
+  accesses of the [access log](#scripts), with **Clear log**. While the vault is locked the
+  level can only be made stricter; loosening it needs the vault unlocked.
 
 What you type into the page's password and value fields is wiped from Patina's memory once it
 was used or the dialog closes; a wrong password leaves the field empty. The toolkit keeps short
@@ -89,7 +90,10 @@ never values. A value is read only when it is needed, kept in memory only for th
 overwritten afterwards.
 
 They are open only while the vault is: when the vault locks (by hand, after the idle time, when
-the screen locks), every KeePass file and Bitwarden locks too and the lists are dropped.
+the screen locks), the lists are dropped, every KeePass file forgets its key and Bitwarden
+locks if Patina unlocked it (a session you opened yourself in a terminal is left alone). A
+keyring collection you unlocked stays unlocked: the keyring locks it by its own rules, and
+every program of your user can read an unlocked keyring anyway.
 
 **Names for scripts.** A script asks for an entry as `<source>:<entry>`, exactly as the page
 shows it under the entry:
@@ -218,8 +222,9 @@ that is exactly the key's path. A locked vault offers nothing. The level for scr
 apply here (also not "blocked"): inserting is your own click on Patina's own offer.
 
 After the vault's entries come those of unlocked KeePass files and Bitwarden, labelled with
-their source (`work: web01`): an entry fits when its URL names the host (a bare host,
-`user@host`, `ssh://` or `sftp://`; a web address does not) and its user the prompt's user.
+their source (`work: web01`): an entry fits when its URL names the host (`ssh://` or
+`sftp://`; for a KeePass file also a bare host or `user@host`, which Bitwarden treats as a web
+address; a web address does not) and its user the prompt's user.
 Its value is read when you choose it. The keyring's entries are the filler's own already.
 
 ## Masking of values

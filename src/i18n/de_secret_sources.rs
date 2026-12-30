@@ -106,4 +106,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The entry name contains control characters or extra blanks.",
         "Der Eintragsname enthält Steuerzeichen oder überzählige Leerzeichen.",
     ),
+    (
+        "Unlock the vault to loosen the level for scripts.",
+        "Entsperre den Tresor, um die Stufe für Skripte zu lockern.",
+    ),
 ];

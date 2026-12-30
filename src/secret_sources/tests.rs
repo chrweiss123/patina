@@ -744,6 +744,28 @@ fn the_filler_offers_unlocked_entries_for_ssh_targets_only() {
     assert!(app
         .secret_sources_filler_choices(&Target::Key("/home/ops/.ssh/id_ed25519".into()))
         .is_empty());
+    // Bitwarden: only an ssh:// address names an SSH login (a bare host is a web address
+    // there).
+    let bw = FakeProvider::new(
+        "bitwarden",
+        &[
+            ("r1", "web01 site", "root", "web01.example.com"),
+            ("r2", "web01 shell", "root", "ssh://web01.example.com:22"),
+        ],
+        true,
+    );
+    add_source(&mut app, SourceKind::Bitwarden, None, bw);
+    let choices = app.secret_sources_filler_choices(&web);
+    assert_eq!(
+        choices
+            .iter()
+            .map(|c| (c.id.as_str(), c.label.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("source:kdbx:ops/Servers/web01", "ops: web01"),
+            ("source:bw:web01 shell", "Bitwarden: web01 shell")
+        ]
+    );
     // The value, read when chosen.
     let Resolved::Entry(index, entry) = app.secret_sources.resolve(&name("kdbx:ops/Servers/web01"))
     else {
@@ -795,40 +817,140 @@ fn the_script_level_and_the_access_log_on_the_page() {
     sources_msg(&mut app, PageMsg::AskClear);
     sources_msg(&mut app, PageMsg::ClearLog);
     assert!(page(&app).shown.log.is_empty());
-    // Locked, the level can still be changed (and the page shows it).
-    assert!(app.secrets.lock());
-    let _ = app.update(Message::SecretsTick);
+    // Unlocked, the level may be loosened.
     sources_msg(&mut app, PageMsg::Level(crate::secrets::Approval::Confirm));
     assert_eq!(
         app.settings.secrets.script_access,
         crate::secrets::Approval::Confirm
     );
+    // Locked, only made stricter (and the page says why not looser).
+    assert!(app.secrets.lock());
+    let _ = app.update(Message::SecretsTick);
+    sources_msg(
+        &mut app,
+        PageMsg::Level(crate::secrets::Approval::ConfirmTouch),
+    );
+    assert_eq!(
+        app.settings.secrets.script_access,
+        crate::secrets::Approval::ConfirmTouch
+    );
+    assert_eq!(page(&app).level_refused, None);
+    for looser in [
+        crate::secrets::Approval::Confirm,
+        crate::secrets::Approval::Free,
+    ] {
+        sources_msg(&mut app, PageMsg::Level(looser));
+        assert_eq!(
+            app.settings.secrets.script_access,
+            crate::secrets::Approval::ConfirmTouch,
+            "{looser:?}"
+        );
+        assert!(page(&app).level_refused.is_some());
+        assert_eq!(
+            page(&app).shown.level,
+            crate::secrets::Approval::ConfirmTouch
+        );
+    }
+    let _ = super::page::scripts_section(page(&app));
 }
 
 #[test]
 fn a_vault_lock_locks_only_what_patina_unlocked() {
     let mut sources = Sources::default();
     let open = FakeProvider::new("bitwarden", &[("r1", "web01", "", "")], true);
-    let theirs = FakeProvider::new("kdbx:1", &[], false);
-    for (kind, provider) in [
-        (SourceKind::Bitwarden, open.clone() as Arc<dyn Provider>),
-        (SourceKind::Kdbx, theirs.clone()),
+    let theirs = FakeProvider::new("keyring", &[], false);
+    // Unlocked by Patina, but its last look failed (the program did not answer).
+    let opened = FakeProvider::new("keyring-opened", &[], true);
+    // A KeePass file that was not there at the last look may still hold its key.
+    let file = FakeProvider::new("kdbx:1", &[], true);
+    for (kind, provider, state, was_opened) in [
+        (
+            SourceKind::Bitwarden,
+            open.clone() as Arc<dyn Provider>,
+            ProviderState::Unlocked,
+            false,
+        ),
+        (
+            SourceKind::Keyring,
+            theirs.clone(),
+            ProviderState::Locked,
+            false,
+        ),
+        (
+            SourceKind::Keyring,
+            opened.clone(),
+            ProviderState::Missing,
+            true,
+        ),
+        (
+            SourceKind::Kdbx,
+            file.clone(),
+            ProviderState::Missing,
+            false,
+        ),
     ] {
-        let mut source = Source::new(kind, None, provider.clone());
-        let looked = look(provider.as_ref(), 0, None);
-        source.view.state = Some(looked.state);
+        let mut source = Source::new(kind, None, provider);
+        source.view.state = Some(state);
+        source.opened = was_opened;
         sources.list.push(source);
     }
     assert!(sources.any_open());
     let to_lock = sources.lock_all();
     assert_eq!(
         to_lock.iter().map(|p| p.id()).collect::<Vec<_>>(),
-        ["bitwarden"],
-        "a `bw lock` would also end the user's own session"
+        ["bitwarden", "keyring-opened", "kdbx:1"],
+        "what Patina opened and every KeePass file, never what the user opened elsewhere"
     );
     assert_eq!(sources.epoch, 1);
     assert!(!sources.any_open());
-    assert!(sources.list.iter().all(|s| s.view.state.is_none()));
+    assert!(sources
+        .list
+        .iter()
+        .all(|s| s.view.state.is_none() && !s.opened));
+}
+
+#[test]
+fn an_unlock_that_ends_after_the_vault_lock_is_undone_whatever_it_lists() {
+    let (mut app, _dir, _) = app_with(&[], true);
+    let provider = FakeProvider::new("bitwarden", &[("r1", "web01", "", "")], false);
+    add_source(&mut app, SourceKind::Bitwarden, None, provider.clone());
+    // An unlock that succeeds marks the source as Patina's to lock.
+    look_now(
+        &mut app,
+        provider.as_ref(),
+        Some(Unlock::Master(Zeroizing::new(b"master".to_vec()))),
+    );
+    assert!(app.secret_sources.list[0].opened);
+    assert!(app.secret_sources.list[0].unlocked());
+    // The vault locks with an unlock still running; it ends with a session but a failed look.
+    let _ = app.secret_sources_sync();
+    assert!(app.secret_sources.vault_open);
+    assert!(app.secrets.lock());
+    let _ = app.update(Message::SecretsTick);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while provider.locks.load(Ordering::SeqCst) < 1 {
+        assert!(Instant::now() < deadline, "not locked with the vault");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!app.secret_sources.vault_open);
+    *provider.unlocked.lock().unwrap() = true;
+    let stale = super::app::Looked {
+        epoch: 0,
+        id: "bitwarden".into(),
+        state: ProviderState::Missing,
+        listing: None,
+        logged_out: false,
+        error: None,
+        opened: true,
+    };
+    let _ = app.update(Message::Secrets(crate::secrets_app::Msg::Sources(
+        Done::Looked(stale),
+    )));
+    while provider.locks.load(Ordering::SeqCst) < 2 {
+        assert!(Instant::now() < deadline, "the late session was not ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(app.secret_sources.list[0].view.state, None);
 }
 
 #[test]

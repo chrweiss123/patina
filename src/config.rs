@@ -2609,9 +2609,6 @@ impl Reader<'_> {
         names
     }
 
-    /// `[menu] hidden`: the well-formed ids (kept even when unknown, for other versions), each
-    /// once, at most [`MAX_MENU_HIDDEN`]; a malformed one is left out with a notice; `fallback`
-    /// for a value that is not a list.
     /// The KeePass files of the Secrets page: unusable items (not absolute paths) are left out
     /// with a notice, repeats dropped, at most `secret_sources::MAX_FILES`.
     fn kdbx_files(&mut self, name: &str, value: Value, fallback: &[String]) -> Vec<String> {
@@ -2639,6 +2636,9 @@ impl Reader<'_> {
         files
     }
 
+    /// `[menu] hidden`: the well-formed ids (kept even when unknown, for other versions), each
+    /// once, at most [`MAX_MENU_HIDDEN`]; a malformed one is left out with a notice; `fallback`
+    /// for a value that is not a list.
     fn menu_hidden(&mut self, name: &str, value: Value, fallback: &[String]) -> Vec<String> {
         let Value::Array(items) = value else {
             self.invalid(name);

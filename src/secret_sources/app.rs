@@ -38,6 +38,8 @@ pub struct Looked {
     pub logged_out: bool,
     /// Why the step asked for (an unlock) failed.
     pub error: Option<ProviderError>,
+    /// An unlock was asked for and succeeded (the provider holds a key or session now).
+    pub opened: bool,
 }
 
 /// Background results for the app (inside `secrets_app::Msg::Sources`).
@@ -56,7 +58,9 @@ fn done(done: Done) -> Message {
 
 /// Unlocks the provider if asked, then looks at it (blocks: on a background thread).
 pub(super) fn look(provider: &dyn Provider, epoch: u64, unlock: Option<Unlock>) -> Looked {
+    let asked = unlock.is_some();
     let error = unlock.and_then(|how| provider.open(how).err());
+    let opened = asked && error.is_none();
     let state = provider.state();
     let listing = (state == ProviderState::Unlocked).then(|| provider.list());
     let logged_out = state == ProviderState::Locked && provider.logged_in() == Some(false);
@@ -67,6 +71,7 @@ pub(super) fn look(provider: &dyn Provider, epoch: u64, unlock: Option<Unlock>) 
         listing,
         logged_out,
         error,
+        opened,
     }
 }
 
@@ -83,6 +88,7 @@ fn look_task(provider: Arc<dyn Provider>, epoch: u64, unlock: Option<Unlock>) ->
                 listing: None,
                 logged_out: false,
                 error: Some(ProviderError::Failed(error)),
+                opened: false,
             })))
         },
     )
@@ -125,11 +131,13 @@ fn decision_text(decision: Decision) -> &'static str {
     }
 }
 
-/// Whether a URL of a password manager's entry may name an SSH login: a bare host, `user@host`
-/// or `ssh://`/`sftp://` (a web address is no reason to offer a password at an SSH prompt).
-fn login_url(url: &str) -> bool {
+/// Whether a URL of a password manager's entry may name an SSH login: `ssh://`/`sftp://`, and
+/// for a KeePass file also a bare host or `user@host` (a web address is no reason to offer a
+/// password at an SSH prompt). Bitwarden fills in a bare host as a web address, so there the
+/// scheme has to say it.
+fn login_url(url: &str, bare: bool) -> bool {
     match url.split_once("://") {
-        None => !url.is_empty(),
+        None => bare && !url.is_empty(),
         Some((scheme, _)) => {
             scheme.eq_ignore_ascii_case("ssh") || scheme.eq_ignore_ascii_case("sftp")
         }
@@ -185,7 +193,7 @@ impl App {
     pub(crate) fn secret_sources_sync(&mut self) -> Task<Message> {
         let mut tasks = Vec::new();
         if !self.secrets.is_unlocked() {
-            if self.secret_sources.any_open() {
+            if self.secret_sources.vault_open || self.secret_sources.any_open() {
                 let providers = self.secret_sources.lock_all();
                 if let Some(page) = self.sources_page() {
                     page.locked();
@@ -193,6 +201,7 @@ impl App {
                 lock_in_background(providers);
             }
         } else {
+            self.secret_sources.vault_open = true;
             tasks = self.secret_sources_follow_settings();
             let epoch = self.secret_sources.epoch;
             for source in &mut self.secret_sources.list {
@@ -328,11 +337,13 @@ impl App {
             listing,
             logged_out,
             error,
+            opened,
         } = looked;
         // A result from before the last lock, or the vault locked meanwhile: dropped. An unlock
-        // that finished after the lock is undone (its key forgotten again).
+        // that finished after the lock is undone (its key forgotten again), whatever the state
+        // looked like.
         if epoch != self.secret_sources.epoch || !self.secrets.is_unlocked() {
-            if state == ProviderState::Unlocked {
+            if opened || state == ProviderState::Unlocked {
                 if let Some(source) = self.secret_sources.find(&id) {
                     lock_in_background(vec![source.provider()]);
                 }
@@ -342,6 +353,7 @@ impl App {
         let Some(source) = self.secret_sources.find_mut(&id) else {
             return;
         };
+        source.opened |= opened;
         let (kind, label) = (source.kind, source.label.clone());
         let view = &mut source.view;
         view.busy = false;
@@ -456,6 +468,16 @@ impl App {
         let epoch = self.secret_sources.epoch;
         let unlocked = self.secrets.is_unlocked();
         let task = match request {
+            // Looser only with the vault unlocked: whoever sits at a locked Patina may make it
+            // stricter, not open it up for scripts.
+            Request::Level(level) if !unlocked && level < self.settings.secrets.script_access => {
+                if let Some(page) = self.sources_page() {
+                    page.level_refused(
+                        tr("Unlock the vault to loosen the level for scripts.").to_owned(),
+                    );
+                }
+                Task::none()
+            }
             Request::Level(level) => {
                 let mut settings = self.settings.clone();
                 settings.secrets.script_access = level;
@@ -532,6 +554,7 @@ impl App {
                     return Task::none();
                 };
                 source.view.busy = true;
+                source.opened = false;
                 let provider = source.provider();
                 Task::perform(
                     updater::blocking(move || {
@@ -546,6 +569,7 @@ impl App {
                             listing: None,
                             logged_out: false,
                             error: Some(ProviderError::Failed(error)),
+                            opened: false,
                         })))
                     },
                 )
@@ -657,7 +681,9 @@ impl App {
                 _ => source.label.clone(),
             };
             for listed in &source.view.entries {
-                let (Some(script), true) = (&listed.script, login_url(&listed.entry.url)) else {
+                let bare = source.kind == SourceKind::Kdbx;
+                let (Some(script), true) = (&listed.script, login_url(&listed.entry.url, bare))
+                else {
                     continue;
                 };
                 labels.insert(script.clone(), format!("{title}: {}", listed.entry.name));

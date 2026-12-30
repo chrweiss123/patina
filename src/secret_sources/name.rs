@@ -110,7 +110,7 @@ impl SecretRef {
     pub fn entry(&self) -> Option<(SourceKind, &str)> {
         match self {
             SecretRef::Vault(_) => None,
-            SecretRef::Entry(kind, text) => Some((*kind, &text[kind.prefix().len() + 1..])),
+            SecretRef::Entry(kind, text) => text.split_once(':').map(|(_, entry)| (*kind, entry)),
         }
     }
 

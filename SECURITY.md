@@ -1917,9 +1917,11 @@ environment) or that is approved by mistake.
   script can neither list nor unlock a source. Such an entry has no level of its
   own and needs at least "confirm" whatever `script_access` says (the broker
   enforces it). Its value is read on a thread after the approval, from the
-  password manager, into locked memory. Every source locks when the vault locks
-  (KeePass keys forgotten, `bw lock`; an unlock that ends after the lock is
-  undone).
+  password manager, into locked memory. When the vault locks, every KeePass
+  file forgets its key and a Bitwarden session Patina opened is ended (`bw
+  lock`), decided by what Patina did, not by the last listing; an unlock that
+  ends after the lock is undone. While the vault is locked, `script_access`
+  can be made stricter on the page, never looser.
 
 **Accepted limits.**
 
@@ -1937,9 +1939,14 @@ environment) or that is approved by mistake.
   when the source is unlocked, on Refresh): an entry renamed or added since
   then is found after the next listing. The system keyring is usually unlocked
   at login; its items were readable by every program of the user before, so
-  Patina adds the card in front, not a new way in.
-
-## Other protections
+  Patina adds the card in front, not a new way in. A keyring collection
+  unlocked from the page stays unlocked when the vault locks (the keyring's
+  own rules lock it).
+- Approvals go by name: an approved entry name is looked up again when the
+  value is read, so an entry renamed in that moment can answer for the name.
+  A read approved just before the vault locks may still be delivered. The
+  access log joins the names of one request with commas, and entry names may
+  contain commas.
 
 ## Other protections
 

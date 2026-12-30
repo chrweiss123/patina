@@ -159,6 +159,8 @@ pub struct State {
     pub confirm_clear: bool,
     /// The outcome of the last step; `true`: an error.
     pub result: Option<(String, bool)>,
+    /// Why the level for scripts was not changed (shown in "Scripts", also while locked).
+    pub level_refused: Option<String>,
 }
 
 impl State {
@@ -290,7 +292,10 @@ impl State {
             Msg::AskRemove(id) => self.confirm_remove = Some(id),
             Msg::CancelRemove => self.confirm_remove = None,
             Msg::Remove => return self.confirm_remove.take().map(Request::Remove),
-            Msg::Level(level) => return Some(Request::Level(level)),
+            Msg::Level(level) => {
+                self.level_refused = None;
+                return Some(Request::Level(level));
+            }
             Msg::AskClear => self.confirm_clear = true,
             Msg::CancelClear => self.confirm_clear = false,
             Msg::ClearLog => {
@@ -330,6 +335,11 @@ impl State {
     /// The application finished a step: its message (an error or not).
     pub fn finished(&mut self, text: String, error: bool) {
         self.result = Some((text, error));
+    }
+
+    /// The level for scripts stays as it is, for this reason.
+    pub fn level_refused(&mut self, text: String) {
+        self.level_refused = Some(text);
     }
 }
 
@@ -654,6 +664,9 @@ pub fn scripts_section(state: &State) -> Element<'_, Message> {
                 .to_owned(),
         ),
     ];
+    if let Some(text) = &state.level_refused {
+        rows.push(error_hint(text.clone()));
+    }
     let mut head = vec![
         container(text(tr("Recent accesses").to_owned()).size(dim::font_ui()))
             .width(Length::Fill)

@@ -228,6 +228,9 @@ pub struct Source {
     pub label: String,
     provider: Arc<dyn Provider>,
     pub view: View,
+    /// Patina unlocked it since the last lock (whatever the listing says since): the vault's
+    /// lock locks it.
+    pub opened: bool,
 }
 
 impl Source {
@@ -242,6 +245,7 @@ impl Source {
             label,
             provider,
             view: View::default(),
+            opened: false,
         }
     }
 
@@ -290,6 +294,8 @@ pub struct Sources {
     /// The newest lines of the access log as last read, and when.
     pub log: Vec<crate::secret_access::log::Record>,
     pub log_read: Option<std::time::Instant>,
+    /// The vault was unlocked when the sources last looked: its lock is to be followed.
+    pub vault_open: bool,
 }
 
 impl Sources {
@@ -337,20 +343,25 @@ impl Sources {
             .any(|source| source.view.state.is_some() || !source.view.entries.is_empty())
     }
 
-    /// The vault locked: every listing goes now, and the providers Patina unlocked are to be
-    /// locked (KeePass keys forgotten, `bw lock`) on a background thread. Only those: `bw lock`
-    /// would also end a session the user opened in a terminal. Results of steps still running
-    /// are dropped when they come (an unlock among them is undone then).
+    /// The vault locked: every listing goes now, and the providers are to be locked on a
+    /// background thread. Every KeePass file (forgetting a key costs nothing, whatever its
+    /// listing said), the others only when Patina unlocked them (`bw lock` would also end a
+    /// session the user opened in a terminal). The decision follows what Patina did, not the
+    /// last listing: a source whose file or program failed to answer still holds its key.
+    /// Results of steps still running are dropped when they come (an unlock among them is
+    /// undone then).
     pub fn lock_all(&mut self) -> Vec<Arc<dyn Provider>> {
         self.epoch += 1;
+        self.vault_open = false;
         let open = self
             .list
             .iter()
-            .filter(|source| source.unlocked())
+            .filter(|source| source.kind == SourceKind::Kdbx || source.opened || source.unlocked())
             .map(Source::provider)
             .collect();
         for source in &mut self.list {
             source.view.forget();
+            source.opened = false;
         }
         open
     }
