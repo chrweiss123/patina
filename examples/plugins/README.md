@@ -89,5 +89,5 @@ PATINA_EXAMPLES_WASM=/tmp/components cargo test -p patina-plugin-host --lib -- -
     --exact tests::examples::example_alarm_list
 ```
 
-CI does this in `checks.yml` (job "Tests", part 1) and packs all examples with a throwaway key
+CI does this in `checks.yml` (the first of the test parts) and packs all examples with a throwaway key
 in `ci.yml`.
