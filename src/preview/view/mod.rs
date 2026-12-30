@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use iced::widget::{
     button, column, container, image as picture, mouse_area, rich_text, row, scrollable, space,
-    span, text as plain_text,
+    text as plain_text,
 };
 use iced::{Background, Border, Element, Length, Padding, Task};
 use patina_tokens::Tokens;
@@ -1053,6 +1053,16 @@ impl State {
         let Some(h) = self.handle.clone() else {
             return space::vertical().into();
         };
+        // Presentation mode: a picture can show as much as any text.
+        if crate::present_view::generation().is_some() {
+            return container(
+                text(tr(crate::graphics::paint::HIDDEN_LABEL).to_owned())
+                    .size(t.font.ui_size)
+                    .color(color(t.color.text_muted)),
+            )
+            .center(Length::Fill)
+            .into();
+        }
         if self.fit {
             container(picture(h).content_fit(iced::ContentFit::ScaleDown))
                 .padding(t.space.l)
@@ -1353,7 +1363,7 @@ fn log_line<'a>(t: &Tokens, line: &str) -> Element<'a, Msg> {
     let found = crate::loghl::detect::find(&chars);
     let mut spans: Vec<iced::widget::text::Span<'a, (), iced::Font>> = Vec::new();
     let mut at = 0;
-    let piece = |s: String| span(s);
+    let piece = |s: String| crate::present_view::span(s);
     for f in found {
         if f.range.start > at {
             spans.push(piece(chars[at..f.range.start].iter().collect()));

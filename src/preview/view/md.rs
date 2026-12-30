@@ -3,8 +3,9 @@
 //! [`Msg::Link`] and nothing else, so the owner decides (link checks). Images are the ones
 //! the owner loaded next to the file, else their alt text.
 
+use crate::present_view::span;
 use iced::widget::text::{Span, Wrapping};
-use iced::widget::{column, container, image as picture, rich_text, row, scrollable, space, span};
+use iced::widget::{column, container, image as picture, rich_text, row, scrollable, space};
 use iced::{border, Background, Border, Element, Font, Length, Padding};
 use patina_tokens::Tokens;
 
@@ -175,7 +176,15 @@ fn paragraph<'a>(
     let loaded: Vec<Element<'a, Msg>> = imgs
         .into_iter()
         .filter_map(|(_, url)| s.images.get(url).and_then(Option::as_ref))
-        .map(|h| {
+        .map(|h| -> Element<'a, Msg> {
+            if crate::present_view::generation().is_some() {
+                return crate::present_view::text(
+                    crate::i18n::tr(crate::graphics::paint::HIDDEN_LABEL).to_owned(),
+                )
+                .size(size)
+                .color(color(t.color.text_muted))
+                .into();
+            }
             container(picture(h.clone()).content_fit(iced::ContentFit::ScaleDown))
                 .max_width(MEASURE)
                 .into()

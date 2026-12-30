@@ -80,6 +80,14 @@ fn expand_tilde(path: &str) -> String {
     }
 }
 
+/// The path a selected text reads as: one line, absolute or `~/…`, no control characters.
+fn path_in(text: &str) -> Option<String> {
+    let text = text.trim();
+    let one_line = !text.contains(['\n', '\r']) && !text.chars().any(char::is_control);
+    let rooted = text.starts_with('/') || text.starts_with("~/");
+    (one_line && rooted && text.len() > 1 && usable(text)).then(|| text.to_owned())
+}
+
 fn file_name(path: &str) -> String {
     let name = path
         .trim_end_matches('/')
@@ -347,6 +355,46 @@ impl App {
         }
     }
 
+    /// "Preview file" in the menu of a terminal: offered when the selection reads as the path of
+    /// a file of the pane's computer (an ssh pane: of its host).
+    pub(crate) fn preview_menu_entry(&self, id: PaneId) -> Option<PaneId> {
+        if !self.preview_enabled() {
+            return None;
+        }
+        let pane = self.pane_by_id(id)?;
+        self.preview_target(pane)?;
+        Some(id)
+    }
+
+    /// The file a terminal's selection names and the host it is on (`None`: this computer).
+    fn preview_target(&self, pane: &Pane) -> Option<(String, Option<Launch>)> {
+        if pane.is_content_only() || pane.tmux.is_some() {
+            return None;
+        }
+        let path = path_in(&pane.session.selection_text()?)?;
+        match &pane.launch {
+            Some(launch) if launch.connect.is_ssh() => Some((path, Some(launch.clone()))),
+            Some(_) => None,
+            // A program like ssh in the foreground: the path may mean the other computer.
+            None if pane.foreground == Some(true) => None,
+            None => Some((expand_tilde(&path), None)),
+        }
+    }
+
+    /// "Preview file": the selection of the pane in a preview pane.
+    pub(crate) fn preview_selection(&mut self, id: PaneId) -> Task<Message> {
+        let target = self
+            .pane_by_id(id)
+            .and_then(|pane| self.preview_target(pane));
+        match target {
+            Some((path, launch)) => self.open_preview(&path, launch),
+            None => {
+                self.show_toast(tr("The selection is not the path of a file.").to_owned());
+                Task::none()
+            }
+        }
+    }
+
     /// Files dropped on a preview pane: the first one is shown (of this computer).
     pub(crate) fn preview_drop(
         &mut self,
@@ -546,6 +594,42 @@ mod tests {
         let fs = p.fs.clone().unwrap_or(Fs::Local);
         let reply = view::answer(&fs, &p.state.path, view::Settings::default(), None);
         let _ = app.update(Message::Preview(id, Msg::Ui(view::Msg::Loaded(reply))));
+    }
+
+    #[test]
+    fn only_a_rooted_single_line_selection_reads_as_a_path() {
+        assert_eq!(
+            path_in("  /var/log/syslog\n").as_deref(),
+            Some("/var/log/syslog")
+        );
+        assert_eq!(path_in("~/notes.md").as_deref(), Some("~/notes.md"));
+        for no in [
+            "",
+            "/",
+            "notes.md",
+            "a/b",
+            "/a\n/b",
+            "/a\u{1b}[31m",
+            "-rf /",
+            "https://x/y",
+        ] {
+            assert_eq!(path_in(no), None, "{no:?}");
+        }
+        assert_eq!(path_in(&format!("/{}", "x".repeat(MAX_PATH))), None);
+    }
+
+    #[test]
+    fn the_menu_entry_needs_a_selection_that_is_a_path() {
+        let mut app = app();
+        let id = app.focused().id;
+        assert_eq!(app.preview_menu_entry(id), None);
+        let panes = app.tab().panes.len();
+        let _ = app.preview_selection(id);
+        assert_eq!(app.tab().panes.len(), panes);
+        // A palette entry asks for the path in a new pane.
+        let _ = app.run_command(crate::palette_entries::Command::PreviewOpen);
+        assert_eq!(app.tab().panes.len(), panes + 1);
+        assert!(app.previews[&app.focused().id].state.is_editing_path());
     }
 
     #[test]

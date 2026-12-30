@@ -129,7 +129,7 @@ impl Placed<'_> {
         self.renderer.screenshot(
             Size::new(self.size.width as u32, self.size.height as u32),
             1.0,
-            iced::Color::BLACK,
+            crate::shell::style::color(crate::tokens_iced::tokens().color.pane_header),
         )
     }
 }

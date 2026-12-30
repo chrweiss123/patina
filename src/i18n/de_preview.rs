@@ -79,6 +79,16 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Dieses YAML nutzt etwas, das nicht als Baum angezeigt wird (Zeile {line}); als Text angezeigt.",
     ),
     ("Preview in pane", "Vorschau im Bereich"),
+    ("Preview file", "Datei in der Vorschau zeigen"),
+    ("Open preview…", "Vorschau öffnen …"),
+    (
+        "Only with a selection that reads as the path of a file",
+        "Nur mit einer Auswahl, die wie der Pfad einer Datei aussieht",
+    ),
+    (
+        "The selection is not the path of a file.",
+        "Die Auswahl ist nicht der Pfad einer Datei.",
+    ),
     (
         "This path cannot be shown.",
         "Dieser Pfad kann nicht angezeigt werden.",

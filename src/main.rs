@@ -4424,6 +4424,7 @@ impl App {
             menu::Message::AskAi(pane) => self.ai_message(ai::chat_app::Msg::AskSelection(pane)),
             menu::Message::Decode(pane) => self.open_decoder(pane),
             menu::Message::FindIocs(pane) => self.open_iocs(pane),
+            menu::Message::PreviewFile(pane) => self.preview_selection(pane),
             menu::Message::AiLevel(pane) => self.ai_message(ai::chat_app::Msg::ChooseLevel(pane)),
             menu::Message::AiAssist(pane) => self.agent_message(ai::agent::app::Msg::OpenFor(pane)),
             menu::Message::SaveScrollback(_)
@@ -10367,6 +10368,7 @@ impl App {
             Command::SelectionCompare(mark) => self.selection_compare(mark),
             Command::DecodeSelection => self.open_decoder(self.focused().id),
             Command::FindIocs => self.open_iocs(self.focused().id),
+            Command::PreviewOpen => self.preview_command("open", None),
             Command::Block(op) => self.palette_block_action(op),
             Command::ResetPaneZoom => {
                 let id = self.focused().id;

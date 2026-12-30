@@ -247,6 +247,8 @@ pub enum Command {
     DecodeSelection,
     /// The IOC card with the focused pane's selection, or its scrollback (see `iocs_app.rs`).
     FindIocs,
+    /// A preview pane that asks for the path of a file (see `preview_app.rs`).
+    PreviewOpen,
     /// Something to do with the focused pane's selected block, else its newest finished one
     /// (the same as in the block's menu).
     Block(crate::menu::BlockOp),
@@ -681,6 +683,14 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
         None,
         None,
         Command::FindIocs,
+    ));
+    entries.push(bilingual_entry(
+        "preview:open".to_owned(),
+        Kind::Action,
+        "Open preview…",
+        None,
+        None,
+        Command::PreviewOpen,
     ));
     block_entries(snapshot, &mut entries);
     reset_pane_zoom(snapshot, &mut entries);

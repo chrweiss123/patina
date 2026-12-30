@@ -71,6 +71,8 @@ pub enum Message {
     /// "Find IOCs": the IOC card with the pane's selection, or its scrollback without one (see
     /// `iocs_app.rs`).
     FindIocs(PaneId),
+    /// "Preview file": the selection, a file path, in a preview pane (see `preview_app.rs`).
+    PreviewFile(PaneId),
     /// "AI level for this pane…": the AI panel with the pane's classification level.
     AiLevel(PaneId),
     /// "AI assistance for this pane": the AI agent's panel for this pane.
@@ -229,6 +231,8 @@ pub struct State {
     pub shared: Option<PaneId>,
     /// The clicked pane, for "Reset terminal".
     pub reset: Option<PaneId>,
+    /// The clicked pane, when its selection reads as the path of a file ("Preview file").
+    pub preview: Option<PaneId>,
     /// The clicked pane and whether it has a running watch ("Watch command…" / "Stop watch").
     pub watch: Option<(PaneId, bool)>,
     /// The clicked pane and whether it has a VPN ("Turn off VPN for this pane"); without one
@@ -273,6 +277,7 @@ impl State {
             tunnels: None,
             shared: None,
             reset: None,
+            preview: None,
             watch: None,
             vpn: None,
             share: None,
@@ -546,6 +551,13 @@ pub const ENTRIES: &[EntryDef] = &[
         Some("Only with a selection"),
     ),
     def(
+        "preview_file",
+        "Preview file",
+        Place::Pane,
+        Elsewhere::Palette("preview:open"),
+        Some("Only with a selection that reads as the path of a file"),
+    ),
+    def(
         "find_iocs",
         "Find IOCs",
         Place::Pane,
@@ -791,6 +803,7 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::AskAi(_) => Some("ask_ai"),
         Message::Decode(_) => Some("decode_selection"),
         Message::FindIocs(_) => Some("find_iocs"),
+        Message::PreviewFile(_) => Some("preview_file"),
         Message::AiLevel(_) => Some("ai_level"),
         Message::AiAssist(_) => Some("ai_assist"),
         Message::Vpn(_) => Some("vpn"),
@@ -974,6 +987,14 @@ pub fn extras(state: &State) -> Vec<Extra> {
             label: "Decode selection",
             glyph: Glyph::Search,
             message: Message::Decode(pane),
+        });
+    }
+    // The selection as the path of a file, shown in a preview pane.
+    if let Some(pane) = state.preview.filter(|_| !state.block_only) {
+        extras.push(Extra {
+            label: "Preview file",
+            glyph: Glyph::Search,
+            message: Message::PreviewFile(pane),
         });
     }
     // The indicators of compromise in the selection or the scrollback (over a block the

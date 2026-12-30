@@ -191,6 +191,8 @@ A short tour: [First steps](docs/getting-started.md). More in
   [Git info](docs/git-info.md) with a GitHub plugin, a
   [file browser](docs/file-browser.md) over SFTP that follows the pane's folder (2.3) and a
   [host cockpit](docs/host-cockpit.md)
+- **File preview** (3.0): Markdown, JSON, YAML, CSV, logs and PNG in a read-only pane, for
+  files of this computer and of ssh hosts – [File preview](docs/file-preview.md)
 - **Clipboard history** (2.1): Patina's own recent copies, in memory only,
   without secrets – [Clipboard history](docs/clipboard-history.md)
 - **Team library** (2.0): snippets, runbooks, host lists, rules and host info shared

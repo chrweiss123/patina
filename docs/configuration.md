@@ -292,6 +292,7 @@ and change nothing. `open_settings` cannot be hidden.
 | `ask_ai`              | Ask AI about the selection               | pane          |
 | `ai_level`            | AI level for this pane…                  | pane          |
 | `decode_selection`    | Decode selection                         | pane          |
+| `preview_file`        | Preview file                             | pane          |
 | `find_iocs`           | Find IOCs                                | pane          |
 | `ai_assist`           | AI assistance for this pane              | pane          |
 | `vpn`                 | VPN for this pane or turn it off         | pane          |
