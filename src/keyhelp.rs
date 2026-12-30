@@ -176,7 +176,7 @@ pub fn entries(keymap: &Keymap) -> Vec<PaletteEntry> {
                     chord.map(|chord| chord.to_string()).as_deref(),
                 )),
                 hint,
-                shortcut: chord.map(|chord| chord.display_localized()),
+                shortcut: chord.map(|chord| crate::keymap::chord_label(&chord)),
                 command: command_of(action),
             }
         })
@@ -206,12 +206,6 @@ pub fn is_help_chord(modified_key: &Key, modifiers: Modifiers) -> bool {
         && modifiers.shift()
         && !modifiers.alt()
         && matches!(modified_key, Key::Character(c) if c.as_str() == "?")
-}
-
-/// Whether the shortcut-overview chord gives way to a full-screen program: F1 (or Shift+F1)
-/// is the help key of mc, htop and vim; a chord with Ctrl or Alt is Patina's.
-pub fn yields_to_programs(modifiers: Modifiers) -> bool {
-    !modifiers.control() && !modifiers.alt()
 }
 
 #[cfg(test)]
@@ -384,13 +378,5 @@ mod tests {
         for base in ["/", "ß", ","] {
             assert!(!is_help_chord(&Key::Character(base.into()), cs), "{base}");
         }
-    }
-
-    #[test]
-    fn f1_yields_to_full_screen_programs_only_without_ctrl_or_alt() {
-        assert!(yields_to_programs(Modifiers::empty()));
-        assert!(yields_to_programs(Modifiers::SHIFT));
-        assert!(!yields_to_programs(Modifiers::CTRL));
-        assert!(!yields_to_programs(Modifiers::ALT));
     }
 }

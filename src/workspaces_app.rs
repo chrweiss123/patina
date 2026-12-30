@@ -375,7 +375,7 @@ mod tests {
         assert!(app.workspace_env().is_empty());
         assert_eq!(snippet_names(&app), ["Disk", "Other"]);
 
-        let _ = app.run_command(Command::SwitchWorkspace("lab".into()));
+        let _ = app.run_palette_command(Command::SwitchWorkspace("lab".into()));
         assert_eq!(app.workspace.as_deref(), Some("Lab"));
         // The tab there was stays; the layout's tab joins it and is shown.
         assert_eq!(app.w.tabs.len(), 2);
@@ -388,21 +388,21 @@ mod tests {
         let snapshot = app.palette_snapshot();
         assert_eq!(snapshot.workspaces.active.as_deref(), Some("Lab"));
 
-        let _ = app.run_command(Command::LeaveWorkspace);
+        let _ = app.run_palette_command(Command::LeaveWorkspace);
         assert_eq!(app.workspace, None);
         assert!(app.workspace_env().is_empty());
         assert_eq!(snippet_names(&app), ["Disk", "Other"]);
         assert_eq!(app.w.tabs.len(), 2, "leaving closes nothing");
 
         // A workspace that is gone says so and changes nothing.
-        let _ = app.run_command(Command::SwitchWorkspace("Gone".into()));
+        let _ = app.run_palette_command(Command::SwitchWorkspace("Gone".into()));
         assert_eq!(app.workspace, None);
         assert!(app.notices.iter().any(|notice| notice.contains("Gone")));
 
         // "Save current as workspace…": a layout of the window and a workspace that opens it,
         // shown in the settings.
         app.w.host_dialog = None;
-        let _ = app.run_command(Command::SaveAsWorkspace);
+        let _ = app.run_palette_command(Command::SaveAsWorkspace);
         let list = &app.settings.workspaces.list;
         assert_eq!(list.len(), 2);
         assert_eq!(list[1].name, "Workspace");
@@ -427,7 +427,7 @@ mod tests {
         let mut settings = app.settings.clone();
         settings.workspaces.list = vec![lab.clone()];
         let _ = app.update(Message::settings_changed(settings));
-        let _ = app.run_command(Command::SwitchWorkspace("Lab".into()));
+        let _ = app.run_palette_command(Command::SwitchWorkspace("Lab".into()));
         assert_eq!(app.workspace_env(), [("WS_STAGE".into(), "lab".into())]);
 
         let mut settings = app.settings.clone();
@@ -460,7 +460,7 @@ mod tests {
             host_lists: vec!["Gone list".into()],
             ..Workspace::default()
         });
-        let _ = app.run_command(Command::SwitchWorkspace("Lab".into()));
+        let _ = app.run_palette_command(Command::SwitchWorkspace("Lab".into()));
         assert_eq!(app.workspace.as_deref(), Some("Lab"));
         assert!(
             app.notices

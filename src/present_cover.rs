@@ -453,7 +453,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             };
             let name = SecretName::new("db-prod-7.example.net").expect("a name");
             app.secrets.vault_mut().unwrap().put(name, entry).unwrap();
-            let _ = app.run_command(crate::palette_entries::Command::Secrets(
+            let _ = app.run_palette_command(crate::palette_entries::Command::Secrets(
                 crate::secrets_app::Cmd::Show("db-prod-7.example.net".into()),
             ));
             single(true)

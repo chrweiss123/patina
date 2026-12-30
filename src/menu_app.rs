@@ -183,7 +183,7 @@ mod tests {
             .into_iter()
             .map(|entry| entry.id)
             .collect();
-        assert!(ids.iter().any(|id| id == "action:split_below"), "{ids:?}");
+        assert!(ids.iter().any(|id| id == "cmd:pane.split.down"), "{ids:?}");
         assert!(ids.iter().any(|id| id == "block:copy_command"), "{ids:?}");
         // Ctrl+Shift+O still splits.
         let panes = app.tab().panes.len();

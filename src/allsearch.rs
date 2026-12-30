@@ -599,7 +599,7 @@ impl crate::App {
         text: Option<&str>,
         captured: bool,
     ) -> Task<Message> {
-        let action = self.keymap.action_for(key, modifiers, text);
+        let action = self.key_action(key, modifiers, text);
         let Some(state) = self.w.all_search.as_mut() else {
             return Task::none();
         };

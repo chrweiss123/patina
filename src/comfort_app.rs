@@ -8,7 +8,6 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use crate::session::Shell;
-use iced::keyboard::Modifiers;
 use iced::widget::pane_grid::{self, Axis};
 use iced::Task;
 
@@ -46,27 +45,6 @@ fn write_scrollback(folder: &std::path::Path, name: &str, text: &str) -> Result<
 }
 
 impl App {
-    /// Whether the shortcut of a comfort action applies now (`shortcut_applies`); `None` for
-    /// the other actions. One that does not apply leaves the key to the program as before.
-    pub(crate) fn comfort_applies(&self, action: Action) -> Option<bool> {
-        match action {
-            Action::ShowShortcuts | Action::ReopenClosed => Some(true),
-            Action::ToggleBookmark => Some(!self.focused_in_full_screen()),
-            Action::PrevBookmark | Action::NextBookmark => {
-                Some(!self.focused_in_full_screen() && self.focused_has_bookmarks())
-            }
-            _ => None,
-        }
-    }
-
-    /// Whether a key that the keymap gives to `action` is taken by it (`key_action`): the
-    /// overview's F1 stays with a full-screen program (mc, htop and vim have their help there).
-    pub(crate) fn comfort_key_applies(&self, action: Action, modifiers: Modifiers) -> bool {
-        action != Action::ShowShortcuts
-            || !keyhelp::yields_to_programs(modifiers)
-            || !self.focused_in_full_screen()
-    }
-
     /// A full-screen program (vim, less, mc) has the focused pane's screen.
     fn focused_in_full_screen(&self) -> bool {
         in_full_screen(self.focused())
@@ -74,7 +52,7 @@ impl App {
 
     /// Whether the focused pane has a bookmark left in its scrollback (brought up to date
     /// first: when the last one has left the history, the key goes to the program).
-    fn focused_has_bookmarks(&self) -> bool {
+    pub(crate) fn focused_has_bookmarks(&self) -> bool {
         let pane = self.focused();
         let term = pane.session.term.lock();
         let Ok(mut marks) = pane.bookmarks.try_borrow_mut() else {

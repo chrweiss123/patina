@@ -2136,12 +2136,12 @@ esac
         let dir = TempDir::new();
         let mut app = app_with(&dir, vec![tunnel("db", Kind::Remote, "web1", 8080)]);
         assert_eq!(palette_ids(&app), ["tunnels", "tunnel:start:db"]);
-        let _ = app.run_command(Command::TunnelStart("db".into()));
+        let _ = app.run_palette_command(Command::TunnelStart("db".into()));
         assert_eq!(phase(&app, "db"), Some(Phase::Starting));
         assert_eq!(palette_ids(&app), ["tunnels", "tunnel:stop:db"]);
-        let _ = app.run_command(Command::TunnelStop("db".into()));
+        let _ = app.run_palette_command(Command::TunnelStop("db".into()));
         assert_eq!(phase(&app, "db"), Some(Phase::Stopping));
-        let _ = app.run_command(Command::Tunnels);
+        let _ = app.run_palette_command(Command::Tunnels);
         assert!(app.w.tunnel_list.as_ref().unwrap().host.is_none());
         let _ = app.update(Message::Tunnel(Msg::Close));
         assert!(app.w.tunnel_list.is_none());

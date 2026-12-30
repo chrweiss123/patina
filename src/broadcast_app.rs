@@ -448,7 +448,7 @@ impl App {
         text: Option<&str>,
         captured: bool,
     ) -> Task<Message> {
-        let action = self.keymap.action_for(key, modifiers, text);
+        let action = self.key_action(key, modifiers, text);
         let Some(state) = self.w.broadcast_pick.as_mut() else {
             return Task::none();
         };
@@ -589,7 +589,7 @@ impl App {
             }
             _ => {}
         }
-        match self.keymap.action_for(key, modifiers, text) {
+        match self.key_action(key, modifiers, text) {
             Some(
                 action @ (Action::NextTab
                 | Action::PrevTab
@@ -1830,7 +1830,8 @@ mod tests {
                 ..Default::default()
             },
         });
-        let _ = app.run_command(crate::palette_entries::Command::InsertSnippet("Web".into()));
+        let _ =
+            app.run_palette_command(crate::palette_entries::Command::InsertSnippet("Web".into()));
         let pending = app.w.snippet_scope_confirm.clone().expect("asks first");
         assert_eq!(pending.misses, ["db01"]);
         assert_eq!(pending.total, 2);
@@ -2280,7 +2281,7 @@ mod tests {
         // Nothing matches: nothing starts, a hint says so.
         app.stop_ring(applied.id);
         app.any_pane_mut(ids[0]).unwrap().host = Some("web02".into());
-        let _ = app.run_command(crate::palette_entries::Command::BroadcastSelection(
+        let _ = app.run_palette_command(crate::palette_entries::Command::BroadcastSelection(
             "dns live".into(),
         ));
         assert!(app

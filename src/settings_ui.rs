@@ -2455,7 +2455,9 @@ mod tests {
             .into_iter()
             .collect::<std::collections::BTreeMap<_, _>>();
         let mut state = State::new();
-        let reset = Message::Keys(settings_keys::Msg::Reset(crate::keymap::Action::Copy));
+        let reset = Message::Keys(settings_keys::Msg::Reset(
+            settings_keys::row_of(&crate::keymap::Keymap::default(), "edit.copy").unwrap(),
+        ));
         let Outcome::Apply(after_reset) = state.update(reset, &current, &keymap) else {
             panic!("expected Apply");
         };

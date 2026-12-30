@@ -623,7 +623,7 @@ mod tests {
         assert_eq!(snapshot.window_counts(), [1, 2]);
         assert!(snapshot.windows[1].dropdown);
         // Never part of "Save all windows as layout".
-        let _ = app.run_command(crate::palette_entries::Command::SaveAllWindowsAsLayout);
+        let _ = app.run_palette_command(crate::palette_entries::Command::SaveAllWindowsAsLayout);
         let layout = app.settings.layouts.list.last().unwrap();
         assert_eq!((layout.tabs.len(), layout.windows.len()), (1, 0));
         app.save_session();

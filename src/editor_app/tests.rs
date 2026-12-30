@@ -975,7 +975,7 @@ fn a_hosts_history_is_deleted_from_the_settings_or_the_palette() {
     assert_eq!(shown(&app), [(HOST.to_owned(), 1)]);
     // The palette names the focused pane's host and deletes its history.
     assert_eq!(app.palette_editor_history().as_deref(), Some(HOST));
-    let _ = app.run_command(crate::palette_entries::Command::ClearEditorHistory);
+    let _ = app.run_palette_command(crate::palette_entries::Command::ClearEditorHistory);
     assert!(kept(&app, HOST).is_empty());
     assert_eq!(app.palette_editor_history(), None);
     assert!(shown(&app).is_empty());

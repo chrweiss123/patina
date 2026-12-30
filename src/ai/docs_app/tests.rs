@@ -218,7 +218,7 @@ fn nothing_is_sent_while_the_assistant_is_off() {
     let (mut app, _) = app_with(&server, dir.path());
     finished_block(&app, "uptime", "up 3 days\r\n", 0);
     app.ai.config.enabled = false;
-    let _ = app.run_command(crate::palette_entries::Command::AiDocs);
+    let _ = app.run_palette_command(crate::palette_entries::Command::AiDocs);
     assert!(app.is_open(Modal::Docs));
     assert!(card(&app).entries[0].chosen, "the newest block is ticked");
     let _ = app.view();
