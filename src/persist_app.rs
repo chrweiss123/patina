@@ -12,7 +12,6 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use iced::widget::pane_grid;
 use iced::Task;
 use serde::{Deserialize, Serialize};
 
@@ -476,8 +475,8 @@ impl App {
         for id in orphans {
             match self.attach_pane(size, id, &PaneSnap::default()) {
                 Some(pane) => {
-                    let (panes, focus) = pane_grid::State::new(pane);
-                    let tab = self.new_tab_of(panes, focus);
+                    let panes = crate::pages::Panes::new(pane.id, pane);
+                    let tab = self.new_tab_of(panes);
                     self.w.tabs.push(tab);
                 }
                 // Never out of sight and out of reach: said once, and ended with "End all".
@@ -699,7 +698,7 @@ pub(crate) mod tests {
     fn keep_detaches_and_the_shells_stay() {
         let setup = Setup::new();
         let mut app = setup.app(true);
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         let ids = held_ids(&app);
         assert_eq!(ids.len(), 2);
         let _ = app.request_close_window();
@@ -772,7 +771,7 @@ pub(crate) mod tests {
     fn closing_the_last_tab_ends_its_held_shells() {
         let setup = Setup::new();
         let mut app = setup.app(true);
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         assert_eq!(held_ids(&app).len(), 2);
         let tab = app.tab().id;
         let _ = app.close_tabs_now(&[tab]);
@@ -887,7 +886,7 @@ pub(crate) mod tests {
     fn reattach_restores_layout_and_host_panes() {
         let setup = Setup::new();
         let mut first = setup.app(true);
-        first.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        first.split_focused(crate::pages::Axis::Vertical);
         first.persist_push_layout();
         let ids = held_ids(&first);
         first.persist.answer = Some(Answer::Keep);
@@ -1028,7 +1027,7 @@ pub(crate) mod tests {
     fn held_ids_never_reach_session_json() {
         let setup = Setup::new();
         let mut app = setup.app(true);
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         app.save_session();
         let file = setup.state.join("session.json");
         let saved = std::fs::read_to_string(&file)
@@ -1073,7 +1072,7 @@ pub(crate) mod tests {
         SOCKET.with(|socket| *socket.borrow_mut() = None);
         assert!(held_ids(&app).is_empty());
         assert_eq!(app.w.tabs.len(), 1);
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         let notices = app
             .notices
             .iter()

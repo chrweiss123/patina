@@ -1035,7 +1035,7 @@ mod tests {
     fn the_drop_goes_to_the_pane_under_the_pointer_only() {
         let mut app = crate::test_env::app();
         let first = app.focused().id;
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         let second = app.focused().id;
         assert_ne!(first, second);
         // The pointer came into the first pane; the focus is on the second.

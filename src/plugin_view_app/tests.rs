@@ -372,7 +372,7 @@ fn a_restored_view_of_a_missing_or_switched_off_plugin_says_so() {
     };
     let pane = app.plugin_view_restored(size, &view, None).unwrap();
     let id = pane.id;
-    app.split_in(iced::widget::pane_grid::Axis::Vertical, pane);
+    app.split_in(crate::pages::Axis::Vertical, pane);
     let _ = app.update(Message::PluginView(Msg::Focus(id)));
     // Nothing is called (no such plugin), nothing breaks.
     assert!(app
@@ -390,7 +390,7 @@ fn a_restored_view_of_a_missing_or_switched_off_plugin_says_so() {
     };
     let pane = app.plugin_view_restored(size, &view, None).unwrap();
     let id = pane.id;
-    app.split_in(iced::widget::pane_grid::Axis::Vertical, pane);
+    app.split_in(crate::pages::Axis::Vertical, pane);
     let _ = app.update(Message::PluginView(Msg::Focus(id)));
     assert!(calling(&app).is_none() && sent(&app).is_empty());
     assert!(view_of(&app, id).error.is_some());

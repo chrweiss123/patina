@@ -117,6 +117,7 @@ mod outdiff;
 mod outdiff_app;
 mod outdiff_card;
 mod overlay;
+mod pages;
 mod palette;
 mod palette_entries;
 mod palette_match;
@@ -301,9 +302,10 @@ use iced::futures::StreamExt;
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::canvas::{Cache, Canvas};
-use iced::widget::pane_grid::{self, Axis, Direction, PaneGrid};
-use iced::widget::{column, container, keyed, stack};
+use iced::widget::pane_grid::{self, PaneGrid};
+use iced::widget::{column, container, keyed, stack, Space};
 use iced::{Border, Color, Element, Length, Padding, Size, Subscription, Task, Theme};
+use pages::{Axis, Dir as Direction};
 use theme::PaneKind;
 
 use broadcast::Origin;
@@ -765,8 +767,7 @@ struct RecordingInfo {
 /// A tab with its own split panes.
 struct Tab {
     id: TabId,
-    panes: pane_grid::State<Pane>,
-    focus: pane_grid::Pane,
+    panes: pages::Panes<Pane>,
     /// The host group the tab belongs to; broadcast spans all tabs of a group.
     group: Option<group::GroupTag>,
     /// Fixed title for the tab strip (group tabs: "name (1/2)"); otherwise the focused pane decides.
@@ -807,7 +808,7 @@ impl Tab {
     /// else that of its first member.
     fn ring(&self) -> Option<broadcast::RingId> {
         self.panes
-            .get(self.focus)
+            .get(self.focus())
             .and_then(|pane| pane.ring)
             .or_else(|| self.ordered_panes().find_map(|pane| pane.ring))
             .map(|ring| ring.id)
@@ -815,16 +816,19 @@ impl Tab {
 
     /// The panes in layout order.
     fn ordered_panes(&self) -> impl Iterator<Item = &Pane> {
-        session_state::leaf_handles(self.panes.layout())
-            .into_iter()
-            .filter_map(|handle| self.panes.get(handle))
+        self.panes.iter().map(|(_, pane)| pane)
     }
 
-    fn new(id: TabId, panes: pane_grid::State<Pane>, focus: pane_grid::Pane) -> Self {
+    /// The focused pane's id.
+    fn focus(&self) -> PaneId {
+        self.panes.focus()
+    }
+
+    fn new(id: TabId, mut panes: pages::Panes<Pane>) -> Self {
+        panes.set_tab(id);
         Self {
             id,
             panes,
-            focus,
             group: None,
             title: None,
             input_line: None,
@@ -2156,9 +2160,9 @@ impl App {
                 eprintln!("Could not start shell");
                 std::process::exit(1);
             };
-            let (panes, focus) = pane_grid::State::new(pane);
+            let panes = pages::Panes::new(pane.id, pane);
             // The restored tabs of other windows (a lone dropdown) already hold ids.
-            let tab = app.new_tab_of(panes, focus);
+            let tab = app.new_tab_of(panes);
             app.w.tabs.push(tab);
         }
         // Nothing animates at startup; later changes are compared with this state.
@@ -2224,19 +2228,23 @@ impl App {
             let Some(config) = config else {
                 continue;
             };
-            let panes = pane_grid::State::with_configuration(config);
-            let handles = session_state::leaf_handles(panes.layout());
+            let Some(mut panes) = pages::Panes::from_configuration(config, &|pane: &Pane| pane.id)
+            else {
+                continue;
+            };
             // Shells that failed to start shift the leaves; map the saved focus through them.
-            let focus = handles
+            let focus = panes
+                .order()
                 .get(session_state::restored_focus(&origins, saved.focus))
                 .copied();
             let Some(focus) = focus else {
                 continue;
             };
+            panes.set_focus(focus);
             if index == snapshot.active {
                 self.w.active = self.w.tabs.len();
             }
-            let mut tab = self.new_tab_of(panes, focus);
+            let mut tab = self.new_tab_of(panes);
             tab.title = saved.title.clone();
             tab.group = groups.get(&index).cloned();
             tab.set_options(saved.options.clone());
@@ -2353,7 +2361,7 @@ impl App {
         let focus = session_state::leaf_handles(tab.panes.layout())
             .into_iter()
             .filter(|handle| !console(*handle))
-            .position(|h| h == tab.focus);
+            .position(|h| h == tab.focus());
         let group = tab
             .group
             .as_ref()
@@ -2512,7 +2520,7 @@ impl App {
     }
 
     /// Tab index and pane in any tab (including hidden ones).
-    fn locate(&self, id: PaneId) -> Option<(usize, pane_grid::Pane)> {
+    fn locate(&self, id: PaneId) -> Option<(usize, PaneId)> {
         self.w.locate(id)
     }
 
@@ -2526,17 +2534,17 @@ impl App {
 
     fn focused_mut(&mut self) -> &mut Pane {
         let tab = self.tab_mut();
-        tab.panes.get_mut(tab.focus).expect("focused pane exists")
+        tab.panes.get_mut(tab.focus()).expect("focused pane exists")
     }
 
     /// Sets the focus in the visible tab; the cursor rendering of both panes is redrawn.
-    fn set_focus(&mut self, handle: pane_grid::Pane) {
+    fn set_focus(&mut self, handle: PaneId) {
         let tab = self.tab_mut();
-        if handle == tab.focus {
+        if handle == tab.focus() {
             return;
         }
         // The terminal it leaves for a plugin view, or the one it comes to.
-        let terminal = [handle, tab.focus].into_iter().find_map(|h| {
+        let terminal = [handle, tab.focus()].into_iter().find_map(|h| {
             tab.panes
                 .get(h)
                 .filter(|pane| !pane.is_plugin_view())
@@ -2546,14 +2554,13 @@ impl App {
             self.w.terminal_focus = terminal;
         }
         let tab = self.tab_mut();
-        for h in [tab.focus, handle] {
+        for h in [tab.focus(), handle] {
             if let Some(pane) = tab.panes.get(h) {
                 pane.cache.clear();
             }
         }
-        tab.focus = handle;
         // Focusing another pane than the maximised one brings the others back.
-        if panelayout::settle_maximise(&mut tab.panes, handle) {
+        if tab.panes.set_focus(handle) {
             tab.panes.iter().for_each(|(_, pane)| pane.cache.clear());
         }
         // Its input editor looks at the prompt again (it may have come while it was not looked at).
@@ -2572,7 +2579,7 @@ impl App {
             .filter(|win| win.focused)
             .max_by_key(|win| (win.key == self.current, win.serial))?;
         let tab = win.tabs.get(win.active)?;
-        tab.panes.get(tab.focus).map(|pane| pane.id)
+        tab.panes.get(tab.focus()).map(|pane| pane.id)
     }
 
     /// Tells programs that asked for focus reports (mode 1004) that their pane lost or gained
@@ -2802,9 +2809,9 @@ impl App {
         };
         let (id, ring) = (pane.id, self.focused().ring.filter(|ring| ring.whole));
         let tab = self.tab_mut();
-        let focus = tab.focus;
-        if let Some((handle, _)) = tab.panes.split(axis, focus, pane) {
-            self.set_focus(handle);
+        let focus = tab.focus();
+        if tab.panes.split(axis, focus, id, pane).is_ok() {
+            self.set_focus(id);
             if ring.is_some() {
                 self.set_ring(&[id], ring);
             }
@@ -2812,14 +2819,14 @@ impl App {
     }
 
     /// Closes a pane in the visible tab; closing the last pane closes the tab.
-    fn close_pane(&mut self, handle: pane_grid::Pane) -> Task<Message> {
+    fn close_pane(&mut self, handle: PaneId) -> Task<Message> {
         self.close_pane_at(self.w.active, handle)
     }
 
     /// Closes a pane in any tab. Closing the last pane closes the tab,
     /// closing the last tab closes the window.
     /// With "Ask before closing running programs" a program other than the shell asks first.
-    fn close_pane_at(&mut self, index: usize, handle: pane_grid::Pane) -> Task<Message> {
+    fn close_pane_at(&mut self, index: usize, handle: PaneId) -> Task<Message> {
         // The console of a running tunnel hides instead (the tunnel runs on).
         if self.tunnel_before_close(index, handle) {
             return Task::none();
@@ -2852,7 +2859,7 @@ impl App {
 
     /// Closes a pane without asking (its recording is finished first); the last pane of a tab
     /// closes the tab.
-    fn close_pane_now(&mut self, index: usize, handle: pane_grid::Pane) -> Task<Message> {
+    fn close_pane_now(&mut self, index: usize, handle: PaneId) -> Task<Message> {
         if self.tunnel_before_close(index, handle) {
             return Task::none();
         }
@@ -2875,16 +2882,17 @@ impl App {
             self.rules.runtime.pane_closed(id);
         }
         let tab = &mut self.w.tabs[index];
+        let had_focus = handle == tab.focus();
+        let was_maximised = tab.panes.maximized().is_some();
         if let Some((_closed, sibling)) = tab.panes.close(handle) {
-            if handle == tab.focus {
-                tab.focus = sibling;
+            if had_focus {
                 if let Some(pane) = tab.panes.get(sibling) {
                     pane.cache.clear();
                 }
             }
             // Closing the maximised pane restores the layout by itself; a single pane left
             // is not "maximised" any more.
-            if panelayout::settle_maximise(&mut tab.panes, tab.focus) {
+            if was_maximised && tab.panes.maximized().is_none() {
                 tab.panes.iter().for_each(|(_, pane)| pane.cache.clear());
             }
         }
@@ -2904,7 +2912,7 @@ impl App {
         }
         let metrics = self.metrics;
         let tab = self.tab_mut();
-        let focus = tab.focus;
+        let focus = tab.focus();
         let before = tab.panes.maximized();
         if panelayout::toggle_maximise(&mut tab.panes, focus) == panelayout::Maximise::Unchanged {
             return;
@@ -2997,17 +3005,17 @@ impl App {
         let Some(pane) = self.spawn_profile(size, cwd, wanted, true, false) else {
             return;
         };
-        let (panes, focus) = pane_grid::State::new(pane);
-        let tab = self.new_tab_of(panes, focus);
+        let panes = pages::Panes::new(pane.id, pane);
+        let tab = self.new_tab_of(panes);
         self.w.tabs.push(tab);
         self.select_tab(self.w.tabs.len() - 1);
     }
 
     /// A tab of `panes` with a fresh id (not part of any window yet).
-    fn new_tab_of(&mut self, panes: pane_grid::State<Pane>, focus: pane_grid::Pane) -> Tab {
+    fn new_tab_of(&mut self, panes: pages::Panes<Pane>) -> Tab {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        Tab::new(id, panes, focus)
+        Tab::new(id, panes)
     }
 
     fn select_tab(&mut self, index: usize) {
@@ -3179,7 +3187,7 @@ impl App {
 
     /// Title of a tab: the name or else the shell title of its active pane, otherwise `None`.
     fn tab_title(tab: &Tab, from_host: bool) -> Option<&str> {
-        let pane = tab.panes.get(tab.focus)?;
+        let pane = tab.panes.get(tab.focus())?;
         if from_host && pane.name.is_none() {
             if let Some(host) = pane.connected_host() {
                 return Some(host);
@@ -3552,7 +3560,7 @@ impl App {
         // only that of the window with the keyboard focus counts.
         if matches!(event, TermEvent::Wakeup)
             && index == self.w.active
-            && handle == self.w.tabs[index].focus
+            && handle == self.w.tabs[index].focus()
             && self.w.key == self.current
             && self.w.focused
         {
@@ -3602,7 +3610,7 @@ impl App {
 
     /// New output in the pane at `handle` of tab `index`: progress, prompt, search, drawing and
     /// the commands the shell integration saw finish.
-    fn pane_wakeup(&mut self, index: usize, handle: pane_grid::Pane) -> Task<Message> {
+    fn pane_wakeup(&mut self, index: usize, handle: PaneId) -> Task<Message> {
         let maximised = self.w.tabs[index].panes.maximized() == Some(handle);
         let show_user_host = self.settings.terminal.highlight_user_host;
         let tab_progress = self.settings.extras.tab_progress;
@@ -4200,7 +4208,7 @@ impl App {
             // tmux arranges a tmux tab: its dividers stay.
             Message::GridResized(event) => {
                 if self.tab().tmux.is_none() {
-                    self.tab_mut().panes.resize(event.split, event.ratio);
+                    self.tab_mut().panes.on_resize(event.split, event.ratio);
                 }
             }
             Message::Title(event) => return self.update_title(event),
@@ -4421,7 +4429,7 @@ impl App {
             Action::SelectAll => return self.select_all(),
             Action::SplitBelow => self.split_focused(Axis::Horizontal),
             Action::SplitBeside => self.split_focused(Axis::Vertical),
-            Action::ClosePane => return self.close_pane(self.tab().focus),
+            Action::ClosePane => return self.close_pane(self.tab().focus()),
             Action::MaximizePane => self.toggle_maximise(),
             Action::FocusLeft => self.focus_neighbor(Direction::Left),
             Action::FocusRight => self.focus_neighbor(Direction::Right),
@@ -4710,7 +4718,7 @@ impl App {
     /// shows all panes again first (the neighbour is found in the full layout), as tmux does.
     fn focus_neighbor(&mut self, direction: Direction) {
         let tab = self.tab();
-        if let Some(next) = tab.panes.adjacent(tab.focus, direction) {
+        if let Some(next) = tab.panes.adjacent(tab.focus(), direction) {
             self.set_focus(next);
         }
     }
@@ -4726,7 +4734,8 @@ impl App {
         if tab.panes.maximized().is_some() {
             return;
         }
-        if panelayout::swap_with_neighbour(&mut tab.panes, tab.focus, direction) {
+        let focus = tab.focus();
+        if panelayout::swap_with_neighbour(&mut tab.panes, focus, direction) {
             tab.panes.iter().for_each(|(_, pane)| pane.cache.clear());
         }
     }
@@ -5930,7 +5939,7 @@ impl App {
             let _ = self.update_search(id, SearchMsg::Close);
         }
         let metrics = self.metrics;
-        let maximised = self.tab().panes.maximized() == Some(self.tab().focus);
+        let maximised = self.tab().panes.maximized() == Some(self.tab().focus());
         self.focused_mut().change_strip(maximised, metrics, |pane| {
             let rename = pane
                 .rename
@@ -6242,8 +6251,13 @@ impl App {
             dragged_name,
             show_user_host,
         };
-        let grid = PaneGrid::new(&tab.panes, |handle, pane, maximized| {
-            self.pane_content(win, tab, &ctx, handle, pane, maximized)
+        let grid = PaneGrid::new(tab.panes.grid(), |_handle, id, maximized| {
+            match tab.panes.get(*id) {
+                Some(pane) => self.pane_content(win, tab, &ctx, *id, pane, maximized),
+                None => {
+                    pane_grid::Content::new(Space::new().width(Length::Fill).height(Length::Fill))
+                }
+            }
         })
         .width(Length::Fill)
         .height(Length::Fill)
@@ -6284,7 +6298,7 @@ impl App {
         // from a canvas behind the grid with a hole for each pane.
         let grid: Element<'_, Message> = if theme::surface::see_through() {
             let gaps = panegap::Gaps {
-                layout: tab.panes.layout().clone(),
+                layout: tab.panes.grid_layout().clone(),
                 maximized: tab.panes.maximized().is_some(),
                 spacing: pane_spacing(),
                 min_size: min_pane_size(),
@@ -6423,11 +6437,11 @@ impl App {
         win: &'a Win,
         tab: &'a Tab,
         ctx: &PaneCtx,
-        handle: pane_grid::Pane,
+        handle: PaneId,
         pane: &'a Pane,
         maximized: bool,
     ) -> pane_grid::Content<'a, Message> {
-        let focused = handle == tab.focus;
+        let focused = handle == tab.focus();
         // A plugin view: no terminal, nothing of a terminal's around it.
         if let Some(open) = pane.plugin_view.as_deref() {
             let content = self.plugin_view_content(tab, ctx, pane, open, focused);
@@ -7384,7 +7398,7 @@ impl App {
     /// A pane whose event loop has ended without an exit (a bug, or a PTY that failed, see
     /// `Session::take_dead_loop`) would stay on screen, frozen. It ends like a pane whose
     /// process exited, and a notice says so.
-    fn end_dead_loop(&mut self, index: usize, handle: pane_grid::Pane) -> Task<Message> {
+    fn end_dead_loop(&mut self, index: usize, handle: PaneId) -> Task<Message> {
         log::error!(target: "patina::session", "the terminal thread of a pane ended unexpectedly");
         self.add_notice(
             i18n::tr("A terminal ended unexpectedly. Its pane was closed or marked as ended.")
@@ -7529,7 +7543,7 @@ impl App {
                 let maximised = tab.panes.maximized();
                 for (handle, pane) in tab.panes.iter_mut() {
                     if pane.prompt_due && (index == active || pane.follows_prompt_hidden()) {
-                        pane.follow_prompt(maximised == Some(*handle), metrics);
+                        pane.follow_prompt(maximised == Some(handle), metrics);
                         if let Some(duration) = pane.prompt_back(now) {
                             ended.push((pane.id, duration));
                         }
@@ -8162,8 +8176,8 @@ impl App {
             return Task::none();
         };
         let tab = &self.w.tabs[index];
-        let handle = std::iter::once(tab.focus)
-            .chain(tab.panes.iter().map(|(handle, _)| *handle))
+        let handle = std::iter::once(tab.focus())
+            .chain(tab.panes.iter().map(|(handle, _)| handle))
             .find(|handle| tab.panes.get(*handle).is_some_and(Pane::is_local_shell));
         let Some(handle) = handle else {
             return Task::none();
@@ -8178,7 +8192,7 @@ impl App {
     fn replace_local_shell(
         &mut self,
         index: usize,
-        handle: pane_grid::Pane,
+        handle: PaneId,
     ) -> (Option<PaneId>, Task<Message>) {
         let Some(old) = self.w.tabs.get(index).and_then(|tab| tab.panes.get(handle)) else {
             return (None, Task::none());
@@ -8276,7 +8290,9 @@ impl App {
                 .collect();
             started += panes.len();
             if let Some(config) = group::grid_configuration(panes) {
-                built.push(pane_grid::State::with_configuration(config));
+                built.extend(pages::Panes::from_configuration(config, &|pane: &Pane| {
+                    pane.id
+                }));
             }
         }
         // Nothing starts until the tabs are pushed below.
@@ -8287,10 +8303,7 @@ impl App {
         let count = built.len();
         let first = self.w.tabs.len();
         for (index, panes) in built.into_iter().enumerate() {
-            let Some(focus) = session_state::leaf_handles(panes.layout()).first().copied() else {
-                continue;
-            };
-            let mut tab = self.new_tab_of(panes, focus);
+            let mut tab = self.new_tab_of(panes);
             tab.group = Some(tag.clone());
             tab.title = Some(group::tab_title(&name, index, count));
             self.w.tabs.push(tab);
@@ -9020,7 +9033,7 @@ impl App {
         for tab in all_tabs_mut(&mut self.w, &mut self.parked) {
             let maximised = tab.panes.maximized();
             for (handle, pane) in tab.panes.iter_mut() {
-                let shown = maximised == Some(*handle);
+                let shown = maximised == Some(handle);
                 if pane.prompt.has_tints() {
                     pane.cache.clear();
                 }
@@ -9236,12 +9249,7 @@ impl App {
     /// `hosts.keep_ended_connections` is on, otherwise it closes like a shell.
     /// The exit code comes with alacritty's `ChildExit`; the plain `Exit` that
     /// follows it changes nothing.
-    fn pane_exited(
-        &mut self,
-        index: usize,
-        handle: pane_grid::Pane,
-        code: Option<i32>,
-    ) -> Task<Message> {
+    fn pane_exited(&mut self, index: usize, handle: PaneId, code: Option<i32>) -> Task<Message> {
         let keep = self.settings.hosts.keep_ended_connections;
         // The last pane of a protected tab: the tab does not just close.
         let last_protected = self.w.tabs[index].protected && self.w.tabs[index].panes.len() == 1;
@@ -9360,7 +9368,7 @@ impl App {
             connection::KeyCommand::Reconnect | connection::KeyCommand::Connect => {
                 self.connect_pane(id)
             }
-            connection::KeyCommand::Close => self.close_pane(self.tab().focus),
+            connection::KeyCommand::Close => self.close_pane(self.tab().focus()),
             connection::KeyCommand::Nothing => Task::none(),
         }
     }
@@ -9806,7 +9814,11 @@ impl App {
                     .group
                     .as_ref()
                     .map(|group| group.name.clone())
-                    .or_else(|| tab.panes.get(tab.focus).and_then(|pane| pane.host.clone())),
+                    .or_else(|| {
+                        tab.panes
+                            .get(tab.focus())
+                            .and_then(|pane| pane.host.clone())
+                    }),
                 active: index == self.w.active,
             })
             .collect();
@@ -11930,7 +11942,7 @@ mod tests {
     #[test]
     fn split_focus_and_close() {
         let mut app = app();
-        let first = app.tab().focus;
+        let first = app.tab().focus();
         type_text(&mut app, "echo first-out");
         enter(&mut app);
         assert!(wait_for(&app, "first-out"));
@@ -11938,7 +11950,7 @@ mod tests {
         // Ctrl+Shift+O: split below, the focus moves to the new pane.
         chord(&mut app, "O");
         assert_eq!(app.tab().panes.len(), 2);
-        let second = app.tab().focus;
+        let second = app.tab().focus();
         assert_ne!(first, second);
         type_text(&mut app, "echo second-out");
         enter(&mut app);
@@ -11950,27 +11962,27 @@ mod tests {
 
         // Alt+Up/Down changes the focus; towards an edge nothing happens.
         alt_arrow(&mut app, Named::ArrowUp);
-        assert_eq!(app.tab().focus, first);
+        assert_eq!(app.tab().focus(), first);
         alt_arrow(&mut app, Named::ArrowUp);
-        assert_eq!(app.tab().focus, first);
+        assert_eq!(app.tab().focus(), first);
         alt_arrow(&mut app, Named::ArrowLeft);
-        assert_eq!(app.tab().focus, first);
+        assert_eq!(app.tab().focus(), first);
         alt_arrow(&mut app, Named::ArrowDown);
-        assert_eq!(app.tab().focus, second);
+        assert_eq!(app.tab().focus(), second);
 
         // Ctrl+Shift+E splits beside; left/right change the focus.
         chord(&mut app, "E");
         assert_eq!(app.tab().panes.len(), 3);
-        let third = app.tab().focus;
+        let third = app.tab().focus();
         alt_arrow(&mut app, Named::ArrowLeft);
-        assert_eq!(app.tab().focus, second);
+        assert_eq!(app.tab().focus(), second);
         alt_arrow(&mut app, Named::ArrowRight);
-        assert_eq!(app.tab().focus, third);
+        assert_eq!(app.tab().focus(), third);
 
         // Ctrl+Shift+W closes the focused pane, the focus goes to the neighbour.
         chord(&mut app, "W");
         assert_eq!(app.tab().panes.len(), 2);
-        assert_eq!(app.tab().focus, second);
+        assert_eq!(app.tab().focus(), second);
     }
 
     #[test]
@@ -11990,10 +12002,10 @@ mod tests {
     #[test]
     fn click_focuses_a_pane() {
         let mut app = app();
-        let first = app.tab().focus;
+        let first = app.tab().focus();
         let first_id = app.focused().id;
         chord(&mut app, "E");
-        assert_ne!(app.tab().focus, first);
+        assert_ne!(app.tab().focus(), first);
         let point = Point::new(Line(0), Column(0));
         let _ = app.update(Message::View(
             first_id,
@@ -12003,7 +12015,7 @@ mod tests {
                 side: Side::Left,
             }),
         ));
-        assert_eq!(app.tab().focus, first);
+        assert_eq!(app.tab().focus(), first);
     }
 
     fn named_key(app: &mut App, named: Named, modifiers: Modifiers) {
@@ -13097,10 +13109,10 @@ mod tests {
     #[test]
     fn context_menu_opens_focuses_and_dispatches() {
         let mut app = app();
-        let first = app.tab().focus;
+        let first = app.tab().focus();
         let first_id = app.focused().id;
         chord(&mut app, "E");
-        assert_ne!(app.tab().focus, first);
+        assert_ne!(app.tab().focus(), first);
 
         // A right click focuses the pane below it and opens the menu; without a selection, Copy is disabled.
         let position = iced::Point::new(10.0, 20.0);
@@ -13111,7 +13123,7 @@ mod tests {
                 block: None,
             },
         ));
-        assert_eq!(app.tab().focus, first);
+        assert_eq!(app.tab().focus(), first);
         assert_eq!(
             app.w.menu,
             Some(menu::State {
@@ -14238,7 +14250,7 @@ mod tests {
         let _ = app.update(Message::Term(id, TermEvent::Wakeup));
         assert_eq!(app.tab().panes.len(), 2, "a healthy loop changes nothing");
         assert!(app.notices.is_empty());
-        let handle = app.tab().focus;
+        let handle = app.tab().focus();
         app.w.tabs[0]
             .panes
             .get_mut(handle)
@@ -14259,7 +14271,7 @@ mod tests {
     fn a_host_pane_whose_event_loop_died_stays_as_ended() {
         let mut app = app_with_host();
         let id = app.focused().id;
-        let handle = app.tab().focus;
+        let handle = app.tab().focus();
         app.w.tabs[0]
             .panes
             .get_mut(handle)
@@ -15520,7 +15532,7 @@ mod tests {
         crate::test_dir::TempDir::sub(tag)
     }
 
-    fn waits_for_cwd(app: &App, tab: usize, handle: pane_grid::Pane, expected: &str) -> bool {
+    fn waits_for_cwd(app: &App, tab: usize, handle: PaneId, expected: &str) -> bool {
         let end = Instant::now() + Duration::from_secs(5);
         loop {
             let cwd = app.w.tabs[tab]
@@ -15594,14 +15606,22 @@ mod tests {
         let rebuilt = Layout::from_node(app.w.tabs[0].panes.layout(), &|_| {
             session_state::PaneSnap::default()
         });
-        let reference = pane_grid::State::with_configuration(
-            nested.to_configuration(&mut |_| Some(())).unwrap(),
-        );
+        let mut next = 0u64;
+        let reference = pages::Panes::from_configuration(
+            nested
+                .to_configuration(&mut |_| {
+                    next += 1;
+                    Some(next)
+                })
+                .unwrap(),
+            &|id: &u64| *id,
+        )
+        .unwrap();
         let blank = Layout::from_node(reference.layout(), &|_| session_state::PaneSnap::default());
         assert_eq!(rebuilt, blank);
         // The focused pane is the second leaf; directories are restored, a vanished one becomes home.
         let handles = session_state::leaf_handles(app.w.tabs[0].panes.layout());
-        assert_eq!(app.w.tabs[0].focus, handles[1]);
+        assert_eq!(app.w.tabs[0].focus(), handles[1]);
         assert!(waits_for_cwd(&app, 0, handles[0], "/usr"));
         assert!(waits_for_cwd(&app, 0, handles[1], "/tmp"));
         let home = std::env::var("HOME").unwrap();
@@ -15724,10 +15744,18 @@ mod tests {
         // An even grid: 6 panes in 2 rows of 3, all cells the same size.
         let regions = app.w.tabs[2]
             .panes
-            .layout()
-            .pane_regions(0.0, 0.0, Size::new(1200.0, 800.0));
+            .page()
+            .geometry(
+                patina_layout::Size {
+                    width: 1200.0,
+                    height: 800.0,
+                },
+                0.0,
+                false,
+            )
+            .panes;
         assert_eq!(regions.len(), 6);
-        for region in regions.values() {
+        for (_, region) in &regions {
             assert!(
                 (region.width - 400.0).abs() < 0.5 && (region.height - 400.0).abs() < 0.5,
                 "{region:?}"
@@ -15746,11 +15774,19 @@ mod tests {
         assert_ne!(app.w.tabs[3].group, app.w.tabs[1].group);
         let regions = app.w.tabs[3]
             .panes
-            .layout()
-            .pane_regions(0.0, 0.0, Size::new(1000.0, 600.0));
+            .page()
+            .geometry(
+                patina_layout::Size {
+                    width: 1000.0,
+                    height: 600.0,
+                },
+                0.0,
+                false,
+            )
+            .panes;
         assert!(regions
-            .values()
-            .all(|r| (r.width - 500.0).abs() < 0.5 && (r.height - 300.0).abs() < 0.5));
+            .iter()
+            .all(|(_, r)| (r.width - 500.0).abs() < 0.5 && (r.height - 300.0).abs() < 0.5));
         // Nothing to open: nothing happens.
         let _ = app.open_group(
             "empty".to_owned(),
@@ -17418,10 +17454,12 @@ mod tests {
             name: "g".to_owned(),
         };
         let add_tab = |app: &mut App, panes: Vec<Pane>, group: Option<group::GroupTag>| {
-            let state =
-                pane_grid::State::with_configuration(group::grid_configuration(panes).unwrap());
-            let focus = session_state::leaf_handles(state.layout())[0];
-            let mut tab = Tab::new(app.next_tab_id, state, focus);
+            let state = pages::Panes::from_configuration(
+                group::grid_configuration(panes).unwrap(),
+                &|pane: &Pane| pane.id,
+            )
+            .unwrap();
+            let mut tab = Tab::new(app.next_tab_id, state);
             app.next_tab_id += 1;
             tab.group = group;
             app.w.tabs.push(tab);
@@ -17601,10 +17639,12 @@ mod tests {
         };
         let pane = app.spawn_disconnected(size, launch, None).unwrap();
         let id = pane.id;
-        let state =
-            pane_grid::State::with_configuration(group::grid_configuration(vec![pane]).unwrap());
-        let focus = session_state::leaf_handles(state.layout())[0];
-        let mut tab = Tab::new(app.next_tab_id, state, focus);
+        let state = pages::Panes::from_configuration(
+            group::grid_configuration(vec![pane]).unwrap(),
+            &|pane: &Pane| pane.id,
+        )
+        .unwrap();
+        let mut tab = Tab::new(app.next_tab_id, state);
         app.next_tab_id += 1;
         tab.group = Some(group::GroupTag {
             id: 42,
@@ -17797,14 +17837,14 @@ mod tests {
     #[test]
     fn maximise_shortcut_toggles_the_focused_pane() {
         let mut app = app_with_panes(3);
-        let focus = app.tab().focus;
+        let focus = app.tab().focus();
         let before = tab_panes(&app, 0);
         chord(&mut app, "X");
         assert_eq!(app.tab().panes.maximized(), Some(focus));
         assert!(app.focused().has_strip(true));
         // Layout, focus and the sessions are untouched.
         assert_eq!(tab_panes(&app, 0), before);
-        assert_eq!(app.tab().focus, focus);
+        assert_eq!(app.tab().focus(), focus);
         assert_eq!(app.tab().panes.len(), 3);
         let _ = app.view();
         chord(&mut app, "X");
@@ -17844,10 +17884,10 @@ mod tests {
     fn moving_the_focus_from_a_maximised_pane_shows_all_panes_again() {
         let mut app = app_with_panes(2);
         chord(&mut app, "X");
-        let right = app.tab().focus;
+        let right = app.tab().focus();
         alt_arrow(&mut app, Named::ArrowLeft);
         assert_eq!(app.tab().panes.maximized(), None);
-        assert_ne!(app.tab().focus, right);
+        assert_ne!(app.tab().focus(), right);
         // Nowhere to go: stays maximised.
         chord(&mut app, "X");
         alt_arrow(&mut app, Named::ArrowLeft);
@@ -17858,12 +17898,12 @@ mod tests {
     fn a_pane_closed_behind_a_maximised_one_leaves_it_until_one_is_left() {
         let mut app = app_with_panes(3);
         chord(&mut app, "X");
-        let shown = app.tab().focus;
-        let hidden: Vec<pane_grid::Pane> = app
+        let shown = app.tab().focus();
+        let hidden: Vec<PaneId> = app
             .tab()
             .panes
             .iter()
-            .map(|(h, _)| *h)
+            .map(|(h, _)| h)
             .filter(|h| *h != shown)
             .collect();
         let _ = app.close_pane(hidden[0]);
@@ -17911,7 +17951,7 @@ mod tests {
             .tab()
             .panes
             .iter()
-            .position(|(h, _)| *h != app.tab().focus)
+            .position(|(h, _)| h != app.tab().focus())
             .unwrap();
         assert_eq!(sizes[hidden].0, after[hidden].0);
         // Broadcast still goes to every pane of the tab, hidden or not.
@@ -17953,7 +17993,7 @@ mod tests {
     fn a_pane_dragged_by_its_name_swaps_or_moves() {
         let mut app = app_with_panes(3);
         let ids = tab_panes(&app, 0);
-        let focus = app.tab().focus;
+        let focus = app.tab().focus();
         // Centre: swap the first and the last.
         drag_to(&mut app, ids[0], ids[2], panelayout::Zone::Center);
         let now = tab_panes(&app, 0);
@@ -20099,7 +20139,7 @@ mod tests {
         ));
         let _ = app.start_recording(id);
         let path = recording_path(&app, id);
-        let handle = app.tab().focus;
+        let handle = app.tab().focus();
         app.w.tabs[0]
             .panes
             .get_mut(handle)
@@ -20375,7 +20415,7 @@ mod tests {
         type_text(&mut app, "echo pane-last-$((6*7))");
         enter(&mut app);
         assert!(wait_for(&app, "pane-last-42"), "{}", screen(&app));
-        let handle = app.tab().focus;
+        let handle = app.tab().focus();
         let _ = app.close_pane(handle);
         assert!(app.pane_by_id(closing).is_none());
         // The window: recordings in every tab end with it.

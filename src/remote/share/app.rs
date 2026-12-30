@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use crate::present_view::text;
 use crate::remote::paths::links::LinkEvent;
-use iced::widget::{button, column, container, pane_grid, row, scrollable, space};
+use iced::widget::{button, column, container, row, scrollable, space};
 use iced::{Element, Length, Task};
 use patina_link::{Fingerprint, Rights, TrustLevel};
 
@@ -274,12 +274,12 @@ impl App {
     }
 
     /// The tab and pane handle of `pane` in the acting window.
-    fn share_locate(&self, pane: PaneId) -> Option<(usize, pane_grid::Pane)> {
+    fn share_locate(&self, pane: PaneId) -> Option<(usize, PaneId)> {
         self.w.tabs.iter().enumerate().find_map(|(index, tab)| {
             tab.panes
                 .iter()
                 .find(|(_, p)| p.id == pane)
-                .map(|(handle, _)| (index, *handle))
+                .map(|(handle, _)| (index, handle))
         })
     }
 
@@ -582,8 +582,8 @@ impl App {
         self.next_id += 1;
         let mut pane = Pane::new(id, session);
         pane.name = Some(fill(tr("{name} (shared)"), &[("name", from)]));
-        let (panes, focus) = pane_grid::State::new(pane);
-        let mut tab = self.new_tab_of(panes, focus);
+        let panes = crate::pages::Panes::new(pane.id, pane);
+        let mut tab = self.new_tab_of(panes);
         tab.title = Some(fill(tr("Shared: {title}"), &[("title", title)]));
         tab.shared_view = true;
         self.w.tabs.push(tab);

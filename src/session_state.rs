@@ -40,7 +40,11 @@ use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use iced::widget::pane_grid::{self, Axis, Configuration};
+use iced::widget::pane_grid::{self, Configuration};
+use patina_layout::Node;
+
+use crate::pages::Axis;
+use crate::session::PaneId;
 use serde::{Deserialize, Serialize};
 
 use crate::hosts::{self, Connect};
@@ -558,46 +562,63 @@ impl From<SplitAxis> for Axis {
     }
 }
 
-impl Layout {
-    /// Builds the tree from a live pane grid; `leaf` supplies the per-pane data.
-    pub fn from_node(node: &pane_grid::Node, leaf: &dyn Fn(pane_grid::Pane) -> PaneSnap) -> Self {
-        match node {
-            pane_grid::Node::Split {
-                axis, ratio, a, b, ..
-            } => Self::Split {
-                axis: (*axis).into(),
-                ratio: *ratio,
-                a: Box::new(Self::from_node(a, leaf)),
-                b: Box::new(Self::from_node(b, leaf)),
-            },
-            pane_grid::Node::Pane(pane) => leaf(*pane).into(),
+impl From<SplitAxis> for pane_grid::Axis {
+    fn from(axis: SplitAxis) -> Self {
+        match axis {
+            SplitAxis::Horizontal => Self::Horizontal,
+            SplitAxis::Vertical => Self::Vertical,
         }
+    }
+}
+
+impl Layout {
+    /// Builds the tree from the layout of a tab; `leaf` supplies the per-pane data. A split of
+    /// more parts becomes a chain of binary splits (the file format of this version).
+    pub fn from_node(node: &Node, leaf: &dyn Fn(PaneId) -> PaneSnap) -> Self {
+        Self::from_node_except(node, &|_| false, leaf).unwrap_or_else(|| PaneSnap::default().into())
     }
 
     /// Like [`Layout::from_node`], without the leaves `skip` names: a split with one side left
     /// out becomes its other side. `None` when every leaf is left out.
     pub fn from_node_except(
-        node: &pane_grid::Node,
-        skip: &dyn Fn(pane_grid::Pane) -> bool,
-        leaf: &dyn Fn(pane_grid::Pane) -> PaneSnap,
+        node: &Node,
+        skip: &dyn Fn(PaneId) -> bool,
+        leaf: &dyn Fn(PaneId) -> PaneSnap,
     ) -> Option<Self> {
         match node {
-            pane_grid::Node::Split {
-                axis, ratio, a, b, ..
-            } => match (
-                Self::from_node_except(a, skip, leaf),
-                Self::from_node_except(b, skip, leaf),
-            ) {
-                (Some(a), Some(b)) => Some(Self::Split {
-                    axis: (*axis).into(),
-                    ratio: *ratio,
-                    a: Box::new(a),
-                    b: Box::new(b),
-                }),
-                (one, None) | (None, one) => one,
-            },
-            pane_grid::Node::Pane(pane) => (!skip(*pane)).then(|| leaf(*pane).into()),
+            Node::Leaf(l) => (!skip(l.id.0)).then(|| leaf(l.id.0).into()),
+            // A stack shows one item; the file keeps that one.
+            Node::Stack { items, active } => items
+                .get(*active)
+                .and_then(|item| Self::from_node_except(item, skip, leaf)),
+            Node::Split { axis, parts } => {
+                let kept: Vec<(f32, Self)> = parts
+                    .iter()
+                    .filter_map(|p| Some((p.weight, Self::from_node_except(&p.node, skip, leaf)?)))
+                    .collect();
+                Self::chain((*axis).into(), kept)
+            }
         }
+    }
+
+    /// The parts of a split as a chain of binary splits; the ratio of each is the share of the
+    /// part among itself and the rest.
+    fn chain(axis: SplitAxis, mut parts: Vec<(f32, Self)>) -> Option<Self> {
+        if parts.is_empty() {
+            return None;
+        }
+        let (weight, first) = parts.remove(0);
+        let rest: f32 = parts.iter().map(|(w, _)| *w).sum();
+        let ratio = weight / (weight + rest);
+        Some(match Self::chain(axis, parts) {
+            None => first,
+            Some(rest) => Self::Split {
+                axis,
+                ratio: if ratio.is_finite() { ratio } else { 0.5 },
+                a: Box::new(first),
+                b: Box::new(rest),
+            },
+        })
     }
 
     /// The data of a leaf (a split has none: the default).
@@ -670,15 +691,8 @@ pub fn restored_focus(origins: &[usize], saved_focus: usize) -> usize {
 }
 
 /// The panes of a live grid in the order used by `TabSnap::focus`.
-pub fn leaf_handles(node: &pane_grid::Node) -> Vec<pane_grid::Pane> {
-    match node {
-        pane_grid::Node::Pane(pane) => vec![*pane],
-        pane_grid::Node::Split { a, b, .. } => {
-            let mut leaves = leaf_handles(a);
-            leaves.extend(leaf_handles(b));
-            leaves
-        }
-    }
+pub fn leaf_handles(node: &Node) -> Vec<PaneId> {
+    node.leaves().iter().map(|l| l.id.0).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1358,7 +1372,7 @@ mod tests {
                 Some((next, leaf))
             })
             .unwrap();
-        let state = pane_grid::State::with_configuration(config);
+        let state = crate::pages::Panes::from_configuration(config, &|(n, _)| *n as u64).unwrap();
         assert_eq!(state.len(), 3);
         let handles = leaf_handles(state.layout());
         assert_eq!(handles.len(), 3);
@@ -1384,13 +1398,21 @@ mod tests {
                 pane("/c", None),
             ),
         );
-        let state = pane_grid::State::with_configuration(
-            layout.to_configuration(&mut |leaf| Some(leaf)).unwrap(),
-        );
+        let mut next = 0;
+        let state = crate::pages::Panes::from_configuration(
+            layout
+                .to_configuration(&mut |leaf| {
+                    next += 1;
+                    Some((next, leaf))
+                })
+                .unwrap(),
+            &|(n, _)| *n,
+        )
+        .unwrap();
         let grid = &state;
-        let leaf = |handle: pane_grid::Pane| grid.get(handle).unwrap().clone();
+        let leaf = |handle: PaneId| grid.get(handle).unwrap().1.clone();
         let named = |cwd: &'static str| {
-            move |handle: pane_grid::Pane| grid.get(handle).unwrap().cwd.as_deref() == Some(cwd)
+            move |handle: PaneId| grid.get(handle).unwrap().1.cwd.as_deref() == Some(cwd)
         };
         // Nothing left out: as `from_node`.
         assert_eq!(
@@ -2136,10 +2158,20 @@ mod tests {
             },
             pane("/", None),
         );
-        let state = pane_grid::State::with_configuration(
-            layout.to_configuration(&mut |leaf| Some(leaf)).unwrap(),
-        );
-        let back = Layout::from_node(state.layout(), &|handle| state.get(handle).unwrap().clone());
+        let mut next = 0;
+        let state = crate::pages::Panes::from_configuration(
+            layout
+                .to_configuration(&mut |leaf| {
+                    next += 1;
+                    Some((next, leaf))
+                })
+                .unwrap(),
+            &|(n, _)| *n,
+        )
+        .unwrap();
+        let back = Layout::from_node(state.layout(), &|handle| {
+            state.get(handle).unwrap().1.clone()
+        });
         assert_eq!(back, layout);
         let snapshot = Snapshot::new(
             0,
