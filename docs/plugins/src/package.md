@@ -13,7 +13,7 @@ cannot unpack to something much larger than itself.
 | `plugin.pub`, `plugin.sig` | the signer's public key and the signature over `HASHES` |
 
 Patina refuses a package with a member the manifest does not name, a missing one, a path with
-`..` or a leading `/`, a link, a name twice, a file over its limit (component 8 MiB, script and
+`..` or a leading `/`, a link, a name twice, a file over its limit (component 16 MiB, script and
 texts 256 KiB, icon 64 KiB, whole package 24 MiB) or a component that is not a WebAssembly
 component. The same folder always packs to the same bytes (unsigned).
 

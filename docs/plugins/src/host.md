@@ -52,7 +52,7 @@ the pane.
 |---|---|
 | `read-text(pane, lines)` | the last `lines` lines (at most 1000) of the screen and scrollback |
 | `selection(pane)` | the selected text, or nothing |
-| `cwd(pane)` | the working directory, or nothing |
+| `cwd(pane)` | the working directory the program reported, or nothing (the program of the pane said it: check it before you use it) |
 | `send-text(pane, text)` | types the text into the pane's program as the user would (at most 64 KiB) |
 
 Typing into a pane is the most powerful right: by default the rights engine asks the user at

@@ -1,8 +1,8 @@
 # Sidebar views
 
-A view in the left or right dock. The user can stack several views as tabs, drag the handle to
-change the width and move a view to the other side. Right: `dock.sidebar`. `[docks]` key:
-`sidebar`.
+A view in the left or right dock; the view says which (`dock = "left"` or `"right"`, right is the
+default). One plugin view is open at a time, in the sidebar of the window. Right: `dock.sidebar`.
+`[docks]` key: `sidebar`.
 
 ```toml
 [[rights]]

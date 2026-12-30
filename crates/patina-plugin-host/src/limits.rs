@@ -22,7 +22,7 @@ pub const TABLES: usize = 8;
 /// Wasm stack per call.
 pub const WASM_STACK: usize = 512 << 10;
 /// The largest component that is loaded.
-pub const MAX_COMPONENT: usize = 8 << 20;
+pub const MAX_COMPONENT: usize = 16 << 20;
 /// Calls that may wait for the worker; more are refused as busy.
 pub const QUEUE: usize = 64;
 /// Stack of the worker thread.

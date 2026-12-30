@@ -29,7 +29,7 @@ use crate::ustar::{self, TarError};
 
 pub const MAX_ARCHIVE: u64 = 24 << 20;
 /// The largest component; the same limit as the host's (`patina_plugin_host::limits`).
-pub const MAX_COMPONENT: usize = 8 << 20;
+pub const MAX_COMPONENT: usize = 16 << 20;
 pub const MAX_SCRIPT: usize = 256 << 10;
 pub const MAX_FTL: usize = 256 << 10;
 pub const MAX_ICON: usize = 64 << 10;

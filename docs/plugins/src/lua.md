@@ -37,7 +37,7 @@ the script keeps in `patina.store`. Keep the top level of a script to definition
 | Limit | How |
 |---|---|
 | Fuel (2,000,000,000) | a count hook every 100 Lua instructions; library functions add their cost (pattern steps, bytes made) |
-| Time (2 s) | the same hook, and the pattern matcher every 16,384 steps |
+| Time (5 s) | the same hook, and the pattern matcher every 16,384 steps |
 | Memory (128 MiB) | the allocator of the state refuses past it |
 | Strings | `string.rep`, `gsub`, `load` stop at 16 MiB |
 | Patterns | 20,000,000 matcher steps per call of `find`, `match`, `gmatch`, `gsub`; at most 200 levels |

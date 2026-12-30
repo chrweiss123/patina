@@ -10,7 +10,7 @@ Every call (`init`, `view`, `on-ui`, ...) starts in a fresh instance with:
 | Limit | Value |
 |---|---|
 | Fuel (computing budget) | 2,000,000,000 (a few seconds of plugin code) |
-| Time | 2 seconds of wall-clock time, host functions included |
+| Time | 5 seconds of wall-clock time, host functions included |
 | Memory | 128 MiB |
 | Table elements | 100,000 |
 | Instances of a component | 16 |
@@ -55,6 +55,6 @@ The limits of each dock point (views, commands, ...) are on the [overview](docks
 
 ## The package
 
-A component is at most 8 MiB, a Lua file 256 KiB, a translation file 256 KiB, an icon 64 KiB, the
+A component is at most 16 MiB, a Lua file 256 KiB, a translation file 256 KiB, an icon 64 KiB, the
 whole package 24 MiB, `plugin.toml` 64 KiB. Lua sources: at most 256 files, 4 MiB together.
 See [the package](package.md) and [Lua plugins](lua.md#limits).
