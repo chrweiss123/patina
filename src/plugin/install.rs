@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use super::archive::{self, ArchiveError, Package};
 use super::manifest::{self, Manifest};
+#[cfg(test)]
 use super::sign;
 use super::trust::{self, KeyStore, Trust};
 
@@ -116,6 +117,7 @@ impl Consent {
         self.asked_targets = targets;
     }
 
+    #[cfg(test)]
     pub fn grants(&self, right: &str) -> bool {
         self.enabled && self.granted.contains(right)
     }
@@ -347,6 +349,10 @@ pub fn inspect(bytes: &[u8], data_dir: &Path) -> Result<Review, InstallError> {
 /// An installed plugin as found on disk, verified.
 #[derive(Clone, Debug)]
 pub struct Installed {
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "only the tests of the folder read it")
+    )]
     pub dir: PathBuf,
     pub package: Package,
     pub consent: Consent,

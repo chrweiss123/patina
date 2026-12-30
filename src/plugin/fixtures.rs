@@ -70,6 +70,10 @@ pub fn unsigned_bytes() -> Vec<u8> {
     package(MANIFEST, None).to_bytes().unwrap()
 }
 
+#[allow(
+    dead_code,
+    reason = "the repository client is not wired into the app yet"
+)]
 /// The same package with another version (`1.0.0` replaced).
 pub fn version(v: &str, key: &SigningKey) -> Vec<u8> {
     package(

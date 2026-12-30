@@ -367,7 +367,7 @@ impl App {
 
     /// The commands of the plugins as the palette lists them.
     pub(crate) fn plugin_palette_commands(&self) -> Vec<crate::palette_entries::PluginCommandInfo> {
-        use crate::palette_entries::{PluginCommandInfo, Powerful};
+        use crate::palette_entries::PluginCommandInfo;
         let mut out = Vec::new();
         for owned in &self.plugins.active.views {
             let Some(id) = owned.owner.as_str().strip_prefix("plugin.") else {

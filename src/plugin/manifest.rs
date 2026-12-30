@@ -271,6 +271,7 @@ impl Manifest {
         files.into_iter().collect()
     }
 
+    #[cfg(test)]
     /// The facts of the manifest, one per line (golden files, `patina --plugin-tool verify`).
     pub fn summary(&self) -> String {
         let mut out = format!(

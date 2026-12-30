@@ -115,7 +115,6 @@ pub struct Timer {
 /// What `init` registered, both as the plugin wrote it and as the dock points take it.
 #[derive(Clone, Debug)]
 pub struct Declared {
-    pub wit: Contributions,
     pub docks: patina_docks::Contributions,
 }
 
@@ -183,10 +182,6 @@ impl PluginApi {
         })
     }
 
-    pub fn id(&self) -> &PluginId {
-        &self.id
-    }
-
     pub fn manifest(&self) -> &Manifest {
         &self.manifest
     }
@@ -194,11 +189,6 @@ impl PluginApi {
     /// What `init` registered (once it has).
     pub fn declared(&self) -> Option<Declared> {
         lock(&self.declared).clone()
-    }
-
-    /// The last lines the plugin logged.
-    pub fn logs(&self) -> Vec<String> {
-        lock(&self.logs).iter().cloned().collect()
     }
 
     /// The timers that are due at `now`; a one-shot timer is gone, a repeating one is set to the
@@ -214,10 +204,6 @@ impl PluginApi {
         }
         timers.retain(|id, t| t.repeat || !due.iter().any(|(d, _)| d == id));
         due
-    }
-
-    pub fn has_timers(&self) -> bool {
-        !lock(&self.timers).is_empty()
     }
 
     pub fn stop_timers(&self) {
@@ -238,17 +224,6 @@ impl PluginApi {
             }
         }
         Ok(changed)
-    }
-
-    pub fn reset_setting(&self, key: &str) -> bool {
-        let mut values = lock(&self.values);
-        let changed = values.reset(key);
-        if changed {
-            if let Some(dir) = &self.data_dir {
-                let _ = values.save(dir);
-            }
-        }
-        changed
     }
 
     fn secret_slot(&self, name: &str) -> Option<String> {
@@ -667,10 +642,7 @@ impl HostApi for PluginApi {
             .map_err(|problems| error(ErrorCode::Invalid, problems.join("; ")))?;
         let docks = super::convert::contributions(&self.id, &contributions)
             .map_err(|m| error(ErrorCode::Invalid, m))?;
-        *declared = Some(Declared {
-            wit: contributions,
-            docks,
-        });
+        *declared = Some(Declared { docks });
         Ok(())
     }
 

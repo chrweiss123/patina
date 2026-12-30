@@ -175,11 +175,6 @@ impl Values {
         Ok(self.get(key) != before)
     }
 
-    /// Back to the default.
-    pub fn reset(&mut self, key: &str) -> bool {
-        self.set.remove(key).is_some()
-    }
-
     pub fn save(&self, data_dir: &Path) -> io::Result<()> {
         let p = path(data_dir, &self.manifest.id);
         if self.set.is_empty() {

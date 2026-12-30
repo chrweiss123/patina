@@ -1900,11 +1900,6 @@ fn paint_durations(
     }
 }
 
-/// Draws the visible terminal content.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the drawing inputs of one frame; called from a single place"
-)]
 /// The colour of a plugin's mark: the scheme's colour of the token, readable on the background.
 fn plugin_mark_color(
     palette: &colors::Palette,
@@ -1925,6 +1920,11 @@ fn plugin_mark_color(
     colors::readable_on(to_iced(base), background, 3.0)
 }
 
+/// Draws the visible terminal content.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the drawing inputs of one frame; called from a single place"
+)]
 fn paint(
     frame: &mut Frame,
     size: Size,

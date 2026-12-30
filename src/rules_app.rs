@@ -65,6 +65,10 @@ pub(crate) enum Queued {
         event: ConnEvent,
         facts: Option<Facts>,
     },
+    #[allow(
+        dead_code,
+        reason = "nothing feeds the channel trigger since the 2.x plugin channels are gone"
+    )]
     Channel {
         channel: String,
         data: String,

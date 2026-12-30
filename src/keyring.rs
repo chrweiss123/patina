@@ -203,20 +203,6 @@ impl SecretStore for Keyring {
         let service = self.connect()?;
         remove_all(&service, plugin, None)
     }
-
-    fn unlock(&self, plugin: &str, key: &str) -> Result<(), SecretError> {
-        let service = self.connect()?;
-        let found = service
-            .search_items(attributes(plugin, Some(key)))
-            .map_err(store_error)?;
-        if found.locked.is_empty() {
-            // Nothing saved yet: the default collection, where saving will put it.
-            let collection = service.get_default_collection().map_err(store_error)?;
-            return collection.unlock().map_err(store_error);
-        }
-        let items: Vec<_> = found.locked.iter().collect();
-        service.unlock_all(&items).map_err(store_error)
-    }
 }
 
 /// The private keyring of the tests: a D-Bus daemon of their own and a GNOME Keyring daemon on it,
@@ -429,7 +415,6 @@ pub(crate) mod tests {
             .search_items(attributes("alarm-feed", None))
             .unwrap();
         assert_eq!(all.unlocked.len() + all.locked.len(), 1);
-        keyring.unlock("alarm-feed", "K").unwrap();
         keyring.delete("alarm-feed").unwrap();
         assert_eq!(keyring.state("alarm-feed", "K"), Ok(TokenState::NotSet));
         // A locked keyring: reading says so and never asks to unlock (that would be a prompt).

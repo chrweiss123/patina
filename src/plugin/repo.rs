@@ -76,6 +76,10 @@ pub fn valid_file_path(rel: &str) -> bool {
     valid_rel_path(rel) && rel.ends_with(".patina-plugin")
 }
 
+#[allow(
+    dead_code,
+    reason = "the repository client is not wired into the app yet"
+)]
 /// What a list can do for a plugin, given the installed version (if any).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Offer {
@@ -406,6 +410,10 @@ pub fn check_download(entry: &IndexEntry, bytes: &[u8]) -> Result<Package, RepoE
     }
 }
 
+#[allow(
+    dead_code,
+    reason = "the repository client is not wired into the app yet"
+)]
 /// What the list can do for a plugin, given the installed version (if any).
 pub fn offer(entry: &IndexEntry, installed_version: Option<&str>) -> Offer {
     let Some(installed) = installed_version else {

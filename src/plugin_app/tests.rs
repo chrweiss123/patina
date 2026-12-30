@@ -211,7 +211,7 @@ fn a_plugin_goes_from_install_through_consent_to_docks_events_and_commands() {
     let key = TreeKey::view("demo", "main");
     assert_eq!(app.plugin_wanted_trees(), [] as [TreeKey; 0]);
     app.w.plugin_side.open = Some(("demo".into(), "main".into()));
-    assert_eq!(app.plugin_wanted_trees(), [key.clone()]);
+    assert_eq!(app.plugin_wanted_trees(), std::slice::from_ref(&key));
     tree(&mut app, &key, "demo");
     assert!(texts(&app.plugins.trees[&key]).contains(&"blocks 0".to_owned()));
 

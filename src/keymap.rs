@@ -1010,6 +1010,7 @@ pub struct PluginCommand {
     pub default: Chord,
 }
 
+#[cfg(test)]
 /// The `[keys]` id of command `command` of plugin `plugin`.
 pub fn plugin_id(plugin: &str, command: &str) -> String {
     format!("{PLUGIN_PREFIX}{plugin}.{command}")

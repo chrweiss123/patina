@@ -192,6 +192,10 @@ impl AiPolicy {
     }
 }
 
+#[allow(
+    dead_code,
+    reason = "the repository client is not wired into the app yet"
+)]
 /// Controls of the settings the policy can hold (see [`Policy::locked`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Locked {
@@ -415,6 +419,10 @@ impl Policy {
         }
     }
 
+    #[allow(
+        dead_code,
+        reason = "the repository client is not wired into the app yet"
+    )]
     /// Whether a plugin request may go to `host` (lower case) on `port`.
     pub fn network_target_allowed(&self, host: &str, port: u16) -> bool {
         self.allows("net.fetch", Some(&format!("{host}:{port}")))
@@ -476,6 +484,10 @@ impl Policy {
         self.plugins_allowed() && self.allows("plugin.trust.key", Some(key))
     }
 
+    #[allow(
+        dead_code,
+        reason = "the repository client is not wired into the app yet"
+    )]
     /// Whether the repository at `url` (normalized) with the pinned key line `key` may be used,
     /// with the reason for the user. Checked again before every request.
     pub fn check_repo(&self, origin: RepoOrigin, url: &str, key: &str) -> Result<(), String> {
@@ -662,15 +674,6 @@ impl Policy {
     pub fn denying(patterns: &[&str]) -> Policy {
         let list: Vec<String> = patterns.iter().map(|p| format!("\"{p}\"")).collect();
         Policy::rules(&format!("deny = [{}]", list.join(", ")))
-    }
-
-    /// Tests: plugins may reach only these `host:port` servers.
-    pub fn net_only(servers: &[&str]) -> Policy {
-        let list: Vec<String> = servers
-            .iter()
-            .map(|s| format!("\"net.fetch={s}\""))
-            .collect();
-        Policy::rules(&format!("only = [{}]", list.join(", ")))
     }
 }
 

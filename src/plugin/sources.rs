@@ -12,6 +12,11 @@
 //! There is no repository built in: the user adds one, or the system policy sets it
 //! (`[[plugin_repo]]`). Plain Rust without I/O (compiled in the fuzz crate too).
 
+#![allow(
+    dead_code,
+    reason = "the repository client is not wired into the app yet"
+)]
+
 use std::collections::BTreeSet;
 
 use super::install::{Consent, Review};

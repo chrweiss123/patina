@@ -118,6 +118,7 @@ impl Entries {
         self.used = 0;
     }
 
+    #[cfg(test)]
     /// What the entries cost together ([`cost`]).
     pub fn used(&self) -> usize {
         self.used
@@ -338,6 +339,7 @@ impl Store {
         })
     }
 
+    #[cfg(test)]
     /// What the entries cost together, and the limit.
     pub fn usage(self: &Arc<Self>) -> Result<(usize, usize), StoreError> {
         self.with(|entries, limit| Ok(((entries.used(), limit), false)))

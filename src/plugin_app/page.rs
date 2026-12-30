@@ -2,8 +2,6 @@
 //! The Plugins page of the settings (see `settings_plugins`): what the application does for it.
 //! Everything that touches files runs off the UI thread.
 
-#[cfg(test)]
-use std::collections::BTreeSet;
 use std::io::Read as _;
 use std::path::PathBuf;
 
@@ -454,7 +452,7 @@ impl App {
     /// The switch "Plugins" changed: everything stops, or the enabled plugins start again.
     pub(crate) fn sync_plugins_setting(&mut self) -> Task<Message> {
         let on = self.settings.plugins.enabled;
-        if self.plugins.off == !on {
+        if self.plugins.off != on {
             return Task::none();
         }
         self.plugins.off = !on;
@@ -474,10 +472,4 @@ impl App {
             Task::none()
         }
     }
-}
-
-/// Which plugins the rows hold, for tests.
-#[cfg(test)]
-pub(crate) fn names(rows: &[Row]) -> BTreeSet<String> {
-    rows.iter().map(|r| r.name.clone()).collect()
 }

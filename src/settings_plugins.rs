@@ -163,10 +163,6 @@ impl State {
         self.review.as_ref().map(|r| &r.review)
     }
 
-    pub fn reviewing(&self) -> bool {
-        self.review.is_some()
-    }
-
     /// The review is done (installed or dropped).
     pub fn close_review(&mut self) {
         self.review = None;

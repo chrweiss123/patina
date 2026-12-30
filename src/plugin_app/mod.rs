@@ -49,8 +49,8 @@ pub use panes::PaneOpen;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use api::{PaneAnswer, PaneOp, Request};
-pub(crate) use convert::{global, module_of};
+pub(crate) use api::Request;
+pub(crate) use convert::global;
 
 /// How often the UI looks for requests of plugins, due timers and events to deliver.
 pub const TICK: Duration = Duration::from_millis(100);
@@ -820,9 +820,6 @@ impl SecretStore for NoSecrets {
         Err(crate::plugin::secret::SecretError::Unavailable)
     }
     fn delete(&self, _: &str) -> Result<(), crate::plugin::secret::SecretError> {
-        Err(crate::plugin::secret::SecretError::Unavailable)
-    }
-    fn unlock(&self, _: &str, _: &str) -> Result<(), crate::plugin::secret::SecretError> {
         Err(crate::plugin::secret::SecretError::Unavailable)
     }
 }
