@@ -8,6 +8,29 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [2.5.0] - 2026-12-30
+
+### Highlights
+
+- Connection checks: opt-in health badges in the pane header for Linux servers and Junos, Cisco IOS/NX-OS, Aruba, Comware, VyOS and UniFi devices, read-only over the shared ssh connection and from editable profiles.
+
+### Added
+
+- Connection checks (Settings → Hosts & Broadcast): opt in hosts by pattern or host lists/groups. Each pane gets a badge in the header and a card with each item (OK, warning, bad, unknown), "Run now" and an interval of 1 to 60 minutes. Each Linux check can be switched off for every Linux profile.
+- Check profiles: Patina recognises Linux hosts (Debian/Ubuntu, RHEL/Fedora, others), Juniper Junos, Cisco IOS/IOS XE and NX-OS, Aruba AOS-CX and AOS-S, HPE Comware, VyOS and UniFi by their software version. It reads failed units, load, file systems, last reboot and pending updates (package cache only), or interfaces, error counters, uptime and version.
+- Your own check profiles as small TOML files in `check-profiles/` next to the config file: add a device or replace a built-in profile. Only read-only commands from an allow list are accepted.
+- For a device or version no profile supports, the card shows the reason and a prepared GitHub issue "Support for <vendor> <version>" to review. Only "Open issue in browser" opens it, without host name, address, serial number, user or output.
+- Attack tests for the command rule, the floor, the ssh calls, the socket lookup, profile files, the issue text and hostile device output.
+
+### Security
+
+- Checks run only over Patina's shared ssh connection. The socket is named by `ssh -G` and used literally, `ssh -O check` comes first, and each command is a `ControlMaster=no` session with every login method off. A session that cannot use the master reaches neither the host nor a jump host and counts as no answer.
+- Every command passes two independent read-only rules (no shell syntax, only reading commands and arguments) and the live host protection right before it runs. Probes run one at a time, so a Linux host never gets `show`/`display`. A check without an answer shows as unknown, never as OK.
+- There are time and output limits per command and per run. Device output is stripped of control characters and shown masked in presentation mode.
+- Connection checks: an output that stops at a pager prompt (`--More--`, `---- More ----`, `(END)`, "Press any key") counts as no answer instead of being read as the whole output; a first page can no longer show "all fine".
+- Connection checks: the words after `ip … show`, the file system types of `df` and interface names must be plain names (no `=cmd`, `+x`, `..`), so no word reaches the remote login shell that it could treat specially.
+- Connection checks: the suggested issue no longer takes a version made of a dashed address (`ip-192-0-2-44`) or of host data glued to letters.
+
 ## [2.4.0] - 2026-12-30
 
 ### Highlights

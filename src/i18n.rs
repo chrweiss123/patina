@@ -132,7 +132,6 @@ mod de_windows;
 mod de_workspaces;
 
 const TABLES: [&[(&str, &str)]; 120] = [
-const TABLES: [&[(&str, &str)]; 120] = [
     de_layout::ENTRIES,
     de_forms::ENTRIES,
     de_store::ENTRIES,

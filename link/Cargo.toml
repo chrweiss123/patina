@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "patina-link"
-version = "2.4.0"
+version = "2.5.0"
 edition = "2021"
 rust-version = "1.90"
 description = "The end-to-end protocol of Patina's remote access and live sharing: hybrid post-quantum handshake, sessions, pairing"
