@@ -260,15 +260,13 @@ impl Registry {
         Self::default()
     }
 
-    /// The built-in sources whose id passes `enabled`, in the order history,
-    /// own lists, `~/.ssh/config`, Teleport (most personal first).
+    /// The built-in sources whose id passes `enabled`, in the order history, Teleport. The ssh
+    /// configuration and the typed-in hosts are the inventory's (`inventory_app`).
     pub fn with_builtin(enabled: impl Fn(&str) -> bool) -> Self {
         type Make = fn() -> Box<dyn HostSource>;
         let mut registry = Self::new();
-        let builtin: [(&str, Make); 4] = [
+        let builtin: [(&str, Make); 2] = [
             (SOURCE_HISTORY, || Box::new(history::HistorySource::new())),
-            (SOURCE_LISTS, || Box::new(lists::ListsSource::new())),
-            (SOURCE_SSH, || Box::new(ssh_config::SshConfigSource::new())),
             (
                 SOURCE_TELEPORT,
                 || Box::new(teleport::TeleportSource::new()),
@@ -583,11 +581,11 @@ mod tests {
     fn builtin_sources_follow_the_flags() {
         assert_eq!(
             Registry::with_builtin(|_| true).ids(),
-            ["history", "lists", "ssh", "teleport"]
+            ["history", "teleport"]
         );
         assert_eq!(
-            Registry::with_builtin(|id| id != "teleport" && id != "lists").ids(),
-            ["history", "ssh"]
+            Registry::with_builtin(|id| id != "teleport").ids(),
+            ["history"]
         );
         assert!(Registry::with_builtin(|_| false).ids().is_empty());
         // In tests the built-in sources never touch the user's real files or tsh.

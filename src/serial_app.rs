@@ -13,7 +13,7 @@
 use std::path::Path;
 
 use crate::connection::Launch;
-use crate::hosts::lists::{self, Connections};
+use crate::hosts::lists::Connections;
 use crate::hosts::Connect;
 use crate::i18n::{fill, tr};
 use crate::serial::{self, Profile};

@@ -475,6 +475,34 @@ impl InventoryApp {
         self.commit()
     }
 
+    /// Gives the host `name` the tags `tags`, keeping its groups. A host the inventory does not
+    /// know yet (one from the history) becomes a typed-in host with these tags.
+    pub fn set_tags(&mut self, name: &str, tags: &BTreeSet<String>) -> Result<(), String> {
+        if !self.knows(name) {
+            if tags.is_empty() {
+                return Ok(());
+            }
+            self.add_manual(StoredHost {
+                name: name.to_owned(),
+                ..StoredHost::default()
+            })?;
+        }
+        let groups = self
+            .labels_of(name)
+            .map(|l| l.groups.clone())
+            .unwrap_or_default();
+        self.set_labels(name, tags, &groups)
+    }
+
+    /// The tags of every host by `hosts::host_key` of its row name (the cockpit's view).
+    pub fn tag_map(&self) -> BTreeMap<String, Vec<String>> {
+        self.inv
+            .iter()
+            .filter(|h| !h.tags.is_empty())
+            .map(|h| (hosts::host_key(&row_name(h)), h.tags.iter().cloned().collect()))
+            .collect()
+    }
+
     /// The facts kept about a host by name (empty without any).
     pub fn fact(&self, name: &str, key: &str) -> Option<&str> {
         self.store
@@ -531,6 +559,40 @@ impl InventoryApp {
             self.modules = by_module;
             self.rebuild();
         }
+    }
+
+    /// The rows quick connect and the cockpit show: the inventory's hosts first (the ssh
+    /// configuration unless `ssh` is off, the typed-in hosts unless `lists` is off), then the
+    /// rows of the other sources (history, serial consoles, paired devices) of `loaded`, whose
+    /// module rows enter the inventory on the way. The keys name the leading inventory rows.
+    pub fn compose(
+        &mut self,
+        loaded: Vec<hosts::Host>,
+        ssh: bool,
+        lists: bool,
+    ) -> (Vec<hosts::Host>, Vec<HostKey>) {
+        self.set_module_rows(&loaded);
+        let (mut rows, keys) = self.rows(ssh, lists);
+        rows.extend(loaded.into_iter().filter(|r| module_host(r).is_none()));
+        (rows, keys)
+    }
+
+    /// The inventory's hosts as rows, with their keys (see [`InventoryApp::compose`]).
+    pub fn rows(&self, ssh: bool, lists: bool) -> (Vec<hosts::Host>, Vec<HostKey>) {
+        let mut rows = Vec::new();
+        let mut keys = Vec::new();
+        for host in self.inv.iter() {
+            let shown = match host.source {
+                Source::SshConfig { .. } => ssh,
+                Source::Manual => lists,
+                Source::Module(_) => true,
+            };
+            if shown {
+                rows.push(row(host));
+                keys.push(host.key.clone());
+            }
+        }
+        (rows, keys)
     }
 
     // ---- the old shapes: lists, notes, connections, info ----

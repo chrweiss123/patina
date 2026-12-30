@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use iced::Task;
 
-use crate::hosts::lists::{self, Notes};
+use crate::hosts::lists::Notes;
 use crate::windows::all_tabs_mut;
 use crate::{App, Message};
 

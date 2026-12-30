@@ -17,7 +17,6 @@ use std::sync::Arc;
 use iced::widget::{column, row};
 use iced::{Alignment, Element, Length};
 
-use crate::hosts::lists;
 use crate::i18n::{count_text, fill, tr};
 use crate::overlay;
 use crate::settings_pages::{

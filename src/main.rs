@@ -9594,15 +9594,11 @@ impl App {
         let (id, search) = (picker.load_id, picker.search_id.clone());
         self.w.picker = Some(picker);
         let config::Hosts {
-            ssh_config,
-            lists,
-            history,
-            teleport,
-            ..
+            history, teleport, ..
         } = self.settings.hosts;
         let extra = self.plugin_host_sources();
         let load = Task::perform(
-            updater::blocking(move || picker::load(ssh_config, lists, history, teleport, extra)),
+            updater::blocking(move || picker::load(history, teleport, extra)),
             move |result| Message::Picker(picker::Msg::Loaded(id, result)),
         );
         // A note edited by hand shows when the picker opens.
@@ -9703,9 +9699,18 @@ impl App {
             picker::Msg::Loaded(id, result) => {
                 let result = result.map(|(mut hosts, errors, extras)| {
                     hosts.extend(devices);
+                    let (hosts, keys) = self.inventory.compose(
+                        hosts,
+                        self.settings.hosts.ssh_config,
+                        self.settings.hosts.lists,
+                    );
+                    picker.set_inventory(Arc::clone(self.inventory.inventory()), keys);
                     (hosts, errors, extras)
                 });
                 picker.loaded(id, result);
+                for notice in self.inventory.take_notices() {
+                    self.add_notice(notice);
+                }
                 // The plugins' host sources: their failures count as every call's do.
                 self.plugin_host_outcomes();
             }
