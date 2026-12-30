@@ -59,7 +59,8 @@ pub(crate) use convert::global;
 pub const TICK: Duration = Duration::from_millis(100);
 /// How long a caller of the worker waits for a call: the plugin's own time limit is shorter.
 pub const CALL_WAIT: Duration = Duration::from_secs(8);
-/// How long loading a component may take (it is compiled).
+/// How long the worker may take to link and start a compiled component (the compile itself has its
+/// own limit, `patina_plugin_host::limits::COMPILE_LIMIT`).
 pub const LOAD_WAIT: Duration = Duration::from_secs(30);
 /// The time limit of one call into a plugin, in ticks of 100 ms (host functions included).
 pub const CALL_TICKS: u64 = 50;

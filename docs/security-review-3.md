@@ -93,11 +93,28 @@ dropped. A listing with problems does not drop anything. Test:
 
 **F7, compile time.** A component of up to 16 MiB was compiled on the worker, and a compile
 cannot be interrupted, so a component made to compile for a very long time stopped every other
-plugin. Fix: the compile runs on a helper thread of its own with a wall-clock limit of 30
+plugin. Fix: the compile runs on a helper thread of its own with a wall-clock limit of 60
 seconds; past it the plugin is refused with a clear reason, and the worker is never involved.
 Compiles within their limit run side by side (Patina starts all enabled plugins at once); while one that ran past the limit still runs, no new one starts, so a hostile package cannot pile up threads. The offline check (`patina --plugin-tool verify`) and the install review use the same bounded compile. Tests:
 `a_compile_that_takes_too_long_is_refused_and_never_holds_the_worker` and
 `a_compile_that_panics_frees_the_next_one`, `the_offline_check_ends_by_the_same_time_limit_and_nothing_starts_while_one_is_stuck` and `plugins_that_load_at_the_same_time_are_all_compiled`.
+
+*The value of the limit.* The first value, 30 seconds, refused the official JavaScript example
+(a 13 MiB component: the JavaScript engine is in it): measured, one fast core of a release build
+needs 19 seconds for it, a slower machine more, and a debug build of the compiler seven minutes.
+A limit that refuses what the project ships is wrong for a user's slow machine, and what it must
+stop is a component made to compile for minutes, which 60 seconds still does (the compile work
+is bounded by the 16 MiB size limit, so an abandoned compile ends by itself). Two measures made
+the real compile shorter, so the limit has room: the compile runs on all cores (wasmtime's
+`parallel-compilation`; the same total work, so a hostile component takes the cores for a
+shorter time, not longer; 13 MiB: 19 s on one core, about 5 s on four), and the tests build the
+compiler (Cranelift) optimised (`[profile.dev.package.*]` in Cargo.toml). Test:
+`a_component_of_the_size_of_a_script_engine_loads_within_the_compile_limit` (3 MiB of
+generated functions; it fails with the old settings: 35 s against 30 s). Considered and not
+done: a cache of the compiled code on disk (loading it is `unsafe` in wasmtime and runs native
+code, so a changed file would run outside the sandbox; the data directory is not a trust
+boundary worth that), and the Winch baseline compiler (its code is slower on every call, and
+Cranelift is the backend that wasmtime tests and fuzzes most).
 
 **F8, Markdown images.** The check let `../x.png` through, and a folder that is a link to
 somewhere else led out of the document's folder (only a PNG is shown, but the file is not the

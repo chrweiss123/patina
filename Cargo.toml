@@ -210,6 +210,72 @@ opt-level = 3
 # of five milliseconds. Debug assertions and overflow checks stay on.
 [profile.dev.package.patina-link]
 opt-level = 3
+# The compiler of the plugin host (wasmtime and its Cranelift code generator) in the tests:
+# unoptimised, compiling the component of examples/plugins/status-counter (a JavaScript engine,
+# 13 MiB) takes seven minutes instead of twenty seconds, far past the compile time limit of the
+# host (`patina_plugin_host::limits::COMPILE_LIMIT`). Only these crates, and without the debug
+# assertions of the compiler's own passes (a release build has none either); Patina's own code
+# stays a debug build with its assertions.
+[profile.dev.package.cranelift-codegen]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+[profile.dev.package.cranelift-frontend]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+[profile.dev.package.cranelift-bforest]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+[profile.dev.package.cranelift-entity]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+[profile.dev.package.cranelift-bitset]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+[profile.dev.package.cranelift-control]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+[profile.dev.package.cranelift-native]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+[profile.dev.package.cranelift-assembler-x64]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+[profile.dev.package.regalloc2]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+[profile.dev.package.wasmtime-internal-cranelift]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+[profile.dev.package.wasmtime-environ]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+[profile.dev.package.wasmtime]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+[profile.dev.package.wasmparser]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+[profile.dev.package.gimli]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+[profile.dev.package.object]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
 # Argon2 (the secrets vault, secrets/kdf.rs) in the tests: unoptimised it is many times slower.
 [profile.dev.package.argon2]
 opt-level = 3

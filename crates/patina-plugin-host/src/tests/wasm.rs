@@ -36,10 +36,12 @@ fn load(
     (api, r)
 }
 
+/// Less fuel and memory than the product; the wall-clock limit is a minute, so that a loaded
+/// machine does not turn a call that runs out of fuel into one that runs out of time.
 fn small() -> Budget {
     Budget {
         fuel: 50_000_000,
-        ticks: 3,
+        ticks: 600,
         memory: 32 << 20,
     }
 }
@@ -48,14 +50,7 @@ fn small() -> Budget {
 fn a_benign_component_answers_every_call() {
     let rt = Runtime::start().unwrap();
     let bytes = component("", &[("view", VIEW_UNCHANGED)]);
-    let (_, r) = load(
-        &rt,
-        "ok",
-        bytes,
-        Allowed::default(),
-        allow(),
-        Budget::default(),
-    );
+    let (_, r) = load(&rt, "ok", bytes, Allowed::default(), allow(), unhurried());
     r.unwrap();
     let id = pid("ok");
     assert_eq!(rt.call(&id, Call::Init, WAIT), Ok(Reply::Done));
@@ -126,7 +121,8 @@ fn out_of_fuel_ends_the_call() {
 
 #[test]
 fn a_call_that_never_returns_is_ended_by_the_wall_clock() {
-    let rt = Runtime::spawn(8, 3).unwrap();
+    // The runtime waits up to a minute for the deadline of the spinning call to end it.
+    let rt = Runtime::spawn(8, 600).unwrap();
     let spin = "(loop $l (br $l)) (i32.const 0)";
     // Fuel for hours, two ticks of time.
     let budget = Budget {
@@ -150,7 +146,7 @@ fn a_call_that_never_returns_is_ended_by_the_wall_clock() {
         component("", &[]),
         Allowed::default(),
         allow(),
-        budget,
+        unhurried(),
     )
     .1
     .unwrap();
@@ -206,7 +202,7 @@ fn a_timed_call_tells_how_long_the_plugin_ran_and_not_how_long_it_waited() {
     );
     let (r, took) = rt.call_timed(&pid("nobody"), Call::Init, WAIT);
     assert_eq!(r, Err(CallError::NoPlugin));
-    assert!(took < Duration::from_secs(1));
+    assert_eq!(took, Duration::ZERO, "it never ran");
 }
 
 #[test]
@@ -564,6 +560,25 @@ fn the_wit_package_has_the_version_of_the_plugin_api() {
     );
 }
 
+/// A compile that does not end by itself: it waits until the test lets it go (it cannot be
+/// interrupted in the product either, it only ends by itself). Returns the sender that lets it
+/// go, and the receiver that says it has ended.
+fn stuck_compile<T: Send + 'static>() -> (
+    std::sync::mpsc::Sender<()>,
+    std::sync::mpsc::Receiver<()>,
+    impl FnOnce() -> Result<T, LoadError> + Send + 'static,
+) {
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let (ended, ended_rx) = std::sync::mpsc::channel::<()>();
+    let run = move || {
+        let _ = wait.recv();
+        let r = Err(LoadError::Invalid("late".to_owned()));
+        let _ = ended.send(());
+        r
+    };
+    (go, ended_rx, run)
+}
+
 #[test]
 fn a_compile_that_takes_too_long_is_refused_and_never_holds_the_worker() {
     let rt = Runtime::start().unwrap();
@@ -574,25 +589,20 @@ fn a_compile_that_takes_too_long_is_refused_and_never_holds_the_worker() {
         bytes.clone(),
         Allowed::default(),
         allow(),
-        Budget::default(),
+        unhurried(),
     );
     r.unwrap();
-    // A compile that does not end in time (it cannot be interrupted: it only ends by itself).
-    let started = std::time::Instant::now();
-    let r = rt.compile_bounded(Duration::from_millis(100), |_| {
-        std::thread::sleep(Duration::from_millis(1500));
-        Err(LoadError::Invalid("late".to_owned()))
-    });
+    // A compile that does not end in time: the caller is refused while it still runs.
+    let (go, ended, run) = stuck_compile();
+    let r = rt.compile_bounded(Duration::from_millis(100), move |_| run());
     assert_eq!(r.err(), Some(LoadError::CompileTooLong));
-    assert!(started.elapsed() < Duration::from_millis(1200));
-    // The worker answers the calls of the plugins that run while the compile goes on ...
-    let t = std::time::Instant::now();
-    assert_eq!(rt.call(&pid("ok"), Call::Init, WAIT), Ok(Reply::Done));
-    assert!(
-        t.elapsed() < Duration::from_millis(1000),
-        "{:?}",
-        t.elapsed()
+    assert_eq!(
+        ended.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty),
+        "the compile still runs"
     );
+    // The worker answers the calls of the plugins that run while the compile goes on ...
+    assert_eq!(rt.call(&pid("ok"), Call::Init, WAIT), Ok(Reply::Done));
     // ... no second compile starts meanwhile ...
     let (_, r) = load(
         &rt,
@@ -600,29 +610,77 @@ fn a_compile_that_takes_too_long_is_refused_and_never_holds_the_worker() {
         bytes.clone(),
         Allowed::default(),
         allow(),
-        Budget::default(),
+        unhurried(),
     );
     assert_eq!(r, Err(LoadError::CompileBusy));
     // ... and one does when the first has ended.
-    for _ in 0..100 {
-        std::thread::sleep(Duration::from_millis(50));
-        let (_, r) = load(
+    go.send(()).unwrap();
+    ended.recv_timeout(WAIT).expect("the compile ended");
+    let mut last = Err(LoadError::CompileBusy);
+    let deadline = std::time::Instant::now() + WAIT;
+    while last == Err(LoadError::CompileBusy) && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+        last = load(
             &rt,
             "second",
             bytes.clone(),
             Allowed::default(),
             allow(),
-            Budget::default(),
-        );
-        match r {
-            Err(LoadError::CompileBusy) => {}
-            other => {
-                other.unwrap();
-                return;
-            }
-        }
+            unhurried(),
+        )
+        .1;
     }
-    panic!("the compile never ended");
+    last.unwrap();
+}
+
+/// Functions that are never called but must be compiled: `n` loops with arithmetic, each a little
+/// different, as the WAT of module items for [`component`].
+fn filler_functions(n: usize) -> String {
+    let mut wat = String::new();
+    for i in 0..n {
+        wat.push_str(&format!(
+            "(func (param i32 i32) (result i32) (local i32 i32 i32)
+  (local.set 2 (local.get 0))
+  (block (loop
+    (br_if 1 (i32.ge_u (local.get 3) (local.get 1)))
+    (local.set 2 (i32.add (i32.mul (local.get 2) (i32.const {a})) (i32.xor (local.get 3) (i32.const {i}))))
+    (local.set 4 (i32.rotl (i32.sub (local.get 2) (local.get 4)) (i32.const {b})))
+    (if (i32.eqz (i32.and (local.get 4) (i32.const {c})))
+      (then (local.set 2 (i32.shr_u (local.get 2) (i32.const 3))))
+      (else (local.set 2 (i32.add (local.get 2) (i32.load offset={d} (i32.and (local.get 4) (i32.const 1020)))))))
+    (local.set 3 (i32.add (local.get 3) (i32.const 1)))
+    (br 0)))
+  (i32.add (local.get 2) (local.get 4)))\n",
+            a = 3 + i % 97,
+            b = 1 + i % 31,
+            c = 1 + i % 15,
+            d = i % 64,
+        ));
+    }
+    wat
+}
+
+#[test]
+fn a_component_of_the_size_of_a_script_engine_loads_within_the_compile_limit() {
+    // The JavaScript example is 13 MiB; compiling it is what the limit of the host is for. It
+    // must be met by the build the tests run in (an unoptimised Cranelift needs minutes for
+    // that), on a machine of the size of a CI runner. This component is a quarter of it.
+    let bytes = component(&filler_functions(30_000), &[("view", VIEW_UNCHANGED)]);
+    assert!(bytes.len() > 2 << 20, "{} bytes", bytes.len());
+    let rt = Runtime::start().unwrap();
+    let r = rt.load_wasm(
+        &pid("big"),
+        WasmPlugin {
+            bytes,
+            allowed: Allowed::default(),
+            api: Arc::new(Recorder::default()),
+            gate: allow(),
+            budget: unhurried(),
+        },
+        WAIT,
+    );
+    r.unwrap();
+    assert_eq!(rt.call(&pid("big"), Call::Init, WAIT), Ok(Reply::Done));
 }
 
 #[test]
@@ -631,44 +689,38 @@ fn a_compile_that_panics_frees_the_next_one() {
     let r = rt.compile_bounded(WAIT, |_| panic!("hostile"));
     assert!(matches!(r, Err(LoadError::Invalid(_))));
     let bytes = component("", &[("view", VIEW_UNCHANGED)]);
-    let (_, r) = load(
-        &rt,
-        "ok",
-        bytes,
-        Allowed::default(),
-        allow(),
-        Budget::default(),
-    );
+    let (_, r) = load(&rt, "ok", bytes, Allowed::default(), allow(), unhurried());
     r.unwrap();
 }
 
 #[test]
 fn the_offline_check_ends_by_the_same_time_limit_and_nothing_starts_while_one_is_stuck() {
     use crate::wasm::{bounded_check, check_bounded};
-    let started = std::time::Instant::now();
-    let r = bounded_check(Duration::from_millis(100), || {
-        std::thread::sleep(Duration::from_millis(1500));
-        Ok(())
-    });
+    let (go, ended, run) = stuck_compile();
+    let r = bounded_check(Duration::from_millis(100), run);
     assert_eq!(r, Err(LoadError::CompileTooLong));
-    assert!(started.elapsed() < Duration::from_millis(1200));
+    assert_eq!(
+        ended.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty),
+        "the check still runs"
+    );
     let bytes = component("", &[("view", VIEW_UNCHANGED)]);
     assert_eq!(
         check_bounded(bytes.clone(), Allowed::default(), WAIT),
         Err(LoadError::CompileBusy),
         "no new compile while a stuck one still runs"
     );
-    for _ in 0..100 {
-        std::thread::sleep(Duration::from_millis(50));
+    go.send(()).unwrap();
+    ended.recv_timeout(WAIT).expect("the check ended");
+    let deadline = std::time::Instant::now() + WAIT;
+    loop {
         match check_bounded(bytes.clone(), Allowed::default(), WAIT) {
-            Err(LoadError::CompileBusy) => {}
-            other => {
-                other.unwrap();
-                return;
+            Err(LoadError::CompileBusy) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
             }
+            other => return other.unwrap(),
         }
     }
-    panic!("the check never ended");
 }
 
 #[test]
@@ -686,7 +738,7 @@ fn plugins_that_load_at_the_same_time_are_all_compiled() {
                     bytes,
                     Allowed::default(),
                     allow(),
-                    Budget::default(),
+                    unhurried(),
                 )
                 .1
             })

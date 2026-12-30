@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use super::*;
 use crate::plugin::archive;
-use crate::plugin::component::tests::hello;
+use crate::plugin::component::tests::{hello, unhurried};
 use patina_ids::{PluginId, Right};
 use patina_plugin_host::api::HostApi;
 use patina_plugin_host::wit::patina::plugin::net::{Request, Response};
@@ -9,7 +9,7 @@ use patina_plugin_host::wit::patina::plugin::types::{
     BarItem, Command, DockSide, Error, ErrorCode, HoverCard, ItemContent, Level, MenuGroup,
     MenuItem, SidebarView,
 };
-use patina_plugin_host::{Allowed, Budget, Gate, Gated, Guest, Permit, RightGate, WasmGuest};
+use patina_plugin_host::{Allowed, Gate, Gated, Guest, Permit, RightGate, WasmGuest};
 use std::sync::{Arc, Mutex};
 
 /// An API that only keeps what `init` registers.
@@ -120,7 +120,7 @@ fn registered(wasm: &[u8], m: &Manifest) -> Contributions {
         wasm,
         &super::super::component::allowed(m),
         gated,
-        Budget::default(),
+        unhurried(),
     )
     .unwrap();
     guest.init().unwrap();

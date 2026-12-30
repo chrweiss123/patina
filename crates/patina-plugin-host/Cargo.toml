@@ -12,8 +12,10 @@ publish = false
 [dependencies]
 patina-ids = { path = "../patina-ids" }
 # The same Wasmtime as the 2.x sandbox (src/plugin_rt.rs), now with the component model for the
-# WIT interface (wit/patina-plugin.wit). Still no WASI, no async, no cache, no threads.
-wasmtime = { version = "36.0.25", default-features = false, features = ["cranelift", "runtime", "std", "component-model"] }
+# WIT interface (wit/patina-plugin.wit). Still no WASI, no async, no cache, no wasm threads. `parallel-compilation`:
+# a component is compiled on all cores (rayon), which keeps a large one within the compile limit
+# (docs/security-review-3.md, F7).
+wasmtime = { version = "36.0.25", default-features = false, features = ["cranelift", "runtime", "std", "component-model", "parallel-compilation"] }
 
 # The Lua guest (src/lua/): Lua 5.4 built from source (vendored), locked down in src/lua/sandbox.rs.
 # No `send`, no `async`, no `serde` and no `macros` features: a Lua state lives for one call, inside
