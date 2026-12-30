@@ -62,7 +62,7 @@ const MIN_WINDOW_SIDE: f32 = 100.0;
 const MAX_WINDOW_SIDE: f32 = 16384.0;
 const MAX_PANES_PER_TAB: usize = 256;
 const MAX_PATH_BYTES: usize = 4096;
-const FILE_NAME: &str = "session.json";
+pub(crate) const FILE_NAME: &str = "session.json";
 const DIR_NAME: &str = "patina";
 
 /// Longest group name kept; the same room as `group.rs` leaves for " (12/12)"
