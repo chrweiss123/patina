@@ -4,6 +4,7 @@
 //! (anything else is refused before parsing). Where Patina also writes the file, what
 //! it writes must read back to the same value.
 
+use crate::bars_store;
 use crate::config;
 use crate::hosts::lists;
 use crate::keymap::Keymap;
@@ -579,6 +580,36 @@ pub fn modules_toml(data: &[u8]) {
         again.choices, read.choices,
         "what is written does not read back"
     );
+    assert_eq!(
+        again.dropped, 0,
+        "what is written has entries that are dropped"
+    );
+    assert!(!again.unusable);
+}
+
+/// `bars.toml` (the order of the bar items and the sides of the sidebar views): reading never
+/// fails, every item kept has valid ids and stands once, the lists stay within their limits, a file
+/// that cannot be used keeps nothing, and what is written reads back unchanged with nothing dropped.
+pub fn bars_toml(data: &[u8]) {
+    let Some(text) = utf8(data) else {
+        return;
+    };
+    let read = bars_store::parse(text);
+    assert_eq!(bars_store::parse(text), read, "not deterministic");
+    let stored = &read.stored;
+    if read.unusable {
+        assert!(
+            *stored == bars_store::Stored::default(),
+            "a file that cannot be used kept something"
+        );
+    }
+    stored.layout.validate().expect("a kept layout is valid");
+    assert!(stored.docks.len() <= bars_store::MAX_DOCKS);
+    for view in stored.docks.keys() {
+        assert!(patina_ids::valid_id(view), "invalid view id kept: {view:?}");
+    }
+    let again = bars_store::parse(&bars_store::serialize(stored));
+    assert_eq!(again.stored, *stored, "what is written does not read back");
     assert_eq!(
         again.dropped, 0,
         "what is written has entries that are dropped"

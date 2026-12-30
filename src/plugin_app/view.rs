@@ -5,7 +5,7 @@
 
 use iced::widget::{container, scrollable};
 use iced::{Element, Length, Task};
-use patina_docks::{Bar, ItemContent};
+use patina_docks::{Bar, BarItem, ItemContent, Owned};
 use patina_ids::PluginId;
 
 use super::{Msg, TreeKey};
@@ -244,72 +244,74 @@ impl App {
 
     /// The items of `bar`, as they are drawn (up to [`MAX_BAR_ITEMS`]).
     pub(crate) fn plugin_bar_items(&self, bar: Bar) -> Vec<BarView> {
-        let ctx = self.plugin_when_context();
-        let layout = patina_docks::BarLayout::defaults(&self.plugins.active);
-        self.plugins
+        self.bars
             .active
-            .visible_items(bar, &layout, &ctx)
+            .visible_items(bar, &self.bars.stored.layout, &self.plugin_when_context())
             .into_iter()
-            .filter_map(|owned| {
-                let plugin = owned.owner.as_str().strip_prefix("plugin.")?;
-                if self
-                    .settings
-                    .meter
-                    .hidden_plugins
-                    .iter()
-                    .any(|h| h == plugin)
-                {
-                    return None;
-                }
-                let id = PluginId(plugin.to_owned());
-                let item = &owned.value;
-                let (text, kind, command) = match &item.content {
-                    ItemContent::Text(t) => (
-                        self.plugins.text(plugin, t.as_str()),
-                        PillKind::Neutral,
-                        None,
-                    ),
-                    ItemContent::Badge { text, color } => (
-                        self.plugins.text(plugin, text.as_str()),
-                        pill_kind(color),
-                        None,
-                    ),
-                    ItemContent::Button { label, command } => (
-                        self.plugins.text(plugin, label.as_str()),
-                        PillKind::Neutral,
-                        super::convert::local(&id, command.as_str()).map(str::to_owned),
-                    ),
-                    ItemContent::Counter { label, .. } => (
-                        self.plugins.text(plugin, label.as_str()),
-                        PillKind::Neutral,
-                        None,
-                    ),
-                    ItemContent::View(view) => {
-                        let local = super::convert::local(&id, view.as_str())?;
-                        let state = self.plugins.trees.get(&TreeKey::item(plugin, local))?;
-                        (first_text(state)?, PillKind::Neutral, None)
-                    }
-                };
-                let tip = format!(
-                    "{}: {}",
-                    self.plugin_title(plugin),
-                    self.plugins.text(plugin, item.title.as_str())
-                );
-                Some(BarView {
-                    plugin: plugin.to_owned(),
-                    id: item.id.clone(),
-                    text: self.present_text(crate::plugin::shown(&text, ITEM_CHARS)),
-                    tip: self.present_text(tip),
-                    kind,
-                    command,
-                })
-            })
+            .filter_map(|owned| self.plugin_item_view(owned))
             .take(MAX_BAR_ITEMS)
             .collect()
     }
 
+    /// One item of a plugin as the bars draw it; `None` for an item of Patina's own, of a hidden
+    /// plugin, or a view that has not come yet.
+    pub(crate) fn plugin_item_view(&self, owned: &Owned<BarItem>) -> Option<BarView> {
+        let plugin = owned.owner.as_str().strip_prefix("plugin.")?;
+        if self
+            .settings
+            .meter
+            .hidden_plugins
+            .iter()
+            .any(|h| h == plugin)
+        {
+            return None;
+        }
+        let id = PluginId(plugin.to_owned());
+        let item = &owned.value;
+        let (text, kind, command) = match &item.content {
+            ItemContent::Text(t) => (
+                self.plugins.text(plugin, t.as_str()),
+                PillKind::Neutral,
+                None,
+            ),
+            ItemContent::Badge { text, color } => (
+                self.plugins.text(plugin, text.as_str()),
+                pill_kind(color),
+                None,
+            ),
+            ItemContent::Button { label, command } => (
+                self.plugins.text(plugin, label.as_str()),
+                PillKind::Neutral,
+                super::convert::local(&id, command.as_str()).map(str::to_owned),
+            ),
+            ItemContent::Counter { label, .. } => (
+                self.plugins.text(plugin, label.as_str()),
+                PillKind::Neutral,
+                None,
+            ),
+            ItemContent::View(view) => {
+                let local = super::convert::local(&id, view.as_str())?;
+                let state = self.plugins.trees.get(&TreeKey::item(plugin, local))?;
+                (first_text(state)?, PillKind::Neutral, None)
+            }
+        };
+        let tip = format!(
+            "{}: {}",
+            self.plugin_title(plugin),
+            self.plugins.text(plugin, item.title.as_str())
+        );
+        Some(BarView {
+            plugin: plugin.to_owned(),
+            id: item.id.clone(),
+            text: self.present_text(crate::plugin::shown(&text, ITEM_CHARS)),
+            tip: self.present_text(tip),
+            kind,
+            command,
+        })
+    }
+
     /// What `applies` expressions see for the focused pane.
-    fn plugin_when_context(&self) -> patina_when::Context {
+    pub(crate) fn plugin_when_context(&self) -> patina_when::Context {
         self.plugin_when_context_of(self.focused())
     }
 
@@ -394,6 +396,9 @@ pub(crate) fn pill<'a, M: Clone + 'a>(item: &BarView, on_press: Option<M>) -> El
 impl App {
     /// The top bar of every window shows what the plugins offer now.
     pub(crate) fn plugin_sync_bars(&mut self) {
+        if self.bars_stale() {
+            self.bars_refresh();
+        }
         let items = self.plugin_bar_items(Bar::TopBar);
         for win in self.windows_mut() {
             if win.plugin_top != items {
@@ -404,36 +409,16 @@ impl App {
 }
 
 impl App {
-    /// A row of the plugins' items for `bar`, `None` without items.
-    fn plugin_bar_row<'a>(&self, bar: Bar) -> Option<Element<'a, Message>> {
-        if self.plugins.active.bar_items(bar).is_empty() {
-            return None;
-        }
-        let items = self.plugin_bar_items(bar);
-        if items.is_empty() {
-            return None;
-        }
-        let row = iced::widget::row(items.iter().map(|item| {
-            pill(
-                item,
-                Some(Message::Title(crate::titlebar::Event::PluginItem {
-                    plugin: item.plugin.clone(),
-                    command: item.command.clone(),
-                })),
-            )
-        }))
-        .spacing(dim::bar_gap())
-        .align_y(iced::Alignment::Center);
-        Some(row.into())
-    }
-
-    /// The items of the plugins in the head and foot of a terminal pane.
-    pub(crate) fn with_plugin_pane_bars<'a>(
+    /// The items in the head and the foot of a terminal pane: the plugins' items of the header
+    /// above the canvas (the pane's own header items stand in the strip), the footer's below.
+    pub(crate) fn with_pane_bars<'a>(
         &self,
+        win: &Win,
+        pane: &crate::Pane,
         canvas: Element<'a, Message>,
     ) -> Element<'a, Message> {
-        let head = self.plugin_bar_row(Bar::PaneHeader);
-        let foot = self.plugin_bar_row(Bar::PaneFooter);
+        let head = self.bar_row(Bar::PaneHeader, win, Some(pane), true);
+        let foot = self.bar_row(Bar::PaneFooter, win, Some(pane), false);
         if head.is_none() && foot.is_none() {
             return canvas;
         }
@@ -446,17 +431,6 @@ impl App {
             col = col.push(foot);
         }
         col.into()
-    }
-
-    /// The status bar at the bottom of the window: the plugins' items, `None` without any.
-    pub(crate) fn plugin_status_bar<'a>(&self) -> Option<Element<'a, Message>> {
-        let row = self.plugin_bar_row(Bar::StatusBar)?;
-        Some(
-            container(row)
-                .padding([dim::space_xs(), dim::space_m()])
-                .width(Length::Fill)
-                .into(),
-        )
     }
 
     /// Whether the sidebar of plugins stands at the left of the window: the view asked for the
@@ -472,7 +446,10 @@ impl App {
         self.plugins.active.views.iter().any(|v| {
             v.owner.as_str() == format!("plugin.{plugin}")
                 && v.value.id.as_str() == global
-                && v.value.default_dock == patina_ids::DockId::LEFT
+                && match self.bars.side_of(v.value.id.as_str()) {
+                    Some(side) => side == crate::bars_store::Side::Left,
+                    None => v.value.default_dock == patina_ids::DockId::LEFT,
+                }
         })
     }
 }

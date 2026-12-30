@@ -15,7 +15,7 @@ mod sync;
 mod validate;
 
 pub use active::{ActiveContributions, ActiveDiff, ContribKey, Owned};
-pub use bars::{BarError, BarLayout, ItemRef, Resolved};
+pub use bars::{BarError, BarLayout, ItemRef, Resolved, MAX_PER_BAR, MAX_REMOVED};
 pub use contrib::{
     Bar, BarItem, Contributions, DockPoint, HoverCard, ItemContent, Line, MarkRule, MarkStyle,
     MenuGroup, MenuItem, PaneType, SidebarView, Underline,

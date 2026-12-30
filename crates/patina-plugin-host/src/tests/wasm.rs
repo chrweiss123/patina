@@ -563,3 +563,81 @@ fn the_wit_package_has_the_version_of_the_plugin_api() {
         "{package} is not in the WIT file"
     );
 }
+
+#[test]
+fn a_compile_that_takes_too_long_is_refused_and_never_holds_the_worker() {
+    let rt = Runtime::start().unwrap();
+    let bytes = component("", &[("view", VIEW_UNCHANGED)]);
+    let (_, r) = load(
+        &rt,
+        "ok",
+        bytes.clone(),
+        Allowed::default(),
+        allow(),
+        Budget::default(),
+    );
+    r.unwrap();
+    // A compile that does not end in time (it cannot be interrupted: it only ends by itself).
+    let started = std::time::Instant::now();
+    let r = rt.compile_bounded(Duration::from_millis(100), |_| {
+        std::thread::sleep(Duration::from_millis(1500));
+        Err(LoadError::Invalid("late".to_owned()))
+    });
+    assert_eq!(r.err(), Some(LoadError::CompileTooLong));
+    assert!(started.elapsed() < Duration::from_millis(1200));
+    // The worker answers the calls of the plugins that run while the compile goes on ...
+    let t = std::time::Instant::now();
+    assert_eq!(rt.call(&pid("ok"), Call::Init, WAIT), Ok(Reply::Done));
+    assert!(
+        t.elapsed() < Duration::from_millis(1000),
+        "{:?}",
+        t.elapsed()
+    );
+    // ... no second compile starts meanwhile ...
+    let (_, r) = load(
+        &rt,
+        "second",
+        bytes.clone(),
+        Allowed::default(),
+        allow(),
+        Budget::default(),
+    );
+    assert_eq!(r, Err(LoadError::CompileBusy));
+    // ... and one does when the first has ended.
+    for _ in 0..100 {
+        std::thread::sleep(Duration::from_millis(50));
+        let (_, r) = load(
+            &rt,
+            "second",
+            bytes.clone(),
+            Allowed::default(),
+            allow(),
+            Budget::default(),
+        );
+        match r {
+            Err(LoadError::CompileBusy) => {}
+            other => {
+                other.unwrap();
+                return;
+            }
+        }
+    }
+    panic!("the compile never ended");
+}
+
+#[test]
+fn a_compile_that_panics_frees_the_next_one() {
+    let rt = Runtime::start().unwrap();
+    let r = rt.compile_bounded(WAIT, |_| panic!("hostile"));
+    assert!(matches!(r, Err(LoadError::Invalid(_))));
+    let bytes = component("", &[("view", VIEW_UNCHANGED)]);
+    let (_, r) = load(
+        &rt,
+        "ok",
+        bytes,
+        Allowed::default(),
+        allow(),
+        Budget::default(),
+    );
+    r.unwrap();
+}

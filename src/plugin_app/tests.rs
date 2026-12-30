@@ -203,6 +203,7 @@ fn a_plugin_goes_from_install_through_consent_to_docks_events_and_commands() {
     assert!(entries
         .iter()
         .any(|e| !e.panel && e.id == "go" && e.title == "Title"));
+    app.plugin_sync_bars();
     let items = app.plugin_bar_items(Bar::TopBar);
     assert_eq!(items.len(), 1);
     assert_eq!(
@@ -272,6 +273,7 @@ fn a_plugin_goes_from_install_through_consent_to_docks_events_and_commands() {
     // Switched off, the plugin leaves the docks.
     app.plugins.stop("demo");
     assert!(app.plugins.active.views.is_empty());
+    app.plugin_sync_bars();
     assert!(app.plugin_bar_items(Bar::TopBar).is_empty());
 }
 
@@ -1246,4 +1248,42 @@ fn a_plugin_that_holds_the_worker_for_half_the_time_is_stopped() {
     for _ in 0..1000 {
         assert!(!used.add(now, Duration::from_millis(5)));
     }
+}
+
+#[test]
+fn the_names_in_an_event_are_masked_while_the_presentation_mode_is_on() {
+    use crate::modules::case::evidence::redact::Category;
+    let masker = crate::present::Masker::new(
+        &Category::ALL,
+        &[],
+        vec!["db-prod-7.corp.example".to_owned()],
+        vec!["alice".to_owned()],
+    );
+    let event = |bus: BusEvent| super::event_to_wit(&bus).unwrap();
+    let host = BusEvent::HostConnected {
+        pane: PaneId(1),
+        host: patina_ids::HostKey("db-prod-7.corp.example".to_owned()),
+    };
+    let masked = super::mask_event(event(host), &masker);
+    assert!(!masked.data.contains("db-prod-7"), "{}", masked.data);
+    let cwd = BusEvent::CwdChanged {
+        pane: PaneId(1),
+        cwd: "/home/alice/secret-project".to_owned(),
+    };
+    let masked = super::mask_event(event(cwd), &masker);
+    assert!(!masked.data.contains("alice"), "{}", masked.data);
+    // The shape stays what the plugin expects: JSON with the same keys, the kind and pane kept.
+    let value: serde_json::Value = serde_json::from_str(&masked.data).unwrap();
+    assert!(value["cwd"].is_string());
+    assert_eq!(
+        (masked.kind.as_str(), masked.pane),
+        ("cwd.changed", Some(1))
+    );
+    let custom = BusEvent::custom("rule.fired", r#"{"line":"ssh alice@10.1.2.3"}"#).unwrap();
+    let masked = super::mask_event(event(custom), &masker);
+    assert!(
+        !masked.data.contains("10.1.2.3") && !masked.data.contains("alice@"),
+        "{}",
+        masked.data
+    );
 }

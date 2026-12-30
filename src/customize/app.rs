@@ -1,0 +1,543 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Customise mode in the app: the stored layout (`bars.toml`), the items that exist now (those of
+//! the modules that are on and of the running plugins), the four bars drawn from both, and the
+//! mode itself as a state of the window.
+
+use std::path::PathBuf;
+
+use iced::keyboard::{key::Named, Key, Modifiers};
+use iced::widget::{container, row};
+use iced::{Element, Length, Task};
+use patina_docks::{ActiveContributions, Bar, BarItem, ItemRef, Owned};
+
+use super::items::{self, Core};
+use super::{Ctx, DockRow, Entry, Msg, Nav, State};
+use crate::bars_store::{self, Side, Stored};
+use crate::i18n::{fill, tr};
+use crate::panename::HeaderItem;
+use crate::plugin_app::view::{pill, BarView};
+use crate::theme::{dim, PillKind};
+use crate::titlebar::TopEntry;
+use crate::{App, Message, Pane, Win};
+
+/// The stored layout and what it is laid over.
+pub struct BarsApp {
+    pub stored: Stored,
+    path: Option<PathBuf>,
+    /// The bar items that exist now: the built-in ones of the modules that are on, and the
+    /// plugins' (rebuilt by [`App::bars_refresh`]).
+    pub active: ActiveContributions,
+    /// The plugins' `generation` that `active` was built from.
+    seen: u64,
+    notices: Vec<String>,
+}
+
+impl BarsApp {
+    /// The layout in `path` (`bars.toml` beside the config file); `None`: no file (tests).
+    pub fn open(path: Option<PathBuf>) -> BarsApp {
+        let mut app = BarsApp {
+            stored: Stored::default(),
+            path,
+            active: ActiveContributions::default(),
+            seen: 0,
+            notices: Vec::new(),
+        };
+        if let Some(path) = &app.path {
+            let read = bars_store::load(path);
+            if read.unusable {
+                app.notices.push(
+                    tr("bars.toml could not be read; it was kept as bars.toml.broken. Patina starts with the default bars.")
+                        .to_owned(),
+                );
+            } else if read.dropped > 0 {
+                app.notices.push(fill(
+                    tr("{count} entries of bars.toml were not taken over."),
+                    &[("count", &read.dropped.to_string())],
+                ));
+            }
+            app.stored = read.stored;
+        }
+        app
+    }
+
+    pub fn notices(&self) -> &[String] {
+        &self.notices
+    }
+
+    /// Keeps the stored state; false when the file could not be written.
+    pub fn save(&self) -> bool {
+        match &self.path {
+            Some(path) => match bars_store::save(path, &self.stored) {
+                Ok(()) => true,
+                Err(error) => {
+                    log::warn!("bars.toml was not saved: {error}");
+                    false
+                }
+            },
+            None => true,
+        }
+    }
+
+    /// The side the user chose for a sidebar view, if they did.
+    pub fn side_of(&self, view: &str) -> Option<Side> {
+        self.stored.docks.get(view).copied()
+    }
+}
+
+fn pill_of(id: &str, text: String, tip: String, kind: PillKind) -> BarView {
+    BarView {
+        plugin: String::new(),
+        id: id.to_owned(),
+        text,
+        tip,
+        kind,
+        command: None,
+    }
+}
+
+impl App {
+    /// Rebuilds the items that exist (a module went on or off, a plugin came or went) and what
+    /// the head bar draws from them.
+    pub(crate) fn bars_refresh(&mut self) {
+        let mut active = ActiveContributions::default();
+        items::add_to(&mut active, |owner| self.modules.is_enabled(owner));
+        let plugins = &self.plugins.active;
+        active.top_items.extend(plugins.top_items.iter().cloned());
+        active
+            .header_items
+            .extend(plugins.header_items.iter().cloned());
+        active
+            .footer_items
+            .extend(plugins.footer_items.iter().cloned());
+        active
+            .status_items
+            .extend(plugins.status_items.iter().cloned());
+        active.views = plugins.views.clone();
+        for list in [
+            &mut active.top_items,
+            &mut active.header_items,
+            &mut active.footer_items,
+            &mut active.status_items,
+        ] {
+            list.sort_by(|x, y| {
+                (x.value.order, &x.owner, &x.value.id).cmp(&(y.value.order, &y.owner, &y.value.id))
+            });
+        }
+        self.bars.active = active;
+        self.bars.seen = self.plugins.generation;
+        self.bars_flags();
+    }
+
+    /// The plugins changed what they add since the items were collected.
+    pub(crate) fn bars_stale(&self) -> bool {
+        self.bars.seen != self.plugins.generation
+    }
+
+    /// Tells the head bar which of its buttons are placed (and their module is on).
+    pub(crate) fn bars_flags(&self) {
+        crate::titlebar::set_presentation_button(
+            self.modules.is_enabled("presentation") && self.bars_placed(Core::Presentation),
+        );
+        crate::titlebar::set_broadcast_button(
+            self.modules.is_enabled("broadcast") && self.bars_placed(Core::Broadcast),
+        );
+    }
+
+    /// The items of `bar` in the user's order, where they apply and their module is on.
+    fn bar_items(&self, bar: Bar) -> Vec<&Owned<BarItem>> {
+        self.bars
+            .active
+            .visible_items(bar, &self.bars.stored.layout, &self.plugin_when_context())
+    }
+
+    /// Whether the built-in item is in its bar now.
+    pub(crate) fn bars_placed(&self, core: Core) -> bool {
+        let r = items::item_ref(core);
+        self.bars
+            .active
+            .visible_items(
+                self.bars
+                    .active
+                    .item(&r)
+                    .map_or(Bar::TopBar, |i| i.value.bar),
+                &self.bars.stored.layout,
+                &patina_when::Context::default(),
+            )
+            .iter()
+            .any(|i| i.owner == r.owner && i.value.id == r.item)
+    }
+
+    /// What stands in the head bar, in order; plugin items by their place in `win.plugin_top`.
+    pub(crate) fn top_entries(&self, win: &Win) -> Vec<TopEntry> {
+        self.bar_items(Bar::TopBar)
+            .into_iter()
+            .filter_map(|owned| {
+                if let Some(plugin) = owned.owner.as_str().strip_prefix("plugin.") {
+                    let at = win
+                        .plugin_top
+                        .iter()
+                        .position(|v| v.plugin == plugin && v.id == owned.value.id)?;
+                    return Some(TopEntry::Plugin(at));
+                }
+                Some(
+                    match items::core_of(owned.owner.as_str(), &owned.value.id)? {
+                        Core::Tunnels => TopEntry::Tunnels,
+                        Core::Automatic => TopEntry::Automatic,
+                        Core::Search => TopEntry::Search,
+                        Core::Meter => TopEntry::Meter,
+                        Core::Presentation => TopEntry::Presentation,
+                        Core::Broadcast => TopEntry::Broadcast,
+                        _ => return None,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// The pane header's own items (user and host, Git, badges, note) in the user's order.
+    pub(crate) fn header_order(&self) -> Vec<HeaderItem> {
+        self.bar_items(Bar::PaneHeader)
+            .into_iter()
+            .filter_map(
+                |owned| match items::core_of(owned.owner.as_str(), &owned.value.id)? {
+                    Core::UserHost => Some(HeaderItem::UserHost),
+                    Core::Git => Some(HeaderItem::Git),
+                    Core::HostBadges => Some(HeaderItem::Badges),
+                    Core::HostNote => Some(HeaderItem::Note),
+                    _ => None,
+                },
+            )
+            .collect()
+    }
+
+    /// A built-in status or footer item as a pill, `None` when there is nothing to say now.
+    fn core_view(&self, core: Core, win: &Win, pane: Option<&Pane>) -> Option<BarView> {
+        let id = items::item_ref(core).item;
+        match core {
+            Core::PaneSize => {
+                let size = pane.unwrap_or_else(|| win.focused()).session.window_size();
+                let text = format!("{}×{}", size.num_cols, size.num_lines);
+                Some(pill_of(
+                    &id,
+                    text,
+                    tr("Size of the pane in characters").to_owned(),
+                    PillKind::Neutral,
+                ))
+            }
+            Core::BroadcastTargets => {
+                let ring = win.tab().ring()?;
+                let members: Vec<&Pane> = self.ring_members(ring).collect();
+                let targets = members
+                    .iter()
+                    .filter(|p| !p.broadcast_excluded && p.status.is_running())
+                    .count();
+                let text = fill(
+                    tr("Broadcast: {targets} of {total} panes"),
+                    &[
+                        ("targets", &targets.to_string()),
+                        ("total", &members.len().to_string()),
+                    ],
+                );
+                Some(pill_of(
+                    &id,
+                    text,
+                    tr("Panes the next input reaches").to_owned(),
+                    PillKind::Copper,
+                ))
+            }
+            Core::TunnelsRunning => {
+                let pill = self.tunnel_pill()?;
+                let text = fill(
+                    tr("Tunnels {active} of {total}"),
+                    &[
+                        ("active", &pill.active.to_string()),
+                        ("total", &pill.total.to_string()),
+                    ],
+                );
+                let kind = if pill.alert {
+                    PillKind::Live
+                } else if pill.active > 0 {
+                    PillKind::Success
+                } else {
+                    PillKind::Neutral
+                };
+                Some(pill_of(
+                    &id,
+                    text,
+                    tr("SSH tunnels that run").to_owned(),
+                    kind,
+                ))
+            }
+            Core::SecretsState => {
+                let open = self.secret_sources.any_open();
+                Some(pill_of(
+                    &id,
+                    tr(if open {
+                        "Secrets open"
+                    } else {
+                        "Secrets locked"
+                    })
+                    .to_owned(),
+                    tr("State of the secret sources").to_owned(),
+                    if open {
+                        PillKind::Copper
+                    } else {
+                        PillKind::Neutral
+                    },
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// One bar of the window as a row of pills: the built-in items and the plugins', in the
+    /// user's order. `None` when nothing is shown. Head bar and the pane header's own items are
+    /// drawn by `titlebar` and `panename`.
+    pub(crate) fn bar_row<'a>(
+        &self,
+        bar: Bar,
+        win: &Win,
+        pane: Option<&Pane>,
+        plugins_only: bool,
+    ) -> Option<Element<'a, Message>> {
+        let views: Vec<BarView> = self
+            .bar_items(bar)
+            .into_iter()
+            .filter_map(|owned| {
+                if owned.owner.as_str().starts_with("plugin.") {
+                    return self.plugin_item_view(owned);
+                }
+                let core = items::core_of(owned.owner.as_str(), &owned.value.id)
+                    .filter(|_| !plugins_only)?;
+                self.core_view(core, win, pane)
+            })
+            .take(crate::plugin_app::view::MAX_BAR_ITEMS)
+            .collect();
+        if views.is_empty() {
+            return None;
+        }
+        Some(
+            row(views.iter().map(|item| {
+                let press = (!item.plugin.is_empty()).then(|| {
+                    Message::Title(crate::titlebar::Event::PluginItem {
+                        plugin: item.plugin.clone(),
+                        command: item.command.clone(),
+                    })
+                });
+                pill(item, press)
+            }))
+            .spacing(dim::bar_gap())
+            .align_y(iced::Alignment::Center)
+            .into(),
+        )
+    }
+
+    /// The status bar at the bottom of the window, `None` without items.
+    pub(crate) fn status_bar<'a>(&self, win: &Win) -> Option<Element<'a, Message>> {
+        let row = self.bar_row(Bar::StatusBar, win, None, false)?;
+        Some(
+            container(row)
+                .padding([dim::space_xs(), dim::space_m()])
+                .width(Length::Fill)
+                .into(),
+        )
+    }
+
+    // ---- the mode ----
+
+    /// The text of an item in the shown language.
+    fn item_title(&self, owned: &Owned<BarItem>) -> String {
+        let id = owned.value.title.as_str();
+        match owned.owner.as_str().strip_prefix("plugin.") {
+            Some(plugin) => self.plugins.text(plugin, id),
+            None => match items::title_of(owned.owner.as_str(), &owned.value.id) {
+                Some(english) => tr(english).to_owned(),
+                None => self.modules.shown(&owned.owner, &owned.value.title),
+            },
+        }
+    }
+
+    /// Every item that exists now, with the texts the list shows.
+    fn customize_entries(&self) -> Vec<Entry> {
+        let mut out = Vec::new();
+        for bar in Bar::ALL {
+            for owned in self.bars.active.bar_items(bar) {
+                let owner = owned.owner.as_str();
+                let (group, rank) = match owner.strip_prefix("plugin.") {
+                    Some(plugin) => (self.plugin_title(plugin), 2),
+                    None if owner == "core" => (tr("Patina").to_owned(), 0),
+                    None => (self.modules.title_of(&owned.owner), 1),
+                };
+                out.push(Entry {
+                    r: ItemRef {
+                        owner: owned.owner.clone(),
+                        item: owned.value.id.clone(),
+                    },
+                    bar,
+                    title: self.present_text(self.item_title(owned)),
+                    group: self.present_text(group),
+                    rank,
+                });
+            }
+        }
+        out
+    }
+
+    /// The sidebar views of the plugins with the side they stand at.
+    fn customize_docks(&self) -> Vec<DockRow> {
+        self.plugins
+            .active
+            .views
+            .iter()
+            .filter_map(|v| {
+                let plugin = v.owner.as_str().strip_prefix("plugin.")?;
+                let view = v.value.id.0.clone();
+                let side = self.bars.side_of(&view).unwrap_or(
+                    if v.value.default_dock == patina_ids::DockId::LEFT {
+                        Side::Left
+                    } else {
+                        Side::Right
+                    },
+                );
+                let title = fill(
+                    tr("{plugin}: {view}"),
+                    &[
+                        ("plugin", &self.plugin_title(plugin)),
+                        ("view", &self.plugins.text(plugin, v.value.title.as_str())),
+                    ],
+                );
+                Some(DockRow {
+                    view,
+                    title: self.present_text(title),
+                    side,
+                })
+            })
+            .collect()
+    }
+
+    /// Hands the texts, the layout and the Modules page their current state.
+    pub(crate) fn customize_sync(&mut self) {
+        let entries = self.customize_entries();
+        let docks = self.customize_docks();
+        let rows = self.modules.rows();
+        let mut stored = std::mem::take(&mut self.bars.stored);
+        if let Some(state) = self.w.customize.as_mut() {
+            state.entries = entries;
+            state.docks = docks;
+            state.modules.set_rows(rows);
+            state.refresh(&Ctx {
+                stored: &mut stored,
+                active: &self.bars.active,
+            });
+        }
+        self.bars.stored = stored;
+    }
+
+    /// Enters customise mode (`ui.customize`).
+    pub(crate) fn customize_open(&mut self) -> Task<Message> {
+        self.w.menu = None;
+        self.w.profile_menu = None;
+        self.w.palette = None;
+        self.w.customize = Some(State::default());
+        self.customize_sync();
+        crate::focus::release_text()
+    }
+
+    pub(crate) fn customize_message(&mut self, msg: Msg) -> Task<Message> {
+        if matches!(msg, Msg::DragWindow) {
+            return self.update(Message::Title(crate::titlebar::Event::BarPress));
+        }
+        let Some(mut state) = self.w.customize.take() else {
+            return Task::none();
+        };
+        let mut stored = std::mem::take(&mut self.bars.stored);
+        let outcome = state.update(
+            msg,
+            &mut Ctx {
+                stored: &mut stored,
+                active: &self.bars.active,
+            },
+        );
+        self.bars.stored = stored;
+        self.w.customize = (!outcome.done).then_some(state);
+        let mut task = Task::none();
+        if outcome.changed {
+            self.bars_changed();
+        }
+        if let Some(crate::modules::page::Request::Switch { id, on }) = outcome.request {
+            task = self.switch_module(&id, on);
+        }
+        self.customize_sync();
+        task
+    }
+
+    /// The layout changed: keep it, draw the bars from it.
+    pub(crate) fn bars_changed(&mut self) {
+        if !self.bars.save() {
+            self.add_notice(tr("bars.toml could not be saved.").to_owned());
+        }
+        self.bars_flags();
+        self.plugin_sync_bars();
+    }
+
+    /// The keys of customise mode: nothing reaches a shell. Escape leaves; Tab and the arrows
+    /// pick, Enter puts in, Left and Right move, Delete takes out.
+    pub(crate) fn customize_key(
+        &mut self,
+        key: &Key,
+        _modifiers: Modifiers,
+    ) -> Option<Task<Message>> {
+        self.w.customize.as_ref()?;
+        let nav = match key {
+            Key::Named(Named::Escape) => {
+                let dragging = self.w.customize.as_ref().is_some_and(|s| s.drag.is_some());
+                return Some(self.customize_message(if dragging {
+                    Msg::Shell(crate::shell::ShellMsg::DragCancel)
+                } else {
+                    Msg::Done
+                }));
+            }
+            Key::Named(Named::ArrowUp) => Nav::Up,
+            Key::Named(Named::ArrowDown) => Nav::Down,
+            Key::Named(Named::ArrowLeft) => Nav::Left,
+            Key::Named(Named::ArrowRight) => Nav::Right,
+            Key::Named(Named::Enter | Named::Space) => Nav::Enter,
+            Key::Named(Named::Delete | Named::Backspace) => Nav::Delete,
+            Key::Named(Named::Tab) => Nav::Switch,
+            _ => return Some(Task::none()),
+        };
+        let mut stored = std::mem::take(&mut self.bars.stored);
+        let changed = match self.w.customize.as_mut() {
+            Some(state) => state.nav(
+                nav,
+                &mut Ctx {
+                    stored: &mut stored,
+                    active: &self.bars.active,
+                },
+            ),
+            None => false,
+        };
+        self.bars.stored = stored;
+        if changed {
+            self.bars_changed();
+        }
+        Some(Task::none())
+    }
+
+    /// The window while it is in customise mode: the picture, the resize edges, the toasts.
+    pub(crate) fn customize_render<'a>(
+        &'a self,
+        win: &'a Win,
+        state: &'a State,
+    ) -> Element<'a, Message> {
+        let picture = super::view(super::Data {
+            state,
+            t: crate::tokens_iced::tokens(),
+        })
+        .map(Message::Customize);
+        let edges = crate::titlebar::resize_edges(!win.maximized).map(Message::Title);
+        let mut layers = vec![picture, edges];
+        layers.extend(self.overlay_layers(win, std::time::Instant::now()));
+        iced::widget::stack(layers).into()
+    }
+}

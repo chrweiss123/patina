@@ -1,0 +1,9 @@
+version = 1
+top = ["tunnels:pill", "core:search", "core:meter"]
+pane_header = ["core:user-host", "core:git"]
+pane_footer = ["core:pane-size"]
+status = ["secrets:state"]
+removed = ["broadcast:button"]
+
+[docks]
+"plugin.alarm.view" = "left"

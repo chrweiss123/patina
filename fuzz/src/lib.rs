@@ -26,6 +26,7 @@
 #[path = "../../src"]
 mod patina {
     pub mod anim;
+    pub mod bars_store;
     pub mod base64;
     pub mod blocks;
     pub mod bookmarks;
@@ -430,8 +431,8 @@ pub use editor_input::editor_input;
 pub use evidence_files::{evidence_log, redact};
 pub use export::export_file;
 pub use files::{
-    config_toml, hosts_toml, inventory_json, layouts_toml, modules_toml, policy_toml, rights_toml,
-    run_marker, session_json, snippets_toml, theme_file,
+    bars_toml, config_toml, hosts_toml, inventory_json, layouts_toml, modules_toml, policy_toml,
+    rights_toml, run_marker, session_json, snippets_toml, theme_file,
 };
 pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};

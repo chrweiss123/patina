@@ -32,6 +32,7 @@ mod de_conn;
 mod de_connection;
 mod de_core;
 mod de_crash;
+mod de_customize;
 mod de_decoder;
 mod de_display;
 mod de_dnd;
@@ -123,7 +124,7 @@ mod de_whatsnew;
 mod de_windows;
 mod de_workspaces;
 
-const TABLES: [&[(&str, &str)]; 122] = [
+const TABLES: [&[(&str, &str)]; 123] = [
     de_agent::ENTRIES,
     de_agent_stop::ENTRIES,
     de_ai::ENTRIES,
@@ -237,6 +238,7 @@ const TABLES: [&[(&str, &str)]; 122] = [
     de_panels::ENTRIES,
     de_misc::ENTRIES,
     de_modules::ENTRIES,
+    de_customize::ENTRIES,
     crate::modules::secrets::de_secrets_ui::ENTRIES,
     crate::modules::secrets::de_secrets_vault::ENTRIES,
     crate::modules::secrets::de_secret_access::ENTRIES,

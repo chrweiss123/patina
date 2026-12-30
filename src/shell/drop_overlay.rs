@@ -77,6 +77,7 @@ pub fn resolve(payload: &Payload, target: Option<(PaneId, Edge)>) -> Option<Shel
             target: Some(target),
             edge,
         }),
+        Payload::Item(_) => None,
     }
 }
 

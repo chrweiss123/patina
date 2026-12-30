@@ -417,6 +417,22 @@ pub struct Bar<'a> {
     pub tunnels: Option<TunnelPill>,
     /// Presentation mode is on (its button is filled).
     pub presenting: bool,
+    /// What stands in the right half of the bar, in the user's order (customise mode); an entry
+    /// that is not here is not drawn.
+    pub order: &'a [TopEntry],
+}
+
+/// One movable part of the head bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TopEntry {
+    Tunnels,
+    Automatic,
+    Search,
+    Meter,
+    Presentation,
+    Broadcast,
+    /// The plugin item at this index of `Bar::items`.
+    Plugin(usize),
 }
 
 /// The SSH tunnels as the header pill shows them.
@@ -1472,7 +1488,8 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
             )
         });
     // The plugins' own items, each with its plugin in the tooltip.
-    let items = row(bar.items[..item_count].iter().map(|item| {
+    let plugin_pill = |index: usize| {
+        let item = &bar.items[index];
         crate::plugin_app::view::pill(
             item,
             Some(Event::PluginItem {
@@ -1480,43 +1497,71 @@ pub fn view<'a>(bar: &Bar<'_>, logo: &'a Logo) -> Element<'a, Event> {
                 command: item.command.clone(),
             }),
         )
-    }))
-    .spacing(dim::bar_gap())
-    .align_y(iced::Alignment::Center);
-    let automatic = bar
+    };
+    let mut automatic = bar
         .automatic
         .filter(|_| automatic_width > 0.0)
         .map(|paused| automatic_pill(paused, bar.keymap));
-    let tunnels = bar
+    let mut tunnels = bar
         .tunnels
         .as_ref()
         .filter(|_| tunnel_width > 0.0)
         .map(tunnel_pill);
     // The presentation mode button where there is room for it; else, while the mode is on,
     // in the search button's place (the indicator must show).
-    let presentation = (presentation_space(bar.window_width) > 0.0)
+    let mut presentation = (presentation_space(bar.window_width) > 0.0)
         .then(|| presentation_button(bar.presenting, bar.keymap));
-    let search = if presentation.is_none() && bar.presenting {
-        presentation_button(true, bar.keymap)
-    } else {
-        search
-    };
-    let controls = row![
-        tunnels,
-        automatic,
-        (item_count > 0).then_some(items),
-        search,
-        meter,
-        presentation,
-        broadcast_button_on().then(|| broadcast_button(bar.broadcast, bar.keymap)),
-        settings,
-        divider,
-        window_button(Glyph::Minimize, Event::Minimize, tr("Minimise")),
-        window_button(maximize, Event::ToggleMaximize, maximize_help),
-        window_button(Glyph::Close, Event::CloseWindow, tr("Close window")),
-    ]
-    .spacing(dim::bar_gap())
-    .align_y(iced::Alignment::Center);
+    let fallback = presentation.is_none() && bar.presenting;
+    let mut search = Some(search);
+    let mut meter = meter;
+    let mut movable: Vec<Element<'_, Event>> = Vec::new();
+    for entry in bar.order {
+        match *entry {
+            TopEntry::Tunnels => movable.extend(tunnels.take()),
+            TopEntry::Automatic => movable.extend(automatic.take()),
+            TopEntry::Search => {
+                let search = search.take();
+                if fallback {
+                    movable.push(presentation_button(true, bar.keymap));
+                } else {
+                    movable.extend(search);
+                }
+            }
+            TopEntry::Meter => movable.extend(meter.take()),
+            TopEntry::Presentation => movable.extend(presentation.take()),
+            TopEntry::Broadcast => {
+                if broadcast_button_on() {
+                    movable.push(broadcast_button(bar.broadcast, bar.keymap));
+                }
+            }
+            TopEntry::Plugin(index) if index < item_count => movable.push(plugin_pill(index)),
+            TopEntry::Plugin(_) => {}
+        }
+    }
+    // The mode that masks the screen shows even without a place in the bar.
+    if fallback && search.is_some() {
+        movable.push(presentation_button(true, bar.keymap));
+    }
+    let controls = row(movable)
+        .push(settings)
+        .push(divider)
+        .push(window_button(
+            Glyph::Minimize,
+            Event::Minimize,
+            tr("Minimise"),
+        ))
+        .push(window_button(
+            maximize,
+            Event::ToggleMaximize,
+            maximize_help,
+        ))
+        .push(window_button(
+            Glyph::Close,
+            Event::CloseWindow,
+            tr("Close window"),
+        ))
+        .spacing(dim::bar_gap())
+        .align_y(iced::Alignment::Center);
     let content = row![logo, tabs.width(Length::Fill), controls]
         .spacing(dim::bar_gap())
         .padding(Padding {

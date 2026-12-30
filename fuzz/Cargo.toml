@@ -660,6 +660,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "bars_toml"
+path = "fuzz_targets/bars_toml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "modules_toml"
 path = "fuzz_targets/modules_toml.rs"
 test = false

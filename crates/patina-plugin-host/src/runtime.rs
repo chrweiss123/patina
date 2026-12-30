@@ -14,13 +14,13 @@
 use std::collections::HashMap;
 use std::io;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use patina_ids::PluginId;
-use wasmtime::Engine;
+use wasmtime::{component::Component, Engine};
 
 use crate::api::HostApi;
 use crate::gate::{Allowed, Gated, RightGate};
@@ -78,6 +78,8 @@ struct Shared {
     clock: Arc<Clock>,
     workers: Mutex<HashMap<PluginId, SyncSender<Job>>>,
     queue: usize,
+    /// A component is being compiled (on its helper thread); one at a time.
+    compiling: AtomicBool,
 }
 
 /// A handle to the workers; cheap to clone. A worker ends when its plugin is unloaded or the last
@@ -113,6 +115,7 @@ impl Runtime {
                 clock,
                 workers: Mutex::new(HashMap::new()),
                 queue,
+                compiling: AtomicBool::new(false),
             }),
             ticks,
         })
@@ -216,14 +219,53 @@ impl Runtime {
             budget,
         } = plugin;
         let gated = Arc::new(Gated::new(id.clone(), api, gate));
+        let for_check = allowed.clone();
+        let component = self.compile_bounded(COMPILE_LIMIT, move |engine| {
+            wasm::check_component(engine, &bytes, &for_check)
+        })?;
         self.load_guest(
             id,
             move |engine| {
-                WasmGuest::load(engine, &bytes, &allowed, gated, budget)
+                WasmGuest::load_compiled(engine, &component, &allowed, gated, budget)
                     .map(|g| Box::new(g) as Box<dyn Guest>)
             },
             timeout,
         )
+    }
+
+    /// Runs `compile` on a thread of its own and waits `limit` for it. Compiling cannot be
+    /// interrupted, so a compile that runs past the limit is left to end by itself, but it never
+    /// holds a worker, and no second one starts until it has ended.
+    pub(crate) fn compile_bounded(
+        &self,
+        limit: Duration,
+        compile: impl FnOnce(&Engine) -> Result<Component, LoadError> + Send + 'static,
+    ) -> Result<Component, LoadError> {
+        if self.shared.compiling.swap(true, Ordering::SeqCst) {
+            return Err(LoadError::CompileBusy);
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        let shared = self.shared.clone();
+        let started = std::thread::Builder::new()
+            .name("patina-compile".into())
+            .stack_size(THREAD_STACK)
+            .spawn(move || {
+                let r = catch_unwind(AssertUnwindSafe(|| compile(&shared.engine)))
+                    .unwrap_or_else(|_| Err(LoadError::Invalid("compiling crashed".to_owned())));
+                shared.compiling.store(false, Ordering::SeqCst);
+                let _ = tx.send(r);
+            });
+        if let Err(e) = started {
+            self.shared.compiling.store(false, Ordering::SeqCst);
+            return Err(LoadError::Invalid(e.to_string()));
+        }
+        match rx.recv_timeout(limit) {
+            Ok(r) => r,
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(LoadError::CompileTooLong),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err(LoadError::Invalid("compiling crashed".to_owned()))
+            }
+        }
     }
 
     /// Loads a Lua plugin; it fails when a file is not valid Lua source text.

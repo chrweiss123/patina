@@ -1038,6 +1038,23 @@ pub fn event_to_wit(event: &Event) -> Option<wit::Event> {
     })
 }
 
+/// The event as a plugin gets it while the presentation mode is on: the names in it (the host,
+/// the folder, the text of a custom event) are masked like everything else on the screen.
+pub fn mask_event(mut event: wit::Event, masker: &crate::present::Masker) -> wit::Event {
+    if let Ok(serde_json::Value::Object(mut map)) = serde_json::from_str(&event.data) {
+        for key in ["host", "cwd", "data"] {
+            if let Some(serde_json::Value::String(text)) = map.get_mut(key) {
+                *text = masker.text(text);
+            }
+        }
+        event.data = serde_json::Value::Object(map).to_string();
+    } else {
+        // Not what Patina makes: nothing to keep, nothing to leak.
+        event.data = masker.text(&event.data);
+    }
+    event
+}
+
 /// `PATINA_NO_PLUGINS=1` asks for the safe mode.
 pub(crate) fn env_safe_mode(value: Option<&str>) -> bool {
     value.is_some_and(|value| value.trim() == "1")

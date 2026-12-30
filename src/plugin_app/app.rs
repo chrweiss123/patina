@@ -190,12 +190,14 @@ impl App {
             .map(|(id, e)| (id, Call::Event(e), Why::Event))
             .collect();
         if !self.plugins.events_in_flight {
-            calls.extend(
-                self.plugins
-                    .due_events()
-                    .into_iter()
-                    .map(|(id, e)| (id, Call::Event(e), Why::Event)),
-            );
+            let masker = self.present_masker_shared();
+            calls.extend(self.plugins.due_events().into_iter().map(|(id, e)| {
+                let e = match &masker {
+                    Some(masker) => super::mask_event(e, masker),
+                    None => e,
+                };
+                (id, Call::Event(e), Why::Event)
+            }));
         }
         if calls.iter().any(|(_, _, why)| *why == Why::Event) {
             self.plugins.events_in_flight = true;
