@@ -79,7 +79,7 @@ for every sidebar of a running plugin), or the two small buttons in the sidebar'
 
 Sidebars need the right "Sidebars of its own" (`panel`), which you confirm once with the other
 rights when you install the plugin; nothing asks again. You can take it back in **Settings →
-Plugins**; a system policy can deny it (`[plugins] deny_rights = ["panel"]` in the [system policy](policy.md#plugins)).
+Plugins**; a system policy can deny it (`deny = ["dock.sidebar"]` in the [system policy](policy.md)).
 
 The limits are there only against plugins that would hang Patina: up to 100,000 rows in all
 tables of a sidebar, 10,000 other elements, 16 levels of nesting and texts of up to 8,192

@@ -63,3 +63,40 @@ Each of the 12 dock points of the [architecture](architecture-3.md) has a right:
 `data.channel.publish`, `data.channel.read`, `events.*`. Reading what a pane shows is a right of its
 own (`pane.read`, `pane.selection`, `pane.host`): a plugin that can read a pane and also send,
 reach the network or publish data is marked **powerful**.
+
+## In the app
+
+One service decides every right of the app. It holds the engine, reads the system policy and
+keeps your answers.
+
+**The question card.** When a right is at `ask` or `ask each time`, a card names who asks, the
+right and the resource. You can answer **Once**, **This session**, **Always** or **Deny**; the
+card offers only the scopes the engine allows (`ask each time` allows only once). Rules of the
+card:
+
+- One card per question, in the order they came. Nothing is answered for you.
+- The Allow buttons wake a moment after the card appears and again when the window gets the
+  focus, so a key press that was on its way cannot approve.
+- A plugin can have at most 4 questions waiting, the whole queue at most 32; more are refused.
+- A right the policy locks is not asked; it is refused.
+- A card ends when the subject goes away (a removed or switched-off plugin).
+- **Deny** on a question that asks each time grants nothing: the next use asks again. On a
+  question that asks once per session it refuses for the session.
+
+**Your answers.** They are in `rights.toml` in the config folder (`version = 1`, one
+`[[grant]]` per answer with `who`, `right`, `resource`, `level` and `until`). The file is read
+strictly: at most 256 KiB and 2000 entries. A right that no longer exists is dropped with a
+notice, a duplicate keeps the stricter level, and a file that cannot be read is renamed to
+`rights.toml.broken` and starts empty. An answer the policy forbids does not count. Writes are
+atomic. **Settings → Rights** lists the answers with **Revoke**, marks rights the policy locks
+as "Set by the system policy", and shows the decision log (names only, never values).
+
+**What the old settings became.** The five levels of the AI agent are the rights
+`ai.agent.read` to `ai.agent.autonomous`: the level you choose is your standing answer, so
+*Allow list* runs a command on the list without the dialog and *Autonomous* runs for its time.
+Every command at *Run after approval* asks. The access level of a secret for scripts
+(*Free*, *Confirm*, *Blocked*) is your standing answer for `secrets.read` on that secret; the
+policy and the engine can close it, and the engine never makes a level more open. The approval
+card of a script stays its own card and gives one use. Relay roles and device levels are
+`Subject::Relay` roles (`admin`, `approver`, `member`; `own`, `trusted`, `guest`; `viewer`);
+the relay's signed log still decides who is what, the policy can only take rights away.

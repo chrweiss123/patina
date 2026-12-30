@@ -800,6 +800,33 @@ network access and record no keystrokes.
   Log lines name only the kind of file. The admin policy is never written or
   migrated by Patina.
 
+## Rights and the system policy (3.0)
+
+Patina 3.0 has one rights engine and the system policy is written in its terms. What changed:
+
+- **One decision point.** The system policy, the answers of the user and the defaults of the
+  catalogue decide together; the strictest rule wins. The levels of the AI agent, the access
+  of scripts to secrets, relay roles and device levels, and the plugin docks ask the engine.
+  An engine never makes a 2.x level more open: a secret that asks stays asking, and a level
+  that was blocked stays blocked.
+- **New policy file, no compatibility.** `/etc/patina/policy.toml` needs `version = 3` and
+  uses `[rights]` (`deny`, `lock`, `ceiling`, `only`, `never`). A file of the 2.x format, a
+  rule Patina cannot read or a duplicate key gives the strictest policy. [System
+  policy](docs/policy.md) has the table from the old keys to the new rules.
+- **The question card.** A right that asks is asked on a card: one card per question, queued
+  (at most 4 per plugin, 32 in all), its Allow buttons armed only a moment after it appears and
+  again after the window got the focus, ended when the plugin goes away. A locked right is
+  refused, not asked.
+- **Stored answers.** `rights.toml` in the config folder: at most 256 KiB and 2000 entries,
+  read strictly, written atomically; unknown rights are dropped with a notice, an unreadable
+  file is set aside as `rights.toml.broken`. An answer the policy forbids does not count.
+- **The log.** The decision log of the engine (2000 lines) holds names of rights, subjects and
+  resources, never secret values, commands or reasons.
+
+The description of the policy below is that of 2.x; where it names keys such as
+`deny_rights`, `allowed_servers` or `[plugin_repos]`, read the rule from the table in
+[System policy](docs/policy.md) instead.
+
 ## System policy
 
 An administrator can limit Patina for every user of a machine with
