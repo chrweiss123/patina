@@ -655,3 +655,17 @@ path = "fuzz_targets/core_args.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "preview_markdown"
+path = "fuzz_targets/preview_markdown.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "preview_structured"
+path = "fuzz_targets/preview_structured.rs"
+test = false
+doc = false
+bench = false
