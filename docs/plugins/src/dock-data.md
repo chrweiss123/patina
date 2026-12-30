@@ -1,0 +1,58 @@
+# Data channels and events
+
+Patina publishes **events** (a pane opened, a block of commands finished, a host connected ...)
+and a plugin may subscribe to the kinds it has the right for. A plugin may also publish events of
+its own, which other plugins and Patina's modules receive: that is how data goes between them.
+Events carry copied data; a slow subscriber never blocks the terminal (the oldest events of a full
+queue are dropped).
+
+## Receiving
+
+Ask for the right of each kind in `plugin.toml` (`events.<kind>`), then subscribe in `init`:
+
+```toml
+[[rights]]
+id = "events.block"
+why = "Shows the result of the last command."
+```
+
+```lua
+function init()
+  patina.events.subscribe{"block.finished"}
+end
+
+function on_event(event)       -- {kind, data, pane}
+  if event.kind == "block.finished" then ... end
+end
+```
+
+| Kind | When |
+|---|---|
+| `pane.opened`, `pane.closed` | a pane opens, closes |
+| `focus.changed` | the focus moves to another pane |
+| `title.changed` | a pane's title changes |
+| `host.connected`, `host.disconnected` | a pane's connection comes and goes |
+| `block.finished` | a command ends (shell integration, OSC 133); the data has its exit code and duration |
+| `cwd.changed` | the working directory changes (OSC 7) |
+| `prompt.mark` | a prompt mark (OSC 133 A, B, C) |
+| `output` | output arrived: the **number of bytes** only, never the text |
+| `setting.changed`, `module.toggled` | a setting changes, a module goes on or off |
+| `custom` | an event another plugin or module published |
+| `timer` | a [timer](host.md#timer) of the plugin fires; the data is the timer id |
+
+The `data` of the other kinds is a JSON text. `pane` is the pane's number, when the event belongs to one. To read what a pane shows, a plugin
+needs `pane.read`: events never carry terminal text. Up to 64 kinds per plugin.
+
+## Publishing
+
+With `events.publish` a plugin sends an event of its own: a name and data (JSON text by
+convention, at most 16 KiB):
+
+```lua
+patina.events.publish("alarms-changed", patina.json.encode({count = 3}))
+```
+
+The name is made global as `plugin.<plugin id>.<name>`. Receivers subscribe to the kind
+`custom`, so a plugin that reads a channel of another plugin needs the right `events.custom`.
+What a plugin does with data it receives is limited by its other rights as before: reading adds
+no way out.

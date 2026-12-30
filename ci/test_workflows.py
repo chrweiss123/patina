@@ -179,8 +179,8 @@ class Workflows(unittest.TestCase):
 
     def test_a_push_builds_the_books_for_every_file_they_include(self):
         docs = read("docs.yml")
+        # The books include no file of examples/ at the moment; whatever they include must trigger.
         files = book_includes()
-        self.assertIn("examples/plugins/alarm-feed/src/lib.rs", files)
         for path in sorted(files | {"docs/install.md", "README.md"}):
             self.assertTrue(push_runs(docs, path), f"docs.yml skips a push of {path}")
         self.assertFalse(push_runs(docs, "src/main.rs"))
