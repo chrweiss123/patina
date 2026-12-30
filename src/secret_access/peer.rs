@@ -183,7 +183,9 @@ mod tests {
         let me = Requester::read(Path::new("/proc"), pid);
         assert!(me.process.exe.is_some());
         assert!(me.cwd.is_some());
-        assert!(me.parent.is_some());
+        // A parent of pid 1 is not shown: in a container the test runner can be pid 1 itself.
+        let ppid = parent_pid(Path::new("/proc/self")).unwrap();
+        assert_eq!(me.parent.is_some(), ppid > 1);
     }
 
     #[test]

@@ -39,20 +39,18 @@ active = 0                    # the tab shown after opening
 name = "api"                  # optional
 color = "copper"              # optional: verdigris, copper, blue, red
 pinned = true                 # optional; protected = true asks before closing
-split = "beside 0.5 pane below 0.3 pane pane"
-
-[[layout.tab.pane]]           # one per "pane", in order
-cwd = "/srv/api"
-
-[[layout.tab.pane]]
-host = "web01"
-user = "admin"
-connect = "ssh"               # or tsh, mosh, telnet, telnet:2001, serial
-
-[[layout.tab.pane]]
-profile = "Work"
+page = "{...}"                # the panes of the tab as one JSON text, see below
+                              # (absent: one shell)
 
 [[layout.tab]]
 window = 2                    # only in layouts of several windows: 1, 2, … in order
 shown = true                  # optional: the tab this window shows (else its first)
 ```
+
+`page` is the JSON of a [layout page](layout-tree.md) (`"format": 1`): a tree of splits with
+weights, the focused pane, and per pane `"kind": "terminal"` with its state: `cwd`, `name`,
+`profile`, `excluded` and, for a host pane, `launch` (`host`, `user`, `connect` as `ssh`, `tsh`,
+`mosh`, `telnet`, `telnet:2001`, `serial`). It is read strictly: a page that breaks a rule of
+the layout crate, a pane that is not a terminal or a value that cleaning would change leaves
+the layout out with a notice. Files of 2.x (`split` and `[[layout.tab.pane]]` tables) are not
+read: their tabs have one shell.

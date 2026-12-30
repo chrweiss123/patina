@@ -850,7 +850,7 @@ mod tests {
     #[test]
     fn run_again_goes_only_into_its_own_pane_even_in_a_broadcast() {
         let (mut app, pane, ids) = app_with_failures();
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         let other = app.focused().id;
         assert_ne!(other, pane);
         app.start_ring(&[pane, other], true);

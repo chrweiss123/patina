@@ -308,7 +308,8 @@ mod tests {
     use super::*;
     use crate::layouts::{SavedLayout, SavedTab};
     use crate::palette_entries::Command;
-    use crate::session_state::{Layout as Tree, TabOptions};
+    use crate::session_state::testing::Layout as Tree;
+    use crate::session_state::TabOptions;
     use crate::snippets::Snippet;
     use crate::test_dir::TempDir;
     use crate::test_env;
@@ -345,16 +346,18 @@ mod tests {
                     name: Some("ops".into()),
                     ..TabOptions::default()
                 },
-                focus: 0,
-                tree: Tree::Pane {
-                    cwd: Some(cwd),
-                    name: None,
-                    launch: None,
-                    excluded: false,
-                    profile: None,
-                    agent: None,
-                    plugin_view: None,
-                },
+                page: crate::session_state::testing::page(
+                    Tree::Pane {
+                        cwd: Some(cwd),
+                        name: None,
+                        launch: None,
+                        excluded: false,
+                        profile: None,
+                        agent: None,
+                        plugin_view: None,
+                    },
+                    0,
+                ),
             }],
         ));
         settings.snippets.list = vec![snippet("Disk"), snippet("Other")];

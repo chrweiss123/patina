@@ -3885,7 +3885,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    use iced::widget::pane_grid::Axis;
+    use crate::pages::Axis;
 
     use super::{check_report, env_safe_mode, first_line, Kind, Msg, Off, Plugins, State};
     use crate::plugin::actlog::Outcome;

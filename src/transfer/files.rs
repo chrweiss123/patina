@@ -1431,7 +1431,8 @@ mod tests {
     #[test]
     fn layouts_and_snippets_do_not_carry_private_hosts() {
         use crate::layouts::{SavedLayout, SavedTab};
-        use crate::session_state::{LaunchSnap, Layout, TabOptions};
+        use crate::session_state::testing::Layout;
+        use crate::session_state::{LaunchSnap, TabOptions};
         use crate::snippet_scope::Scope;
         let dir = TempDir::new();
         let hosts = dir.0.join("hosts.toml");
@@ -1456,8 +1457,7 @@ mod tests {
             0,
             vec![SavedTab {
                 options: TabOptions::default(),
-                focus: 0,
-                tree: pane,
+                page: crate::session_state::testing::page(pane, 0),
             }],
         ));
         sources

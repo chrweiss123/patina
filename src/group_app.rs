@@ -335,11 +335,10 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use crate::session::Shell;
-    use iced::widget::pane_grid;
 
     use super::*;
     use crate::session::GridSize;
-    use crate::{group, hosts, session_state, tabmenu, Tab, TermEvent};
+    use crate::{group, hosts, tabmenu, Tab, TermEvent};
 
     use crate::test_env::app;
 
@@ -582,10 +581,12 @@ mod tests {
         };
         let pane = app.spawn_disconnected(size, launch, None).unwrap();
         let far = pane.id;
-        let state =
-            pane_grid::State::with_configuration(group::grid_configuration(vec![pane]).unwrap());
-        let focus = session_state::leaf_handles(state.layout())[0];
-        let mut tab = Tab::new(app.next_tab_id, state, focus);
+        let state = crate::pages::Panes::from_configuration(
+            group::grid_configuration(vec![pane]).unwrap(),
+            &|pane: &Pane| pane.id,
+        )
+        .unwrap();
+        let mut tab = Tab::new(app.next_tab_id, state);
         app.next_tab_id += 1;
         tab.group = Some(tag);
         app.w.tabs.push(tab);

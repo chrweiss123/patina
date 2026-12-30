@@ -130,7 +130,7 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     ("no tabs", "keine Tabs"),
     ("too many tabs or panes", "zu viele Tabs oder Panes"),
-    ("split does not fit the panes", "Aufteilung passt nicht zu den Panes"),
+    ("the panes of a tab are not a valid layout", "die Panes eines Tabs sind kein gültiges Layout"),
     (
         "a tab, pane or profile name that is not valid",
         "ein ungültiger Tab-, Pane- oder Profilname",
