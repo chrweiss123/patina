@@ -5,7 +5,7 @@ again without selecting it once more.
 
 ## Using it
 
-- **Ctrl+Shift+Alt+V** (`clipboard_history`), or "Clipboard history…" in the command palette,
+- **Ctrl+Shift+Alt+V** (`clipboard.history`), or "Clipboard history…" in the command palette,
   lists the copies newest first: the first line of each, and the number of lines. Type to
   search, Up/Down to move, Enter to choose, Escape to close.
 - Choosing an entry puts it on the clipboard again and moves it to the top. It is not pasted:
@@ -26,6 +26,13 @@ again without selecting it once more.
   guest code are never kept either.
 - While presentation mode is on, nothing is kept: its copies are masked and of no use later.
   Entries kept before are listed masked, and choosing one copies it masked.
+
+## Switching it off
+
+Clipboard history is a module (Settings → Modules, "Clipboard history"). Switched off, it is gone
+from the palette, the pane menu, the shortcut and the settings, copies are no longer kept and the
+ones kept so far are dropped. The "how long" setting keeps its value for when you switch it on again.
+See [Modules](modules.md).
 
 ## Where it lives
 

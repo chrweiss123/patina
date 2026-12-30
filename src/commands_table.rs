@@ -3,7 +3,7 @@
 //! called, who owns it, how it reads in English, where it applies, which right a plugin needs
 //! and which chord it has by default. `commands_app.rs` turns it into the registry.
 //!
-//! The first [`ACTIONS`] rows are the 65 shortcuts of Patina 2.x, in the order of
+//! The first [`ACTIONS`] rows are the shortcuts of Patina 2.x that core keeps, in the order of
 //! [`crate::keymap::Action`] (the typed handle of one of these rows); the rows after them are
 //! the fixed entries of the palette and the context menu. `docs/commands.md` lists the 2.x name
 //! of each shortcut next to its id.
@@ -94,12 +94,13 @@ impl Row {
     }
 }
 
-/// How many rows are shortcuts of 2.x (the rows of `Action::ALL`).
-pub const ACTIONS: usize = 65;
+/// How many rows are typed `Action`s (the rows of `Action::ALL`). A module that has moved to
+/// `src/modules/<name>/` takes its rows and its `Action` variants with it.
+pub const ACTIONS: usize = 64;
 
 /// All commands, the 2.x shortcuts first.
 pub static ROWS: &[Row] = &[
-    // --- the 65 shortcuts of 2.x, in the order of `Action::ALL` ---
+    // --- the typed shortcuts, in the order of `Action::ALL` ---
     row("tab.new", "New tab", Some("ctrl+shift+t"), Some("")),
     row("window.new", "New window", Some("ctrl+shift+m"), Some("")),
     row(
@@ -452,14 +453,6 @@ pub static ROWS: &[Row] = &[
         Some("ctrl+shift+alt+g"),
         Some(""),
     ),
-    row(
-        "clipboard.history",
-        "Clipboard history…",
-        Some("ctrl+shift+alt+v"),
-        Some(""),
-    )
-    .owner("clipboard")
-    .right("clipboard.history"),
     // --- the fixed entries of the palette and the context menu ---
     row("terminal.reset", "Reset terminal", None, Some("")),
     row(

@@ -3,18 +3,20 @@
 //! and scripts all take.
 //!
 //! * `commands_facts.rs` holds the pure parts: the `Facts` (what the focused pane and the window
-//!   are now, as the `when` expressions read them), the module switches and the rights stand-in.
+//!   are now, as the `when` expressions read them) and the module switches.
 //!   The key handling builds the facts from the app, the palette from its snapshot.
 //! * `App::run_command` is `Registry::authorize` followed by the handler of the command; the
-//!   rights come from [`CommandRights`] (see there for the one place to swap).
+//!   rights come from [`CommandRights`] (the rights engine, see `command_rights.rs`).
 
 use iced::Task;
 use patina_commands::{Args, Caller, Executor, Lookup, Outcome, RightCheck, RunError};
 use patina_ids::CommandId;
 use patina_when::Context;
 
-use crate::commands_facts::{CommandRights, Facts};
+use crate::command_rights::CommandRights;
+use crate::commands_facts::Facts;
 use crate::commands_table;
+use crate::i18n::{fill, tr};
 use crate::keymap::{event_chord, Action};
 use crate::{menu, App, Message};
 
@@ -85,7 +87,7 @@ impl App {
 
     /// The context for the commands of the focused pane.
     pub(crate) fn command_context(&self, bare: bool) -> Context {
-        self.command_facts(bare).context(&self.modules)
+        self.command_facts(bare).context(&self.modules.set())
     }
 
     /// What a key press runs: the Menu key and the Help key always, any other key what the
@@ -154,10 +156,33 @@ impl App {
         rights: &dyn RightCheck,
     ) -> Result<Task<Message>, RunError> {
         let ctx = self.command_context(false);
-        self.keymap
-            .registry()
-            .authorize(id, args, &ctx, caller, rights)?;
+        let registry = self.keymap.registry();
+        registry.authorize(id, args, &ctx, caller, rights)?;
+        // The registry asks only the other callers; the policy wins over the user as well.
+        if let (true, Some(right)) = (
+            caller.is_user(),
+            registry.get(id).and_then(|c| c.right.as_ref()),
+        ) {
+            if !rights.allowed(caller, right) {
+                return Err(RunError::Denied(id.clone(), right.clone()));
+            }
+        }
         Ok(self.run_handler(id.as_str(), args))
+    }
+
+    /// What the user sees when a command does not run: only a refusal by the policy says
+    /// something (every other refusal is a key or entry that does not apply here).
+    fn user_refusal(&mut self, error: &RunError) -> Task<Message> {
+        log::debug!("{error}");
+        if let RunError::Denied(id, _) = error {
+            let title = self.keymap.title_of(id.as_str());
+            let text = fill(
+                tr("The system policy does not allow “{title}”."),
+                &[("title", &title)],
+            );
+            self.show_toast(text);
+        }
+        Task::none()
     }
 
     /// Runs a command for the user (a menu, the palette, a shortcut): a refusal is only logged,
@@ -171,10 +196,7 @@ impl App {
             &rights,
         ) {
             Ok(task) => task,
-            Err(error) => {
-                log::debug!("{error}");
-                Task::none()
-            }
+            Err(error) => self.user_refusal(&error),
         }
     }
 
@@ -183,10 +205,7 @@ impl App {
         let rights = self.command_rights();
         match self.run_command_with(id, args, &Caller::User, &rights) {
             Ok(task) => task,
-            Err(error) => {
-                log::debug!("{error}");
-                Task::none()
-            }
+            Err(error) => self.user_refusal(&error),
         }
     }
 
@@ -219,6 +238,9 @@ impl App {
             .and_then(|rest| rest.split_once('.'))
         {
             return self.run_plugin_command(plugin, command);
+        }
+        if let Some(task) = self.run_module_command(id) {
+            return task;
         }
         let pane = self.focused().id;
         match id {
@@ -331,8 +353,7 @@ mod tests {
                 .collect()
         };
         assert!(visible(&app, &ctx).iter().any(|shown| shown == "ai.toggle"));
-        app.modules.set_enabled("ai", false);
-        app.modules.apply(&mut app.keymap);
+        let _ = app.switch_module("ai", false);
         let ctx = app.command_context(false);
         let shown = visible(&app, &ctx);
         assert!(
@@ -352,8 +373,7 @@ mod tests {
         let entries = crate::palette_entries::build(&app.palette_snapshot());
         assert!(!entries.iter().any(|entry| entry.id.starts_with("cmd:ai.")));
         // On again: everything is back.
-        app.modules.set_enabled("ai", true);
-        app.modules.apply(&mut app.keymap);
+        let _ = app.switch_module("ai", true);
         let ctx = app.command_context(false);
         assert!(visible(&app, &ctx).iter().any(|shown| shown == "ai.toggle"));
     }

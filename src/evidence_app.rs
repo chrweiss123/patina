@@ -1362,12 +1362,14 @@ mod tests {
             .any(|entry| entry.command == Command::Run("case.evidence.logs".to_owned())));
         shortcut(&mut app);
         assert!(!app.focused().session.is_recording());
+        // The command check says so before the command runs; the shortcut is no way round it.
         assert!(
-            app.notices
-                .iter()
-                .any(|notice| notice == "Evidence logs are turned off by the system policy."),
+            app.w
+                .toast
+                .as_ref()
+                .is_some_and(|toast| toast.text.starts_with("The system policy does not allow")),
             "{:?}",
-            app.notices
+            app.w.toast.as_ref().map(|toast| toast.text.clone())
         );
         app.settings.recording.auto_hosts = "*".into();
         app.focused_mut().host = Some("db-live-1".into());

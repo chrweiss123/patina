@@ -377,6 +377,11 @@ fn policy() {
 }
 
 #[test]
+fn modules_toml() {
+    run("modules_toml", patina_fuzz::modules_toml);
+}
+
+#[test]
 fn rights_toml() {
     run("rights_toml", patina_fuzz::rights_toml);
 }

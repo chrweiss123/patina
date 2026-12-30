@@ -71,7 +71,7 @@ pub enum Message {
     /// "Find IOCs": the IOC card with the pane's selection, or its scrollback without one (see
     /// `iocs_app.rs`).
     FindIocs(PaneId),
-    /// "Preview file": the selection, a file path, in a preview pane (see `preview_app.rs`).
+    /// "Preview file": the selection, a file path, in a preview pane (see `modules/preview/app.rs`).
     PreviewFile(PaneId),
     /// "AI level for this pane…": the AI panel with the pane's classification level.
     AiLevel(PaneId),
@@ -92,6 +92,9 @@ pub enum Message {
     /// A plugin's entry (API 4): an index into the entries the app keeps for the open menu
     /// (`App::finish_menu`).
     Plugin(u8),
+    /// A menu entry a module brought (`dock.menu`): an index into the entries the app keeps for
+    /// the open menu (`App::finish_module_menu`); it runs the entry's command.
+    Module(u8),
 }
 
 /// The entries for a pane's scrollback (saving, opening, bookmarks); only while no full-screen
@@ -254,6 +257,8 @@ pub struct State {
     pub hidden: Hidden,
     /// How many entries of plugins the menu has (API 4; their labels come from the app).
     pub plugin_entries: u8,
+    /// How many entries modules brought (their labels come from the app).
+    pub module_entries: u8,
 }
 
 impl State {
@@ -287,6 +292,7 @@ impl State {
             setup: Setup::default(),
             hidden: Hidden::NONE,
             plugin_entries: 0,
+            module_entries: 0,
         }
     }
 }
@@ -812,7 +818,7 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::CopyLink(_) => Some("links.copy"),
         Message::CopyIoc(_) => Some("soc.iocs.copy"),
         Message::CopyIocDefanged(_) => Some("soc.iocs.copy-defanged"),
-        Message::Plugin(_) => None,
+        Message::Plugin(_) | Message::Module(_) => None,
     }
 }
 
@@ -1144,6 +1150,13 @@ pub fn extras(state: &State) -> Vec<Extra> {
             message: Message::Plugin(index),
         }));
     }
+    if !state.block_only {
+        extras.extend((0..state.module_entries).map(|index| Extra {
+            label: "",
+            glyph: Glyph::List,
+            message: Message::Module(index),
+        }));
+    }
     if state.setup.plugin_commands && !state.block_only {
         extras.push(Extra {
             label: "Plugin commands…",
@@ -1337,13 +1350,15 @@ pub fn edge_highlight<T>(choices: &[Option<T>], last: bool) -> Option<usize> {
 
 /// The menu as an overlay over the whole window; a click outside closes it.
 /// `anim` is the appearance progress of the card (0..1); `highlight` the row the keyboard is on;
-/// `plugins` the labels of the plugins' entries (`Message::Plugin`).
+/// `plugins` the labels of the plugins' entries (`Message::Plugin`), `modules` those of the
+/// entries modules brought (`Message::Module`).
 pub fn overlay<'a>(
     state: State,
     keymap: &Keymap,
     anim: f32,
     highlight: Option<usize>,
     plugins: Vec<String>,
+    modules: Vec<String>,
 ) -> Element<'a, Message> {
     let items = state_items(&state, keymap);
     let extras = extras(&state);
@@ -1353,7 +1368,7 @@ pub fn overlay<'a>(
         size,
         edge_gap(),
         Message::Close,
-        move || menu_widget(&items, &extras, &plugins, size, anim, highlight),
+        move || menu_widget(&items, &extras, &plugins, &modules, size, anim, highlight),
     )
 }
 
@@ -1362,6 +1377,7 @@ fn menu_widget<'a>(
     items: &[Item],
     extras: &[Extra],
     plugins: &[String],
+    modules: &[String],
     size: Size,
     anim: f32,
     highlight: Option<usize>,
@@ -1386,6 +1402,7 @@ fn menu_widget<'a>(
             rows.push(extra_widget(
                 extra,
                 plugins,
+                modules,
                 highlight == Some(row_index - 1),
             ));
         }
@@ -1495,9 +1512,19 @@ fn entry_widget<'a>(entry: Entry, highlighted: bool) -> Element<'a, Message> {
     )
 }
 
-fn extra_widget<'a>(extra: &Extra, plugins: &[String], highlighted: bool) -> Element<'a, Message> {
-    if let Message::Plugin(index) = extra.message {
-        let label = plugins.get(usize::from(index)).cloned().unwrap_or_default();
+fn extra_widget<'a>(
+    extra: &Extra,
+    plugins: &[String],
+    modules: &[String],
+    highlighted: bool,
+) -> Element<'a, Message> {
+    if let Message::Plugin(index) | Message::Module(index) = extra.message {
+        let labels = if matches!(extra.message, Message::Plugin(_)) {
+            plugins
+        } else {
+            modules
+        };
+        let label = labels.get(usize::from(index)).cloned().unwrap_or_default();
         return row_widget_text(
             extra.glyph,
             label,
@@ -1586,9 +1613,16 @@ mod tests {
     fn the_menu_builds_with_a_highlight() {
         let keymap = Keymap::default();
         for highlight in [None, Some(0), Some(3), Some(9)] {
-            let _ = overlay(state(false), &keymap, 1.0, highlight, Vec::new());
+            let _ = overlay(
+                state(false),
+                &keymap,
+                1.0,
+                highlight,
+                Vec::new(),
+                Vec::new(),
+            );
             let items = items(true, &keymap);
-            let _ = menu_widget(&items, &[], &[], size_of(&items, &[]), 1.0, highlight);
+            let _ = menu_widget(&items, &[], &[], &[], size_of(&items, &[]), 1.0, highlight);
         }
     }
 
@@ -2230,7 +2264,7 @@ mod tests {
             choices(&all, &keymap),
             [Some(Message::Choose(Action::OpenSettings))]
         );
-        let _ = overlay(all, &keymap, 1.0, Some(0), Vec::new());
+        let _ = overlay(all, &keymap, 1.0, Some(0), Vec::new(), Vec::new());
     }
 
     #[test]

@@ -147,9 +147,9 @@ impl Entry {
 }
 
 use Category::{
-    Ai, Appearance, Extras, General, Hosts, Keys, Layouts, Library, Meter, Plugins, Policy,
-    Privacy, Profiles, Remote, Rights, Rules, Secrets, Snippets, System, Terminal, Transfer,
-    Tunnels, Vpn,
+    Ai, Appearance, Extras, General, Hosts, Keys, Layouts, Library, Meter, Modules, Plugins,
+    Policy, Privacy, Profiles, Remote, Rights, Rules, Secrets, Snippets, System, Terminal,
+    Transfer, Tunnels, Vpn,
 };
 
 const IMAGES: &str = "Show images in the terminal (kitty graphics, Sixel)";
@@ -368,6 +368,15 @@ pub const ENTRIES: &[Entry] = &[
     row(Rules, Some("Automatic runs"), "Run without asking"),
     row(Rules, Some("Automatic runs"), "Allow list").keywords(&["allow", "freigabe", "whitelist"]),
     part(Rules, "Rule log").advanced(),
+    // Modules
+    whole(Modules).keywords(&[
+        "module",
+        "modul",
+        "features",
+        "funktionen",
+        "switch off",
+        "ausschalten",
+    ]),
     // Plugins
     whole(Plugins),
     row(Plugins, None, "Plugin documentation").keywords(&["docs", "help", "hilfe"]),

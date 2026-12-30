@@ -19,16 +19,37 @@ run it? Then it runs.
 - **when**: where it applies, an expression over the context keys below
   (`pane.is_ssh && pane.host == "web01"`). Where it is false the command is not offered, a shortcut
   of it is not taken (the key reaches the program) and it does not run.
-- **right**: what a plugin, a script or the AI needs to run it. The user needs none.
+- **right**: what a plugin, a script or the AI needs to run it. The user needs none, but the
+  system policy still counts (see "Who may run a command").
   Most commands need `commands.invoke`; the ones that type into a pane, record, copy secrets or
   open connections name the right of that feature (`pane.send`, `evidence.record`,
   `secrets.read`, `tunnel.start`, `ssh.share`, …, see the rights catalogue).
 - **default shortcut**, if it has one. Where two commands share a chord, their `when` must tell
   them apart.
 
+## Who may run a command
+
+One rights engine (`rights_app`, see [Rights](rights.md)) decides for every caller.
+
+- **A plugin, a Lua script, the AI, a script on the local socket or a remote party** is asked
+  through the engine for the right of the command. `Allow` runs it. `Ask` puts the question card
+  in front of the user and the command is refused until it is answered; the caller tries again.
+  `Deny` and a caller that cannot be asked are refused. Every check is logged (names only).
+  The AI is the agent of the AI page and a script is named like the scripts of Secrets, so the
+  answers on the Rights page apply to commands too.
+- **The user** is never asked: a shortcut, a menu or the palette just runs the command. The
+  system policy still wins: a right that the policy denies (`deny`, or an `only` list that allows
+  nothing) is closed to the user as well, and the command shows "The system policy does not allow
+  …". A lock only means that the user's answers do not count for others, and a `never` list names
+  resources, which a command does not carry, so neither stops the user. `commands.invoke` is the
+  right of plugins to run commands by name; a policy line against it never takes the menus and
+  shortcuts away from the user.
+- **A module that is off** runs nothing for any caller, whatever the rights say: the command
+  is not in the registry. The user is told that the module is off.
+
 ## Shortcuts
 
-The 65 shortcuts of 2.x keep their chords. They are listed in [Keyboard shortcuts](shortcuts.md).
+The shortcuts of 2.x keep their chords (`clipboard.history` now comes from the clipboard module). They are listed in [Keyboard shortcuts](shortcuts.md).
 Your own are in the `[keys]` table of the config file (command id → chord, `""` = none, see
 [Configuration file](configuration.md)) and are set in Settings → Keyboard shortcuts, which lists
 all commands. A chord that two commands have is allowed: the one you set wins and both rows are

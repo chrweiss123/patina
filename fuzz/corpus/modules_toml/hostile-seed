@@ -1,0 +1,5 @@
+version = 1
+[modules]
+"‮clipboard" = true
+"a\u0000b" = false
+"../../etc" = true

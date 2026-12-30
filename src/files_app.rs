@@ -55,7 +55,7 @@ pub enum Msg {
     /// Entry `index`: a folder (or link) is opened, a file previewed.
     Open(usize),
     ClosePreview,
-    /// The file `index` in a preview pane beside the terminal (see `preview_app.rs`).
+    /// The file `index` in a preview pane beside the terminal (see `modules/preview/app.rs`).
     PreviewInPane(usize),
     Download(usize),
     Upload(usize),

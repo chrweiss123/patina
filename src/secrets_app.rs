@@ -8,7 +8,7 @@
 //!   (dropped) when nobody takes it.
 //! * A copy of a value goes to the clipboard as it is (presentation mode would mask it, and a
 //!   pasted password shows nowhere) and never into the clipboard history; copies of terminal
-//!   text that hold a value of the vault are not kept either (`cliphistory::has_secret` sees
+//!   text that hold a value of the vault are not kept either (`modules::clipboard::history::has_secret` sees
 //!   them through the redaction), and those kept before the vault knew them are forgotten
 //!   when it opens or changes.
 //! * When the vault locks itself (idle, screen lock) the page and the card forget what they

@@ -28,13 +28,12 @@ mod check_profiles;
 mod checks;
 mod checks_app;
 mod cleantext;
-mod cliphistory;
-mod cliphistory_app;
 mod clock;
 mod cockpit;
 mod cockpit_app;
 mod colors;
 mod comfort_app;
+mod command_rights;
 mod commands_app;
 mod commands_facts;
 mod commands_table;
@@ -125,6 +124,7 @@ mod menu_app;
 mod meter;
 mod meter_app;
 mod modal;
+mod modules;
 mod mouse_report;
 mod netwatch;
 mod notes_app;
@@ -185,8 +185,6 @@ mod present_cover;
 mod present_menu;
 mod present_settings;
 mod present_view;
-mod preview;
-mod preview_app;
 mod profile_menu;
 mod profiles;
 mod progress;
@@ -936,6 +934,8 @@ struct Win {
     menu: Option<menu::State>,
     /// The plugins' entries of the open context menu (`menu::Message::Plugin` indexes them).
     menu_plugins: Vec<plugin_extend_app::MenuEntry>,
+    /// The entries modules brought to the open context menu (`menu::Message::Module` indexes them).
+    menu_modules: Vec<modules::MenuEntry>,
     /// The host name under the pointer and its pane, while a plugin may want it (API 4).
     hover_host: Option<(PaneId, String)>,
     /// The menu of profiles at the "+" button while it is open.
@@ -1160,8 +1160,8 @@ struct App {
     plugins: plugin_app::Plugins,
     /// The calls of the plugin views, shared by their instances (see `plugin_view_app.rs`).
     plugin_channels: plugin_view_app::Channels,
-    /// The views of the preview panes by pane (see `preview_app.rs`).
-    previews: HashMap<PaneId, preview_app::PreviewPane>,
+    /// The views of the preview panes by pane (see `modules/preview/app.rs`).
+    previews: HashMap<PaneId, modules::preview::app::PreviewPane>,
     /// The widths the user gave plugin sidebars (see `plugin_sidebar_width.rs`).
     sidebar_widths: plugin_sidebar_width::Store,
     /// Last known keyboard modifier state.
@@ -1174,8 +1174,8 @@ struct App {
     session_error: Option<String>,
     /// The commands and the shortcuts that run them (see `commands_app.rs`).
     keymap: Keymap,
-    /// Which modules are on (a placeholder that says "all" until the module registry lands).
-    modules: commands_facts::ModulesApp,
+    /// The modules, which are on, and what they add (see `modules/`).
+    modules: modules::ModulesApp,
     /// Tasks of commands that ran through the `Executor` (plugins, scripts), for `update`.
     command_tasks: Vec<Task<Message>>,
     /// The user's settings (see `config.rs`); changes go through `Message::SettingsChanged`.
@@ -1270,8 +1270,8 @@ struct App {
     palette_mru: palette::Mru,
     /// Presentation mode: on or off, its masking, its menu (see `present_app.rs`).
     present: present_app::State,
-    /// Patina's recent copies, only in memory (see `cliphistory_app.rs`).
-    clips: std::cell::RefCell<cliphistory::History>,
+    /// Patina's recent copies, only in memory (see `modules/clipboard/app.rs`).
+    clips: std::cell::RefCell<modules::clipboard::history::History>,
     /// `PATINA_NO_ANIMATIONS=1` was set at startup.
     anim_env_off: bool,
     /// What the system says about animations (`None`: not asked yet or no answer: allowed).
@@ -1566,8 +1566,8 @@ enum Message {
     Sidebar(sidebar::Msg),
     /// Plugin views in panes, and the answers of all plugin views (see `plugin_view_app.rs`).
     PluginView(plugin_view_app::Msg),
-    /// A preview pane (see `preview_app.rs`).
-    Preview(PaneId, preview_app::Msg),
+    /// A preview pane (see `modules/preview/app.rs`).
+    Preview(PaneId, modules::preview::app::Msg),
     /// The timer that follows the end of a log shown in a preview pane.
     PreviewTick,
     LinkCard(linkcard::Msg),
@@ -2014,6 +2014,14 @@ impl App {
         )
         .publishing();
         notices.extend(inventory.take_notices());
+        let modules = modules::ModulesApp::open(
+            config_path
+                .as_deref()
+                .map(|path| path.with_file_name(modules::store::FILE)),
+        );
+        notices.extend(modules.notices().iter().cloned());
+        let mut keymap = Keymap::default();
+        notices.extend(modules.apply(&mut keymap));
         if let Some(path) = &layouts_path {
             match layouts::reload_from(path) {
                 layouts::Reload::Loaded(loaded) => {
@@ -2106,8 +2114,8 @@ impl App {
             state_file,
             last_saved: None,
             session_error: None,
-            keymap: Keymap::default(),
-            modules: commands_facts::ModulesApp::all_on(),
+            keymap,
+            modules,
             command_tasks: Vec::new(),
             config_file: WatchedFile::new(config_path),
             snippets_file: WatchedFile::new(snippets_path),
@@ -2585,9 +2593,10 @@ impl App {
         &mut self,
         overrides: &std::collections::BTreeMap<String, String>,
     ) -> Vec<String> {
-        let (keymap, notices) = Keymap::from_overrides(overrides);
+        let mut base = Keymap::default();
+        let _ = self.modules.apply(&mut base);
+        let (keymap, notices) = Keymap::from_overrides_on(base, overrides);
         self.keymap = keymap;
-        self.modules.apply(&mut self.keymap);
         self.sync_plugin_keys();
         notices
     }
@@ -4453,6 +4462,7 @@ impl App {
             }
             menu::Message::PluginCommands => self.open_palette(Some(palette_entries::Kind::Plugin)),
             menu::Message::Plugin(index) => self.run_plugin_menu(index),
+            menu::Message::Module(index) => self.run_module_menu(index),
             menu::Message::ResetTerminal(id) => self.reset_terminal(id),
             menu::Message::Watch(pane) => self.watch_menu(pane),
             menu::Message::AskAi(pane) => self.ai_message(ai::chat_app::Msg::AskSelection(pane)),
@@ -4582,7 +4592,6 @@ impl App {
             Action::ToggleAi => return self.toggle_sidebar(sidebar::Panel::Ai),
             Action::InsertPassword => return self.password_shortcut(),
             Action::TogglePluginPanel => return self.plugin_panel_shortcut(),
-            Action::ClipboardHistory => return self.open_clip_history(),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_block(false, false),
             Action::NextPrompt => self.jump_block(true, false),
@@ -4915,12 +4924,9 @@ impl App {
         if self.settings_dialog.is_none() {
             focus::clear(focus::Scope::Settings);
             let mut dialog = settings_ui::State::new();
-            // No module host is wired in yet: nothing beyond the core settings.
-            dialog.set_active(
-                &patina_docks::ActiveContributions::default(),
-                &[],
-                &self.settings,
-            );
+            let (active, texts, set) = self.settings_active();
+            dialog.set_active(&active, &texts, &self.settings, &set);
+            dialog.modules.set_rows(self.modules.rows());
             dialog.settings_reloaded(&self.settings);
             dialog.selections.open(&self.selections.list);
             dialog.editor.file_left = self.editor_history.file_left();
@@ -5064,6 +5070,7 @@ impl App {
             }
             // Settings of modules and plugins: nothing in the application reads them yet.
             settings_ui::Outcome::Extra(_) => Task::none(),
+            settings_ui::Outcome::Modules(request) => self.modules_request(request),
             settings_ui::Outcome::Rules(request) => self.rules_request(request),
             settings_ui::Outcome::Plugins(request) => self.plugin_request(request),
             settings_ui::Outcome::Ai(request) => self.ai_settings_request(request),
@@ -6913,6 +6920,10 @@ impl App {
                     appear(anim::Key::Menu),
                     win.menu_highlight,
                     win.menu_plugins
+                        .iter()
+                        .map(|entry| entry.label.clone())
+                        .collect(),
+                    win.menu_modules
                         .iter()
                         .map(|entry| entry.label.clone())
                         .collect(),
@@ -10091,7 +10102,7 @@ impl App {
             shared_connection: self.palette_shared_connection(),
             host_docs: self.docs_menu_entry(self.focused().id).is_some(),
             ssh_host: self.command_ssh_host(),
-            modules: self.modules.clone(),
+            modules: self.modules.set(),
             watch: self.palette_watch(),
             remote_devices: self.remote_shells_devices(),
             tab: palette_entries::TabState {
@@ -10936,7 +10947,7 @@ fn search_ticks() -> impl iced::futures::Stream<Item = Message> {
 
 /// Ticks for `Message::PreviewTick`; the first one comes after one interval.
 fn preview_ticks() -> impl iced::futures::Stream<Item = Message> {
-    ticker::every(preview::view::TICK, || Message::PreviewTick)
+    ticker::every(modules::preview::view::TICK, || Message::PreviewTick)
 }
 
 /// How soon a prompt the busy terminal kept from being read is looked at again.
@@ -13289,6 +13300,8 @@ mod tests {
                     ai: false,
                     ai_levels: false,
                 },
+                // The clipboard module's entry.
+                module_entries: 1,
                 ..menu::State::at(position)
             })
         );
@@ -14663,9 +14676,9 @@ mod tests {
         let mut app = app_with_config(&dir);
         ctrl(&mut app, "+", false);
         assert_eq!(app.metrics.font_size, 15.0, "the zoom still works");
-        // One from loading (the path is unusable), one for host-info.toml beside it, one from
-        // saving.
-        assert_eq!(app.notices.len(), 3);
+        // One from loading (the path is unusable), one each for host-info.toml and modules.toml
+        // beside it, one from saving.
+        assert_eq!(app.notices.len(), 4);
         let _ = app.update(Message::NoticesDismiss);
         assert!(app.notices.is_empty());
         let _ = std::fs::remove_dir_all(&dir);

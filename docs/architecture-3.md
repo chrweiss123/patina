@@ -524,6 +524,12 @@ to the dock points. Planned modules: `ai` (assistant and agent), `files` (file t
 `blocks` (command blocks), `filler` (password filler), `presentation`, `clipboard` (history),
 `preview` (file preview, new). Switched off, a module does nothing and shows nothing.
 
+State (P32, M0): `src/modules/mod.rs` (`Builtin`, `BUILTINS`), `app.rs` (`ModulesApp`: registry, catalogues,
+`modules.toml`, `apply` into the keymap), `page.rs` (the Modules page), `switch.rs` (the switch in the app: hooks,
+toasts, menu entries), `store.rs` (the file). `clipboard` and `preview` are the modules that have moved; the other
+thirteen are `Builtin::new` lines that own their rows of the command table. `command_rights.rs` is the
+`RightCheck` over `rights_app` (the user is never asked, the policy still wins).
+
 ## Customise mode
 
 A mode of the main window (mockup 3): list of available items on the left (searchable, grouped
