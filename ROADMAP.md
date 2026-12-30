@@ -10,10 +10,7 @@ Patina is a private project. This roadmap shows direction, not dates.
 - 2.2 (2026-12-29): plugin API 4 with tiles, rows that unfold, richer forms, context menu entries, hover cards, pane badges, header bar entries, shortcuts and copy, each a right of its own, SDK 0.7; the plugin page with tabs; AI agent rights from read only to autonomous, its reach and progress.
 - 2.3 (2026-12-29): relay management (one-time admin code, roles, approval queue, blocks, invitations, features per member, a signed append-only log) and end-to-end encrypted sharing over the relay (folders, rights per folder, a Relay source in the team library), relay protocol 2; support for coding agents, a tool check, the file browser follows the pane's folder, compare outputs, clickable ftp/file/mailto links.
 - 2.3.1 (2026-12-29): plugin API 5 with a free layout of sidebars (rows, columns, grids, badges, chips, tiles, inputs, keyed lists of many thousand items, updates of only what changed), sidebars as wide as you drag them and as panes or tabs, plugin settings in two columns, SDK 0.8.
-
-## 2.4
-
-- Patina Secrets: an own vault (Argon2id, XChaCha20-Poly1305, a YubiKey as optional second factor, locked when idle or with the screen), Secret Service and KeePassXC, .kdbx and Bitwarden read only, `patina secret get` and `patina run --env` for scripts with approval levels, a Secrets page in the settings
+- 2.4 (2026-12-30): Patina Secrets: an encrypted vault of your own (Argon2id, XChaCha20-Poly1305, optionally a YubiKey), read-only password managers (system keyring and KeePassXC, .kdbx files, Bitwarden), `patina secret get` and `patina run --env` for scripts with approval levels, a Secrets page in the settings.
 
 ## 2.5
 

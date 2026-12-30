@@ -8,6 +8,45 @@ Patina shows the entries of a new version once after an update ("What's new",
 also available from the command palette). The file is built into the program;
 nothing is fetched from the network.
 
+## [2.4.0] - 2026-12-30
+
+### Highlights
+
+- Patina Secrets: an encrypted vault of your own for passwords and tokens – Argon2id and XChaCha20-Poly1305, optionally a YubiKey as second factor; it locks itself when idle or when the screen locks.
+- Patina Secrets in the settings: make, unlock and lock your vault, keep passwords and tokens with where they are used; the password filler offers them at matching prompts and presentation mode masks their values everywhere.
+- Secrets for scripts: `patina secret get NAME` and `patina run --env VAR=secret:NAME -- cmd` ask the running Patina, which answers after your approval (a card, optionally a YubiKey touch); every access is logged, never a value.
+- Your password managers in Patina, read only: KeePassXC and the system keyring, .kdbx files and Bitwarden/Vaultwarden – lists without values, unlocked only on your click, locked again with the vault, usable by scripts and the filler.
+
+### Added
+
+- Secrets vault: one encrypted file in the data folder (Argon2id 512 MiB/3 passes, HKDF-SHA-512, XChaCha20-Poly1305 with a fresh nonce per write and the header authenticated), with names, values, user names, notes, approval levels and "where used" per secret.
+- A FIDO2 security key (YubiKey) as optional second factor of the vault through the libfido2 tools (`sudo apt install fido2-tools`); every answer is verified against the credential's public key.
+- `[secrets] lock_after_minutes` (default 10): the vault locks after this long without use and whenever the screen locks; locking wipes the key and all values from memory.
+- Settings → Security & privacy → Secrets: create the vault (password twice with a strength hint, optional YubiKey, a clear warning that a lost password cannot be recovered), unlock and lock it, list and search secrets, add, edit and delete them, change the password or the security key.
+- Values stay hidden: "Show" reveals one for 5 seconds (never in presentation mode), "Copy" copies it once and never into the clipboard history.
+- "Secret details…" in the command palette: a small card with a secret's name, user and where it is used, its value hidden with a short reveal and copy.
+- The password filler offers entries of the unlocked vault first, matched by the host and user of their "where used" places under the same rules as keyring entries.
+- `patina secret get NAME` prints a secret to a pipe or file; `patina run --env VAR=secret:NAME … -- PROGRAM` starts a program directly (no shell) with secrets in its environment and starts nothing unless every value came. Documented exit codes.
+- Approval levels for scripts: `[secrets] script_access` (default `confirm`) together with each secret's own level, the stricter wins: free while unlocked, confirm on a card in Patina, confirm plus a security key touch, or blocked. A locked vault asks for its password on the card first.
+- Access log `secrets-access.log` in the state folder: time, decision, level, names and the requesting program of every script request, without values.
+- Password managers as read-only sources on the Secrets page: the system keyring (Secret Service, incl. KeePassXC), KeePass database files (KDBX 4.x, password and/or key file, read by Patina itself; paths kept in `[secrets] kdbx_files`, never the password) and Bitwarden/Vaultwarden through the installed `bw`. Lists show names, users and URLs, never values; each source unlocks only on your click.
+- Scripts can ask for password manager entries by name (`keyring:<label>`, `kdbx:<file>/<group>/<title>`, `bw:<name>`), always with at least the approval card; the password filler offers entries of unlocked KeePass files and Bitwarden, labelled with their source.
+- The Secrets page sets the level for every script access and shows the recent accesses, with "Clear log".
+
+### Security
+
+- Keys and decrypted values live in locked, non-dumpable memory pages that are wiped after use; a changed vault file gives the same error as a wrong password.
+- While the vault is unlocked its values (4 characters or more) are masked by presentation mode and replaced by `[SECRET]` in the evidence log, exports, copies and AI requests (also with AI redaction off); the matcher lives in locked memory and is wiped when the vault locks.
+- Passwords and values typed into the Secrets page are wiped once used, on a wrong password and when the dialog closes.
+- The secrets socket lives only in the private runtime folder, serves only your own user (checked by the kernel), takes one small, size- and time-limited request per connection and at most 8 at once; the card's "Allow once" is armed only a second after it appears and after Patina's window gets the focus, and Tab to it disarms it again for a moment.
+- KeePass files are treated as untrusted: size and KDF limits before any allocation or work, the header and every block authenticated before anything is decrypted, no DTD entities; a FIFO or device as database or key file is refused at once. The Bitwarden master password and session key never appear on a command line or on disk.
+- Password managers are open only while the vault is: when it locks, every KeePass file forgets its key and a Bitwarden session Patina opened is ended; a screen lock wins over an unlock that is still running. While the vault is locked the script level can only be made stricter.
+- Two Patinas writing the vault at the same moment can no longer lose a change: the vault's writers take turns through a lock file.
+
+### Fixed
+
+- The fuzz crate builds again with Patina Secrets; new fuzz target `vault`.
+
 ## [2.3.1] - 2026-12-29
 
 ### Highlights
