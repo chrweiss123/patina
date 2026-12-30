@@ -90,6 +90,29 @@ pub struct Strip<'a, M> {
     /// The badges plugins name for the pane's host (API 4, `plugin_extend_app.rs`), shown
     /// after the Git info.
     pub badges: Option<Element<'a, M>>,
+    /// Which of the movable items follow the name, and in which order (customise mode).
+    pub order: Vec<HeaderItem>,
+}
+
+/// The items of the header row the user can place (the pills about the pane's state and its name
+/// stay).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeaderItem {
+    UserHost,
+    Git,
+    Badges,
+    Note,
+}
+
+impl HeaderItem {
+    /// The order the row always had.
+    #[cfg(test)]
+    pub const DEFAULT: [HeaderItem; 4] = [
+        HeaderItem::UserHost,
+        HeaderItem::Git,
+        HeaderItem::Badges,
+        HeaderItem::Note,
+    ];
 }
 
 /// Longest note shown in the header row; a longer one ends in "…" and shows whole as its tooltip.
@@ -120,7 +143,10 @@ pub fn strip<'a, M: Clone + 'a>(
         git,
         vpn,
         badges,
+        order,
     } = strip;
+    // A host label the user took out of the bar is not drawn, and does not make pills either.
+    let user_host = user_host.filter(|_| order.contains(&HeaderItem::UserHost));
     let with_pills = vpn.is_some()
         || live
         || broadcast.is_some()
@@ -204,6 +230,7 @@ pub fn strip<'a, M: Clone + 'a>(
         ));
     }
     items.extend(name_element);
+    let mut movable: Vec<(HeaderItem, Element<'a, M>)> = Vec::new();
     if let Some((label, kind)) = user_host {
         let pill = container(
             text(label)
@@ -212,30 +239,41 @@ pub fn strip<'a, M: Clone + 'a>(
         )
         .padding(theme::pill_padding())
         .style(theme::pill_style(kind));
-        items.push(match copy_host {
-            Some(copy) => crate::tip::tip(
-                mouse_area(pill)
-                    .on_press(copy)
-                    .interaction(iced::mouse::Interaction::Pointer),
-                tr("Click to copy the host name"),
-                crate::tip::Position::Bottom,
-            ),
-            None => pill.into(),
-        });
+        movable.push((
+            HeaderItem::UserHost,
+            match copy_host {
+                Some(copy) => crate::tip::tip(
+                    mouse_area(pill)
+                        .on_press(copy)
+                        .interaction(iced::mouse::Interaction::Pointer),
+                    tr("Click to copy the host name"),
+                    crate::tip::Position::Bottom,
+                ),
+                None => pill.into(),
+            },
+        ));
     }
-    items.extend(git);
-    items.extend(badges);
+    movable.extend(git.map(|e| (HeaderItem::Git, e)));
+    movable.extend(badges.map(|e| (HeaderItem::Badges, e)));
     if let Some(note) = note {
         let (shown, cut) = crate::hosts::lists::shown_note(note, NOTE_CHARS);
         let label = text(shown)
             .size(theme::dim::font_caption())
             .color(theme::tokens().text_tertiary)
             .wrapping(text::Wrapping::None);
-        items.push(if cut {
-            crate::tip::tip(label, note.to_owned(), crate::tip::Position::Bottom)
-        } else {
-            label.into()
-        });
+        movable.push((
+            HeaderItem::Note,
+            if cut {
+                crate::tip::tip(label, note.to_owned(), crate::tip::Position::Bottom)
+            } else {
+                label.into()
+            },
+        ));
+    }
+    for kind in &order {
+        if let Some(at) = movable.iter().position(|(k, _)| k == kind) {
+            items.push(movable.remove(at).1);
+        }
     }
     container(
         row(items)
@@ -314,6 +352,7 @@ mod tests {
                         vpn: None,
                         badges: renaming
                             .then(|| crate::overlay::pill("2 alarms", theme::PillKind::Copper)),
+                        order: HeaderItem::DEFAULT.to_vec(),
                     },
                     |_| 0,
                 );

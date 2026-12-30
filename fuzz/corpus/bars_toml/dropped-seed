@@ -1,0 +1,7 @@
+version = 1
+top = ["Bad Id:x", "core:search", "core:search", "nocolon"]
+status = ["core:search"]
+unknown = ["a:b"]
+[docks]
+"x" = "up"
+"Bad" = "left"

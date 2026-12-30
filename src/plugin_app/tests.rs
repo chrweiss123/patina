@@ -203,6 +203,7 @@ fn a_plugin_goes_from_install_through_consent_to_docks_events_and_commands() {
     assert!(entries
         .iter()
         .any(|e| !e.panel && e.id == "go" && e.title == "Title"));
+    app.plugin_sync_bars();
     let items = app.plugin_bar_items(Bar::TopBar);
     assert_eq!(items.len(), 1);
     assert_eq!(
@@ -272,6 +273,7 @@ fn a_plugin_goes_from_install_through_consent_to_docks_events_and_commands() {
     // Switched off, the plugin leaves the docks.
     app.plugins.stop("demo");
     assert!(app.plugins.active.views.is_empty());
+    app.plugin_sync_bars();
     assert!(app.plugin_bar_items(Bar::TopBar).is_empty());
 }
 
