@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Checks the relative links of a built HTML site (the plugin documentation in CI).
 
-Usage: check_links.py <site dir> [--site-url /path/] [--no-fragments <glob>]...
+Usage: check_links.py <site dir> [--site-url /path/] [--no-fragments <glob>]... [--may-miss <glob>]...
 
 Every href and src of every .html file below <site dir> that points into the site must name a
 file that exists (a folder means its index.html) and must stay inside the site; a #fragment
@@ -11,6 +11,8 @@ and protocol-relative links are not checked. A root-relative link (/patina/docs/
 is checked when it starts with --site-url (the address the site is published at), otherwise it
 is a problem. <base href> is followed. --no-fragments skips the fragment check for links on the
 pages matching the glob (relative to the site, for example 'api/*' for generated pages).
+--may-miss lets a link to a file matching the glob (relative to the site) stay unresolved: rustdoc
+links a script for the implementors of a trait that it does not write when there are none.
 
 Prints each problem as "<page>: <link>: <why>". Exit codes: 0 no problem, 1 problems,
 2 bad arguments. Python standard library only.
@@ -103,7 +105,7 @@ def resolve(page, path, base, site_url):
     return joined, None
 
 
-def check(root, site_url=None, no_fragments=()):
+def check(root, site_url=None, no_fragments=(), may_miss=()):
     """The problems of the site in root: a list of (page, link, why)."""
     pages = {}
 
@@ -137,7 +139,8 @@ def check(root, site_url=None, no_fragments=()):
                 target = posixpath.normpath(posixpath.join(target, "index.html"))
                 full = os.path.join(root, target)
             if not os.path.isfile(full):
-                problems.append((page, link, "no such file"))
+                if not any(fnmatch.fnmatch(target, glob) for glob in may_miss):
+                    problems.append((page, link, "no such file"))
                 continue
             if fragment and check_fragments and target.endswith(".html"):
                 if fragment not in parsed(target).ids:
@@ -150,15 +153,18 @@ def main(argv, out=sys.stdout, err=sys.stderr):
     root = None
     site_url = None
     no_fragments = []
+    may_miss = []
     while args:
         arg = args.pop(0)
-        if arg in ("--site-url", "--no-fragments"):
+        if arg in ("--site-url", "--no-fragments", "--may-miss"):
             if not args:
                 print(f"check_links.py: {arg} needs a value", file=err)
                 return 2
             value = args.pop(0)
             if arg == "--site-url":
                 site_url = value if value.endswith("/") else value + "/"
+            elif arg == "--may-miss":
+                may_miss.append(value)
             else:
                 no_fragments.append(value)
         elif arg.startswith("-") or root is not None:
@@ -170,7 +176,7 @@ def main(argv, out=sys.stdout, err=sys.stderr):
         print("check_links.py: the site folder is missing or not a folder", file=err)
         return 2
     pages = html_files(root)
-    problems = check(root, site_url, no_fragments)
+    problems = check(root, site_url, no_fragments, may_miss)
     for page, link, why in problems:
         print(f"{page}: {link}: {why}", file=out)
     print(f"{len(pages)} pages checked, {len(problems)} problem(s).", file=out)

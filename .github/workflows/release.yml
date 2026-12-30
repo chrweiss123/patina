@@ -96,6 +96,7 @@ jobs:
         run: |
           [ -n "$PLUGIN_REPO_KEY" ] || { echo "::error::the secret PLUGIN_REPO_KEY is not set"; exit 1; }
           [ -f assets/plugin-repo.pub ] || { echo "::error::assets/plugin-repo.pub is missing"; exit 1; }
+          chmod +x bin/patina  # download-artifact keeps no file modes
           umask 077
           keys=$(mktemp -d)
           trap 'rm -rf "$keys"' EXIT

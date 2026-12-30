@@ -91,6 +91,12 @@ class Site(unittest.TestCase):
         self.assertEqual(self.problems(no_fragments=["api/*", "print.html"]),
                          [("api/z.html", "gone.html#a", "no such file")])
 
+    def test_a_generated_file_may_be_missing_but_nothing_else(self):
+        write(self.root, "api/t.html", '<script src="../trait.impl/a/t.js"></script><a href="gone.html">g</a>')
+        self.assertEqual(len(self.problems()), 2)
+        self.assertEqual(self.problems(may_miss=["trait.impl/*"]),
+                         [("api/t.html", "gone.html", "no such file")])
+
     def test_main_reports_and_sets_the_exit_code(self):
         write(self.root, "index.html", '<a href="a.html">a</a><a href="b.html">b</a>')
         write(self.root, "a.html", "")

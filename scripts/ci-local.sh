@@ -88,10 +88,23 @@ if $full || [ -n "$changed" ]; then
   python3 -I -B ci/check_book.py docs
   newtmp
   site=$newtmp_dir
-  for book in docs docs/plugins; do
-    mdbook build "$book" --dest-dir "$site/$book" 2>&1 | tee "$site/log"
-    if grep -q ' WARN ' "$site/log"; then echo "mdBook warned about $book (above)" >&2; exit 1; fi
-  done
+  # The same steps as docs.yml: both books into one site, the rustdoc of the plugin SDK under
+  # plugins/api, then every link of the site.
+  mdbook build docs --dest-dir "$site/docs" 2>&1 | tee "$site/log"
+  if grep -q ' WARN ' "$site/log"; then echo "mdBook warned about the handbook (above)" >&2; exit 1; fi
+  rm -rf "$site/docs/plugins" "$site/docs/book.toml"
+  mdbook build docs/plugins --dest-dir "$site/docs/plugins" 2>&1 | tee "$site/log"
+  if grep -q ' WARN ' "$site/log"; then echo "mdBook warned about the plugin book (above)" >&2; exit 1; fi
+  if grep -rl '{{#include' "$site/docs"; then echo "an {{#include}} was not resolved" >&2; exit 1; fi
+  (cd examples/plugins &&
+    CARGO_TARGET_DIR="$site/sdk-target" RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps -p patina-plugin-sdk)
+  cp -R "$site/sdk-target/doc" "$site/docs/plugins/api"
+  printf '%s\n' '<!DOCTYPE html>' '<meta charset="utf-8">' \
+    '<meta http-equiv="refresh" content="0; url=patina_plugin_sdk/index.html">' \
+    > "$site/docs/plugins/api/index.html"
+  python3 -I -B ci/check_links.py "$site/docs" --site-url /patina/docs/ \
+    --no-fragments 'plugins/api/*' --no-fragments print.html \
+    --no-fragments plugins/print.html --may-miss 'plugins/api/trait.impl/*'
 fi
 
 if $full; then

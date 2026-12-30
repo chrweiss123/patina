@@ -60,8 +60,8 @@ head bar; user and host, Git, badges and note in the pane header. The pane foote
 bar start empty: Patina offers the pane size (footer), and the broadcast targets, the running
 tunnels, the state of the secret sources and a clock (status bar). The clock can also stand in
 the head bar; it is off by default and shows the time in the zone of the meter's clock. Plugins add their own items through
-the dock points ([top bar and status bar](plugins/src/dock-bars.md), [pane header and
-footer](plugins/src/dock-pane-bars.md)).
+the dock points ([top bar and status bar](https://chrweiss123.github.io/patina/docs/plugins/dock-bars.html), [pane header and
+footer](https://chrweiss123.github.io/patina/docs/plugins/dock-pane-bars.html)).
 
 Some things never leave: the pills that tell the state of the pane (live, recording, shared
 connection, **Telnet – unencrypted**), the pane's name and the window buttons. Presentation mode

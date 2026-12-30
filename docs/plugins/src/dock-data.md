@@ -55,7 +55,7 @@ convention, at most 16 KiB):
 patina.events.publish("alarms-changed", patina.json.encode({count = 3}))
 ```
 
-The name is made global as `plugin.<plugin id>.<name>`. The user's [rules](../../rules.md) can
+The name is made global as `plugin.<plugin id>.<name>`. The user's [rules](https://chrweiss123.github.io/patina/docs/rules.html) can
 watch the same data: a rule with the trigger "channel" and the channel `<plugin id>.<name>` fires
 when the plugin publishes there. Receivers subscribe to the kind
 `custom`, so a plugin that reads a channel of another plugin needs the right `events.custom`.

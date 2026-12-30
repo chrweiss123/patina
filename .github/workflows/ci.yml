@@ -1066,6 +1066,7 @@ jobs:
             apt-utils createrepo-c rpm gnupg minisign shellcheck
       - name: Build the official plugin repository (dry run, throwaway key)
         run: |
+          chmod +x bin/patina  # download-artifact keeps no file modes
           keys=$(mktemp -d)
           "$GITHUB_WORKSPACE/bin/patina" --plugin-tool keygen "$keys/throwaway"
           sh ci/plugin-repo.sh "$GITHUB_WORKSPACE/bin/patina" plugin-examples-raw \
