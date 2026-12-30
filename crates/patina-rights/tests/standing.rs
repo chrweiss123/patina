@@ -133,3 +133,28 @@ fn the_policy_and_the_catalogue_win_over_a_level_laid_over() {
         Decision::Deny(Reason::Default)
     );
 }
+
+#[test]
+fn standing_grants_list_session_and_stored_ones_but_not_a_single_use() {
+    let mut engine = Engine::new();
+    let user = Subject::User;
+    engine
+        .grant(&user, &right("dock.pane"), Level::Allow, Scope::Always)
+        .unwrap();
+    engine
+        .grant(&user, &right("dock.menu"), Level::Deny, Scope::Session)
+        .unwrap();
+    engine
+        .grant(&user, &right("dock.mark"), Level::Allow, Scope::Once)
+        .unwrap();
+    let rows = engine.standing_grants();
+    let scopes: Vec<(&str, Scope)> = rows
+        .iter()
+        .map(|r| (r.key.right.as_str(), r.grant.scope))
+        .collect();
+    assert_eq!(
+        scopes,
+        [("dock.menu", Scope::Session), ("dock.pane", Scope::Always)]
+    );
+    assert_eq!(engine.persistent_grants().len(), 1);
+}

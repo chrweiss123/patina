@@ -369,6 +369,19 @@ impl Engine {
         }
     }
 
+    /// Every standing grant, for a page that lists them: the session ones first, then the
+    /// stored ones, each in key order. A `Once` grant is not standing.
+    pub fn standing_grants(&self) -> Vec<GrantRecord> {
+        [&self.session, &self.always]
+            .into_iter()
+            .flat_map(|m| m.iter())
+            .map(|(k, g)| GrantRecord {
+                key: k.clone(),
+                grant: *g,
+            })
+            .collect()
+    }
+
     /// The grants to store (`Scope::Always`), in key order.
     pub fn persistent_grants(&self) -> Vec<GrantRecord> {
         self.always

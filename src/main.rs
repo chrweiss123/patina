@@ -173,6 +173,7 @@ mod remote;
 mod render_mode;
 mod reopen;
 mod rights_app;
+mod rights_store;
 mod rights_titles;
 mod repo_client;
 mod rule_form;

@@ -1,23 +1,187 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The application side of the rights engine (`patina-rights`): the one place that decides what
 //! the user, a plugin, the AI, a script or a remote party may do. The system policy
-//! (`policy.rs`) feeds it its rules; the user's answers are grants.
+//! (`policy.rs`) feeds it its rules; the user's answers are grants, kept in `rights.toml`
+//! (`rights_store.rs`) when they are "Always".
 //!
 //! Callers ask with [`allowed`] (the user does something: logged) or [`would_allow`] (the
-//! window only wants to know, for example to grey a control out: not logged). Everything that
-//! needs an answer from the user goes through [`decide`] and the prompt (`rights_prompt.rs`).
+//! window only wants to know, for example to grey a control out: not logged). Everything else
+//! (a plugin, the AI, a script, a remote party) goes through [`request`]. When the answer needs
+//! the user, the question is queued here ([`Asked`]) and the window shows it as a card
+//! (`rights_card.rs`); [`answer`] turns what the user chose into a grant of the engine.
 //!
-//! The engine is one per process (per thread in tests, so that tests do not disturb each other).
+//! The rules the service keeps, whatever a caller does:
+//! - a question is never answered by itself: only [`answer`] (a click or a key on the card)
+//!   makes a grant, and only with a scope the engine offered for this question;
+//! - a right the policy locks is never asked: it is refused, and a grant for it is refused too;
+//! - one card per question: the same subject asking again for the same right and resource waits
+//!   on the card that is there; a subject that asks too often is refused instead of queued;
+//! - the questions of a subject end when the subject goes away ([`subject_gone`]);
+//! - the audit log holds names, never values (see `patina-rights`).
+//!
+//! The service is one per process (per thread in tests, so that tests do not disturb each
+//! other; a test sets its own `rights.toml` with [`set_store_for_test`]).
 
-use patina_rights::{Decision, Engine, Request, Right as NewRight, Subject};
+use std::collections::VecDeque;
+use std::path::PathBuf;
 
-use crate::policy;
+use patina_rights::{
+    Audit, Decision, Engine, Grant, GrantError, GrantRecord, Level, Prompt, Reason, Request,
+    Right as NewRight, Scope, Subject, Who,
+};
 
-/// An engine with the rules of the system policy in effect.
-fn fresh() -> Engine {
-    let mut engine = Engine::new();
-    engine.load_policy(policy::current().rights().clone());
-    engine
+use crate::i18n::tr;
+use crate::{policy, rights_store};
+
+/// The most questions waiting at once.
+pub const MAX_QUEUE: usize = 32;
+/// The most questions of one subject waiting at once; more are refused.
+pub const MAX_PER_SUBJECT: usize = 4;
+
+/// A question that waits for the user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    pub id: u64,
+    pub prompt: Prompt,
+}
+
+/// What a request comes to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Allow,
+    Deny(Reason),
+    /// The user has to answer; the question has this id.
+    Asked(u64),
+}
+
+/// What the user chose on the card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// No. For a right that asks once and remembers, the refusal holds for the session; for one
+    /// that asks every time, only this use is refused.
+    Deny,
+    /// Yes, for this scope.
+    Allow(Scope),
+}
+
+/// Engine, questions and the file of the stored answers.
+struct Service {
+    engine: Engine,
+    queue: VecDeque<Asked>,
+    next_id: u64,
+    store: Option<PathBuf>,
+    notices: Vec<String>,
+}
+
+impl Service {
+    /// The rules of the system policy in effect and the answers stored at `store`.
+    fn new(store: Option<PathBuf>) -> Self {
+        let mut engine = Engine::new();
+        engine.load_policy(policy::current().rights().clone());
+        let mut notices = Vec::new();
+        if let Some(path) = &store {
+            let read = rights_store::load(path, engine.catalog());
+            if read.unusable {
+                notices.push(tr("rights.toml could not be read; it was kept as rights.toml.broken. Patina uses the default answers.").to_owned());
+            }
+            notices.extend(read.dropped.notice());
+            let refused = engine.restore_grants(read.records);
+            if refused > 0 {
+                notices.push(crate::i18n::fill(
+                    tr("{count} saved answers were not taken over: the system policy or the kind of the asker does not allow them."),
+                    &[("count", &refused.to_string())],
+                ));
+            }
+        }
+        Self {
+            engine,
+            queue: VecDeque::new(),
+            next_id: 1,
+            store,
+            notices,
+        }
+    }
+
+    /// The decision for `r`, logged; a question that has to go to the user is queued.
+    fn request(&mut self, r: &Request, now: u64) -> Verdict {
+        match self.engine.check(r, now) {
+            Decision::Allow => Verdict::Allow,
+            Decision::Deny(why) => Verdict::Deny(why),
+            // A locked right cannot be answered by the user: asking would be a lie.
+            Decision::Ask(_) if self.engine.is_locked(&r.right) => Verdict::Deny(Reason::Default),
+            Decision::Ask(prompt) => self.enqueue(prompt),
+        }
+    }
+
+    fn enqueue(&mut self, prompt: Prompt) -> Verdict {
+        let same = |a: &Prompt| {
+            a.subject == prompt.subject && a.right == prompt.right && a.resource == prompt.resource
+        };
+        if let Some(there) = self.queue.iter().find(|asked| same(&asked.prompt)) {
+            return Verdict::Asked(there.id);
+        }
+        let of_subject = self
+            .queue
+            .iter()
+            .filter(|asked| asked.prompt.subject == prompt.subject)
+            .count();
+        if self.queue.len() >= MAX_QUEUE || of_subject >= MAX_PER_SUBJECT {
+            return Verdict::Deny(Reason::Default);
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        self.queue.push_back(Asked { id, prompt });
+        Verdict::Asked(id)
+    }
+
+    /// Turns the user's answer to question `id` into a grant. The question is gone afterwards,
+    /// also when the grant is refused.
+    fn answer(&mut self, id: u64, answer: Answer) -> Result<(), GrantError> {
+        let at = self
+            .queue
+            .iter()
+            .position(|asked| asked.id == id)
+            .ok_or(GrantError::UnknownRight)?;
+        let Some(asked) = self.queue.remove(at) else {
+            return Err(GrantError::UnknownRight);
+        };
+        let prompt = asked.prompt;
+        let (level, scope) = match answer {
+            Answer::Allow(scope) if prompt.scopes.contains(&scope) => (Level::Allow, scope),
+            Answer::Allow(_) => return Err(GrantError::BadScope),
+            // "Ask each time": nothing lasts, so nothing is remembered.
+            Answer::Deny if prompt.level == Level::AskEach => return Ok(()),
+            Answer::Deny => (Level::Deny, Scope::Session),
+        };
+        self.engine.grant_with(
+            Who::Subject(prompt.subject),
+            &prompt.right,
+            prompt.resource,
+            Grant {
+                level,
+                scope,
+                until: None,
+            },
+        )?;
+        if scope == Scope::Always {
+            self.save();
+        }
+        Ok(())
+    }
+
+    /// The stored answers to `rights.toml`.
+    fn save(&mut self) {
+        let Some(path) = &self.store else {
+            return;
+        };
+        if let Err(error) = rights_store::save(path, &self.engine.persistent_grants()) {
+            log::warn!("rights.toml was not saved: {error}");
+            let text = tr("The answers could not be saved to rights.toml.").to_owned();
+            if !self.notices.contains(&text) {
+                self.notices.push(text);
+            }
+        }
+    }
 }
 
 /// Seconds since the epoch, as the engine's log and grants count them.
@@ -27,32 +191,57 @@ pub fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Runs `f` with the engine. Tests: the engine of this thread, which follows the policy the
-/// test set (`policy::set_policy_for_test`).
+/// Runs `f` with the service. Tests: the service of this thread, which follows the policy the
+/// test set (`policy::set_policy_for_test`) and has no `rights.toml` unless the test sets one.
 #[cfg(not(test))]
-pub fn with<R>(f: impl FnOnce(&mut Engine) -> R) -> R {
+fn with_service<R>(f: impl FnOnce(&mut Service) -> R) -> R {
     use std::sync::{Mutex, OnceLock};
-    static ENGINE: OnceLock<Mutex<Engine>> = OnceLock::new();
-    let mut guard = ENGINE
-        .get_or_init(|| Mutex::new(fresh()))
+    static SERVICE: OnceLock<Mutex<Service>> = OnceLock::new();
+    let mut guard = SERVICE
+        .get_or_init(|| Mutex::new(Service::new(rights_store::path())))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     f(&mut guard)
 }
 
 #[cfg(test)]
-pub fn with<R>(f: impl FnOnce(&mut Engine) -> R) -> R {
-    thread_local! {
-        static ENGINE: std::cell::RefCell<Option<Engine>> = const { std::cell::RefCell::new(None) };
-    }
-    ENGINE.with(|cell| {
+thread_local! {
+    static SERVICE: std::cell::RefCell<Option<Service>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn with_service<R>(f: impl FnOnce(&mut Service) -> R) -> R {
+    SERVICE.with(|cell| {
         let mut slot = cell.borrow_mut();
-        let engine = slot.get_or_insert_with(fresh);
-        if engine.policy() != policy::current().rights() {
-            engine.load_policy(policy::current().rights().clone());
+        let service = slot.get_or_insert_with(|| Service::new(None));
+        if service.engine.policy() != policy::current().rights() {
+            service
+                .engine
+                .load_policy(policy::current().rights().clone());
         }
-        f(engine)
+        f(service)
     })
+}
+
+/// Starts the service at program start (reads `rights.toml`), so that its notices are known.
+pub fn init() {
+    with_service(|_| ());
+}
+
+/// Tests: a new service as after a restart, with the answers stored in `store`.
+#[cfg(test)]
+pub fn set_store_for_test(store: Option<PathBuf>) {
+    SERVICE.with(|cell| *cell.borrow_mut() = Some(Service::new(store)));
+}
+
+/// What the user should be told about the stored answers (at start).
+pub fn notices() -> Vec<String> {
+    with_service(|service| service.notices.clone())
+}
+
+/// Runs `f` with the engine.
+pub fn with<R>(f: impl FnOnce(&mut Engine) -> R) -> R {
+    with_service(|service| f(&mut service.engine))
 }
 
 /// The request of the user for `right` on `resource`.
@@ -93,10 +282,98 @@ pub fn may_ever(right: &str) -> bool {
     policy::current().may_ever(right)
 }
 
-/// The decision for any subject, logged. The caller shows the prompt on `Ask`
-/// (`rights_prompt`).
-pub fn decide(request: &Request) -> Decision {
-    with(|engine| engine.check(request, now()))
+/// Asks for any subject, logged. `Asked` means a card waits for the user; the caller tries
+/// again after [`answer`], and treats `Asked` like a refusal until then.
+pub fn request(request: &Request) -> Verdict {
+    with_service(|service| service.request(request, now()))
+}
+
+/// The question the card shows now (the oldest one) and how many more wait.
+pub fn front() -> Option<(Asked, usize)> {
+    with_service(|service| {
+        service
+            .queue
+            .front()
+            .map(|asked| (asked.clone(), service.queue.len() - 1))
+    })
+}
+
+/// Whether any question waits.
+pub fn asking() -> bool {
+    with_service(|service| !service.queue.is_empty())
+}
+
+/// The user's answer to question `id`.
+pub fn answer(id: u64, answer: Answer) -> Result<(), GrantError> {
+    with_service(|service| service.answer(id, answer))
+}
+
+/// A subject goes away (a plugin is removed or switched off, a script ended): its questions end
+/// and its grants go.
+pub fn subject_gone(subject: &Subject) {
+    with_service(|service| {
+        service.queue.retain(|asked| asked.prompt.subject != *subject);
+        service.engine.forget_subject(subject);
+        service.save();
+    });
+}
+
+/// Ends the questions of a subject without touching its grants (a window closed).
+pub fn cancel_questions_of(subject: &Subject) {
+    with_service(|service| service.queue.retain(|asked| asked.prompt.subject != *subject));
+}
+
+/// The start or the end of the session: `Session` and `Once` answers go, questions end.
+pub fn end_session() {
+    with_service(|service| {
+        service.engine.end_session();
+        service.queue.clear();
+    });
+}
+
+/// Tells the time (grants with an end drop out).
+pub fn tick() {
+    with_service(|service| service.engine.tick(now()));
+}
+
+// ---- the Rights page ----
+
+/// Every standing grant (session and stored), for the page.
+pub fn grants() -> Vec<GrantRecord> {
+    with(|engine| engine.standing_grants())
+}
+
+/// Takes a grant back (the page's "Revoke"). Stored ones are written to the file.
+pub fn revoke(who: &Who, right: &NewRight, resource: Option<&str>) {
+    with_service(|service| {
+        service.engine.revoke(who, right, resource);
+        service.save();
+    });
+}
+
+/// The audit log, oldest first.
+pub fn audit() -> Vec<Audit> {
+    with(|engine| engine.log().to_vec())
+}
+
+/// Whether the policy locks the right: the page shows "set by policy" and offers no grant.
+pub fn locked(right: &str) -> bool {
+    with(|engine| engine.is_locked(&NewRight(right.to_owned())))
+}
+
+/// Why a request was refused, for the person who asks (a plugin's error text, a log line).
+pub fn reason_text(reason: Reason) -> String {
+    match reason {
+        Reason::UnknownRight => tr("This right does not exist."),
+        Reason::PolicyDeny => tr("The system policy does not allow this."),
+        Reason::ResourceNotAllowed => tr("The system policy allows this only for other targets."),
+        Reason::ResourceForbidden => tr("The system policy does not allow this target."),
+        Reason::Ceiling => tr("The system policy does not allow this."),
+        Reason::Denied => tr("You refused this."),
+        Reason::Default => tr("Nothing allows this."),
+        Reason::NotAskable(_) => tr("This needs your approval, which it cannot ask for."),
+    }
+    .to_owned()
 }
 
 // ---- the AI ----
@@ -133,3 +410,6 @@ pub fn agent_forbidden() -> Vec<crate::ai::rights::Rights> {
         .filter(|level| !ai_level_open(*level))
         .collect()
 }
+
+#[cfg(test)]
+mod tests;
