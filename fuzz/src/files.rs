@@ -107,7 +107,10 @@ pub fn session_json(data: &[u8]) {
         // that starts keeps its place, the focus stays inside.
         let handles = session_state::leaf_handles(&tab.page.root);
         assert_eq!(handles.len(), tab.leaf_count(), "panes lost on read");
-        assert!(handles.contains(&tab.page.focus.0), "focus outside the page");
+        assert!(
+            handles.contains(&tab.page.focus.0),
+            "focus outside the page"
+        );
         let started: std::collections::HashMap<u64, u64> =
             handles.iter().map(|id| (*id, *id + 1_000_000)).collect();
         for pane in tab.panes() {
@@ -116,7 +119,11 @@ pub fn session_json(data: &[u8]) {
         let restored =
             session_state::restored_page(&tab.page, &started).expect("a tab with panes restores");
         assert_eq!(restored.root.leaves().len(), handles.len());
-        assert!(restored.root.leaves().iter().any(|leaf| leaf.id == restored.focus));
+        assert!(restored
+            .root
+            .leaves()
+            .iter()
+            .any(|leaf| leaf.id == restored.focus));
     }
 }
 

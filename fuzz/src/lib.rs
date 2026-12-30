@@ -234,7 +234,6 @@ mod patina {
     pub mod tabmenu;
     pub mod tap;
     pub mod theme;
-    pub mod tokens_iced;
     pub mod themefile;
     pub mod ticker;
     pub mod timestamp;
@@ -243,6 +242,7 @@ mod patina {
     pub mod tmux_cm;
     pub mod tmux_layout;
     pub mod toast;
+    pub mod tokens_iced;
     pub mod toolcheck;
     pub mod transfer;
     pub mod tunnel_list;
