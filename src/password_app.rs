@@ -16,6 +16,12 @@
 //! prompt does not echo), the case file, recordings, the clipboard or the session. "Insert"
 //! types it without Enter (the user sends it); "Insert and send" adds Enter.
 //!
+//! While Patina's vault is unlocked, its matching entries come first in the offer (then those of
+//! the unlocked KeePass files and Bitwarden of the Secrets page, read on a thread when chosen)
+//! (`password::vault_choices`, same target and trust rules); inserting one reads its value from
+//! the vault at that moment (a vault locked meanwhile types nothing) and writes it the same
+//! short way.
+//!
 //! Before writing, the pane must still be the focused one and still wait at the same prompt
 //! (same row, same line): a keyring that took its time (KeePassXC may ask) cannot type the
 //! password into whatever came after. In presentation mode the bar names neither host, user
@@ -85,6 +91,8 @@ struct Offer {
     selected: usize,
     /// Asked for with the shortcut: "nothing found" is said, not kept quiet.
     asked: bool,
+    /// The vault's entries for the target (found when the offer started, while unlocked).
+    vault: Vec<Choice>,
 }
 
 /// The password filler's state (application-wide; one offer, for the focused pane).
@@ -113,7 +121,7 @@ impl Passwords {
 pub(crate) struct SecretBox(Arc<Mutex<Option<Secret>>>);
 
 impl SecretBox {
-    fn take(&self) -> Option<Secret> {
+    pub(crate) fn take(&self) -> Option<Secret> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -152,20 +160,24 @@ fn read_secret(serial: u64, send: bool, store: &dyn PasswordStore, id: &str) -> 
     let result = store
         .secret(id)
         .map_err(|error| error.message())
-        .and_then(|secret| {
-            password::checked(secret).map_err(|refused| {
-                match refused {
-                    password::Refused::Empty => tr("The saved password is empty."),
-                    password::Refused::TooLong => tr("The saved password is too long."),
-                    password::Refused::Control => tr(
-                        "The saved password contains control characters (such as a line break); Patina does not type it.",
-                    ),
-                }
-                .to_owned()
-            })
-        })
-        .map(|secret| SecretBox(Arc::new(Mutex::new(Some(secret)))));
+        .and_then(checked_secret);
     Message::Password(Msg::Fetched(serial, send, result))
+}
+
+/// `secret` if it may be typed (`password::checked`), boxed for the app; else why not.
+pub(crate) fn checked_secret(secret: Secret) -> Result<SecretBox, String> {
+    password::checked(secret)
+        .map_err(|refused| {
+            match refused {
+                password::Refused::Empty => tr("The saved password is empty."),
+                password::Refused::TooLong => tr("The saved password is too long."),
+                password::Refused::Control => tr(
+                    "The saved password contains control characters (such as a line break); Patina does not type it.",
+                ),
+            }
+            .to_owned()
+        })
+        .map(|secret| SecretBox(Arc::new(Mutex::new(Some(secret)))))
 }
 
 /// Whether telnet shows the pane's lines: Patina opened it as a telnet connection, or telnet
@@ -300,6 +312,10 @@ impl App {
         let serial = self.passwords.serial;
         let store = self.passwords.store();
         let wanted = target.clone();
+        let mut vault = self.password_vault_choices(&target);
+        // Then the unlocked password managers of the Secrets page (KeePass files, Bitwarden).
+        vault.extend(self.secret_sources_filler_choices(&target));
+        vault.truncate(password::MAX_CHOICES);
         self.passwords.offer = Some(Offer {
             pane,
             serial,
@@ -308,6 +324,7 @@ impl App {
             phase: Phase::Looking,
             selected: 0,
             asked,
+            vault,
         });
         Task::perform(
             updater::blocking(move || look_up(serial, store.as_ref(), &wanted)),
@@ -327,6 +344,21 @@ impl App {
         }
     }
 
+    /// The unlocked vault's entries for `target` (none while it is locked).
+    fn password_vault_choices(&self, target: &Target) -> Vec<Choice> {
+        let Some(vault) = self.secrets.vault() else {
+            return Vec::new();
+        };
+        password::vault_choices(
+            target,
+            vault.entries().map(|(name, entry)| password::VaultEntry {
+                name: name.as_str(),
+                user: entry.user(),
+                used_in: entry.used_in(),
+            }),
+        )
+    }
+
     fn password_found(&mut self, serial: u64, result: Result<Found, SecretError>) {
         let Some(offer) = self
             .passwords
@@ -337,6 +369,21 @@ impl App {
             return;
         };
         let asked = offer.asked;
+        // The vault's entries first, then the keyring's (whatever the keyring answered).
+        let result = match result {
+            _ if offer.vault.is_empty() => result,
+            Ok(mut found) => {
+                let mut choices = offer.vault.clone();
+                choices.append(&mut found.choices);
+                choices.truncate(password::MAX_CHOICES);
+                found.choices = choices;
+                Ok(found)
+            }
+            Err(_) => Ok(Found {
+                choices: offer.vault.clone(),
+                locked: Vec::new(),
+            }),
+        };
         match result {
             Ok(found) if !found.choices.is_empty() => offer.phase = Phase::Found(found.choices),
             Ok(found) if !found.locked.is_empty() => offer.phase = Phase::Locked(found.locked),
@@ -379,6 +426,17 @@ impl App {
         };
         let id = choice.id.clone();
         let serial = offer.serial;
+        if let Some(name) = id.strip_prefix(password::VAULT_ID) {
+            let result = self.password_from_vault(name);
+            self.password_fetched(serial, send, result);
+            return Task::none();
+        }
+        if id.starts_with(crate::secret_sources::app::FILLER_ID) {
+            if let Some(offer) = &mut self.passwords.offer {
+                offer.phase = Phase::Busy;
+            }
+            return self.secret_sources_fill(serial, send, &id);
+        }
         let store = self.passwords.store();
         if let Some(offer) = &mut self.passwords.offer {
             offer.phase = Phase::Busy;
@@ -391,6 +449,33 @@ impl App {
                 })
             },
         )
+    }
+
+    /// The value of the vault entry `name`, checked like a keyring's secret; the vault must
+    /// still be unlocked.
+    fn password_from_vault(&mut self, name: &str) -> Result<SecretBox, String> {
+        let key = crate::secrets::SecretName::new(name).map_err(|err| err.to_string())?;
+        self.secrets.touch();
+        let value = self
+            .secrets
+            .vault()
+            .ok_or_else(|| tr("The vault is locked.").to_owned())?
+            .get(&key)
+            .ok_or_else(|| tr("The vault no longer holds this entry.").to_owned())?
+            .value()
+            .as_bytes()
+            .to_vec();
+        let secret = password::checked(Secret::new(value)).map_err(|refused| {
+            match refused {
+                password::Refused::Empty => tr("The saved password is empty."),
+                password::Refused::TooLong => tr("The saved password is too long."),
+                password::Refused::Control => tr(
+                    "The saved password contains control characters (such as a line break); Patina does not type it.",
+                ),
+            }
+            .to_owned()
+        })?;
+        Ok(SecretBox(Arc::new(Mutex::new(Some(secret)))))
     }
 
     /// The secret arrived: typed into the pane if it still waits at the same prompt.
@@ -834,6 +919,83 @@ mod tests {
     }
 
     #[test]
+    fn vault_entries_come_first_only_while_the_vault_is_unlocked() {
+        use crate::secrets::{Approval, NewEntry, SecondFactor, SecretName, SecretValue, Vault};
+        let dir = crate::test_dir::TempDir::sub("password-vault");
+        let (mut app, store) = app_with_entry(&dir);
+        let host = hostname().expect("a host name");
+        let path = dir.join("vault");
+        let vault = Vault::create(
+            &path,
+            &SecretValue::new(b"correct horse battery"),
+            SecondFactor::None,
+        )
+        .unwrap();
+        app.secrets = crate::secrets::Secrets::new(Some(path));
+        app.secrets.opened(vault);
+        let entry = |used_in: Vec<String>| NewEntry {
+            value: SecretValue::new(b"Vault-Pa55-q"),
+            user: None,
+            note: String::new(),
+            // The level is for scripts: the filler offers it all the same.
+            approval: Approval::Blocked,
+            used_in,
+        };
+        let vault = app.secrets.vault_mut().unwrap();
+        vault
+            .put(SecretName::new("box").unwrap(), entry(vec![host.clone()]))
+            .unwrap();
+        vault
+            .put(
+                SecretName::new("other").unwrap(),
+                entry(vec!["root@elsewhere.example.com".into()]),
+            )
+            .unwrap();
+        ask(&mut app, SILENT, true);
+        look(&mut app, &store);
+        let offered = choices(&app);
+        let ids: Vec<&str> = offered.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids[0], "vault:box");
+        assert_eq!(offered[0].label, "Vault: box");
+        assert_eq!(offered[1].label, "This machine (test)");
+        assert_eq!(offered.len(), 2, "{ids:?}");
+        // Inserting the vault's entry reads nothing from the keyring.
+        let _ = app.update(Message::Password(Msg::Insert(true)));
+        assert_eq!(phase(&app), Some(Phase::Inserted(true)));
+        assert_eq!(store.secrets_read.load(Ordering::SeqCst), 0);
+        wait_for_line(&app, |line| line == hex("Vault-Pa55-q"));
+        // Locked: only the keyring's entry.
+        app.secrets.lock();
+        ask(&mut app, SILENT, true);
+        look(&mut app, &store);
+        let offered = choices(&app);
+        assert_eq!(offered.len(), 1);
+        assert_eq!(offered[0].label, "This machine (test)");
+        // A vault locked after the offer types nothing.
+        let mut unlocked = crate::secrets::Secrets::new(Some(dir.join("vault")));
+        unlocked.opened(
+            Vault::unlock(
+                &dir.join("vault"),
+                &SecretValue::new(b"correct horse battery"),
+                &crate::secrets::NoFido,
+            )
+            .unwrap(),
+        );
+        app.secrets = unlocked;
+        type_text(&mut app, "x");
+        enter(&mut app);
+        ask(&mut app, SILENT, true);
+        look(&mut app, &store);
+        assert_eq!(choices(&app)[0].id, "vault:box");
+        app.secrets.lock();
+        let _ = app.update(Message::Password(Msg::Insert(false)));
+        assert_eq!(
+            phase(&app),
+            Some(Phase::Failed("The vault is locked.".into()))
+        );
+    }
+
+    #[test]
     fn the_secret_reaches_only_the_focused_pane_and_no_store() {
         let dir = crate::test_dir::TempDir::sub("password-stores");
         let (mut app, store) = app_with_entry(&dir);
@@ -1077,6 +1239,7 @@ mod tests {
                 },
             ]),
             selected: 0,
+            vault: Vec::new(),
             asked: false,
         };
         let (text, labels) = app.password_texts(&offer).unwrap();

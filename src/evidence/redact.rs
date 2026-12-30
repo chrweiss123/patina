@@ -473,6 +473,8 @@ impl Redactor {
                 add(finds(&custom.matcher, text, 0)?, Category::Custom);
             }
         }
+        // The values of the unlocked vault: always, whatever is ticked (see `secrets::mask`).
+        add(crate::secrets::mask::finds(text), Category::Secret);
         let tokens = found.token.find_spans(text, 0, MAX_SPANS)?;
         spans.retain(|(range, _)| {
             !tokens

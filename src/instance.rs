@@ -225,6 +225,8 @@ pub const USAGE: &str = "Usage: patina [--toggle] [--new-instance] [--no-plugins
        patina --check-policy [file]\n\
        patina --check-config\n\
        patina --plugin-tool <pack|sign|index|verify> ... (see patina --plugin-tool --help)\n\
+       patina secret get NAME\n\
+       patina run --env VAR=secret:NAME [--env ...] -- PROGRAM [ARGS...]\n\
 \n\
   (no option)            open a window (in the running Patina, if there is one)\n\
   --toggle               show or hide the dropdown window\n\
@@ -234,6 +236,8 @@ pub const USAGE: &str = "Usage: patina [--toggle] [--new-instance] [--no-plugins
   --check-policy [file]  check the system policy (or a draft file) and print what applies\n\
   --check-config         read your settings, lists and plugins and print any problem\n\
   --plugin-tool          pack and sign plugins, build and check plugin repositories\n\
+  secret get NAME        print a secret of the running Patina (see patina secret --help)\n\
+  run ... -- PROGRAM     start PROGRAM with secrets in its environment (see patina run --help)\n\
   --version, -V          print the version\n\
   --help, -h             print this help\n";
 

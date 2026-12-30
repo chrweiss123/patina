@@ -1,0 +1,270 @@
+# Secrets
+
+Patina Secrets keeps passwords, tokens and keys in an encrypted vault of its own, for you
+and, when you allow it, for your scripts.
+
+## The vault
+
+The vault is one file in Patina's data folder (`~/.local/share/patina/secrets/vault`, see
+[Files and formats](formats.md#secrets-vault)). It is encrypted as a whole: the names of your
+secrets are as hidden as their values. Each secret has a name, a value, optionally a user name
+and a note, an approval level and a list of places where it is used (a host, a runbook).
+
+A name has 1 to 64 characters: letters A–Z and a–z, digits, `.`, `_` and `-`, starting with a
+letter or a digit (`db-prod.password`, `GITHUB_TOKEN`). Two names that differ only in case are
+not allowed.
+
+The approval level says how scripts may read a secret: **free** while the vault is unlocked,
+**confirm** each access in Patina, **confirm and touch** (also a touch of your security key), or
+**blocked** for scripts. Where a general level and a secret's level differ, the stricter one
+applies.
+
+## Password and security key
+
+The vault password needs at least 8 characters; a long passphrase is better. It cannot be
+recovered: without it the vault stays closed.
+
+Optionally a security key (a YubiKey or another FIDO2 key) becomes a second factor: then the
+vault opens only with the password **and** a touch of that key. Patina uses the command line
+tools of libfido2 for it; install them with `sudo apt install fido2-tools` (Patina never
+installs anything). A key with a FIDO2 PIN asks for it once, when it is set up.
+
+Keep a second way in: a vault tied to a security key does not open when the key is lost.
+
+## Locking
+
+The vault locks itself after 10 minutes without use (`lock_after_minutes` in the
+[`[secrets]` section](configuration.md), 1 to 720) and within seconds when the screen locks. Time
+asleep counts as unused time. Reading a secret from a script does not count as use, so a
+script cannot keep the vault open. Locking wipes the key and every decrypted value from
+memory.
+
+Patina learns of a screen lock from the desktop over D-Bus (logind's `Lock`, or the screen
+saver's `ActiveChanged`, as GNOME, KDE and Xfce send them). A screen locker that tells neither
+(for example a bare `swaylock` or `i3lock`) is not noticed; then only the idle time locks the
+vault, so choose it short.
+
+## The Secrets page
+
+Settings → Security & privacy → Secrets (or "Secret details…" in the command palette while no
+vault is unlocked).
+
+- **Create a vault**: the password twice (a hint says how strong it looks), optionally
+  **Use a security key** (and its PIN, if it has one), and the tick that a lost password or
+  key cannot be recovered.
+- **Unlock** asks for the password (and a touch of the security key, if the vault has one).
+  Unlocking and changing the password run in the background: Argon2 takes about half a second,
+  a security key waits for its touch.
+- Unlocked, the page lists the secrets with their user, where they are used and their level
+  for scripts, never their values. The search finds names, users and places. **New secret**,
+  **Edit** and **Delete** (after a question) change the vault at once; **Lock** locks it;
+  **Change password** changes the password and, if you want, the security key.
+- **Show** reveals a value for 5 seconds; **Copy** puts it on the clipboard once. Neither
+  works on what presentation mode would show: while it is on, values stay hidden. Copies of
+  vault values never go into the clipboard history. The copy itself stays on the system
+  clipboard until something else is copied: locking the vault does not take it back, and every
+  program of your desktop session can read the clipboard.
+- "Where used" takes places separated by commas. A place written as a host (`db01`,
+  `admin@db01.example.com`, `ssh://admin@db01:22`) is what the password filler matches.
+
+- **Sources** (below the list, while the vault is unlocked) shows the
+  [password managers](#password-managers-read-only) Patina reads: their entries with user, URL
+  and the name scripts use, never values. **Unlock** and **Lock** act on a click only;
+  **Add KeePass file** takes the path of a `.kdbx` file and its password and/or key file
+  (Patina remembers the paths in `kdbx_files` of the [`[secrets]` section](configuration.md),
+  never the password); **Remove** takes a file off the list (the file stays).
+- **Scripts** sets the level for every script access (`script_access`) and shows the recent
+  accesses of the [access log](#scripts), with **Clear log**. While the vault is locked the
+  level can only be made stricter; loosening it needs the vault unlocked.
+
+What you type into the page's password and value fields is wiped from Patina's memory once it
+was used or the dialog closes; a wrong password leaves the field empty. The toolkit keeps short
+copies of its own while you type, which Patina cannot reach.
+
+## Secret details
+
+"Secret details…" in the command palette lists the names of the unlocked vault; choosing one
+opens a small card with its name, user, where it is used and its level for scripts, the value
+as dots, **Show** (5 seconds) and **Copy**. Escape or a click beside it closes the card; it
+also closes when the vault locks.
+
+## Password managers (read only)
+
+Patina reads entries from password managers you already use (Sources on the
+[Secrets page](#the-secrets-page)). It never writes to them: no entry is created, changed or
+deleted, and nothing is saved in another place. Lists show names, users, URLs and groups,
+never values. A value is read only when it is needed, kept in memory only for that moment and
+overwritten afterwards.
+
+They are open only while the vault is: when the vault locks (by hand, after the idle time, when
+the screen locks), the lists are dropped, every KeePass file forgets its key and Bitwarden
+locks if Patina unlocked it (a session you opened yourself in a terminal is left alone). A
+keyring collection you unlocked stays unlocked: the keyring locks it by its own rules, and
+every program of your user can read an unlocked keyring anyway.
+
+**Names for scripts.** A script asks for an entry as `<source>:<entry>`, exactly as the page
+shows it under the entry:
+
+| Source | Name |
+|--------|------|
+| System keyring | `keyring:<label>` |
+| KeePass file | `kdbx:<file>/<group>/…/<title>`: `<file>` is the file name without `.kdbx`, then the groups below the database's top group (`kdbx:work/Servers/web01`) |
+| Bitwarden | `bw:<name>` or `bw:<id>` |
+
+Names are exact (case and all) and looked up in the list as Patina last read it (when the
+vault opens, when the source is unlocked, on **Refresh**). A name that fits two entries fits
+none: rename one of them in the password manager. A vault name never contains `:`, so the two cannot be mixed up. Two
+KeePass files with the same file name cannot both be added.
+
+### System keyring (Secret Service)
+
+GNOME Keyring, KWallet, and KeePassXC when its Secret Service integration is switched on
+(KeePassXC: Settings → Secret Service Integration, then choose the groups to expose).
+
+- Every collection of the keyring is listed. A locked collection is shown as locked; its
+  entries are not listed.
+- Patina never unlocks anything by itself. Unlocking a collection happens only when you ask
+  for it; then the keyring (or KeePassXC) asks for its own password.
+- Reading a value from a locked collection is refused without a question.
+- Patina's own items (the API tokens of plugins) are not listed.
+
+### KeePass database files (.kdbx)
+
+Patina opens KeePass databases itself, read only, with a password, a key file or both.
+
+- Supported: KDBX 4.0 and 4.1 (KeePassXC 2.7 and later, KeePass 2.35 and later), with
+  AES-256 or ChaCha20, Argon2d, Argon2id or AES-KDF, gzip or no compression.
+- Key files: the XML key files of KeePass and KeePassXC (versions 1.0 and 2.0, `.key` and
+  `.keyx`), files of exactly 32 bytes or 64 hex digits, and any other file (its SHA-256, as
+  KeePass does).
+- Not supported, with a clear message: KDBX 3.1 and older (open and save the file once in
+  KeePassXC 2.7 or later to convert it), KeePass 1.x `.kdb`, Twofish, YubiKey
+  challenge-response.
+- Patina keeps only a hash of your password and key file while the database is unlocked, and
+  reads the file again for every list and every value, so changes saved in KeePassXC are seen.
+  Locking forgets the hash.
+- History entries, attachments and entries in the recycle bin are not listed.
+- The file is checked before anything is decrypted: the header and every block carry an
+  HMAC. A damaged or changed file is refused. Limits protect against hostile files: at most
+  128 MiB, key derivation at most 1 GiB of memory and about a minute of work.
+
+Opening a database takes as long as in KeePassXC or longer: Patina's Argon2 uses one core.
+
+### Bitwarden and Vaultwarden
+
+Through the official Bitwarden command line program `bw`, if it is installed. Patina never
+installs it. Log in once in a terminal with `bw login` (for Vaultwarden first
+`bw config server https://vault.example.com`).
+
+- Unlocking asks for your master password and hands it to `bw unlock` in an environment
+  variable of that one program, never on its command line.
+- The session key `bw` returns stays in Patina's memory only. It is never written to a file or
+  a log, and only `bw` itself gets it, again as an environment variable.
+- Only logins are listed (name, user, first URL); notes, cards and identities are not.
+- Every run of `bw` has a time limit. Locking forgets the session key and runs `bw lock`.
+
+## Scripts
+
+Scripts ask the running Patina; nothing reads the vault file itself.
+
+```sh
+patina secret get NAME                     # prints the value (exactly, no line break added)
+patina run --env PGPASSWORD=secret:db.pw --env TOKEN=secret:api -- psql -h db.example.com
+```
+
+`secret get` prints only to a pipe or a file, never to a terminal (use it in `$(...)`).
+`run` fetches every value first and starts nothing if one is missing or denied; then it
+starts the program directly (no shell, the arguments as given) with your environment plus
+exactly these variables. A value is never interpreted: `$(...)`, quotes and line breaks arrive
+as they are. Neither command opens a window.
+
+`NAME` is a secret of the vault or an entry of an unlocked
+[password manager](#password-managers-read-only) (`patina secret get kdbx:work/Servers/web01`;
+quote names with blanks).
+
+What a script gets depends on the level: the stricter of `script_access` in the
+[`[secrets]` section](configuration.md) (default **confirm**, also on the Secrets page) and the
+secret's own level. An entry of a password manager has no level of its own and always needs at
+least **confirm**, even when `script_access` is free: otherwise every program of your user could
+read the whole password manager while it is unlocked. Its value is read after you allowed it.
+
+- **free**: answered at once while the vault is unlocked. While it is locked, Patina asks for
+  the vault password first; nothing is ever free while locked.
+- **confirm**: a card in Patina names the secrets and the program that asks (its path, process
+  id, command line, folder and the program that started it), with **Deny** and **Allow once**.
+  "Allow once" works only a moment after the card appears (and a moment after Tab moved to
+  it), so keys meant for something else cannot approve; Enter and Escape deny. Without an
+  answer the request is denied after 60 seconds.
+- **confirm and touch**: the card, then a touch of the vault's security key. Without a
+  security key set up, such a request is denied.
+- **blocked**: always denied for scripts.
+
+Exit codes of `secret get`, and of `run` before the program starts: 0 ok, 1 denied (also
+"blocked", no touch, too many requests at once), 2 no such secret, 3 the vault (or the password
+manager of an entry) stayed locked or could not be read, or no answer in time, 4 no running Patina, 5 failed (the answer was not understood, the value
+cannot be used), 64 wrong use; `run` gives 126 or 127 if the program cannot be started, like a
+shell.
+
+**The access log** `~/.local/state/patina/secrets-access.log` (mode 600, at most three files of
+256 KiB) has one line per request: the time, the decision, the level, the names asked for, the
+process id, its program and the program that started it. It never holds a value.
+
+**How it works and what it does not protect against.** The commands talk to Patina over the
+socket `$XDG_RUNTIME_DIR/patina/secrets.sock` (folder 700, socket 600; without a private
+runtime folder scripts get nothing; with several Patinas running, the first one answers). Patina answers only processes of your own user, checked by
+the kernel. The program, command line and folder on the card come from `/proc`: they help you
+decide, but they are not proof, because any program of your user can name itself anything.
+For the same reason every program of your user can ask; the approval is the protection, so keep
+"confirm" for what matters. A value that `run` put into a program's environment can be read by
+other processes of your user (`/proc/<pid>/environ`) as long as that program runs, and it is
+inherited by the programs it starts. Names are not secret: while the vault is unlocked, a
+program can learn whether a secret of a given name exists ("not found" needs no approval; a
+name that exists brings up the card).
+
+## The password filler
+
+While the vault is unlocked, the [password filler](password-filler.md) offers its entries
+first, before the keyring's, by the same rules: an entry fits when one of its "where used"
+places names the host the prompt is for and, if the prompt names a user, that user (written in
+the place as `user@host`, else the entry's user). The passphrase of an ssh key fits a place
+that is exactly the key's path. A locked vault offers nothing. The level for scripts does not
+apply here (also not "blocked"): inserting is your own click on Patina's own offer.
+
+After the vault's entries come those of unlocked KeePass files and Bitwarden, labelled with
+their source (`work: web01`): an entry fits when its URL names the host (`ssh://` or
+`sftp://`; for a KeePass file also a bare host or `user@host`, which Bitwarden treats as a web
+address; a web address does not) and its user the prompt's user.
+Its value is read when you choose it. The keyring's entries are the filler's own already.
+
+## Masking of values
+
+While the vault is unlocked, its values count as secrets everywhere Patina masks or redacts:
+
+- presentation mode masks every exact occurrence in the panes and in Patina's own views;
+- the evidence log writes `[SECRET]` in place of a value before a line reaches the file;
+- exports and copies of evidence and case files, and the AI assistant's requests (also with
+  its redaction switched off), have them replaced by `[SECRET]`;
+- copies that hold a value are not kept in the clipboard history, and those kept before the
+  vault knew the value are forgotten when it opens or changes.
+
+Values shorter than 4 characters and values of blanks only are not looked for: they would mask
+ordinary text everywhere. The screen is searched line by line, so a value with a line break is
+found only in copies, exports and AI requests. A value split by the evidence log at its line
+limit (8 KiB) is not found. The matcher keeps its copy of the values in locked memory and is
+dropped when the vault locks; from then on nothing is masked for the vault any more, as there
+is nothing in memory to look for.
+
+## How it is protected
+
+- The key (256 bits) comes from your password through Argon2id (RFC 9106) with 512 MiB of
+  memory and 3 passes (about 0.6 seconds on a current laptop; never less than 256 MiB and 3
+  passes), with a random salt. With a security key, its `hmac-secret` answer is mixed in
+  (HKDF-SHA-512): neither the password nor the key alone opens the vault.
+- The file is encrypted and authenticated with XChaCha20-Poly1305, with a new random nonce for
+  every write; the header is authenticated too. A wrong password and a changed file give the
+  same message.
+- In memory, the key and the values sit in pages that are locked into RAM (never swapped, as
+  far as the system's limit for locked memory allows), left out of core dumps and wiped after
+  use. Values never appear in logs or error messages.
+- The file has mode 600 in a folder with mode 700, is written atomically and never through a
+  link.

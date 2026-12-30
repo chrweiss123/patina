@@ -132,6 +132,8 @@ pub struct Settings {
     pub workspaces: crate::workspaces::Workspaces,
     /// Live sharing: hints, guests' times, the outer layer (see `remote/share/settings.rs`).
     pub sharing: crate::remote::share::settings::ShareSettings,
+    /// Patina Secrets: when the vault locks itself (see `secrets/`).
+    pub secrets: crate::secrets::SecretSettings,
 }
 
 /// Plugins: the master switch. Which plugins are installed, enabled and allowed what lives
@@ -1075,6 +1077,7 @@ impl Settings {
             .clamp(EDITOR_HISTORY_RANGE.0, EDITOR_HISTORY_RANGE.1);
         self.meter = self.meter.clamped();
         self.sharing = self.sharing.clone().clamped();
+        self.secrets = self.secrets.clone().clamped();
         self.broadcast
             .confirm_commands
             .truncate(MAX_CONFIRM_COMMANDS);
@@ -1585,6 +1588,7 @@ fn parse_from(text: &str, base: &Settings, out: Settings) -> Parsed {
                         | "plugins"
                         | "menu"
                         | "sharing"
+                        | "secrets"
                 );
                 if skipping {
                     reader.dropped += 1;
@@ -2179,6 +2183,30 @@ impl Reader<'_> {
             ("meter", _) => self.meter_pair(key, &name, value),
             ("extras", _) => self.extras_pair(key, &name, value),
             ("sharing", _) => self.sharing_pair(key, &name, value),
+            ("secrets", "lock_after_minutes") => {
+                use crate::secrets::LOCK_MINUTES;
+                self.out.secrets.lock_after_minutes = self.int_in(
+                    &name,
+                    &value,
+                    (LOCK_MINUTES.0, LOCK_MINUTES.2),
+                    base.secrets.lock_after_minutes,
+                );
+                true
+            }
+            ("secrets", "kdbx_files") => {
+                self.out.secrets.kdbx_files =
+                    self.kdbx_files(&name, value, &base.secrets.kdbx_files);
+                true
+            }
+            ("secrets", "script_access") => {
+                self.out.secrets.script_access = self.choice(
+                    &name,
+                    &value,
+                    crate::secrets::Approval::from_id,
+                    base.secrets.script_access,
+                );
+                true
+            }
             ("recording", "folder") => {
                 self.out.recording.folder = self.text(&name, &value, &base.recording.folder);
                 true
@@ -2579,6 +2607,33 @@ impl Reader<'_> {
         self.left_out(name, unusable);
         self.cut_list(name, &mut names, MAX_VPN_NAMES);
         names
+    }
+
+    /// The KeePass files of the Secrets page: unusable items (not absolute paths) are left out
+    /// with a notice, repeats dropped, at most `secret_sources::MAX_FILES`.
+    fn kdbx_files(&mut self, name: &str, value: Value, fallback: &[String]) -> Vec<String> {
+        use crate::secret_sources::{KdbxFile, MAX_FILES};
+        let Value::Array(items) = value else {
+            self.invalid(name);
+            return fallback.to_vec();
+        };
+        let mut files: Vec<String> = Vec::new();
+        for item in &items {
+            match KdbxFile::from_config(item) {
+                None => self.notice(fill(
+                    tr("Setting '{name}': '{value}' is not known and was left out."),
+                    &[("name", name), ("value", &shown_name(item))],
+                )),
+                Some(file) => {
+                    let item = file.to_config();
+                    if !files.contains(&item) {
+                        files.push(item);
+                    }
+                }
+            }
+        }
+        self.cut_list(name, &mut files, MAX_FILES);
+        files
     }
 
     /// `[menu] hidden`: the well-formed ids (kept even when unknown, for other versions), each
@@ -3261,6 +3316,18 @@ pub fn serialize(settings: &Settings) -> String {
     out.push_str(&format!("hint_vpn = {}\n", sharing.hint_vpn));
     out.push_str(&format!("guest_minutes = {}\n", sharing.guest_minutes));
     out.push_str(&format!("idle_minutes = {}\n\n", sharing.idle_minutes));
+
+    let secrets = settings.secrets.clone().clamped();
+    out.push_str("[secrets]\n");
+    out.push_str(&format!(
+        "lock_after_minutes = {}\n",
+        secrets.lock_after_minutes
+    ));
+    out.push_str(&format!(
+        "script_access = \"{}\"\n",
+        secrets.script_access.id()
+    ));
+    out.push_str(&format!("kdbx_files = {}\n\n", array(&secrets.kdbx_files)));
 
     let hidden: Vec<String> = settings
         .menu
@@ -5956,6 +6023,93 @@ mod tests {
         assert_eq!(report.notices, Vec::<String>::new());
         assert_eq!(report.settings.sharing.guest_minutes, 30);
         assert!(!serialize(&report.settings).contains("outer_pq_only"));
+    }
+
+    #[test]
+    fn the_lock_time_of_the_vault_is_read_leniently_and_written_back() {
+        assert_eq!(parse("").settings.secrets.lock_after_minutes, 10);
+        let report = parse("[secrets]\nlock_after_minutes = 30\n");
+        assert_eq!(report.notices, Vec::<String>::new());
+        assert_eq!(report.settings.secrets.lock_after_minutes, 30);
+        assert!(serialize(&report.settings).contains("[secrets]\nlock_after_minutes = 30\n"));
+        // Out of range: limited with a notice; not a number: the default with a notice.
+        let report = parse("[secrets]\nlock_after_minutes = 0\n");
+        assert_eq!(report.settings.secrets.lock_after_minutes, 1);
+        assert_eq!(report.notices.len(), 1);
+        let report = parse("[secrets]\nlock_after_minutes = 100000\n");
+        assert_eq!(report.settings.secrets.lock_after_minutes, 720);
+        let report = parse("[secrets]\nlock_after_minutes = \"soon\"\nunknown = 1\n");
+        assert_eq!(report.settings.secrets.lock_after_minutes, 10);
+        assert_eq!(report.notices.len(), 2, "{:?}", report.notices);
+    }
+
+    #[test]
+    fn the_level_for_scripts_is_read_leniently_and_written_back() {
+        use crate::secrets::Approval;
+        assert_eq!(parse("").settings.secrets.script_access, Approval::Confirm);
+        for (text, level) in [
+            ("free", Approval::Free),
+            (" Confirm ", Approval::Confirm),
+            ("confirm_touch", Approval::ConfirmTouch),
+            ("CONFIRM-TOUCH", Approval::ConfirmTouch),
+            ("blocked", Approval::Blocked),
+        ] {
+            let report = parse(&format!("[secrets]\nscript_access = \"{text}\"\n"));
+            assert_eq!(report.notices, Vec::<String>::new(), "{text}");
+            assert_eq!(report.settings.secrets.script_access, level, "{text}");
+            let written = serialize(&report.settings);
+            assert!(
+                written.contains(&format!("script_access = \"{}\"\n", level.id())),
+                "{written}"
+            );
+            assert_eq!(parse(&written).settings.secrets.script_access, level);
+        }
+        // Unknown or not text: the default (confirm) with a notice, never "free".
+        for bad in ["\"always\"", "1", "true", "\"\""] {
+            let report = parse(&format!("[secrets]\nscript_access = {bad}\n"));
+            assert_eq!(
+                report.settings.secrets.script_access,
+                Approval::Confirm,
+                "{bad}"
+            );
+            assert_eq!(report.notices.len(), 1, "{bad}: {:?}", report.notices);
+        }
+    }
+
+    #[test]
+    fn keepass_files_are_paths_only_and_read_back() {
+        assert!(parse("").settings.secrets.kdbx_files.is_empty());
+        let report = parse(
+            "[secrets]\nkdbx_files = [\"/home/ops/work.kdbx\", \"/home/ops/home.kdbx\\t/media/key/home.keyx\", \"relative.kdbx\", \"/home/ops/work.kdbx\", \"/a\\t/b\\t/c\"]\n",
+        );
+        assert_eq!(
+            report.settings.secrets.kdbx_files,
+            [
+                "/home/ops/work.kdbx",
+                "/home/ops/home.kdbx\t/media/key/home.keyx"
+            ]
+        );
+        assert_eq!(report.notices.len(), 2, "{:?}", report.notices);
+        let written = serialize(&report.settings);
+        assert!(
+            written.contains(
+                "kdbx_files = [\n    \"/home/ops/work.kdbx\",\n    \"/home/ops/home.kdbx\\t/media/key/home.keyx\""
+            ) || written.contains("\"/home/ops/home.kdbx\\t/media/key/home.keyx\""),
+            "{written}"
+        );
+        let again = parse(&written);
+        assert_eq!(again.settings.secrets, report.settings.secrets);
+        assert!(again.notices.is_empty(), "{:?}", again.notices);
+        // Not a list: the base's, with a notice; more than 16: cut.
+        let report = parse("[secrets]\nkdbx_files = \"/home/ops/work.kdbx\"\n");
+        assert!(report.settings.secrets.kdbx_files.is_empty());
+        assert_eq!(report.notices.len(), 1);
+        let many: Vec<String> = (0..20).map(|n| format!("\"/k/{n}.kdbx\"")).collect();
+        let report = parse(&format!("[secrets]\nkdbx_files = [{}]\n", many.join(", ")));
+        assert_eq!(
+            report.settings.secrets.kdbx_files.len(),
+            crate::secret_sources::MAX_FILES
+        );
     }
 
     #[test]

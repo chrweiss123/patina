@@ -1,0 +1,1095 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The password managers in the app: the page's flows (real KeePass test files, a fake `bw`,
+//! a fake keyring bus), the lock together with the vault, scripts through the broker (levels,
+//! names, values read off the UI thread) and the password filler. Never the real keyring, `bw`,
+//! runtime folder or vault.
+
+use std::collections::HashMap;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use super::app::{fill_job, look, Done};
+use super::page::{Field, Msg as PageMsg, Status};
+use super::*;
+use crate::password::Target;
+use crate::secret_access::broker::{evaluate, Verdict};
+use crate::secret_access::proto::Answer;
+use crate::secret_access::tests::{app_with, ask, values, FakeSource};
+use crate::secret_providers::secret_service::{
+    BusCollection, BusItem, SecretServiceProvider, ServiceBus,
+};
+use crate::secret_providers::{Secret, SecretProvider};
+use crate::settings_secrets::Typed;
+use crate::settings_ui::{Category, Message as SettingsMessage};
+use crate::test_dir::TempDir;
+use crate::{App, Message};
+
+const KDBX_PASSWORD: &str = "ops-day-pass";
+
+fn typed(text: &str) -> Typed {
+    Typed::new(text.to_owned())
+}
+
+/// A copy of a test database in `dir` named `name` (a test never reads the committed file
+/// in place, so a test may change or remove its copy).
+fn kdbx_copy(dir: &Path, file: &str, name: &str) -> PathBuf {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("testdata/kdbx")
+        .join(file);
+    let to = dir.join(name);
+    std::fs::copy(from, &to).unwrap();
+    to
+}
+
+/// A provider in memory: entries, values, unlocked or not; counts locks and reads.
+struct FakeProvider {
+    id: String,
+    entries: Vec<ProviderEntry>,
+    values: HashMap<String, Vec<u8>>,
+    unlocked: Mutex<bool>,
+    locks: AtomicUsize,
+    reads: AtomicUsize,
+}
+
+impl FakeProvider {
+    fn new(id: &str, entries: &[(&str, &str, &str, &str)], unlocked: bool) -> Arc<FakeProvider> {
+        Arc::new(FakeProvider {
+            id: id.into(),
+            entries: entries
+                .iter()
+                .map(|(reference, name, user, url)| {
+                    ProviderEntry::shown(EntryRef::new(*reference), name, user, url, "")
+                })
+                .collect(),
+            values: entries
+                .iter()
+                .map(|(reference, name, _, _)| {
+                    (
+                        (*reference).to_owned(),
+                        format!("pw of {name}").into_bytes(),
+                    )
+                })
+                .collect(),
+            unlocked: Mutex::new(unlocked),
+            locks: AtomicUsize::new(0),
+            reads: AtomicUsize::new(0),
+        })
+    }
+}
+
+impl SecretProvider for FakeProvider {
+    fn id(&self) -> String {
+        self.id.clone()
+    }
+    fn label(&self) -> String {
+        self.id.clone()
+    }
+    fn state(&self) -> ProviderState {
+        if *self.unlocked.lock().unwrap() {
+            ProviderState::Unlocked
+        } else {
+            ProviderState::Locked
+        }
+    }
+    fn list(&self) -> Result<Listing, ProviderError> {
+        if !*self.unlocked.lock().unwrap() {
+            return Err(ProviderError::Locked);
+        }
+        Ok(Listing {
+            entries: self.entries.clone(),
+            locked: Vec::new(),
+        })
+    }
+    fn value(&self, entry: &EntryRef) -> Result<Secret, ProviderError> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        if !*self.unlocked.lock().unwrap() {
+            return Err(ProviderError::Locked);
+        }
+        self.values
+            .get(entry.as_str())
+            .map(|value| Secret::new(value.clone()))
+            .ok_or(ProviderError::NotFound)
+    }
+    fn lock(&self) -> Result<(), ProviderError> {
+        self.locks.fetch_add(1, Ordering::SeqCst);
+        *self.unlocked.lock().unwrap() = false;
+        Ok(())
+    }
+}
+
+impl Provider for FakeProvider {
+    fn open(&self, how: Unlock) -> Result<(), ProviderError> {
+        match how {
+            Unlock::Master(password) if password.as_slice() == b"master" => {
+                *self.unlocked.lock().unwrap() = true;
+                Ok(())
+            }
+            _ => Err(ProviderError::WrongKey),
+        }
+    }
+}
+
+/// Adds `provider` as a source of `kind` and runs its first look here.
+fn add_source(
+    app: &mut App,
+    kind: SourceKind,
+    file: Option<KdbxFile>,
+    provider: Arc<dyn Provider>,
+) {
+    app.secret_sources
+        .list
+        .push(Source::new(kind, file, provider.clone()));
+    look_now(app, provider.as_ref(), None);
+}
+
+/// What a background look (with an unlock) would bring, handed to the app.
+fn look_now(app: &mut App, provider: &dyn Provider, unlock: Option<Unlock>) {
+    let looked = look(provider, app.secret_sources.epoch, unlock);
+    let _ = app.update(Message::Secrets(crate::secrets_app::Msg::Sources(
+        Done::Looked(looked),
+    )));
+}
+
+fn open_page(app: &mut App) {
+    app.open_settings();
+    let _ = app.update(Message::Settings(SettingsMessage::Select(
+        Category::Secrets,
+    )));
+}
+
+fn sources_msg(app: &mut App, msg: PageMsg) {
+    let _ = app.update(Message::Settings(SettingsMessage::Secrets(
+        crate::settings_secrets::Msg::Sources(msg),
+    )));
+}
+
+fn page(app: &App) -> &super::page::State {
+    &app.settings_dialog.as_ref().unwrap().secrets.sources
+}
+
+fn name(text: &str) -> SecretRef {
+    SecretRef::new(text).unwrap()
+}
+
+#[test]
+fn keepass_file_added_unlocked_listed_and_locked_with_the_vault() {
+    let dir = TempDir::new();
+    let file = kdbx_copy(&dir.0, "argon2id-chacha20.kdbx", "work.kdbx");
+    let (mut app, _vault_dir, _) = app_with(&[], true);
+    open_page(&mut app);
+    // Adding needs a full path; the password is wiped from the form when it is taken.
+    sources_msg(&mut app, PageMsg::OpenAdd);
+    sources_msg(
+        &mut app,
+        PageMsg::Input(Field::AddPath, typed(&file.display().to_string())),
+    );
+    sources_msg(
+        &mut app,
+        PageMsg::Input(Field::AddPassword, typed("wrong password")),
+    );
+    sources_msg(&mut app, PageMsg::Add);
+    assert!(page(&app).add_password.is_empty() && !page(&app).adding);
+    assert_eq!(
+        app.settings.secrets.kdbx_files,
+        [file.display().to_string()],
+        "the path is remembered, never the password"
+    );
+    assert!(!format!("{:?}", app.settings).contains("wrong password"));
+    let source = &app.secret_sources.list[0];
+    assert_eq!(source.kind, SourceKind::Kdbx);
+    assert_eq!(source.label, "work");
+    assert!(source.view.busy, "unlocking on a thread");
+    // The thread's work, done here: a wrong password leaves it locked, with the reason.
+    let provider = source.provider();
+    look_now(
+        &mut app,
+        provider.as_ref(),
+        Some(Unlock::Key {
+            password: Some(Zeroizing::new(b"wrong password".to_vec())),
+            key_file: None,
+        }),
+    );
+    let row = &page(&app).shown.sources[0];
+    assert_eq!(row.status, Status::Locked);
+    assert!(row.error.is_some());
+    assert!(row.entries.is_empty());
+    // The same file twice, or another file with the same name: refused.
+    sources_msg(&mut app, PageMsg::OpenAdd);
+    sources_msg(
+        &mut app,
+        PageMsg::Input(Field::AddPath, typed(&file.display().to_string())),
+    );
+    sources_msg(&mut app, PageMsg::Input(Field::AddPassword, typed("x")));
+    sources_msg(&mut app, PageMsg::Add);
+    assert!(page(&app).result.as_ref().is_some_and(|(_, error)| *error));
+    let other = TempDir::sub("work");
+    let twin = kdbx_copy(&other.0, "aes-kdf.kdbx", "work.kdbx");
+    sources_msg(&mut app, PageMsg::OpenAdd);
+    sources_msg(
+        &mut app,
+        PageMsg::Input(Field::AddPath, typed(&twin.display().to_string())),
+    );
+    sources_msg(&mut app, PageMsg::Input(Field::AddPassword, typed("x")));
+    sources_msg(&mut app, PageMsg::Add);
+    assert_eq!(app.settings.secrets.kdbx_files.len(), 1);
+    // Unlock on click with the right password.
+    let id = app.secret_sources.list[0].id();
+    sources_msg(&mut app, PageMsg::OpenUnlock(id.clone()));
+    sources_msg(
+        &mut app,
+        PageMsg::Input(Field::Password, typed(KDBX_PASSWORD)),
+    );
+    sources_msg(&mut app, PageMsg::Unlock);
+    assert!(page(&app).password.is_empty(), "taken at once");
+    assert!(app.secret_sources.list[0].view.busy);
+    look_now(
+        &mut app,
+        provider.as_ref(),
+        Some(Unlock::Key {
+            password: Some(Zeroizing::new(KDBX_PASSWORD.as_bytes().to_vec())),
+            key_file: None,
+        }),
+    );
+    let row = &page(&app).shown.sources[0];
+    assert_eq!(row.status, Status::Unlocked);
+    let mut scripts: Vec<String> = row
+        .entries
+        .iter()
+        .filter_map(|e| e.script.clone())
+        .collect();
+    scripts.sort();
+    assert_eq!(
+        scripts,
+        [
+            "kdbx:work/Mail",
+            "kdbx:work/Servers/db01 <primary>",
+            "kdbx:work/Servers/web01"
+        ]
+    );
+    let _ = crate::settings_secrets::view(&app.settings_dialog.as_ref().unwrap().secrets);
+    // The vault locks: the listing goes at once, the key is forgotten on a thread.
+    assert!(app.secrets.lock());
+    let _ = app.update(Message::SecretsTick);
+    assert!(app.secret_sources.list[0].view.entries.is_empty());
+    assert_eq!(app.secret_sources.list[0].view.state, None);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while provider.state() != ProviderState::Locked {
+        assert!(Instant::now() < deadline, "the key was not forgotten");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // An unlock that ends after the lock: its result is dropped and the key forgotten again.
+    let stale = look(
+        provider.as_ref(),
+        0,
+        Some(Unlock::Key {
+            password: Some(Zeroizing::new(KDBX_PASSWORD.as_bytes().to_vec())),
+            key_file: None,
+        }),
+    );
+    assert_eq!(stale.state, ProviderState::Unlocked);
+    let _ = app.update(Message::Secrets(crate::secrets_app::Msg::Sources(
+        Done::Looked(stale),
+    )));
+    assert_eq!(app.secret_sources.list[0].view.state, None);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while provider.state() != ProviderState::Locked {
+        assert!(Instant::now() < deadline, "the late key was not forgotten");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Remove: the settings forget the file.
+    app.secrets.opened(
+        crate::secrets::Vault::unlock(
+            app.secrets.path().unwrap(),
+            &crate::secrets::Password::new(b"correct horse battery"),
+            &crate::secrets::NoFido,
+        )
+        .unwrap(),
+    );
+    sources_msg(&mut app, PageMsg::AskRemove(id.clone()));
+    sources_msg(&mut app, PageMsg::Remove);
+    assert!(app.settings.secrets.kdbx_files.is_empty());
+    assert!(app.secret_sources.find(&id).is_none());
+}
+
+#[test]
+fn a_key_file_from_the_settings_is_used_and_offered() {
+    let dir = TempDir::new();
+    let file = kdbx_copy(&dir.0, "keyfile-only.kdbx", "keys.kdbx");
+    let key = kdbx_copy(&dir.0, "ops-day-v2.keyx", "ops.keyx");
+    let (mut app, _vault_dir, _) = app_with(&[], true);
+    app.settings.secrets.kdbx_files = vec![format!("{}\t{}", file.display(), key.display())];
+    open_page(&mut app);
+    let source = app
+        .secret_sources
+        .list
+        .first()
+        .expect("the file from the settings");
+    assert_eq!(
+        source.file.as_ref().unwrap().key_file.as_deref(),
+        Some(key.as_path())
+    );
+    let provider = source.provider();
+    let id = source.id();
+    look_now(&mut app, provider.as_ref(), None);
+    assert_eq!(page(&app).shown.sources[0].status, Status::Locked);
+    sources_msg(&mut app, PageMsg::OpenUnlock(id.clone()));
+    assert_eq!(page(&app).key_file, key.display().to_string());
+    // A key file alone unlocks it.
+    sources_msg(&mut app, PageMsg::Unlock);
+    look_now(
+        &mut app,
+        provider.as_ref(),
+        Some(Unlock::Key {
+            password: None,
+            key_file: Some(key.clone()),
+        }),
+    );
+    assert_eq!(page(&app).shown.sources[0].status, Status::Unlocked);
+    // Lock by hand (on a thread; done here).
+    sources_msg(&mut app, PageMsg::Lock(id));
+    lock_providers(std::slice::from_ref(&provider));
+    look_now(&mut app, provider.as_ref(), None);
+    assert_eq!(page(&app).shown.sources[0].status, Status::Locked);
+}
+
+#[test]
+fn scripts_get_provider_entries_only_after_the_card_and_never_free() {
+    let (mut app, _dir, _) = app_with(&[("free-one", crate::secrets::Approval::Free)], true);
+    app.settings.secrets.script_access = crate::secrets::Approval::Free;
+    let provider = FakeProvider::new(
+        "bitwarden",
+        &[
+            (
+                "aaaaaaaa-0000-0000-0000-000000000001",
+                "web01",
+                "root",
+                "ssh://web01.example.com",
+            ),
+            ("aaaaaaaa-0000-0000-0000-000000000002", "twin", "", ""),
+            ("aaaaaaaa-0000-0000-0000-000000000003", "twin", "", ""),
+        ],
+        true,
+    );
+    add_source(&mut app, SourceKind::Bitwarden, None, provider.clone());
+    // A free vault secret still comes at once.
+    let rx = ask(&mut app, &["free-one"]);
+    assert_eq!(
+        values(rx.try_recv().unwrap()),
+        [b"value of free-one".to_vec()]
+    );
+    // The entry waits for the card, even with the global level free; nothing read yet.
+    let rx = ask(&mut app, &["bw:web01", "free-one"]);
+    assert!(rx.try_recv().is_err());
+    let front = app.secret_access.broker().front().unwrap();
+    assert_eq!(front.level, crate::secrets::Approval::Confirm);
+    let id = front.id;
+    assert_eq!(provider.reads.load(Ordering::SeqCst), 0);
+    std::thread::sleep(crate::secret_access::broker::ARM_DELAY + Duration::from_millis(50));
+    let _ = app.secret_access_message(crate::secret_access::app::Msg::Allow(id));
+    // Read on a thread of its own, answered from there.
+    let reply = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(
+        values(reply),
+        [b"pw of web01".to_vec(), b"value of free-one".to_vec()]
+    );
+    assert_eq!(provider.reads.load(Ordering::SeqCst), 1);
+    // By id as well; a name that fits two entries fits none; unknown ones are not found.
+    let rx = ask(&mut app, &["bw:aaaaaaaa-0000-0000-0000-000000000001"]);
+    assert!(rx.try_recv().is_err(), "the card asks");
+    let id = app.secret_access.broker().front().unwrap().id;
+    let _ = app.secret_access_message(crate::secret_access::app::Msg::Deny(id));
+    for missing in ["bw:twin", "bw:nobody", "kdbx:none/x", "keyring:x"] {
+        let rx = ask(&mut app, &[missing]);
+        assert!(
+            matches!(rx.try_recv().unwrap().answer, Answer::NotFound(0)),
+            "{missing}"
+        );
+    }
+    // A locked source answers "locked" at once (no card, nothing read).
+    *provider.unlocked.lock().unwrap() = false;
+    look_now(&mut app, provider.as_ref(), None);
+    let rx = ask(&mut app, &["bw:web01"]);
+    assert!(matches!(rx.try_recv().unwrap().answer, Answer::Locked));
+    assert_eq!(provider.reads.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_provider_entry_read_that_fails_after_the_approval_is_not_a_value() {
+    let (mut app, _dir, _) = app_with(&[], true);
+    let provider = FakeProvider::new("bitwarden", &[("r1", "web01", "", "")], true);
+    add_source(&mut app, SourceKind::Bitwarden, None, provider.clone());
+    let rx = ask(&mut app, &["bw:web01"]);
+    let id = app.secret_access.broker().front().unwrap().id;
+    // Locked between the listing and the approval: "locked", no value.
+    *provider.unlocked.lock().unwrap() = false;
+    std::thread::sleep(crate::secret_access::broker::ARM_DELAY + Duration::from_millis(50));
+    let _ = app.secret_access_message(crate::secret_access::app::Msg::Allow(id));
+    let reply = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(matches!(reply.answer, Answer::Locked), "{:?}", reply.answer);
+}
+
+#[test]
+fn the_broker_never_frees_an_entry_whatever_a_source_says() {
+    let source = FakeSource::new(
+        &[
+            ("bw:web01", crate::secrets::Approval::Free, b"v"),
+            ("db", crate::secrets::Approval::Free, b"w"),
+        ],
+        false,
+    );
+    let free = crate::secrets::Approval::Free;
+    assert!(matches!(
+        evaluate(free, Some(&source), &[name("db")]),
+        Verdict::Answer(Answer::Values(_), _)
+    ));
+    assert!(matches!(
+        evaluate(free, Some(&source), &[name("bw:web01")]),
+        Verdict::Ask(crate::secrets::Approval::Confirm)
+    ));
+    assert!(matches!(
+        evaluate(free, Some(&source), &[name("db"), name("bw:web01")]),
+        Verdict::Ask(crate::secrets::Approval::Confirm)
+    ));
+    // Blocked stays blocked; a stricter global level applies to entries too.
+    assert!(matches!(
+        evaluate(
+            crate::secrets::Approval::Blocked,
+            Some(&source),
+            &[name("bw:web01")]
+        ),
+        Verdict::Answer(Answer::Denied(_), _)
+    ));
+    assert!(matches!(
+        evaluate(
+            crate::secrets::Approval::ConfirmTouch,
+            Some(&source),
+            &[name("bw:web01")]
+        ),
+        Verdict::Answer(Answer::Denied(_), crate::secrets::Approval::ConfirmTouch)
+    ));
+}
+
+#[test]
+fn lookup_levels_and_sources_while_the_vault_is_locked() {
+    let (mut app, _dir, _) = app_with(&[], true);
+    let provider = FakeProvider::new("bitwarden", &[("r1", "web01", "", "")], true);
+    add_source(&mut app, SourceKind::Bitwarden, None, provider.clone());
+    {
+        let lookup = Lookup {
+            vault: app.secrets.vault().unwrap(),
+            sources: &app.secret_sources,
+        };
+        use crate::secret_access::Source as _;
+        assert_eq!(
+            lookup.level(&name("bw:web01")),
+            Some(crate::secrets::Approval::Confirm)
+        );
+        assert_eq!(
+            lookup.value(&name("bw:web01")).map(|_| ()),
+            None,
+            "never on this thread"
+        );
+        assert!(lookup.fetch(&[name("bw:web01")]).is_some());
+        assert!(lookup.fetch(&[name("db")]).is_none());
+    }
+    // The vault locks: a script request waits for the vault, and after the unlock the source is
+    // locked (it locked with the vault): "locked".
+    assert!(app.secrets.lock());
+    let _ = app.update(Message::SecretsTick);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while provider.locks.load(Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < deadline, "not locked with the vault");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let rx = ask(&mut app, &["bw:web01"]);
+    assert!(rx.try_recv().is_err(), "waits for the vault");
+    let front = app.secret_access.broker().front().unwrap();
+    assert_eq!(front.phase, crate::secret_access::broker::Phase::Unlock);
+}
+
+/// A keyring on a fake bus: one unlocked collection, one locked.
+#[derive(Default)]
+struct Bus {
+    locked: Mutex<bool>,
+    unlocks: Mutex<Vec<String>>,
+}
+
+const LOGIN: &str = "/org/freedesktop/secrets/collection/login";
+const WORK: &str = "/org/freedesktop/secrets/collection/work";
+
+impl ServiceBus for Arc<Bus> {
+    fn collections(&self) -> Result<Vec<BusCollection>, ProviderError> {
+        Ok(vec![
+            BusCollection {
+                path: LOGIN.into(),
+                label: "Login".into(),
+                locked: false,
+            },
+            BusCollection {
+                path: WORK.into(),
+                label: "Work".into(),
+                locked: *self.locked.lock().unwrap(),
+            },
+        ])
+    }
+    fn items(&self, collection: &str) -> Result<Vec<BusItem>, ProviderError> {
+        let label = if collection == LOGIN {
+            "Mail"
+        } else {
+            "Router"
+        };
+        Ok(vec![BusItem {
+            path: format!("{collection}/1"),
+            label: label.into(),
+            attributes: HashMap::from([("user".to_owned(), "ops".to_owned())]),
+        }])
+    }
+    fn secret(&self, item: &str) -> Result<Secret, ProviderError> {
+        Ok(Secret::new(format!("secret of {item}").into_bytes()))
+    }
+    fn unlock(&self, collection: &str) -> Result<(), ProviderError> {
+        self.unlocks.lock().unwrap().push(collection.to_owned());
+        *self.locked.lock().unwrap() = false;
+        Ok(())
+    }
+}
+
+#[test]
+fn the_keyring_lists_locked_collections_and_unlocks_only_on_click() {
+    let (mut app, _dir, _) = app_with(&[], true);
+    open_page(&mut app);
+    let bus = Arc::new(Bus {
+        locked: Mutex::new(true),
+        ..Bus::default()
+    });
+    let provider: Arc<dyn Provider> = Arc::new(SecretServiceProvider::new(bus.clone()));
+    add_source(&mut app, SourceKind::Keyring, None, provider.clone());
+    let row = page(&app).shown.sources[0].clone();
+    assert_eq!(row.status, Status::Unlocked);
+    assert_eq!(row.entries.len(), 1);
+    assert_eq!(row.entries[0].script.as_deref(), Some("keyring:Mail"));
+    assert_eq!(row.locked, [(WORK.to_owned(), "Work".to_owned())]);
+    assert!(bus.unlocks.lock().unwrap().is_empty(), "never by itself");
+    // An entry that may be in the locked collection: "locked" for scripts.
+    assert_eq!(
+        app.secret_sources.resolve(&name("keyring:Router")),
+        Resolved::Locked
+    );
+    // Only a listed collection can be unlocked.
+    sources_msg(
+        &mut app,
+        PageMsg::UnlockPart(
+            row.id.clone(),
+            "/org/freedesktop/secrets/collection/other".into(),
+        ),
+    );
+    assert!(!app.secret_sources.list[0].view.busy);
+    sources_msg(&mut app, PageMsg::UnlockPart(row.id.clone(), WORK.into()));
+    assert!(app.secret_sources.list[0].view.busy);
+    look_now(
+        &mut app,
+        provider.as_ref(),
+        Some(Unlock::Part(EntryRef::new(WORK))),
+    );
+    assert_eq!(*bus.unlocks.lock().unwrap(), [WORK.to_owned()]);
+    assert_eq!(page(&app).shown.sources[0].entries.len(), 2);
+    assert!(matches!(
+        app.secret_sources.resolve(&name("keyring:Router")),
+        Resolved::Entry(0, _)
+    ));
+}
+
+/// A fake `bw` that knows one master password and one login item; logs its calls.
+fn fake_bw(dir: &Path) -> PathBuf {
+    let log = dir.join("calls.log");
+    let script = format!(
+        r#"#!/bin/sh
+printf '%s\n' "$*" >> '{log}'
+shift
+case "$1" in
+status)
+  if [ -n "$BW_SESSION" ]; then echo '{{"status":"unlocked"}}'; else echo '{{"status":"locked"}}'; fi ;;
+unlock)
+  if [ "$PATINA_BW_PASSWORD" = 'master' ]; then printf 'c2Vzc2lvbi1rZXktb3BzLWRheQ=='; else echo 'Invalid master password.' >&2; exit 1; fi ;;
+list)
+  echo '[{{"id":"bbbbbbbb-0000-0000-0000-000000000001","type":1,"name":"api","login":{{"username":"deploy","uris":[{{"uri":"ssh://api.example.net"}}],"password":"in-list"}}}}]' ;;
+get)
+  printf 'Api-pw-7' ;;
+lock)
+  echo 'Your vault is locked.' ;;
+esac
+"#,
+        log = log.display()
+    );
+    let path = dir.join("bw");
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[test]
+fn bitwarden_unlocks_with_the_master_password_lists_and_locks_with_the_vault() {
+    let dir = TempDir::for_programs();
+    let bw = fake_bw(&dir.0);
+    let (mut app, _vault_dir, _) = app_with(&[], true);
+    open_page(&mut app);
+    let provider: Arc<dyn Provider> =
+        Arc::new(crate::secret_providers::bitwarden::BitwardenProvider::with_program(Some(bw)));
+    add_source(&mut app, SourceKind::Bitwarden, None, provider.clone());
+    assert_eq!(page(&app).shown.sources[0].status, Status::Locked);
+    let id = page(&app).shown.sources[0].id.clone();
+    sources_msg(&mut app, PageMsg::OpenUnlock(id.clone()));
+    sources_msg(&mut app, PageMsg::Unlock);
+    assert!(!app.secret_sources.list[0].view.busy, "nothing typed");
+    sources_msg(&mut app, PageMsg::Input(Field::Password, typed("master")));
+    sources_msg(&mut app, PageMsg::Unlock);
+    assert!(app.secret_sources.list[0].view.busy && page(&app).password.is_empty());
+    look_now(
+        &mut app,
+        provider.as_ref(),
+        Some(Unlock::Master(Zeroizing::new(b"wrong".to_vec()))),
+    );
+    assert!(page(&app).shown.sources[0].error.is_some());
+    look_now(
+        &mut app,
+        provider.as_ref(),
+        Some(Unlock::Master(Zeroizing::new(b"master".to_vec()))),
+    );
+    let row = &page(&app).shown.sources[0];
+    assert_eq!(row.status, Status::Unlocked);
+    assert_eq!(row.entries[0].name, "api");
+    assert_eq!(row.entries[0].script.as_deref(), Some("bw:api"));
+    assert_eq!(
+        app.secret_sources
+            .resolve(&name("bw:bbbbbbbb-0000-0000-0000-000000000001")),
+        app.secret_sources.resolve(&name("bw:api"))
+    );
+    // The filler offers it at the matching prompt and reads it when chosen.
+    let target = Target::Login {
+        host: "api.example.net".into(),
+        user: Some("deploy".into()),
+    };
+    let choices = app.secret_sources_filler_choices(&target);
+    assert_eq!(choices.len(), 1);
+    assert_eq!(choices[0].id, "source:bw:api");
+    assert_eq!(choices[0].label, "Bitwarden: api");
+    let Resolved::Entry(index, entry) = app.secret_sources.resolve(&name("bw:api")) else {
+        panic!("resolved");
+    };
+    let secret = fill_job(app.secret_sources.list[index].provider().as_ref(), &entry)
+        .unwrap()
+        .take()
+        .unwrap();
+    assert_eq!(secret.expose(), b"Api-pw-7");
+    // The vault locks: `bw lock` runs (on a thread), the listing is gone.
+    assert!(app.secrets.lock());
+    let _ = app.update(Message::SecretsTick);
+    assert!(app.secret_sources.list[0].view.entries.is_empty());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let calls = std::fs::read_to_string(dir.0.join("calls.log")).unwrap_or_default();
+        if calls.lines().any(|line| line.ends_with("lock")) {
+            assert!(!calls.contains("master"), "the password never in argv");
+            break;
+        }
+        assert!(Instant::now() < deadline, "bw lock did not run: {calls}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(provider.state(), ProviderState::Locked);
+}
+
+#[test]
+fn the_filler_offers_unlocked_entries_for_ssh_targets_only() {
+    let dir = TempDir::new();
+    let file = kdbx_copy(&dir.0, "argon2d-aes.kdbx", "ops.kdbx");
+    let (mut app, _vault_dir, _) = app_with(&[], true);
+    // The file comes from the settings (a source the settings do not name is dropped).
+    app.settings.secrets.kdbx_files = vec![file.display().to_string()];
+    open_page(&mut app);
+    let provider = app.secret_sources.list[0].provider();
+    look_now(
+        &mut app,
+        provider.as_ref(),
+        Some(Unlock::Key {
+            password: Some(Zeroizing::new(KDBX_PASSWORD.as_bytes().to_vec())),
+            key_file: None,
+        }),
+    );
+    let web = Target::Login {
+        host: "WEB01.example.com".into(),
+        user: Some("root".into()),
+    };
+    let choices = app.secret_sources_filler_choices(&web);
+    assert_eq!(
+        choices
+            .iter()
+            .map(|c| (c.id.as_str(), c.label.as_str()))
+            .collect::<Vec<_>>(),
+        [("source:kdbx:ops/Servers/web01", "ops: web01")]
+    );
+    // Another user, a web address (Mail has https://), a key: nothing.
+    let other_user = Target::Login {
+        host: "web01.example.com".into(),
+        user: Some("admin".into()),
+    };
+    assert!(app.secret_sources_filler_choices(&other_user).is_empty());
+    let mail = Target::Login {
+        host: "mail.example.org".into(),
+        user: None,
+    };
+    assert!(app.secret_sources_filler_choices(&mail).is_empty());
+    assert!(app
+        .secret_sources_filler_choices(&Target::Key("/home/ops/.ssh/id_ed25519".into()))
+        .is_empty());
+    // Bitwarden: only an ssh:// address names an SSH login (a bare host is a web address
+    // there).
+    let bw = FakeProvider::new(
+        "bitwarden",
+        &[
+            ("r1", "web01 site", "root", "web01.example.com"),
+            ("r2", "web01 shell", "root", "ssh://web01.example.com:22"),
+        ],
+        true,
+    );
+    add_source(&mut app, SourceKind::Bitwarden, None, bw);
+    let choices = app.secret_sources_filler_choices(&web);
+    assert_eq!(
+        choices
+            .iter()
+            .map(|c| (c.id.as_str(), c.label.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("source:kdbx:ops/Servers/web01", "ops: web01"),
+            ("source:bw:web01 shell", "Bitwarden: web01 shell")
+        ]
+    );
+    // The value, read when chosen.
+    let Resolved::Entry(index, entry) = app.secret_sources.resolve(&name("kdbx:ops/Servers/web01"))
+    else {
+        panic!("resolved");
+    };
+    let secret = fill_job(app.secret_sources.list[index].provider().as_ref(), &entry)
+        .unwrap()
+        .take()
+        .unwrap();
+    assert_eq!(secret.expose(), b"W3b01-ops-day!");
+    // The filler's offer starts with it (the keyring of the tests has nothing).
+    let _ = app.secret_sources_fill(1, false, "source:kdbx:ops/Servers/nothing");
+    // A locked vault: no offer.
+    assert!(app.secrets.lock());
+    let _ = app.update(Message::SecretsTick);
+    assert!(app.secret_sources_filler_choices(&web).is_empty());
+}
+
+#[test]
+fn the_script_level_and_the_access_log_on_the_page() {
+    let (mut app, _dir, _) = app_with(&[], true);
+    open_page(&mut app);
+    assert_eq!(page(&app).shown.level, crate::secrets::Approval::Confirm);
+    sources_msg(&mut app, PageMsg::Level(crate::secrets::Approval::Blocked));
+    assert_eq!(
+        app.settings.secrets.script_access,
+        crate::secrets::Approval::Blocked
+    );
+    assert_eq!(page(&app).shown.level, crate::secrets::Approval::Blocked);
+    // The log as read on a thread, shown without values.
+    let record = crate::secret_access::log::Record {
+        time: 1_798_000_000,
+        decision: crate::secret_access::log::Decision::DeniedBlocked,
+        level: Some(crate::secrets::Approval::Blocked),
+        names: "bw:api".into(),
+        pid: 4242,
+        exe: "/usr/bin/deploy".into(),
+        parent: "/usr/bin/bash".into(),
+    };
+    let _ = app.update(Message::Secrets(crate::secrets_app::Msg::Sources(
+        Done::Log(vec![record]),
+    )));
+    let log = &page(&app).shown.log;
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].decision, "Blocked");
+    assert_eq!(log[0].names, "bw:api");
+    assert_eq!(log[0].program, "/usr/bin/deploy (4242)");
+    let _ = super::page::scripts_section(page(&app));
+    sources_msg(&mut app, PageMsg::AskClear);
+    sources_msg(&mut app, PageMsg::ClearLog);
+    assert!(page(&app).shown.log.is_empty());
+    // Unlocked, the level may be loosened.
+    sources_msg(&mut app, PageMsg::Level(crate::secrets::Approval::Confirm));
+    assert_eq!(
+        app.settings.secrets.script_access,
+        crate::secrets::Approval::Confirm
+    );
+    // Locked, only made stricter (and the page says why not looser).
+    assert!(app.secrets.lock());
+    let _ = app.update(Message::SecretsTick);
+    sources_msg(
+        &mut app,
+        PageMsg::Level(crate::secrets::Approval::ConfirmTouch),
+    );
+    assert_eq!(
+        app.settings.secrets.script_access,
+        crate::secrets::Approval::ConfirmTouch
+    );
+    assert_eq!(page(&app).level_refused, None);
+    for looser in [
+        crate::secrets::Approval::Confirm,
+        crate::secrets::Approval::Free,
+    ] {
+        sources_msg(&mut app, PageMsg::Level(looser));
+        assert_eq!(
+            app.settings.secrets.script_access,
+            crate::secrets::Approval::ConfirmTouch,
+            "{looser:?}"
+        );
+        assert!(page(&app).level_refused.is_some());
+        assert_eq!(
+            page(&app).shown.level,
+            crate::secrets::Approval::ConfirmTouch
+        );
+    }
+    let _ = super::page::scripts_section(page(&app));
+}
+
+#[test]
+fn a_vault_lock_locks_only_what_patina_unlocked() {
+    let mut sources = Sources::default();
+    let open = FakeProvider::new("bitwarden", &[("r1", "web01", "", "")], true);
+    let theirs = FakeProvider::new("keyring", &[], false);
+    // Unlocked by Patina, but its last look failed (the program did not answer).
+    let opened = FakeProvider::new("keyring-opened", &[], true);
+    // A KeePass file that was not there at the last look may still hold its key.
+    let file = FakeProvider::new("kdbx:1", &[], true);
+    for (kind, provider, state, was_opened) in [
+        (
+            SourceKind::Bitwarden,
+            open.clone() as Arc<dyn Provider>,
+            ProviderState::Unlocked,
+            false,
+        ),
+        (
+            SourceKind::Keyring,
+            theirs.clone(),
+            ProviderState::Locked,
+            false,
+        ),
+        (
+            SourceKind::Keyring,
+            opened.clone(),
+            ProviderState::Missing,
+            true,
+        ),
+        (
+            SourceKind::Kdbx,
+            file.clone(),
+            ProviderState::Missing,
+            false,
+        ),
+    ] {
+        let mut source = Source::new(kind, None, provider);
+        source.view.state = Some(state);
+        source.opened = was_opened;
+        sources.list.push(source);
+    }
+    assert!(sources.any_open());
+    let to_lock = sources.lock_all();
+    assert_eq!(
+        to_lock.iter().map(|p| p.id()).collect::<Vec<_>>(),
+        ["bitwarden", "keyring-opened", "kdbx:1"],
+        "what Patina opened and every KeePass file, never what the user opened elsewhere"
+    );
+    assert_eq!(sources.epoch, 1);
+    assert!(!sources.any_open());
+    assert!(sources
+        .list
+        .iter()
+        .all(|s| s.view.state.is_none() && !s.opened));
+}
+
+/// A screen lock the test sets (`true`: locked since the last look).
+#[derive(Clone, Default)]
+struct FakeScreen(Arc<std::sync::atomic::AtomicBool>);
+
+impl crate::secrets::ScreenLock for FakeScreen {
+    fn locked_since_last(&mut self) -> bool {
+        self.0.swap(false, Ordering::AcqRel)
+    }
+}
+
+/// Attack: the screen locked a moment ago (the regular check, every 5 s, has not seen it) and
+/// someone at the keyboard unlocks a password manager, or an unlock ends just then: the vault
+/// locks first, nothing stays open.
+#[test]
+fn a_screen_lock_not_seen_yet_wins_over_a_password_manager_unlock() {
+    let (mut app, _dir, _) = app_with(&[], true);
+    let screen = FakeScreen::default();
+    app.secrets = std::mem::replace(&mut app.secrets, crate::secrets::Secrets::new(None))
+        .with_screen(Box::new(screen.clone()));
+    let provider = FakeProvider::new("bitwarden", &[("r1", "web01", "", "")], false);
+    add_source(&mut app, SourceKind::Bitwarden, None, provider.clone());
+    open_page(&mut app);
+    sources_msg(&mut app, PageMsg::OpenUnlock("bitwarden".into()));
+    sources_msg(&mut app, PageMsg::Input(Field::Password, typed("master")));
+    screen.0.store(true, Ordering::Release);
+    sources_msg(&mut app, PageMsg::Unlock);
+    assert!(
+        !app.secrets.is_unlocked(),
+        "the screen lock locked the vault"
+    );
+    assert!(!app.secret_sources.list[0].view.busy, "no unlock started");
+    assert_eq!(provider.state(), ProviderState::Locked);
+    assert!(page(&app).password.is_empty());
+    // Unlocked again; an unlock that ends right after a screen lock is undone.
+    app.secrets.opened(
+        crate::secrets::Vault::unlock(
+            app.secrets.path().unwrap(),
+            &crate::secrets::Password::new(b"correct horse battery"),
+            &crate::secrets::NoFido,
+        )
+        .unwrap(),
+    );
+    let _ = app.secret_sources_sync();
+    let epoch = app.secret_sources.epoch;
+    let looked = look(
+        provider.as_ref(),
+        epoch,
+        Some(Unlock::Master(Zeroizing::new(b"master".to_vec()))),
+    );
+    assert!(looked.opened);
+    screen.0.store(true, Ordering::Release);
+    let _ = app.update(Message::Secrets(crate::secrets_app::Msg::Sources(
+        Done::Looked(looked),
+    )));
+    assert!(!app.secrets.is_unlocked());
+    assert_eq!(app.secret_sources.list[0].view.state, None);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while provider.state() != ProviderState::Locked {
+        assert!(Instant::now() < deadline, "the session was not ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn an_unlock_that_ends_after_the_vault_lock_is_undone_whatever_it_lists() {
+    let (mut app, _dir, _) = app_with(&[], true);
+    let provider = FakeProvider::new("bitwarden", &[("r1", "web01", "", "")], false);
+    add_source(&mut app, SourceKind::Bitwarden, None, provider.clone());
+    // An unlock that succeeds marks the source as Patina's to lock.
+    look_now(
+        &mut app,
+        provider.as_ref(),
+        Some(Unlock::Master(Zeroizing::new(b"master".to_vec()))),
+    );
+    assert!(app.secret_sources.list[0].opened);
+    assert!(app.secret_sources.list[0].unlocked());
+    // The vault locks with an unlock still running; it ends with a session but a failed look.
+    let _ = app.secret_sources_sync();
+    assert!(app.secret_sources.vault_open);
+    assert!(app.secrets.lock());
+    let _ = app.update(Message::SecretsTick);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while provider.locks.load(Ordering::SeqCst) < 1 {
+        assert!(Instant::now() < deadline, "not locked with the vault");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!app.secret_sources.vault_open);
+    *provider.unlocked.lock().unwrap() = true;
+    let stale = super::app::Looked {
+        epoch: 0,
+        id: "bitwarden".into(),
+        state: ProviderState::Missing,
+        listing: None,
+        logged_out: false,
+        error: None,
+        opened: true,
+    };
+    let _ = app.update(Message::Secrets(crate::secrets_app::Msg::Sources(
+        Done::Looked(stale),
+    )));
+    while provider.locks.load(Ordering::SeqCst) < 2 {
+        assert!(Instant::now() < deadline, "the late session was not ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(app.secret_sources.list[0].view.state, None);
+}
+
+#[test]
+fn the_command_line_takes_entry_names() {
+    use crate::secret_access::cli::{parse, Cli};
+    let args = |list: &[&str]| -> Vec<std::ffi::OsString> { list.iter().map(Into::into).collect() };
+    assert_eq!(
+        parse(&args(&[
+            "secret",
+            "get",
+            "kdbx:work/Servers/db01 <primary>"
+        ])),
+        Ok(Cli::Get(name("kdbx:work/Servers/db01 <primary>")))
+    );
+    let Ok(Cli::Run { env, .. }) = parse(&args(&[
+        "run",
+        "--env",
+        "PGPASSWORD=secret:kdbx:work/Servers/db01",
+        "--env",
+        "TOKEN=secret:bw:api",
+        "--env",
+        "LOWER=secret:bw:API",
+        "--",
+        "psql",
+    ])) else {
+        panic!("parsed");
+    };
+    assert_eq!(env[0].1, name("kdbx:work/Servers/db01"));
+    assert_eq!(
+        env[2].1,
+        name("bw:API"),
+        "entry names are exact, other cases are others"
+    );
+    for bad in ["bw: padded", "vault:x", "bw:line\nbreak", "kdbx:"] {
+        assert!(parse(&args(&["secret", "get", bad])).is_err(), "{bad:?}");
+    }
+    // Two vault names that differ only in case stay a usage error.
+    assert!(parse(&args(&[
+        "run",
+        "--env",
+        "A=secret:db",
+        "--env",
+        "B=secret:DB",
+        "--",
+        "x"
+    ]))
+    .is_err());
+}
+
+#[test]
+fn settings_items_of_keepass_files_are_checked() {
+    assert_eq!(
+        KdbxFile::from_config("/home/ops/a.kdbx"),
+        Some(KdbxFile {
+            path: "/home/ops/a.kdbx".into(),
+            key_file: None
+        })
+    );
+    let both = KdbxFile::from_config("/home/ops/a.kdbx\t/media/k.keyx").unwrap();
+    assert_eq!(both.key_file.as_deref(), Some(Path::new("/media/k.keyx")));
+    assert_eq!(both.to_config(), "/home/ops/a.kdbx\t/media/k.keyx");
+    for bad in [
+        "",
+        "a.kdbx",
+        "/a.kdbx\t",
+        "/a.kdbx\tkey",
+        "/a\nb.kdbx",
+        "/a.kdbx\t/k\t/x",
+        &format!("/{}", "x".repeat(5000)),
+    ] {
+        assert_eq!(KdbxFile::from_config(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn the_texts_are_translated() {
+    crate::i18n::tests::assert_translated(include_str!("app.rs"));
+    crate::i18n::tests::assert_translated(include_str!("name.rs"));
+}

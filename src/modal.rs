@@ -27,6 +27,8 @@ pub(crate) enum Modal {
     LinkConfirm,
     /// The question whether a paired device may connect (remote access).
     RemoteConfirm,
+    /// The approval card of a script's request for secrets.
+    SecretAccess,
     /// The question before a snippet goes to panes it is not meant for.
     SnippetScope,
     /// The "What's new" card.
@@ -39,6 +41,8 @@ pub(crate) enum Modal {
     EvidenceLogs,
     /// The table view of a command block's output.
     Table,
+    /// The secret card ("Secret details…").
+    SecretCard,
     /// The comparison of two outputs.
     OutDiff,
     /// The card "Case file".
@@ -77,19 +81,21 @@ pub(crate) enum Modal {
 
 impl Modal {
     /// The order in which a pressed key looks for an open one (the first open one gets it).
-    pub(crate) const KEY_ORDER: [Modal; 29] = [
+    pub(crate) const KEY_ORDER: [Modal; 31] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
         Modal::RunConfirm,
         Modal::LinkConfirm,
         Modal::RemoteConfirm,
+        Modal::SecretAccess,
         Modal::SnippetScope,
         Modal::WhatsNew,
         Modal::Failures,
         Modal::Tunnels,
         Modal::EvidenceLogs,
         Modal::Table,
+        Modal::SecretCard,
         Modal::OutDiff,
         Modal::Case,
         Modal::Docs,
@@ -111,19 +117,21 @@ impl Modal {
 
     /// The same for a key a text field captured: the fields of the picker and the pane choice
     /// come before click mode.
-    pub(crate) const FIELD_ORDER: [Modal; 29] = [
+    pub(crate) const FIELD_ORDER: [Modal; 31] = [
         Modal::CloseConfirm,
         Modal::GroupConfirm,
         Modal::Settings,
         Modal::RunConfirm,
         Modal::LinkConfirm,
         Modal::RemoteConfirm,
+        Modal::SecretAccess,
         Modal::SnippetScope,
         Modal::WhatsNew,
         Modal::Failures,
         Modal::Tunnels,
         Modal::EvidenceLogs,
         Modal::Table,
+        Modal::SecretCard,
         Modal::OutDiff,
         Modal::Case,
         Modal::Docs,
@@ -173,12 +181,14 @@ impl Modal {
             Modal::RunConfirm => anim::Key::RunConfirm,
             Modal::LinkConfirm => anim::Key::LinkConfirm,
             Modal::RemoteConfirm => anim::Key::RemoteConfirm,
+            Modal::SecretAccess => anim::Key::SecretAccess,
             Modal::SnippetScope => anim::Key::SnippetScopeConfirm,
             Modal::WhatsNew => anim::Key::WhatsNew,
             Modal::Failures => anim::Key::Failures,
             Modal::Tunnels => anim::Key::Tunnels,
             Modal::EvidenceLogs => anim::Key::EvidenceLogs,
             Modal::Table => anim::Key::Table,
+            Modal::SecretCard => anim::Key::SecretCard,
             Modal::OutDiff => anim::Key::OutDiff,
             Modal::Case => anim::Key::Case,
             Modal::Docs => anim::Key::Docs,
@@ -211,12 +221,14 @@ impl App {
             Modal::RunConfirm => w.pending_run.is_some(),
             Modal::LinkConfirm => w.link_confirm.is_some(),
             Modal::RemoteConfirm => self.remote_devices.asked.is_some(),
+            Modal::SecretAccess => self.secret_access.is_open(),
             Modal::SnippetScope => w.snippet_scope_confirm.is_some(),
             Modal::WhatsNew => w.whats_new.is_some(),
             Modal::Failures => w.failures.is_some(),
             Modal::Tunnels => w.tunnel_list.is_some(),
             Modal::EvidenceLogs => w.evidence_logs.is_some(),
             Modal::Table => w.table.is_some(),
+            Modal::SecretCard => w.secret_card.is_some(),
             Modal::OutDiff => w.outdiff.is_some(),
             Modal::Case => w.case_card.is_some(),
             Modal::Docs => w.docs.is_some(),
@@ -290,6 +302,7 @@ impl App {
             Modal::RunConfirm => self.run_confirmation_key(key, modifiers),
             Modal::LinkConfirm => self.link_confirmation_key(key, modifiers),
             Modal::RemoteConfirm => self.remote_confirm_key(key, modifiers),
+            Modal::SecretAccess => self.secret_access_key(key, modifiers, captured),
             Modal::SnippetScope => self.snippet_scope_key(key, modifiers),
             // Esc and Enter close it, the arrow keys scroll it.
             Modal::WhatsNew => self.whats_new_key(key, modifiers),
@@ -323,6 +336,8 @@ impl App {
                 }
             }
             Modal::Table => self.table_key(key, modifiers),
+            // No field: Escape closes, Tab, Enter and Space operate its buttons.
+            Modal::SecretCard => self.secret_card_key(key, modifiers),
             // No field: every key is its own (Escape closes, the arrows scroll).
             Modal::OutDiff => self.outdiff_key(key, modifiers),
             // Its fields and editor take the keys; Escape (which they capture) still takes back

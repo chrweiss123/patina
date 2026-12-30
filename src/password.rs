@@ -33,6 +33,16 @@
 //!    that is the host.
 //! 4. gnome-keyring's ssh key passphrases (`unique` = `ssh-store:<path>`).
 //!
+//! # The vault
+//! While Patina's own vault (`secrets/`) is unlocked, its entries are offered too, before the
+//! keyring's, for the same [`Target`] (so the trust rules above hold for them unchanged):
+//! [`vault_choices`] takes an entry whose "where used" names the target's host (`host`,
+//! `user@host`, `ssh://user@host:22`; the case of the host does not matter) and, when the
+//! target names a user, whose user (from that reference, else the entry's user field) is that
+//! user; a key's passphrase matches a reference that is exactly the key's path. The approval
+//! level of an entry is for scripts; here the click or the shortcut is the user's own choice.
+//! A locked vault offers nothing, and an entry is read only when it is inserted.
+//!
 //! Labels are shown, never secrets; reading labels never asks to unlock anything. A secret is
 //! read only after a click or the shortcut, checked ([`checked`]: no control characters, so
 //! a keyring entry can never press Enter or type a second line), written to the PTY and
@@ -384,6 +394,73 @@ pub fn find(store: &dyn PasswordStore, target: &Target) -> Result<Found, SecretE
         }
     }
     Ok(found)
+}
+
+/// The id prefix of a vault entry among the choices (keyring ids are object paths).
+pub const VAULT_ID: &str = "vault:";
+
+/// An entry of the unlocked vault as the filler sees it: never its value.
+#[derive(Clone, Copy, Debug)]
+pub struct VaultEntry<'a> {
+    pub name: &'a str,
+    pub user: Option<&'a str>,
+    pub used_in: &'a [String],
+}
+
+/// The host (and user) a "where used" reference names: `user@host`, `ssh://user@host:22/…`,
+/// `[2001:db8::1]`, `host`. A phrase ("backup job") or an invalid name names none.
+pub fn reference_target(reference: &str) -> Option<(Option<&str>, &str)> {
+    let rest = reference.trim();
+    if rest.is_empty() || rest.contains(char::is_whitespace) {
+        return None;
+    }
+    let rest = rest.split_once("://").map_or(rest, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let (user, host) = match authority.rsplit_once('@') {
+        Some((user, host)) => (Some(user), host),
+        None => (None, authority),
+    };
+    let host = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => match host.rsplit_once(':') {
+            Some((name, port))
+                if !name.contains(':') && port.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                name
+            }
+            _ => host,
+        },
+    };
+    let user = user.filter(|user| validate_user(user));
+    validate_host(host).then_some((user, host))
+}
+
+/// The vault's entries for `target` (see the module notes), at most [`MAX_CHOICES`], by name.
+pub fn vault_choices<'a>(
+    target: &Target,
+    entries: impl IntoIterator<Item = VaultEntry<'a>>,
+) -> Vec<Choice> {
+    let fits = |entry: &VaultEntry<'_>| match target {
+        Target::Key(path) => entry.used_in.iter().any(|place| place.trim() == path),
+        Target::Login { host, user } => entry.used_in.iter().any(|place| {
+            let Some((named_user, named_host)) = reference_target(place) else {
+                return false;
+            };
+            named_host.eq_ignore_ascii_case(host)
+                && user
+                    .as_deref()
+                    .is_none_or(|wanted| named_user.or(entry.user.map(str::trim)) == Some(wanted))
+        }),
+    };
+    entries
+        .into_iter()
+        .filter(fits)
+        .take(MAX_CHOICES)
+        .map(|entry| Choice {
+            id: format!("{VAULT_ID}{}", entry.name),
+            label: crate::i18n::fill(crate::i18n::tr("Vault: {name}"), &[("name", entry.name)]),
+        })
+        .collect()
 }
 
 /// Why a secret is not written.
@@ -840,5 +917,90 @@ mod tests {
             format!("{:?}", Secret::new(b"hunter2".to_vec())),
             "Secret(***)"
         );
+    }
+
+    fn vault(
+        name: &'static str,
+        user: Option<&'static str>,
+        used: &[&str],
+    ) -> (String, Option<String>, Vec<String>) {
+        (
+            name.to_owned(),
+            user.map(str::to_owned),
+            used.iter().map(|s| (*s).to_owned()).collect(),
+        )
+    }
+
+    fn offered(target: &Target, entries: &[(String, Option<String>, Vec<String>)]) -> Vec<String> {
+        vault_choices(
+            target,
+            entries.iter().map(|(name, user, used_in)| VaultEntry {
+                name,
+                user: user.as_deref(),
+                used_in,
+            }),
+        )
+        .into_iter()
+        .map(|choice| choice.id)
+        .collect()
+    }
+
+    #[test]
+    fn vault_entries_match_by_the_host_and_user_of_where_they_are_used() {
+        let entries = [
+            vault("db-root", None, &["root@db01.example.com"]),
+            vault("db-app", Some("app"), &["ssh://DB01.example.com:22/"]),
+            vault("web", Some("deploy"), &["web01", "backup job"]),
+            vault("key", None, &["/home/ops/.ssh/id_ed25519"]),
+            vault("nowhere", Some("root"), &[]),
+        ];
+        let login = |host: &str, user: Option<&str>| Target::Login {
+            host: host.to_owned(),
+            user: user.map(str::to_owned),
+        };
+        assert_eq!(
+            offered(&login("db01.example.com", Some("root")), &entries),
+            ["vault:db-root"]
+        );
+        assert_eq!(
+            offered(&login("db01.example.com", Some("app")), &entries),
+            ["vault:db-app"]
+        );
+        // No user asked for: every entry of the host.
+        assert_eq!(
+            offered(&login("db01.example.com", None), &entries),
+            ["vault:db-root", "vault:db-app"]
+        );
+        assert_eq!(
+            offered(&login("web01", Some("deploy")), &entries),
+            ["vault:web"]
+        );
+        assert!(offered(&login("web01", Some("root")), &entries).is_empty());
+        // A phrase names no host; another host gets nothing.
+        assert!(offered(&login("backup", None), &entries).is_empty());
+        assert!(offered(&login("db02.example.com", Some("root")), &entries).is_empty());
+        assert_eq!(
+            offered(&Target::Key("/home/ops/.ssh/id_ed25519".into()), &entries),
+            ["vault:key"]
+        );
+        assert!(offered(&Target::Key("/home/ops/.ssh/other".into()), &entries).is_empty());
+    }
+
+    #[test]
+    fn references_name_their_host() {
+        assert_eq!(
+            reference_target("admin@db.example.com"),
+            Some((Some("admin"), "db.example.com"))
+        );
+        assert_eq!(
+            reference_target("ssh://root@[2001:db8::1]:22/x"),
+            Some((Some("root"), "2001:db8::1"))
+        );
+        assert_eq!(reference_target("2001:db8::1"), Some((None, "2001:db8::1")));
+        assert_eq!(reference_target("web01:2222"), Some((None, "web01")));
+        assert_eq!(reference_target("backup job"), None);
+        assert_eq!(reference_target(""), None);
+        assert_eq!(reference_target("bad;host"), None);
+        assert_eq!(reference_target("-oProxyCommand=x"), None);
     }
 }

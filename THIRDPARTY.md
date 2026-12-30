@@ -31,6 +31,7 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | allocator-api2 | 0.2.22 | MIT OR Apache-2.0 |
 | anyhow | 1.0.105 | MIT OR Apache-2.0 |
 | arbitrary | 1.5.0 | MIT OR Apache-2.0 |
+| argon2 | 0.5.3 | MIT OR Apache-2.0 |
 | arrayref | 0.3.9 | BSD-2-Clause |
 | arrayvec | 0.7.9 | MIT OR Apache-2.0 |
 | as-raw-xcb-connection | 1.0.1 | MIT OR Apache-2.0 |
@@ -41,6 +42,7 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | aws-lc-sys | 0.48.0 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) |
 | base64 | 0.22.1 | MIT OR Apache-2.0 |
 | base64 | 0.23.1 | MIT OR Apache-2.0 |
+| base64ct | 1.8.3 | Apache-2.0 OR MIT |
 | bit-set | 0.8.0 | Apache-2.0 OR MIT |
 | bit-vec | 0.8.0 | Apache-2.0 OR MIT |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 |
@@ -253,6 +255,7 @@ The logo (`assets/logo`) contains the "Patina" wordmark in Space Grotesk SemiBol
 | owned_ttf_parser | 0.25.3 | Apache-2.0 |
 | parking_lot | 0.12.5 | MIT OR Apache-2.0 |
 | parking_lot_core | 0.9.12 | MIT OR Apache-2.0 |
+| password-hash | 0.5.0 | MIT OR Apache-2.0 |
 | patina-link | 2.2.0 | GPL-3.0-or-later |
 | patina-relay | 2.2.0 | GPL-3.0-or-later |
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 |

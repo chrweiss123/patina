@@ -50,6 +50,7 @@ mod patina {
     pub mod case_card;
     pub mod changelog;
     pub mod cleantext;
+    pub mod cliphistory;
     pub mod clock;
     pub mod colors;
     pub mod compare;
@@ -169,6 +170,24 @@ mod patina {
     pub mod schemes;
     pub mod search;
     pub mod search_index;
+    // The KDBX reader and the providers that need no keyring (`secret_service` is left out
+    // under `cfg(fuzzing)`: it needs the D-Bus keyring).
+    pub mod secret_providers;
+    // Of the password managers' wiring only what the Secrets page and the config use: the
+    // remembered KeePass files, the names for scripts and the page's sections (the rest needs
+    // `main.rs` and the keyring).
+    pub mod secret_sources {
+        pub mod files;
+        pub mod name;
+        pub mod page;
+        pub use files::{KdbxFile, MAX_FILES};
+        pub use name::{SecretRef, SourceKind, MAX_REF};
+    }
+    // The vault (without the screen lock's D-Bus listener under `cfg(fuzzing)`), its settings
+    // page and a stand-in for its application side (`secrets_app.rs` needs `main.rs`).
+    pub mod secrets;
+    #[path = "../fuzz/src/secrets_app_stub.rs"]
+    pub mod secrets_app;
     pub mod selection_text;
     pub mod semsearch;
     pub mod serial;
@@ -192,6 +211,7 @@ mod patina {
     pub mod settings_profiles;
     pub mod settings_rules;
     pub mod settings_search;
+    pub mod settings_secrets;
     pub mod settings_selections;
     pub mod settings_snippets;
     pub mod settings_tools;
@@ -251,6 +271,7 @@ mod files;
 mod images;
 mod input;
 mod ioc_lists;
+mod kdbx_files;
 mod keyboard;
 mod library_files;
 mod link;
@@ -274,6 +295,7 @@ mod team;
 mod times;
 mod tmux;
 mod tunnel_files;
+mod vault_files;
 mod wireguard;
 mod workspace_file;
 
@@ -292,6 +314,7 @@ pub use files::{
 pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};
 pub use ioc_lists::ioc_list;
+pub use kdbx_files::kdbx;
 pub use keyboard::kitty_keys;
 pub use library_files::{host_info, library_conflict, library_manifest};
 pub use link::{link_handshake, link_pairing, link_protocol};
@@ -318,5 +341,6 @@ pub use team::{team_entry, team_wire};
 pub use times::{timestamp, tzif};
 pub use tmux::tmux_control;
 pub use tunnel_files::tunnels_toml;
+pub use vault_files::vault;
 pub use wireguard::wireguard_conf;
 pub use workspace_file::workspace_file;

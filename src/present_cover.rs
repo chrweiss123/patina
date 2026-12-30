@@ -360,6 +360,11 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             });
             single(true)
         }
+        // The approval card asking (0) and asking for the vault password first (1).
+        Modal::SecretAccess => (variant < 2).then(|| {
+            crate::secret_access::tests::show_card(app, SAMPLE, variant == 1);
+            true
+        }),
         Modal::SnippetScope => {
             app.w.snippet_scope_confirm = Some(snippet_scope::Pending {
                 name: "connect alice".into(),
@@ -424,6 +429,33 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             let finished = app.focused().session.take_finished();
             let block = finished.last().expect("a block").block.id;
             let _ = app.open_table(BlockRef { pane, block });
+            single(true)
+        }
+        Modal::SecretCard => {
+            use crate::secrets::{Approval, NewEntry, SecondFactor, SecretName, SecretValue};
+            let dir = crate::test_dir::TempDir::new();
+            let path = dir.join("vault");
+            let password = SecretValue::new(b"correct horse battery");
+            let vault = crate::secrets::Vault::create(&path, &password, SecondFactor::None)
+                .expect("a vault");
+            app.secrets = crate::secrets::Secrets::new(Some(path));
+            app.secrets.opened(vault);
+            let entry = NewEntry {
+                value: SecretValue::new(b"token=hunter2"),
+                user: Some("alice".into()),
+                note: SAMPLE.into(),
+                approval: Approval::Confirm,
+                used_in: vec![
+                    "bob@example.org".into(),
+                    "10.20.30.40".into(),
+                    "bastion".into(),
+                ],
+            };
+            let name = SecretName::new("db-prod-7.example.net").expect("a name");
+            app.secrets.vault_mut().unwrap().put(name, entry).unwrap();
+            let _ = app.run_command(crate::palette_entries::Command::Secrets(
+                crate::secrets_app::Cmd::Show("db-prod-7.example.net".into()),
+            ));
             single(true)
         }
         Modal::OutDiff => {

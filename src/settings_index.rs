@@ -174,7 +174,7 @@ impl Entry {
 
 use Category::{
     Ai, Appearance, Extras, General, Hosts, Keys, Layouts, Library, Meter, Plugins, Policy,
-    Privacy, Profiles, Remote, Rules, Snippets, System, Terminal, Transfer, Tunnels, Vpn,
+    Privacy, Profiles, Remote, Rules, Secrets, Snippets, System, Terminal, Transfer, Tunnels, Vpn,
 };
 
 const IMAGES: &str = "Show images in the terminal (kitty graphics, Sixel)";
@@ -793,6 +793,21 @@ pub const ENTRIES: &[Entry] = &[
     .needs(Feature::AiProvider),
     part(Privacy, "Redaction").needs(Feature::AiProvider),
     row(Privacy, Some("Redaction"), "Redact before sending").needs(Feature::AiProvider),
+    // Secrets
+    whole(Secrets).keywords(&[
+        "vault",
+        "tresor",
+        "password",
+        "passwort",
+        "token",
+        "yubikey",
+        "fido2",
+        "geheimnis",
+    ]),
+    part(Secrets, "Create a vault"),
+    row(Secrets, Some("Create a vault"), "Vault password"),
+    row(Secrets, Some("Create a vault"), "Repeat the password"),
+    row(Secrets, Some("Create a vault"), "Security key").keywords(&["yubikey", "fido2"]),
     // Policy
     whole(Policy).keywords(&["administrator", "admin", "richtlinie"]),
     // System

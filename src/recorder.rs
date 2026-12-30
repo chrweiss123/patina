@@ -1311,6 +1311,23 @@ fn write_loop(
     out.get_mut().sync()
 }
 
+/// The values of the unlocked vault in a record replaced before it is written (see
+/// `secrets::mask`; a value split over a line and its `More` record is not found).
+fn without_vault_values(record: &mut Record) {
+    match record {
+        Record::Command { text, .. }
+        | Record::Output { text, .. }
+        | Record::More { text, .. }
+        | Record::Note { text, .. } => {
+            crate::secrets::mask::redact_in_place(text);
+        }
+        Record::Context { value, .. } => {
+            crate::secrets::mask::redact_in_place(value);
+        }
+        Record::End { .. } => {}
+    }
+}
+
 /// Writes the records waiting in `records` (and empties it); `text` is a reused buffer.
 fn write_records(
     out: &mut impl Write,
@@ -1320,7 +1337,8 @@ fn write_records(
     if records.is_empty() {
         return Ok(());
     }
-    for record in records.drain(..) {
+    for mut record in records.drain(..) {
+        without_vault_values(&mut record);
         format::write_record(&record, text);
     }
     out.write_all(text.as_bytes())?;
@@ -2188,6 +2206,40 @@ mod tests {
         // Unarmed it keeps nothing.
         feed(&slot, b"later");
         assert_eq!(slot.capture.take(2), None);
+    }
+
+    #[test]
+    fn values_of_the_unlocked_vault_are_replaced_before_records_are_written() {
+        crate::secrets::mask::tests::publish_values(&["Pl4ntain-77", "ab"]);
+        let mut records = vec![
+            Record::Command {
+                at: 1,
+                text: "mysql -pPl4ntain-77".into(),
+            },
+            Record::Output {
+                at: 2,
+                text: "echo Pl4ntain-77 ab".into(),
+            },
+            Record::Context {
+                at: 3,
+                key: format::ContextKey::User,
+                value: "Pl4ntain-77".into(),
+            },
+        ];
+        let mut out = Vec::new();
+        let mut text = String::new();
+        write_records(&mut out, &mut records, &mut text).unwrap();
+        crate::secrets::mask::publish(None);
+        let written = String::from_utf8(out).unwrap();
+        assert!(!written.contains("Pl4ntain"), "{written}");
+        assert_eq!(
+            records_of(&written),
+            [
+                "$ mysql -p[SECRET]",
+                "| echo [SECRET] ab",
+                "@ user [SECRET]"
+            ]
+        );
     }
 
     #[test]

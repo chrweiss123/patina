@@ -75,6 +75,8 @@ pub enum Kind {
     Clipboard,
     /// A coding agent running in a pane (see `agents_app.rs`).
     Agent,
+    /// A secret of the unlocked vault; only listed by "Secret details…" (see `secrets_app.rs`).
+    Secret,
 }
 
 impl Kind {
@@ -95,6 +97,7 @@ impl Kind {
             Kind::Settings => Some(tr("Settings")),
             Kind::HostList => Some(tr("Host list")),
             Kind::Agent => Some(tr("Coding agent")),
+            Kind::Secret => Some(tr("Secret")),
             Kind::Info | Kind::Shortcut | Kind::Clipboard => None,
         }
     }
@@ -116,6 +119,7 @@ impl Kind {
             Kind::Settings => Some("Settings"),
             Kind::HostList => Some("Host list"),
             Kind::Agent => Some("Coding agent"),
+            Kind::Secret => Some("Secret"),
             Kind::Info | Kind::Shortcut | Kind::Clipboard => None,
         }
     }
@@ -146,6 +150,8 @@ pub enum Command {
     PickClip(u64),
     /// Forget every entry of the clipboard history.
     ClearClips,
+    /// "Secret details…" and the secret card (see `secrets_app.rs`).
+    Secrets(crate::secrets_app::Cmd),
     /// The settings dialog on one page.
     SettingsPage(Category),
     /// The kept shells of a paired device (on the "Remote access" page).
@@ -672,6 +678,11 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
             Command::AiDocs,
         ),
         ("ai:agent", "AI agent", Command::AiAgent),
+        (
+            "secrets:show",
+            "Secret details…",
+            Command::Secrets(crate::secrets_app::Cmd::List),
+        ),
         (
             "search:open",
             "Semantic search…",

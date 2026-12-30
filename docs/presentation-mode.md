@@ -31,6 +31,10 @@ Settings → Security & privacy → Privacy → Presentation mode. By default ev
 | E-mail addresses | `name@domain.tld` |
 | Own patterns | the own patterns of the evidence log (Settings → Terminal → Evidence log), regular expressions, at most 16 |
 
+While the [vault](secrets.md#masking-of-values) is unlocked, every exact occurrence of one of
+its values is masked too, whatever is ticked (values shorter than 4 characters are not looked
+for), and the users and hosts of its entries count as known names.
+
 The detection is the same as the redaction of the [evidence log](evidence-log.md). Patterns
 that cannot be used (look-around, backreferences) are skipped and named in a notice. A line
 that takes too long to search is masked whole.

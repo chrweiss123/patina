@@ -1807,6 +1807,151 @@ people's. The steps are in
 - **XChaCha subkey.** libcrux's XChaCha20-Poly1305 does not wipe the HChaCha
   subkey it derives on the stack (a library limitation).
 
+## Patina Secrets: the vault (2.4)
+
+The [vault](docs/secrets.md) is one file, `secrets/vault` in the data folder
+([format](docs/formats.md#secrets-vault)), that holds named secrets.
+
+**Threat model.** The vault protects its content against someone who gets the
+file (a stolen disk or backup, another account that can read it) and against
+changes to the file. It does not protect against code running as you while the
+vault is unlocked: such code can read Patina's memory like any other secret
+store's. It does not hide that a vault exists, nor its rough size.
+
+**How it is protected.**
+
+- The key (256 bits) is HKDF-SHA-512 over Argon2id (RFC 9106, version 0x13) of
+  the password with a 32-byte salt from the kernel (`getrandom`), and, with a
+  security key, its FIDO2 `hmac-secret` answer (both are needed). Argon2id runs
+  with 512 MiB, 3 passes and 4 lanes (0.61 s measured on the reference laptop,
+  an Intel i7-1365U); never below 256 MiB and 3 passes. The parameters are in
+  the header: a vault with weaker ones than the current target is encrypted
+  again on unlock, and a header below the minimum or above 4 GiB, 16 passes or
+  16 lanes is refused before any key work (no unbounded allocation from a file).
+  The Argon2 memory is reserved without aborting and wiped after use.
+- XChaCha20-Poly1305 (RustCrypto `chacha20poly1305`) with a fresh 192-bit
+  random nonce from the kernel for every write; the whole header is the
+  associated data, so no field can be changed or swapped. The ciphertext
+  length must match the file exactly. A wrong password, a wrong security key
+  and any changed byte after the magic line give one and the same error. The
+  plaintext is padded to 1 KiB and checked strictly after decryption (sorted,
+  unique names, limits, zero padding).
+- The security key is driven through the libfido2 command line tools
+  (`fido2-token`, `fido2-cred`, `fido2-assert`) by absolute path, with
+  arguments only, an empty environment, no controlling terminal, a time limit
+  and an output cap. Patina does not trust their answer: the echoed challenge
+  and relying party (`patina:secrets`), the relying party hash and the
+  user-presence flag in the authenticator data, and the ES256 signature over
+  authenticator data and a fresh random challenge are checked against the
+  credential's public key from the authenticated header. The same check makes
+  the fresh touch of the "confirm and touch" level.
+- Key, password and every decrypted value live in buffers with pages of their
+  own: `mlock`ed (a failure, such as the limit of locked memory, is logged
+  once and not fatal), `MADV_DONTDUMP`, `MADV_WIPEONFORK`, wiped on drop. No
+  type of the vault prints a value (`Debug` hides it), and no log line or error
+  message contains one.
+- The vault locks after the idle time (`[secrets] lock_after_minutes`, measured
+  on `CLOCK_BOOTTIME`, so sleep counts) and on a screen lock (logind `Lock`,
+  `ScreenSaver.ActiveChanged`, seen within 5 s); locking drops and wipes the key
+  and all values. A screen lock while an unlock is still running keeps the
+  vault locked.
+- The file is read without following a link or waiting on a FIFO, with a
+  16 MiB limit, and written atomically (folder 700, file 600, flushed, then the
+  folder flushed). Writers take turns through a lock file (`vault.lock`), so
+  two Patinas writing at once never lose a change.
+
+**Accepted limits.**
+
+- The password is used as typed (no Unicode normalisation): type it the same
+  way on every keyboard layout.
+- The text fields of the GUI that take a password or a value hold their own
+  copy until they are cleared; the vault wipes only its own buffers.
+- When the limit of locked memory is reached, further buffers are used
+  unlocked (and may be swapped); they are still wiped.
+- `aws-lc-rs`' HKDF does not promise to wipe its intermediate key, and the
+  `chacha20poly1305` crate wipes its key copy only when its cipher is dropped
+  (right after each use).
+- The touch check verifies a signature from the credential set up for the
+  vault; it cannot tell a real key from a program that holds that credential's
+  private key (a hardware key never gives it out).
+
+## Patina Secrets: scripts (2.4)
+
+`patina secret get` and `patina run` ask the running Patina for secrets
+([Secrets](docs/secrets.md#scripts)).
+
+**Threat model.** Script access protects the values against programs that
+should not have them, through the user's approval; the requesting program is
+of the user's own account. It does not protect against code running as the user
+that waits for an approved value (for example by reading a started program's
+environment) or that is approved by mistake.
+
+**How it is protected.**
+
+- The socket `$XDG_RUNTIME_DIR/patina/secrets.sock` exists only in a private
+  runtime folder of the user (folder 700, socket 600, never a fallback to
+  `/tmp`); the client refuses a folder or socket that is not the user's or has
+  wider modes, and both ends check the other's user id with `SO_PEERCRED`
+  (another user, root included, is refused before anything is read).
+- One request per connection, in a framed, versioned format with exact size
+  checks before any allocation (at most 16 names; values at most 64 KiB); the
+  request must arrive within 2 s and the answer is written within 5 s; at most
+  8 connections are served at once and 4 requests wait for the user, more are
+  answered "busy" without being read. Every wait ends (60 s for an answer,
+  120 s for an unlock, 45 s for a touch, 170 s in all) with a denial.
+- The level is the stricter of `[secrets] script_access` (default confirm, an
+  unknown value falls back to confirm) and the secret's own. Nothing is answered
+  from a locked vault; "blocked" is denied without a card. The card's "Allow
+  once" is armed only 1 s after the card asks, again after a window of Patina
+  gets the focus and again after Tab moves to it, so neither a key press (also
+  Tab and Space typed in one go) nor the click meant for something else
+  approves; Enter, Escape and a click beside the card deny. "Confirm and touch"
+  needs a fresh verified touch of the vault's security key.
+- Values travel only in the answer to an approved request, straight from the
+  vault's locked buffers to the socket; the client keeps them in buffers that
+  are wiped and writes `secret get` output unbuffered. `run` passes values as
+  environment variables of a program started directly by `exec` (argv only, no
+  shell); it starts nothing unless every value came.
+- Every request is logged without values (time, decision, level, names,
+  process id, program and parent program) in `secrets-access.log` in the state
+  folder (600, three files of 256 KiB, never through a link); busy refusals
+  at most once a second.
+- Entries of password managers (`keyring:…`, `kdbx:…`, `bw:…`) are found only
+  among the names the Secrets page listed for a source that is unlocked; a
+  script can neither list nor unlock a source. Such an entry has no level of its
+  own and needs at least "confirm" whatever `script_access` says (the broker
+  enforces it). Its value is read on a thread after the approval, from the
+  password manager, into locked memory. When the vault locks, every KeePass
+  file forgets its key and a Bitwarden session Patina opened is ended (`bw
+  lock`), decided by what Patina did, not by the last listing; an unlock that
+  ends after the lock is undone. While the vault is locked, `script_access`
+  can be made stricter on the page, never looser.
+
+**Accepted limits.**
+
+- The program, command line and folder shown and logged come from `/proc` and
+  are informative only: any program of the user can name itself anything, and
+  a process id can be reused.
+- A value put into a program's environment can be read by other processes of
+  the user (`/proc/<pid>/environ`) while that program runs, and is inherited by
+  the programs it starts.
+- Programs of the user learn whether a secret name exists while the vault is
+  unlocked (a missing name is answered at once), and can show approval cards
+  (at most four at a time) and unlock prompts. The same holds for entry names
+  of unlocked password managers ("locked" or "not found" is answered at once).
+- Entry names are looked up in the list as last read (when the vault opens,
+  when the source is unlocked, on Refresh): an entry renamed or added since
+  then is found after the next listing. The system keyring is usually unlocked
+  at login; its items were readable by every program of the user before, so
+  Patina adds the card in front, not a new way in. A keyring collection
+  unlocked from the page stays unlocked when the vault locks (the keyring's
+  own rules lock it).
+- Approvals go by name: an approved entry name is looked up again when the
+  value is read, so an entry renamed in that moment can answer for the name.
+  A read approved just before the vault locks may still be delivered. The
+  access log joins the names of one request with commas, and entry names may
+  contain commas.
+
 ## Other protections
 
 See also the [Security](docs/security.md) page of the documentation.
