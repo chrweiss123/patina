@@ -730,28 +730,17 @@ impl Window {
             return Err(LayoutError::NoSuchView(view.clone()));
         }
         let pi = self.page_index(page)?;
-        let mut leaf = self.new_leaf(kind);
-        // `new_leaf` already counted the id; undo it if the checks refuse.
-        let undo = leaf.id.0;
-        let result = (|| {
-            check_leaf(&leaf)?;
-            let depth = self.pages[pi].root.depth();
-            if depth + 1 > MAX_DEPTH {
-                return Err(LayoutError::TooDeep);
-            }
-            if self.node_count() + 2 > MAX_NODES {
-                return Err(LayoutError::TooMany("nodes"));
-            }
-            Ok(())
-        })();
-        if let Err(e) = result {
-            if self.next_pane == undo + 1 {
-                self.next_pane = undo;
-            }
-            return Err(e);
+        if !valid_id(kind.as_str()) {
+            return Err(LayoutError::BadId(kind.0));
         }
+        if self.pages[pi].root.depth() + 1 > MAX_DEPTH {
+            return Err(LayoutError::TooDeep);
+        }
+        if self.node_count() + 2 > MAX_NODES {
+            return Err(LayoutError::TooMany("nodes"));
+        }
+        let leaf = self.new_leaf(kind);
         let id = leaf.id;
-        leaf.state = serde_json::Value::Null;
         self.undock_view(view);
         let p = &mut self.pages[pi];
         let target_path = if edge == Edge::Into {

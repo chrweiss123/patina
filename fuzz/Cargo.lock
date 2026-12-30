@@ -2800,6 +2800,7 @@ dependencies = [
  "memchr",
  "minisign-verify",
  "patina-docks",
+ "patina-layout",
  "patina-link",
  "patina-relay",
  "patina-when",

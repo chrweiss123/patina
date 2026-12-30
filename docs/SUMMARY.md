@@ -113,6 +113,7 @@
 - [Architecture of 3.0](architecture-3.md)
 - [Modules and dock points](modules.md)
 - [Rights of 3.0](rights.md)
+- [The layout tree](layout-tree.md)
 
 # Help
 
