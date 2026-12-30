@@ -155,8 +155,9 @@ fn the_plugin_session_and_widths_files_of_2_4_are_read_as_before() {
 
     let file = state.join("session.json");
     let old = fs::read(&file).unwrap();
-    let snapshot = crate::session_state::load(&file).expect("the session is read");
-    crate::session_state::save(&file, &snapshot).unwrap();
+    // 3.0 keeps tabs as layout pages (session.json version 2): the 2.x file is not read, and
+    // loading it changes nothing on disk.
+    assert!(crate::session_state::load(&file).is_none());
     assert_eq!(fs::read(&file).unwrap(), old);
 
     let widths = crate::plugin_sidebar_width::Store::open(Some(state.join("sidebar-widths.json")));
