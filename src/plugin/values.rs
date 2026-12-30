@@ -151,7 +151,12 @@ impl Values {
     /// declare.
     pub fn get(&self, key: &str) -> Option<SettingValue> {
         let item = *items(&self.manifest).get(key)?;
-        Some(self.set.get(key).cloned().unwrap_or_else(|| item.default.clone()))
+        Some(
+            self.set
+                .get(key)
+                .cloned()
+                .unwrap_or_else(|| item.default.clone()),
+        )
     }
 
     /// Sets a value (checked); `Ok(true)` when it changed.

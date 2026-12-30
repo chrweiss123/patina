@@ -114,7 +114,10 @@ fn a_family_covers_its_kinds() {
         gate.check(&id(), &right("events.block.finished"), None),
         Gate::Allow
     );
-    assert_eq!(gate.check(&id(), &right("events.custom"), None), Gate::Allow);
+    assert_eq!(
+        gate.check(&id(), &right("events.custom"), None),
+        Gate::Allow
+    );
     assert!(matches!(
         gate.check(&id(), &right("events.cwd.changed"), None),
         Gate::Deny(_)
@@ -158,10 +161,7 @@ fn the_engine_can_ask_or_refuse_after_the_consent() {
         .lock()
         .unwrap()
         .insert("net.token".to_owned(), Gate::Deny("policy".to_owned()));
-    assert_eq!(
-        gate.check(&id(), &right("pane.send"), Some("3")),
-        Gate::Ask
-    );
+    assert_eq!(gate.check(&id(), &right("pane.send"), Some("3")), Gate::Ask);
     assert_eq!(
         gate.check(&id(), &right("secrets.use"), Some("token")),
         Gate::Deny("policy".to_owned())
@@ -238,7 +238,10 @@ mod with_the_real_engine {
         crate::policy::set_policy_for_test(Policy::unrestricted());
         let (gate, plugin) = real();
         gate.set(&plugin, consent(&["pane.send"]));
-        assert_eq!(gate.check(&plugin, &right("pane.send"), Some("1")), Gate::Ask);
+        assert_eq!(
+            gate.check(&plugin, &right("pane.send"), Some("1")),
+            Gate::Ask
+        );
         assert!(rights_app::asking());
     }
 }

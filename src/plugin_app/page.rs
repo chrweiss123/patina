@@ -70,7 +70,10 @@ impl App {
 
     fn plugin_inspect(&mut self, file: PathBuf) -> Task<Message> {
         let Some(dir) = self.plugins.data_dir.clone() else {
-            self.plugin_say(tr("Plugins cannot be installed: there is no data folder.").to_owned(), true);
+            self.plugin_say(
+                tr("Plugins cannot be installed: there is no data folder.").to_owned(),
+                true,
+            );
             return Task::none();
         };
         Task::perform(
@@ -80,7 +83,11 @@ impl App {
                     .map(Box::new)
                     .map_err(|e| e.to_string())
             }),
-            |result| page(Msg::Inspected(result.unwrap_or_else(|e| Err(e.to_string())))),
+            |result| {
+                page(Msg::Inspected(
+                    result.unwrap_or_else(|e| Err(e.to_string())),
+                ))
+            },
         )
     }
 
@@ -108,10 +115,7 @@ impl App {
                 if let Some(dialog) = &mut self.settings_dialog {
                     dialog.plugins.close_review();
                 }
-                self.plugin_say(
-                    fill(tr("Installed “{plugin}”."), &[("plugin", &id)]),
-                    false,
-                );
+                self.plugin_say(fill(tr("Installed “{plugin}”."), &[("plugin", &id)]), false);
                 self.plugin_relist()
             }
             Msg::Installed(Err(reason)) => {
@@ -158,11 +162,22 @@ impl App {
                 };
                 Task::perform(
                     crate::updater::blocking(move || {
-                        install::commit(&review, Some(&granted), Some(&targets), accept, &dir, now())
-                            .map(|installed| installed.id().to_owned())
-                            .map_err(|e| e.to_string())
+                        install::commit(
+                            &review,
+                            Some(&granted),
+                            Some(&targets),
+                            accept,
+                            &dir,
+                            now(),
+                        )
+                        .map(|installed| installed.id().to_owned())
+                        .map_err(|e| e.to_string())
                     }),
-                    |result| page(Msg::Installed(result.unwrap_or_else(|e| Err(e.to_string())))),
+                    |result| {
+                        page(Msg::Installed(
+                            result.unwrap_or_else(|e| Err(e.to_string())),
+                        ))
+                    },
                 )
             }
             Request::SetEnabled(id, on) => Task::perform(
@@ -283,7 +298,12 @@ impl App {
         if on {
             self.plugin_start_enabled()
         } else {
-            let ids: Vec<String> = self.plugins.list.iter().map(|p| p.id().to_owned()).collect();
+            let ids: Vec<String> = self
+                .plugins
+                .list
+                .iter()
+                .map(|p| p.id().to_owned())
+                .collect();
             for id in ids {
                 self.plugins.stop(&id);
             }

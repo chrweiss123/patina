@@ -115,7 +115,8 @@ impl App {
             .iter()
             .filter_map(|v| {
                 let plugin = v.owner.as_str().strip_prefix("plugin.")?;
-                let local = super::convert::local(&PluginId(plugin.to_owned()), v.value.id.as_str())?;
+                let local =
+                    super::convert::local(&PluginId(plugin.to_owned()), v.value.id.as_str())?;
                 Some((plugin.to_owned(), local.to_owned()))
             })
             .collect();
@@ -251,24 +252,38 @@ impl App {
             .into_iter()
             .filter_map(|owned| {
                 let plugin = owned.owner.as_str().strip_prefix("plugin.")?;
-                if self.settings.meter.hidden_plugins.iter().any(|h| h == plugin) {
+                if self
+                    .settings
+                    .meter
+                    .hidden_plugins
+                    .iter()
+                    .any(|h| h == plugin)
+                {
                     return None;
                 }
                 let id = PluginId(plugin.to_owned());
                 let item = &owned.value;
                 let (text, kind, command) = match &item.content {
-                    ItemContent::Text(t) => (self.plugins.text(plugin, t.as_str()), PillKind::Neutral, None),
-                    ItemContent::Badge { text, color } => {
-                        (self.plugins.text(plugin, text.as_str()), pill_kind(color), None)
-                    }
+                    ItemContent::Text(t) => (
+                        self.plugins.text(plugin, t.as_str()),
+                        PillKind::Neutral,
+                        None,
+                    ),
+                    ItemContent::Badge { text, color } => (
+                        self.plugins.text(plugin, text.as_str()),
+                        pill_kind(color),
+                        None,
+                    ),
                     ItemContent::Button { label, command } => (
                         self.plugins.text(plugin, label.as_str()),
                         PillKind::Neutral,
                         super::convert::local(&id, command.as_str()).map(str::to_owned),
                     ),
-                    ItemContent::Counter { label, .. } => {
-                        (self.plugins.text(plugin, label.as_str()), PillKind::Neutral, None)
-                    }
+                    ItemContent::Counter { label, .. } => (
+                        self.plugins.text(plugin, label.as_str()),
+                        PillKind::Neutral,
+                        None,
+                    ),
                     ItemContent::View(view) => {
                         let local = super::convert::local(&id, view.as_str())?;
                         let state = self.plugins.trees.get(&TreeKey::item(plugin, local))?;
@@ -321,11 +336,12 @@ impl App {
         pane: crate::PaneId,
         state: &mut crate::menu::State,
     ) {
-        let entries = if state.block_only || self.pane_by_id(pane).is_none_or(|p| p.is_content_only()) {
-            Vec::new()
-        } else {
-            self.plugin_menu_entries(state.can_copy)
-        };
+        let entries =
+            if state.block_only || self.pane_by_id(pane).is_none_or(|p| p.is_content_only()) {
+                Vec::new()
+            } else {
+                self.plugin_menu_entries(state.can_copy)
+            };
         state.plugin_entries = entries.len() as u8;
         self.w.menu_plugins = entries;
     }
@@ -343,7 +359,8 @@ impl App {
             .filter(|m| m.value.applies.eval(&ctx))
             .filter_map(|m| {
                 let plugin = m.owner.as_str().strip_prefix("plugin.")?;
-                let command = super::convert::local(&PluginId(plugin.to_owned()), m.value.command.as_str())?;
+                let command =
+                    super::convert::local(&PluginId(plugin.to_owned()), m.value.command.as_str())?;
                 Some(MenuEntry {
                     plugin: plugin.to_owned(),
                     command: command.to_owned(),

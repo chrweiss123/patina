@@ -40,9 +40,9 @@ use crate::rights_gate::{AppGate, Consented, Engine, RightsApp};
 mod api;
 mod app;
 mod convert;
+pub(crate) mod page;
 mod panes;
 mod send;
-pub(crate) mod page;
 pub(crate) mod view;
 pub use panes::PaneOpen;
 
@@ -254,6 +254,8 @@ pub struct Plugins {
     /// Typed text of an input waits for its pause: the newest event of a tree.
     pub pending_input: BTreeMap<TreeKey, (u64, wit::UiEvent)>,
     pub input_seq: u64,
+    /// What the panes looked like at the last look (see `App::plugin_poll_events`).
+    pub seen: Option<Seen>,
     /// Events for one plugin only (the user's rules hand them over), delivered on the next tick.
     direct: Vec<(PluginId, wit::Event)>,
     /// How much a plugin may type into panes, by plugin.
@@ -297,6 +299,7 @@ impl Plugins {
             listing: false,
             pending_input: BTreeMap::new(),
             input_seq: 0,
+            seen: None,
             direct: Vec::new(),
             sends: BTreeMap::new(),
         }
@@ -512,9 +515,11 @@ impl Plugins {
                     needs: Vec::new(),
                     kind: ModuleKind::Plugin,
                 });
-                let switched = added
-                    .map_err(|e| e.to_string())
-                    .and_then(|()| self.registry.set_enabled(&module, true).map_err(|e| e.to_string()));
+                let switched = added.map_err(|e| e.to_string()).and_then(|()| {
+                    self.registry
+                        .set_enabled(&module, true)
+                        .map_err(|e| e.to_string())
+                });
                 let _ = manifest;
                 match switched {
                     Ok(_) => {
@@ -595,6 +600,11 @@ impl Plugins {
         let _ = self.bus.subscribe(who, Filter::kinds(set.iter().copied()));
     }
 
+    /// Whether any plugin listens to events.
+    pub fn listening(&self) -> bool {
+        self.bus.subscriptions() > 0
+    }
+
     pub fn publish(&mut self, event: Event) {
         if self.bus.subscriptions() > 0 {
             self.bus.publish(event);
@@ -620,7 +630,12 @@ impl Plugins {
     }
 
     /// An event for one plugin: only when it runs and the user allowed it events of this kind.
-    pub fn deliver(&mut self, plugin: &str, kind: patina_events::EventKind, event: wit::Event) -> bool {
+    pub fn deliver(
+        &mut self,
+        plugin: &str,
+        kind: patina_events::EventKind,
+        event: wit::Event,
+    ) -> bool {
         let id = PluginId(plugin.to_owned());
         let runs = self.find(plugin).is_some_and(|p| p.running());
         if !runs || !self.gate.granted(&id, &kind.right_name()) {
@@ -653,9 +668,9 @@ impl Plugins {
 
     /// The limit of text a plugin may type: 10 sends a minute.
     pub fn send_limit(&mut self, plugin: &str) -> &mut crate::ratelimit::RateLimit {
-        self.sends.entry(plugin.to_owned()).or_insert_with(|| {
-            crate::ratelimit::RateLimit::new(10, Duration::from_secs(60))
-        })
+        self.sends
+            .entry(plugin.to_owned())
+            .or_insert_with(|| crate::ratelimit::RateLimit::new(10, Duration::from_secs(60)))
     }
 
     pub fn runtime_handle(&self) -> Option<Runtime> {
@@ -687,7 +702,9 @@ impl Plugins {
         }
         if p.failures >= MAX_FAILURES {
             let reason = match result {
-                Err(e) => format!("stopped after {MAX_FAILURES} failed calls in a row; the last: {e}"),
+                Err(e) => {
+                    format!("stopped after {MAX_FAILURES} failed calls in a row; the last: {e}")
+                }
                 Ok(_) => String::new(),
             };
             let id = plugin.0.clone();
@@ -711,6 +728,12 @@ impl Fetcher for NoNet {
 }
 
 impl Deps {
+    /// Tests never reach the keyring or the network.
+    #[cfg(test)]
+    pub fn production() -> Deps {
+        Deps::inert()
+    }
+
     /// Dependencies of a state that never loads anything.
     fn inert() -> Deps {
         Deps {
@@ -879,4 +902,20 @@ pub fn event_to_wit(event: &Event) -> Option<wit::Event> {
 /// `PATINA_NO_PLUGINS=1` asks for the safe mode.
 pub(crate) fn env_safe_mode(value: Option<&str>) -> bool {
     value.is_some_and(|value| value.trim() == "1")
+}
+
+/// What a pane looked like at the last look.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeenPane {
+    pub title: String,
+    pub cwd: Option<String>,
+    /// The host of a pane that runs, if it has one.
+    pub host: Option<String>,
+}
+
+/// The panes of all windows at the last look, and the focused one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    pub panes: BTreeMap<u64, SeenPane>,
+    pub focus: Option<u64>,
 }

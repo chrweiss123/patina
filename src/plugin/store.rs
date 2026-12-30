@@ -321,7 +321,11 @@ impl Store {
         }
         self.with(|entries, _| {
             Ok((
-                entries.keys(prefix).into_iter().map(str::to_owned).collect(),
+                entries
+                    .keys(prefix)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
                 false,
             ))
         })

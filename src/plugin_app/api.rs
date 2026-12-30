@@ -16,7 +16,9 @@ use std::time::{Duration, Instant};
 
 use patina_ids::PluginId;
 use patina_plugin_host::api::HostApi;
-use patina_plugin_host::wit::patina::plugin::net::{Method as WitMethod, Request as NetRequest, Response};
+use patina_plugin_host::wit::patina::plugin::net::{
+    Method as WitMethod, Request as NetRequest, Response,
+};
 use patina_plugin_host::wit::patina::plugin::types::{
     Contributions, Error, ErrorCode, Level, Value,
 };
@@ -258,16 +260,17 @@ impl PluginApi {
             .map(|i| secret::slot(&self.id.0, Some(&i.key)))
     }
 
-    fn ask_ui<T>(
-        &self,
-        make: impl FnOnce(Reply<T>) -> Request,
-    ) -> Result<T, Error> {
+    fn ask_ui<T>(&self, make: impl FnOnce(Reply<T>) -> Request) -> Result<T, Error> {
         let (reply, rx): (Reply<T>, Receiver<Result<T, Error>>) = mpsc::sync_channel(1);
         self.ui
             .send(make(reply))
             .map_err(|_| error(ErrorCode::Unavailable, "the application is closing"))?;
-        rx.recv_timeout(WAIT)
-            .map_err(|_| error(ErrorCode::Unavailable, "the application did not answer in time"))?
+        rx.recv_timeout(WAIT).map_err(|_| {
+            error(
+                ErrorCode::Unavailable,
+                "the application did not answer in time",
+            )
+        })?
     }
 
     fn tell_ui(&self, request: Request) -> Result<(), Error> {
@@ -412,10 +415,7 @@ impl HostApi for PluginApi {
         if logs.len() >= LOG_LINES {
             logs.pop_front();
         }
-        logs.push_back(format!(
-            "{tag}: {}",
-            crate::cleantext::one_line(message)
-        ));
+        logs.push_back(format!("{tag}: {}", crate::cleantext::one_line(message)));
     }
 
     fn fetch(&self, _: &Permit, request: NetRequest) -> Result<Response, Error> {
@@ -634,7 +634,13 @@ impl HostApi for PluginApi {
             .map_err(|m| error(ErrorCode::Invalid, m))
     }
 
-    fn timer_start(&self, _: &Permit, id: &str, interval_ms: u32, repeat: bool) -> Result<(), Error> {
+    fn timer_start(
+        &self,
+        _: &Permit,
+        id: &str,
+        interval_ms: u32,
+        repeat: bool,
+    ) -> Result<(), Error> {
         let every = Duration::from_millis(u64::from(interval_ms));
         lock(&self.timers).insert(
             id.to_owned(),

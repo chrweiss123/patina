@@ -4153,6 +4153,14 @@ impl App {
                     pane,
                     info: info.clone(),
                 });
+                self.plugin_event(patina_events::Event::BlockFinished {
+                    pane: patina_ids::PaneId(pane),
+                    block: info.block.id,
+                    exit: info.exit,
+                    millis: info
+                        .duration
+                        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+                });
                 // A guessed block's end is no report of the shell: the watch of the done
                 // notice reports such commands (no second notice, no desktop notification).
                 if info.block.estimated {

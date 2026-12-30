@@ -111,7 +111,12 @@ impl App {
 
     /// Opens a pane of the pane type `kind` of `plugin` beside the focused pane (`tab`: in a new
     /// tab), with the keyboard, and asks the plugin for its tree.
-    pub(crate) fn open_plugin_pane(&mut self, plugin: &str, kind: &str, tab: bool) -> Task<Message> {
+    pub(crate) fn open_plugin_pane(
+        &mut self,
+        plugin: &str,
+        kind: &str,
+        tab: bool,
+    ) -> Task<Message> {
         if self.plugin_pane_type(plugin, kind).is_none() {
             self.show_toast(fill(
                 tr("Plugin “{plugin}” does not run, or it has no such pane type."),
@@ -138,10 +143,6 @@ impl App {
         }
         self.w.sidebar.focused = false;
         self.w.input_line_focused = false;
-        self.plugin_event(patina_events::Event::PaneOpened {
-            pane: patina_ids::PaneId(id),
-            kind: patina_ids::PaneKind(super::global(&PluginId(plugin.to_owned()), kind)),
-        });
         Task::batch([crate::focus::release_text(), self.plugin_fetch_trees()])
     }
 
@@ -266,33 +267,30 @@ impl App {
         ));
         let key = open.key(id);
         let body: Element<'a, Message> = match self.plugins.trees.get(&key) {
-            Some(state) if !state.is_empty() => {
-                iced::widget::responsive(move |size| {
-                    let view_ctx = ViewCtx::new(
-                        size.width,
-                        size.height,
-                        crate::plugin_app::view::unix_now(),
-                    );
-                    let key = key.clone();
-                    let tree: Element<'_, plugin_ui::UiMsg> = plugin_ui::view(state, &view_ctx);
-                    scrollable(tree.map(move |msg| {
-                        Message::Plugin(Msg::Ui {
-                            key: key.clone(),
-                            msg,
-                        })
-                    }))
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .into()
-                })
+            Some(state) if !state.is_empty() => iced::widget::responsive(move |size| {
+                let view_ctx =
+                    ViewCtx::new(size.width, size.height, crate::plugin_app::view::unix_now());
+                let key = key.clone();
+                let tree: Element<'_, plugin_ui::UiMsg> = plugin_ui::view(state, &view_ctx);
+                scrollable(tree.map(move |msg| {
+                    Message::Plugin(Msg::Ui {
+                        key: key.clone(),
+                        msg,
+                    })
+                }))
+                .width(Length::Fill)
+                .height(Length::Fill)
                 .into()
-            }
-            _ if self.plugin_pane_type(&open.plugin, &open.kind).is_none() => {
-                text(tr("The plugin of this pane does not run. The pane keeps its place."))
-                    .size(dim::font_ui())
-                    .into()
-            }
-            _ => text(tr("Waiting for the plugin…")).size(dim::font_ui()).into(),
+            })
+            .into(),
+            _ if self.plugin_pane_type(&open.plugin, &open.kind).is_none() => text(tr(
+                "The plugin of this pane does not run. The pane keeps its place.",
+            ))
+            .size(dim::font_ui())
+            .into(),
+            _ => text(tr("Waiting for the plugin…"))
+                .size(dim::font_ui())
+                .into(),
         };
         let content = column![header, crate::overlay::divider(), body]
             .spacing(dim::space_s())

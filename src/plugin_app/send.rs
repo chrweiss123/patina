@@ -84,7 +84,10 @@ impl App {
         let targets = self.input_targets(origin);
         // A question in another window may hold some of the targets (a broadcast spans windows).
         if targets.is_empty() || self.held_elsewhere(&targets) {
-            return Err(error(ErrorCode::Unavailable, "the pane cannot take text now"));
+            return Err(error(
+                ErrorCode::Unavailable,
+                "the pane cannot take text now",
+            ));
         }
         // The targets can be in any window: the question names all of them.
         let live = targets

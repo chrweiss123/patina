@@ -127,9 +127,12 @@ impl Consented {
         if self.rights.contains(right) {
             return true;
         }
-        right
-            .strip_prefix("events.")
-            .is_some_and(|kind| self.rights.contains(&format!("events.{}", kind.split('.').next().unwrap_or(kind))))
+        right.strip_prefix("events.").is_some_and(|kind| {
+            self.rights.contains(&format!(
+                "events.{}",
+                kind.split('.').next().unwrap_or(kind)
+            ))
+        })
     }
 
     /// What the engine gets as grants: the right, the resource.

@@ -237,7 +237,11 @@ impl State {
                 if !granted.contains("net.fetch") {
                     targets.clear();
                 }
-                Some(Request::SetConsent { id, granted, targets })
+                Some(Request::SetConsent {
+                    id,
+                    granted,
+                    targets,
+                })
             }
             Msg::Target(id, target, on) => {
                 let row = self.rows.iter().find(|r| r.name == id)?;
@@ -369,7 +373,9 @@ fn review_section<'a>(r: &'a Reviewing) -> Element<'a, Message> {
         muted(crate::plugin::shown(&m.description, 400)),
     ];
     rows.push(match &r.review.trust {
-        Trust::Unsigned { .. } => error_hint(tr("Not signed. Nobody vouches for who made it.").to_owned()),
+        Trust::Unsigned { .. } => {
+            error_hint(tr("Not signed. Nobody vouches for who made it.").to_owned())
+        }
         Trust::NewKey { key } => note_hint(fill(
             tr("Signed with a key not seen before: {key}"),
             &[("key", &short(key))],
@@ -409,16 +415,18 @@ fn review_section<'a>(r: &'a Reviewing) -> Element<'a, Message> {
         }
     }
     if r.review.danger() {
-        rows.push(tick(
-            tr("I trust this plugin"),
-            r.accept,
-            |on| msg(Msg::ReviewAccept(on)),
-        ));
+        rows.push(tick(tr("I trust this plugin"), r.accept, |on| {
+            msg(Msg::ReviewAccept(on))
+        }));
     }
     let can = !r.review.danger() || r.accept;
     rows.push(
         row![
-            button_of(tr("Cancel"), ButtonKind::Secondary, Some(msg(Msg::ReviewCancel))),
+            button_of(
+                tr("Cancel"),
+                ButtonKind::Secondary,
+                Some(msg(Msg::ReviewCancel))
+            ),
             button_of(
                 tr("Install"),
                 ButtonKind::Primary,
@@ -472,11 +480,19 @@ fn plugin_row<'a>(state: &'a State, p: &'a Row) -> Element<'a, Message> {
     let shown = state.open.as_deref() == Some(p.name.as_str());
     let controls = row![
         button_of(
-            if shown { tr("Hide rights") } else { tr("Rights") },
+            if shown {
+                tr("Hide rights")
+            } else {
+                tr("Rights")
+            },
             ButtonKind::Secondary,
             Some(msg(Msg::Details(id.clone()))),
         ),
-        button_of(tr("Remove"), ButtonKind::Danger, Some(msg(Msg::Remove(id.clone())))),
+        button_of(
+            tr("Remove"),
+            ButtonKind::Danger,
+            Some(msg(Msg::Remove(id.clone())))
+        ),
         toggle,
     ]
     .spacing(dim::space_m())
@@ -503,7 +519,10 @@ fn plugin_row<'a>(state: &'a State, p: &'a Row) -> Element<'a, Message> {
             }
         }
         if let Some(key) = &p.key {
-            body = body.push(muted(fill(tr("Signed with the key {key}"), &[("key", &short(key))])));
+            body = body.push(muted(fill(
+                tr("Signed with the key {key}"),
+                &[("key", &short(key))],
+            )));
         } else {
             body = body.push(muted(tr("Not signed.").to_owned()));
         }
@@ -544,7 +563,10 @@ pub(crate) mod tests {
     fn with_rows() -> State {
         let mut state = State::default();
         let mut a = row("alarms");
-        a.asked = vec![("net.fetch".into(), "x".into()), ("store".into(), "y".into())];
+        a.asked = vec![
+            ("net.fetch".into(), "x".into()),
+            ("store".into(), "y".into()),
+        ];
         a.granted = ["net.fetch".to_owned()].into();
         a.targets = vec!["api=example.org".into()];
         a.approved = ["api=example.org".to_owned()].into();
@@ -582,7 +604,11 @@ pub(crate) mod tests {
         let mut state = with_rows();
         state.rows[0].granted.clear();
         assert_eq!(
-            state.update(Msg::Target("alarms".into(), "api=example.org".into(), false)),
+            state.update(Msg::Target(
+                "alarms".into(),
+                "api=example.org".into(),
+                false
+            )),
             None
         );
     }

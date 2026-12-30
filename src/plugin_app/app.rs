@@ -10,9 +10,7 @@ use patina_plugin_host::wit::patina::plugin::types as wit;
 use patina_plugin_host::{Call, CallError, Reply};
 
 use super::api::{error, PaneAnswer, PaneOp, Request};
-use super::{
-    Answer, Deps, Msg, Plugins, State, TreeKey, Why, CALL_WAIT, ITEM_SIZE, TICK,
-};
+use super::{Answer, Deps, Msg, Plugins, State, TreeKey, Why, CALL_WAIT, ITEM_SIZE, TICK};
 use crate::i18n::{fill, tr};
 use crate::plugin::install::Installed;
 use crate::{App, Message};
@@ -88,15 +86,12 @@ impl App {
             return Task::none();
         };
         let id = id.to_owned();
-        Task::perform(
-            crate::updater::blocking(move || job.run()),
-            move |result| {
-                Message::Plugin(Msg::Loaded {
-                    id: id.clone(),
-                    result: result.unwrap_or_else(Err),
-                })
-            },
-        )
+        Task::perform(crate::updater::blocking(move || job.run()), move |result| {
+            Message::Plugin(Msg::Loaded {
+                id: id.clone(),
+                result: result.unwrap_or_else(Err),
+            })
+        })
     }
 
     pub(crate) fn plugin_message(&mut self, message: Msg) -> Task<Message> {
@@ -152,6 +147,7 @@ impl App {
 
     /// What happens every 100 ms: requests of plugins, timers, events.
     fn plugin_tick(&mut self) -> Task<Message> {
+        self.plugin_poll_events();
         let mut tasks = Vec::new();
         for request in self.plugins.take_requests() {
             tasks.push(self.plugin_request_handle(request));
@@ -191,10 +187,13 @@ impl App {
                 (Why::Tree(key), Ok(Reply::Tree(change))) => {
                     let state = self.plugins.trees.entry(key.clone()).or_default();
                     if let Err(problem) = state.apply(change) {
-                        self.plugin_note(&answer.plugin, &fill(
-                            tr("Plugin “{plugin}”: its view was refused: {problem}"),
-                            &[("plugin", &answer.plugin.0), ("problem", &problem)],
-                        ));
+                        self.plugin_note(
+                            &answer.plugin,
+                            &fill(
+                                tr("Plugin “{plugin}”: its view was refused: {problem}"),
+                                &[("plugin", &answer.plugin.0), ("problem", &problem)],
+                            ),
+                        );
                     }
                 }
                 (Why::Command | Why::Ui, Err(CallError::Plugin(e))) => {
@@ -232,7 +231,7 @@ impl App {
     }
 
     /// One request of a plugin, on the UI thread.
-    fn plugin_request_handle(&mut self, request: Request) -> Task<Message> {
+    pub(crate) fn plugin_request_handle(&mut self, request: Request) -> Task<Message> {
         match request {
             Request::Pane { plugin, op, reply } => {
                 let answer = self.plugin_pane_op(&plugin, op);
@@ -249,7 +248,11 @@ impl App {
                 let _ = reply.send(answer);
                 task
             }
-            Request::Toast { plugin, level, text } => {
+            Request::Toast {
+                plugin,
+                level,
+                text,
+            } => {
                 let _ = level;
                 self.show_toast(format!(
                     "{}: {}",
@@ -276,7 +279,9 @@ impl App {
                 Task::none()
             }
             Request::Refresh { plugin, id } => {
-                let local = super::convert::local(&plugin, &id).unwrap_or(&id).to_owned();
+                let local = super::convert::local(&plugin, &id)
+                    .unwrap_or(&id)
+                    .to_owned();
                 let keys: Vec<TreeKey> = self
                     .plugins
                     .trees
@@ -311,8 +316,10 @@ impl App {
                     return Err(unavailable("a full-screen program has the screen"));
                 }
                 let term = p.session.term.lock();
-                let (text, _) =
-                    crate::scrollback_io::scrollback_text(&term, crate::scrollback_io::MAX_TEXT_BYTES);
+                let (text, _) = crate::scrollback_io::scrollback_text(
+                    &term,
+                    crate::scrollback_io::MAX_TEXT_BYTES,
+                );
                 let lines = lines.min(patina_plugin_host::limits::MAX_READ_LINES) as usize;
                 let all: Vec<&str> = text.lines().collect();
                 let from = all.len().saturating_sub(lines);
@@ -329,15 +336,12 @@ impl App {
                     .any_pane(pane)
                     .ok_or_else(|| unavailable("no such pane"))?;
                 Ok(PaneAnswer::Maybe(
-                    p.session
-                        .reported_cwd()
-                        .map(|r| r.cwd.path),
+                    p.session.reported_cwd().map(|r| r.cwd.path),
                 ))
             }
-            PaneOp::Send { pane, text } => {
-                self.plugin_send(plugin, pane, &text)
-                    .map(|()| PaneAnswer::Done)
-            }
+            PaneOp::Send { pane, text } => self
+                .plugin_send(plugin, pane, &text)
+                .map(|()| PaneAnswer::Done),
         }
     }
 
@@ -349,7 +353,8 @@ impl App {
             let Some(id) = owned.owner.as_str().strip_prefix("plugin.") else {
                 continue;
             };
-            let Some(local) = super::convert::local(&PluginId(id.to_owned()), owned.value.id.as_str())
+            let Some(local) =
+                super::convert::local(&PluginId(id.to_owned()), owned.value.id.as_str())
             else {
                 continue;
             };
@@ -367,7 +372,8 @@ impl App {
             let Some(id) = owned.owner.as_str().strip_prefix("plugin.") else {
                 continue;
             };
-            let Some(local) = super::convert::local(&PluginId(id.to_owned()), owned.value.kind.as_str())
+            let Some(local) =
+                super::convert::local(&PluginId(id.to_owned()), owned.value.kind.as_str())
             else {
                 continue;
             };
@@ -385,7 +391,8 @@ impl App {
             let Some(id) = owned.owner.as_str().strip_prefix("plugin.") else {
                 continue;
             };
-            let Some(local) = super::convert::local(&PluginId(id.to_owned()), owned.value.id.as_str())
+            let Some(local) =
+                super::convert::local(&PluginId(id.to_owned()), owned.value.id.as_str())
             else {
                 continue;
             };
@@ -412,13 +419,11 @@ impl App {
     /// Runs the command `command` of the plugin `plugin` (the palette, a shortcut, a menu entry,
     /// a button): the plugin's `on-command`, off the UI thread.
     pub(crate) fn run_plugin_command(&mut self, plugin: &str, command: &str) -> Task<Message> {
-        let known = self
-            .plugins
-            .find(plugin)
-            .is_some_and(|p| p.running())
+        let known = self.plugins.find(plugin).is_some_and(|p| p.running())
             && self.plugins.active.commands.iter().any(|c| {
                 c.owner.as_str() == format!("plugin.{plugin}")
-                    && c.value.id.as_str() == super::convert::global(&PluginId(plugin.to_owned()), command)
+                    && c.value.id.as_str()
+                        == super::convert::global(&PluginId(plugin.to_owned()), command)
             });
         if !known {
             self.show_toast(fill(
@@ -446,15 +451,22 @@ impl App {
         args: Vec<(String, String)>,
     ) -> (Result<(), wit::Error>, Task<Message>) {
         let refused = |m: &str| (Err(error(wit::ErrorCode::Denied, m)), Task::none());
-        let Some((plugin, command)) = id
-            .strip_prefix("plugin.")
-            .and_then(|rest| self.plugins.list.iter().find_map(|p| {
-                rest.strip_prefix(p.id())?.strip_prefix('.').map(|c| (p.id().to_owned(), c.to_owned()))
-            }))
-        else {
+        let Some((plugin, command)) = id.strip_prefix("plugin.").and_then(|rest| {
+            self.plugins.list.iter().find_map(|p| {
+                rest.strip_prefix(p.id())?
+                    .strip_prefix('.')
+                    .map(|c| (p.id().to_owned(), c.to_owned()))
+            })
+        }) else {
             return refused("only commands of plugins can be run by a plugin");
         };
-        let Some(owned) = self.plugins.active.commands.iter().find(|c| c.value.id.as_str() == id) else {
+        let Some(owned) = self
+            .plugins
+            .active
+            .commands
+            .iter()
+            .find(|c| c.value.id.as_str() == id)
+        else {
             return (
                 Err(error(wit::ErrorCode::NotFound, "no such command")),
                 Task::none(),
@@ -525,11 +537,10 @@ impl App {
     ) -> Option<Task<Message>> {
         let id = self.keymap.plugin_for(key, modifiers, text)?.to_owned();
         let rest = id.strip_prefix(crate::keymap::PLUGIN_PREFIX)?;
-        let plugin = self
-            .plugins
-            .list
-            .iter()
-            .find(|p| rest.strip_prefix(p.id()).is_some_and(|r| r.starts_with('.')))?;
+        let plugin = self.plugins.list.iter().find(|p| {
+            rest.strip_prefix(p.id())
+                .is_some_and(|r| r.starts_with('.'))
+        })?;
         let command = rest[plugin.id().len() + 1..].to_owned();
         let plugin = plugin.id().to_owned();
         Some(self.run_plugin_command(&plugin, &command))
@@ -538,6 +549,86 @@ impl App {
     /// Tells the plugins what happened (they get it if they asked for it and may have it).
     pub(crate) fn plugin_event(&mut self, event: BusEvent) {
         self.plugins.publish(event);
+    }
+
+    /// Looks at the panes and tells the plugins what changed since the last look: panes that
+    /// opened or closed, the focus, titles, folders and hosts. One look is cheap; it runs with
+    /// the tick, and only while some plugin listens.
+    pub(crate) fn plugin_poll_events(&mut self) {
+        use super::{Seen, SeenPane};
+        use patina_ids::{HostKey, PaneKind};
+        if !self.plugins.listening() {
+            self.plugins.seen = None;
+            return;
+        }
+        let mut now = Seen {
+            focus: Some(self.focused().id),
+            ..Seen::default()
+        };
+        let mut kinds = std::collections::BTreeMap::new();
+        for pane in self.all_panes() {
+            let kind = match pane.plugin_view.as_deref() {
+                Some(open) => super::global(&PluginId(open.plugin.clone()), &open.kind),
+                None => "terminal".to_owned(),
+            };
+            kinds.insert(pane.id, kind);
+            now.panes.insert(
+                pane.id,
+                SeenPane {
+                    title: pane.title.clone(),
+                    cwd: pane.session.reported_cwd().map(|r| r.cwd.path),
+                    host: pane.host.clone().filter(|_| pane.status.is_running()),
+                },
+            );
+        }
+        let Some(before) = self.plugins.seen.replace(now.clone()) else {
+            return;
+        };
+        let mut events = Vec::new();
+        for (id, pane) in &now.panes {
+            let pid = PaneId(*id);
+            match before.panes.get(id) {
+                None => events.push(BusEvent::PaneOpened {
+                    pane: pid,
+                    kind: PaneKind(kinds.get(id).cloned().unwrap_or_default()),
+                }),
+                Some(old) => {
+                    if old.title != pane.title {
+                        events.push(BusEvent::TitleChanged { pane: pid });
+                    }
+                    if old.cwd != pane.cwd {
+                        if let Some(cwd) = &pane.cwd {
+                            events.push(BusEvent::CwdChanged {
+                                pane: pid,
+                                cwd: cwd.clone(),
+                            });
+                        }
+                    }
+                    if old.host != pane.host {
+                        if let Some(host) = old.host.as_deref().and_then(|h| HostKey::parse(h).ok())
+                        {
+                            events.push(BusEvent::HostDisconnected { pane: pid, host });
+                        }
+                        if let Some(host) =
+                            pane.host.as_deref().and_then(|h| HostKey::parse(h).ok())
+                        {
+                            events.push(BusEvent::HostConnected { pane: pid, host });
+                        }
+                    }
+                }
+            }
+        }
+        for id in before.panes.keys().filter(|id| !now.panes.contains_key(id)) {
+            events.push(BusEvent::PaneClosed { pane: PaneId(*id) });
+        }
+        if before.focus != now.focus {
+            events.push(BusEvent::FocusChanged {
+                pane: now.focus.map(PaneId),
+            });
+        }
+        for event in events {
+            self.plugins.publish(event);
+        }
     }
 
     /// Asks the plugins that have a tree open for a new one.
@@ -594,7 +685,12 @@ impl App {
                     crate::updater::blocking(move || {
                         std::thread::sleep(Duration::from_millis(u64::from(ms)))
                     }),
-                    move |_| Message::Plugin(Msg::InputDue { key: key.clone(), seq }),
+                    move |_| {
+                        Message::Plugin(Msg::InputDue {
+                            key: key.clone(),
+                            seq,
+                        })
+                    },
                 )
             }
             None => self.plugin_send_ui(&key, event),
@@ -635,7 +731,10 @@ impl App {
     /// Whether the plugin `plugin` runs and the user allowed it `right`.
     pub(crate) fn plugin_may(&self, plugin: &str, right: &str) -> bool {
         self.plugins.find(plugin).is_some_and(|p| p.running())
-            && self.plugins.gate().granted(&PluginId(plugin.to_owned()), right)
+            && self
+                .plugins
+                .gate()
+                .granted(&PluginId(plugin.to_owned()), right)
     }
 
     /// A rule of the user hands an event (`data`, JSON) to the plugin `plugin`; it arrives as the

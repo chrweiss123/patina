@@ -143,10 +143,7 @@ pub fn contributions(id: &PluginId, c: &wit::Contributions) -> Result<Contributi
             kind: PaneKind(global(id, &t.kind)),
             title: msg(&t.title),
             embeds_terminal: t.embeds_terminal,
-            opens_with: t
-                .opens_with
-                .as_deref()
-                .map(|c| CommandId(global(id, c))),
+            opens_with: t.opens_with.as_deref().map(|c| CommandId(global(id, c))),
         });
     }
     for b in &c.bar_items {
@@ -185,8 +182,7 @@ pub fn contributions(id: &PluginId, c: &wit::Contributions) -> Result<Contributi
     for m in &c.marks {
         out.marks.push(MarkRule {
             id: m.id.clone(),
-            pattern: MarkPattern::new(&m.pattern)
-                .map_err(|e| format!("mark {}: {e}", m.id))?,
+            pattern: MarkPattern::new(&m.pattern).map_err(|e| format!("mark {}: {e}", m.id))?,
             style: MarkStyle {
                 color: color_name(m.style.color).map(str::to_owned),
                 fill: m
