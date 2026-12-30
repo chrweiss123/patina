@@ -277,7 +277,7 @@ use iced::futures::StreamExt;
 use iced::keyboard::key::Named;
 use iced::keyboard::{self, Key, Modifiers};
 use iced::widget::canvas::{Cache, Canvas};
-use iced::widget::{column, container, keyed, stack, Space};
+use iced::widget::{column, container, stack, Space};
 use iced::{Element, Length, Padding, Size, Subscription, Task, Theme};
 use pages::{Axis, Dir as Direction};
 use theme::PaneKind;
@@ -6365,11 +6365,11 @@ impl App {
             Some(zoomed) => (views.leaf)(zoomed),
             None => shell::tree::node_view(&views, tab.panes.layout(), &[]),
         };
-        // The key (tab ID) gives each tab its own widget state; this way the drawing
-        // area reports its size again after a switch and the shell is adapted.
-        let grid = keyed::Column::with_children([(tab.id, grid)])
-            .width(Length::Fill)
-            .height(Length::Fill);
+        // No `keyed::Column` here: iced diffs its child without checking the widget type and
+        // keeps the tree on a key change, so a tab whose page is a split after one whose page
+        // is a stack panics ("Downcast on stateless state"). A container diffs type-safe; the
+        // terminal view tracks its pane and size itself (`ViewState::track`).
+        let grid = container(grid).width(Length::Fill).height(Length::Fill);
         // The panes float on the window colour with a gap to the window edge (design 1);
         // banners and bars span the full width, so the gap belongs to the grid alone.
         let gap = theme::dim::pane_gap();
