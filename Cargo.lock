@@ -3499,6 +3499,7 @@ name = "patina-ids"
 version = "2.4.0"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]

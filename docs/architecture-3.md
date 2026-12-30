@@ -60,6 +60,7 @@ pub struct CommandId(pub String);  // "pane.split.right", "ai.ask", "plugin.alar
 pub struct ModuleId(pub String);   // built-in "ai", "files", ...; a plugin is "plugin.<id>"
 pub struct PluginId(pub String);
 pub struct HostKey(pub String);    // the key of an inventory entry
+pub struct Right(pub String);      // "net.fetch", "dock.sidebar"; the logic is in patina-rights
 pub struct PaneKind(pub String);   // "terminal", "preview", "plugin.alarm-list.board", ...
 pub struct MsgRef(pub String);     // the id of a Fluent message of the owner module, never display text
 ```
@@ -236,7 +237,7 @@ queue per subscriber, the oldest are dropped and counted).
 One engine for plugins, Lua, the AI, script access to secrets, relay roles and `policy.toml`.
 
 ```rust
-pub struct Right(pub String);                 // "net.fetch", "pane.read", "dock.sidebar", "secrets.read", "ai.agent.act", ...
+pub struct Right(pub String);                 // defined in patina-ids; "net.fetch", "pane.read", "dock.sidebar", "secrets.read", "ai.agent.act", ...
 pub enum Subject { User, Plugin(PluginId), Lua(PluginId), Ai { agent: String }, Script { name: String }, Relay { role: String } }
 pub enum Level { Allow, Ask, AskEach, Deny }  // ordered by strictness: the larger one wins
 pub struct Request { pub subject: Subject, pub right: Right, pub resource: Option<String>, pub why: Option<String> }
