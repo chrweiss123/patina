@@ -168,7 +168,7 @@ pub fn authorization(token: &Token) -> String {
     if text.contains(':') {
         format!(
             "Basic {}",
-            crate::plugin::file::encode_base64(text.as_bytes())
+            crate::base64::encode(text.as_bytes())
         )
     } else {
         format!("Bearer {text}")
@@ -363,7 +363,7 @@ mod tests {
             authorization(&cloud),
             format!(
                 "Basic {}",
-                crate::plugin::file::encode_base64(b"ops@example.org:ATATT3x")
+                crate::base64::encode(b"ops@example.org:ATATT3x")
             )
         );
         // Never shown, not even its secret half.
@@ -373,7 +373,7 @@ mod tests {
     #[test]
     fn an_echoed_authorization_header_is_masked() {
         let cloud = make_token("ops@example.org", "ATATT3x").unwrap();
-        let encoded = crate::plugin::file::encode_base64(b"ops@example.org:ATATT3x");
+        let encoded = crate::base64::encode(b"ops@example.org:ATATT3x");
         assert_eq!(
             shown(
                 &format!("bad header Authorization: Basic {encoded} here"),

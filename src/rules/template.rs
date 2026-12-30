@@ -728,7 +728,7 @@ pub fn render(template: &str, values: &Values) -> Result<Rendered, RenderError> 
                 rendered.parts.push(Part::Value { name, quoted });
             }
         }
-        if rendered.command.len() > crate::plugin::api::MAX_SEND {
+        if rendered.command.len() > crate::runbook::MAX_STEP_BYTES {
             return Err(RenderError::TooLong);
         }
     }

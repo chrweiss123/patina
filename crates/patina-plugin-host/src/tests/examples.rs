@@ -6,7 +6,7 @@
 //! `#[ignore]`d: CI builds them and runs them by name with `PATINA_EXAMPLES_WASM` set to a folder
 //! that holds `alarm-list.wasm` and `status-counter.wasm` (components, see examples/plugins).
 //!
-//! The app side (`plugin7::registration::check_registration` against the same manifests,
+//! The app side (`plugin::registration::check_registration` against the same manifests,
 //! settings pages included) is the app's own test; here the docks and the rights are compared.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -523,7 +523,7 @@ fn example_status_counter() {
     assert!(
         bytes.len() <= crate::limits::MAX_COMPONENT,
         "status-counter.wasm is {} MiB, the host takes {} MiB: a JavaScript plugin needs a higher \
-         limits::MAX_COMPONENT (and plugin7::archive::MAX_COMPONENT in the app)",
+         limits::MAX_COMPONENT (and plugin::archive::MAX_COMPONENT in the app)",
         bytes.len() >> 20,
         crate::limits::MAX_COMPONENT >> 20
     );

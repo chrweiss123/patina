@@ -10,6 +10,7 @@ mod block_header;
 mod blocks;
 mod blocks_app;
 mod bookmarks;
+mod base64;
 mod boxdraw;
 mod broadcast;
 mod broadcast_app;
@@ -151,24 +152,7 @@ mod persist_ring;
 mod persist_sock;
 mod picker;
 mod plugin;
-mod plugin7;
-mod plugin_app;
-mod plugin_card;
-mod plugin_display;
-mod plugin_display_app;
-mod plugin_extend_app;
-mod plugin_form_view;
-#[cfg(test)]
-mod plugin_layout_limits;
-#[cfg(test)]
-mod plugin_layout_shots;
-mod plugin_layout_view;
 mod plugin_net;
-mod plugin_panel_app;
-mod plugin_rt;
-mod plugin_sidebar_width;
-mod plugin_tool;
-mod plugin_view_app;
 mod policy;
 mod portal;
 mod present;
@@ -182,6 +166,7 @@ mod profile_menu;
 mod profiles;
 mod progress;
 mod quit_signal;
+mod ratelimit;
 mod recorder;
 mod recovery;
 mod recovery_app;
@@ -189,7 +174,6 @@ mod recovery_app;
 mod remote;
 mod render_mode;
 mod reopen;
-mod repo_client;
 mod rights_app;
 mod rights_card;
 mod rights_gate;
@@ -235,7 +219,6 @@ mod settings_layouts;
 mod settings_library;
 mod settings_meter;
 mod settings_pages;
-mod settings_plugins;
 mod settings_policy;
 mod settings_profiles;
 mod settings_rights;
@@ -499,18 +482,12 @@ fn main() -> iced::Result {
             print!("{}", instance::USAGE);
             return Ok(());
         }
-        // For plugin authors; checks a file, never touches the installed plugins.
-        instance::Cli::CheckPlugin(file) => std::process::exit(plugin_app::check_plugin(&file)),
-        instance::Cli::MissingFile => {
-            eprintln!("patina: --check-plugin needs a file (see patina --help)");
-            std::process::exit(2);
-        }
         // For administrators; reads the policy (or the draft), changes nothing.
         instance::Cli::CheckPolicy(file) => std::process::exit(policy::check_cli(file.as_deref())),
         // For upgrades and bug reports; reads the user's files, writes nothing.
         instance::Cli::CheckConfig => std::process::exit(config_check::run()),
         // For plugin authors and the release job; never touches the installed plugins.
-        instance::Cli::PluginTool(args) => std::process::exit(plugin_tool::run(args)),
+        instance::Cli::PluginTool(args) => std::process::exit(plugin::tool::run(&args)),
         instance::Cli::Run {
             toggle,
             new_instance,

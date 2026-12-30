@@ -437,7 +437,7 @@ fn read_output(out: &mut impl Read) -> std::io::Result<Zeroizing<Vec<u8>>> {
 }
 
 fn encode_base64(bytes: &[u8]) -> String {
-    crate::plugin::file::encode_base64(bytes)
+    crate::base64::encode(bytes)
 }
 
 /// Strict standard base64 with padding (as OpenSSL writes it), at most `max` bytes decoded;

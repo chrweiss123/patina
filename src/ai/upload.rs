@@ -307,7 +307,7 @@ pub(super) fn shown(text: &str, token: &Token) -> String {
     if let Some((_, secret)) = token.expose().split_once(':') {
         text = text.replace(secret, "***");
     }
-    let encoded = crate::plugin::file::encode_base64(token.expose().as_bytes());
+    let encoded = crate::base64::encode(token.expose().as_bytes());
     text = text.replace(&encoded, "***");
     text = text.replace(encoded.trim_end_matches('='), "***");
     crate::cleantext::one_line_max(&mask_schemes(&text), MAX_ERROR_CHARS)

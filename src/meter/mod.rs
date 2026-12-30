@@ -69,7 +69,7 @@ impl ZoneName {
     pub const MAX: usize = 40;
 
     pub fn new(name: &str) -> Option<Self> {
-        if name.len() > Self::MAX || !crate::plugin::timezone::valid_name(name) {
+        if name.len() > Self::MAX || !crate::tzif::valid_name(name) {
             return None;
         }
         let mut bytes = [0; Self::MAX];

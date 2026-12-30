@@ -6,7 +6,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
-use crate::plugin::limits::RateLimit;
+use crate::ratelimit::RateLimit;
 use crate::session::PaneId;
 
 use super::ActionKind;
