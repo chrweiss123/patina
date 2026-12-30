@@ -25,6 +25,9 @@ const MAX_FILE_BYTES: u64 = 256 * 1024;
 pub const KEEP: usize = 200;
 /// Longest field (characters).
 const MAX_FIELD: usize = 300;
+/// Longest list of names (characters): all of a request's names (at most 16 of 255 bytes, with
+/// the commas), so that a request cannot push a name out of its own log line.
+const MAX_NAMES_FIELD: usize = super::proto::MAX_NAMES * (crate::secret_sources::MAX_REF + 1);
 
 /// What became of a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,20 +106,21 @@ pub struct Record {
 
 impl Record {
     pub fn line(&self) -> String {
-        let field = |text: &str| {
-            let text = crate::cleantext::one_line_max(text, MAX_FIELD);
+        let field_max = |text: &str, max: usize| {
+            let text = crate::cleantext::one_line_max(text, max);
             if text.is_empty() {
                 "?".to_owned()
             } else {
                 text
             }
         };
+        let field = |text: &str| field_max(text, MAX_FIELD);
         format!(
             "{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             crate::logging::iso_time(self.time),
             self.decision.id(),
             self.level.map_or("-", Approval::id),
-            field(&self.names),
+            field_max(&self.names, MAX_NAMES_FIELD),
             self.pid,
             field(&self.exe),
             field(&self.parent),

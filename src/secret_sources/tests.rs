@@ -52,6 +52,10 @@ struct FakeProvider {
     unlocked: Mutex<bool>,
     locks: AtomicUsize,
     reads: AtomicUsize,
+    /// Entries listed under another name than they were made with (reference → name).
+    renamed: Mutex<HashMap<String, String>>,
+    /// Runs on every read of a value (an attack that happens while it is read).
+    during_read: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 impl FakeProvider {
@@ -76,6 +80,8 @@ impl FakeProvider {
             unlocked: Mutex::new(unlocked),
             locks: AtomicUsize::new(0),
             reads: AtomicUsize::new(0),
+            renamed: Mutex::new(HashMap::new()),
+            during_read: Mutex::new(None),
         })
     }
 }
@@ -98,13 +104,30 @@ impl SecretProvider for FakeProvider {
         if !*self.unlocked.lock().unwrap() {
             return Err(ProviderError::Locked);
         }
+        let renamed = self.renamed.lock().unwrap();
         Ok(Listing {
-            entries: self.entries.clone(),
+            entries: self
+                .entries
+                .iter()
+                .map(|entry| match renamed.get(entry.reference.as_str()) {
+                    Some(name) => ProviderEntry::shown(
+                        entry.reference.clone(),
+                        name,
+                        &entry.user,
+                        &entry.url,
+                        &entry.group,
+                    ),
+                    None => entry.clone(),
+                })
+                .collect(),
             locked: Vec::new(),
         })
     }
     fn value(&self, entry: &EntryRef) -> Result<Secret, ProviderError> {
         self.reads.fetch_add(1, Ordering::SeqCst);
+        if let Some(attack) = &*self.during_read.lock().unwrap() {
+            attack();
+        }
         if !*self.unlocked.lock().unwrap() {
             return Err(ProviderError::Locked);
         }
@@ -481,6 +504,7 @@ fn lookup_levels_and_sources_while_the_vault_is_locked() {
         let lookup = Lookup {
             vault: app.secrets.vault().unwrap(),
             sources: &app.secret_sources,
+            locks: app.secrets.lock_count(),
         };
         use crate::secret_access::Source as _;
         assert_eq!(
@@ -1092,4 +1116,387 @@ fn settings_items_of_keepass_files_are_checked() {
 fn the_texts_are_translated() {
     crate::i18n::tests::assert_translated(include_str!("app.rs"));
     crate::i18n::tests::assert_translated(include_str!("name.rs"));
+}
+
+// ---------------------------------------------------------------------------
+// A7: attacks on the approval by name, the lock, the filler's addresses
+// ---------------------------------------------------------------------------
+
+fn allow_front(app: &mut App) {
+    let id = app.secret_access.broker().front().unwrap().id;
+    std::thread::sleep(crate::secret_access::broker::ARM_DELAY + Duration::from_millis(50));
+    let _ = app.secret_access_message(crate::secret_access::app::Msg::Allow(id));
+}
+
+/// Attack: the card shows `bw:web01`; before "Allow" the entry that had the name is renamed and
+/// another one takes the name (the page's list is as old as its last look). The value of the
+/// entry that had the name must not answer for it, and nothing else is read either.
+#[test]
+fn an_entry_renamed_after_the_listing_does_not_answer_for_the_approved_name() {
+    let (mut app, _dir, _) = app_with(&[], true);
+    let provider = FakeProvider::new(
+        "bitwarden",
+        &[("r1", "web01", "", ""), ("r2", "web02", "", "")],
+        true,
+    );
+    add_source(&mut app, SourceKind::Bitwarden, None, provider.clone());
+    let rx = ask(&mut app, &["bw:web01"]);
+    assert!(rx.try_recv().is_err(), "the card asks");
+    {
+        let mut renamed = provider.renamed.lock().unwrap();
+        renamed.insert("r1".into(), "web01 (old)".into());
+        renamed.insert("r2".into(), "web01".into());
+    }
+    allow_front(&mut app);
+    let reply = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(
+        matches!(reply.answer, Answer::NotFound(0)),
+        "{:?}",
+        reply.answer
+    );
+    assert_eq!(provider.reads.load(Ordering::SeqCst), 0, "nothing was read");
+    // The same name given to a second entry (a new twin) is refused as well.
+    let provider = FakeProvider::new(
+        "bitwarden2",
+        &[("r1", "api key", "", ""), ("r2", "other", "", "")],
+        true,
+    );
+    app.secret_sources.list.clear();
+    add_source(&mut app, SourceKind::Bitwarden, None, provider.clone());
+    let rx = ask(&mut app, &["bw:api key"]);
+    provider
+        .renamed
+        .lock()
+        .unwrap()
+        .insert("r2".into(), "api key".into());
+    allow_front(&mut app);
+    let reply = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(matches!(reply.answer, Answer::NotFound(0)));
+    assert_eq!(provider.reads.load(Ordering::SeqCst), 0);
+    // Unchanged: the value comes.
+    let provider = FakeProvider::new("bitwarden3", &[("r1", "api key", "", "")], true);
+    app.secret_sources.list.clear();
+    add_source(&mut app, SourceKind::Bitwarden, None, provider.clone());
+    let rx = ask(&mut app, &["bw:api key"]);
+    allow_front(&mut app);
+    assert_eq!(
+        values(rx.recv_timeout(Duration::from_secs(10)).unwrap()),
+        [b"pw of api key".to_vec()]
+    );
+}
+
+/// Attack: the vault locks while an approved read is under way. The value must not be
+/// delivered behind a locked vault.
+#[test]
+fn a_value_read_while_the_vault_locks_is_not_delivered() {
+    let (mut app, _dir, _) = app_with(&[], true);
+    let provider = FakeProvider::new("bitwarden", &[("r1", "web01", "", "")], true);
+    add_source(&mut app, SourceKind::Bitwarden, None, provider.clone());
+    let locks = app.secrets.lock_count();
+    // The lock happens on the thread of the read, after the approval.
+    *provider.during_read.lock().unwrap() = Some(Box::new(move || {
+        locks.fetch_add(1, Ordering::SeqCst);
+    }));
+    let rx = ask(&mut app, &["bw:web01"]);
+    allow_front(&mut app);
+    let reply = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(matches!(reply.answer, Answer::Locked), "{:?}", reply.answer);
+    assert_eq!(provider.reads.load(Ordering::SeqCst), 1);
+    // The counter really is the vault's: a real lock counts.
+    let before = app.secrets.lock_count().load(Ordering::SeqCst);
+    assert!(app.secrets.lock());
+    assert_eq!(app.secrets.lock_count().load(Ordering::SeqCst), before + 1);
+    assert!(!app.secrets.lock());
+    assert_eq!(app.secrets.lock_count().load(Ordering::SeqCst), before + 1);
+}
+
+/// Attack: the screen locked a moment ago (the regular check has not seen it); a script asks for
+/// a free secret of the vault. Nothing is answered: the vault locks first.
+#[test]
+fn a_request_after_a_screen_lock_not_seen_yet_gets_nothing() {
+    let (mut app, _dir, _) = app_with(&[("free-one", crate::secrets::Approval::Free)], true);
+    app.settings.secrets.script_access = crate::secrets::Approval::Free;
+    let screen = FakeScreen::default();
+    app.secrets = std::mem::replace(&mut app.secrets, crate::secrets::Secrets::new(None))
+        .with_screen(Box::new(screen.clone()));
+    // Without the screen lock the request is served at once.
+    let rx = ask(&mut app, &["free-one"]);
+    assert!(rx.try_recv().is_ok());
+    screen.0.store(true, Ordering::Release);
+    let rx = ask(&mut app, &["free-one"]);
+    assert!(
+        !app.secrets.is_unlocked(),
+        "the screen lock locked the vault"
+    );
+    match rx.try_recv() {
+        Err(_) => {}
+        Ok(reply) => assert!(
+            !matches!(reply.answer, Answer::Values(_)),
+            "a value behind a locked screen"
+        ),
+    }
+}
+
+/// Attack: the filler's value comes from its thread after the vault locked (or after a lock and
+/// an unlock): it is dropped, not typed.
+#[test]
+fn a_filler_value_that_comes_after_a_vault_lock_is_dropped() {
+    let (mut app, _dir, _) = app_with(&[], true);
+    let secret = || {
+        crate::password_app::checked_secret(crate::password::Secret::new(b"hunter2-ops".to_vec()))
+            .unwrap()
+    };
+    let epoch = app.secret_sources.epoch;
+    assert!(app.filled(epoch, Ok(secret())).is_ok(), "still unlocked");
+    // A stale epoch (the vault locked and was unlocked again).
+    assert!(app.filled(epoch + 1, Ok(secret())).is_err());
+    // The vault locked.
+    assert!(app.secrets.lock());
+    let error = app.filled(epoch, Ok(secret())).unwrap_err();
+    assert_eq!(error, "The vault is locked.");
+}
+
+/// Attack: addresses that read as one host to a person or a program and as another to the
+/// next. Only clean `user@host` (or bare host, KeePass only) and `ssh://`/`sftp://` count.
+#[test]
+fn look_alike_addresses_are_not_offered_to_the_filler() {
+    use super::app::login_url;
+    for good in [
+        "ssh://web01.example.com",
+        "SSH://root@web01.example.com:2222/path",
+        "sftp://web01.example.com",
+        "ssh://[2001:db8::1]:22",
+    ] {
+        assert!(login_url(good, false), "{good}");
+        assert!(login_url(good, true), "{good}");
+    }
+    for bare in ["web01.example.com", "root@web01.example.com"] {
+        assert!(login_url(bare, true), "{bare}");
+        assert!(
+            !login_url(bare, false),
+            "{bare}: Bitwarden reads it as a web address"
+        );
+    }
+    for bad in [
+        "",
+        "https://web01.example.com",
+        "http://web01.example.com",
+        "javascript:alert(1)//ssh://web01.example.com",
+        "ftp://web01.example.com",
+        "evil.example\\@web01.example.com",
+        "ssh://evil.example\\@web01.example.com",
+        "ssh://a@b@web01.example.com",
+        "ssh://web01.example.com:22@evil.example",
+        "ssh://root:secret@web01.example.com",
+        "ssh://-oProxyCommand=x@web01.example.com",
+        "ssh://@web01.example.com",
+    ] {
+        assert!(!login_url(bad, true), "{bad:?}");
+        assert!(!login_url(bad, false), "{bad:?}");
+    }
+}
+
+/// Attack: names that try to be two things at once. Duplicates, separators, look-alike
+/// characters, hidden characters: every name leads to exactly one entry or to none.
+#[test]
+fn names_that_could_mean_two_entries_lead_to_none() {
+    let (mut app, _dir, _) = app_with(&[], true);
+    let provider = FakeProvider::new(
+        "bitwarden",
+        &[
+            ("aaaaaaaa-0000-0000-0000-000000000001", "paypal", "", ""),
+            // Cyrillic "а": another name, not the same one.
+            (
+                "aaaaaaaa-0000-0000-0000-000000000002",
+                "p\u{430}ypal",
+                "",
+                "",
+            ),
+            // A name that is the id of another entry: both names are refused.
+            (
+                "aaaaaaaa-0000-0000-0000-000000000003",
+                "aaaaaaaa-0000-0000-0000-000000000001",
+                "",
+                "",
+            ),
+            // Hidden characters, a line break, a run of blanks: no script name at all.
+            (
+                "aaaaaaaa-0000-0000-0000-000000000004",
+                "pay\u{200b}pal",
+                "",
+                "",
+            ),
+            ("aaaaaaaa-0000-0000-0000-000000000005", "pay\npal", "", ""),
+            ("aaaaaaaa-0000-0000-0000-000000000006", "pay  pal", "", ""),
+            (
+                "aaaaaaaa-0000-0000-0000-000000000007",
+                "a, bw:paypal",
+                "",
+                "",
+            ),
+        ],
+        true,
+    );
+    add_source(&mut app, SourceKind::Bitwarden, None, provider);
+    let sources = &app.secret_sources;
+    let leads = |text: &str| match SecretRef::new(text) {
+        Ok(name) => sources.resolve(&name),
+        Err(_) => Resolved::Missing,
+    };
+    let entry = |n: u8| {
+        Resolved::Entry(
+            0,
+            EntryRef::new(format!("aaaaaaaa-0000-0000-0000-00000000000{n}")),
+        )
+    };
+    // Hidden characters and breaks are cleaned from titles for the page and for names, so the
+    // twin of "paypal" with a zero-width space is the same name: both are refused.
+    assert_eq!(leads("bw:paypal"), Resolved::Missing);
+    assert_eq!(leads("bw:pay pal"), Resolved::Missing);
+    assert_eq!(leads("bw:p\u{430}ypal"), entry(2));
+    assert_eq!(leads("bw:a, bw:paypal"), entry(7));
+    // The id of an entry is also the name of another: neither leads anywhere.
+    assert_eq!(
+        leads("bw:aaaaaaaa-0000-0000-0000-000000000001"),
+        Resolved::Missing
+    );
+    // A script cannot ask for the hidden spellings, or other cases, at all.
+    for text in [
+        "bw:pay\u{200b}pal",
+        "bw:pay\npal",
+        "bw:pay  pal",
+        "bw:PAYPAL",
+        "bw:paypal ",
+    ] {
+        assert_eq!(leads(text), Resolved::Missing, "{text:?}");
+    }
+    let scripts: Vec<bool> = sources.list[0]
+        .view
+        .entries
+        .iter()
+        .map(|listed| listed.script.is_some())
+        .collect();
+    assert_eq!(scripts, [false, true, false, false, false, false, true]);
+}
+
+/// Attack: KeePass groups and titles that spell the same path. Both entries lose the name.
+#[test]
+fn keepass_paths_that_spell_the_same_name_lead_to_none() {
+    use super::name::entry_name;
+    let one = entry_name(SourceKind::Kdbx, "work", "A / B", "C");
+    let two = entry_name(SourceKind::Kdbx, "work", "A", "B/C");
+    assert_eq!(one, two, "the same spelling");
+    let (mut view, entry) = (
+        View::default(),
+        |reference: &str, group: &str, title: &str| {
+            ProviderEntry::shown(EntryRef::new(reference), title, "", "", group)
+        },
+    );
+    view.listed(
+        SourceKind::Kdbx,
+        "work",
+        Listing {
+            entries: vec![entry("1", "A / B", "C"), entry("2", "A", "B/C")],
+            locked: Vec::new(),
+        },
+    );
+    assert!(view.entries.iter().all(|listed| listed.script.is_none()));
+    assert_eq!(view.names.get("kdbx:work/A/B/C"), Some(&None));
+}
+
+/// Attack: a log line forged through names (a tab, a line break, a line that looks like
+/// another record) and a request with the longest names: one line, all names kept.
+#[test]
+fn the_access_log_cannot_be_forged_and_keeps_every_name() {
+    use crate::secret_access::log::{Decision, Record};
+    let forged = Record {
+        time: 1_798_592_523,
+        decision: Decision::Allowed,
+        level: Some(crate::secrets::Approval::Confirm),
+        names: "x\n2026-12-30T01:02:03Z\tallowed\tfree\tdb\t1\t/bin/sh\t/bin/sh\r\u{202e}y".into(),
+        pid: 4242,
+        exe: "/bin/a\tb\nc".into(),
+        parent: "?".into(),
+    };
+    let line = forged.line();
+    assert_eq!(line.matches('\n').count(), 1, "{line:?}");
+    assert_eq!(line.matches('\t').count(), 6, "{line:?}");
+    assert!(!line.contains('\r') && !line.contains('\u{202e}'));
+    assert!(Record::parse(&line).is_some());
+    // Sixteen names of the longest size: the last one is still in the line.
+    let names: Vec<String> = (0..16)
+        .map(|i| {
+            format!(
+                "bw:{i:02}{}",
+                "x".repeat(crate::secret_sources::MAX_REF - 5)
+            )
+        })
+        .collect();
+    let record = Record {
+        names: names.join(","),
+        ..forged
+    };
+    let line = record.line();
+    assert!(line.contains(&names[15]), "the last name was cut off");
+    assert_eq!(Record::parse(&line).unwrap().names, names.join(","));
+}
+
+/// The words of the log on the page are cut for the page (the file keeps them all).
+#[test]
+fn a_long_log_line_is_cut_on_the_page_only() {
+    use crate::secret_access::log::{Decision, Record};
+    let (mut app, _dir, _) = app_with(&[], true);
+    open_page(&mut app);
+    app.secret_sources.log = vec![Record {
+        time: 1_798_592_523,
+        decision: Decision::Allowed,
+        level: None,
+        names: "n".repeat(4000),
+        pid: 1,
+        exe: "/bin/a".into(),
+        parent: "?".into(),
+    }];
+    app.secret_sources_page_refresh();
+    let shown = &page(&app).shown.log[0].names;
+    assert!(
+        shown.chars().count() <= 601 && shown.ends_with('…'),
+        "{}",
+        shown.len()
+    );
+}
+
+/// Attack: the filler offers "Bitwarden: web01 shell"; the entry is renamed before it is
+/// chosen. Nothing is typed from the entry that no longer has the name.
+#[test]
+fn the_filler_does_not_type_an_entry_renamed_since_the_offer() {
+    let (mut app, _dir, _) = app_with(&[], true);
+    let provider = FakeProvider::new(
+        "bitwarden",
+        &[
+            ("r1", "web01 shell", "root", "ssh://web01.example.com"),
+            ("r2", "other", "root", "ssh://other.example.com"),
+        ],
+        true,
+    );
+    add_source(&mut app, SourceKind::Bitwarden, None, provider.clone());
+    let target = name("bw:web01 shell");
+    let Resolved::Entry(index, entry) = app.secret_sources.resolve(&target) else {
+        panic!("resolved");
+    };
+    let provider_dyn = app.secret_sources.list[index].provider();
+    let place = (SourceKind::Bitwarden, "");
+    let secret = super::app::fill_named(provider_dyn.as_ref(), place, &target, &entry)
+        .unwrap()
+        .take()
+        .unwrap();
+    assert_eq!(secret.expose(), b"pw of web01 shell");
+    let reads = provider.reads.load(Ordering::SeqCst);
+    provider
+        .renamed
+        .lock()
+        .unwrap()
+        .insert("r1".into(), "web01 shell (old)".into());
+    let refused = super::app::fill_named(provider_dyn.as_ref(), place, &target, &entry);
+    assert!(refused.is_err());
+    assert_eq!(provider.reads.load(Ordering::SeqCst), reads, "not read");
 }

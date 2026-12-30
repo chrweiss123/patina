@@ -186,7 +186,9 @@ What a script gets depends on the level: the stricter of `script_access` in the
 [`[secrets]` section](configuration.md) (default **confirm**, also on the Secrets page) and the
 secret's own level. An entry of a password manager has no level of its own and always needs at
 least **confirm**, even when `script_access` is free: otherwise every program of your user could
-read the whole password manager while it is unlocked. Its value is read after you allowed it.
+read the whole password manager while it is unlocked. Its value is read after you allowed it, and
+only if the name still leads to the same entry in a fresh listing (an entry renamed since is
+"not found"); a value that was read while the vault locked is dropped.
 
 - **free**: answered at once while the vault is unlocked. While it is locked, Patina asks for
   the vault password first; nothing is ever free while locked.
@@ -253,6 +255,10 @@ found only in copies, exports and AI requests. A value split by the evidence log
 limit (8 KiB) is not found. The matcher keeps its copy of the values in locked memory and is
 dropped when the vault locks; from then on nothing is masked for the vault any more, as there
 is nothing in memory to look for.
+
+Only the vault's own values are looked for. The values of password managers (keyring, KeePass
+files, Bitwarden) are never shown, copied or kept by Patina itself, but a script that prints one
+into a pane shows it there, also in presentation mode.
 
 ## How it is protected
 

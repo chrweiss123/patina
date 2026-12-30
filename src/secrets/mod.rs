@@ -55,6 +55,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub use fido::{Credential, Fido2, Fido2Cli, FidoError, NoFido};
@@ -761,6 +763,9 @@ pub struct Secrets {
     unlocking: bool,
     /// The vault may have changed since the masking got its values ([`Secrets::sync_mask`]).
     mask_stale: bool,
+    /// Counts the locks (shared with background reads: a value read for a script is dropped
+    /// when the vault locked meanwhile, see [`Secrets::lock_count`]).
+    locks: Arc<AtomicU64>,
 }
 
 impl Secrets {
@@ -773,7 +778,15 @@ impl Secrets {
             screen: None,
             unlocking: false,
             mask_stale: false,
+            locks: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    /// The number of locks so far: it grows the moment the vault locks, so a background read
+    /// that started with one number and finds another when it is done knows the vault locked
+    /// meanwhile.
+    pub fn lock_count(&self) -> Arc<AtomicU64> {
+        self.locks.clone()
     }
 
     pub fn path(&self) -> Option<&Path> {
@@ -871,6 +884,7 @@ impl Secrets {
     pub fn lock(&mut self) -> bool {
         let was = self.vault.take().is_some();
         if was {
+            self.locks.fetch_add(1, Ordering::SeqCst);
             // Nothing of the values stays in the masking either.
             mask::publish(None);
             self.mask_stale = false;

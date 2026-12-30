@@ -1946,11 +1946,20 @@ environment) or that is approved by mistake.
   Patina adds the card in front, not a new way in. A keyring collection
   unlocked from the page stays unlocked when the vault locks (the keyring's
   own rules lock it).
-- Approvals go by name: an approved entry name is looked up again when the
-  value is read, so an entry renamed in that moment can answer for the name.
-  A read approved just before the vault locks may still be delivered. The
-  access log joins the names of one request with commas, and entry names may
-  contain commas.
+- Approvals go by name: after the approval the source is listed again and the
+  name must still lead to the same entry (and to no other); an entry renamed
+  or replaced meanwhile is "not found" and nothing is read. A value read on
+  its thread is dropped when the vault locked meanwhile, so a lock is never
+  followed by a delivery (apart from the moment between the last check and the
+  write to the socket). The access log joins the names of one request with
+  commas, and entry names may contain commas.
+- Provider values are not added to presentation mode's masking (it knows the
+  vault's values only): a script that prints one into a pane shows it there.
+  Values of password managers are never copied, shown or stored by Patina
+  itself.
+- A request whose names are all very long may fill the card with text: the
+  heading says how many secrets it asks for, and "Deny" (Enter, Escape) stays
+  the default.
 
 ## Other protections
 

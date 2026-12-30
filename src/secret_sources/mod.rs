@@ -28,6 +28,7 @@ mod tests;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use zeroize::Zeroizing;
@@ -176,6 +177,52 @@ impl View {
 
     fn forget(&mut self) {
         *self = View::default();
+    }
+
+    /// Whether the script name `name` leads to exactly this entry (and no other) in this
+    /// listing.
+    fn leads_to(&self, name: &SecretRef, entry: &EntryRef) -> bool {
+        matches!(self.names.get(name.as_str()), Some(Some(at))
+            if self.entries.get(*at).is_some_and(|listed| listed.entry.reference == *entry))
+    }
+}
+
+/// Whether `name` still leads to `entry` in a fresh listing of `provider` (the one the value is
+/// about to be read from). The lists of the page are as old as the last look; an entry renamed
+/// or replaced since (in KeePassXC, in the keyring, in Bitwarden) must not answer for the name
+/// the user approved. `fresh` keeps the listings taken for one read, by provider.
+fn still_named(
+    fresh: &mut HashMap<String, Result<View, ProviderError>>,
+    provider: &dyn Provider,
+    (kind, label): (SourceKind, &str),
+    name: &SecretRef,
+    entry: &EntryRef,
+) -> Result<bool, ProviderError> {
+    let view = fresh.entry(provider.id()).or_insert_with(|| {
+        let mut view = View::default();
+        provider.list().map(|listing| {
+            view.listed(kind, label, listing);
+            view
+        })
+    });
+    match view {
+        Ok(view) => Ok(view.leads_to(name, entry)),
+        Err(error) => Err(error.clone()),
+    }
+}
+
+/// Checks that `name` still leads to `entry` (a fresh listing of `provider`), else
+/// [`ProviderError::NotFound`].
+pub(crate) fn check_named(
+    provider: &dyn Provider,
+    place: (SourceKind, &str),
+    name: &SecretRef,
+    entry: &EntryRef,
+) -> Result<(), ProviderError> {
+    if still_named(&mut HashMap::new(), provider, place, name, entry)? {
+        Ok(())
+    } else {
+        Err(ProviderError::NotFound)
     }
 }
 
@@ -346,6 +393,9 @@ pub fn lock_providers(providers: &[Arc<dyn Provider>]) {
 pub struct Lookup<'a> {
     pub vault: &'a Vault,
     pub sources: &'a Sources,
+    /// The vault's lock counter ([`crate::secrets::Secrets::lock_count`]): a value read on a
+    /// thread is dropped when it changed meanwhile.
+    pub locks: Arc<AtomicU64>,
 }
 
 impl Lookup<'_> {
@@ -392,7 +442,9 @@ impl BrokerSource for Lookup<'_> {
         }
         enum Plan {
             Have(Option<SecretValue>),
-            Read(Arc<dyn Provider>, EntryRef),
+            /// The source, the entry, and the name that led to it (with the source's kind and
+            /// file label to check it again).
+            Read(Arc<dyn Provider>, EntryRef, SecretRef, SourceKind, String),
             Gone,
         }
         let plans: Vec<Plan> = names
@@ -401,19 +453,43 @@ impl BrokerSource for Lookup<'_> {
                 Some(_) => Plan::Have(BrokerSource::value(self.vault, name)),
                 None => match self.sources.resolve(name) {
                     Resolved::Entry(index, entry) => {
-                        Plan::Read(self.sources.list[index].provider(), entry)
+                        let source = &self.sources.list[index];
+                        Plan::Read(
+                            source.provider(),
+                            entry,
+                            name.clone(),
+                            source.kind,
+                            source.label.clone(),
+                        )
                     }
                     _ => Plan::Gone,
                 },
             })
             .collect();
+        let locks = self.locks.clone();
+        let opened_at = locks.load(Ordering::SeqCst);
         Some(Box::new(move || {
             let mut values = Vec::with_capacity(plans.len());
+            let mut fresh = HashMap::new();
             for (index, plan) in plans.into_iter().enumerate() {
                 let value = match plan {
                     Plan::Have(value) => value.ok_or(FetchError::NotFound(index))?,
                     Plan::Gone => return Err(FetchError::NotFound(index)),
-                    Plan::Read(provider, entry) => match Lookup::read(provider.as_ref(), &entry) {
+                    Plan::Read(provider, entry, name, kind, label) => match still_named(
+                        &mut fresh,
+                        provider.as_ref(),
+                        (kind, &label),
+                        &name,
+                        &entry,
+                    )
+                    .and_then(|same| {
+                        if same {
+                            Lookup::read(provider.as_ref(), &entry)
+                        } else {
+                            // Renamed, replaced or gone since the page listed it.
+                            Err(ProviderError::NotFound)
+                        }
+                    }) {
                         Ok(value) => value,
                         Err(ProviderError::NotFound | ProviderError::NoValue) => {
                             return Err(FetchError::NotFound(index))
@@ -429,6 +505,11 @@ impl BrokerSource for Lookup<'_> {
                     },
                 };
                 values.push(value);
+            }
+            // The vault locked while the values were read (an approval just before the lock):
+            // they are dropped (and wiped), nothing is delivered behind a locked vault.
+            if locks.load(Ordering::SeqCst) != opened_at {
+                return Err(FetchError::Locked);
             }
             Ok(values)
         }))

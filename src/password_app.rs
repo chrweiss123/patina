@@ -479,7 +479,12 @@ impl App {
     }
 
     /// The secret arrived: typed into the pane if it still waits at the same prompt.
-    fn password_fetched(&mut self, serial: u64, send: bool, result: Result<SecretBox, String>) {
+    pub(crate) fn password_fetched(
+        &mut self,
+        serial: u64,
+        send: bool,
+        result: Result<SecretBox, String>,
+    ) {
         if self
             .passwords
             .offer
