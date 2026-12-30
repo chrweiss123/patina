@@ -2759,6 +2759,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 
 [[package]]
+name = "patina-commands"
+version = "2.4.0"
+dependencies = [
+ "patina-ids",
+ "patina-rights",
+ "patina-when",
+ "serde",
+]
+
+[[package]]
+name = "patina-docks"
+version = "2.4.0"
+dependencies = [
+ "patina-commands",
+ "patina-ids",
+ "patina-layout",
+ "patina-settings",
+ "patina-tokens",
+ "patina-when",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "patina-fuzz"
 version = "0.0.0"
 dependencies = [
@@ -2775,6 +2799,7 @@ dependencies = [
  "log",
  "memchr",
  "minisign-verify",
+ "patina-docks",
  "patina-link",
  "patina-relay",
  "patina-when",
@@ -2790,6 +2815,22 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "zeroize",
+]
+
+[[package]]
+name = "patina-ids"
+version = "2.4.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "patina-layout"
+version = "2.4.0"
+dependencies = [
+ "patina-ids",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2822,6 +2863,31 @@ dependencies = [
  "subtle",
  "tungstenite",
  "zeroize",
+]
+
+[[package]]
+name = "patina-rights"
+version = "2.4.0"
+dependencies = [
+ "patina-ids",
+ "serde",
+]
+
+[[package]]
+name = "patina-settings"
+version = "2.4.0"
+dependencies = [
+ "patina-ids",
+ "patina-rights",
+ "patina-when",
+ "serde",
+]
+
+[[package]]
+name = "patina-tokens"
+version = "2.4.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

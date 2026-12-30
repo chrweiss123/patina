@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Stand-ins for types of crates that are written in parallel (`patina-commands`,
-//! `patina-settings`, `patina-tokens`), coded against the signatures of `docs/architecture-3.md`.
+//! `patina-settings`), coded against the signatures of `docs/architecture-3.md`.
 //! When such a crate lands, the item here is replaced by a re-export and its users keep compiling.
 
 use patina_ids::{CommandId, ModuleId, MsgRef, Right};
@@ -41,29 +41,11 @@ pub struct Section {
     pub order: u32,
 }
 
-/// Colour token names (`patina-tokens`): the base names, each also with `_bg` and `_text`.
-const COLORS: &[&str] = &[
-    "bg",
-    "surface",
-    "surface_raised",
-    "border",
-    "text",
-    "text_muted",
-    "accent",
-    "on_accent",
-    "success",
-    "info",
-    "yellow",
-    "orange",
-    "red",
-    "purple",
-];
-
-/// True when `name` is a colour token (`Tokens::color_named` of `patina-tokens`).
+/// True when `name` is a colour token (`Tokens::color_named`): plugins name tokens, never RGB.
 pub fn is_color_token(name: &str) -> bool {
-    let base = name
-        .strip_suffix("_bg")
-        .or_else(|| name.strip_suffix("_text"))
-        .unwrap_or(name);
-    COLORS.contains(&base) || COLORS.contains(&name)
+    static TOKENS: std::sync::OnceLock<patina_tokens::Tokens> = std::sync::OnceLock::new();
+    TOKENS
+        .get_or_init(patina_tokens::Tokens::dark)
+        .color_named(name)
+        .is_some()
 }
