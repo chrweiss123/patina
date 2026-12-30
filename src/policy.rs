@@ -473,9 +473,13 @@ impl Policy {
     }
 
     /// The official repository is listed: not named by a rule that keeps it out. (While the
-    /// repositories are switched off it is listed and marked blocked.)
+    /// repositories are switched off it is listed and marked blocked; with the strictest
+    /// policy, which lists no plugin at all, nothing is listed.)
     pub fn official_listed(&self) -> bool {
-        self.allows("plugin.repo.use", Some("official")) || !self.may_ever("plugin.repo.use")
+        let no_plugins = self.listed.as_ref().is_some_and(Vec::is_empty);
+        !no_plugins
+            && (self.allows("plugin.repo.use", Some("official"))
+                || !self.may_ever("plugin.repo.use"))
     }
 
     /// The user may add repositories of their own.

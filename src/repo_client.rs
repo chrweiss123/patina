@@ -1426,7 +1426,7 @@ mod tests {
         assert_eq!(server.seen().len(), requests);
         // A plugin the policy does not list is not downloaded.
         let only_other = crate::policy::parse(&format!(
-            "[[allowed_plugin]]\nname = \"other\"\nkey = \"{}\"\n",
+            "version = 3\n[[allowed_plugin]]\nname = \"other\"\nkey = \"{}\"\n",
             key.key_line()
         ))
         .policy;
