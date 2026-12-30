@@ -11,121 +11,63 @@
 #
 # Check the file after every change:   patina --check-policy
 #
-# If Patina cannot read the file or understand a line, it uses its strictest settings
-# (no plugins, no automatic rules, no rules from plugins, no update checks, no SSH tunnels,
-# no input history, no evidence logs, no kept shells, no shared ssh connections, no tmux,
-# no clipboard history, no AI assistant, no pane VPN, no remote access or sharing, no team libraries) until the
-# file is fixed. A value it does not understand makes that one setting as strict as possible.
-# Settings it does not know (from a newer Patina) are ignored.
+# The format is the one of Patina 3.0 and has no connection to the 2.x format: a file
+# without "version = 3" (and every 2.x file) is not used, Patina takes its strictest
+# settings instead. If Patina cannot read the file or one of its rules, it also uses its
+# strictest settings until the file is fixed. A value of a setting it does not understand
+# makes that one setting as strict as possible. Settings it does not know (from a newer
+# Patina) are ignored.
 #
-# The policy can only take things away, never switch anything on.
-# As it stands, this file shows the defaults and changes nothing.
+# The policy can only take things away, never switch anything on. It applies to every
+# subject (the user, plugins, Lua scripts, the AI, scripts that read secrets, relay roles):
+# the strictest rule wins. As it stands, this file shows the defaults and changes nothing.
 
-version = 1
+version = 3
 
+# ---- Rights ----
+# Every thing Patina can do is a right with an id like "tunnel.start" (see policy.md for
+# the list). A rule names a right, or a group: "tunnel.*" is every right below "tunnel",
+# "*" is all rights. Each key below may be given once.
+[rights]
+# Rights nobody gets, whatever the user allows.
+# Example: deny = ["tunnel.*", "ai.agent.autonomous", "plugin.install"]
+deny = []
+
+# Rights the user cannot change in Settings → Rights: their grants and refusals stay as the
+# defaults and the policy leave them ("set by policy"). Same patterns as deny.
+# lock = ["clipboard.history"]
+
+# The most open level a right may have, "pattern=level". Levels, from open to strict:
+# allow, ask, ask_each (asks every time), deny. The stricter of the ceiling and what a user
+# or default sets applies.
+# ceiling = ["pane.send=ask_each", "net.fetch=ask"]
+
+# A right only on these resources, "pattern=resource" (one entry per resource; any number
+# of entries for one right). An entry with nothing after "=" allows nothing.
+#   "api.example.com:443"   exact name and port (case does not matter)
+#   "*.example.com:443"     any name below example.com on that port, not example.com itself
+#   "*"                     every resource
+# net.fetch (what plugins may reach) needs the port in the entry.
+# only = ["net.fetch=api.example.com:443", "net.fetch=*.corp.example:443"]
+# only = ["ai.chat=ai.example.org:443", "ai.chat=localhost:11434"]
+# only = ["tunnel.start=local", "tunnel.start=socks"]
+# only = ["tunnel.listen=127.0.0.1", "tunnel.listen=::1"]
+# only = ["vpn.start=office", "vpn.import=office", "vpn.endpoint=vpn.corp.example"]
+# only = ["library.use=https://git.corp.example/ops/library.git"]
+# only = ["plugin.trust.repo=https://plugins.example.com/patina/"]
+# only = ["plugin.trust.key=RWQ...the key that signs your company's plugins..."]
+# only = ["plugin.repo.add=RWQ...the key of your team's repository..."]
+# only = ["remote.relay.connect=relay.corp.example"]
+# only = ["remote.pair=own", "remote.pair=trusted"]
+
+# A right never on these resources, same form as only. The preset relays are not exempt.
+# never = ["remote.relay.connect=relay.other.example", "plugin.repo.use=official"]
+
+# ---- Plugins ----
 [plugins]
-# false: no plugin is installed or loaded, for any user.
-enabled = true
-
-# Rights no plugin gets, whatever the user allows. Known rights:
-#   palette, status, hosts, snippets, screen.read, pane.send, network,
-#   channel.publish, channel.read, rule.events, rule.suggest, pane.git,
-#   notify, panel (plugin API 3: desktop notifications, sidebars), files, programs
-#   (files and programs are refused in this version anyway),
-#   menu.pane, menu.selection, menu.host, hover.host, pane.badge, shortcut,
-#   clipboard, status.bar
-#   (plugin API 4: menu entries, host cards, pane badges, shortcuts, copying
-#   from a sidebar, header bar entries)
-# Example: deny_rights = ["screen.read", "network"]
-deny_rights = []
-
-# Servers plugins may reach. Without this line: any server the user approves for a
-# plugin. With it: only these (an empty list allows none).
-#   "api.example.com"         port 443
-#   "api.example.com:8443"    another port
-#   "*.example.com"           any name below example.com (not example.com itself), port 443
-# allowed_servers = ["api.example.com", "*.corp.example.com"]
-
-# Trusted sources: users may mark plugin repositories and signing keys as trusted; plugins
-# from them install and update without the rights review (the rights stay on their tiles).
-# false: nothing can be trusted, every install shows the review.
-trusted_sources = true
-# Only these repositories (address) or signing keys (line 2 of minisign.pub) may be trusted.
-# Without the line: any; an empty list: none.
-# trusted_repos = ["https://plugins.example.com/patina/"]
-# trusted_keys = ["RWQ...the key that signs your company's plugins..."]
-# The most one plugin's key-value store holds (plugin API 3), in MiB: 0 to 16 (the
-# default and the most). 0: plugins store nothing.
-# store_mib = 16
-
-[rules]
-# false: rules never run a command without asking, whatever the user chooses; the AI
-# agent's rights levels "Allow list" and "Autonomous" are not offered either.
-allow_automatic = true
-
-# false: plugins cannot suggest rules, and rules that came from a plugin do not run.
-allow_plugin_rules = true
-
-[updates]
-# "auto"    Patina checks for new versions and can install them (default).
-# "notice"  Patina tells about new versions; the administrator installs them.
-# "off"     Patina does not check for new versions.
-mode = "auto"
-
-[tunnels]
-# false: no SSH tunnels at all (Settings → Tunnels is read-only, nothing can be started).
-enabled = true
-
-# The kinds of tunnels allowed: "local" (-L), "socks" (-D), "remote" (-R).
-# Example, no remote tunnels:  allowed_kinds = ["local", "socks"]
-allowed_kinds = ["local", "socks", "remote"]
-
-# true: Patina asks only for a loopback listen address (127.0.0.1 or ::1). For remote tunnels
-# the ssh server decides in the end: with GatewayPorts yes it listens on all its addresses
-# anyway. To rule remote listeners out, leave "remote" out of allowed_kinds.
-loopback_only = false
-
-# ---- Input editor (Patina 0.13) ----
-[input_editor]
-# The most the input history (the commands sent with the input editor) may keep:
-# "file" (on disk, the default), "memory" (this session only) or "off".
-history = "file"
-
-# ---- Evidence logs (Patina 0.13) ----
-[recording]
-# false: no evidence logs can be started (by hand or automatically). Logs written before stay
-# where they are, and users can still read them.
-enabled = true
-
-# ---- Persistent sessions (Patina 2.0) ----
-[sessions]
-# false: Patina never keeps shells running in a background service when its window closes
-# (Settings → General → "Keep shells running in the background" stays off). A service that
-# already runs ends itself and its shells at the next connection.
-persistent = true
-# ---- Shared ssh connections (Patina 2.0) ----
-[ssh]
-# false: Patina never adds its ControlMaster options, so every host pane logs in on its own.
-# Sharing set up in ssh_config files (the user's or /etc/ssh/ssh_config) is ssh's business.
-connection_sharing = true
-
-# ---- tmux (Patina 2.0) ----
-[tmux]
-# false: no "Connect with tmux": Patina starts no tmux connection to any host.
-enabled = true
-
-# ---- Clipboard history (Patina 2.1) ----
-[clipboard]
-# false: Patina keeps no history of its copies (the shortcut and the palette list stay empty).
-history = true
-
-[vpn]
-# false: no "VPN for this pane" and no import of WireGuard profiles.
-enabled = true
-# Only profiles with these names may be imported and started (leave out: any name).
-# profiles = ["office"]
-# Only peers at these hosts (exact name or address, any port; leave out: any endpoint).
-# endpoints = ["vpn.corp.example"]
+# The most one plugin's key-value store holds, in MiB: 0 to 16 (the default and the most).
+# 0: plugins store nothing.
+store_mib = 16
 
 # Allow only some plugins: one [[allowed_plugin]] table per entry. As soon as there is one,
 # every plugin that matches none of them is refused.
@@ -142,47 +84,16 @@ enabled = true
 # name = "jira-status"
 # key = "RWT...the author's key..."
 
-# ---- Plugin repositories (Patina 0.12) ----
-# Plugin repositories are signed lists of plugins on a web server (HTTPS only). Patina
-# contacts them only when the user presses "Fetch" (or turns on the daily check).
-# allowed_servers above does not apply to them; these settings do.
-[plugin_repos]
-# false: no plugin repositories at all, plugins only from files.
-enabled = true
-
-# false: the official repository (the example plugins of Patina) is switched off.
-official = true
-
-# false: users cannot add repositories of their own.
-user_repos = true
-
-# Users may add only repositories signed with one of these keys (the second line of the
-# repository's minisign.pub). Without this line: any key.
-# allowed_keys = ["RWQ...the key of your team's repository..."]
-
 # Repositories every user gets; users cannot remove or change them. One [[plugin_repo]]
-# table per repository, with its name, its address and its key.
+# table per repository, with its name, its address (HTTPS) and its key.
 #
 # [[plugin_repo]]
 # name = "Company plugins"
 # url = "https://plugins.example.com/patina/"
 # key = "RWQ...the key of the repository..."
 
-# ---- AI assistant (Patina 2.0) ----
+# ---- AI assistant ----
 # [ai]
-# false: the AI assistant sends no request at all.
-# enabled = true
-#
-# false: no agent mode (the chat stays).
-# agent = true
-#
-# Rights levels of the agent that may not be chosen: read, suggest, confirm, allowlist,
-# autonomous (Patina 2.2). "read" in the list forbids the agent mode.
-# agent_forbid = ["autonomous"]
-#
-# Requests go only to providers at these hosts (name, name:port, *.suffix, an IP address).
-# providers = ["ai.example.org", "localhost:11434"]
-#
 # Classification levels held on (true) or off (false), with these names, lowest first.
 # levels = true
 # level_names = ["public", "internal", "confidential", "secret"]
@@ -191,38 +102,16 @@ user_repos = true
 # redact = true
 # redact_categories = ["ip", "host", "user", "secret", "email", "custom"]
 
-# ---- Remote access and live sharing (Patina 2.0) ----
+# ---- Remote access and live sharing ----
 [remote]
-# false: no remote access at all (no relay, no direct path, no sharing).
-enabled = true
 # Relays every user gets: name=, then the invitation line without its code (at most 16).
-# Each user still needs an access key (an invitation) for them.
+# Each user still needs an access key (an invitation) for them. Where a rule lists the
+# relays that may be used ("only" on remote.relay.connect), the hosts and fingerprints of
+# the preset relays are added to it.
 # preset_relays = ["office=patina-relay://relay.corp.example:7443?mode=tls&fp=ab12..."]
-# Only relays with these fingerprints or hosts (preset relays are always allowed).
-# Without this line: any relay; an empty list: only the preset ones.
-# relays = ["ab12...", "relay.corp.example"]
-# Relays that are never contacted, preset relays included.
-# forbidden_relays = ["relay.other.example"]
-# false: no direct path (LAN, WireGuard) and no pairing directly.
-direct_path = true
-# The highest trust level of a paired device: "own", "trusted", "guest" or "none" (no device
-# is let in). A device above it counts as a device of this level.
-max_trust_level = "own"
+
 # A guest's access ends after this many minutes at the latest (0: no guests; at most 10080).
 max_guest_minutes = 10080
+
 # true: only devices with a security key (YubiKey or another FIDO key) connect, either way.
 require_security_key = false
-# false: no pane can be shared, offers from others are declined.
-sharing = true
-# false: no one-time codes for guests.
-guest_sharing = true
-# false: panes on hosts of the hint patterns or with a VPN cannot be shared.
-share_flagged = true
-
-# ---- Team libraries (Patina 2.0) ----
-[library]
-# false: no team library at all (items already taken stay as the user's own).
-enabled = true
-# Only these URLs (compared exactly); the settings page offers each with one click.
-# Without this line: any URL.
-# urls = ["https://git.corp.example/ops/library.git"]

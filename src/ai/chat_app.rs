@@ -194,8 +194,8 @@ impl App {
     /// The gate's context: the policy and the settings as they are now.
     pub(crate) fn ai_gate_context(&self) -> gate::Context<'_> {
         gate::Context {
-            policy_allows: crate::policy::current().ai_allowed(),
-            agent_allowed: crate::policy::current().ai_agent_allowed(),
+            policy_allows: crate::rights_app::ai_allowed(),
+            agent_allowed: crate::rights_app::ai_agent_allowed(),
             config: &self.ai.config,
             rules: self.ai_rules(),
         }
@@ -367,7 +367,7 @@ impl App {
 
     /// How long autonomous mode still lasts for an AI agent run that works in `pane`.
     pub(crate) fn ai_autonomous_left(&self, pane: PaneId) -> Option<std::time::Duration> {
-        let forbidden = &crate::policy::current().agent_forbidden();
+        let forbidden = &crate::rights_app::agent_forbidden();
         let now = std::time::Instant::now();
         self.windows().find_map(|win| {
             win.agent
@@ -1097,7 +1097,7 @@ impl App {
             key_states: self.ai.key_states.clone(),
             models: self.ai.models.clone(),
             notice: self.ai.notice.clone(),
-            policy_allows: crate::policy::current().ai_allowed(),
+            policy_allows: crate::rights_app::ai_allowed(),
             levels: self.ai_levels_page_data(),
         };
         if let Some(dialog) = &mut self.settings_dialog {

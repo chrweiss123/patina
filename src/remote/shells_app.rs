@@ -117,7 +117,7 @@ impl App {
     /// The paired devices that are not blocked, for the palette and the host picker (none
     /// while the system policy forbids remote access).
     pub(crate) fn remote_shells_devices(&self) -> Vec<(Fingerprint, String)> {
-        if !crate::policy::current().remote.enabled {
+        if !crate::remote::paths::policy::RemoteRules::current().enabled() {
             return Vec::new();
         }
         self.remote_devices
@@ -369,9 +369,7 @@ mod tests {
             )));
         };
         // Forbidden by the policy: no row.
-        let mut policy = crate::policy::Policy::unrestricted();
-        policy.remote.enabled = false;
-        crate::policy::set_policy_for_test(policy);
+        crate::policy::set_policy_for_test(crate::policy::Policy::denying(&["remote.*"]));
         load(&mut app);
         assert!(app.w.picker.as_ref().unwrap().rows().is_empty());
         crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());

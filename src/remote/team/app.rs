@@ -374,7 +374,7 @@ impl App {
                 days,
             } => (relay, Job::Invite { name, uses, days }),
         };
-        let rules = crate::policy::current().remote.clone();
+        let rules = crate::remote::paths::policy::RemoteRules::current();
         let Some(relay) = rules
             .effective(&self.remote_paths.paths.relays)
             .into_iter()
@@ -443,8 +443,7 @@ impl App {
             return;
         };
         let page = &mut dialog.remote_paths.team;
-        let relays = crate::policy::current()
-            .remote
+        let relays = crate::remote::paths::policy::RemoteRules::current()
             .effective(&self.remote_paths.paths.relays);
         let team = &self.remote_paths.team;
         page.snapshots = names

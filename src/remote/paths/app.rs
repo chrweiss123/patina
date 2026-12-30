@@ -219,7 +219,7 @@ pub(crate) fn ticks() -> impl iced::futures::Stream<Item = Message> {
 }
 
 fn rules() -> RemoteRules {
-    crate::policy::current().remote.clone()
+    RemoteRules::current()
 }
 
 /// Redeems `code` at `relay` (pinned) and keeps the access key with the address key this
@@ -503,8 +503,8 @@ impl App {
                 .collect::<Vec<_>>()
                 .join(", ");
         }
-        page.off = !rules.enabled;
-        page.only_preset = rules.relays.is_some();
+        page.off = !rules.enabled();
+        page.only_preset = rules.only_preset();
         page.status = state.status.clone();
         self.remote_team_refresh();
     }
@@ -527,7 +527,7 @@ impl App {
                 };
                 // A relay the policy sets keeps its name there.
                 let name = rules
-                    .preset
+                    .preset()
                     .iter()
                     .find(|p| p.fingerprint == invite.fingerprint)
                     .map(|p| p.name.clone())

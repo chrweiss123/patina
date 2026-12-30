@@ -636,10 +636,10 @@ pub fn merge(imported: &Imported, current: &Current, choices: &BTreeMap<Area, Mo
     }
     if let (Some(mode), Some(file)) = (chosen(Area::Vpn), &imported.vpn) {
         // What the system policy refuses is not taken (it would not start anyway).
-        let rules = &crate::policy::current().vpn;
+        let policy = crate::policy::current();
         let allowed: Vec<crate::vpn::Profile> = file
             .iter()
-            .filter(|profile| rules.check(profile).is_ok())
+            .filter(|profile| crate::vpn::allowed::check(policy, "vpn.import", profile).is_ok())
             .cloned()
             .collect();
         let refused = file.len() - allowed.len();

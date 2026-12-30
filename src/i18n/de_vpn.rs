@@ -7,11 +7,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("VPN", "VPN"),
     ("VPN profiles (without keys)", "VPN-Profile (ohne Schlüssel)"),
     // Policy
-    ("VPN for panes", "VPN pro Pane"),
-    ("VPN profiles", "VPN-Profile"),
-    ("Any profile", "Jedes Profil"),
-    ("VPN endpoints", "VPN-Gegenstellen"),
-    ("Any endpoint", "Jede Gegenstelle"),
     (
         "The system policy does not allow a VPN for panes.",
         "Die Systemrichtlinie erlaubt kein VPN pro Pane.",

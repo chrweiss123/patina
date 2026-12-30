@@ -23,8 +23,10 @@ use std::time::{Duration, Instant};
 use super::log::Decision;
 use super::peer::Requester;
 use super::proto::{Answer, Denied};
+use crate::rights_app::{self, SecretRun};
 use crate::secret_sources::SecretRef;
 use crate::secrets::{Approval, Credential, FidoError, SecretValue, Vault};
+use patina_rights::Subject;
 
 /// How long "Allow" stays disarmed after the card asks.
 pub const ARM_DELAY: Duration = Duration::from_millis(1000);
@@ -159,9 +161,21 @@ pub enum Verdict {
     Ask(Approval),
 }
 
-/// The level of `names` under `global` and what that means now (`source`: `None` while the
-/// vault is locked).
+/// [`evaluate_for`] for a requester no process is known of (tests).
+#[cfg(test)]
 pub fn evaluate(global: Approval, source: Option<&dyn Source>, names: &[SecretRef]) -> Verdict {
+    evaluate_for(&Requester::default(), global, source, names)
+}
+
+/// The level of `names` under `global` and what that means now (`source`: `None` while the
+/// vault is locked). The rights engine has the say on each secret for this script: what the
+/// policy closes stays closed, whatever the levels are, and the engine never loosens a level.
+pub fn evaluate_for(
+    requester: &Requester,
+    global: Approval,
+    source: Option<&dyn Source>,
+    names: &[SecretRef],
+) -> Verdict {
     if global == Approval::Blocked {
         return Verdict::Answer(Answer::Denied(Denied::Blocked), Approval::Blocked);
     }
@@ -169,12 +183,29 @@ pub fn evaluate(global: Approval, source: Option<&dyn Source>, names: &[SecretRe
         return Verdict::Unlock;
     };
     let mut level = global;
+    let mut own_levels = Vec::with_capacity(names.len());
     for (index, name) in names.iter().enumerate() {
         match source.level(name) {
-            Some(own) => level = level.stricter(own),
+            Some(own) => {
+                level = level.stricter(own);
+                own_levels.push(global.stricter(own));
+            }
             None if source.locked(name) => return Verdict::Answer(Answer::Locked, level),
             None => return Verdict::Answer(Answer::NotFound(index), level),
         }
+    }
+    let subject = script_subject(requester);
+    let runs: Vec<SecretRun> = names
+        .iter()
+        .zip(&own_levels)
+        .map(|(name, own)| rights_app::secret_run(&subject, name.as_str(), *own, false, false))
+        .collect();
+    if runs.contains(&SecretRun::Refused) {
+        log_reads(&subject, names, &own_levels);
+        return Verdict::Answer(Answer::Denied(Denied::Blocked), Approval::Blocked);
+    }
+    if runs.contains(&SecretRun::Card) {
+        level = level.stricter(Approval::Confirm);
     }
     // A password manager's entry is never free, whatever a source says: at least the card.
     if level == Approval::Free && names.iter().any(|name| name.vault_name().is_none()) {
@@ -185,9 +216,39 @@ pub fn evaluate(global: Approval, source: Option<&dyn Source>, names: &[SecretRe
         Approval::ConfirmTouch if source.credential().is_none() => {
             Verdict::Answer(Answer::Denied(Denied::NoSecurityKey), level)
         }
-        Approval::Free => Verdict::Answer(values(source, names), level),
+        Approval::Free => {
+            log_reads(&subject, names, &own_levels);
+            Verdict::Answer(values(source, names), level)
+        }
         Approval::Confirm | Approval::ConfirmTouch => Verdict::Ask(level),
     }
+}
+
+/// The subject of the script behind a request: the program that started it, else the process.
+fn script_subject(requester: &Requester) -> Subject {
+    let started_by = requester.parent.as_ref().unwrap_or(&requester.process);
+    rights_app::script_subject(started_by.exe.as_deref())
+}
+
+/// The reads of `names` (each with its level) go into the audit log of the rights engine: the
+/// names of the secrets, never their values.
+fn log_reads(subject: &Subject, names: &[SecretRef], levels: &[Approval]) {
+    for (name, level) in names.iter().zip(levels) {
+        rights_app::secret_run(subject, name.as_str(), *level, false, true);
+    }
+}
+
+/// The user approved the read of `names` on the card: the engine has the last word (a policy
+/// that changed meanwhile closes it). `false`: do not deliver.
+fn approved_reads(requester: &Requester, names: &[SecretRef], level: Approval) -> bool {
+    let subject = script_subject(requester);
+    // Evaluate every name (so each is logged), then decide.
+    names
+        .iter()
+        .map(|name| rights_app::secret_run(&subject, name.as_str(), level, true, true))
+        .collect::<Vec<_>>()
+        .iter()
+        .all(|run| *run == SecretRun::Free)
 }
 
 /// The values of `names` (each was just found), or "not found" if one has gone meanwhile.
@@ -258,11 +319,12 @@ impl Broker {
         global: Approval,
         source: Option<&dyn Source>,
     ) {
-        let (phase, level, deadline) = match evaluate(global, source, &incoming.names) {
-            Verdict::Answer(answer, level) => return send(&incoming, answer, Some(level)),
-            Verdict::Unlock => (Phase::Unlock, global, now + UNLOCK_TIMEOUT),
-            Verdict::Ask(level) => (Phase::Ask, level, now + ASK_TIMEOUT),
-        };
+        let (phase, level, deadline) =
+            match evaluate_for(&incoming.requester, global, source, &incoming.names) {
+                Verdict::Answer(answer, level) => return send(&incoming, answer, Some(level)),
+                Verdict::Unlock => (Phase::Unlock, global, now + UNLOCK_TIMEOUT),
+                Verdict::Ask(level) => (Phase::Ask, level, now + ASK_TIMEOUT),
+            };
         if self.queue.len() >= MAX_PENDING {
             return send(&incoming, Answer::Busy, Some(level));
         }
@@ -303,7 +365,12 @@ impl Broker {
                     continue;
                 }
                 Phase::Unlock | Phase::Ask => {
-                    match evaluate(global, source, &pending.incoming.names) {
+                    match evaluate_for(
+                        &pending.incoming.requester,
+                        global,
+                        source,
+                        &pending.incoming.names,
+                    ) {
                         Verdict::Answer(answer, level) => {
                             send(&pending.incoming, answer, Some(level));
                             continue;
@@ -358,7 +425,12 @@ impl Broker {
             return None;
         }
         let pending = self.queue.front_mut()?;
-        match evaluate(global, source, &pending.incoming.names) {
+        match evaluate_for(
+            &pending.incoming.requester,
+            global,
+            source,
+            &pending.incoming.names,
+        ) {
             Verdict::Answer(answer, level) => {
                 let pending = self.queue.pop_front()?;
                 send(&pending.incoming, answer, Some(level));
@@ -424,7 +496,15 @@ impl Broker {
         let Some(pending) = self.queue.remove(index) else {
             return;
         };
-        let answer = match (result, evaluate(global, source, &pending.incoming.names)) {
+        let answer = match (
+            result,
+            evaluate_for(
+                &pending.incoming.requester,
+                global,
+                source,
+                &pending.incoming.names,
+            ),
+        ) {
             (Err(_), _) => Answer::Denied(Denied::Touch),
             (Ok(()), Verdict::Answer(answer, _)) => answer,
             (Ok(()), Verdict::Unlock) => Answer::Locked,
@@ -490,6 +570,13 @@ impl Broker {
 /// Answers an approved request with its values: at once, or from a thread when a source has
 /// to read them there ([`Source::fetch`]).
 fn deliver(source: &dyn Source, incoming: &Incoming, level: Approval) {
+    if !approved_reads(&incoming.requester, &incoming.names, level) {
+        return send(
+            incoming,
+            Answer::Denied(Denied::Blocked),
+            Some(Approval::Blocked),
+        );
+    }
     let Some(fetch) = source.fetch(&incoming.names) else {
         return send(incoming, values(source, &incoming.names), Some(level));
     };

@@ -21,7 +21,7 @@ use crate::persist_proto::Refusal;
 use crate::session::{GridSize, Session};
 use crate::session_state::{self, PaneSnap, Snapshot};
 use crate::{
-    cell_pixels, connection, editor_app, guard, panename, policy, windows, App, Message, Pane, Tab,
+    cell_pixels, connection, editor_app, guard, panename, windows, App, Message, Pane, Tab,
 };
 
 /// The answer to "Keep your shells running?".
@@ -184,7 +184,7 @@ impl App {
     /// there is a runtime folder.
     pub(crate) fn persist_allowed(&self) -> bool {
         self.state_file.is_some()
-            && policy::current().persistent_sessions_allowed()
+            && crate::rights_app::would_allow("session.persist", None)
             && self.persist.path.is_some()
     }
 
@@ -387,7 +387,8 @@ impl App {
         if !self.persist_allowed() {
             // Forbidden by the policy now: a service that still keeps shells reads the policy
             // when greeted, and ends with them.
-            if self.state_file.is_some() && !policy::current().persistent_sessions_allowed() {
+            if self.state_file.is_some() && !crate::rights_app::would_allow("session.persist", None)
+            {
                 if let Some(path) = &self.persist.path {
                     let _ = Link::connect(path);
                 }
@@ -800,9 +801,7 @@ pub(crate) mod tests {
         let pid = shells[0].pid;
         // The administrator forbids kept shells; the next start may not show them, so they end.
         SERVICE_FORBIDS.store(true, std::sync::atomic::Ordering::SeqCst);
-        let mut forbidden = policy::Policy::unrestricted();
-        forbidden.persistent_sessions = false;
-        policy::set_policy_for_test(forbidden);
+        policy::set_policy_for_test(policy::Policy::denying(&["session.persist"]));
         let app = setup.app(true);
         policy::set_policy_for_test(policy::Policy::unrestricted());
         assert!(!app.persist.reattached);
@@ -1037,9 +1036,7 @@ pub(crate) mod tests {
     #[test]
     fn policy_disables_holding() {
         let setup = Setup::new();
-        let mut forbidden = policy::Policy::unrestricted();
-        forbidden.persistent_sessions = false;
-        policy::set_policy_for_test(forbidden);
+        policy::set_policy_for_test(policy::Policy::denying(&["session.persist"]));
         let mut app = setup.app(true);
         assert!(!app.persist_wanted());
         assert!(held_ids(&app).is_empty(), "a local shell, setting or not");

@@ -369,6 +369,22 @@ impl State {
         Rights::allowed(rights, forbidden)
     }
 
+    /// How long autonomous mode still lasts, whatever the run is doing (zero when it is off or
+    /// over).
+    pub fn autonomous_left_now(&self) -> std::time::Duration {
+        let wall = self.autonomous_since.and_then(|since| {
+            super::rights::AUTONOMOUS_FOR
+                .checked_sub(std::time::SystemTime::now().duration_since(since).ok()?)
+        });
+        let clock = self
+            .autonomous_until
+            .map(|until| until.saturating_duration_since(Instant::now()));
+        match (wall, clock) {
+            (Some(wall), Some(clock)) => wall.min(clock),
+            _ => std::time::Duration::ZERO,
+        }
+    }
+
     /// How long autonomous mode still lasts, while it is in force for a run that goes on
     /// (the panes of the run show it in red).
     pub fn autonomous_left(

@@ -367,6 +367,11 @@ fn policy() {
 }
 
 #[test]
+fn rights_toml() {
+    run("rights_toml", patina_fuzz::rights_toml);
+}
+
+#[test]
 fn plugin_index() {
     run("plugin_index", patina_fuzz::plugin_index);
 }

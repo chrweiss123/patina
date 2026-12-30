@@ -49,6 +49,7 @@ use crate::settings_pages;
 use crate::settings_plugins;
 use crate::settings_policy;
 use crate::settings_profiles;
+use crate::settings_rights;
 use crate::settings_rules;
 use crate::settings_secrets;
 use crate::settings_selections;
@@ -105,6 +106,8 @@ pub enum Category {
     /// Patina Secrets: the vault (see `settings_secrets.rs`).
     Secrets,
     Policy,
+    /// The answers to the rights questions and the audit log (see `settings_rights.rs`).
+    Rights,
     Snippets,
     Rules,
     Extras,
@@ -119,7 +122,7 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 22] = [
+    pub const ALL: [Category; 23] = [
         Category::General,
         Category::Layouts,
         Category::Appearance,
@@ -134,6 +137,7 @@ impl Category {
         Category::Privacy,
         Category::Secrets,
         Category::Policy,
+        Category::Rights,
         Category::Snippets,
         Category::Rules,
         Category::Extras,
@@ -169,6 +173,7 @@ impl Category {
             Category::System => "System",
             Category::Transfer => "Export & Import",
             Category::Policy => "Policy",
+            Category::Rights => "Rights",
         }
     }
 
@@ -237,7 +242,12 @@ impl Section {
                 Category::Vpn,
                 Category::Remote,
             ],
-            Section::Security => &[Category::Privacy, Category::Secrets, Category::Policy],
+            Section::Security => &[
+                Category::Privacy,
+                Category::Secrets,
+                Category::Policy,
+                Category::Rights,
+            ],
             Section::Tools => &[
                 Category::Snippets,
                 Category::Rules,
@@ -632,6 +642,8 @@ pub enum Message {
     RemotePaths(crate::remote::paths::page::Msg),
     /// A message of the "Team library" page.
     Library(settings_library::Msg),
+    /// A message of the "Rights" page.
+    Rights(settings_rights::Msg),
     /// A message of the "Profiles" page.
     Profiles(settings_profiles::Msg),
     /// A message of the "Snippets" page.
@@ -1118,6 +1130,10 @@ impl State {
                 .remote_paths
                 .update(msg)
                 .map_or(Outcome::Nothing, Outcome::RemotePaths),
+            Message::Rights(msg) => {
+                settings_rights::update(msg);
+                Outcome::Nothing
+            }
             Message::Library(msg) => self
                 .library
                 .update(msg)
@@ -1764,6 +1780,7 @@ impl State {
                 .into(),
             Category::Transfer => settings_transfer::view(&self.transfer),
             Category::Policy => settings_policy::view(),
+            Category::Rights => settings_rights::view(),
         }
     }
 
@@ -3359,7 +3376,7 @@ mod tests {
                 Some(Message::Close)
             );
             // The policy page only shows text.
-            if category != Category::Policy {
+            if category != Category::Policy && category != Category::Rights {
                 assert!(slots.len() > n + 1, "{category:?} has controls");
             }
         }
@@ -4343,6 +4360,7 @@ mod tests {
                 "Privacy",
                 "Secrets",
                 "Policy",
+                "Rights",
                 "Snippets",
                 "Rules",
                 "Extras",

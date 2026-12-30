@@ -2098,7 +2098,6 @@ pub(crate) mod tests {
         // Granted two hours ago for three hours; the policy allows guests one hour at most.
         registry.lock().book.devices[0].granted = now_secs() - 7200;
         registry.set_rules(DeviceRules {
-            max_level: Some(TrustLevel::Own),
             max_guest_minutes: 60,
             ..DeviceRules::unrestricted()
         });

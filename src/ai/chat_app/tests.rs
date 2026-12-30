@@ -299,10 +299,7 @@ fn unapproved_and_plain_http_providers_are_refused_before_any_connection() {
     assert!(matches!(refused, Err(Refused::Url(_))));
     // The policy forbids it: refused whatever is set up.
     app.ai.config.providers = vec![provider(Kind::Ollama, &server.url(), true)];
-    crate::policy::set_policy_for_test(crate::policy::Policy {
-        ai: crate::policy::AiPolicy::strictest(),
-        ..crate::policy::Policy::unrestricted()
-    });
+    crate::policy::set_policy_for_test(crate::policy::Policy::denying(&["ai.*"]));
     ask(&mut app, "anyone?");
     assert!(app.ai.jobs.is_empty());
     let _ = app.view();
@@ -987,14 +984,13 @@ fn redaction_replaces_before_sending_and_the_chat_counts_it() {
     );
     // The policy holds it on even when the setting is off.
     app.ai.levels.redact = false;
-    crate::policy::set_policy_for_test(crate::policy::Policy {
-        ai: crate::policy::AiPolicy {
-            redact: Some(true),
-            redact_categories: Some(vec![crate::evidence::redact::Category::Ip]),
-            ..crate::policy::AiPolicy::unrestricted()
-        },
-        ..crate::policy::Policy::unrestricted()
-    });
+    let mut policy = crate::policy::Policy::unrestricted();
+    policy.ai = crate::policy::AiPolicy {
+        redact: Some(true),
+        redact_categories: Some(vec![crate::evidence::redact::Category::Ip]),
+        ..crate::policy::AiPolicy::unrestricted()
+    };
+    crate::policy::set_policy_for_test(policy);
     ask(&mut app, "again 10.20.30.40 ops@example.org");
     run_jobs(&mut app);
     crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());

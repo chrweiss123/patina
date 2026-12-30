@@ -335,7 +335,7 @@ rights.
   ends its trust too.
 
 What a plugin from a trusted source gets: every right, server and channel its
-manifest asks for, as far as the [system policy](policy.md#trusted-plugin-sources)
+manifest asks for, as far as the [system policy](policy.md#allowed-plugins-and-repositories)
 allows them, except the ones you switched off for the installed version (they
 stay off). The rights stay visible on its tile (with the pill **Trusted
 source**) and on its page, where you can switch them off as always. Each such
