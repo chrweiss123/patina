@@ -11,6 +11,25 @@ pub const MAX_COLS: usize = 256;
 /// Longest cell kept, in characters.
 pub const MAX_CELL: usize = 500;
 
+/// A cell after cleaning (tabs became spaces, so it may be longer again): cut to the limit,
+/// with the mark of a cut cell.
+pub fn fit(cell: String) -> String {
+    // The mark of a cut cell counts: 500 characters and "…".
+    match cell.char_indices().nth(MAX_CELL + 1) {
+        None => cell,
+        Some(_) => {
+            let at = cell
+                .char_indices()
+                .nth(MAX_CELL)
+                .map_or(cell.len(), |(at, _)| at);
+            let mut cell = cell;
+            cell.truncate(at);
+            cell.push('…');
+            cell
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Table {
     pub delimiter: char,
@@ -144,6 +163,19 @@ pub fn parse(text: &str, delimiter: char) -> Table {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_cleaned_cell_stays_within_the_limit() {
+        use super::*;
+        let tabs = "\t".repeat(MAX_CELL);
+        let t = parse(&format!("a,{tabs}\n"), ',');
+        let cell = crate::preview::text::clean_inline(&t.rows[0][1]);
+        assert!(cell.chars().count() > MAX_CELL + 1);
+        let fitted = fit(cell);
+        assert_eq!(fitted.chars().count(), MAX_CELL + 1);
+        assert!(fitted.ends_with('…'));
+        assert_eq!(fit("short".into()), "short");
+    }
+
     use super::*;
 
     #[test]

@@ -219,7 +219,7 @@ pub fn parse(name: &str, data: &[u8], truncated: bool) -> Document {
             };
             let mut table = csv::parse(&text, delimiter);
             for cell in table.rows.iter_mut().flatten() {
-                *cell = text::clean_inline(cell);
+                *cell = csv::fit(text::clean_inline(cell));
             }
             doc.cut = table.cut;
             doc.body = Body::Table(table);
