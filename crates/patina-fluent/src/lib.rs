@@ -22,6 +22,7 @@ use fluent_bundle::{FluentArgs, FluentResource};
 use patina_ids::ModuleId;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use unic_langid::LanguageIdentifier;
 
 /// Largest accepted `.ftl` file in bytes.
@@ -131,8 +132,12 @@ impl Entry {
             None => message.value()?,
         };
         let mut errors = Vec::new();
-        let text = self.bundle.format_pattern(pattern, Some(args), &mut errors);
-        let mut out = text.into_owned();
+        let mut out = catch_unwind(AssertUnwindSafe(|| {
+            self.bundle
+                .format_pattern(pattern, Some(args), &mut errors)
+                .into_owned()
+        }))
+        .ok()?;
         if out.len() > MAX_OUTPUT {
             let mut end = MAX_OUTPUT;
             while !out.is_char_boundary(end) {
@@ -187,7 +192,11 @@ impl Catalog {
             ));
         }
         scan(ftl)?;
-        let resource = match FluentResource::try_new(ftl.to_owned()) {
+        check_escapes(ftl)?;
+        // Backstop: a panic of the parser (see `check_escapes`) must only refuse the file.
+        let parsed = catch_unwind(AssertUnwindSafe(|| FluentResource::try_new(ftl.to_owned())))
+            .map_err(|_| refuse("the Fluent parser failed on this file", None))?;
+        let resource = match parsed {
             Ok(r) => r,
             Err((_, errors)) => {
                 return Err(errors
@@ -219,7 +228,7 @@ impl Catalog {
         }
         let mut ids: Vec<String> = message_ids(ftl)
             .into_iter()
-            .filter(|id| bundle.has_message(id))
+            .filter(|id| bundle.get_message(id).is_some_and(|m| m.value().is_some()))
             .map(str::to_owned)
             .collect();
         ids.sort_unstable();
@@ -365,6 +374,25 @@ fn scan(ftl: &str) -> Result<(), Vec<FtlError>> {
                 format!("more than {MAX_OPENERS} placeables or calls in one entry"),
                 Some(n + 1),
             ));
+        }
+    }
+    Ok(())
+}
+
+/// fluent-syntax 0.12 builds the error of a malformed `\u` or `\U` escape by slicing one byte
+/// past the first bad byte and panics if that is the start of a multi-byte character (found by
+/// the fuzz target). Such a file is invalid anyway: refuse it before the parser sees it.
+fn check_escapes(ftl: &str) -> Result<(), Vec<FtlError>> {
+    let b = ftl.as_bytes();
+    for (i, w) in b.windows(2).enumerate() {
+        let len = match w {
+            [b'\\', b'u'] => 4,
+            [b'\\', b'U'] => 6,
+            _ => continue,
+        };
+        let first_bad = b[i + 2..].iter().take(len).find(|c| !c.is_ascii_hexdigit());
+        if first_bad.is_some_and(|c| *c >= 0x80) {
+            return Err(refuse("invalid unicode escape", Some(line_of(ftl, i))));
         }
     }
     Ok(())
@@ -519,6 +547,11 @@ about = Über { -brand }
     fn modules_are_separate_and_can_be_removed() {
         let mut c = catalog();
         c.add(&m("ai"), &en(), "hello = Ask the AI\n").unwrap();
+        // a message with attributes only has no text of its own: not listed as missing
+        c.add(&m("attr"), &en(), "a =\n    .tip = Tip\nb = B\n")
+            .unwrap();
+        assert_eq!(c.missing(&m("attr"), &de()), vec!["b"]);
+        assert_eq!(c.tr(&en(), &m("attr"), "a.tip", &Args::new()), "Tip");
         assert_eq!(c.tr(&en(), &m("ai"), "hello", &Args::new()), "Ask the AI");
         assert_eq!(c.tr(&en(), &m("ai"), "save", &Args::new()), "save");
         c.remove_module(&m("ai"));
@@ -651,6 +684,26 @@ about = Über { -brand }
                 .unwrap();
             t.join().expect("stack overflow or panic");
         }
+    }
+
+    #[test]
+    fn a_malformed_unicode_escape_is_an_error_not_a_panic() {
+        // found by the fuzz target: fluent-syntax panics on a non-ASCII byte after `\u1`
+        let mut c = Catalog::new(en());
+        for src in [
+            "a = { \"\\u1\u{420}4\" }\n",
+            "a = { \"\\U12345\u{e4}\" }\n",
+            "a = \\u\u{e4}\n",
+        ] {
+            let err = c.add(&m("x"), &en(), src).unwrap_err();
+            assert_eq!(err[0].message, "invalid unicode escape", "{src}");
+            assert_eq!(err[0].line, Some(1));
+            assert!(!c.has(&m("x"), "a"));
+        }
+        // valid escapes and an ASCII mistake still go through the parser
+        c.add(&m("x"), &en(), "a = { \"\\u00e4\\U01F600\" }\n")
+            .unwrap();
+        assert!(c.add(&m("x"), &en(), "b = { \"\\u00g4\" }\n").is_err());
     }
 
     #[test]
