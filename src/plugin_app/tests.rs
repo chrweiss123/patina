@@ -14,7 +14,7 @@ use patina_ids::{PaneId, PluginId};
 use patina_plugin_host::wit::patina::plugin::types as wit;
 use patina_plugin_host::{Call, CallError, Gate, Reply};
 
-use super::{Deps, Plugins, State, TreeKey};
+use super::{Deps, Plugins, State, TreeKey, Why};
 use crate::plugin::archive;
 use crate::plugin::install::{self, InstallError};
 use crate::rights_gate::Engine;
@@ -515,18 +515,24 @@ fn marks_and_hover_cards_of_a_plugin_reach_the_terminal_text() {
     let marker = app.plugins.marks().expect("a rule");
     let mut term = term_with_history(3, 40, 50, "");
     feed(&mut term, "ok\r\nsee TKT-42 now");
-    let hit = marker.hit_at(&term, 1, 5).expect("a mark");
+    let hit = marker
+        .hit_at(&term, 1, 5, crate::plugin_marks::Scope::ALL)
+        .expect("a mark");
     assert_eq!(
         (hit.owner.as_str(), hit.hover.as_deref(), hit.text.as_str()),
         ("plugin.marks", Some("card"), "TKT-42")
     );
-    assert_eq!(marker.rows(&term)[1].len(), 1);
+    assert_eq!(
+        marker.rows(&term, crate::plugin_marks::Scope::ALL)[1].len(),
+        1
+    );
 
     // The card is shown only for the pointer's mark, in its pane, while the plugin runs.
     let mark = crate::view::PluginMark {
         owner: hit.owner,
         card: "card".into(),
         text: hit.text,
+        data: None,
         at: iced::Point::new(10.0, 20.0),
     };
     let plain = || crate::present_view::text("x").into();
@@ -673,4 +679,319 @@ fn a_pane_type_with_a_terminal_is_a_shell_pane_under_the_view() {
     )
     .expect_err("refused");
     assert!(matches!(err, CallError::Plugin(_)), "{err:?}");
+}
+
+const SCOPED: &str = r#"
+function init()
+  patina.docks.register{
+    marks = {
+      {id = "ssh", pattern = "ssh-[0-9]+", color = "danger", underline = "dashed", applies = "pane.is_ssh"},
+      {id = "all", pattern = "all-[0-9]+", color = "info", underline = "wavy"},
+      {id = "term", pattern = "term-[0-9]+", color = "info", underline = "dotted", applies = "pane.kind == \"terminal\""},
+    },
+  }
+end
+"#;
+
+#[test]
+fn a_mark_rule_applies_only_where_its_expression_says_and_draws_its_line() {
+    use crate::plugin_marks::{Line, Scope};
+    use crate::search::tests::{feed, term_with_history};
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let rights = &["dock.mark"];
+    let docks = "mark = [\"ssh\", \"all\", \"term\"]";
+    let bytes = package(&manifest("scoped", rights, docks), SCOPED);
+    install(&mut app, &data, &bytes, rights).expect("installed");
+    start(&mut app, "scoped").expect("runs");
+    let marker = app.plugins.marks().expect("rules");
+    // A local shell: the rule for ssh panes is out, the others are in.
+    let ctx = app.plugin_when_context_of(app.focused());
+    let scope = marker.scope(&ctx);
+    assert_ne!(scope, Scope::ALL);
+    let mut term = term_with_history(3, 40, 50, "");
+    feed(&mut term, "ssh-1 all-2 term-3");
+    let rows = marker.rows(&term, scope);
+    let lines: Vec<Line> = rows[0].iter().map(|m| m.look.line).collect();
+    assert_eq!(lines, [Line::Wavy, Line::Dotted]);
+    // Without a scope all three are drawn, with the lines the plugin asked for.
+    let all: Vec<Line> = marker.rows(&term, Scope::ALL)[0]
+        .iter()
+        .map(|m| m.look.line)
+        .collect();
+    assert_eq!(all, [Line::Dashed, Line::Wavy, Line::Dotted]);
+    assert!(
+        marker.hit_at(&term, 0, 1, scope).is_none(),
+        "out of scope: no hit"
+    );
+    assert!(marker.hit_at(&term, 0, 7, scope).is_some());
+}
+
+#[test]
+fn every_line_style_draws_inside_its_cell() {
+    use crate::plugin_marks::Line;
+    for line in [Line::Solid, Line::Dotted, Line::Dashed, Line::Wavy] {
+        let pieces = line.pieces();
+        assert!(!pieces.is_empty());
+        for (at, length, up) in pieces {
+            assert!(
+                *at >= 0.0 && *length > 0.0 && at + length <= 1.0,
+                "{line:?}"
+            );
+            assert!(up.abs() <= 1.0);
+        }
+    }
+    assert!(Line::None.pieces().is_empty());
+    // Dashes are longer than dots, and the wave moves.
+    assert!(Line::Dashed.pieces()[0].1 > Line::Dotted.pieces()[0].1);
+    assert!(Line::Wavy.pieces().iter().any(|p| p.2 != 0.0));
+}
+
+// A plugin that only marks in code still declares one rule: that is what the right `dock.mark`
+// stands for.
+const CODE_MARKS: &str = r#"
+function init()
+  patina.docks.register{
+    marks = {{id = "r", pattern = "zzzz-[0-9]+"}},
+    hovers = {{id = "card", title = "t", body = {"t"}}},
+    commands = {{id = "open", title = "t"}},
+  }
+end
+function marks(text)
+  local out = {}
+  local s, e = text:find("DEMO%-%d+")
+  if s then
+    out[1] = { from = s, to = e, color = "danger", underline = "wavy", hover = "live", data = "d1" }
+  end
+  return out
+end
+function hover(id, ctx)
+  return { title = "Card " .. ctx.text, body = {{ ui.span("data " .. tostring(ctx.data)) }},
+           buttons = {{ label = "Open", command = "open" }} }
+end
+"#;
+
+const CODE_DOCKS: &str = "mark = [\"r\"]\nhover = [\"card\"]\ncommand = [\"open\"]";
+
+fn feed_pane(app: &App, text: &str) {
+    crate::blocks::tests::feed_session(&app.focused().session, text);
+}
+
+#[test]
+fn a_plugin_marks_the_screen_in_code_with_its_rights_and_within_its_limits() {
+    use crate::plugin_marks::Line;
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let rights = &["dock.mark", "dock.hover", "dock.command", "pane.read"];
+    let docks = CODE_DOCKS;
+    let bytes = package(&manifest("code", rights, docks), CODE_MARKS);
+    install(&mut app, &data, &bytes, rights).expect("installed");
+    start(&mut app, "code").expect("runs");
+    feed_pane(&app, "ok\r\nsee DEMO-7 now\r\n");
+    let pane = app.focused().id;
+    let now = std::time::Instant::now();
+
+    // One call for the screen; a second is not made while the first is out.
+    let due = app.plugin_code_marks_due(now);
+    assert_eq!(due.len(), 1, "{due:?}");
+    let (plugin, call_, why) = due.into_iter().next().unwrap();
+    let Why::Marks { pane: asked, shown } = why else {
+        panic!("a marks call")
+    };
+    assert_eq!(asked, pane);
+    assert!(shown.text.contains("see DEMO-7 now"));
+    assert!(
+        app.plugin_code_marks_due(now).is_empty(),
+        "one in flight at a time"
+    );
+    let result = call(&app, "code", call_);
+    app.plugin_marks_answered(&plugin, pane, &shown, &result);
+    // Not again at once: the call is rate limited; and the screen has not changed.
+    assert!(app.plugin_code_marks_due(now).is_empty());
+    assert!(app
+        .plugin_code_marks_due(now + std::time::Duration::from_secs(5))
+        .is_empty());
+
+    // The mark is where the plugin put it, with its line, hover id and data.
+    let marks = app.plugin_pane_marks(app.focused()).expect("marks");
+    let term = app.focused().session.term.lock();
+    let rows = marks.rows(&*term);
+    let wavy: Vec<(usize, usize)> = rows
+        .iter()
+        .flatten()
+        .filter(|m| m.look.line == Line::Wavy)
+        .map(|m| (m.first, m.last))
+        .collect();
+    assert_eq!(wavy, [(4, 10)]);
+    let row = rows.iter().position(|r| !r.is_empty()).unwrap();
+    let line = row as i32 - term.grid().display_offset() as i32;
+    let hit = marks.hit_at(&*term, line, 5).expect("a hit");
+    assert_eq!(
+        (
+            hit.owner.as_str(),
+            hit.text.as_str(),
+            hit.hover.as_deref(),
+            hit.data.as_deref()
+        ),
+        ("plugin.code", "DEMO-7", Some("live"), Some("d1"))
+    );
+    assert!(marks.hit_at(&*term, line, 0).is_none());
+    drop(term);
+
+    // The screen changed: the old marks are not drawn for it.
+    feed_pane(&app, "more output\r\n");
+    let marks = app.plugin_pane_marks(app.focused()).expect("still known");
+    assert!(marks
+        .rows(&*app.focused().session.term.lock())
+        .iter()
+        .all(Vec::is_empty));
+    // ... and the plugin is asked again once its wait is over.
+    assert!(app.plugin_code_marks_due(now).is_empty());
+    assert_eq!(
+        app.plugin_code_marks_due(now + std::time::Duration::from_secs(2))
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn code_marks_need_both_rights_and_never_run_while_presenting() {
+    let asked = ["dock.mark", "dock.hover", "dock.command", "pane.read"];
+    for (missing, why) in [
+        ("pane.read", "without pane.read"),
+        ("dock.mark", "without dock.mark"),
+    ] {
+        let data = TempDir::sub("patina");
+        let mut app = app(&data);
+        let bytes = package(&manifest("code", &asked, CODE_DOCKS), CODE_MARKS);
+        let granted: Vec<&str> = asked.iter().copied().filter(|r| *r != missing).collect();
+        install(&mut app, &data, &bytes, &granted).expect("installed");
+        // Without `dock.mark` the plugin does not even start; without `pane.read` it runs.
+        let _ = start(&mut app, "code");
+        feed_pane(&app, "see DEMO-7 now\r\n");
+        assert!(
+            app.plugin_code_marks_due(std::time::Instant::now())
+                .is_empty(),
+            "{why}"
+        );
+    }
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let bytes = package(&manifest("code", &asked, CODE_DOCKS), CODE_MARKS);
+    install(&mut app, &data, &bytes, &asked).expect("installed");
+    start(&mut app, "code").expect("runs");
+    feed_pane(&app, "see DEMO-7 now\r\n");
+    app.present.on = true;
+    assert!(app
+        .plugin_code_marks_due(std::time::Instant::now())
+        .is_empty());
+    assert!(app.plugins.code_marks.is_empty());
+}
+
+#[test]
+fn hostile_code_marks_never_get_into_the_screen_and_slow_the_plugin_down() {
+    const HOSTILE: &str = r#"
+function init() patina.docks.register{marks = {{id = "r", pattern = "zzzz-[0-9]+"}}} end
+function marks(text)
+  return {{ from = 5, to = 900000, color = "danger", underline = "solid" }}
+end
+"#;
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let rights = &["dock.mark", "pane.read"];
+    let bytes = package(&manifest("bad", rights, "mark = [\"r\"]"), HOSTILE);
+    install(&mut app, &data, &bytes, rights).expect("installed");
+    start(&mut app, "bad").expect("runs");
+    feed_pane(&app, "short\r\n");
+    let now = std::time::Instant::now();
+    let due = app.plugin_code_marks_due(now);
+    let (plugin, call_, why) = due.into_iter().next().expect("a call");
+    let Why::Marks { pane, shown } = why else {
+        panic!()
+    };
+    let result = call(&app, "bad", call_);
+    assert!(matches!(result, Err(CallError::Invalid(_))), "{result:?}");
+    app.plugin_marks_answered(&plugin, pane, &shown, &result);
+    assert!(app.plugins.code_marks.is_empty());
+    // A failing plugin is asked less and less often.
+    assert!(app
+        .plugin_code_marks_due(now + std::time::Duration::from_millis(1500))
+        .is_empty());
+}
+
+#[test]
+fn a_card_built_at_run_time_is_asked_for_with_the_text_and_limited() {
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let rights = &["dock.mark", "dock.hover", "dock.command", "pane.read"];
+    let bytes = package(&manifest("code", rights, CODE_DOCKS), CODE_MARKS);
+    install(&mut app, &data, &bytes, rights).expect("installed");
+    start(&mut app, "code").expect("runs");
+    let pane = app.focused().id;
+    let mark = crate::view::PluginMark {
+        owner: "plugin.code".into(),
+        card: "live".into(),
+        text: "DEMO-7".into(),
+        data: Some("d1".into()),
+        at: iced::Point::new(0.0, 0.0),
+    };
+    app.w.plugin_card = Some((pane, mark.clone()));
+    // The card comes from the plugin with the marked text and the data of the mark.
+    let reply = call(
+        &app,
+        "code",
+        Call::Hover {
+            id: "live".into(),
+            ctx: wit::HoverCtx {
+                pane: Some(pane),
+                text: "DEMO-7".into(),
+                data: Some("d1".into()),
+            },
+        },
+    );
+    let id = PluginId("code".into());
+    app.plugins.hover_busy.insert("code".into());
+    app.plugin_hover_answered(&id, pane, "live", "DEMO-7", reply);
+    let live = app.w.plugin_live.as_ref().expect("a card");
+    assert_eq!(live.card.title, "Card DEMO-7");
+    assert!(!app.plugins.hover_busy.contains("code"));
+    // An answer for a mark the pointer left is dropped.
+    app.w.plugin_live = None;
+    app.w.plugin_card = None;
+    let reply = call(
+        &app,
+        "code",
+        Call::Hover {
+            id: "live".into(),
+            ctx: wit::HoverCtx {
+                pane: Some(pane),
+                text: "DEMO-7".into(),
+                data: None,
+            },
+        },
+    );
+    app.plugin_hover_answered(&id, pane, "live", "DEMO-7", reply);
+    assert!(app.w.plugin_live.is_none());
+    // One card at a time, ten a second.
+    let now = std::time::Instant::now();
+    let mut plugins = super::Plugins::none();
+    assert!(plugins.hover_allowed("code", now));
+    assert!(!plugins.hover_allowed("code", now), "one in flight");
+    plugins.hover_busy.clear();
+    let allowed = (0..20)
+        .filter(|_| {
+            plugins.hover_busy.clear();
+            plugins.hover_allowed("code", now)
+        })
+        .count();
+    assert_eq!(allowed, 9, "ten in a second, one was used");
+    // Without the right to read panes the plugin is not asked at all.
+    let data = TempDir::sub("patina");
+    let mut app2 = super::tests::app(&data);
+    let rights = ["dock.mark", "dock.hover", "dock.command", "pane.read"];
+    let bytes = package(&manifest("code", &rights, CODE_DOCKS), CODE_MARKS);
+    install(&mut app2, &data, &bytes, &rights[..3]).expect("installed");
+    start(&mut app2, "code").expect("runs");
+    let _ = app2.plugin_hover_wanted(pane, Some(&mark));
+    assert!(app2.plugins.hover_busy.is_empty());
 }

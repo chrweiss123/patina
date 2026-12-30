@@ -66,7 +66,7 @@ focus == "terminal"
 
 An expression has `&&`, `||`, `!`, parentheses, `==` and `!=` and is at most 1024 characters. A
 key that does not exist is false or empty, so a stale expression hides the item and never
-breaks anything. The keys include `pane.kind`, `pane.is_ssh`, `pane.host`, `focus`
+breaks anything. The keys include `pane.kind` (`terminal`, `ssh`, `preview` or a plugin's pane type), `pane.is_ssh`, `pane.host`, `pane.command` (the program of the command running now), `focus`
 (`terminal`, `input`, `sidebar` or `settings`), `selection` (something is selected) and
 `module.<id>.enabled`. An expression that does not parse refuses the plugin.
 

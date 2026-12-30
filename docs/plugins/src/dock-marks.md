@@ -42,9 +42,17 @@ patina.docks.register{
 | `id` | the mark rule's id |
 | `pattern` | a regular expression, at most 256 bytes (below) |
 | `style` | `color`, `underline` (`none`, `solid`, `dotted`, `dashed`, `wavy`), `background` (fill) |
-| | Patina draws a line under the text: `solid` and `wavy` as a solid line, `dotted` and `dashed` as a dotted one; `background` also gives a solid line; `none` without `background` draws nothing |
 | `hover` | optional: the id of the hover card to show |
-| `applies` | a [`when` expression](docks.md#applies); marks are not limited by it in this version (a rule marks everywhere) |
+| `applies` | a [`when` expression](docks.md#applies): the panes the rule marks in (below) |
+
+The line is drawn under the text in the colour of the token: `solid`, `dotted` (two dots a
+cell), `dashed` (two dashes a cell) or `wavy` (a small wave). `background` also gives a solid line;
+`none` without `background` draws nothing.
+
+`applies` is looked at for each pane: `pane.is_ssh`, `pane.kind` (`terminal`, `ssh`, `preview` or
+the id of a plugin's pane type), `pane.host`, `pane.command` (the program of the command running
+now, such as `vim`), `module.<id>.enabled`. A rule that does not apply to a pane marks nothing in
+it and shows no card there.
 
 Patterns run in a matcher that never backtracks, so a bad pattern cannot slow the terminal down.
 Accepted: printable ASCII, `.`, `\d \w \s \D \W \S`, sets `[a-z0-9_]` and `[^...]`, groups
@@ -53,22 +61,31 @@ leading `(?i)`. Refused: back references, look-around, `\b`, `^` and `$`, lazy r
 flags, non-ASCII text, a pattern that can match nothing, nesting deeper than 8 and patterns that
 expand to more than about 1000 states. At most 32 rules per plugin and 500 marks on one screen.
 
-### Marks decided in code (not in this version)
+### Marks decided in code
 
-A rule is declared; the interface also lets a plugin compute marks itself, but this version of
-Patina does not call `marks(text)` yet: only the declared rules mark text. Patina then calls
-`marks(text)` with the visible lines (at most 64 KiB) and the plugin answers a list of
-`{start, end, style, hover, data}`: byte offsets into that text (in Lua: the first and last
-character as `string.find` counts, from 1), at most 1000. `data` is handed back to `hover`.
+A rule is declared; a plugin may also compute marks itself. For this it needs `pane.read` besides
+`dock.mark`, because Patina hands it the text of the screen. Patina calls `marks(text)` with the
+visible lines of a pane (one line per row, at most 64 KiB, never while presenting) when the screen
+changed, at most twice a second per plugin and one call at a time; a plugin that fails is asked
+less and less often (up to once a minute) and is stopped after five failures in a row, as for every
+call. The plugin answers a list of `{start, end, style, hover, data}`: byte offsets into that text
+(in Lua: the first and last character as `string.find` counts, from 1), at most 1000, checked
+against the text before they get into the pane. `data` is handed back to `hover`. The marks are
+drawn for exactly that screen: when the screen changes they vanish until the plugin answers for
+the new one.
 
 ## Hover cards
 
-A card is shown when the pointer rests on a mark; it stays while the pointer is over the card. It is declared by `id`, `title`, `body` lines and `buttons` (at most 16 lines and 4
-buttons); all texts are message ids, and the text of the mark is passed to the message as the
-argument `match`. A button names one of the plugin's [commands](dock-commands.md): it runs no
-code of its own.
+A card is shown when the pointer rests on a mark; it stays while the pointer is over the card. It
+is declared by `id`, `title`, `body` lines and `buttons` (at most 16 lines and 4 buttons); all texts
+are message ids, and the text of the mark is passed to the message as the argument `match`. A
+button names one of the plugin's [commands](dock-commands.md): it runs no code of its own.
 
-Patina shows the declared card. (The interface also has `hover(id, ctx)` for a card the plugin
-builds at run time; this version of Patina does not call it yet.) The call would carry:
-`ctx` has the pane, the marked text and the `data` of the mark; the answer has a title, lines of
-styled spans and buttons (ready display text, at most 100 lines and 8 buttons).
+For a card that depends on the text the plugin also answers `hover(id, ctx)`, with the right
+`pane.read` (the call carries the marked text) and `dock.hover`: Patina shows the declared card at
+once and replaces it with the plugin's card when that arrives, if the pointer is still on the
+mark. A mark of `marks(text)` may name a card id that is not declared; then only the plugin's
+card is shown. `ctx` has the pane, the marked text and the `data` of the mark; the answer has a
+title, lines of styled spans and buttons (ready display text, at most 100 lines and 8 buttons; a
+button must name one of the plugin's commands). One card is built at a time and at most ten a
+second per plugin; in presentation mode no card is built.

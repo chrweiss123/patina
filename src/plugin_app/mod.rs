@@ -40,6 +40,7 @@ use crate::rights_gate::{AppGate, Consented, Engine, RightsApp};
 mod api;
 mod app;
 mod convert;
+pub(crate) mod marks;
 pub(crate) mod page;
 mod panes;
 pub(crate) mod repos;
@@ -206,6 +207,17 @@ pub enum Why {
     Command,
     Ui,
     Tree(TreeKey),
+    /// The screen of a pane was handed to the plugin for `marks`.
+    Marks {
+        pane: u64,
+        shown: crate::plugin_marks::code::Shown,
+    },
+    /// The plugin was asked for the card of a mark.
+    Hover {
+        pane: u64,
+        id: String,
+        text: String,
+    },
 }
 
 /// The answer of one call.
@@ -280,6 +292,12 @@ pub struct Plugins {
     direct: Vec<(PluginId, wit::Event)>,
     /// How much a plugin may type into panes, by plugin.
     sends: BTreeMap<String, crate::ratelimit::RateLimit>,
+    /// The marks plugins decided in code, by pane and plugin (see `marks.rs`).
+    pub(crate) code_marks: BTreeMap<(u64, String), crate::plugin_marks::CodeMarks>,
+    pub(crate) code_jobs: marks::CodeJobs,
+    /// Plugins that build a card now, and how often they may.
+    pub(crate) hover_busy: BTreeSet<String>,
+    hover_limits: BTreeMap<String, crate::ratelimit::RateLimit>,
 }
 
 impl Plugins {
@@ -327,6 +345,10 @@ impl Plugins {
             marker: None,
             direct: Vec::new(),
             sends: BTreeMap::new(),
+            code_marks: BTreeMap::new(),
+            code_jobs: BTreeMap::new(),
+            hover_busy: BTreeSet::new(),
+            hover_limits: BTreeMap::new(),
         }
     }
 
@@ -619,8 +641,11 @@ impl Plugins {
                 id: m.value.id.clone(),
                 pattern: m.value.pattern.as_str().to_owned(),
                 color: m.value.style.color.clone(),
+                applies: m.value.applies.clone(),
                 line: match m.value.style.underline {
                     patina_docks::Underline::Dotted => crate::plugin_marks::Line::Dotted,
+                    patina_docks::Underline::Dashed => crate::plugin_marks::Line::Dashed,
+                    patina_docks::Underline::Wavy => crate::plugin_marks::Line::Wavy,
                     patina_docks::Underline::Solid => crate::plugin_marks::Line::Solid,
                     patina_docks::Underline::None if m.value.style.fill.is_some() => {
                         crate::plugin_marks::Line::Solid

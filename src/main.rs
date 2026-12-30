@@ -907,6 +907,8 @@ struct Win {
     plugin_top: Vec<plugin_app::view::BarView>,
     /// The hover card of a plugin's mark under the pointer: the pane and the mark.
     plugin_card: Option<(PaneId, view::PluginMark)>,
+    /// The card the plugin built for that mark, once it answered (see `plugin_app/marks.rs`).
+    plugin_live: Option<plugin_app::marks::LiveCard>,
     /// The terminal pane that had the focus last (plugin answers type there while a plugin
     /// view has the focus, see `plugin_view_app.rs`).
     terminal_focus: Option<PaneId>,
@@ -6085,8 +6087,8 @@ impl App {
                 return Task::none();
             }
             ViewEvent::PluginMark(mark) => {
-                self.w.plugin_card = mark.map(|mark| (id, mark));
-                return Task::none();
+                self.w.plugin_card = mark.clone().map(|mark| (id, mark));
+                return self.plugin_hover_wanted(id, mark.as_ref());
             }
             ViewEvent::CopyMatch(text) => {
                 let end = self.update_view(id, ViewEvent::Select(Selecting::End));
@@ -6544,7 +6546,7 @@ impl App {
             ligatures: self.settings.appearance.ligatures,
             loghl: self.log_highlighter(pane),
             ioc_marks: self.ioc_marker(pane),
-            plugin_marks: self.plugins.marks(),
+            plugin_marks: self.plugin_pane_marks(pane),
             present: self.present_masker(),
             time_hover: self.settings.terminal.time_hover,
         };

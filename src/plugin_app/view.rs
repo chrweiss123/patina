@@ -308,26 +308,9 @@ impl App {
             .collect()
     }
 
-    /// What `applies` expressions see.
+    /// What `applies` expressions see for the focused pane.
     fn plugin_when_context(&self) -> patina_when::Context {
-        use patina_when::Value;
-        let mut ctx = patina_when::Context::default();
-        let pane = self.focused();
-        let ssh = pane.launch.is_some();
-        ctx.set("pane.is_ssh", Value::Bool(ssh));
-        ctx.set(
-            "pane.kind",
-            Value::Text(if ssh { "ssh" } else { "terminal" }.to_owned()),
-        );
-        if let Some(host) = &pane.host {
-            ctx.set("pane.host", Value::Text(host.clone()));
-        }
-        ctx.set("focus", Value::Text("terminal".to_owned()));
-        ctx.set(
-            "selection",
-            Value::Bool(pane.session.copy_text(false).is_some()),
-        );
-        ctx
+        self.plugin_when_context_of(self.focused())
     }
 
     /// Puts the context menu entries of the running plugins into the menu of `pane`.
@@ -508,45 +491,92 @@ impl App {
         let Some(plugin) = mark.owner.strip_prefix("plugin.") else {
             return content;
         };
-        let Some(card) = self
+        if !self.plugins.find(plugin).is_some_and(|p| p.running()) {
+            return content;
+        }
+        let live = self.w.plugin_live.as_ref().filter(|l| {
+            l.pane == pane && l.owner == mark.owner && l.id == mark.card && l.text == mark.text
+        });
+        let declared = self
             .plugins
             .active
             .hovers
             .iter()
-            .find(|h| h.owner.as_str() == mark.owner && h.value.id == mark.card)
-            .filter(|_| self.plugins.find(plugin).is_some_and(|p| p.running()))
-        else {
-            return content;
-        };
+            .find(|h| h.owner.as_str() == mark.owner && h.value.id == mark.card);
         let say = |id: &str| {
             let args = patina_fluent::Args::new().text("match", mark.text.clone());
             crate::cleantext::one_line(&self.plugins.text_with(plugin, id, args))
         };
-        let mut body = iced::widget::column![crate::overlay::title_sized(
-            say(card.value.title.as_str()),
-            dim::font_heading()
-        )]
-        .spacing(dim::space_xs());
-        for line in &card.value.body {
-            body = body.push(crate::overlay::hint(say(line.text.as_str())));
-        }
-        if !card.value.buttons.is_empty() {
-            let buttons =
-                iced::widget::row(card.value.buttons.iter().filter_map(|(label, command)| {
-                    let local =
-                        super::convert::local(&PluginId(plugin.to_owned()), command.as_str())?;
-                    Some(crate::overlay::compact_action(
-                        say(label.as_str()),
-                        theme::ButtonKind::Secondary,
-                        Some(Message::Plugin(Msg::Card {
-                            plugin: plugin.to_owned(),
-                            command: local.to_owned(),
-                            text: mark.text.clone(),
-                        })),
-                    ))
-                }))
-                .spacing(dim::space_s());
-            body = body.push(buttons);
+        let button = |label: String, command: &str| {
+            crate::overlay::compact_action(
+                label,
+                theme::ButtonKind::Secondary,
+                Some(Message::Plugin(Msg::Card {
+                    plugin: plugin.to_owned(),
+                    command: command.to_owned(),
+                    text: mark.text.clone(),
+                })),
+            )
+        };
+        // The card the plugin built at run time wins over the declared one.
+        let (mut body, buttons) = match (live, declared) {
+            (Some(live), _) => {
+                let mut body = iced::widget::column![crate::overlay::title_sized(
+                    self.present_text(crate::cleantext::one_line(&live.card.title)),
+                    dim::font_heading()
+                )]
+                .spacing(dim::space_xs());
+                for line in &live.card.body {
+                    body = body.push(plugin_ui::spans_line(line));
+                }
+                let buttons: Vec<Element<'a, Message>> = live
+                    .card
+                    .buttons
+                    .iter()
+                    .filter(|b| {
+                        self.plugins.active.commands.iter().any(|c| {
+                            c.owner.as_str() == mark.owner
+                                && c.value.id.as_str()
+                                    == super::convert::global(
+                                        &PluginId(plugin.to_owned()),
+                                        &b.command,
+                                    )
+                        })
+                    })
+                    .map(|b| {
+                        button(
+                            self.present_text(crate::cleantext::one_line(&b.label)),
+                            &b.command,
+                        )
+                    })
+                    .collect();
+                (body, buttons)
+            }
+            (None, Some(card)) => {
+                let mut body = iced::widget::column![crate::overlay::title_sized(
+                    say(card.value.title.as_str()),
+                    dim::font_heading()
+                )]
+                .spacing(dim::space_xs());
+                for line in &card.value.body {
+                    body = body.push(crate::overlay::hint(say(line.text.as_str())));
+                }
+                let buttons: Vec<Element<'a, Message>> = card
+                    .value
+                    .buttons
+                    .iter()
+                    .filter_map(|(label, command)| {
+                        let local =
+                            super::convert::local(&PluginId(plugin.to_owned()), command.as_str())?;
+                        Some(button(say(label.as_str()), local))
+                    })
+                    .collect();
+                (body, buttons)
+            }
+            (None, None) => return content,
+        };
+        if !buttons.is_empty() {
+            body = body.push(iced::widget::row(buttons).spacing(dim::space_s()));
         }
         let card = crate::overlay::card(
             container(body)

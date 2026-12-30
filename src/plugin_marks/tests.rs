@@ -12,6 +12,7 @@ fn spec(id: &str, pattern: &str) -> Spec {
         color: Some("red".into()),
         line: Line::Dotted,
         hover: Some("card".into()),
+        applies: Default::default(),
     }
 }
 
@@ -52,7 +53,7 @@ fn the_viewport_and_the_hit_under_a_column() {
     let mut term = term_with_history(3, 40, 50, "");
     feed(&mut term, "ok\r\nsee TKT-77 now\r\nTKT-1");
     let marker = Marker::new([spec("ticket", r"TKT-[0-9]+")]);
-    let rows = marker.rows(&term);
+    let rows = marker.rows(&term, Scope::ALL);
     assert_eq!(rows.len(), 3);
     assert!(rows[0].is_empty());
     assert_eq!(rows[1][0].first, 4);
@@ -64,13 +65,13 @@ fn the_viewport_and_the_hit_under_a_column() {
         })
     );
     assert_eq!(look_at(&rows[1], 3), None);
-    let hit = marker.hit_at(&term, 1, 6).unwrap();
+    let hit = marker.hit_at(&term, 1, 6, Scope::ALL).unwrap();
     assert_eq!(hit.text, "TKT-77");
     assert_eq!(hit.rule, "ticket");
     assert_eq!(hit.owner, "plugin.demo");
     assert_eq!(hit.hover.as_deref(), Some("card"));
-    assert!(marker.hit_at(&term, 1, 0).is_none());
-    assert!(marker.hit_at(&term, 99, 0).is_none());
+    assert!(marker.hit_at(&term, 1, 0, Scope::ALL).is_none());
+    assert!(marker.hit_at(&term, 99, 0, Scope::ALL).is_none());
     // No rules: nothing is scanned.
-    assert!(Marker::default().rows(&term).is_empty());
+    assert!(Marker::default().rows(&term, Scope::ALL).is_empty());
 }

@@ -194,6 +194,7 @@ impl App {
         if calls.iter().any(|(_, _, why)| *why == Why::Event) {
             self.plugins.events_in_flight = true;
         }
+        calls.extend(self.plugin_code_marks_due(now));
         tasks.push(self.plugin_calls(calls));
         Task::batch(tasks)
     }
@@ -208,6 +209,12 @@ impl App {
             }
             match (&answer.why, answer.result) {
                 (Why::Event, _) => self.plugins.events_in_flight = false,
+                (Why::Marks { pane, shown }, result) => {
+                    self.plugin_marks_answered(&answer.plugin, *pane, shown, &result);
+                }
+                (Why::Hover { pane, id, text }, result) => {
+                    self.plugin_hover_answered(&answer.plugin, *pane, id, text, result);
+                }
                 (Why::Tree(key), Ok(Reply::Tree(change))) => {
                     let state = self.plugins.trees.entry(key.clone()).or_default();
                     if let Err(problem) = state.apply(change) {

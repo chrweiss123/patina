@@ -3,8 +3,7 @@
 //! dock points (`patina-docks`). The plugin names its ids without Patina's prefix; every id that
 //! is global gets `plugin.<id>.` here. Texts stay message ids of the plugin's own l10n.
 //!
-//! Lossy where the WIT has more than the dock points: a mark underline `dashed` is drawn dotted
-//! and `wavy` solid; a counter shows its value as text.
+//! Lossy where the WIT has more than the dock points: a counter shows its value as text.
 
 use patina_commands::{ArgKind, ArgSpec, ArgValue, Args, Binding, Chord, Command, Source};
 use patina_docks::{
@@ -74,8 +73,10 @@ fn bar(b: wit::Bar) -> Bar {
 fn underline(u: wit::Underline) -> Underline {
     match u {
         wit::Underline::None => Underline::None,
-        wit::Underline::Solid | wit::Underline::Wavy => Underline::Solid,
-        wit::Underline::Dotted | wit::Underline::Dashed => Underline::Dotted,
+        wit::Underline::Solid => Underline::Solid,
+        wit::Underline::Dotted => Underline::Dotted,
+        wit::Underline::Dashed => Underline::Dashed,
+        wit::Underline::Wavy => Underline::Wavy,
     }
 }
 

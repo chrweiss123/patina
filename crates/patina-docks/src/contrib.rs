@@ -154,6 +154,8 @@ pub enum Underline {
     #[default]
     None,
     Dotted,
+    Dashed,
+    Wavy,
     Solid,
 }
 
