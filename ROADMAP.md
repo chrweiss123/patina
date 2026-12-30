@@ -34,13 +34,23 @@ The rebuild ("Neubau"): a modular shell around the parts that stay. No backward 
 
 ## 4.0
 
-Deliberately five big features, above the [release scope guideline](#release-scope-guideline):
+Deliberately six big features, above the [release scope guideline](#release-scope-guideline):
 
 - Windows and macOS
 - Teleport natively: hosts with labels, login state, several clusters, ssh, tunnels and files over Teleport, access requests, recording notice and moderated sessions, App Access, databases and Kubernetes, labels in the cockpit
 - Quarantine pane
 - Fleet queries
 - patina-hub, built on the relay: shift log, plugin repository mirror, login with an SSH key or an SSH CA, an invitation as fallback
+- AI 2 (only listed here, not built; details below)
+
+### AI 2
+
+- Reading along: the assistant reads the panes within its reach itself (the last lines, blocks, a search of the history) and gets short event hints (block finished, exit code). No more "send output to the assistant". The classification and redaction rules apply; what it reads is shown in the pane.
+- Running commands, a setting with two modes: A) read commands over a hidden second channel (shown in the assistant bar and logged), anything that writes visibly in the pane; B) everything visibly in the pane. The output goes back to the assistant automatically.
+- Rights: by default reading is free (checked with a shell parser; `/dev/null` and the assistant's own working folder are allowed) and writing asks. Autonomous mode: everything is free, no time limit, live hosts still ask, the policy can forbid it, a red indicator shows it.
+- Panic button in the head bar, the pane header and on a fixed shortcut: stops the command, ends the session and its rights, and gives a report (what, when, where, exit code).
+- Tools: read files (local and over ssh), query several hosts in parallel, read plugin data, keep the case file and its timeline.
+- Session: a button "End AI session" and an overview of all sessions. A session ends by itself when the last pane closes or Patina quits. Afterwards only the log stays; on request the history becomes a note in the case file.
 
 ## Small candidates
 
