@@ -467,6 +467,9 @@ impl App {
     /// locks the password managers (`secret_sources/`).
     pub(crate) fn secrets_sync(&mut self) -> Task<Message> {
         self.secrets.sync_mask();
+        if self.secrets.mask_changed() {
+            self.secrets_forget_clips();
+        }
         if !self.secrets.is_unlocked() {
             for win in self.windows_mut() {
                 win.secret_card = None;
@@ -585,8 +588,8 @@ impl App {
         iced::clipboard::write(text.to_owned())
     }
 
-    /// The users and hosts of the vault's entries, for presentation mode (nothing while
-    /// locked).
+    /// The users and hosts of the vault's entries and of the entries the password managers
+    /// listed, for presentation mode (nothing while locked).
     pub(crate) fn secrets_names(&self) -> (Vec<String>, Vec<String>) {
         let mut hosts = Vec::new();
         let mut users = Vec::new();
@@ -599,6 +602,13 @@ impl App {
                         users.extend(user.map(str::to_owned));
                     }
                 }
+            }
+        }
+        // The entries the unlocked password managers listed (users, and the hosts of their URLs).
+        for source in &self.secret_sources.list {
+            for listed in &source.view.entries {
+                users.extend(Some(listed.entry.user.clone()).filter(|user| !user.is_empty()));
+                hosts.extend(crate::urlhost::host_of(&listed.entry.url));
             }
         }
         (hosts, users)

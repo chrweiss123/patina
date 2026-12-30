@@ -257,6 +257,20 @@ impl App {
         let Some((call, sent)) = Self::enrich_call(state) else {
             return Task::none();
         };
+        // A value of the vault or of a password manager never goes to a plugin (a text that
+        // only looks like an indicator, such as a password that reads as a domain).
+        if sent
+            .iter()
+            .any(|value| !crate::secrets::mask::finds(value).is_empty())
+        {
+            if let Some(state) = self.w.iocs.as_mut() {
+                state.note = Some((
+                    tr("A ticked value is a secret; it is not sent to a plugin.").to_owned(),
+                    true,
+                ));
+            }
+            return Task::none();
+        }
         let Some(plugin) = self.plugins.find_running(name) else {
             return Task::none();
         };
@@ -740,6 +754,62 @@ mod tests {
                 assert!(!plain.contains(secret), "{secret} in {copy:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_secret_that_reads_as_an_indicator_is_neither_sent_to_a_plugin_nor_copied_in_the_clear() {
+        let mut app = app_with(Some(SIX));
+        // A password of the vault (or one a password manager gave) that looks like a domain.
+        crate::secrets::mask::tests::publish_values(&["gx7pw.corp-intranet.com"]);
+        open_with(&mut app, "gx7pw.corp-intranet.com 192.0.2.1");
+        for index in 0..2 {
+            let _ = app.update(Message::Iocs(Msg::Toggle(index)));
+        }
+        let values: Vec<String> = app
+            .w
+            .iocs
+            .as_ref()
+            .unwrap()
+            .ticked_iocs()
+            .iter()
+            .map(|ioc| ioc.value.clone())
+            .collect();
+        assert!(
+            values.contains(&"gx7pw.corp-intranet.com".to_owned()),
+            "{values:?}"
+        );
+        // Nothing is sent while the secret is ticked; the card says why.
+        let _ = app.update(Message::Iocs(Msg::Enrich("intel".into())));
+        assert!(!busy(&app));
+        assert_eq!(app.w.iocs.as_ref().unwrap().asking, None);
+        assert!(!fixtures::outcomes(&app, Right::IocEnrich).contains(&Outcome::Ok));
+        let note = app.w.iocs.as_ref().unwrap().note.clone().expect("a note");
+        assert!(note.0.contains("secret") && note.1, "{note:?}");
+        // The plugin call itself carries no value of the vault either (the last line of defence).
+        let (call, _) = super::App::enrich_call(app.w.iocs.as_ref().unwrap()).unwrap();
+        let request = String::from_utf8(app.plugin_job("intel", &call).unwrap().request).unwrap();
+        assert!(!request.contains("corp-intranet"), "{request}");
+        // Without the secret ticked the lookup goes out.
+        let secret = values
+            .iter()
+            .position(|value| value.contains("corp-intranet"))
+            .unwrap();
+        let _ = app.update(Message::Iocs(Msg::Toggle(secret)));
+        let _ = app.update(Message::Iocs(Msg::Enrich("intel".into())));
+        assert!(busy(&app));
+        // In presentation mode the card's copies and exports hide it, also defanged (no
+        // category ticked: only the value itself is known).
+        app.settings.presentation.mask = Vec::new();
+        let _ = app.present_toggle();
+        let _ = app.update(Message::Iocs(Msg::Defang(true)));
+        let _ = app.update(Message::Iocs(Msg::Copy));
+        let _ = app.update(Message::Iocs(Msg::CopyValue(secret)));
+        let copies = app.present.copies.borrow().clone();
+        assert_eq!(copies.len(), 2);
+        for copy in &copies {
+            assert!(!iocs::refang(copy).contains("corp-intranet"), "{copy:?}");
+        }
+        crate::secrets::mask::publish(None);
     }
 
     thread_local! {

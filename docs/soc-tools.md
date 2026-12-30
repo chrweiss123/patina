@@ -103,5 +103,7 @@ look-alike host, with non-ASCII letters or `%` escapes, asks first and is shown 
 `xn--` form); only an `https` link that passes Patina's link checks (and holds no user name)
 is shown. An answer that names a value that was not sent, or breaks the format, is refused
 as a whole. The values go to the plugin as they are, also in presentation mode (a lookup of
-masked text would find nothing), so click it only when the plugin may see them. See
+masked text would find nothing), so click it only when the plugin may see them. A value that is
+a secret of the vault or of a password manager (a password that reads as a domain) is never
+sent: the lookup says so and sends nothing while it is ticked. See
 [Plugins](plugins.md) for granting rights.

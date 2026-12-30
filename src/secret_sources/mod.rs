@@ -468,8 +468,12 @@ impl BrokerSource for Lookup<'_> {
             .collect();
         let locks = self.locks.clone();
         let opened_at = locks.load(Ordering::SeqCst);
+        let mask = crate::secrets::mask::handle();
         Some(Box::new(move || {
             let mut values = Vec::with_capacity(plans.len());
+            // What the managers gave: masked from now on (presentation mode, exports, copies,
+            // the evidence log, the assistant), like the vault's own values.
+            let mut read = Vec::new();
             let mut fresh = HashMap::new();
             for (index, plan) in plans.into_iter().enumerate() {
                 let value = match plan {
@@ -490,7 +494,10 @@ impl BrokerSource for Lookup<'_> {
                             Err(ProviderError::NotFound)
                         }
                     }) {
-                        Ok(value) => value,
+                        Ok(value) => {
+                            read.push(value.clone());
+                            value
+                        }
                         Err(ProviderError::NotFound | ProviderError::NoValue) => {
                             return Err(FetchError::NotFound(index))
                         }
@@ -511,6 +518,7 @@ impl BrokerSource for Lookup<'_> {
             if locks.load(Ordering::SeqCst) != opened_at {
                 return Err(FetchError::Locked);
             }
+            mask.learn(&read);
             Ok(values)
         }))
     }

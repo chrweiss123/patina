@@ -256,9 +256,16 @@ limit (8 KiB) is not found. The matcher keeps its copy of the values in locked m
 dropped when the vault locks; from then on nothing is masked for the vault any more, as there
 is nothing in memory to look for.
 
-Only the vault's own values are looked for. The values of password managers (keyring, KeePass
-files, Bitwarden) are never shown, copied or kept by Patina itself, but a script that prints one
-into a pane shows it there, also in presentation mode.
+The values of the password managers (system keyring, KeePass files, Bitwarden) are looked for
+as well, from the moment Patina reads one: for a script that asked for it, or for the password
+filler (not before: Patina does not read what nobody asked for). They are kept in locked memory
+like the vault's own and go when the vault locks, which also locks the managers. So a script
+that prints such a value into a pane shows it masked in presentation mode, and the evidence log,
+exports, copies, the clipboard history and the AI assistant treat it like a value of the vault.
+A value read for the filler while the vault is locked is typed and not kept (nothing would
+bound how long it stays). Plugins with the right to read the screen or a selection get these
+texts with every known value replaced by `[SECRET]`, and the IOC card never sends such a
+value to a lookup plugin.
 
 ## How it is protected
 

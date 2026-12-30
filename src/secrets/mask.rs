@@ -150,6 +150,7 @@ impl ValueMatcher {
     }
 
     /// `text` with every find replaced by [`PLACEHOLDER`]; `None` when nothing was found.
+    #[cfg(test)]
     pub fn redact(&self, text: &str) -> Option<String> {
         let finds = self.finds(text);
         if finds.is_empty() {
@@ -167,60 +168,77 @@ impl ValueMatcher {
     }
 }
 
-/// The current matcher and the number of its publish.
+/// Most values read from password managers that are looked for at once; the oldest go first.
+const MAX_LEARNED: usize = 256;
+
+/// The current matchers and the number of their publish.
 #[derive(Default)]
 struct Current {
     generation: u64,
+    /// The vault's own values.
     matcher: Option<Arc<ValueMatcher>>,
+    /// Counts the locks of the vault: what was read under an earlier one is not learned.
+    session: u64,
+    /// The vault is unlocked (published and not locked since).
+    open: bool,
+    /// Values Patina read from password managers (keyring, KeePass, Bitwarden) since the vault
+    /// unlocked, kept in locked memory like the vault's own.
+    learned: Vec<SecretValue>,
+    learned_matcher: Option<Arc<ValueMatcher>>,
 }
 
+/// The one state of the program; the tests keep one per thread (a handle taken on a test's
+/// thread reaches that test's state from the threads it starts).
+type Shared = Arc<std::sync::RwLock<Current>>;
+
 #[cfg(not(test))]
-static CURRENT: std::sync::RwLock<Current> = std::sync::RwLock::new(Current {
-    generation: 0,
-    matcher: None,
-});
+fn shared() -> Shared {
+    static CURRENT: std::sync::OnceLock<Shared> = std::sync::OnceLock::new();
+    CURRENT.get_or_init(Shared::default).clone()
+}
 
 #[cfg(test)]
-thread_local! {
-    static CURRENT: std::cell::RefCell<Current> = std::cell::RefCell::default();
+fn shared() -> Shared {
+    thread_local! {
+        static CURRENT: Shared = Shared::default();
+    }
+    CURRENT.with(Shared::clone)
 }
 
-#[cfg(not(test))]
 fn with_current<T>(f: impl FnOnce(&mut Current) -> T) -> T {
-    let mut current = CURRENT
+    let shared = shared();
+    let mut current = shared
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     f(&mut current)
 }
 
-#[cfg(test)]
-fn with_current<T>(f: impl FnOnce(&mut Current) -> T) -> T {
-    CURRENT.with(|cell| f(&mut cell.borrow_mut()))
-}
-
 /// Reads the current state (searches run side by side).
-#[cfg(not(test))]
 fn read_current<T>(f: impl FnOnce(&Current) -> T) -> T {
-    let current = CURRENT
+    let shared = shared();
+    let current = shared
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     f(&current)
 }
 
-#[cfg(test)]
-fn read_current<T>(f: impl FnOnce(&Current) -> T) -> T {
-    CURRENT.with(|cell| f(&cell.borrow()))
-}
-
 /// Makes the values of `vault` the ones to mask (`None`: the vault locked, nothing is masked
-/// any more and the old matcher's memory is wiped once no search holds it).
+/// any more and the old matchers' memory is wiped once no search holds them, also the values
+/// read from password managers).
 pub fn publish(vault: Option<&Vault>) {
     let matcher = vault
         .and_then(|vault| ValueMatcher::new(vault.entries().map(|(_, entry)| entry.value())))
         .map(Arc::new);
     let old = with_current(|current| {
         current.generation = current.generation.wrapping_add(1);
-        std::mem::replace(&mut current.matcher, matcher)
+        current.open = vault.is_some();
+        let mut old = vec![std::mem::replace(&mut current.matcher, matcher)];
+        if vault.is_none() {
+            current.session = current.session.wrapping_add(1);
+            current.learned.clear();
+            old.push(current.learned_matcher.take());
+        }
+        old
     });
     // Dropped outside the lock (wiping takes a moment for a large vault).
     drop(old);
@@ -231,28 +249,117 @@ pub fn generation() -> u64 {
     read_current(|current| current.generation)
 }
 
-/// The current matcher, if the vault is unlocked and has values to mask.
+/// The current matcher of the vault's own values, if it is unlocked and has values to mask.
+#[cfg(test)]
 pub fn current() -> Option<Arc<ValueMatcher>> {
     read_current(|current| current.matcher.clone())
 }
 
-/// Where values of the unlocked vault stand in `text` (see [`ValueMatcher::finds`]).
-pub fn finds(text: &str) -> Vec<Range<usize>> {
-    current().map_or_else(Vec::new, |matcher| matcher.finds(text))
+/// A way to [`Handle::learn`] from another thread (a read of a password manager runs on one):
+/// it keeps the state of the thread that took it.
+pub struct Handle {
+    shared: Shared,
+    session: u64,
 }
 
-/// Replaces every value of the unlocked vault in `text` by [`PLACEHOLDER`]; how many places.
-pub fn redact_in_place(text: &mut String) -> usize {
-    let Some(matcher) = current() else {
-        return 0;
-    };
-    let count = matcher.finds(text).len();
-    if let Some(redacted) = matcher.redact(text) {
-        // The old text held the values: wiped, not only freed.
-        let old = std::mem::replace(text, redacted);
-        drop(zeroize::Zeroizing::new(old));
+/// A handle for what is read from now on. Take it before the read starts: values that come
+/// after the vault locked meanwhile are not learned.
+pub fn handle() -> Handle {
+    Handle {
+        session: read_current(|current| current.session),
+        shared: shared(),
     }
-    count
+}
+
+impl Handle {
+    /// From now on `values`, read from a password manager (the keyring, a KeePass file,
+    /// Bitwarden), are masked like the vault's own: on the screen in presentation mode, in
+    /// exports, copies, the evidence log and what goes to the assistant. Kept only while the
+    /// vault stays unlocked (the sources lock with it); nothing happens when the vault is
+    /// locked or locked since the handle was taken.
+    pub fn learn<'a>(&self, values: impl IntoIterator<Item = &'a SecretValue>) {
+        let mut current = self
+            .shared
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !current.open || current.session != self.session {
+            return;
+        }
+        let mut changed = false;
+        for value in values.into_iter().filter(|value| maskable(value)) {
+            if !current.learned.iter().any(|known| known.ct_eq(value)) {
+                if current.learned.len() >= MAX_LEARNED {
+                    current.learned.remove(0);
+                }
+                current.learned.push(value.clone());
+                changed = true;
+            }
+        }
+        if !changed {
+            return;
+        }
+        let matcher = ValueMatcher::new(&current.learned).map(Arc::new);
+        current.generation = current.generation.wrapping_add(1);
+        let old = std::mem::replace(&mut current.learned_matcher, matcher);
+        drop(current);
+        drop(old);
+    }
+}
+
+/// [`Handle::learn`] for a value read on this thread just now.
+pub fn learn<'a>(values: impl IntoIterator<Item = &'a SecretValue>) {
+    handle().learn(values);
+}
+
+/// Whether any value is looked for now (the vault is unlocked and holds some, or password
+/// managers gave some).
+pub fn active() -> bool {
+    read_current(|current| current.matcher.is_some() || current.learned_matcher.is_some())
+}
+
+/// Both matchers: the vault's values and the ones read from password managers.
+fn matchers() -> [Option<Arc<ValueMatcher>>; 2] {
+    read_current(|current| [current.matcher.clone(), current.learned_matcher.clone()])
+}
+
+/// Where values of the unlocked vault and of the password managers read since stand in `text`
+/// (see [`ValueMatcher::finds`]; overlapping and adjacent finds of both merged).
+pub fn finds(text: &str) -> Vec<Range<usize>> {
+    let mut all: Vec<Range<usize>> = matchers()
+        .iter()
+        .flatten()
+        .flat_map(|matcher| matcher.finds(text))
+        .collect();
+    all.sort_by_key(|range| (range.start, std::cmp::Reverse(range.end)));
+    let mut out: Vec<Range<usize>> = Vec::with_capacity(all.len());
+    for range in all {
+        match out.last_mut() {
+            Some(last) if last.end >= range.start => last.end = last.end.max(range.end),
+            _ => out.push(range),
+        }
+    }
+    out
+}
+
+/// Replaces every value of the unlocked vault and of the password managers read since in
+/// `text` by [`PLACEHOLDER`]; how many places.
+pub fn redact_in_place(text: &mut String) -> usize {
+    let finds = finds(text);
+    if finds.is_empty() {
+        return 0;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for range in &finds {
+        out.push_str(&text[at..range.start]);
+        out.push_str(PLACEHOLDER);
+        at = range.end;
+    }
+    out.push_str(&text[at..]);
+    // The old text held the values: wiped, not only freed.
+    let old = std::mem::replace(text, out);
+    drop(zeroize::Zeroizing::new(old));
+    finds.len()
 }
 
 #[cfg(test)]
@@ -272,6 +379,7 @@ pub mod tests {
         let matcher = ValueMatcher::new(&values(texts)).map(Arc::new);
         with_current(|current| {
             current.generation = current.generation.wrapping_add(1);
+            current.open = true;
             current.matcher = matcher;
         });
     }
@@ -437,5 +545,73 @@ pub mod tests {
         assert_eq!(finds("Papaya-1"), vec![0..8]);
         drop(secrets);
         assert!(current().is_none());
+    }
+
+    #[test]
+    fn values_of_password_managers_are_learned_only_while_the_vault_is_open() {
+        let value = |text: &str| SecretValue::new(text.as_bytes());
+        // Locked (or never opened): nothing is learned.
+        publish(None);
+        learn(&[value("Keyring-Pass-1")]);
+        assert!(finds("Keyring-Pass-1").is_empty() && !active());
+        // Open: the vault's values and the learned ones are looked for together, in one text,
+        // overlapping finds merged.
+        publish_values(&["Vault-Value-1"]);
+        let before = generation();
+        learn(&[value("Keyring-Pass-1"), value("abc"), value("Bw-Master-2")]);
+        assert_ne!(generation(), before, "the views and the caches start over");
+        assert!(active());
+        let text = "a Vault-Value-1 b Keyring-Pass-1 c Bw-Master-2 d abc";
+        assert_eq!(finds(text), vec![2..15, 18..32, 35..46]);
+        let mut redacted = text.to_owned();
+        assert_eq!(redact_in_place(&mut redacted), 3);
+        assert_eq!(redacted, "a [SECRET] b [SECRET] c [SECRET] d abc");
+        // The same value twice is one value; no change, no new generation.
+        let generation = generation();
+        learn(&[value("Keyring-Pass-1")]);
+        assert_eq!(super::generation(), generation);
+        assert_eq!(read_current(|current| current.learned.len()), 2);
+        // A change of the vault's values keeps what was learned.
+        publish_values(&["Other-Value-9"]);
+        assert_eq!(finds("Keyring-Pass-1"), vec![0..14]);
+        // The lock wipes both.
+        publish(None);
+        assert!(finds("Keyring-Pass-1 Other-Value-9").is_empty() && !active());
+        assert!(read_current(|current| current.learned.is_empty()));
+    }
+
+    #[test]
+    fn a_value_read_before_a_lock_is_not_learned_after_it() {
+        publish_values(&["Vault-Value-1"]);
+        // A read starts (the handle is taken), the vault locks and opens again, the value comes.
+        let read = handle();
+        publish(None);
+        publish_values(&["Vault-Value-1"]);
+        read.learn(&[SecretValue::new(b"Late-Manager-Pass")]);
+        assert!(finds("Late-Manager-Pass").is_empty());
+        // One taken under the open vault works, also from another thread.
+        let read = handle();
+        std::thread::spawn(move || read.learn(&[SecretValue::new(b"Timely-Manager-Pass")]))
+            .join()
+            .unwrap();
+        assert_eq!(finds("Timely-Manager-Pass"), vec![0..19]);
+        publish(None);
+    }
+
+    #[test]
+    fn at_most_so_many_learned_values_the_oldest_go_first() {
+        publish_values(&["Vault-Value-1"]);
+        let all: Vec<SecretValue> = (0..MAX_LEARNED + 5)
+            .map(|n| SecretValue::new(format!("manager-pass-{n:04}").as_bytes()))
+            .collect();
+        learn(&all);
+        assert_eq!(read_current(|current| current.learned.len()), MAX_LEARNED);
+        assert!(finds("manager-pass-0000").is_empty());
+        assert_eq!(finds("manager-pass-0005").len(), 1);
+        assert_eq!(
+            finds(&format!("manager-pass-{:04}", MAX_LEARNED + 4)).len(),
+            1
+        );
+        publish(None);
     }
 }

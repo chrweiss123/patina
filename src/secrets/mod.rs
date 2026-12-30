@@ -769,6 +769,8 @@ pub struct Secrets {
     unlocking: bool,
     /// The vault may have changed since the masking got its values ([`Secrets::sync_mask`]).
     mask_stale: bool,
+    /// The masking's generation the app last saw ([`Secrets::mask_changed`]).
+    mask_seen: u64,
     /// Counts the locks (shared with background reads: a value read for a script is dropped
     /// when the vault locked meanwhile, see [`Secrets::lock_count`]).
     locks: Arc<AtomicU64>,
@@ -784,6 +786,7 @@ impl Secrets {
             screen: None,
             unlocking: false,
             mask_stale: false,
+            mask_seen: 0,
             locks: Arc::new(AtomicU64::new(0)),
         }
     }
@@ -879,6 +882,13 @@ impl Secrets {
         if std::mem::take(&mut self.mask_stale) {
             mask::publish(self.vault.as_ref());
         }
+    }
+
+    /// Whether the masking got other values since the last call (the vault's, or ones read from
+    /// a password manager): what was kept before may hold one.
+    pub fn mask_changed(&mut self) -> bool {
+        let generation = mask::generation();
+        std::mem::replace(&mut self.mask_seen, generation) != generation
     }
 
     /// Counts as use: the idle time starts again.

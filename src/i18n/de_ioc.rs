@@ -66,6 +66,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Only the values you tick in the IOC card, only when you click; the plugin answers with a verdict, a short text and a link per value.",
         "Nur die Werte, die du in der IOC-Karte anhakst, und nur auf deinen Klick; das Plugin antwortet je Wert mit einer Einschätzung, einem kurzen Text und einem Link.",
     ),
+    (
+        "A ticked value is a secret; it is not sent to a plugin.",
+        "Ein angehakter Wert ist ein Geheimnis; er wird nicht an ein Plugin gesendet.",
+    ),
     // Why a plugin's answer was refused
     (
         "the enrichment is not in the format of the plugin API",

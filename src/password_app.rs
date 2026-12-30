@@ -575,6 +575,8 @@ impl App {
             );
             return;
         }
+        // Whatever the manager gave is masked from now on (a program that echoes it after all).
+        crate::secrets::mask::learn(&[crate::secrets::SecretValue::new(secret.expose())]);
         let pane = self.focused_mut();
         let mut written = pane.session.write_secret(secret.expose());
         drop(secret);
@@ -1257,6 +1259,36 @@ mod tests {
         // The case file takes the pane's context and screen text only.
         let context = crate::evidence_app::pane_context(app.focused());
         assert!(!format!("{context:?}").contains(SECRET));
+    }
+
+    #[test]
+    fn what_the_filler_types_is_masked_afterwards_while_the_vault_is_open() {
+        let dir = crate::test_dir::TempDir::sub("password-learn");
+        let (mut app, store) = app_with_entry(&dir);
+        // The vault is locked: the keyring's value is typed and not kept (nothing to bound it).
+        ask(&mut app, SILENT, true);
+        look(&mut app, &store);
+        let offered = choices(&app);
+        let _ = app.update(Message::Password(Msg::Insert(false)));
+        hand_over(&mut app, &store, &offered[0], false);
+        assert!(crate::secrets::mask::finds(SECRET).is_empty());
+        enter(&mut app);
+        wait_for_line(&app, |line| line == hex(SECRET));
+        // The vault is open: the value is known from the moment it is typed, until the lock.
+        open_vault_with_entry(&mut app, &dir);
+        ask(&mut app, SILENT, true);
+        look(&mut app, &store);
+        let offered: Vec<Choice> = choices(&app)
+            .into_iter()
+            .filter(|choice| !choice.id.starts_with("vault:"))
+            .collect();
+        hand_over(&mut app, &store, &offered[0], false);
+        assert_eq!(
+            crate::secrets::mask::finds(&format!("x {SECRET}")),
+            vec![2..14]
+        );
+        assert!(app.secrets.lock());
+        assert!(crate::secrets::mask::finds(SECRET).is_empty());
     }
 
     #[test]

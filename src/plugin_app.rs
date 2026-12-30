@@ -1363,7 +1363,7 @@ impl App {
                 _ => None,
             },
             request: api::request_fitted_git(
-                call,
+                &without_secrets(call),
                 manifest.api,
                 lang,
                 channels,
@@ -3886,6 +3886,37 @@ fn check_fetch(
     }
 }
 
+/// `call` with every value of the vault, and of the password managers read since, replaced by
+/// its placeholder in the texts taken from a pane (a plugin may be allowed to read the screen,
+/// a selection or a rule's text, never a secret that stands in them).
+fn without_secrets(call: &Call) -> std::borrow::Cow<'_, Call> {
+    use crate::secrets::mask::{active, redact_in_place};
+    if !active() {
+        return std::borrow::Cow::Borrowed(call);
+    }
+    let mut call = call.clone();
+    let hide = |text: &mut String| {
+        redact_in_place(text);
+    };
+    match &mut call {
+        Call::Command {
+            context: Some(context),
+            ..
+        } => {
+            hide(&mut context.screen);
+            context.selection.iter_mut().for_each(hide);
+        }
+        Call::Menu { selection, .. } => selection.iter_mut().for_each(hide),
+        Call::RuleEvent(event) => {
+            event.command.iter_mut().for_each(hide);
+            event.values.values_mut().for_each(hide);
+        }
+        Call::Enrich { iocs } => iocs.iter_mut().for_each(|(_, value)| hide(value)),
+        _ => {}
+    }
+    std::borrow::Cow::Owned(call)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
@@ -3902,6 +3933,64 @@ mod tests {
     use crate::plugin_rt::Runtime;
     use crate::session::PaneId;
     use crate::{guard, palette_entries, App, Message};
+
+    #[test]
+    fn texts_from_a_pane_reach_a_plugin_without_the_values_of_the_vault_and_the_managers() {
+        use crate::plugin::api::{Context, RuleEvent};
+        use crate::secrets::{mask, SecretValue};
+        use std::borrow::Cow;
+        mask::tests::publish_values(&["Vault-Pass-77"]);
+        mask::learn(&[SecretValue::new(b"Keyring-Pass-88")]);
+        let command = Call::Command {
+            id: "x".into(),
+            context: Some(Context {
+                screen: "ok Vault-Pass-77\nKeyring-Pass-88 end".into(),
+                selection: Some("Keyring-Pass-88".into()),
+                live: true,
+                host: None,
+            }),
+        };
+        let Cow::Owned(Call::Command {
+            context: Some(context),
+            ..
+        }) = super::without_secrets(&command)
+        else {
+            panic!("a changed copy");
+        };
+        assert_eq!(context.screen, "ok [SECRET]\n[SECRET] end");
+        assert_eq!(context.selection.as_deref(), Some("[SECRET]"));
+        let menu = Call::Menu {
+            id: "m".into(),
+            on: crate::plugin::extend::On::Selection,
+            live: true,
+            selection: Some("a Vault-Pass-77 b".into()),
+            host: None,
+        };
+        let Cow::Owned(Call::Menu { selection, .. }) = super::without_secrets(&menu) else {
+            panic!("a changed copy");
+        };
+        assert_eq!(selection.as_deref(), Some("a [SECRET] b"));
+        let rule = Call::RuleEvent(Box::new(RuleEvent {
+            rule: "r".into(),
+            trigger: "output",
+            event: None,
+            host: None,
+            live: true,
+            exit: None,
+            command: Some("login Keyring-Pass-88".into()),
+            values: [("pw".to_owned(), "Vault-Pass-77".to_owned())].into(),
+            channel: None,
+            data: None,
+        }));
+        let Cow::Owned(Call::RuleEvent(event)) = super::without_secrets(&rule) else {
+            panic!("a changed copy");
+        };
+        assert_eq!(event.command.as_deref(), Some("login [SECRET]"));
+        assert_eq!(event.values["pw"], "[SECRET]");
+        // Nothing to look for (the vault is locked): the call goes as it is, without a copy.
+        mask::publish(None);
+        assert!(matches!(super::without_secrets(&command), Cow::Borrowed(_)));
+    }
 
     /// Every request fails: the HTTPS client of the tests unless one brings its own fake.
     pub(super) struct Offline;

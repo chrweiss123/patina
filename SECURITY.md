@@ -1957,10 +1957,16 @@ environment) or that is approved by mistake.
   followed by a delivery (apart from the moment between the last check and the
   write to the socket). The access log joins the names of one request with
   commas, and entry names may contain commas.
-- Provider values are not added to presentation mode's masking (it knows the
-  vault's values only): a script that prints one into a pane shows it there.
-  Values of password managers are never copied, shown or stored by Patina
-  itself.
+- A value Patina reads from a password manager (for a script, or for the
+  password filler while the vault is unlocked) joins the vault's values in the
+  masking, in locked memory, until the vault locks (at most 256; a value read
+  before a lock and delivered after it is not kept). So presentation mode, the
+  evidence log, exports, copies, the clipboard history and the AI assistant
+  treat it like a vault value, plugins that may read the screen get it as
+  `[SECRET]`, and the IOC card sends no such value to a lookup plugin. What
+  Patina does not read, it cannot know: a value another program prints from a
+  manager is masked only after Patina read it too. Values of password managers
+  are never copied, shown or stored by Patina itself.
 - A request whose names are all very long may fill the card with text: the
   heading says how many secrets it asks for, and "Deny" (Enter, Escape) stays
   the default.

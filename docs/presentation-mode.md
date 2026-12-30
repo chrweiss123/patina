@@ -33,7 +33,9 @@ Settings → Security & privacy → Privacy → Presentation mode. By default ev
 
 While the [vault](secrets.md#masking-of-values) is unlocked, every exact occurrence of one of
 its values is masked too, whatever is ticked (values shorter than 4 characters are not looked
-for), and the users and hosts of its entries count as known names.
+for), and the users and hosts of its entries count as known names. The same holds for a value
+Patina read from the system keyring, a KeePass file or Bitwarden since (for a script or the
+password filler); the vault's lock ends it.
 
 The detection is the same as the redaction of the [evidence log](evidence-log.md). Patterns
 that cannot be used (look-around, backreferences) are skipped and named in a notice. A line
