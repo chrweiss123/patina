@@ -164,6 +164,7 @@ mod present_cover;
 mod present_menu;
 mod present_settings;
 mod present_view;
+mod preview;
 mod profile_menu;
 mod profiles;
 mod progress;

@@ -54,7 +54,7 @@ const SSH_OPTIONS: [&str; 7] = [
     "ServerAliveInterval=15",
 ];
 
-type Sftp = Client<Box<dyn Read + Send>, Box<dyn Write + Send>>;
+pub(crate) type Sftp = Client<Box<dyn Read + Send>, Box<dyn Write + Send>>;
 
 /// A running SFTP connection: the client and the ssh process, ended when dropped.
 pub struct Session {
@@ -108,7 +108,10 @@ impl Shared {
     }
 
     /// Runs `work` on the client (waiting for other work on it); a broken connection marks it.
-    fn run<T>(&self, work: impl FnOnce(&mut Sftp) -> Result<T, sftp::Error>) -> Result<T, String> {
+    pub(crate) fn run<T>(
+        &self,
+        work: impl FnOnce(&mut Sftp) -> Result<T, sftp::Error>,
+    ) -> Result<T, String> {
         let mut session = self
             .session
             .lock()
@@ -342,14 +345,14 @@ fn list_local(dir: &Path) -> io::Result<Listing> {
 
 /// Whether `path` is neither a file nor a link: callers never open it, as opening a device can
 /// act (a serial port resets the board on it).
-fn special(path: &Path) -> bool {
+pub(crate) fn special(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|meta| !meta.is_file() && !meta.is_symlink())
 }
 
 /// Opens a local file for reading, never through a link, and without waiting: a FIFO would
 /// block the open until a writer comes, and a terminal never becomes Patina's (callers check
 /// [`special`] before and that it is a file after).
-fn open_local(path: &Path) -> io::Result<fs::File> {
+pub(crate) fn open_local(path: &Path) -> io::Result<fs::File> {
     fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
@@ -720,7 +723,7 @@ pub fn new_name_problem(name: &str) -> Option<&'static str> {
 }
 
 /// The text of a local file error.
-fn io_text(err: &io::Error) -> String {
+pub(crate) fn io_text(err: &io::Error) -> String {
     match err.kind() {
         io::ErrorKind::NotFound => tr("No such file or folder.").to_owned(),
         io::ErrorKind::PermissionDenied => tr("Permission denied.").to_owned(),
