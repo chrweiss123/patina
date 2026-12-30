@@ -27,7 +27,7 @@ use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::{Cell, Flags};
 use alacritty_terminal::term::Term;
 
-use crate::evidence::redact::{self, Category, Redactor};
+use crate::modules::case::evidence::redact::{self, Category, Redactor};
 
 /// What a masked character is drawn and copied as (one cell wide).
 pub const MASK: char = '\u{2022}';

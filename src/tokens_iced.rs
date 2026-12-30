@@ -152,7 +152,7 @@ mod tests {
             "the four colours of the logo mark, a picture",
         ),
         (
-            "remote/devices/qr.rs",
+            "modules/relay/devices/qr.rs",
             "a QR code is black on white to scan well",
         ),
         ("shell/shots.rs", "the clear colour of an offscreen picture"),

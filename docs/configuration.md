@@ -311,7 +311,7 @@ and change nothing. `settings.open` cannot be hidden. The ids are the ids of the
 | `preview.selection` | Preview file | pane |
 | `soc.iocs.find` | Find IOCs | pane |
 | `ai.agent`              | AI assistance for this pane              | pane          |
-| `vpn.pane`              | VPN for this pane or turn it off         | pane          |
+| `tunnels.vpn`           | VPN for this pane or turn it off         | pane          |
 | `relay.share.pane`      | Share pane                               | pane          |
 | `hosts.docs.open`       | Open documentation                       | pane          |
 | `links.open`            | Open link                                | pane          |

@@ -201,6 +201,18 @@ impl ModulesApp {
         self.text(crate::i18n::language(), module, id)
     }
 
+    /// A message with one number, `{ $count }`, in the shown language.
+    pub fn shown_count(&self, module: &ModuleId, id: &MsgRef, count: usize) -> String {
+        let tag = if crate::i18n::language() == Lang::De {
+            "de"
+        } else {
+            "en"
+        };
+        let args = Args::new().number("count", count as f64);
+        self.catalog
+            .tr(&Locale::new(tag), module, id.as_str(), &args)
+    }
+
     /// The name of a module in the shown language.
     pub fn title_of(&self, id: &ModuleId) -> String {
         match self.registry.manifest(id) {

@@ -27,9 +27,7 @@ pub(crate) fn id(text: &str) -> CommandId {
 /// The keymap of the modules that are on (the core table plus what the modules bring), as the
 /// app builds it.
 pub(crate) fn keymap() -> crate::keymap::Keymap {
-    let mut keymap = crate::keymap::Keymap::default();
-    let _ = crate::modules::ModulesApp::open(None).apply(&mut keymap);
-    keymap
+    crate::keymap::Keymap::with_builtin_modules()
 }
 
 /// The ids of the entries the command palette offers now.

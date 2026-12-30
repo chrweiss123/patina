@@ -154,7 +154,7 @@ pub enum Command {
     /// Forget every entry of the clipboard history.
     ClearClips,
     /// "Secret details…" and the secret card (see `secrets_app.rs`).
-    Secrets(crate::secrets_app::Cmd),
+    Secrets(crate::modules::secrets::app::Cmd),
     /// The settings dialog on one page.
     SettingsPage(Category),
     /// The kept shells of a paired device (on the "Remote access" page).
@@ -169,8 +169,6 @@ pub enum Command {
     WhatsNew,
     /// The overview of failed host connections (all of them).
     Failures,
-    /// The list of SSH tunnels.
-    Tunnels,
     /// Start the SSH tunnel of this name (again, after a failure); a click like the list's.
     TunnelStart(String),
     /// Stop the SSH tunnel of this name.
@@ -179,9 +177,6 @@ pub enum Command {
     VpnStart(String),
     /// Turn off the VPN of this pane.
     VpnOff(PaneId),
-    /// Live sharing and remote access: share the focused pane, the panel, the emergency stop
-    /// (see `remote/share/app.rs`).
-    Remote(crate::remote::share::command::Msg),
     /// Attach to tmux on the focused pane's ssh host (see `tmux_app.rs`).
     TmuxConnect,
     /// Attach again to the tmux of the visible tmux tab or the focused pane's host.
@@ -190,10 +185,6 @@ pub enum Command {
     TmuxNewWindow,
     /// Detach from the tmux of the visible tab (the session keeps running on the host).
     TmuxDetach,
-    /// The card "Evidence logs" (list, search, export).
-    EvidenceLogs,
-    /// Something to do with case files (see `case_app.rs`).
-    Case(crate::case_card::Cmd),
     /// A new tab with the profile of this name (the same as a choice in the menu at "+").
     NewTabWithProfile(String),
     /// Insert the snippet of this name into the focused pane (asks for placeholder values first;
@@ -703,7 +694,7 @@ pub fn build(snapshot: &Snapshot<'_>) -> Vec<PaletteEntry> {
     crate::agents::palette_entries(&snapshot.agents, &mut entries);
     reopen(snapshot, &mut entries);
     bookmarks(snapshot, &mut entries);
-    settings_pages(&mut entries);
+    settings_pages(snapshot, &mut entries);
     schemes(snapshot, &mut entries);
     host_lists(snapshot, &mut entries);
     info(&mut entries);
@@ -867,6 +858,23 @@ fn module_command(
     if keymap.registry().resolve(id, ctx).is_err() {
         return;
     }
+    // A context menu entry that the palette lists under entries of its own (the VPN profiles).
+    let listed_elsewhere = crate::menu::ENTRIES.iter().any(|entry| {
+        entry.id == id.as_str()
+            && matches!(entry.elsewhere, crate::menu::Elsewhere::Palette(at) if at != format!("cmd:{id}"))
+    });
+    if listed_elsewhere {
+        return;
+    }
+    // A title that flips with the state (the evidence log) is an English text of the tables.
+    let flipped = title_now(id.as_str(), snapshot)
+        .filter(|(_, value)| value.is_none())
+        .map(|(english, _)| {
+            (
+                tr(english).to_owned(),
+                tr_in(i18n::other_language(), english).to_owned(),
+            )
+        });
     // A title that follows the state (the broadcast's "Exclude / Include this pane").
     let now = |lang| {
         crate::modules::broadcast::palette_title(
@@ -877,7 +885,8 @@ fn module_command(
         .map(str::to_owned)
         .or_else(|| keymap.module_title(id.as_str(), lang))
     };
-    let (Some(title), Some(alt_title)) = (now(i18n::language()), now(i18n::other_language()))
+    let Some((title, alt_title)) =
+        flipped.or_else(|| Some((now(i18n::language())?, now(i18n::other_language())?)))
     else {
         return;
     };
@@ -1329,9 +1338,12 @@ fn tabs(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     }
 }
 
-fn settings_pages(out: &mut Vec<PaletteEntry>) {
+fn settings_pages(snapshot: &Snapshot<'_>, out: &mut Vec<PaletteEntry>) {
     let other = i18n::other_language();
     for category in Category::ALL {
+        if !snapshot.modules.is_enabled(category.owner()) {
+            continue;
+        }
         let page = category.english_label();
         out.push(PaletteEntry {
             dimmed: false,
@@ -2163,7 +2175,7 @@ mod tests {
             });
             entries
                 .into_iter()
-                .filter(|entry| entry.command == Command::Action(Action::ToggleEvidenceLog))
+                .filter(|entry| entry.command == Command::Run("case.evidence.toggle".to_owned()))
                 .collect::<Vec<_>>()
         };
         let start = find(Some(false));
@@ -2186,7 +2198,7 @@ mod tests {
         // A pane that cannot be recorded (no process, or the policy is against it) offers nothing.
         assert!(find(None).is_empty());
         // It shows the shortcut; the action itself is not listed a second time.
-        let shortcut = keymap.shortcut_label(Action::ToggleEvidenceLog);
+        let shortcut = keymap.label_of("case.evidence.toggle");
         assert!(
             shortcut.contains("Alt") && shortcut.ends_with('L'),
             "{shortcut}"
@@ -2195,7 +2207,7 @@ mod tests {
         let all = build(&snapshot(&keymap));
         assert_eq!(
             all.iter()
-                .filter(|entry| entry.command == Command::Action(Action::ToggleEvidenceLog))
+                .filter(|entry| entry.command == Command::Run("case.evidence.toggle".to_owned()))
                 .count(),
             1
         );

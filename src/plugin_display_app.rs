@@ -536,7 +536,8 @@ mod tests {
         let mut app = plugin_app_with(MANIFEST);
         let recorder = crate::notify::tests::Recorder::default();
         app.notifier = std::sync::Arc::new(recorder.clone());
-        app.settings.presentation.mask = crate::evidence::redact::Category::ALL.to_vec();
+        app.settings.presentation.mask =
+            crate::modules::case::evidence::redact::Category::ALL.to_vec();
         let _ = app.present_toggle();
         app.present_know(&["bastion"], &[]);
         let at = |n: usize| format!("{} bastion", "x".repeat(n));

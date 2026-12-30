@@ -955,7 +955,7 @@ fn redaction_replaces_before_sending_and_the_chat_counts_it() {
         &dir.join("state"),
     );
     app.ai.levels.redact = true;
-    app.ai.levels.categories = crate::evidence::redact::Category::ALL.to_vec();
+    app.ai.levels.categories = crate::modules::case::evidence::redact::Category::ALL.to_vec();
     crate::blocks::tests::feed_session(
         &app.focused().session,
         "ping 10.20.30.40 failed for ops@example.org\r\n",
@@ -989,7 +989,7 @@ fn redaction_replaces_before_sending_and_the_chat_counts_it() {
     let mut policy = crate::policy::Policy::unrestricted();
     policy.ai = crate::policy::AiPolicy {
         redact: Some(true),
-        redact_categories: Some(vec![crate::evidence::redact::Category::Ip]),
+        redact_categories: Some(vec![crate::modules::case::evidence::redact::Category::Ip]),
         ..crate::policy::AiPolicy::unrestricted()
     };
     crate::policy::set_policy_for_test(policy);
@@ -1078,7 +1078,7 @@ fn the_ai_indicator_always_appears() {
 #[test]
 fn the_provider_list_shows_its_entries_masked_in_presentation_mode() {
     let masker = crate::present::Masker::new(
-        &crate::evidence::redact::Category::ALL,
+        &crate::modules::case::evidence::redact::Category::ALL,
         &[],
         Vec::new(),
         Vec::new(),

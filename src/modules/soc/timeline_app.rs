@@ -13,16 +13,17 @@ use std::sync::Arc;
 use iced::keyboard::{Key, Modifiers};
 use iced::Task;
 
-use crate::case::{self, Draft};
-use crate::evidence::redact;
-use crate::evidence::store;
 use crate::focus::{self, Scope};
 use crate::i18n::{self, tr};
+use crate::modules::case::evidence::redact;
+use crate::modules::case::evidence::store;
+use crate::modules::case::evidence_app;
+use crate::modules::case::file::{self as case, Draft};
 use crate::modules::soc::timeline::{
     self, BlockFacts, Event as Row, Meta, PaneBlocks, PaneLog, Source,
 };
 use crate::modules::soc::timeline_card::{self, Msg};
-use crate::{blocks, clock, evidence_app, recorder, updater};
+use crate::{blocks, clock, recorder, updater};
 use crate::{App, Message};
 
 /// The card and the answers of the work in the background.

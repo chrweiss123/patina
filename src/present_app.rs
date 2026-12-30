@@ -25,8 +25,8 @@ use std::rc::Rc;
 
 use iced::{Point, Task};
 
-use crate::evidence::redact::Category;
 use crate::hosts::lists::{HostList, ListUser};
+use crate::modules::case::evidence::redact::Category;
 use crate::modules::{mt, mtn};
 use crate::present::Masker;
 use crate::{App, Message, WinKey};
@@ -224,7 +224,7 @@ impl App {
             self.settings.recording.redact_patterns.clone(),
             hosts,
             users,
-            crate::secrets::mask::generation(),
+            crate::modules::secrets::vault::mask::generation(),
         );
         if self.present.built.as_ref() == Some(&built) {
             return;
@@ -313,7 +313,7 @@ impl App {
         // The hosts and users of the evidence logs listed.
         for win in self.windows() {
             let card = win.evidence_logs.as_ref().map(|card| &card.listing);
-            if let Some(crate::evidence_list::Listing::Ready(logs)) = card {
+            if let Some(crate::modules::case::evidence_list::Listing::Ready(logs)) = card {
                 for header in logs.iter().map(|log| &log.header) {
                     hosts.extend(header.host.clone());
                     users.extend(header.user.clone());
@@ -358,25 +358,26 @@ mod tests {
 
     #[test]
     fn hosts_of_evidence_logs_and_case_entries_are_known() {
-        use crate::case::{store, Draft, Kind};
+        use crate::modules::case::file::{store, Draft, Kind};
         let mut app = crate::test_env::app();
         let _ = app.open_evidence_logs();
         let card = app.w.evidence_logs.as_mut().expect("open");
-        card.listing = crate::evidence_list::Listing::Ready(std::sync::Arc::new(vec![
-            crate::evidence::store::Summary {
-                path: "/logs/jumpbox-20261223.log".into(),
-                kind: crate::evidence::format::LogKind::Evidence,
-                header: crate::evidence::format::Header {
-                    host: Some("jumpbox".into()),
-                    user: Some("carol".into()),
-                    ..Default::default()
+        card.listing =
+            crate::modules::case::evidence_list::Listing::Ready(std::sync::Arc::new(vec![
+                crate::modules::case::evidence::store::Summary {
+                    path: "/logs/jumpbox-20261223.log".into(),
+                    kind: crate::modules::case::evidence::format::LogKind::Evidence,
+                    header: crate::modules::case::evidence::format::Header {
+                        host: Some("jumpbox".into()),
+                        user: Some("carol".into()),
+                        ..Default::default()
+                    },
+                    ended: None,
+                    size: 1,
+                    modified: 0,
+                    running: false,
                 },
-                ended: None,
-                size: 1,
-                modified: 0,
-                running: false,
-            },
-        ]));
+            ]));
         let dir = crate::test_dir::TempDir::new();
         let folder = store::folder(dir.path());
         let (path, _) = store::create(&folder, "INC-1", "t", 1).expect("created");
@@ -388,7 +389,7 @@ mod tests {
             ..Draft::default()
         };
         let case = store::append(&path, &draft, 2).expect("added");
-        app.case = Some(crate::case_card::Open {
+        app.case = Some(crate::modules::case::card::Open {
             path,
             case: std::sync::Arc::new(case),
         });
@@ -581,7 +582,10 @@ mod tests {
             ("main.rs", include_str!("main.rs")),
             ("extras_app.rs", include_str!("extras_app.rs")),
             ("hostcopy_app.rs", include_str!("hostcopy_app.rs")),
-            ("evidence_app.rs", include_str!("evidence_app.rs")),
+            (
+                "evidence_app.rs",
+                include_str!("modules/case/evidence_app.rs"),
+            ),
             ("compare_app.rs", include_str!("compare_app.rs")),
             (
                 "modules/blocks/app.rs",
@@ -593,7 +597,7 @@ mod tests {
             ("present_app.rs", include_str!("present_app.rs")),
             ("loghl_app.rs", include_str!("loghl_app.rs")),
             ("table_app.rs", include_str!("table_app.rs")),
-            ("case_app.rs", include_str!("case_app.rs")),
+            ("case_app.rs", include_str!("modules/case/app.rs")),
             ("watch_app.rs", include_str!("watch_app.rs")),
             ("runbooks_app.rs", include_str!("runbooks_app.rs")),
             ("ai/chat_app.rs", include_str!("ai/chat_app.rs")),
@@ -607,20 +611,29 @@ mod tests {
             ("semsearch_app.rs", include_str!("semsearch_app.rs")),
             ("dnd_app.rs", include_str!("dnd_app.rs")),
             ("plugin_app/file.rs", include_str!("plugin_app/file.rs")),
-            ("password_app.rs", include_str!("password_app.rs")),
+            ("password_app.rs", include_str!("modules/filler/app.rs")),
             ("serial_app.rs", include_str!("serial_app.rs")),
-            ("vpn_app.rs", include_str!("vpn_app.rs")),
-            ("remote/share/app.rs", include_str!("remote/share/app.rs")),
-            ("settings_vpn.rs", include_str!("settings_vpn.rs")),
+            (
+                "modules/tunnels/vpn_app.rs",
+                include_str!("modules/tunnels/vpn_app.rs"),
+            ),
+            (
+                "modules/relay/share/app.rs",
+                include_str!("modules/relay/share/app.rs"),
+            ),
+            (
+                "modules/tunnels/vpn_page.rs",
+                include_str!("modules/tunnels/vpn_page.rs"),
+            ),
             ("library_app.rs", include_str!("library_app.rs")),
             ("settings_library.rs", include_str!("settings_library.rs")),
             (
-                "remote/devices/app.rs",
-                include_str!("remote/devices/app.rs"),
+                "modules/relay/devices/app.rs",
+                include_str!("modules/relay/devices/app.rs"),
             ),
             (
-                "remote/devices/page.rs",
-                include_str!("remote/devices/page.rs"),
+                "modules/relay/devices/page.rs",
+                include_str!("modules/relay/devices/page.rs"),
             ),
             (
                 "plugin_display_app.rs",

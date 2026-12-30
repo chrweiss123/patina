@@ -7,8 +7,8 @@ use crate::present_view::text;
 use iced::widget::{button, column, container, row};
 use iced::{Element, Length, Point, Size};
 
-use crate::evidence::redact::Category;
 use crate::i18n::tr;
+use crate::modules::case::evidence::redact::Category;
 use crate::modules::mt;
 use crate::overlay::{self, CardKind};
 use crate::theme::{self, dim};

@@ -18,10 +18,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::case;
 use crate::editor::history;
-use crate::evidence::format::{self, LogKind, Part, Record};
-use crate::evidence::store;
+use crate::modules::case::evidence::format::{self, LogKind, Part, Record};
+use crate::modules::case::evidence::store;
+use crate::modules::case::file as case;
 use crate::search_index::{Entry, Kind, Source};
 
 /// The longest piece (characters); the rest is not embedded.

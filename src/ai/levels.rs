@@ -50,8 +50,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::config::{parse_line, quote, scan_array, Line, Value};
-use crate::evidence::redact::{self, Category};
 use crate::i18n::{fill, tr};
+use crate::modules::case::evidence::redact::{self, Category};
 use crate::policy::AiPolicy;
 
 /// The file beside `config.toml`.

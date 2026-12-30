@@ -190,7 +190,7 @@ fn a_right_click_on_a_marked_value_offers_its_copies() {
 fn presentation_mode_masks_a_marked_value_before_it_is_defanged() {
     let mut app = app();
     app.settings.terminal.mark_iocs = true;
-    app.settings.presentation.mask = crate::evidence::redact::Category::ALL.to_vec();
+    app.settings.presentation.mask = crate::modules::case::evidence::redact::Category::ALL.to_vec();
     let at = show(&app, "db-prod-7.example.net 10.20.30.40\r\n", 0, 4);
     let id = app.focused().id;
     let _ = app.present_toggle();

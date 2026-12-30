@@ -41,11 +41,7 @@ mod patina {
     pub mod bookmarks;
     pub mod boxdraw;
     pub mod capture;
-    pub mod case;
-    pub mod case_card;
     pub mod changelog;
-    pub mod check_profiles;
-    pub mod checks;
     pub mod cleantext;
     pub mod clock;
     pub mod colors;
@@ -61,7 +57,6 @@ mod patina {
     pub mod divider;
     pub mod editor;
     pub mod envpath;
-    pub mod evidence;
     pub mod extras;
     pub mod focus;
     pub mod fonts;
@@ -124,7 +119,57 @@ mod patina {
     pub mod portal;
     pub mod present;
     pub mod present_view;
+    // The old paths of the modules that moved into `modules/`.
+    pub use modules::relay as remote;
+    pub use modules::tunnels::{
+        list as tunnel_list, page as settings_tunnels, ssh as tunnels, vpn,
+        vpn_page as settings_vpn,
+    };
     pub mod modules {
+        pub mod case {
+            pub mod card;
+            pub mod de_case;
+            pub mod de_evidence;
+            pub mod evidence;
+            pub mod evidence_list;
+            pub mod file;
+        }
+        pub mod filler {
+            pub mod de_password;
+        }
+        pub mod secrets {
+            pub mod de_secret_access;
+            pub mod de_secret_providers;
+            pub mod de_secret_sources;
+            pub mod de_secrets_ui;
+            pub mod de_secrets_vault;
+            // The KDBX reader and the providers that need no keyring (`secret_service` is left
+            // out under `cfg(fuzzing)`: it needs the D-Bus keyring).
+            pub mod providers;
+            pub mod settings;
+            // Of the password managers' wiring only what the Secrets page and the config use:
+            // the remembered KeePass files, the names for scripts and the page's sections (the
+            // rest needs `main.rs` and the keyring).
+            pub mod sources {
+                pub mod files;
+                pub mod name;
+                pub mod page;
+                pub use files::{KdbxFile, MAX_FILES};
+                pub use name::{SecretRef, SourceKind, MAX_REF};
+            }
+            // The vault (without the screen lock's D-Bus listener under `cfg(fuzzing)`) and a
+            // stand-in for its application side (`app.rs` needs `main.rs`).
+            #[path = "../../../fuzz/src/secrets_app_stub.rs"]
+            pub mod app;
+            pub mod vault;
+        }
+        pub mod checks {
+            pub mod de_check_profiles;
+            pub mod de_checks;
+            pub mod engine;
+            pub mod profiles;
+            pub mod settings;
+        }
         pub mod clipboard {
             #[path = "history.rs"]
             pub mod history;
@@ -168,6 +213,49 @@ mod patina {
             pub mod settings;
         }
         pub mod store;
+        pub mod relay {
+            pub mod devices {
+                pub mod access;
+                pub mod book;
+                pub mod brake;
+                pub mod evidence;
+                pub mod fido;
+                pub mod keys;
+                pub mod page;
+                pub mod pairing;
+                pub mod policy;
+                pub mod qr;
+            }
+            // The relay list, the policy keys and the settings sections of the paths (the
+            // connections need the relay client and the keyring, which the fuzz crate does not
+            // build).
+            pub mod paths {
+                pub mod page;
+                pub mod policy;
+                pub mod relays;
+                pub mod shell_proto;
+            }
+            // Relay management: stand-ins for the pages, the real ones need the relay client and
+            // the keyring (see `team_stub.rs`).
+            #[path = "../../../fuzz/src/team_stub.rs"]
+            pub mod team;
+            // Live sharing without the application side (`app.rs`, `lock.rs`, `status.rs`).
+            pub mod share {
+                pub mod command;
+                pub mod hub;
+                pub mod policy;
+                pub mod proto;
+                pub mod screen;
+                pub mod settings;
+            }
+        }
+        pub mod tunnels {
+            pub mod list;
+            pub mod page;
+            pub mod ssh;
+            pub mod vpn;
+            pub mod vpn_page;
+        }
         pub mod preview {
             pub mod csv;
             pub mod doc;
@@ -183,47 +271,11 @@ mod patina {
     pub mod profiles;
     pub mod progress;
     pub mod recorder;
+    pub mod recovery;
+    pub mod render_mode;
     pub mod rights_app;
     pub mod rights_store;
     pub mod rights_titles;
-    pub mod remote {
-        pub mod devices {
-            pub mod access;
-            pub mod book;
-            pub mod brake;
-            pub mod evidence;
-            pub mod fido;
-            pub mod keys;
-            pub mod page;
-            pub mod pairing;
-            pub mod policy;
-            pub mod qr;
-        }
-        // The relay list, the policy keys and the settings sections of the paths (the
-        // connections need the relay client and the keyring, which the fuzz crate does not
-        // build).
-        pub mod paths {
-            pub mod page;
-            pub mod policy;
-            pub mod relays;
-            pub mod shell_proto;
-        }
-        // Relay management: stand-ins for the pages, the real ones need the relay client and
-        // the keyring (see `team_stub.rs`).
-        #[path = "../../fuzz/src/team_stub.rs"]
-        pub mod team;
-        // Live sharing without the application side (`app.rs`, `lock.rs`, `status.rs`).
-        pub mod share {
-            pub mod command;
-            pub mod hub;
-            pub mod policy;
-            pub mod proto;
-            pub mod screen;
-            pub mod settings;
-        }
-    }
-    pub mod recovery;
-    pub mod render_mode;
     pub mod rule_form;
     pub mod rules;
     pub mod rules_suggest;
@@ -231,24 +283,6 @@ mod patina {
     pub mod schemes;
     pub mod search;
     pub mod search_index;
-    // The KDBX reader and the providers that need no keyring (`secret_service` is left out
-    // under `cfg(fuzzing)`: it needs the D-Bus keyring).
-    pub mod secret_providers;
-    // Of the password managers' wiring only what the Secrets page and the config use: the
-    // remembered KeePass files, the names for scripts and the page's sections (the rest needs
-    // `main.rs` and the keyring).
-    pub mod secret_sources {
-        pub mod files;
-        pub mod name;
-        pub mod page;
-        pub use files::{KdbxFile, MAX_FILES};
-        pub use name::{SecretRef, SourceKind, MAX_REF};
-    }
-    // The vault (without the screen lock's D-Bus listener under `cfg(fuzzing)`), its settings
-    // page and a stand-in for its application side (`secrets_app.rs` needs `main.rs`).
-    pub mod secrets;
-    #[path = "../fuzz/src/secrets_app_stub.rs"]
-    pub mod secrets_app;
     pub mod selection_text;
     pub mod semsearch;
     pub mod serial;
@@ -258,7 +292,6 @@ mod patina {
     pub mod settings_ai;
     pub mod settings_ai_levels;
     pub mod settings_app;
-    pub mod settings_checks;
     pub mod settings_conn;
     pub mod settings_editor;
     pub mod settings_extras;
@@ -275,14 +308,11 @@ mod patina {
     pub mod settings_rights;
     pub mod settings_rules;
     pub mod settings_search;
-    pub mod settings_secrets;
     pub mod settings_selections;
     pub mod settings_snippets;
     pub mod settings_tools;
     pub mod settings_transfer;
-    pub mod settings_tunnels;
     pub mod settings_ui;
-    pub mod settings_vpn;
     pub mod settings_workspaces;
     pub mod sftp;
     pub mod shell_modes;
@@ -308,8 +338,6 @@ mod patina {
     pub mod tokens_iced;
     pub mod toolcheck;
     pub mod transfer;
-    pub mod tunnel_list;
-    pub mod tunnels;
     pub mod tzif;
     pub mod update_check;
     pub mod updater;
@@ -317,7 +345,6 @@ mod patina {
     pub mod userhost;
     pub mod ustar;
     pub mod view;
-    pub mod vpn;
     pub mod whatsnew;
     pub mod workspaces;
 }

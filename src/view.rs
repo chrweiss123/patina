@@ -4005,7 +4005,7 @@ mod tests {
         assert_eq!(stamp_text(&pane, false, None, (0, 5)), None, "switched off");
         // Presentation mode: a timestamp inside masked text shows nothing, others still do.
         let masker = crate::present::Masker::new(
-            &[crate::evidence::redact::Category::Custom],
+            &[crate::modules::case::evidence::redact::Category::Custom],
             &["id=[0-9]+".to_owned()],
             Vec::new(),
             Vec::new(),

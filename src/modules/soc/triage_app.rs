@@ -22,13 +22,14 @@ use std::time::Duration;
 use iced::keyboard::{Key, Modifiers};
 use iced::Task;
 
-use crate::case::{self, Draft, Kind};
 use crate::focus::{self, Scope};
 use crate::modules::broadcast::ring::Origin;
+use crate::modules::case::evidence_app;
+use crate::modules::case::file::{self as case, Draft, Kind};
 use crate::modules::soc::triage::{self, Set};
 use crate::modules::soc::triage_card::{self, Msg, Run, Stage, Status, Target};
 use crate::session::PaneId;
-use crate::{evidence_app, updater};
+use crate::updater;
 use crate::{App, Message};
 
 /// How long the next command waits for its prompt between two looks, and how many looks.
@@ -58,7 +59,7 @@ fn command_note(set: &Set, number: usize, total: usize, command: &str) -> String
 /// The case entry of a finished command.
 pub(crate) fn step_draft(
     target: &Target,
-    context: &crate::evidence::Context,
+    context: &crate::modules::case::evidence::Context,
     command: &str,
     started: Option<u64>,
     output: String,
@@ -138,7 +139,7 @@ impl App {
         card.case = self
             .case
             .as_ref()
-            .map(|open| crate::case_card::case_title(&open.case));
+            .map(|open| crate::modules::case::card::case_title(&open.case));
         card.can_record = crate::rights_app::would_allow("evidence.record", None);
         self.w.triage = Some(card);
         Task::none()
@@ -477,7 +478,11 @@ impl App {
                     evidence_app::block_context(found, prompt.as_deref()),
                 )
             }
-            None => (String::new(), false, crate::evidence::Context::default()),
+            None => (
+                String::new(),
+                false,
+                crate::modules::case::evidence::Context::default(),
+            ),
         };
         let started = info
             .block
