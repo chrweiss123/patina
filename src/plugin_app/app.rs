@@ -172,6 +172,7 @@ impl App {
     /// What happens every 100 ms: requests of plugins, timers, events.
     fn plugin_tick(&mut self) -> Task<Message> {
         self.plugin_poll_events();
+        self.plugin_poll_streams(Instant::now());
         let mut tasks = Vec::new();
         for request in self.plugins.take_requests() {
             tasks.push(self.plugin_request_handle(request));
@@ -302,6 +303,12 @@ impl App {
             Request::Publish { plugin, name, data } => {
                 if let Ok(event) = BusEvent::custom(&format!("plugin.{}.{name}", plugin.0), &data) {
                     self.plugins.publish(event);
+                    // The rules' channel trigger names a channel `<plugin>.<name>`; the engine
+                    // keeps the event only if a rule watches that channel.
+                    self.rules.queue(crate::rules_app::Queued::Channel {
+                        channel: format!("{}.{name}", plugin.0),
+                        data,
+                    });
                 }
                 Task::none()
             }

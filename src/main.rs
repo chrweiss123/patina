@@ -3884,6 +3884,7 @@ impl App {
                     self.apply_settings();
                     self.apply_extras(&old.extras, old.meter.clock);
                     self.sync_editor_settings(&old.editor, true);
+                    self.plugin_setting_changed(&old);
                     return self.sync_plugins_setting();
                 }
                 return Task::none();

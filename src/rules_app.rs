@@ -65,10 +65,7 @@ pub(crate) enum Queued {
         event: ConnEvent,
         facts: Option<Facts>,
     },
-    #[allow(
-        dead_code,
-        reason = "nothing feeds the channel trigger since the 2.x plugin channels are gone"
-    )]
+    /// A plugin published `data` in one of its channels (`<plugin>.<name>`).
     Channel {
         channel: String,
         data: String,
@@ -1011,6 +1008,33 @@ mod tests {
             .iter()
             .map(|fired| (fired.rule.clone(), fired.outcome))
             .collect()
+    }
+
+    #[test]
+    fn what_a_plugin_publishes_fires_the_rules_that_watch_its_channel() {
+        let mut app = app();
+        set_rules(
+            &mut app,
+            vec![spec("Alarm", |s| {
+                s.trigger = "channel".into();
+                s.channel = "feed.alarms".into();
+                s.pattern = String::new();
+            })],
+        );
+        let publish = |app: &mut App, plugin: &str, name: &str| {
+            let _ = app.plugin_request_handle(crate::plugin_app::Request::Publish {
+                plugin: patina_ids::PluginId(plugin.to_owned()),
+                name: name.to_owned(),
+                data: "{}".to_owned(),
+            });
+            let _ = app.rules_flush();
+        };
+        // Another plugin's channel and another name of the same plugin fire nothing.
+        publish(&mut app, "other", "alarms");
+        publish(&mut app, "feed", "quiet");
+        assert_eq!(toast(&app), "");
+        publish(&mut app, "feed", "alarms");
+        assert_eq!(toast(&app), "Rule “Alarm”: Look");
     }
 
     fn toast(app: &App) -> String {

@@ -995,3 +995,194 @@ fn a_card_built_at_run_time_is_asked_for_with_the_text_and_limited() {
     let _ = app2.plugin_hover_wanted(pane, Some(&mark));
     assert!(app2.plugins.hover_busy.is_empty());
 }
+
+const LISTENER: &str = r#"
+function init()
+  patina.docks.register{commands = {{id = "go", title = "t"}}}
+  patina.events.subscribe{KINDS}
+end
+function on_event(e) end
+"#;
+
+/// Installs a plugin that listens for the four kinds, with `rights` granted.
+fn listener(app: &mut App, data: &TempDir, id: &str, rights: &[&str]) {
+    let declared = &[
+        "dock.command",
+        "events.output",
+        "pane.read",
+        "events.prompt",
+        "events.setting",
+        "events.module",
+    ];
+    // A plugin can only subscribe to what it may hear: it asks for the kinds it has the right to.
+    let kinds = [
+        ("output", "events.output"),
+        ("prompt.mark", "events.prompt"),
+        ("setting.changed", "events.setting"),
+        ("module.toggled", "events.module"),
+    ]
+    .iter()
+    .filter(|(_, right)| rights.contains(right))
+    .map(|(kind, _)| format!("\"{kind}\""))
+    .collect::<Vec<_>>()
+    .join(", ");
+    let script = LISTENER.replace("KINDS", &kinds);
+    let bytes = package(&manifest(id, declared, "command = [\"go\"]"), &script);
+    install(app, data, &bytes, rights).expect("installed");
+    start(app, id).expect("runs");
+    for request in app.plugins.take_requests() {
+        let _ = app.plugin_request_handle(request);
+    }
+}
+
+fn heard(app: &mut App) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut out: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for (plugin, event) in app.plugins.due_events() {
+        out.entry(plugin.0).or_default().push(event.kind);
+    }
+    out
+}
+
+#[test]
+fn output_marks_settings_and_modules_reach_only_plugins_with_their_own_right() {
+    use crate::osc133::Mark;
+    use std::time::{Duration, Instant};
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    listener(
+        &mut app,
+        &data,
+        "all",
+        &[
+            "dock.command",
+            "events.output",
+            "pane.read",
+            "events.prompt",
+            "events.setting",
+            "events.module",
+        ],
+    );
+    // Output without the right to read panes, marks without the right to hear of them.
+    listener(
+        &mut app,
+        &data,
+        "part",
+        &[
+            "dock.command",
+            "events.output",
+            "events.setting",
+            "events.module",
+        ],
+    );
+    let t0 = Instant::now();
+    // The first look only starts counting.
+    app.plugin_poll_streams(t0);
+    app.focused()
+        .session
+        .output_for_test(1000, Some(Mark::PromptStart));
+    app.focused()
+        .session
+        .output_for_test(500, Some(Mark::PromptEnd));
+    app.focused()
+        .session
+        .output_for_test(10, Some(Mark::Finished(Some(0))));
+    // Too soon: no output event yet, but the marks are there.
+    app.plugin_poll_streams(t0 + Duration::from_millis(100));
+    let first = heard(&mut app);
+    assert_eq!(
+        first.get("all").map(Vec::as_slice),
+        Some(&["prompt.mark".to_owned(), "prompt.mark".to_owned()][..])
+    );
+    assert!(!first.contains_key("part"), "{first:?}");
+    // Later: one event with the sum, however often the program wrote meanwhile.
+    app.plugin_poll_streams(t0 + OUTPUT_EVERY_PLUS);
+    let second = heard(&mut app);
+    assert_eq!(second["all"], ["output"]);
+    assert!(!second.contains_key("part"), "{second:?}");
+    // Nothing new, nothing sent.
+    app.plugin_poll_streams(t0 + OUTPUT_EVERY_PLUS * 2);
+    assert!(heard(&mut app).is_empty());
+
+    // A setting and a module switch reach both (their right is theirs alone).
+    let mut settings = app.settings.clone();
+    settings.appearance.ui_scale = if settings.appearance.ui_scale > 100 {
+        100
+    } else {
+        125
+    };
+    let _ = app.update(crate::Message::settings_changed(settings));
+    let _ = app.switch_module("broadcast", !app.modules.is_enabled("broadcast"));
+    let events: Vec<_> = app.plugins.due_events().into_iter().collect();
+    for who in ["all", "part"] {
+        let kinds: Vec<_> = events
+            .iter()
+            .filter(|(p, _)| p.0 == who)
+            .map(|(_, e)| e.kind.as_str())
+            .collect();
+        assert!(kinds.contains(&"setting.changed"), "{who}: {kinds:?}");
+        assert!(kinds.contains(&"module.toggled"), "{who}: {kinds:?}");
+    }
+    let setting = events
+        .iter()
+        .find(|(_, e)| e.kind == "setting.changed")
+        .map(|(_, e)| format!("{e:?}"))
+        .unwrap();
+    assert!(setting.contains("appearance.ui_scale"), "{setting}");
+}
+
+const OUTPUT_EVERY_PLUS: std::time::Duration =
+    std::time::Duration::from_millis(super::producers::OUTPUT_EVERY.as_millis() as u64 + 50);
+
+#[test]
+fn nothing_is_counted_while_nobody_listens_and_a_flood_stays_bounded() {
+    use crate::osc133::Mark;
+    use std::time::{Duration, Instant};
+    let data = TempDir::sub("patina");
+    let mut app = app(&data);
+    let t0 = Instant::now();
+    // No plugin listens: marks are not kept at all.
+    app.plugin_poll_streams(t0);
+    app.focused()
+        .session
+        .output_for_test(1, Some(Mark::PromptStart));
+    assert!(app.focused().session.take_marks().is_empty());
+    assert!(app.plugins.output_seen.is_empty());
+
+    listener(
+        &mut app,
+        &data,
+        "all",
+        &[
+            "dock.command",
+            "events.output",
+            "pane.read",
+            "events.prompt",
+            "events.setting",
+            "events.module",
+        ],
+    );
+    app.plugin_poll_streams(t0);
+    // A program that prints marks and bytes as fast as it can: the marks kept are bounded and
+    // the output is one event per sample, its size saturating instead of wrapping.
+    for _ in 0..10_000 {
+        app.focused()
+            .session
+            .output_for_test(usize::MAX / 4, Some(Mark::OutputStart));
+    }
+    app.plugin_poll_streams(t0 + Duration::from_secs(1));
+    let events = app.plugins.due_events();
+    let marks = events
+        .iter()
+        .filter(|(_, e)| e.kind == "prompt.mark")
+        .count();
+    let outputs = events.iter().filter(|(_, e)| e.kind == "output").count();
+    assert_eq!((marks <= 32 && marks > 0, outputs), (true, 1));
+    // When the plugin stops, the counting stops and the kept marks go.
+    app.plugins.stop("all");
+    app.plugin_poll_streams(t0 + Duration::from_secs(2));
+    app.focused()
+        .session
+        .output_for_test(1, Some(Mark::PromptStart));
+    assert!(app.focused().session.take_marks().is_empty());
+    assert!(app.plugins.output_seen.is_empty());
+}

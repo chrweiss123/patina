@@ -43,6 +43,7 @@ mod convert;
 pub(crate) mod marks;
 pub(crate) mod page;
 mod panes;
+pub(crate) mod producers;
 pub(crate) mod repos;
 mod send;
 pub(crate) mod view;
@@ -298,6 +299,8 @@ pub struct Plugins {
     /// Plugins that build a card now, and how often they may.
     pub(crate) hover_busy: BTreeSet<String>,
     hover_limits: BTreeMap<String, crate::ratelimit::RateLimit>,
+    /// Output counted per pane when it was last looked at (see `producers.rs`).
+    pub(crate) output_seen: BTreeMap<u64, producers::OutputSeen>,
 }
 
 impl Plugins {
@@ -349,6 +352,7 @@ impl Plugins {
             code_jobs: BTreeMap::new(),
             hover_busy: BTreeSet::new(),
             hover_limits: BTreeMap::new(),
+            output_seen: BTreeMap::new(),
         }
     }
 
@@ -703,8 +707,12 @@ impl Plugins {
             let (Subscriber::Plugin(id) | Subscriber::Lua(id)) = who else {
                 return;
             };
-            let right = Right(format!("events.{}", event.kind().name()));
-            if gate.granted(id, right.as_str()) {
+            let kind = event.kind();
+            // Output needs reading rights too (the same rule as `Plugins::may_hear`).
+            let right = Right(format!("events.{}", kind.name()));
+            if gate.granted(id, right.as_str())
+                && (kind != EventKind::Output || gate.granted(id, "pane.read"))
+            {
                 if let Some(e) = event_to_wit(event) {
                     out.push((id.clone(), e));
                 }

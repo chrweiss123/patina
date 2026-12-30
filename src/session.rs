@@ -6,7 +6,7 @@ use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use alacritty_terminal::event::{Event, EventListener, Notify, OnResize, WindowSize};
@@ -157,9 +157,36 @@ pub struct Signals {
     /// Bytes of input on their way to the PTY: handed to the event loop (or, for the terminal's
     /// answers, to the GUI) and not written yet (see [`MAX_BACKLOG`]).
     backlog: AtomicUsize,
+    /// Bytes the program sent so far (not counting replayed output): a counter only, so the
+    /// reader pays one atomic add per read. Plugins hear of it as sampled `output` events.
+    output: AtomicU64,
+    /// A plugin listens for prompt marks: only then they are kept (see [`MAX_MARKS`]).
+    watch_marks: AtomicBool,
+    /// Prompt marks the GUI has not taken yet, oldest first, at most [`MAX_MARKS`].
+    marks: Mutex<std::collections::VecDeque<crate::osc133::Mark>>,
 }
 
+/// Most prompt marks that wait for the GUI; a program that prints marks in a loop loses the
+/// oldest ones, not memory.
+const MAX_MARKS: usize = 32;
+
 impl Signals {
+    /// Keeps a prompt mark for the GUI while a plugin listens, at most [`MAX_MARKS`] (the
+    /// oldest go first).
+    fn push_mark(&self, mark: crate::osc133::Mark) {
+        if !self.watch_marks.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut marks = self
+            .marks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if marks.len() >= MAX_MARKS {
+            marks.pop_front();
+        }
+        marks.push_back(mark);
+    }
+
     /// The title change waiting for the GUI.
     fn title_slot(&self) -> std::sync::MutexGuard<'_, Option<Option<String>>> {
         self.title
@@ -199,6 +226,18 @@ impl Signals {
 }
 
 impl Listener {
+    /// `len` bytes of new output were read (not for replayed output).
+    pub fn output_read(&self, len: usize) {
+        self.signals.output.fetch_add(len as u64, Ordering::Relaxed);
+    }
+
+    /// The shell integration sent `mark`: kept for the GUI while a plugin listens.
+    pub fn mark_seen(&self, mark: crate::osc133::Mark) {
+        if !self.replaying() {
+            self.signals.push_mark(mark);
+        }
+    }
+
     /// The kept output of a held shell is being replayed.
     pub fn replaying(&self) -> bool {
         self.replaying.load(Ordering::Acquire)
@@ -1373,6 +1412,33 @@ impl Session {
         self.signals.bell_pending.store(false, Ordering::Release);
     }
 
+    /// Bytes of output so far (a counter that only grows, wrapping aside).
+    pub fn output_total(&self) -> u64 {
+        self.signals.output.load(Ordering::Relaxed)
+    }
+
+    /// Keep prompt marks for [`Session::take_marks`] (`true`) or drop them (`false`).
+    pub fn watch_marks(&self, on: bool) {
+        let was = self.signals.watch_marks.swap(on, Ordering::Relaxed);
+        if was && !on {
+            self.signals
+                .marks
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clear();
+        }
+    }
+
+    /// The prompt marks seen since the last call, oldest first (at most [`MAX_MARKS`]).
+    pub fn take_marks(&self) -> Vec<crate::osc133::Mark> {
+        let mut marks = self
+            .signals
+            .marks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        marks.drain(..).collect()
+    }
+
     /// The progress a program reported, if it changed since the last call (`Some(None)`: it
     /// was cleared).
     pub fn take_progress(&self) -> Option<Option<crate::progress::Progress>> {
@@ -1388,6 +1454,15 @@ impl Session {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
+    }
+
+    #[cfg(test)]
+    /// Tests: the program sent `len` bytes and the shell `mark`.
+    pub fn output_for_test(&self, len: usize, mark: Option<crate::osc133::Mark>) {
+        self.signals.output.fetch_add(len as u64, Ordering::Relaxed);
+        if let Some(mark) = mark {
+            self.signals.push_mark(mark);
+        }
     }
 
     #[cfg(test)]
