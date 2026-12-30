@@ -134,7 +134,7 @@ menu snippets.open
 menu ssh.shared.disconnect
 menu terminal.reset
 menu tunnels.list
-menu vpn.pane
+menu tunnels.vpn
 menu watch.open
 meter battery
 meter clock
