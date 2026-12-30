@@ -25,7 +25,8 @@ A graphics driver (Vulkan or OpenGL) and Wayland or X11 must be present.
 | `patina --new-instance` | Start a Patina of its own |
 | `patina --no-plugins` | Start a Patina of its own without [plugins](plugins.md) (safe mode) |
 | `patina --check-policy [file]` | Check the [system policy](policy.md) (or a draft file) and print what applies |
-| `patina --check-config` | Read your settings, lists, host info, plugins (with their settings and stored data) and team libraries as a start does and print any problem; changes none of your files (exit code 1 with problems) |
+| `patina --check-config` | Read your settings and the other files of the config folder as a start does and print any problem; changes none of your files (exit code 1 with problems, and before the first start of 3.0, which has not yet renamed the old folders) |
+| `patina --first-start` | Do the first start of 3.0 without a window: rename the folders of an earlier version to `<name>.vor-3.0` (see [Upgrading to 3.0](upgrading-to-3.md)); does nothing when it has been done (exit code 1 when a folder could not be renamed) |
 | `patina --plugin-tool …` | Pack and sign plugins, build and check plugin repositories (see the [plugin documentation](https://chrweiss123.github.io/patina/docs/plugins/)); uses no network |
 | `patina secret get NAME` | Print a secret from the running Patina, after your approval if needed (see [Secrets](secrets.md#scripts)) |
 | `patina run --env VAR=secret:NAME … -- PROGRAM` | Start a program with secrets in its environment, without a shell (see [Secrets](secrets.md#scripts)) |

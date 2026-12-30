@@ -7,6 +7,7 @@
 - [Installation](install.md)
 - [First steps](getting-started.md)
 - [Updates](updates.md)
+- [Upgrading to 3.0](upgrading-to-3.md)
 
 # Panes, tabs and windows
 

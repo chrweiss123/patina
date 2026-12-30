@@ -13,6 +13,7 @@ for writing plugins.
 - [Installation](install.md): packages, repositories, signatures, the command line
 - [First steps](getting-started.md): the first start, the most important keys, where your files are
 - [Updates](updates.md): the update check and "What's new"
+- [Upgrading to 3.0](upgrading-to-3.md): the first start renames the folders of 2.x, what is not read, how to go back
 
 ## Panes, tabs and windows
 

@@ -7,7 +7,7 @@ and what stays stable.
 
 | Folder | Path | Holds |
 |---|---|---|
-| config | `~/.config/patina/` (`$XDG_CONFIG_HOME`) | your settings and lists |
+| config | `~/.config/patina/` (`$XDG_CONFIG_HOME`) | your settings and lists, and `format-3`, the marker that these folders are those of 3.0 |
 | state | `~/.local/state/patina/` (`$XDG_STATE_HOME`) | session, histories, log, crash reports, the caches of relay teams |
 | data | `~/.local/share/patina/` (`$XDG_DATA_HOME`) | installed plugins and their data, plugin keys, repository cache, team libraries, the encrypted secrets vault |
 | cache | `~/.cache/patina/` (`$XDG_CACHE_HOME`) | update downloads (emptied before and after) |
@@ -15,6 +15,9 @@ and what stays stable.
 | recording folder | `~/Documents/patina-protokolle/` or the folder set in the settings | evidence logs, scrollback saves, exports of the log |
 | system | `/etc/patina/policy.toml` | the policy of your administrator (read only) |
 | keyring | the Secret Service of your desktop | plugin tokens and secret plugin settings, API keys and tokens, saved passwords, VPN, relay and device keys (the [secrets vault](#secrets-vault) is a file of its own) |
+
+The folders of an earlier Patina stay beside them as `patina.vor-3.0` (see
+[Upgrading to 3.0](upgrading-to-3.md)); Patina 3.0 reads nothing in them.
 
 Patina's folders get mode 700 and its files mode 600. Patina never follows a link when it
 writes a file, reads every file with a size limit and writes nowhere else unless you choose
@@ -208,11 +211,12 @@ exported.
 | 2.1.0 | `host-info.toml`; new keys in `config.toml` |
 | 2.2.0 | new keys in `config.toml` |
 | 2.3.0 | `team/<relay>.log`, `team/<relay>.objects` and the relay team item in the keyring; in `config.toml` the keys `[notifications] agents` and `agent_quiet_secs`, `[terminal] files_follow` and `link_modifier`; in `session.json` the optional `agent` of a pane (the coding agent to offer to resume) |
-| 3.0.0 | `session.json` and `recovery.json` (`"version": 2`) keep a layout page per tab instead of a tree of splits; `layouts.toml` has a `page` per tab instead of `split` and `[[layout.tab.pane]]`. Files of 2.x are not read; `inventory.json` holds the hosts, tags, groups, notes, connection types and host info, and `hosts.toml`, `host-info.toml` and `host-tags.txt` are not read (a host list is a group) |
+| 3.0.0 | `format-3` (the marker of the first start, in the config folder); `session.json` and `recovery.json` (`"version": 2`) keep a layout page per tab instead of a tree of splits; `layouts.toml` has a `page` per tab instead of `split` and `[[layout.tab.pane]]`. Files of 2.x are not read, their folders are renamed to `<name>.vor-3.0`; `inventory.json` holds the hosts, tags, groups, notes, connection types and host info, and `hosts.toml`, `host-info.toml` and `host-tags.txt` are not read (a host list is a group) |
 
-Every change from 0.4.0 to 2.3 added keys or files; nothing was renamed or removed, so every
-older file is read in full. 3.0 breaks that for the panes of sessions and layouts. The test files in `testdata/formats/` hold what each version wrote
-and are read by the tests of every build.
+Every change from 0.4.0 to 2.3 added keys or files. 3.0 has no backward compatibility: it reads no
+file of 2.x or 1.x, and at its first start it renames the old folders (see
+[Upgrading to 3.0](upgrading-to-3.md)). The test files in `testdata/formats/pinned/` hold what this version
+writes; a change of them is made on purpose.
 
 ## Stable from 1.0
 
