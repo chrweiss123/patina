@@ -30,12 +30,12 @@ use iced::keyboard::{Key, Modifiers};
 use iced::widget::{column, container, row, scrollable, space};
 use iced::{Element, Length, Task};
 
-use crate::broadcast::Origin;
 use crate::connection::Launch;
 use crate::dnd::{self, Refused, Upload};
 use crate::evidence_list::size_text;
 use crate::i18n::{count_text, fill, tr};
 use crate::icons::Glyph;
+use crate::modules::broadcast::ring::Origin;
 use crate::modules::files::app::Reply;
 use crate::modules::files::browser::{self as files, Copied, Session, Shared};
 use crate::overlay::{self, CardKind, Place};

@@ -74,7 +74,7 @@ impl App {
             let one = [(id, facts)];
             for selection in &self.selections.list {
                 if let Some(level) = settings.level(Kind::Group, &selection.name) {
-                    if !crate::broadcast_saved::resolve(selection, &one)
+                    if !crate::modules::broadcast::saved::resolve(selection, &one)
                         .panes
                         .is_empty()
                     {

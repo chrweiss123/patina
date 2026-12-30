@@ -30,8 +30,8 @@ use std::time::{Duration, Instant};
 
 use iced::Task;
 
-use crate::broadcast::Origin;
 use crate::i18n::{fill, tr};
+use crate::modules::broadcast::ring::Origin;
 use crate::plugin::actlog::{self, Entry, Outcome};
 use crate::plugin::api::{self, Action, Call, Context, FetchFor, Output, OutputError, SendTo};
 use crate::plugin::channels::{Board, PublishError, SharedBoard};

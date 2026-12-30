@@ -29,11 +29,6 @@ mod patina {
     pub mod blocks;
     pub mod bookmarks;
     pub mod boxdraw;
-    pub mod broadcast;
-    pub mod broadcast_filter;
-    pub mod broadcast_history;
-    pub mod broadcast_menu;
-    pub mod broadcast_saved;
     pub mod capture;
     pub mod case;
     pub mod case_card;
@@ -171,8 +166,21 @@ mod patina {
         pub fn mt(_module: &str, id: &'static str) -> &'static str {
             id
         }
+        pub fn mtt(_module: &str, id: &'static str) -> &'static str {
+            id
+        }
         pub fn mta(_module: &str, id: &str, _args: &[(&str, &str)]) -> String {
             id.to_owned()
+        }
+        pub fn mtn(_module: &str, id: &str, _count: usize) -> String {
+            id.to_owned()
+        }
+        pub mod broadcast {
+            pub mod filter;
+            pub mod history;
+            pub mod menu;
+            pub mod ring;
+            pub mod saved;
         }
         pub mod presentation {
             pub const ID: &str = "presentation";

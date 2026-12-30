@@ -11,9 +11,9 @@ use iced::keyboard::{Key, Modifiers};
 use iced::widget::{column, container, responsive, row, space};
 use iced::{Element, Length, Size, Task};
 
-use crate::broadcast_saved::{self, Selection};
-use crate::i18n::{fill, tr};
+use crate::i18n::fill;
 use crate::icons::Glyph;
+use crate::modules::broadcast::saved::{self as broadcast_saved, Selection};
 use crate::overlay::{self, CardKind, Place};
 use crate::theme::{self, dim, ButtonKind, PillKind};
 
@@ -157,26 +157,36 @@ impl SaveCard {
         let t = theme::tokens();
         let header = row![
             overlay::icon_tile(Glyph::Broadcast, PillKind::Copper),
-            overlay::title_sized(tr("Save broadcast selection"), dim::scaled(17.0)),
+            overlay::title_sized(
+                crate::modules::mt("broadcast", "save-broadcast-selection"),
+                dim::scaled(17.0)
+            ),
         ]
         .spacing(dim::space_l())
         .align_y(iced::Alignment::Center);
         let mut body = column![
             header,
-            overlay::hint(tr(
-                "Saved as host names and patterns, not as panes: it applies to the panes open at that time."
+            overlay::hint(crate::modules::mt(
+                "broadcast",
+                "saved-as-host-names-and-patterns-not-as"
             )),
-            self.field(0, tr("Name"), tr("e.g. DNS live"), &self.name, Msg::Name),
+            self.field(
+                0,
+                crate::modules::mt("broadcast", "name"),
+                crate::modules::mt("broadcast", "e-g-dns-live"),
+                &self.name,
+                Msg::Name
+            ),
             self.field(
                 1,
-                tr("Hosts"),
-                tr("Separated by commas or spaces"),
+                crate::modules::mt("broadcast", "hosts"),
+                crate::modules::mt("broadcast", "separated-by-commas-or-spaces"),
                 &self.hosts,
                 Msg::Hosts
             ),
             self.field(
                 2,
-                tr("Patterns"),
+                crate::modules::mt("broadcast", "patterns"),
                 "*-live-*, dns-*",
                 &self.patterns,
                 Msg::Patterns
@@ -187,9 +197,12 @@ impl SaveCard {
             body = body.push(overlay::hint_colored(
                 fill(
                     if self.left_out == 1 {
-                        tr("1 pane without a host name is left out.")
+                        crate::modules::mt("broadcast", "t-1-pane-without-a-host-name-is-left-out")
                     } else {
-                        tr("{count} panes without a host name are left out.")
+                        crate::modules::mtt(
+                            "broadcast",
+                            "count-panes-without-a-host-name-are-left-out",
+                        )
                     },
                     &[("count", &self.left_out.to_string())],
                 ),
@@ -200,13 +213,17 @@ impl SaveCard {
             body = body.push(overlay::hint_colored(error.clone(), t.live_text));
         }
         let primary = if self.replaces() {
-            tr("Replace selection")
+            crate::modules::mt("broadcast", "replace-selection")
         } else {
-            tr("Save")
+            crate::modules::mt("broadcast", "save")
         };
         let buttons = row![
             space::horizontal(),
-            overlay::action(tr("Cancel"), ButtonKind::Secondary, Some(Msg::Cancel)),
+            overlay::action(
+                crate::modules::mt("broadcast", "cancel"),
+                ButtonKind::Secondary,
+                Some(Msg::Cancel)
+            ),
             overlay::action(primary, ButtonKind::Copper, Some(Msg::Save)),
         ]
         .spacing(dim::space_m());

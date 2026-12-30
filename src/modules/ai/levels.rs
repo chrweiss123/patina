@@ -115,7 +115,7 @@ impl Kind {
                         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
                 ok.then(|| raw.to_owned())
             }
-            Kind::Host => crate::broadcast_saved::clean_host(raw),
+            Kind::Host => crate::modules::broadcast::saved::clean_host(raw),
             Kind::Group | Kind::Workspace => crate::cleantext::name(raw, 100),
         }
     }

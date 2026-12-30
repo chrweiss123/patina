@@ -24,9 +24,9 @@ use iced::keyboard::{Key, Modifiers};
 use iced::widget::{button, column, container, row, scrollable};
 use iced::{Border, Element, Length, Task};
 
-use crate::broadcast::Origin;
 use crate::i18n::{count_text, fill, tr};
 use crate::icons::Glyph;
+use crate::modules::broadcast::ring::Origin;
 use crate::overlay;
 use crate::runbook::{self, Entry, Item, Runbook};
 use crate::runbook_card::{self, Outcome, Target};

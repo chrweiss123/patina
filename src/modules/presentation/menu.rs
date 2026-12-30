@@ -100,7 +100,7 @@ fn row_of<'a>(
         .into();
     };
     let mark: Element<'a, Message> = match checked {
-        Some(checked) => crate::broadcast_menu::check_box(*checked),
+        Some(checked) => crate::modules::broadcast::menu::check_box(*checked),
         None => iced::widget::Space::new().width(dim::scaled(15.0)).into(),
     };
     let content = row![

@@ -13,9 +13,9 @@ use iced::{Element, Point, Task};
 
 use crate::block_header::{self, Op};
 use crate::blocks::{self, BlockId, Estimate, HeaderInfo};
-use crate::broadcast::Origin;
 use crate::clock::ClockZone;
 use crate::i18n::{self, tr};
+use crate::modules::broadcast::ring::Origin;
 use crate::palette_entries::Command;
 use crate::session::PaneId;
 use crate::view::{CellMetrics, ViewEvent};

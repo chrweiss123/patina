@@ -2107,10 +2107,11 @@ mod tests {
                 assert_eq!(entry.place, Place::Block, "{}", entry.id);
             }
             // Every entry is a command of the registry.
-            let mut keymap = Keymap::default();
-            crate::modules::ModulesApp::open(None).apply(&mut keymap);
             assert!(
-                keymap.ids().iter().any(|id| id.as_str() == entry.id),
+                crate::modules::probe::keymap()
+                    .ids()
+                    .iter()
+                    .any(|id| id.as_str() == entry.id),
                 "{} is no command",
                 entry.id
             );

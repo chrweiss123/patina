@@ -8,14 +8,6 @@ mod blocks;
 mod blocks_app;
 mod bookmarks;
 mod boxdraw;
-mod broadcast;
-mod broadcast_app;
-mod broadcast_filter;
-mod broadcast_history;
-mod broadcast_menu;
-mod broadcast_pick;
-mod broadcast_save;
-mod broadcast_saved;
 mod capture;
 mod case;
 mod case_app;
@@ -335,7 +327,7 @@ use iced::{Element, Length, Padding, Size, Subscription, Task, Theme};
 use pages::{Axis, Dir as Direction};
 use theme::PaneKind;
 
-use broadcast::Origin;
+use crate::modules::broadcast::ring::Origin;
 use config::DEFAULT_FONT_SIZE;
 use divider::{min_pane_size, pane_padding_x, pane_padding_y};
 use i18n::tr;
@@ -719,7 +711,7 @@ struct Pane {
     /// bytes actually sent to it (see `guard::LineBuffer`).
     line: guard::LineBuffer,
     /// The broadcast it takes part in (see `broadcast_app.rs`); `None` at the start.
-    ring: Option<broadcast::Ring>,
+    ring: Option<crate::modules::broadcast::ring::Ring>,
     /// Left out of its broadcast (still a member, muted).
     broadcast_excluded: bool,
     /// The ssh/tsh connection last seen in the foreground (recorded in the host
@@ -805,7 +797,7 @@ struct Tab {
     /// Fixed title for the tab strip (group tabs: "name (1/2)"); otherwise the focused pane decides.
     title: Option<String>,
     /// The broadcast input line at the bottom of the tab while it is open.
-    input_line: Option<broadcast::InputLine>,
+    input_line: Option<crate::modules::broadcast::ring::InputLine>,
     /// A long command ended here while the tab was in the background (cleared when it is shown).
     finished: Option<notify::TabMark>,
     /// Pinned: narrow, among the pinned tabs at the left of the strip.
@@ -838,7 +830,7 @@ impl Tab {
 
     /// The broadcast the tab shows (header button, input line): that of its focused pane,
     /// else that of its first member.
-    fn ring(&self) -> Option<broadcast::RingId> {
+    fn ring(&self) -> Option<crate::modules::broadcast::ring::RingId> {
         self.panes
             .get(self.focus())
             .and_then(|pane| pane.ring)
@@ -929,11 +921,11 @@ struct Win {
     /// The menu of profiles at the "+" button while it is open.
     profile_menu: Option<profile_menu::State>,
     /// The broadcast menu at the broadcast button while it is open.
-    broadcast_menu: Option<broadcast_menu::State>,
+    broadcast_menu: Option<crate::modules::broadcast::menu::State>,
     /// The card that chooses the panes of a broadcast, while it is open.
-    broadcast_pick: Option<broadcast_pick::State>,
+    broadcast_pick: Option<crate::modules::broadcast::pick::State>,
     /// A card of the broadcast ("Save selection…"), while it is open.
-    broadcast_card: Option<broadcast_app::Card>,
+    broadcast_card: Option<crate::modules::broadcast::app::Card>,
     /// Tab under the mouse pointer.
     hovered_tab: Option<TabId>,
     /// A tab pressed or dragged with the mouse.
@@ -984,7 +976,7 @@ struct Win {
     /// The save or open dialog of a plugin (see `plugin_app/file.rs`).
     plugin_file: Option<plugin_app::file::Dialog>,
     /// A multi-line paste into several panes waiting for confirmation.
-    pending_paste: Option<broadcast::PendingPaste>,
+    pending_paste: Option<crate::modules::broadcast::ring::PendingPaste>,
     /// Input with a dangerous command for live hosts, held back until confirmed.
     pending_run: Option<guard::PendingRun>,
     /// A link from a program (OSC 8) waiting for the answer to "open anyway?".
@@ -1232,13 +1224,13 @@ struct App {
     /// The id of the next broadcast (see `broadcast_app.rs`).
     next_ring: u64,
     /// Click mode of the broadcast selection, in all windows (see `broadcast_pick.rs`).
-    pick_click: Option<broadcast_pick::Clicks>,
+    pick_click: Option<crate::modules::broadcast::pick::Clicks>,
     /// The saved broadcast selections and their file (see `broadcast_saved.rs`).
-    selections: broadcast_saved::Store,
+    selections: crate::modules::broadcast::saved::Store,
     /// The patterns typed for a broadcast in its selection, to prefill "Save selection…".
-    ring_patterns: HashMap<broadcast::RingId, Vec<String>>,
+    ring_patterns: HashMap<crate::modules::broadcast::ring::RingId, Vec<String>>,
     /// The commands sent with the broadcast input line (see `broadcast_history.rs`).
-    broadcast_history: broadcast_history::History,
+    broadcast_history: crate::modules::broadcast::history::History,
     /// The commands sent with the input editor, per host (see `editor/history.rs`).
     editor_history: editor::history::History,
     /// The comparison of the outputs of broadcast input-line commands (see `compare_app.rs`).
@@ -1390,13 +1382,13 @@ enum Message {
     /// A choice in (or a click outside) the menu of profiles at the "+" button.
     ProfileMenu(profile_menu::Message),
     /// A choice in (or a click outside) the broadcast menu at the broadcast button.
-    BroadcastMenu(broadcast_menu::Message),
+    BroadcastMenu(crate::modules::broadcast::menu::Message),
     /// A choice in (or a click outside) the menu of the presentation mode button.
     PresentMenu(crate::modules::presentation::menu::Message),
     /// A message of the card that chooses the panes of a broadcast.
-    BroadcastPick(broadcast_pick::Msg),
+    BroadcastPick(crate::modules::broadcast::pick::Msg),
     /// A message of a broadcast card ("Save selection…", the comparison's result).
-    BroadcastCard(broadcast_app::CardMsg),
+    BroadcastCard(crate::modules::broadcast::app::CardMsg),
     /// The comparison of a broadcast command's outputs (ticks, the background result).
     Compare(compare_app::Msg),
     /// Watch mode (ticks, its card, its bar's buttons; see `watch_app.rs`).
@@ -1517,7 +1509,7 @@ enum Message {
     /// A click while the settings dialog is open: find out whether a text field has the focus now.
     SettingsClick,
     /// Broadcast badge, input line or paste confirmation.
-    Broadcast(broadcast::Msg),
+    Broadcast(crate::modules::broadcast::ring::Msg),
     /// Message from the "Open hosts" dialog.
     HostDialog(hostdialog::Msg),
     /// Message from the host quick picker.
@@ -2011,6 +2003,7 @@ impl App {
         let mut keymap = Keymap::default();
         notices.extend(modules.apply(&mut keymap));
         titlebar::set_presentation_button(modules.is_enabled("presentation"));
+        titlebar::set_broadcast_button(modules.is_enabled("broadcast"));
         if let Some(path) = &layouts_path {
             match layouts::reload_from(path) {
                 layouts::Reload::Loaded(loaded) => {
@@ -2028,15 +2021,17 @@ impl App {
         let (host_info, info_dropped) = inventory.info();
         notices.extend(host_info_app::dropped_notice(info_dropped));
         // The saved broadcast selections (their own file next to the config file).
-        let (selections, selection_notices) =
-            broadcast_saved::Store::open(broadcast_saved::default_path());
+        let (selections, selection_notices) = crate::modules::broadcast::saved::Store::open(
+            crate::modules::broadcast::saved::default_path(),
+        );
         notices.extend(selection_notices);
         // The broadcast history: in memory, from its file only if the setting asks for one.
-        let (broadcast_history, history_notices) = broadcast_history::History::open(
-            broadcast_history::default_path(),
-            settings.broadcast.history_file,
-            config_clean,
-        );
+        let (broadcast_history, history_notices) =
+            crate::modules::broadcast::history::History::open(
+                crate::modules::broadcast::history::default_path(),
+                settings.broadcast.history_file,
+                config_clean,
+            );
         notices.extend(history_notices);
         // The input history: from its file only in the mode "file" (and not when the system
         // policy keeps it off the disk).
@@ -4569,8 +4564,6 @@ impl App {
             Action::OpenSettings => self.open_settings(),
             Action::OpenHostList => return self.open_host_dialog(),
             Action::OpenSnippets => return self.open_snippets(),
-            Action::ToggleBroadcast => return self.open_broadcast_menu(),
-            Action::ToggleBroadcastInput => return self.toggle_input_line(),
             Action::ToggleEditor => return self.toggle_editor(self.focused().id),
             Action::ConnectToHost => return self.toggle_picker(),
             Action::CommandPalette => return self.toggle_palette(),
@@ -6406,8 +6399,10 @@ impl App {
         // The input line, or click mode's bar in its place.
         let bar: Option<Element<'_, Message>> = match &self.pick_click {
             Some(clicks) => Some(
-                Element::from(broadcast_pick::click_bar(self.click_count(clicks)))
-                    .map(Message::BroadcastPick),
+                Element::from(crate::modules::broadcast::pick::click_bar(
+                    self.click_count(clicks),
+                ))
+                .map(Message::BroadcastPick),
             ),
             None => tab
                 .input_line
@@ -6418,8 +6413,10 @@ impl App {
                         self.input_line_counts(members.as_deref().unwrap_or_default());
                     let status = self.compare.status(tab.ring());
                     let total = members.as_deref().map_or(0, <[_]>::len);
-                    Element::from(broadcast::input_bar(line, targets, total, live, status))
-                        .map(Message::Broadcast)
+                    Element::from(crate::modules::broadcast::ring::input_bar(
+                        line, targets, total, live, status,
+                    ))
+                    .map(Message::Broadcast)
                 }),
         };
         let grid: Element<'_, Message> = match bar {
@@ -6600,8 +6597,11 @@ impl App {
         // broadcast or while renaming; the canvas shrinks by it.
         let canvas: Element<'_, Message> = if pane.has_strip(maximized) {
             let broadcast = pane.ring.is_some().then(|| {
-                let badge = Element::from(broadcast::badge(id, pane.broadcast_excluded))
-                    .map(Message::Broadcast);
+                let badge = Element::from(crate::modules::broadcast::ring::badge(
+                    id,
+                    pane.broadcast_excluded,
+                ))
+                .map(Message::Broadcast);
                 // A pane whose output differed in the last comparison says so beside it.
                 match self.compare_mark(id) {
                     Some(mark) => iced::widget::row![badge, mark]
@@ -6808,8 +6808,9 @@ impl App {
         let content: Element<'_, Message> = match &self.pick_click {
             Some(clicks) => {
                 let chosen = clicks.chosen.contains(&id);
-                let overlay = Element::from(broadcast_pick::click_overlay(id, chosen))
-                    .map(Message::BroadcastPick);
+                let overlay =
+                    Element::from(crate::modules::broadcast::pick::click_overlay(id, chosen))
+                        .map(Message::BroadcastPick);
                 stack![content, overlay].into()
             }
             None => content,
@@ -6859,7 +6860,7 @@ impl App {
                 )),
                 live: tab.panes.iter().any(|(_, pane)| pane.live),
                 grouped: tab.group.is_some(),
-                broadcast: broadcast_app::receiving(tab),
+                broadcast: crate::modules::broadcast::app::receiving(tab),
                 hover: win.anims.value(
                     anim::Key::TabHover(tab.id),
                     now,
@@ -6933,7 +6934,8 @@ impl App {
         }
         if let Some(state) = &win.broadcast_menu {
             layers.push(
-                broadcast_menu::overlay(state, appear(anim::Key::Menu)).map(Message::BroadcastMenu),
+                crate::modules::broadcast::menu::overlay(state, appear(anim::Key::Menu))
+                    .map(Message::BroadcastMenu),
             );
         }
         layers.extend(self.present_menu(win, appear(anim::Key::Menu)));
@@ -6951,7 +6953,7 @@ impl App {
         }
         if let Some(pending) = &win.pending_paste {
             layers.push(
-                Element::from(broadcast::confirm_dialog(
+                Element::from(crate::modules::broadcast::ring::confirm_dialog(
                     pending,
                     appear(anim::Key::PasteConfirm),
                     win.confirm_focus.shown(),
@@ -7023,7 +7025,11 @@ impl App {
             );
         }
         if let Some(layer) = win.broadcast_card.as_ref().and_then(|card| {
-            broadcast_app::card_view(card, &self.compare, appear(anim::Key::BroadcastCard))
+            crate::modules::broadcast::app::card_view(
+                card,
+                &self.compare,
+                appear(anim::Key::BroadcastCard),
+            )
         }) {
             layers.push(layer);
         }
@@ -9220,14 +9226,17 @@ impl App {
         if self.held_elsewhere(&targets) || self.guard_hold(&targets, text.as_bytes(), origin) {
             return Task::none();
         }
-        let pending = broadcast::PendingPaste {
+        let pending = crate::modules::broadcast::ring::PendingPaste {
             source,
             text,
             targets,
             snippet,
             editor: false,
         };
-        if broadcast::needs_confirmation(&pending.effective_text(), pending.panes()) {
+        if crate::modules::broadcast::ring::needs_confirmation(
+            &pending.effective_text(),
+            pending.panes(),
+        ) {
             self.w.menu = None;
             self.w.profile_menu = None;
             self.w.pending_paste = Some(pending);
@@ -9242,7 +9251,9 @@ impl App {
     /// Keys while the paste confirmation is open: Enter pastes, Escape cancels.
     fn paste_confirmation_key(&mut self, key: &Key, modifiers: Modifiers) -> Task<Message> {
         match key {
-            Key::Named(Named::Escape) => self.broadcast_message(broadcast::Msg::CancelPaste),
+            Key::Named(Named::Escape) => {
+                self.broadcast_message(crate::modules::broadcast::ring::Msg::CancelPaste)
+            }
             // Tab moves between the buttons; Enter and Space press the one with the focus
             // (Paste until Tab moves it).
             _ => match focus::card_key(
@@ -9250,7 +9261,10 @@ impl App {
                 focus::Scope::PasteConfirm,
                 key,
                 modifiers,
-                (Named::Enter, broadcast::Msg::ConfirmPaste),
+                (
+                    Named::Enter,
+                    crate::modules::broadcast::ring::Msg::ConfirmPaste,
+                ),
             ) {
                 Some(message) => self.broadcast_message(message),
                 None => Task::none(),
@@ -9268,7 +9282,7 @@ impl App {
         if !self.tab().broadcasting() {
             self.set_broadcast(self.w.active, true);
         }
-        let line = broadcast::InputLine::new();
+        let line = crate::modules::broadcast::ring::InputLine::new();
         let id = line.id.clone();
         self.tab_mut().input_line = Some(line);
         self.w.input_line_focused = true;
@@ -9283,32 +9297,36 @@ impl App {
         }
     }
 
-    fn broadcast_message(&mut self, message: broadcast::Msg) -> Task<Message> {
+    fn broadcast_message(
+        &mut self,
+        message: crate::modules::broadcast::ring::Msg,
+    ) -> Task<Message> {
         match message {
-            broadcast::Msg::TogglePane(id) => self.toggle_excluded(id),
-            broadcast::Msg::ShowResult => return self.show_result(None),
+            crate::modules::broadcast::ring::Msg::TogglePane(id) => self.toggle_excluded(id),
+            crate::modules::broadcast::ring::Msg::ShowResult => return self.show_result(None),
             // The field keeps its text while the live host confirmation or the question before
             // closing tabs is open (the Enter that answers the question never sends the line),
             // and while the broadcast menu has the keys (its Enter chooses a row).
-            broadcast::Msg::Input(_) | broadcast::Msg::Submit
+            crate::modules::broadcast::ring::Msg::Input(_)
+            | crate::modules::broadcast::ring::Msg::Submit
                 if self.w.pending_run.is_some()
                     || self.w.pending_close.is_some()
                     || self.w.pending_group.is_some()
                     || self.w.broadcast_menu.is_some() => {}
-            broadcast::Msg::Input(value) => {
+            crate::modules::broadcast::ring::Msg::Input(value) => {
                 self.w.input_line_focused = true;
                 if let Some(line) = self.tab_mut().input_line.as_mut() {
                     line.value = value;
                 }
             }
-            broadcast::Msg::Submit => {
+            crate::modules::broadcast::ring::Msg::Submit => {
                 self.w.input_line_focused = true;
                 let tab = self.tab_mut();
                 let id = tab.id;
                 let Some(line) = tab.input_line.as_mut() else {
                     return Task::none();
                 };
-                let bytes = broadcast::input_line_bytes(&line.value);
+                let bytes = crate::modules::broadcast::ring::input_line_bytes(&line.value);
                 // No pane takes it (all left out, their connections ended): the text stays.
                 if self.input_targets(Origin::InputLine(id)).is_empty() {
                     self.show_toast(
@@ -9328,7 +9346,7 @@ impl App {
             // "Paste" sends to the panes the question counted, never to others. If one of them
             // has left the broadcast meanwhile, the question no longer says where the text would
             // go: nothing is sent (as for the live host confirmation, `guard_message`).
-            broadcast::Msg::ConfirmPaste => {
+            crate::modules::broadcast::ring::Msg::ConfirmPaste => {
                 if let Some(pending) = self.w.pending_paste.take() {
                     let origin = match (pending.editor, pending.snippet) {
                         (true, _) => Origin::Editor(pending.source),
@@ -9357,7 +9375,7 @@ impl App {
                     }
                 }
             }
-            broadcast::Msg::CancelPaste => self.w.pending_paste = None,
+            crate::modules::broadcast::ring::Msg::CancelPaste => self.w.pending_paste = None,
         }
         Task::none()
     }
@@ -10079,16 +10097,24 @@ impl App {
                     .is_some()
                     .then_some(self.focused().broadcast_excluded),
             },
-            saved_selections: self
-                .selections
-                .list
-                .iter()
-                .map(|selection| palette_entries::SelectionInfo {
-                    name: selection.name.clone(),
-                    summary: selection.summary(),
-                })
-                .collect(),
-            broadcast_history: self.palette_history(),
+            // Switched off, the broadcast module offers neither its selections nor its history.
+            saved_selections: if self.modules.is_enabled(crate::modules::broadcast::ID) {
+                self.selections
+                    .list
+                    .iter()
+                    .map(|selection| palette_entries::SelectionInfo {
+                        name: selection.name.clone(),
+                        summary: selection.summary(),
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            broadcast_history: if self.modules.is_enabled(crate::modules::broadcast::ID) {
+                self.palette_history()
+            } else {
+                Vec::new()
+            },
             tunnels: self.palette_tunnels(),
             vpn_profiles,
             vpn_off,
@@ -10369,11 +10395,6 @@ impl App {
             Command::Timeline => self.open_timeline(),
             Command::Triage => self.open_triage(),
             Command::Broadcast(choice) => self.broadcast_choice(choice),
-            Command::ToggleBroadcastPane => {
-                let id = self.focused().id;
-                self.toggle_excluded(id);
-                Task::none()
-            }
             Command::BroadcastSelection(name) => {
                 self.apply_selection(&name);
                 Task::none()
@@ -13045,7 +13066,7 @@ mod tests {
                 broadcast: Some((id, false)),
                 ..menu::State::at(iced::Point::new(10.0, 20.0))
             });
-            app.w.pending_paste = Some(broadcast::PendingPaste {
+            app.w.pending_paste = Some(crate::modules::broadcast::ring::PendingPaste {
                 source: id,
                 text: "a\nb".into(),
                 targets: vec![id, id + 1, id + 2],
@@ -14723,17 +14744,23 @@ mod tests {
     fn a_reload_with_problems_never_deletes_the_broadcast_history_file() {
         let dir = temp_dir("historyreload");
         let path = dir.join("patina").join("settings.toml");
-        let history = dir.join("state").join(broadcast_history::FILE_NAME);
+        let history = dir
+            .join("state")
+            .join(crate::modules::broadcast::history::FILE_NAME);
         let mut app = app_with_config(&dir);
         app.broadcast_history =
-            broadcast_history::History::open(Some(history.clone()), false, true).0;
+            crate::modules::broadcast::history::History::open(Some(history.clone()), false, true).0;
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "[broadcast]\nhistory_file = true\n").unwrap();
         let _ = app.update(Message::ConfigPoll);
         assert!(app.settings.broadcast.history_file);
         let _ = app.toggle_input_line();
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Input("uptime".into())));
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Input("uptime".into()),
+        ));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Submit,
+        ));
         assert!(history.exists());
         // A broken section header: the key is lost, the setting falls back to "off", and the
         // file the user chose to keep stays (it is no longer written).
@@ -14746,8 +14773,12 @@ mod tests {
         assert!(!app.settings.broadcast.history_file);
         assert!(!app.notices.is_empty());
         assert!(history.exists(), "the history file is kept");
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Input("w".into())));
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Input("w".into()),
+        ));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Submit,
+        ));
         assert!(!std::fs::read_to_string(&history).unwrap().contains("\"w\""));
         // Fixed: written again; switched off on purpose: deleted.
         std::fs::write(&path, "[broadcast]\nhistory_file = true\n").unwrap();
@@ -15959,7 +15990,9 @@ mod tests {
         let ids = tab_panes(&app, 1);
         assert!(app.w.tabs[1].broadcasting());
         // The badge of the second pane excludes it.
-        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[1])));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::TogglePane(ids[1]),
+        ));
         type_text(&mut app, "echo bc-$((6*7))");
         enter(&mut app);
         assert!(
@@ -15989,7 +16022,9 @@ mod tests {
         );
 
         // Included again: it receives broadcasts once more.
-        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[1])));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::TogglePane(ids[1]),
+        ));
         type_text(&mut app, "echo all-$((2+2))");
         enter(&mut app);
         assert!(wait_for_all(&app, &ids, "all-4"));
@@ -16113,7 +16148,10 @@ mod tests {
         )));
         let pending = app.w.pending_paste.clone().expect("asks first");
         assert_eq!(pending.panes(), 2);
-        assert_eq!(broadcast::question(&pending), "Paste 2 lines into 2 panes?");
+        assert_eq!(
+            crate::modules::broadcast::ring::question(&pending),
+            "Paste 2 lines into 2 panes?"
+        );
         // Other keys do nothing while the question is open.
         type_text(&mut app, "x");
         let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
@@ -16132,7 +16170,9 @@ mod tests {
         assert!(ids.iter().all(|id| pane_has_output(&app, *id, "ml-7")));
         // The dialog's buttons do the same.
         let _ = app.update(Message::Paste(Some("echo bt-1\n".to_owned())));
-        let _ = app.update(Message::Broadcast(broadcast::Msg::CancelPaste));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::CancelPaste,
+        ));
         assert!(app.w.pending_paste.is_none());
 
         // Without broadcast a multi-line paste is a normal paste.
@@ -16150,7 +16190,9 @@ mod tests {
         tab_choice(&mut app, tab, tabmenu::Choice::ToggleProtect);
         chord(&mut app, "I");
         let typed = "echo pc-$((2*3))";
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Input(typed.to_owned())));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Input(typed.to_owned()),
+        ));
         let line = |app: &App| {
             app.w.tabs[1]
                 .input_line
@@ -16161,17 +16203,21 @@ mod tests {
         // (Enter included) changes and sends nothing.
         let _ = app.update(Message::CloseRequested);
         assert!(app.w.pending_close.is_some());
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Input(format!(
-            "{typed}x"
-        ))));
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Input(format!("{typed}x")),
+        ));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Submit,
+        ));
         assert_eq!(line(&app).as_deref(), Some(typed));
         named_key(&mut app, Named::Enter, Modifiers::empty());
         assert!(app.w.pending_close.is_none());
         assert_eq!(line(&app).as_deref(), Some(typed));
         // Afterwards the line has the keys again and its Enter sends it.
         assert!(app.w.input_line_focused);
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Submit,
+        ));
         assert!(
             wait_for_all(&app, &ids, "pc-6"),
             "{}",
@@ -16198,10 +16244,12 @@ mod tests {
             Modifiers::empty(),
             Some("\t"),
         ));
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Input(
-            "echo il-$((2*3))".to_owned(),
-        )));
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Input("echo il-$((2*3))".to_owned()),
+        ));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Submit,
+        ));
         assert!(
             wait_for_all(&app, &ids, "il-6"),
             "{}",
@@ -16212,11 +16260,15 @@ mod tests {
             Some("")
         );
         // An excluded pane is left out.
-        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[0])));
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Input(
-            "echo ex-$((3*3))".to_owned(),
-        )));
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::TogglePane(ids[0]),
+        ));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Input("echo ex-$((3*3))".to_owned()),
+        ));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Submit,
+        ));
         assert!(wait_for_all(&app, &[ids[1]], "ex-9"));
         assert!(!pane_has_output(&app, ids[0], "ex-9"));
         // A click into a pane gives the keys back to the terminal.
@@ -16406,8 +16458,12 @@ mod tests {
         app.pane_mut(ids[1]).unwrap().live = false;
         make_live(&mut app, ids[0], "dns-live-01");
         let line = "echo il-$((4*4)); rm -rf /tmp/patina-guard-none";
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Input(line.to_owned())));
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Input(line.to_owned()),
+        ));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Submit,
+        ));
         let pending = app.w.pending_run.clone().expect("asks first");
         assert_eq!(pending.warning.hosts, ["dns-live-01"]);
         assert_eq!(pending.warning.rule, "rm -rf");
@@ -16420,8 +16476,12 @@ mod tests {
             format!("Run “{line}” on 1 live host?")
         );
         // Typing in the field and another Enter change nothing while it is open.
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Input("x".to_owned())));
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Input("x".to_owned()),
+        ));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Submit,
+        ));
         assert_eq!(app.w.pending_run, Some(pending));
         // Enter is Cancel: nothing is sent, the text stays in the input line.
         enter(&mut app);
@@ -16433,12 +16493,16 @@ mod tests {
         assert!(app.w.input_line_focused);
         assert!(stays_silent(&app, &ids, "il-16"));
         // Escape cancels as well.
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Submit,
+        ));
         assert!(app.w.pending_run.is_some());
         let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
         assert!(app.w.pending_run.is_none());
         // Ctrl+Enter runs it on every participating pane and empties the field.
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Submit,
+        ));
         ctrl_enter(&mut app);
         assert!(app.w.pending_run.is_none());
         assert!(wait_for_all(&app, &ids, "il-16"));
@@ -16447,10 +16511,12 @@ mod tests {
             Some("")
         );
         // A harmless line on the live host goes straight through.
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Input(
-            "echo ok-$((2+3))".to_owned(),
-        )));
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Input("echo ok-$((2+3))".to_owned()),
+        ));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Submit,
+        ));
         assert!(app.w.pending_run.is_none());
         assert!(wait_for_all(&app, &ids, "ok-5"));
         // Without live panes a dangerous line never asks (a host that matches the live
@@ -16458,19 +16524,27 @@ mod tests {
         let pane = app.pane_mut(ids[0]).unwrap();
         pane.live = false;
         pane.host = Some("dns-01".to_owned());
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Input(
-            "echo nl-$((3+4)); rm -rf /tmp/patina-guard-none".to_owned(),
-        )));
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Input(
+                "echo nl-$((3+4)); rm -rf /tmp/patina-guard-none".to_owned(),
+            ),
+        ));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Submit,
+        ));
         assert!(app.w.pending_run.is_none());
         assert!(wait_for_all(&app, &ids, "nl-7"));
         // An empty rule list never asks either.
         make_live(&mut app, ids[0], "dns-live-01");
         app.settings.broadcast.confirm_commands.clear();
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Input(
-            "echo nr-$((4+4)); rm -rf /tmp/patina-guard-none".to_owned(),
-        )));
-        let _ = app.update(Message::Broadcast(broadcast::Msg::Submit));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Input(
+                "echo nr-$((4+4)); rm -rf /tmp/patina-guard-none".to_owned(),
+            ),
+        ));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::Submit,
+        ));
         assert!(app.w.pending_run.is_none());
         assert!(wait_for_all(&app, &ids, "nr-8"));
     }
@@ -16589,8 +16663,12 @@ mod tests {
         assert!(app.w.pending_run.is_none(), "one answer covers every pane");
         assert!(wait_for_all(&app, &ids, "bc-10"));
         // An excluded live pane takes no part, so nothing asks.
-        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[1])));
-        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[2])));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::TogglePane(ids[1]),
+        ));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::TogglePane(ids[2]),
+        ));
         type_text(&mut app, "echo ex-$((7+7)); rm -rf /tmp/patina-guard-none");
         enter(&mut app);
         assert!(app.w.pending_run.is_none());
@@ -16610,7 +16688,9 @@ mod tests {
         ctrl_c(&mut app);
         assert!(ids.iter().all(|id| line(&app, *id).is_empty()));
         // Typing in an excluded pane only reaches that pane's buffer.
-        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[2])));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::TogglePane(ids[2]),
+        ));
         let handle = app.locate(ids[2]).unwrap().1;
         app.set_focus(handle);
         type_text(&mut app, "rm -rf ");
@@ -16618,7 +16698,9 @@ mod tests {
         assert!(line(&app, ids[0]).is_empty() && line(&app, ids[1]).is_empty());
         // Included again, it gets the rest of a broadcast line on top of its own
         // part: only there does the line become dangerous.
-        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[2])));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::TogglePane(ids[2]),
+        ));
         make_live(&mut app, ids[0], "a-live-1");
         make_live(&mut app, ids[2], "c-live-3");
         let first = app.locate(ids[0]).unwrap().1;
@@ -19074,7 +19156,7 @@ mod tests {
 
     fn pending_run_for(app: &App, line: &str) -> guard::PendingRun {
         guard::PendingRun {
-            origin: broadcast::Origin::Typed(app.focused().id),
+            origin: crate::modules::broadcast::ring::Origin::Typed(app.focused().id),
             bytes: line.as_bytes().to_vec(),
             targets: vec![app.focused().id],
             warning: guard::LiveWarning {
@@ -19129,14 +19211,14 @@ mod tests {
     #[test]
     fn the_paste_confirmation_pastes_by_default_and_cancels_on_the_focused_cancel_button() {
         let open = |app: &mut App| {
-            let pending = broadcast::PendingPaste {
+            let pending = crate::modules::broadcast::ring::PendingPaste {
                 source: app.focused().id,
                 text: "echo pasted-$((6*7))\n".into(),
                 targets: vec![app.focused().id],
                 snippet: None,
                 editor: false,
             };
-            let _ = broadcast::confirm_dialog(&pending, 1.0, None);
+            let _ = crate::modules::broadcast::ring::confirm_dialog(&pending, 1.0, None);
             app.w.pending_paste = Some(pending);
             app.w.confirm_focus = focus::Ring::starting_at(1);
         };
@@ -19494,14 +19576,14 @@ mod tests {
             for shown in [None, Some(0), Some(1)] {
                 let run = pending_run_for(&app, "reboot\n");
                 let _ = guard::confirm_dialog(&run, 1.0, shown);
-                let paste = broadcast::PendingPaste {
+                let paste = crate::modules::broadcast::ring::PendingPaste {
                     source: app.focused().id,
                     text: "a\nb".into(),
                     targets: vec![1, 2, 3],
                     snippet: None,
                     editor: false,
                 };
-                let _ = broadcast::confirm_dialog(&paste, 1.0, shown);
+                let _ = crate::modules::broadcast::ring::confirm_dialog(&paste, 1.0, shown);
             }
         }
         colors::set_scheme(colors::Scheme::PatinaDark);
@@ -21722,7 +21804,10 @@ mod tests {
         let _ = insert(&mut app, "Two");
         let pending = app.w.pending_paste.clone().expect("asks first");
         assert_eq!((pending.panes(), pending.snippet), (3, Some(false)));
-        assert_eq!(broadcast::question(&pending), "Paste 2 lines into 3 panes?");
+        assert_eq!(
+            crate::modules::broadcast::ring::question(&pending),
+            "Paste 2 lines into 3 panes?"
+        );
         assert!(stays_silent(&app, &ids, "b2-9"));
         let _ = app.update(press(Key::Named(Named::Escape), Modifiers::empty(), None));
         assert!(app.w.pending_paste.is_none());
@@ -21749,12 +21834,19 @@ mod tests {
         snip(&mut app, "Run", "echo b3-$((7*7))", true);
         let _ = insert(&mut app, "Run");
         let pending = app.w.pending_paste.clone().expect("asks first");
-        assert_eq!(broadcast::question(&pending), "Paste 1 line into 3 panes?");
+        assert_eq!(
+            crate::modules::broadcast::ring::question(&pending),
+            "Paste 1 line into 3 panes?"
+        );
         assert!(stays_silent(&app, &ids, "b3-49"));
-        let _ = app.update(Message::Broadcast(broadcast::Msg::CancelPaste));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::CancelPaste,
+        ));
         assert!(stays_silent(&app, &ids, "b3-49"));
         let _ = insert(&mut app, "Run");
-        let _ = app.update(Message::Broadcast(broadcast::Msg::ConfirmPaste));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::ConfirmPaste,
+        ));
         assert!(wait_for_all(&app, &ids, "b3-49"));
 
         // One line without Enter is only inserted everywhere, without a question.
@@ -21793,7 +21885,9 @@ mod tests {
         assert!(stays_silent(&app, &ids[1..], "nb2"));
         // An excluded pane in a broadcasting tab talks to itself only.
         toggle_broadcast(&mut app);
-        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[0])));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::TogglePane(ids[0]),
+        ));
         snip(&mut app, "Solo", "echo ex-$((1+1))", true);
         let _ = insert(&mut app, "Solo");
         assert!(app.w.pending_paste.is_none());
@@ -21971,11 +22065,15 @@ mod tests {
             (vec!["db-1".to_owned()], 3)
         );
         // Left out of the broadcast, the db pane no longer counts.
-        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[2])));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::TogglePane(ids[2]),
+        ));
         let _ = insert(&mut app, "Web");
         assert!(app.w.snippet_scope_confirm.is_none());
         // Two panes with Enter: the usual question of a paste follows.
-        let _ = app.update(Message::Broadcast(broadcast::Msg::ConfirmPaste));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::ConfirmPaste,
+        ));
         assert!(wait_for_all(&app, &ids[..2], "bc-3"));
         // A group scope fits all of them.
         snip(&mut app, "Group", "true", false);
@@ -21986,7 +22084,9 @@ mod tests {
             .unwrap()
             .scope
             .host_lists = vec!["dns live".into()];
-        let _ = app.update(Message::Broadcast(broadcast::Msg::TogglePane(ids[2])));
+        let _ = app.update(Message::Broadcast(
+            crate::modules::broadcast::ring::Msg::TogglePane(ids[2]),
+        ));
         let _ = insert(&mut app, "Group");
         assert!(app.w.snippet_scope_confirm.is_none());
     }

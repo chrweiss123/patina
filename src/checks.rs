@@ -222,11 +222,12 @@ pub fn opted_in_with(
     lists: &[HostList],
     labels: &[String],
 ) -> bool {
-    let by_pattern =
-        |pattern: &str| match crate::broadcast_filter::label_of(&pattern.to_lowercase()) {
-            Some(label) => labels.contains(&label),
-            None => crate::snippet_scope::host_matches(pattern, host),
-        };
+    let by_pattern = |pattern: &str| match crate::modules::broadcast::filter::label_of(
+        &pattern.to_lowercase(),
+    ) {
+        Some(label) => labels.contains(&label),
+        None => crate::snippet_scope::host_matches(pattern, host),
+    };
     if entries(&settings.hosts).any(by_pattern) {
         return true;
     }

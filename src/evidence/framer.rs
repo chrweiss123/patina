@@ -375,7 +375,7 @@ impl Framer {
         let pending = self.stripper.pending();
         match self.secret_cut {
             Some(cut) if pending.len() < cut => self.secret_cut = None,
-            None if !self.dropping && crate::broadcast_history::asks_secret(pending) => {
+            None if !self.dropping && crate::modules::broadcast::history::asks_secret(pending) => {
                 self.secret_cut = Some(pending.len());
             }
             _ => {}

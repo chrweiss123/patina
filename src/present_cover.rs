@@ -239,7 +239,8 @@ fn snippet() -> crate::snippets::Snippet {
 /// Opens variant `variant` of `modal` with the sample: whether it shows sample data (some
 /// only show fixed texts); `None` once there are no more variants.
 fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> Option<bool> {
-    use crate::{broadcast, guard, linkcard, snippet_scope, tabmenu};
+    use crate::modules::broadcast::ring as broadcast;
+    use crate::{guard, linkcard, snippet_scope, tabmenu};
     let pane = target.pane;
     let tab = app.tab().id;
     let single = |data: bool| (variant == 0).then_some(data);
@@ -824,8 +825,8 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
         }
         Modal::BroadcastCard => match variant {
             0 => {
-                app.w.broadcast_card = Some(crate::broadcast_app::Card::Save(
-                    crate::broadcast_save::SaveCard::new(
+                app.w.broadcast_card = Some(crate::modules::broadcast::app::Card::Save(
+                    crate::modules::broadcast::save::SaveCard::new(
                         &["db-prod-7.example.net".into(), "alice@bastion".into()],
                         &["10.20.30.*".into()],
                         0,
@@ -856,7 +857,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
                     }],
                     special: Vec::new(),
                 }));
-                app.w.broadcast_card = Some(crate::broadcast_app::Card::Result(
+                app.w.broadcast_card = Some(crate::modules::broadcast::app::Card::Result(
                     crate::compare_card::State::at(None, false),
                 ));
                 Some(true)
@@ -865,7 +866,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
         },
         Modal::ClickMode => {
             app.focused_mut().name = Some(SAMPLE.into());
-            app.start_click_mode(crate::broadcast_pick::Clicks {
+            app.start_click_mode(crate::modules::broadcast::pick::Clicks {
                 chosen: [pane].into(),
                 editing: None,
             });
@@ -885,13 +886,13 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             single(true)
         }
         Modal::BroadcastPick => {
-            app.w.broadcast_pick = Some(crate::broadcast_pick::State::new(
-                vec![crate::broadcast_pick::PickRow {
+            app.w.broadcast_pick = Some(crate::modules::broadcast::pick::State::new(
+                vec![crate::modules::broadcast::pick::PickRow {
                     pane,
                     place: "1: alice".into(),
                     name: SAMPLE.into(),
                     user_host: "alice@bastion".into(),
-                    facts: crate::broadcast_filter::Facts {
+                    facts: crate::modules::broadcast::filter::Facts {
                         name: SAMPLE.into(),
                         hosts: vec!["bastion".into()],
                         live: false,

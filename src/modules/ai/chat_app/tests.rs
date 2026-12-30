@@ -904,11 +904,13 @@ fn hosts_and_broadcast_groups_give_a_pane_their_level() {
     let rules = app.ai_level_rules();
     assert_eq!(app.ai_pane_rank(&rules, pane), Some(1));
     // A saved selection that takes the pane in, with a higher level, wins.
-    let _ = app.selections.put(vec![crate::broadcast_saved::Selection {
-        name: "Databases".into(),
-        hosts: Vec::new(),
-        patterns: vec!["db*".into()],
-    }]);
+    let _ = app
+        .selections
+        .put(vec![crate::modules::broadcast::saved::Selection {
+            name: "Databases".into(),
+            hosts: Vec::new(),
+            patterns: vec!["db*".into()],
+        }]);
     app.ai
         .levels
         .set(Of::Group, "databases", Some("confidential"));

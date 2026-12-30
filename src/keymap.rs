@@ -64,8 +64,6 @@ pub enum Action {
     RenamePane,
     OpenSettings,
     OpenHostList,
-    ToggleBroadcast,
-    ToggleBroadcastInput,
     /// Switch the input editor of the focused pane on or off (see `editor/`).
     ToggleEditor,
     ConnectToHost,
@@ -162,8 +160,6 @@ impl Action {
         Action::RenamePane,
         Action::OpenSettings,
         Action::OpenHostList,
-        Action::ToggleBroadcast,
-        Action::ToggleBroadcastInput,
         Action::ToggleEditor,
         Action::ConnectToHost,
         Action::PrevPrompt,

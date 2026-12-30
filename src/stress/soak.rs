@@ -18,11 +18,12 @@ use iced::Size;
 use super::mem::{self, Mem};
 use super::payload::{self, XorShift64};
 use super::{settings, settle, Harness, Spec};
-use crate::broadcast_menu::Choice;
 use crate::keymap::Action;
+use crate::modules::broadcast::menu::Choice;
+use crate::modules::broadcast::ring as broadcast;
 use crate::search::SearchMsg;
 use crate::view::ViewEvent;
-use crate::{broadcast, palette, settings_ui, Message};
+use crate::{palette, settings_ui, Message};
 
 /// How long one round of simulated use lasts.
 const ROUND: Duration = Duration::from_secs(60);

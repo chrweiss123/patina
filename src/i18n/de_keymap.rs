@@ -54,10 +54,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Shortcut \"{shortcut}\" of \"{id}\" is also used by \"{other}\"; \"{id}\" wins.",
         "Kürzel \"{shortcut}\" von \"{id}\" ist auch von \"{other}\" belegt; \"{id}\" hat Vorrang.",
     ),
-    (
-        "Exclude or include this pane in the broadcast",
-        "Diesen Pane vom Broadcast ausnehmen oder wieder einbeziehen",
-    ),
     ("Leave workspace", "Arbeitsbereich verlassen"),
     ("Pin or unpin tab", "Tab anheften oder lösen"),
     (

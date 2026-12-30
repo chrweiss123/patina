@@ -96,7 +96,7 @@ impl Row {
 
 /// How many rows are typed `Action`s (the rows of `Action::ALL`). A module that has moved to
 /// `src/modules/<name>/` takes its rows and its `Action` variants with it.
-pub const ACTIONS: usize = 61;
+pub const ACTIONS: usize = 59;
 
 /// All commands, the 2.x shortcuts first.
 pub static ROWS: &[Row] = &[
@@ -224,20 +224,6 @@ pub static ROWS: &[Row] = &[
         Some("ctrl+shift+l"),
         Some(""),
     ),
-    row(
-        "broadcast.menu",
-        "Broadcast menu",
-        Some("ctrl+shift+b"),
-        Some(""),
-    )
-    .owner("broadcast"),
-    row(
-        "broadcast.input.toggle",
-        "Toggle broadcast input line",
-        Some("ctrl+shift+i"),
-        Some(""),
-    )
-    .owner("broadcast"),
     row(
         "editor.toggle",
         "Toggle input editor",
@@ -606,56 +592,6 @@ pub static ROWS: &[Row] = &[
     .when(PREVIEW),
     row("soc.iocs.copy", "Copy IOC", None, None).owner("soc"),
     row("soc.iocs.copy-defanged", "Copy IOC defanged", None, None).owner("soc"),
-    row(
-        "broadcast.start.tab",
-        "Broadcast to all panes in this tab",
-        None,
-        Some("!broadcast.on"),
-    )
-    .owner("broadcast")
-    .when("!broadcast.on"),
-    row(
-        "broadcast.start.group",
-        "Broadcast to all panes of the group",
-        None,
-        Some("!broadcast.on && broadcast.grouped"),
-    )
-    .owner("broadcast")
-    .when("!broadcast.on"),
-    row(
-        "broadcast.stop",
-        "Stop broadcast",
-        None,
-        Some("broadcast.on"),
-    )
-    .owner("broadcast")
-    .when("broadcast.on"),
-    row("broadcast.pick", "Broadcast: choose panes…", None, Some("")).owner("broadcast"),
-    row("broadcast.click", "Broadcast: click panes…", None, Some("")).owner("broadcast"),
-    row(
-        "broadcast.result",
-        "Broadcast: show last result",
-        None,
-        Some("broadcast.on && broadcast.result"),
-    )
-    .owner("broadcast")
-    .when("broadcast.on"),
-    row(
-        "broadcast.copy-hosts",
-        "Broadcast: copy host names",
-        None,
-        Some("broadcast.on"),
-    )
-    .owner("broadcast")
-    .when("broadcast.on"),
-    row(
-        "broadcast.pane.toggle",
-        "Exclude or include this pane in the broadcast",
-        None,
-        Some("pane.broadcast_member"),
-    )
-    .owner("broadcast")
-    .when("pane.broadcast_member"),
     row("ai.ask", "Ask AI about the selection", None, None)
         .owner("ai")
         .right("ai.chat"),
@@ -896,7 +832,6 @@ pub fn row_of(id: &str) -> Option<&'static Row> {
 /// that has no palette handler of its own (the `Action` rows, and the menu-only rows, which the
 /// context menu runs itself).
 pub fn fixed(id: &str) -> Option<Fixed> {
-    use crate::broadcast_menu::Choice as Broadcast;
     use crate::case_card::Cmd as Case;
     use crate::menu::BlockOp;
     use crate::tabmenu::Choice as TabChoice;
@@ -931,14 +866,6 @@ pub fn fixed(id: &str) -> Option<Fixed> {
         "soc.triage" => Fixed::Triage,
         "soc.decode" => Fixed::DecodeSelection,
         "soc.iocs.find" => Fixed::FindIocs,
-        "broadcast.start.tab" => Fixed::Broadcast(Broadcast::AllInTab),
-        "broadcast.start.group" => Fixed::Broadcast(Broadcast::AllInGroup),
-        "broadcast.stop" => Fixed::Broadcast(Broadcast::Stop),
-        "broadcast.pick" => Fixed::Broadcast(Broadcast::Pick),
-        "broadcast.click" => Fixed::Broadcast(Broadcast::Click),
-        "broadcast.result" => Fixed::Broadcast(Broadcast::ShowResult),
-        "broadcast.copy-hosts" => Fixed::Broadcast(Broadcast::CopyHosts),
-        "broadcast.pane.toggle" => Fixed::ToggleBroadcastPane,
         "secrets.details" => Fixed::Secrets(crate::secrets_app::Cmd::List),
         "search.semantic.open" => Fixed::Search(crate::semsearch::Cmd::Open),
         "search.semantic.delete" => Fixed::Search(crate::semsearch::Cmd::DeleteIndex),

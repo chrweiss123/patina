@@ -22,10 +22,10 @@ use std::time::Duration;
 use iced::keyboard::{Key, Modifiers};
 use iced::Task;
 
-use crate::broadcast::Origin;
 use crate::case::{self, Draft, Kind};
 use crate::focus::{self, Scope};
 use crate::i18n::{fill, tr};
+use crate::modules::broadcast::ring::Origin;
 use crate::session::PaneId;
 use crate::triage::{self, Set};
 use crate::triage_card::{self, Msg, Run, Stage, Status, Target};

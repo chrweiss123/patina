@@ -148,7 +148,7 @@ editor, hosts, snippets, themes, the Modules page) and cannot be switched off.
 | `checks` | `checks.*` (none yet) | Connection checks | none of its own | switchable |
 | `soc` | `soc.*` (timeline, triage, decode, IOCs) | SOC tools | `ioc.*` | switchable |
 | `relay` | `relay.*` | Remote access | `relay.*`, `remote.*`, `share.*`, `ssh.share` | switchable |
-| `broadcast` | `broadcast.*` | Broadcast | none of its own | switchable |
+| `broadcast` | `broadcast.*` (`menu`, `input.toggle`, `start.tab`, `start.group`, `stop`, `pick`, `click`, `result`, `copy-hosts`, `pane.toggle`) | Broadcast | none of its own | moved |
 | `agents` | `agents.*` (none yet) | Coding agents | `ai.agent.*` | switchable |
 | `tunnels` | `tunnels.*`, `vpn.*` | Tunnels, VPN | `tunnel.*`, `vpn.*` | switchable |
 | `blocks` | `blocks.*` | Command blocks | none of its own | switchable |
@@ -164,6 +164,11 @@ the same prefix. `preview` (the file preview pane, `src/modules/preview/`) is th
 has moved: its commands stay rows of the command table with the module as owner, its settings
 section is owned by it, and its pane type is in its manifest. Switched off, its open previews are
 dropped from memory and their panes show the placeholder of an unknown pane type.
+
+`broadcast` has moved: its code is `src/modules/broadcast/` (`ring.rs`, `app.rs`, `menu.rs`, `pick.rs`,
+`save.rs`, `saved.rs`, `history.rs`, `filter.rs`), its ten commands are in its `module.rs`, and its texts are
+its own Fluent files. `App::set_ring` is the only way into a broadcast and refuses while the module is off;
+switching it off ends every running broadcast.
 
 `presentation` has moved too: the command with its shortcut (`presentation.toggle`), the header button
 with its menu and the settings rows live in `src/modules/presentation/`. The masking engine (`present.rs`,

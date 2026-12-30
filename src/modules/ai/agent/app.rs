@@ -36,7 +36,6 @@ use super::{
     OUTPUT_LINES, SYSTEM_PROMPT,
 };
 use crate::blocks::FinishedBlock;
-use crate::broadcast::Origin;
 use crate::i18n::{count_text, fill, tr};
 use crate::icons::Glyph;
 use crate::modules::ai::chat_app::{Event, Job, Route};
@@ -45,6 +44,7 @@ use crate::modules::ai::context;
 use crate::modules::ai::gate::{self, Purpose, Refused};
 use crate::modules::ai::injection;
 use crate::modules::ai::rights::{self, Rights};
+use crate::modules::broadcast::ring::Origin;
 use crate::overlay;
 use crate::rules::ask::Ask;
 use crate::rules::runtime::Outcome;

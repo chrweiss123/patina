@@ -52,8 +52,8 @@ use std::collections::HashMap;
 
 use zeroize::Zeroize;
 
-use crate::broadcast_history;
 use crate::hosts::{validate_host, validate_user};
+use crate::modules::broadcast::history as broadcast_history;
 use crate::plugin::secret::SecretError;
 
 /// Most entries an offer lists.

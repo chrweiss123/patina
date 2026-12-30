@@ -95,7 +95,7 @@ fn current() -> Current {
             notes: vec![note("web1"), note("lab1")],
             connections: Vec::new(),
         },
-        selections: vec![crate::broadcast_saved::Selection {
+        selections: vec![crate::modules::broadcast::saved::Selection {
             name: "web".into(),
             hosts: vec!["web1".into()],
             patterns: Vec::new(),
@@ -162,7 +162,7 @@ fn import(read: Bundle) {
         }
         if let Some(selections) = &merged.selections {
             // As the file keeps them: each one valid, within the limit.
-            assert!(selections.len() <= crate::broadcast_saved::MAX_SELECTIONS);
+            assert!(selections.len() <= crate::modules::broadcast::saved::MAX_SELECTIONS);
             for selection in selections {
                 assert_eq!(selection.normalised().as_ref(), Some(selection));
             }

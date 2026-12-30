@@ -13,9 +13,9 @@ use crate::present_view::text;
 use iced::widget::{column, row, space};
 use iced::{Element, Length};
 
-use crate::broadcast_saved::{self, Selection};
 use crate::config::Settings;
 use crate::i18n::tr;
+use crate::modules::broadcast::saved::{self as broadcast_saved, Selection};
 use crate::overlay;
 use crate::settings_pages::{
     button_of, card_row, error_hint, field, muted, section, setting, switch,
