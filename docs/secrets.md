@@ -88,6 +88,11 @@ asleep counts as unused time. Reading a secret from a script does not count as u
 script cannot keep the vault open. Locking wipes the key and every decrypted value from
 memory.
 
+Patina learns of a screen lock from the desktop over D-Bus (logind's `Lock`, or the screen
+saver's `ActiveChanged`, as GNOME, KDE and Xfce send them). A screen locker that tells neither
+(for example a bare `swaylock` or `i3lock`) is not noticed; then only the idle time locks the
+vault, so choose it short.
+
 ## How it is protected
 
 - The key (256 bits) comes from your password through Argon2id (RFC 9106) with 512 MiB of
