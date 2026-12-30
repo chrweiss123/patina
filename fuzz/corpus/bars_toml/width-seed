@@ -1,0 +1,12 @@
+[dock_width]
+left = 10
+right = 99999
+centre = 300
+left = "wide"
+right = -5
+right = 2.5
+[dock_width]
+right = 400
+[docks]
+"a.b" = "centre"
+"a.b" = "pane"

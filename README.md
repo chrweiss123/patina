@@ -263,8 +263,10 @@ A short tour: [First steps](docs/getting-started.md). More in
   A module that is off is gone from menus, palette, shortcuts and settings and does nothing;
   its data stays – [Modules](docs/modules.md)
 - **Customise the window** (3.0): drag the items of the head bar, pane header, pane footer and
-  status bar into the order you want (or use the keyboard), put plugin sidebars on the left or
-  right and switch modules in the same view – [Customise](docs/customize.md)
+  status bar into the order you want (or use the keyboard), choose where each sidebar and plugin
+  view lives (left or right dock with tabs and a drag handle for the width, a pane or a tab), add
+  a clock, and switch modules with a one-line summary and details in the same view, with the
+  entry "Customise the window" in the pane menu – [Customise](docs/customize.md)
 - **Extras** you can switch on, such as PuTTY mode or clickable host names –
   [Extras](docs/extras.md)
 - **A tidy interface:** a context menu you can trim, settings with a search

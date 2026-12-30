@@ -1,0 +1,13 @@
+version = 1
+top = ["core:clock"]
+status = ["core:clock-status"]
+
+[docks]
+"plugin.alarm.alarms" = "pane"
+"plugin.alarm.board" = "tab"
+"hosts.cockpit" = "left"
+"files.tree" = "right"
+
+[dock_width]
+left = 320
+right = 480

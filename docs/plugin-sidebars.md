@@ -15,8 +15,8 @@ are views too and live in the same places.
 - **Width:** drag the **handle** on the inner edge of a sidebar. The width is remembered, also after
   a restart; a double click on the handle gives the sidebar its default width again. A view says how
   narrow it may get, and the terminal keeps its room.
-- **Move a view** to the other sidebar, or reorder the tabs, by dragging its tab. Where you put a
-  view is remembered.
+- **Move a view** to the other sidebar, or make it a pane or a tab, in [customise
+  mode](customize.md) (**Docks**). Where you put a view is remembered.
 - **Hide** a sidebar with the same entry or shortcut that opened it.
 
 ## As a pane or tab
