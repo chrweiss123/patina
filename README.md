@@ -253,6 +253,9 @@ A short tour: [First steps](docs/getting-started.md). More in
   [Performance meter](docs/performance-meter.md), [Font](docs/fonts.md)
 - **Plugins:** sandboxed, installed from a file or from signed plugin
   repositories – [Plugins](docs/plugins.md)
+- **Modules** (3.0): every built-in feature is a module you can switch off in Settings → Modules.
+  A module that is off is gone from menus, palette, shortcuts and settings and does nothing;
+  its data stays – [Modules](docs/modules.md)
 - **Extras** you can switch on, such as PuTTY mode or clickable host names –
   [Extras](docs/extras.md)
 - **A tidy interface:** a context menu you can trim, settings with a search
