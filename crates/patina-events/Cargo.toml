@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "patina-events"
+version = "2.4.0"
+edition = "2021"
+rust-version = "1.90"
+description = "Typed events and the event bus"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/chrweiss123/patina"
+publish = false
+
+[dependencies]
+patina-ids = { path = "../patina-ids" }
+
+[lints]
+workspace = true

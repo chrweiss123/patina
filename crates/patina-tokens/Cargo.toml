@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "patina-tokens"
+version = "2.4.0"
+edition = "2021"
+rust-version = "1.90"
+description = "Design tokens: colours, spacing, radii, type, light and dark"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/chrweiss123/patina"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[lints]
+workspace = true

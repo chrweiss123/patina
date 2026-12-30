@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "patina-layout"
+version = "2.4.0"
+edition = "2021"
+rust-version = "1.90"
+description = "The layout tree: windows, tab pages, splits, docks"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/chrweiss123/patina"
+publish = false
+
+[dependencies]
+patina-ids = { path = "../patina-ids" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

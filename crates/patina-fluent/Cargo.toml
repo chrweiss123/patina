@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "patina-fluent"
+version = "2.4.0"
+edition = "2021"
+rust-version = "1.90"
+description = "Fluent catalogues per module and per plugin with a fallback chain"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/chrweiss123/patina"
+publish = false
+
+[dependencies]
+patina-ids = { path = "../patina-ids" }
+fluent-bundle = "0.16"
+unic-langid = "0.9"
+
+[lints]
+workspace = true

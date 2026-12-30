@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[package]
+name = "patina-settings"
+version = "2.4.0"
+edition = "2021"
+rust-version = "1.90"
+description = "The settings schema, values, validation and search"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/chrweiss123/patina"
+publish = false
+
+[dependencies]
+patina-ids = { path = "../patina-ids" }
+patina-rights = { path = "../patina-rights" }
+patina-when = { path = "../patina-when" }
+serde = { version = "1", features = ["derive"] }
+
+[lints]
+workspace = true

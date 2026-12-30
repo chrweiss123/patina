@@ -134,8 +134,8 @@ tokio = { version = "1.55", default-features = false, features = ["rt-multi-thre
 # (examples/plugins/) stay workspaces of their own. Plain `cargo build/test/clippy` at the root
 # covers all three members (default-members), so the CI commands need no extra flags.
 [workspace]
-members = [".", "link", "relay"]
-default-members = [".", "link", "relay"]
+members = [".", "link", "relay", "crates/patina-ids", "crates/patina-when", "crates/patina-tokens", "crates/patina-fluent", "crates/patina-rights", "crates/patina-commands", "crates/patina-events", "crates/patina-settings", "crates/patina-inventory", "crates/patina-layout", "crates/patina-docks", "crates/patina-modules"]
+default-members = [".", "link", "relay", "crates/patina-ids", "crates/patina-when", "crates/patina-tokens", "crates/patina-fluent", "crates/patina-rights", "crates/patina-commands", "crates/patina-events", "crates/patina-settings", "crates/patina-inventory", "crates/patina-layout", "crates/patina-docks", "crates/patina-modules"]
 exclude = ["fuzz", "examples/plugins"]
 
 [lints]
