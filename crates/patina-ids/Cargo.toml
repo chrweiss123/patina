@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [package]
 name = "patina-ids"
-version = "2.4.0"
+version = "3.0.0-beta.1"
 edition = "2021"
 rust-version = "1.90"
 description = "Ids shared by all crates of Patina 3.0 (PaneId, CommandId, ModuleId, MsgRef, ...)"

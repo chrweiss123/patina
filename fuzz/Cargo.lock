@@ -3182,7 +3182,7 @@ checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 
 [[package]]
 name = "patina-commands"
-version = "2.4.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "patina-ids",
  "patina-rights",
@@ -3192,7 +3192,7 @@ dependencies = [
 
 [[package]]
 name = "patina-docks"
-version = "2.4.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "patina-commands",
  "patina-ids",
@@ -3206,7 +3206,7 @@ dependencies = [
 
 [[package]]
 name = "patina-fluent"
-version = "2.4.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "fluent-bundle",
  "patina-ids",
@@ -3260,14 +3260,14 @@ dependencies = [
 
 [[package]]
 name = "patina-ids"
-version = "2.4.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "patina-inventory"
-version = "2.4.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "patina-ids",
  "serde",
@@ -3275,7 +3275,7 @@ dependencies = [
 
 [[package]]
 name = "patina-layout"
-version = "2.4.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "patina-ids",
  "serde",
@@ -3284,7 +3284,7 @@ dependencies = [
 
 [[package]]
 name = "patina-link"
-version = "2.6.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "curve25519-dalek",
  "frodo-kem",
@@ -3304,7 +3304,7 @@ dependencies = [
 
 [[package]]
 name = "patina-plugin-host"
-version = "2.4.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "memchr",
  "mlua",
@@ -3315,7 +3315,7 @@ dependencies = [
 
 [[package]]
 name = "patina-relay"
-version = "2.6.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "aws-lc-rs",
  "patina-link",
@@ -3327,7 +3327,7 @@ dependencies = [
 
 [[package]]
 name = "patina-rights"
-version = "2.4.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "patina-ids",
  "serde",
@@ -3335,7 +3335,7 @@ dependencies = [
 
 [[package]]
 name = "patina-settings"
-version = "2.4.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "patina-ids",
  "patina-rights",
@@ -3345,14 +3345,14 @@ dependencies = [
 
 [[package]]
 name = "patina-tokens"
-version = "2.4.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "patina-when"
-version = "2.4.0"
+version = "3.0.0-beta.1"
 dependencies = [
  "serde",
 ]
