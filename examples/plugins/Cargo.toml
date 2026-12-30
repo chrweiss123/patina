@@ -3,8 +3,8 @@
 # (cargo build --release --target wasm32-unknown-unknown); see README.md. It is not part of
 # Patina's own build.
 [workspace]
-# API 6 (WebAssembly components): its SDK and examples are a workspace of their own.
-exclude = ["api6"]
+# API 7 (WebAssembly components): its SDK and examples are a workspace of their own.
+exclude = ["api7"]
 members = ["sdk", "hosts-list", "send-selection", "alarm-feed", "alarm-hint", "github", "alarm-list"]
 resolver = "2"
 

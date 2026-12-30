@@ -1,0 +1,23 @@
+{
+  "format": 7,
+  "name": "Seed",
+  "generated": 1000,
+  "plugins": [
+    {
+      "id": "demo",
+      "version": "1.0.0",
+      "name": "Demo",
+      "description": "A demo plugin.",
+      "authors": [
+        "Jane Doe <jane@example.org>"
+      ],
+      "license": "MIT OR Apache-2.0",
+      "rights": [],
+      "net": [],
+      "file": "files/demo-1.0.0.patina-plugin",
+      "size": 22528,
+      "sha256": "ac286ba4dcda2034eb074d1f3a9ffc282952982f05dffd0d64c7ca9495318cd6",
+      "key": "a896071aabd773c7643463658ae2a41f2a53ee933ad5d135b62f81f7efd02fca"
+    }
+  ]
+}

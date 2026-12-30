@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Plugin API 6: the host of WebAssembly components (and, later, Lua scripts).
+//! Plugin API 7: the host of WebAssembly components (and, later, Lua scripts).
+pub use patina_ids::PLUGIN_API;
+
 pub mod api;
 pub mod check;
 pub mod gate;
 pub mod guest;
 pub mod limits;
+pub mod lua;
 pub mod runtime;
 pub mod wasm;
 pub mod wit;
 
 pub use gate::{Allowed, Gate, Gated, Iface, Permit, RightGate};
 pub use guest::{dispatch, Call, CallError, CallResult, Guest, Reply};
-pub use runtime::{Runtime, WasmPlugin};
-pub use wasm::{Budget, LoadError, WasmGuest};
+pub use lua::LuaGuest;
+pub use runtime::{LuaPlugin, Runtime, WasmPlugin};
+pub use wasm::{check, check_component, engine, Budget, LoadError, WasmGuest};
 
 #[cfg(test)]
 mod tests;

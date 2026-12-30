@@ -116,6 +116,7 @@ mod patina {
     pub mod persist_sock;
     pub mod picker;
     pub mod plugin;
+    pub mod plugin7;
     pub mod plugin_card;
     pub mod plugin_display;
     pub mod plugin_net;
@@ -283,6 +284,7 @@ mod keyboard;
 mod layout_json;
 mod library_files;
 mod link;
+mod plugin7_files;
 mod plugin_files;
 mod plugin_forms;
 mod plugin_layout;
@@ -331,10 +333,15 @@ pub use keyboard::kitty_keys;
 pub use layout_json::layout_json;
 pub use library_files::{host_info, library_conflict, library_manifest};
 pub use link::{link_handshake, link_pairing, link_protocol};
+pub use plugin7_files::{plugin7_archive, plugin7_manifest};
 pub use plugin_files::{
     plugin_archive, plugin_fetch, plugin_index, plugin_manifest, plugin_output, plugin_settings,
     plugin_ui_tree,
 };
+/// Lua scripts of the plugin host (crates/patina-plugin-host/src/lua/fuzz.rs).
+pub fn lua_script_load(data: &[u8]) {
+    patina_plugin_host::lua::fuzz::script(data);
+}
 pub use plugin_forms::plugin_form;
 pub use plugin_layout::plugin_layout;
 pub use plugin_stores::plugin_store;
