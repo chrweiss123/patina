@@ -1,0 +1,7 @@
+Codes: S - State, L - Link, u - Up, D - Down, A - Admin Down
+Interface    IP Address                        S/L  Description
+---------    ----------                        ---  -----------
+eth0         192.0.2.2/24                      u/u  WAN
+eth1         198.51.100.1/24                   u/u  LAN
+eth2         -                                 u/D
+lo           127.0.0.1/8                       u/u

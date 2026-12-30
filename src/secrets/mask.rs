@@ -9,6 +9,11 @@
 //! * The values live in the matcher's own locked, non-dumpable memory (as in the vault, see
 //!   `memory.rs`), the filter too; only the offsets and lengths are ordinary memory. No
 //!   automaton is built: it would copy the values into memory that is never wiped.
+//! * Case does not matter: the values and the text are folded (lower case, character by
+//!   character, only where the folded character is as long in UTF-8 as the original, so every
+//!   offset stays valid), because what Patina finds in a text is often normalised (the IOC
+//!   card lower-cases domains) and a secret that differs from it only in case is the same
+//!   secret to a reader. Folding is one linear pass; the folded copy of a text is wiped.
 //! * Values shorter than [`MIN_MASK_CHARS`] characters, values that are only blanks and values
 //!   that are no UTF-8 text are not looked for (they would mask ordinary text everywhere, or
 //!   can never stand in a text). A value with a line break is found only where a text is
@@ -27,6 +32,34 @@ use std::sync::Arc;
 
 use super::memory::LockedBytes;
 use super::{SecretValue, Vault};
+
+/// `c` in lower case if that is one character of the same length in UTF-8 (so folding a text
+/// never moves an offset), else `c` itself.
+fn fold_char(c: char) -> char {
+    if c.is_ascii() {
+        return c.to_ascii_lowercase();
+    }
+    let mut lower = c.to_lowercase();
+    match (lower.next(), lower.next()) {
+        (Some(one), None) if one.len_utf8() == c.len_utf8() => one,
+        _ => c,
+    }
+}
+
+/// `text` folded by [`fold_char`]: as many bytes, every character at the same place. The copy
+/// may hold a secret, so it is wiped when dropped.
+fn fold(text: &str) -> zeroize::Zeroizing<Vec<u8>> {
+    let mut out = zeroize::Zeroizing::new(Vec::with_capacity(text.len()));
+    if text.is_ascii() {
+        out.extend(text.bytes().map(|b| b.to_ascii_lowercase()));
+    } else {
+        let mut buffer = [0u8; 4];
+        for c in text.chars() {
+            out.extend_from_slice(fold_char(c).encode_utf8(&mut buffer).as_bytes());
+        }
+    }
+    out
+}
 
 /// Values shorter than this (characters) are not masked: too many false finds.
 pub const MIN_MASK_CHARS: usize = 4;
@@ -80,10 +113,11 @@ impl ValueMatcher {
         let mut index = Vec::with_capacity(values.len());
         let mut at = 0;
         for value in values {
-            let value = value.as_bytes();
-            bytes.as_mut_slice()[at..at + value.len()].copy_from_slice(value);
-            index.push((at, value.len()));
-            at += value.len();
+            // `maskable` values are UTF-8 text.
+            let folded = fold(value.as_str().unwrap_or_default());
+            bytes.as_mut_slice()[at..at + folded.len()].copy_from_slice(&folded);
+            index.push((at, folded.len()));
+            at += folded.len();
         }
         {
             let all = bytes.as_slice();
@@ -117,7 +151,8 @@ impl ValueMatcher {
     /// Where values stand in `text` (byte ranges on character boundaries, sorted, disjoint;
     /// overlapping and adjacent finds merged).
     pub fn finds(&self, text: &str) -> Vec<Range<usize>> {
-        let bytes = text.as_bytes();
+        let folded = fold(text);
+        let bytes: &[u8] = &folded;
         let mut out: Vec<Range<usize>> = Vec::new();
         if bytes.len() < PREFIX {
             return out;
@@ -150,6 +185,7 @@ impl ValueMatcher {
     }
 
     /// `text` with every find replaced by [`PLACEHOLDER`]; `None` when nothing was found.
+    #[cfg(test)]
     pub fn redact(&self, text: &str) -> Option<String> {
         let finds = self.finds(text);
         if finds.is_empty() {
@@ -167,60 +203,131 @@ impl ValueMatcher {
     }
 }
 
-/// The current matcher and the number of its publish.
+impl ValueMatcher {
+    /// How many bytes at the start of `text` are the end of a value (the value began in text
+    /// that was cut off before), and how many at its end are the start of one (it goes on in
+    /// text that follows); both proper parts of a value, as long as they can be.
+    fn edges(&self, text: &str) -> (usize, usize) {
+        let folded = fold(text);
+        let t: &[u8] = &folded;
+        let (mut front, mut back) = (0, 0);
+        for &entry in &self.index {
+            let v = self.value(entry);
+            let plen = v.len();
+            back = back.max(overlap(plen, |i| v[i], t.len(), |i| t[i]));
+            front = front.max(overlap(
+                plen,
+                |i| v[plen - 1 - i],
+                t.len(),
+                |i| t[t.len() - 1 - i],
+            ));
+        }
+        (front, back)
+    }
+}
+
+/// The longest `k` below `plen` such that the last `k` bytes of the text are the first `k`
+/// bytes of the pattern (one pass with the failure function; `plen` is at least 2).
+fn overlap(plen: usize, p: impl Fn(usize) -> u8, tlen: usize, t: impl Fn(usize) -> u8) -> usize {
+    let mut fail = vec![0usize; plen];
+    let mut k = 0;
+    for i in 1..plen {
+        while k > 0 && p(i) != p(k) {
+            k = fail[k - 1];
+        }
+        if p(i) == p(k) {
+            k += 1;
+        }
+        fail[i] = k;
+    }
+    k = 0;
+    // Only the last `plen - 1` bytes can be part of a proper start.
+    for i in tlen.saturating_sub(plen - 1)..tlen {
+        while k > 0 && (k == plen || t(i) != p(k)) {
+            k = fail[k - 1];
+        }
+        if t(i) == p(k) {
+            k += 1;
+        }
+    }
+    if k == plen {
+        fail[plen - 1]
+    } else {
+        k
+    }
+}
+
+/// Most values read from password managers that are looked for at once; the oldest go first.
+const MAX_LEARNED: usize = 256;
+
+/// The current matchers and the number of their publish.
 #[derive(Default)]
 struct Current {
     generation: u64,
+    /// The vault's own values.
     matcher: Option<Arc<ValueMatcher>>,
+    /// Counts the locks of the vault: what was read under an earlier one is not learned.
+    session: u64,
+    /// The vault is unlocked (published and not locked since).
+    open: bool,
+    /// Values Patina read from password managers (keyring, KeePass, Bitwarden) since the vault
+    /// unlocked, kept in locked memory like the vault's own.
+    learned: Vec<SecretValue>,
+    learned_matcher: Option<Arc<ValueMatcher>>,
 }
 
+/// The one state of the program; the tests keep one per thread (a handle taken on a test's
+/// thread reaches that test's state from the threads it starts).
+type Shared = Arc<std::sync::RwLock<Current>>;
+
 #[cfg(not(test))]
-static CURRENT: std::sync::RwLock<Current> = std::sync::RwLock::new(Current {
-    generation: 0,
-    matcher: None,
-});
+fn shared() -> Shared {
+    static CURRENT: std::sync::OnceLock<Shared> = std::sync::OnceLock::new();
+    CURRENT.get_or_init(Shared::default).clone()
+}
 
 #[cfg(test)]
-thread_local! {
-    static CURRENT: std::cell::RefCell<Current> = std::cell::RefCell::default();
+fn shared() -> Shared {
+    thread_local! {
+        static CURRENT: Shared = Shared::default();
+    }
+    CURRENT.with(Shared::clone)
 }
 
-#[cfg(not(test))]
 fn with_current<T>(f: impl FnOnce(&mut Current) -> T) -> T {
-    let mut current = CURRENT
+    let shared = shared();
+    let mut current = shared
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     f(&mut current)
 }
 
-#[cfg(test)]
-fn with_current<T>(f: impl FnOnce(&mut Current) -> T) -> T {
-    CURRENT.with(|cell| f(&mut cell.borrow_mut()))
-}
-
 /// Reads the current state (searches run side by side).
-#[cfg(not(test))]
 fn read_current<T>(f: impl FnOnce(&Current) -> T) -> T {
-    let current = CURRENT
+    let shared = shared();
+    let current = shared
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     f(&current)
 }
 
-#[cfg(test)]
-fn read_current<T>(f: impl FnOnce(&Current) -> T) -> T {
-    CURRENT.with(|cell| f(&cell.borrow()))
-}
-
 /// Makes the values of `vault` the ones to mask (`None`: the vault locked, nothing is masked
-/// any more and the old matcher's memory is wiped once no search holds it).
+/// any more and the old matchers' memory is wiped once no search holds them, also the values
+/// read from password managers).
 pub fn publish(vault: Option<&Vault>) {
     let matcher = vault
         .and_then(|vault| ValueMatcher::new(vault.entries().map(|(_, entry)| entry.value())))
         .map(Arc::new);
     let old = with_current(|current| {
         current.generation = current.generation.wrapping_add(1);
-        std::mem::replace(&mut current.matcher, matcher)
+        current.open = vault.is_some();
+        let mut old = vec![std::mem::replace(&mut current.matcher, matcher)];
+        if vault.is_none() {
+            current.session = current.session.wrapping_add(1);
+            current.learned.clear();
+            old.push(current.learned_matcher.take());
+        }
+        old
     });
     // Dropped outside the lock (wiping takes a moment for a large vault).
     drop(old);
@@ -231,28 +338,175 @@ pub fn generation() -> u64 {
     read_current(|current| current.generation)
 }
 
-/// The current matcher, if the vault is unlocked and has values to mask.
+/// The current matcher of the vault's own values, if it is unlocked and has values to mask.
+#[cfg(test)]
 pub fn current() -> Option<Arc<ValueMatcher>> {
     read_current(|current| current.matcher.clone())
 }
 
-/// Where values of the unlocked vault stand in `text` (see [`ValueMatcher::finds`]).
-pub fn finds(text: &str) -> Vec<Range<usize>> {
-    current().map_or_else(Vec::new, |matcher| matcher.finds(text))
+/// A way to [`Handle::learn`] from another thread (a read of a password manager runs on one):
+/// it keeps the state of the thread that took it.
+pub struct Handle {
+    shared: Shared,
+    session: u64,
 }
 
-/// Replaces every value of the unlocked vault in `text` by [`PLACEHOLDER`]; how many places.
-pub fn redact_in_place(text: &mut String) -> usize {
-    let Some(matcher) = current() else {
-        return 0;
-    };
-    let count = matcher.finds(text).len();
-    if let Some(redacted) = matcher.redact(text) {
-        // The old text held the values: wiped, not only freed.
-        let old = std::mem::replace(text, redacted);
-        drop(zeroize::Zeroizing::new(old));
+/// A handle for what is read from now on. Take it before the read starts: values that come
+/// after the vault locked meanwhile are not learned.
+pub fn handle() -> Handle {
+    Handle {
+        session: read_current(|current| current.session),
+        shared: shared(),
     }
-    count
+}
+
+impl Handle {
+    /// From now on `values`, read from a password manager (the keyring, a KeePass file,
+    /// Bitwarden), are masked like the vault's own: on the screen in presentation mode, in
+    /// exports, copies, the evidence log and what goes to the assistant. Kept only while the
+    /// vault stays unlocked (the sources lock with it); nothing happens when the vault is
+    /// locked or locked since the handle was taken.
+    pub fn learn<'a>(&self, values: impl IntoIterator<Item = &'a SecretValue>) {
+        let mut current = self
+            .shared
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !current.open || current.session != self.session {
+            return;
+        }
+        let mut changed = false;
+        for value in values.into_iter().filter(|value| maskable(value)) {
+            if !current.learned.iter().any(|known| known.ct_eq(value)) {
+                if current.learned.len() >= MAX_LEARNED {
+                    current.learned.remove(0);
+                }
+                current.learned.push(value.clone());
+                changed = true;
+            }
+        }
+        if !changed {
+            return;
+        }
+        let matcher = ValueMatcher::new(&current.learned).map(Arc::new);
+        current.generation = current.generation.wrapping_add(1);
+        let old = std::mem::replace(&mut current.learned_matcher, matcher);
+        drop(current);
+        drop(old);
+    }
+}
+
+/// [`Handle::learn`] for a value read on this thread just now.
+pub fn learn<'a>(values: impl IntoIterator<Item = &'a SecretValue>) {
+    handle().learn(values);
+}
+
+/// Whether any value is looked for now (the vault is unlocked and holds some, or password
+/// managers gave some).
+pub fn active() -> bool {
+    read_current(|current| current.matcher.is_some() || current.learned_matcher.is_some())
+}
+
+/// Both matchers: the vault's values and the ones read from password managers.
+fn matchers() -> [Option<Arc<ValueMatcher>>; 2] {
+    read_current(|current| [current.matcher.clone(), current.learned_matcher.clone()])
+}
+
+/// Where values of the unlocked vault and of the password managers read since stand in `text`
+/// (see [`ValueMatcher::finds`]; overlapping and adjacent finds of both merged).
+pub fn finds(text: &str) -> Vec<Range<usize>> {
+    let mut all: Vec<Range<usize>> = matchers()
+        .iter()
+        .flatten()
+        .flat_map(|matcher| matcher.finds(text))
+        .collect();
+    all.sort_by_key(|range| (range.start, std::cmp::Reverse(range.end)));
+    let mut out: Vec<Range<usize>> = Vec::with_capacity(all.len());
+    for range in all {
+        match out.last_mut() {
+            Some(last) if last.end >= range.start => last.end = last.end.max(range.end),
+            _ => out.push(range),
+        }
+    }
+    out
+}
+
+/// Replaces every value of the unlocked vault and of the password managers read since in
+/// `text` by [`PLACEHOLDER`]; how many places.
+pub fn redact_in_place(text: &mut String) -> usize {
+    let finds = finds(text);
+    if finds.is_empty() {
+        return 0;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for range in &finds {
+        out.push_str(&text[at..range.start]);
+        out.push_str(PLACEHOLDER);
+        at = range.end;
+    }
+    out.push_str(&text[at..]);
+    // The old text held the values: wiped, not only freed.
+    let old = std::mem::replace(text, out);
+    drop(zeroize::Zeroizing::new(old));
+    finds.len()
+}
+
+/// [`redact_in_place`] for a piece of a longer text: `after_cut` says the piece goes on from
+/// text that was cut off, `before_cut` that it goes on in text that follows. A value cut by it
+/// would not be found whole in either piece, so the end of the piece that is a start of a value
+/// (and the start that is an end of one) is replaced too; how many places.
+pub fn redact_piece_in_place(text: &mut String, after_cut: bool, before_cut: bool) -> usize {
+    let mut finds = finds(text);
+    if after_cut || before_cut {
+        let (mut front, mut back) = (0, 0);
+        for matcher in matchers().iter().flatten() {
+            let (f, b) = matcher.edges(text);
+            front = front.max(f);
+            back = back.max(b);
+        }
+        if !after_cut {
+            front = 0;
+        }
+        if !before_cut {
+            back = 0;
+        }
+        while front < text.len() && !text.is_char_boundary(front) {
+            front += 1;
+        }
+        let mut from = text.len() - back;
+        while !text.is_char_boundary(from) {
+            from -= 1;
+        }
+        if front > 0 {
+            finds.push(0..front);
+        }
+        if back > 0 {
+            finds.push(from..text.len());
+        }
+        finds.sort_by_key(|range| (range.start, std::cmp::Reverse(range.end)));
+        let mut merged: Vec<Range<usize>> = Vec::with_capacity(finds.len());
+        for range in finds {
+            match merged.last_mut() {
+                Some(last) if last.end >= range.start => last.end = last.end.max(range.end),
+                _ => merged.push(range),
+            }
+        }
+        finds = merged;
+    }
+    if finds.is_empty() {
+        return 0;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for range in &finds {
+        out.push_str(&text[at..range.start]);
+        out.push_str(PLACEHOLDER);
+        at = range.end;
+    }
+    out.push_str(&text[at..]);
+    let old = std::mem::replace(text, out);
+    drop(zeroize::Zeroizing::new(old));
+    finds.len()
 }
 
 #[cfg(test)]
@@ -272,6 +526,7 @@ pub mod tests {
         let matcher = ValueMatcher::new(&values(texts)).map(Arc::new);
         with_current(|current| {
             current.generation = current.generation.wrapping_add(1);
+            current.open = true;
             current.matcher = matcher;
         });
     }
@@ -437,5 +692,133 @@ pub mod tests {
         assert_eq!(finds("Papaya-1"), vec![0..8]);
         drop(secrets);
         assert!(current().is_none());
+    }
+
+    #[test]
+    fn values_of_password_managers_are_learned_only_while_the_vault_is_open() {
+        let value = |text: &str| SecretValue::new(text.as_bytes());
+        // Locked (or never opened): nothing is learned.
+        publish(None);
+        learn(&[value("Keyring-Pass-1")]);
+        assert!(finds("Keyring-Pass-1").is_empty() && !active());
+        // Open: the vault's values and the learned ones are looked for together, in one text,
+        // overlapping finds merged.
+        publish_values(&["Vault-Value-1"]);
+        let before = generation();
+        learn(&[value("Keyring-Pass-1"), value("abc"), value("Bw-Master-2")]);
+        assert_ne!(generation(), before, "the views and the caches start over");
+        assert!(active());
+        let text = "a Vault-Value-1 b Keyring-Pass-1 c Bw-Master-2 d abc";
+        assert_eq!(finds(text), vec![2..15, 18..32, 35..46]);
+        let mut redacted = text.to_owned();
+        assert_eq!(redact_in_place(&mut redacted), 3);
+        assert_eq!(redacted, "a [SECRET] b [SECRET] c [SECRET] d abc");
+        // The same value twice is one value; no change, no new generation.
+        let generation = generation();
+        learn(&[value("Keyring-Pass-1")]);
+        assert_eq!(super::generation(), generation);
+        assert_eq!(read_current(|current| current.learned.len()), 2);
+        // A change of the vault's values keeps what was learned.
+        publish_values(&["Other-Value-9"]);
+        assert_eq!(finds("Keyring-Pass-1"), vec![0..14]);
+        // The lock wipes both.
+        publish(None);
+        assert!(finds("Keyring-Pass-1 Other-Value-9").is_empty() && !active());
+        assert!(read_current(|current| current.learned.is_empty()));
+    }
+
+    #[test]
+    fn a_value_read_before_a_lock_is_not_learned_after_it() {
+        publish_values(&["Vault-Value-1"]);
+        // A read starts (the handle is taken), the vault locks and opens again, the value comes.
+        let read = handle();
+        publish(None);
+        publish_values(&["Vault-Value-1"]);
+        read.learn(&[SecretValue::new(b"Late-Manager-Pass")]);
+        assert!(finds("Late-Manager-Pass").is_empty());
+        // One taken under the open vault works, also from another thread.
+        let read = handle();
+        std::thread::spawn(move || read.learn(&[SecretValue::new(b"Timely-Manager-Pass")]))
+            .join()
+            .unwrap();
+        assert_eq!(finds("Timely-Manager-Pass"), vec![0..19]);
+        publish(None);
+    }
+
+    #[test]
+    fn at_most_so_many_learned_values_the_oldest_go_first() {
+        publish_values(&["Vault-Value-1"]);
+        let all: Vec<SecretValue> = (0..MAX_LEARNED + 5)
+            .map(|n| SecretValue::new(format!("manager-pass-{n:04}").as_bytes()))
+            .collect();
+        learn(&all);
+        assert_eq!(read_current(|current| current.learned.len()), MAX_LEARNED);
+        assert!(finds("manager-pass-0000").is_empty());
+        assert_eq!(finds("manager-pass-0005").len(), 1);
+        assert_eq!(
+            finds(&format!("manager-pass-{:04}", MAX_LEARNED + 4)).len(),
+            1
+        );
+        publish(None);
+    }
+
+    #[test]
+    fn case_does_not_matter_and_no_offset_moves() {
+        let m = matcher(&["Gx7pw.Corp-Intranet.com", "Ärger-Pass-1", "KELVIN-K-sign"]);
+        // What the IOC card makes of a domain, and the other way round.
+        assert_eq!(m.finds("a gx7pw.corp-intranet.com b"), vec![2..25]);
+        assert_eq!(m.finds("GX7PW.CORP-INTRANET.COM"), vec![0..23]);
+        // Non-ASCII simple folds (same length in UTF-8), offsets in bytes of the original.
+        assert_eq!(m.finds("x ärger-pass-1 y"), vec![2..15]);
+        assert_eq!(m.finds("x ÄRGER-PASS-1 y"), vec![2..15]);
+        // Text that holds characters that fold to another length is left as it is: the
+        // Kelvin sign (3 bytes) is not an ASCII k for the matcher, and nothing moves around it.
+        assert_eq!(
+            m.finds("\u{212a}elvin-k-sign Gx7pw.corp-intranet.com"),
+            vec![16..39]
+        );
+        // The same text with the other case redacts as a whole.
+        let mut text = "login GX7PW.corp-INTRANET.com now".to_owned();
+        publish_values(&["Gx7pw.Corp-Intranet.com"]);
+        assert_eq!(redact_in_place(&mut text), 1);
+        assert_eq!(text, "login [SECRET] now");
+        publish(None);
+        // Linear: a long text is one pass (and the copy of it is folded once per search).
+        let long = "Pass".repeat(250_000);
+        assert!(matcher(&["Passwor"]).finds(&long).is_empty());
+        assert_eq!(matcher(&["passpass"]).finds(&long).len(), 1);
+    }
+
+    #[test]
+    fn a_value_cut_in_two_pieces_is_hidden_in_both() {
+        publish_values(&["Pl4ntain-77", "ab"]);
+        let cut = |text: &str, after: bool, before: bool| {
+            let mut text = text.to_owned();
+            redact_piece_in_place(&mut text, after, before);
+            text
+        };
+        // Cut anywhere inside the value: neither piece shows a part of it.
+        let value = "Pl4ntain-77";
+        for at in 1..value.len() {
+            let first = cut(&format!("log {}", &value[..at]), false, true);
+            let second = cut(&format!("{} done", &value[at..]), true, false);
+            assert_eq!(first, "log [SECRET]", "{at}");
+            assert_eq!(second, "[SECRET] done", "{at}");
+        }
+        // The case does not matter here either.
+        assert_eq!(cut("x pL4NTA", false, true), "x [SECRET]");
+        // A piece that is not cut keeps what looks like a part (no collateral).
+        assert_eq!(cut("x Pl4nta", false, false), "x Pl4nta");
+        assert_eq!(cut("x Pl4nta", true, false), "x Pl4nta");
+        assert_eq!(cut("tain-77 y", false, true), "tain-77 y");
+        // A whole value in a cut piece is still found once.
+        assert_eq!(
+            cut("Pl4ntain-77 and Pl4n", true, true),
+            "[SECRET] and [SECRET]"
+        );
+        // Multi-byte text does not break the cut points.
+        assert_eq!(cut("äö Pl4nta", false, true), "äö [SECRET]");
+        assert_eq!(cut("tain-77 äö", true, false), "[SECRET] äö");
+        publish(None);
     }
 }

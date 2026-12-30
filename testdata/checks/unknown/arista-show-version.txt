@@ -1,0 +1,16 @@
+Arista DCS-7050SX3-48YC8
+Hardware version: 11.02
+Serial number: JPE00000000
+Hardware MAC address: 0000.5e00.5360
+System MAC address: 0000.5e00.5360
+
+Software image version: 4.30.1F
+Architecture: x86_64
+Internal build version: 4.30.1F-32315456.4301F
+Internal build ID: 0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9
+Image format version: 3.0
+Image optimization: Strata-4GB
+
+Uptime: 12 weeks, 3 days, 4 hours and 45 minutes
+Total memory: 8099732 kB
+Free memory: 5734212 kB

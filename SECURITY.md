@@ -14,8 +14,8 @@ or built.
 
 | Version                          | Supported |
 |----------------------------------|-----------|
-| 2.4.x                            | yes       |
-| 2.0.x – 2.3.x                    | no (update to 2.4.x; relay protocol 2 needs Patina and patina-relay 2.3 or newer) |
+| 2.6.x                            | yes       |
+| 2.0.x – 2.5.x                    | no (update to 2.6.x; relay protocol 2 needs Patina and patina-relay 2.3 or newer) |
 | 2.0.0-alpha.N, 2.0.0-beta.N      | no        |
 | 1.0.x                            | no (the update check offers 2.0; it reads the files of 1.x unchanged) |
 | < 1.0                            | no        |
@@ -1141,7 +1141,10 @@ every key.
   An entry that is empty, longer than 1024 bytes or contains a control character
   (such as a line break) is refused. Patina overwrites its copy after writing;
   the D-Bus library's own decryption buffers are not overwritten. In
-  presentation mode the offer shows neither host, user nor labels.
+  presentation mode the offer shows neither host, user nor labels. Entries of the
+  vault and of the password managers of the Secrets page are offered only while
+  the vault is unlocked and the manager is: a lock (or an unlock) renews the
+  offer with the next message, so an offer on screen never outlives the lock.
 - **Serial consoles, telnet and mosh.** Patina opens a serial device itself,
   only paths in `/dev/tty*`, `/dev/rfcomm*` or `/dev/serial/` named in a
   profile, with `O_NOCTTY` and close-on-exec, and claims it exclusively
@@ -1826,8 +1829,9 @@ store's. It does not hide that a vault exists, nor its rough size.
   with 512 MiB, 3 passes and 4 lanes (0.61 s measured on the reference laptop,
   an Intel i7-1365U); never below 256 MiB and 3 passes. The parameters are in
   the header: a vault with weaker ones than the current target is encrypted
-  again on unlock, and a header below the minimum or above 4 GiB, 16 passes or
-  16 lanes is refused before any key work (no unbounded allocation from a file).
+  again on unlock, and a header below the minimum is refused like a wrong password, one above
+  1 GiB, 6 passes or 8 lanes (twice what Patina writes) with its own message,
+  both before any key work (no gigabytes or minutes of work from a file).
   The Argon2 memory is reserved without aborting and wiped after use.
 - XChaCha20-Poly1305 (RustCrypto `chacha20poly1305`) with a fresh 192-bit
   random nonce from the kernel for every write; the whole header is the
@@ -1953,10 +1957,19 @@ environment) or that is approved by mistake.
   followed by a delivery (apart from the moment between the last check and the
   write to the socket). The access log joins the names of one request with
   commas, and entry names may contain commas.
-- Provider values are not added to presentation mode's masking (it knows the
-  vault's values only): a script that prints one into a pane shows it there.
-  Values of password managers are never copied, shown or stored by Patina
-  itself.
+- A value Patina reads from a password manager (for a script, or for the
+  password filler while the vault is unlocked) joins the vault's values in the
+  masking, in locked memory, until the vault locks (at most 256; a value read
+  before a lock and delivered after it is not kept). So presentation mode, the
+  evidence log, exports, copies, the clipboard history and the AI assistant
+  treat it like a vault value, plugins get it as `[SECRET]` in everything a
+  request holds (screen, selection, command, rule event data, channels and the
+  answers of servers; one place builds every request), and the IOC card sends
+  no such value to a lookup plugin. The matching ignores case (a password that
+  reads as a domain is found in any spelling) and costs one linear pass. What
+  Patina does not read, it cannot know: a value another program prints from a
+  manager is masked only after Patina read it too. Values of password managers
+  are never copied, shown or stored by Patina itself.
 - A request whose names are all very long may fill the card with text: the
   heading says how many secrets it asks for, and "Deny" (Enter, Escape) stays
   the default.

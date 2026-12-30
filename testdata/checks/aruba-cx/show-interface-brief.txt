@@ -1,0 +1,9 @@
+--------------------------------------------------------------------------------------------------------
+Port      Native  Mode   Type           Enabled Status  Reason                  Speed   Description
+          VLAN                                                                  (Mb/s)
+--------------------------------------------------------------------------------------------------------
+1/1/1     1       access 1GbT           yes     up                              1000    uplink
+1/1/2     10      access 1GbT           yes     down    Waiting for link        --      --
+1/1/3     10      access 1GbT           no      down    Administratively down   --      --
+1/1/4     10      access 1GbT           yes     up                              1000    printer-ops-day
+lag1      1       trunk  --             yes     up                              20000   to-core

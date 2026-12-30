@@ -174,14 +174,16 @@ pub fn valid_file_path(rel: &str) -> bool {
     valid_rel_path(rel) && rel.ends_with(".patina-plugin")
 }
 
-/// A minisign key line (what line 2 of `minisign.pub` holds and `minisign -P` takes).
+/// A minisign key line (what line 2 of `minisign.pub` holds and `minisign -P` takes), or the
+/// fingerprint of an API 7 key (`plugin7::sign::fingerprint`): the trusted-source lists hold both.
 pub fn key_ok(key: &str) -> bool {
-    !key.is_empty()
+    let minisign = !key.is_empty()
         && key.len() <= 64
         && key
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
-        && minisign_verify::PublicKey::from_base64(key).is_ok()
+        && minisign_verify::PublicKey::from_base64(key).is_ok();
+    minisign || crate::plugin7::sign::fingerprint_ok(key)
 }
 
 /// The end of a key for compact places: `…` and its last 8 characters.
@@ -874,7 +876,8 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 /// The oldest Patina a plugin from a repository needs: [`MIN_PATINA`] (repositories exist since
 /// then); a later manifest feature raises it here: the right `pane.git` and plugin API 3 (and
-/// with it the right `notify`) came with 2.0.0, plugin API 4 with 2.2.0, plugin API 5 with 2.3.1. Pre-releases count as
+/// with it the right `notify`) came with 2.0.0, plugin API 4 with 2.2.0, plugin API 5 with 2.3.1,
+/// plugin API 6 (and with it the right `ioc.enrich`) with 2.6.0. Pre-releases count as
 /// their release; an older pre-release refuses a newer manifest itself.
 pub fn min_patina(manifest: &Manifest) -> (u64, u64, u64) {
     let git = if manifest.requests(super::Right::PaneGit) {
@@ -888,7 +891,8 @@ pub fn min_patina(manifest: &Manifest) -> (u64, u64, u64) {
 /// The release that brought plugin API `api`.
 fn api_min_patina(api: u32) -> (u64, u64, u64) {
     match api {
-        5.. => (2, 3, 1),
+        6.. => (2, 6, 0),
+        5 => (2, 3, 1),
         4 => (2, 2, 0),
         3 => (2, 0, 0),
         _ => MIN_PATINA,

@@ -654,7 +654,7 @@ impl App {
     }
 
     /// The pane of a plugin view `id` gets the focus (in the visible tab), the sidebar loses it.
-    fn plugin_view_focus(&mut self, id: PaneId) {
+    pub(crate) fn plugin_view_focus(&mut self, id: PaneId) {
         let Some((index, handle)) = self.locate(id) else {
             return;
         };

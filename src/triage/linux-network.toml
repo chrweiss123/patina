@@ -1,0 +1,14 @@
+# Built-in triage set (read-only). See docs/soc-timeline-triage.md.
+name = "Linux network view"
+description = "Addresses, routes, neighbours, sockets and name resolution of a Linux host."
+timeout = 30
+commands = [
+  "ip -brief addr",
+  "ip route",
+  "ip -6 route",
+  "ip neigh",
+  "ss -tupan",
+  "ss -s",
+  "cat /etc/resolv.conf",
+  "cat /etc/hosts",
+]

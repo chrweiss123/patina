@@ -467,12 +467,17 @@ impl App {
     /// locks the password managers (`secret_sources/`).
     pub(crate) fn secrets_sync(&mut self) -> Task<Message> {
         self.secrets.sync_mask();
+        if self.secrets.mask_changed() {
+            self.secrets_forget_clips();
+        }
         if !self.secrets.is_unlocked() {
             for win in self.windows_mut() {
                 win.secret_card = None;
             }
         }
-        self.secret_sources_sync()
+        let sources = self.secret_sources_sync();
+        let filler = self.password_vault_sync();
+        Task::batch([sources, filler])
     }
 
     /// "Secret details…" and its list.
@@ -583,8 +588,8 @@ impl App {
         iced::clipboard::write(text.to_owned())
     }
 
-    /// The users and hosts of the vault's entries, for presentation mode (nothing while
-    /// locked).
+    /// The users and hosts of the vault's entries and of the entries the password managers
+    /// listed, for presentation mode (nothing while locked).
     pub(crate) fn secrets_names(&self) -> (Vec<String>, Vec<String>) {
         let mut hosts = Vec::new();
         let mut users = Vec::new();
@@ -597,6 +602,13 @@ impl App {
                         users.extend(user.map(str::to_owned));
                     }
                 }
+            }
+        }
+        // The entries the unlocked password managers listed (users, and the hosts of their URLs).
+        for source in &self.secret_sources.list {
+            for listed in &source.view.entries {
+                users.extend(Some(listed.entry.user.clone()).filter(|user| !user.is_empty()));
+                hosts.extend(crate::urlhost::host_of(&listed.entry.url));
             }
         }
         (hosts, users)
@@ -765,6 +777,39 @@ mod tests {
         let _ = app.present_toggle();
         page_msg(&mut app, PageMsg::Reveal("api".into()));
         assert!(page(&app).revealed.is_none());
+    }
+
+    #[test]
+    fn a_copy_in_presentation_mode_is_neither_kept_in_the_history_nor_in_the_log() {
+        let dir = crate::test_dir::TempDir::new();
+        let mut app = app_in(&dir);
+        app.settings.terminal.clipboard_history_minutes = 30;
+        create(&mut app, "correct horse battery");
+        save(&mut app, "api", "Tamarind-99", "", "");
+        let _ = app.present_toggle();
+        assert!(app.present.on);
+        // The explicit copy of a value stays: it goes to the clipboard as it is, and only there.
+        page_msg(&mut app, PageMsg::Copy("api".into()));
+        assert_eq!(
+            app.present.copies.borrow().last().map(String::as_str),
+            Some("Tamarind-99")
+        );
+        assert!(app.clips.borrow().is_empty());
+        // Whatever is copied from a pane afterwards, with the value in it, is not kept either,
+        // with presentation mode on or off.
+        app.clip_keep("echo Tamarind-99");
+        let _ = app.present_toggle();
+        app.clip_keep("echo Tamarind-99");
+        app.clip_keep("echo Tamarind-");
+        assert!(app
+            .clips
+            .borrow()
+            .entries()
+            .all(|entry| !entry.text.contains("Tamarind-99")),);
+        // The evidence log writes the value as a placeholder (see the recorder's tests).
+        let mut line = "pasted: tamarind-99".to_owned();
+        assert_eq!(secrets::mask::redact_in_place(&mut line), 1);
+        assert_eq!(line, "pasted: [SECRET]");
     }
 
     #[test]

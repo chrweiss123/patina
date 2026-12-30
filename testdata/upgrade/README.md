@@ -52,10 +52,26 @@ tag v2.3.0):
   out of broadcast with a profile) and a pinned, named, coloured tab. No `sidebar-widths.json`
   (2.3.1 adds it).
 
-The tests in `src/upgrade_fixtures.rs` and `src/upgrade_fixtures_230.rs` read these folders
-with this version. The CI jobs
-"Upgrade from <old>" install the last 1.x and the last 2.1 release from the package
-repositories, put the files of that release into a home folder, upgrade to the package of the
-run and run `patina --check-config`.
+`2.4.x/config/`, `2.4.x/data/` and `2.4.x/state/` are the folders of a user of Patina 2.4.0
+(2.4.x wrote the same files), run from the tag v2.4.0 with a temporary home:
+
+- `config.toml`: the 2.3.0 settings with every key of `[secrets]` changed from its default
+  (`lock_after_minutes = 45`, `script_access = "confirm-touch"`, two `kdbx_files`, one with a
+  key file).
+- `data/secrets/vault` (and its empty `vault.lock`): the Secrets vault with the default Argon2id
+  cost of 2.4 (512 MiB, 3 passes, 4 lanes), no security key, passphrase `fixture passphrase 2.4`
+  and four invented entries (names, values, user names, a two-line note with umlauts, each of the four
+  approval levels, "where used" places).
+- `state/secrets-access.log`: five invented requests (allowed, denied, blocked, not found, locked).
+- `state/sidebar-widths.json`: the width of the `alarm-list` sidebar.
+- The alarm-list plugin, its settings values and stored keys and `state/session.json` are the
+  files of 2.3.0, which 2.4.0's writers write byte for byte the same.
+
+The tests in `src/upgrade_fixtures.rs`, `src/upgrade_fixtures_230.rs` and
+`src/upgrade_fixtures_240.rs` read these folders with this version. The CI jobs
+"Upgrade from <old>" install the last three releases from the package repositories, put the
+files of that release (2.2.0: those of 2.1.0, 2.3.1: those of 2.3.0, 2.4.0: those of 2.4.x) into a
+home folder, upgrade to the package of the run and run `patina --check-config`; the script
+`ci/upgrade-check.sh` also checks that no file was changed.
 
 Do not edit these files: they stand for what users have on disk.

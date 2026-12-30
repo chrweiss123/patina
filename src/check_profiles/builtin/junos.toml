@@ -1,0 +1,45 @@
+# Juniper Junos (EX, QFX, MX, SRX): operational mode over ssh.
+id = "junos"
+vendor = "Juniper Junos"
+probe = "show version"
+detect = '^(Junos: |JUNOS .*Software Release \[)'
+version = '^(Junos: |JUNOS .*Software Release \[)(?P<version>[0-9][^\]\s]*)'
+min_version = "15.1"
+max_version = "25"
+
+[[check]]
+key = "interfaces"
+label = "Interfaces"
+command = "show interfaces terse"
+rule = "count"
+# Physical ports and aggregates that are admin up but have no link.
+pattern = '^(?P<name>([a-z]{2,4}-[0-9]+/[0-9]+/[0-9]+(:[0-9]+)?|ae[0-9]+))\s+up\s+down\b'
+expect = '^Interface\s+Admin\s+Link'
+
+[[check]]
+key = "interface-errors"
+label = "Interface errors"
+command = "show interfaces statistics"
+rule = "each"
+block = '^Physical interface: (?P<name>[^,\s]+),'
+pattern = 'Input errors: (?P<value>[0-9]+), Output errors: (?P<value2>[0-9]+)'
+detail = "{name}: {value} errors"
+# Counted since the last boot or clear: high on purpose.
+warn = 100
+bad = 10000
+
+[[check]]
+key = "uptime"
+label = "Uptime"
+command = "show system uptime"
+rule = "info"
+pattern = '^System booted: .*\((?P<value>[^)]*) ago\)'
+# Less than a day: only hours and minutes.
+warn_match = '^[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?$'
+
+[[check]]
+key = "version"
+label = "Version"
+command = "show version"
+rule = "info"
+pattern = '^(Junos: |JUNOS .*Software Release \[)(?P<value>[0-9][^\]\s]*)'

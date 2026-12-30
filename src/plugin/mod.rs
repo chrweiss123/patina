@@ -16,6 +16,7 @@ pub mod api;
 pub mod archive;
 pub mod channels;
 pub mod display;
+pub mod enrich;
 pub mod exchange;
 pub mod extend;
 pub mod file;
@@ -105,6 +106,9 @@ pub enum Right {
     Clipboard,
     /// Up to two short entries in the title bar, beside the meter (API 4).
     StatusBar,
+    /// Verdicts on indicators of compromise: the values the user ticks in the IOC card, sent
+    /// only on the user's click (API 6, see `enrich.rs`).
+    IocEnrich,
     /// Known, never granted in this version.
     Files,
     /// Known, never granted in this version.
@@ -112,7 +116,7 @@ pub enum Right {
 }
 
 impl Right {
-    pub const ALL: [Right; 24] = [
+    pub const ALL: [Right; 25] = [
         Right::Palette,
         Right::Status,
         Right::Hosts,
@@ -135,6 +139,7 @@ impl Right {
         Right::Shortcut,
         Right::Clipboard,
         Right::StatusBar,
+        Right::IocEnrich,
         Right::Files,
         Right::Programs,
     ];
@@ -164,6 +169,7 @@ impl Right {
             Right::Shortcut => "shortcut",
             Right::Clipboard => "clipboard",
             Right::StatusBar => "status.bar",
+            Right::IocEnrich => "ioc.enrich",
             Right::Files => "files",
             Right::Programs => "programs",
         }
@@ -191,6 +197,7 @@ impl Right {
                 | Right::PaneGit
                 | Right::MenuSelection
                 | Right::HoverHost
+                | Right::IocEnrich
         )
     }
 
@@ -199,7 +206,7 @@ impl Right {
     pub fn reads_panes(self) -> bool {
         matches!(
             self,
-            Right::ScreenRead | Right::MenuSelection | Right::HoverHost
+            Right::ScreenRead | Right::MenuSelection | Right::HoverHost | Right::IocEnrich
         )
     }
 
@@ -233,6 +240,7 @@ impl Right {
             Right::Shortcut => tr("Shortcuts for its commands"),
             Right::Clipboard => tr("Copy text to the clipboard"),
             Right::StatusBar => tr("Entries in the header bar beside the meter"),
+            Right::IocEnrich => tr("Look up indicators of compromise you choose"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Run programs"),
         }
@@ -263,6 +271,7 @@ impl Right {
             Right::Shortcut => tr("Shortcuts"),
             Right::Clipboard => tr("Clipboard"),
             Right::StatusBar => tr("Header bar"),
+            Right::IocEnrich => tr("IOC lookup"),
             Right::Files => tr("Files"),
             Right::Programs => tr("Programs"),
         }

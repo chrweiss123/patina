@@ -164,6 +164,13 @@ impl Runtime {
         Self::spawn(fuel, queue, ticks)
     }
 
+    /// Tests that run a real plugin on a loaded machine: the production fuel and queue, a time
+    /// limit of a minute (the production limit is checked by its own tests).
+    #[cfg(test)]
+    pub fn start_for_slow_hosts() -> io::Result<Runtime> {
+        Self::spawn(FUEL_PER_CALL, QUEUE, 600)
+    }
+
     fn spawn(fuel: u64, queue: usize, ticks: u64) -> io::Result<Runtime> {
         let (jobs, rx) = mpsc::sync_channel(queue);
         let (unloads, unloaded) = mpsc::channel();

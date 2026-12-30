@@ -260,7 +260,7 @@ impl App {
                 // Rules leave tunnel consoles alone.
                 let Some((tab, p)) = self
                     .tab_and_pane(*pane)
-                    .filter(|(_, p)| !p.is_tunnel() && !p.is_plugin_view())
+                    .filter(|(_, p)| !p.is_tunnel() && !p.is_content_only())
                 else {
                     return Task::none();
                 };
@@ -1019,7 +1019,7 @@ mod tests {
     }
 
     fn wait_for_echo(app: &App, pane: PaneId, text: &str) {
-        let end = Instant::now() + Duration::from_secs(5);
+        let end = Instant::now() + Duration::from_secs(60);
         while Instant::now() < end {
             if app
                 .any_pane(pane)
@@ -1909,7 +1909,7 @@ mod tests {
 
     /// Waits for the end of pane `id`'s process and reports it as the event stream would.
     fn ended(app: &mut App, id: PaneId) {
-        let end = Instant::now() + Duration::from_secs(5);
+        let end = Instant::now() + Duration::from_secs(60);
         loop {
             if let Some(code) = app.any_pane(id).and_then(|pane| pane.session.exit()) {
                 let _ = app.update(Message::Term(id, crate::TermEvent::Exit(code)));

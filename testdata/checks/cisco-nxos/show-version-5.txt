@@ -1,0 +1,5 @@
+Cisco Nexus Operating System (NX-OS) Software
+Software
+  BIOS:      version 3.5.0
+  system:    version 5.2(1)N1(9)
+Kernel uptime is 400 day(s), 1 hour(s), 5 minute(s), 1 second(s)

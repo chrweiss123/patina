@@ -3513,7 +3513,7 @@ checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 
 [[package]]
 name = "patina"
-version = "2.4.0"
+version = "2.6.0"
 dependencies = [
  "alacritty_terminal",
  "argon2",
@@ -3531,6 +3531,7 @@ dependencies = [
  "patina-ids",
  "patina-layout",
  "patina-link",
+ "patina-plugin-host",
  "patina-relay",
  "patina-tokens",
  "png",
@@ -3544,6 +3545,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "toml",
  "ureq",
  "wasmtime",
  "wat",
@@ -3623,7 +3625,7 @@ dependencies = [
 
 [[package]]
 name = "patina-link"
-version = "2.4.0"
+version = "2.6.0"
 dependencies = [
  "aes",
  "curve25519-dalek 5.1.1",
@@ -3672,7 +3674,7 @@ dependencies = [
 
 [[package]]
 name = "patina-relay"
-version = "2.4.0"
+version = "2.6.0"
 dependencies = [
  "aws-lc-rs",
  "futures-util",

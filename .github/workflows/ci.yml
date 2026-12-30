@@ -850,8 +850,8 @@ jobs:
         run: cargo test --locked
       - name: Build the plugins
         run: cargo build --release --locked --target wasm32-unknown-unknown
-      - name: API 6 SDK and the hello plugin (examples/plugins/api6)
-        working-directory: examples/plugins/api6
+      - name: API 7 SDK and the hello plugin (examples/plugins/api7)
+        working-directory: examples/plugins/api7
         run: |
           cargo fmt --all --check
           cargo clippy --locked --all-targets -- -D warnings
@@ -1235,19 +1235,20 @@ jobs:
       matrix:
         # Every image with each old release (`include` adds kind and files to the cells).
         # The old releases must be in the repositories (publish.sh keeps the last three plain
-        # releases): the oldest one still there, with the files of 2.1.0, and the release before
-        # this one, with the files of 2.3.0 (2.3.1 wrote the same ones); raise them
-        # with each release, once one has left the repositories.
+        # releases): the three before this one, each with the newest files a fixture has for it
+        # (2.2.0 with those of 2.1.0, 2.3.1 with those of 2.3.0, which it wrote the same, 2.4.0
+        # with those of 2.4.x); raise them with each release, once one has left the repositories.
         image: ['ubuntu:24.04', 'debian:12', 'fedora:latest', 'almalinux:9', 'archlinux:latest']
-        old: ['2.1.0', '2.3.1']
+        old: ['2.2.0', '2.3.1', '2.4.0']
         include:
           - {image: 'ubuntu:24.04', kind: apt}
           - {image: 'debian:12', kind: apt}
           - {image: 'fedora:latest', kind: dnf}
           - {image: 'almalinux:9', kind: dnf}
           - {image: 'archlinux:latest', kind: pacman}
-          - {old: '2.1.0', files: '2.1.0'}
+          - {old: '2.2.0', files: '2.1.0'}
           - {old: '2.3.1', files: '2.3.0'}
+          - {old: '2.4.0', files: '2.4.x'}
     env:
       OLD: ${{ matrix.old }}
       FILES: ${{ matrix.files }}

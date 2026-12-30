@@ -65,13 +65,24 @@ pub const DEFAULT: KdfParams = KdfParams {
 const _: () = assert!(FLOOR.m_kib >= 256 * 1024 && FLOOR.t >= 3);
 const _: () = assert!(DEFAULT.m_kib >= FLOOR.m_kib && DEFAULT.t >= FLOOR.t && DEFAULT.p == 4);
 const _: () = assert!(KEY_LEN == 32 && SALT_LEN == 32);
+// The ceiling is above what Patina writes and at most twice as high.
+const _: () = assert!(
+    CEILING.m_kib >= DEFAULT.m_kib
+        && CEILING.t >= DEFAULT.t
+        && CEILING.p >= DEFAULT.p
+        && CEILING.m_kib <= 2 * DEFAULT.m_kib
+        && CEILING.t <= 2 * DEFAULT.t
+        && CEILING.p <= 2 * DEFAULT.p
+);
 
-/// The largest values a header may ask for (a damaged or hostile header must not make
-/// Patina allocate without bound before the key is checked): 4 GiB, 16 passes, 16 lanes.
+/// The largest values a header may ask for: twice what Patina writes ([`DEFAULT`]), so a later
+/// version can raise its own by half before this has to move, and no more. A damaged or hostile
+/// header must not make Patina allocate gigabytes or compute for minutes before the key is
+/// checked: 1 GiB, 6 passes, 8 lanes (about four times the work of [`DEFAULT`]).
 pub const CEILING: KdfParams = KdfParams {
-    m_kib: 4 * 1024 * 1024,
-    t: 16,
-    p: 16,
+    m_kib: 1024 * 1024,
+    t: 6,
+    p: 8,
 };
 
 /// The parameters a vault is read and written with: the floor below which a header is
@@ -93,9 +104,7 @@ impl Policy {
         params.m_kib >= self.floor.m_kib
             && params.t >= self.floor.t
             && params.p >= self.floor.p.max(1)
-            && params.m_kib <= CEILING.m_kib
-            && params.t <= CEILING.t
-            && params.p <= CEILING.p
+            && within_ceiling(params)
             && params.m_kib >= 8 * params.p
     }
 
@@ -103,6 +112,11 @@ impl Policy {
     pub fn weaker_than_target(&self, params: KdfParams) -> bool {
         params.m_kib < self.target.m_kib || params.t < self.target.t
     }
+}
+
+/// Whether `params` ask for no more than [`CEILING`].
+pub fn within_ceiling(params: KdfParams) -> bool {
+    params.m_kib <= CEILING.m_kib && params.t <= CEILING.t && params.p <= CEILING.p
 }
 
 /// Why no key came out.
@@ -241,14 +255,17 @@ pub mod tests {
             with(256 * 1024, 2, 4),
             with(256 * 1024, 3, 0),
             with(0, 0, 0),
-            with(4 * 1024 * 1024 + 1, 3, 4),
-            with(512 * 1024, 17, 4),
-            with(512 * 1024, 3, 17),
+            with(1024 * 1024 + 1, 3, 4),
+            with(512 * 1024, 7, 4),
+            with(512 * 1024, 3, 9),
+            // What the ceiling used to allow: 4 GiB for minutes.
+            with(4 * 1024 * 1024, 16, 16),
+            with(2 * 1024 * 1024, 3, 4),
             with(u32::MAX, u32::MAX, u32::MAX),
         ] {
             assert!(!policy.acceptable(bad), "{bad:?}");
         }
-        assert!(policy.acceptable(with(4 * 1024 * 1024, 16, 16)));
+        assert!(policy.acceptable(with(1024 * 1024, 6, 8)));
         assert!(policy.acceptable(with(256 * 1024, 3, 1)));
     }
 

@@ -1,0 +1,7 @@
+time_utc,time_local,kind,where,pane,host,user,text,exit,duration_ms,in_case
+"2026-12-25T10:00:01.000Z","2026-12-25 11:00:01.000 +01","logged","1: web · [HOST-1]","[HOST-1]","[HOST-2]","[USER-1]","last -n 3","0","40","no"
+"2026-12-25T10:00:02.000Z","2026-12-25 11:00:02.000 +01","command","2: db · [HOST-3]","[HOST-3]","[HOST-4]","root","who","0","200","yes"
+"2026-12-25T10:00:05.400Z","2026-12-25 11:00:05.400 +01","command","1: web · [HOST-1]","[HOST-1]","[HOST-2]","[USER-1]","uptime","0","200","no"
+"2026-12-25T10:00:06.000Z","2026-12-25 11:00:06.000 +01","context","1: web · [HOST-1]","[HOST-1]","[HOST-5]","[USER-1]","host: [HOST-5]","","","no"
+"2026-12-25T10:00:07.000Z","2026-12-25 11:00:07.000 +01","note","1: web · [HOST-1]","[HOST-1]","[HOST-5]","[USER-1]","input at a password prompt not recorded","","","yes"
+"2026-12-25T10:00:09.000Z","2026-12-25 11:00:09.000 +01","command","1: web · [HOST-1]","[HOST-1]","[HOST-2]","[USER-1]","'=cmd|' /C calc'!A0 [x](https://example.com) ``` ""q"" ping [IP-1]","1","200","no"
