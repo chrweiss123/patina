@@ -34,6 +34,9 @@ use crate::wit::{Plugin, PluginPre};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoadError {
     TooLarge,
+    /// Compiling took longer than the limit, or another component is still being compiled.
+    CompileTooLong,
+    CompileBusy,
     /// Not a valid component, or one that does not fit the world `plugin`.
     Invalid(String),
     /// It imports something the plugin may not have.
@@ -48,6 +51,14 @@ impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             LoadError::TooLarge => write!(f, "the component is larger than {} MiB", MAX_COMPONENT >> 20),
+            LoadError::CompileTooLong => write!(
+                f,
+                "compiling the component took longer than {} seconds; the plugin is refused",
+                COMPILE_LIMIT.as_secs()
+            ),
+            LoadError::CompileBusy => f.write_str(
+                "another component is still being compiled; try again in a moment",
+            ),
             LoadError::Invalid(e) => write!(f, "the plugin cannot be loaded: {e}"),
             LoadError::Import { import, right: Some(r) } => write!(
                 f,
@@ -404,7 +415,18 @@ impl WasmGuest {
         budget: Budget,
     ) -> Result<WasmGuest, LoadError> {
         let component = check_component(engine, bytes, allowed)?;
-        let pre = prepare(engine, &component, allowed)?;
+        Self::load_compiled(engine, &component, allowed, gated, budget)
+    }
+
+    /// As [`WasmGuest::load`] for a component that [`check_component`] already compiled.
+    pub fn load_compiled(
+        engine: &Engine,
+        component: &Component,
+        allowed: &Allowed,
+        gated: Arc<Gated>,
+        budget: Budget,
+    ) -> Result<WasmGuest, LoadError> {
+        let pre = prepare(engine, component, allowed)?;
         Ok(WasmGuest {
             engine: engine.clone(),
             pre,
