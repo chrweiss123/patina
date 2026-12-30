@@ -902,19 +902,9 @@ mod tests {
     /// Runs `f` and fails when it used more than `limit` of this thread's CPU time: the work is
     /// measured, not the load of the machine the test runs on.
     fn within<R>(what: &str, limit: std::time::Duration, f: impl FnOnce() -> R) -> R {
-        fn cpu() -> std::time::Duration {
-            let mut now = libc::timespec {
-                tv_sec: 0,
-                tv_nsec: 0,
-            };
-            // SAFETY: `now` is a valid timespec for the call to fill in.
-            let status = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut now) };
-            assert_eq!(status, 0);
-            std::time::Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
-        }
-        let start = cpu();
+        let start = crate::cpu_time::CpuInstant::now();
         let out = f();
-        let took = cpu() - start;
+        let took = start.elapsed();
         assert!(took < limit, "{what} took {took:?} of CPU time");
         out
     }
