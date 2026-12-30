@@ -70,12 +70,19 @@ fn off_it_is_gone_from_palette_shortcut_and_settings_and_on_brings_it_back() {
     );
     assert!(settings_have_files(&mut app));
     let _ = app.run_user_command("files.toggle");
-    assert!(app.w.sidebar.shows(Panel::Files), "the shortcut's command opens the panel");
+    assert!(
+        app.w.sidebar.shows(Panel::Files),
+        "the shortcut's command opens the panel"
+    );
 
     let _ = app.switch_module("files", false);
     assert!(!app.modules.is_enabled("files"));
     assert!(!palette_has(&app));
-    assert_eq!(app.key_command(&key, mods, None), None, "the key reaches the program");
+    assert_eq!(
+        app.key_command(&key, mods, None),
+        None,
+        "the key reaches the program"
+    );
     assert!(!settings_have_files(&mut app));
     let result = app.run_command_with(
         &id("files.toggle"),
@@ -84,7 +91,10 @@ fn off_it_is_gone_from_palette_shortcut_and_settings_and_on_brings_it_back() {
         &crate::command_rights::CommandRights,
     );
     assert!(matches!(result, Err(RunError::Disabled(_))), "{result:?}");
-    assert!(!app.w.sidebar.shows(Panel::Files), "the open panel was closed");
+    assert!(
+        !app.w.sidebar.shows(Panel::Files),
+        "the open panel was closed"
+    );
     // A message of the panel that is still on its way does nothing.
     let _ = app.files_message(super::app::Msg::Reload);
     assert!(!app.w.files.busy);
@@ -146,7 +156,10 @@ fn the_german_texts_come_from_the_modules_own_catalogue() {
         .find(|e| e.id == "cmd:files.toggle")
         .expect("the palette entry");
     assert_eq!(entry.title, "Dateibrowser ein- oder ausblenden");
-    assert_eq!(entry.alt_title.as_deref(), Some("Show or hide the file browser"));
+    assert_eq!(
+        entry.alt_title.as_deref(),
+        Some("Show or hide the file browser")
+    );
     let _ = app.switch_module("files", false);
     assert_eq!(
         app.w.toast.as_ref().unwrap().text,

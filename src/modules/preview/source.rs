@@ -17,8 +17,8 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use super::{MAX_BYTES, MIN_BYTES};
-use crate::modules::files::browser::{self as files, Fs};
 use crate::i18n::tr;
+use crate::modules::files::browser::{self as files, Fs};
 use crate::sftp::Kind;
 
 /// Longest path accepted.

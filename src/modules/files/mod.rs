@@ -18,5 +18,20 @@ pub(super) use module::MODULE;
 /// The module's id, owner of its commands.
 pub(crate) const ID: &str = "files";
 
+/// A text of the module (`locales/<language>.ftl`) in the shown language.
+pub(crate) fn t(id: &'static str) -> &'static str {
+    crate::modules::mt(ID, id)
+}
+
+/// A text of the module with `{ $name }` arguments.
+pub(crate) fn ta(id: &str, args: &[(&str, &str)]) -> String {
+    crate::modules::mta(ID, id, args)
+}
+
+/// A text of the module that depends on a count (`{ $count }`, with the plural forms).
+pub(crate) fn tn(id: &str, count: usize) -> String {
+    crate::modules::mtn(ID, id, count)
+}
+
 #[cfg(test)]
 mod tests;

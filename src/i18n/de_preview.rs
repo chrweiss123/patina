@@ -78,7 +78,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "This YAML uses a feature that is not shown as a tree (line {line}); shown as text.",
         "Dieses YAML nutzt etwas, das nicht als Baum angezeigt wird (Zeile {line}); als Text angezeigt.",
     ),
-    ("Preview in pane", "Vorschau im Bereich"),
     ("Preview file", "Datei in der Vorschau zeigen"),
     ("Open preview…", "Vorschau öffnen …"),
     (

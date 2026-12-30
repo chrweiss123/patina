@@ -19,7 +19,6 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::i18n::{fill, tr};
 use crate::session::PaneId;
 
 /// A known coding-agent CLI.
@@ -431,8 +430,8 @@ pub fn same_folder(ran_in: Option<&Path>, now: Option<&Path>) -> bool {
 /// The text of an agent's state.
 fn state_text(state: State) -> &'static str {
     match state {
-        State::Working => tr("working"),
-        State::Waiting => tr("waiting for input"),
+        State::Working => crate::modules::agents::t("working"),
+        State::Waiting => crate::modules::agents::t("waiting-for-input"),
     }
 }
 
@@ -459,7 +458,7 @@ pub fn palette_entries(agents: &[AgentInfo], out: &mut Vec<crate::palette_entrie
             kind: Kind::Agent,
             title: format!(
                 "{} · {}",
-                fill(tr("Coding agent: {program}"), &[("program", agent.program)]),
+                crate::modules::agents::ta("coding-agent-program", &[("program", agent.program)]),
                 state_text(agent.state)
             ),
             alt_title: None,

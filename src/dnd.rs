@@ -12,8 +12,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::cleantext;
-use crate::modules::files::browser as files;
 use crate::i18n::tr;
+use crate::modules::files::browser as files;
 
 /// `path` as one shell word, or `None` when it cannot be typed: not valid UTF-8, empty, or
 /// with a control or invisible character.

@@ -29,7 +29,7 @@ use iced::{Element, Length, Subscription, Task};
 
 use super::detect::{self as agents, AgentInfo, State, Tracker};
 use crate::broadcast::Origin;
-use crate::i18n::{fill, tr};
+use crate::i18n::tr;
 use crate::notify::{self, TabMark};
 use crate::overlay::{self, BarKind};
 use crate::session::PaneId;
@@ -219,8 +219,8 @@ impl App {
         let pane = self.notice_label(id, None);
         if tell.notice {
             if let Some(key) = self.notice_window() {
-                let text = self.present_text(fill(
-                    tr("{program} waits for input in {pane}"),
+                let text = self.present_text(crate::modules::agents::ta(
+                    "program-waits-for-input-in-pane",
                     &[
                         ("program", program),
                         ("pane", &self.notice_label(id, Some(key))),
@@ -236,8 +236,8 @@ impl App {
         if tell.desktop && self.notify_rate.allow(id, now) {
             // Presentation mode: the desktop shows it on the shared screen too.
             let notification = notify::Notification {
-                summary: self.present_text(fill(
-                    tr("{program} waits for input"),
+                summary: self.present_text(crate::modules::agents::ta(
+                    "program-waits-for-input",
                     &[("program", program)],
                 )),
                 body: self.present_text(pane),
@@ -298,7 +298,10 @@ impl App {
                             tab,
                             pane,
                         )),
-                        since: fill(tr("since {duration}"), &[("duration", &since)]),
+                        since: crate::modules::agents::ta(
+                            "since-duration",
+                            &[("duration", &since)],
+                        ),
                     });
                 }
             }
@@ -338,7 +341,10 @@ impl App {
         }
         if pane.session.shell_in_front() != Some(true) {
             pane.agent.resume = None;
-            self.show_toast(tr("Another program runs in this pane; nothing was typed.").to_owned());
+            self.show_toast(
+                crate::modules::agents::t("another-program-runs-in-this-pane-nothing-was")
+                    .to_owned(),
+            );
             return Task::none();
         }
         if pane.line.uncertain() || !pane.line.line().is_empty() {
@@ -350,7 +356,7 @@ impl App {
         pane.agent.resume = None;
         if !same {
             self.show_toast(
-                tr("The shell is in another folder now; nothing was typed.").to_owned(),
+                crate::modules::agents::t("the-shell-is-in-another-folder-now-nothing").to_owned(),
             );
             return Task::none();
         }
@@ -375,7 +381,7 @@ impl App {
         };
         let buttons = vec![
             action(
-                fill(tr("Run {command}"), &[("command", command)]),
+                crate::modules::agents::ta("run-command", &[("command", command)]),
                 ButtonKind::Primary,
                 Msg::Resume {
                     pane: id,
@@ -396,8 +402,8 @@ impl App {
                 Msg::Dismiss(id),
             ),
         ];
-        let message = fill(
-            tr("{program} ran here before Patina closed. Resume it?"),
+        let message = crate::modules::agents::ta(
+            "program-ran-here-before-patina-closed-resume",
             &[("program", agent.program)],
         );
         let t = theme::tokens();
@@ -677,7 +683,7 @@ mod tests {
         assert!(app.focused().session.take_sent().is_empty());
         assert_eq!(
             toast(&app).as_deref(),
-            Some(tr("The shell is in another folder now; nothing was typed."))
+            Some(crate::modules::agents::t("the-shell-is-in-another-folder-now-nothing"))
         );
         assert!(app.focused().agent.resume.is_none());
         // An unknown folder counts as another one.

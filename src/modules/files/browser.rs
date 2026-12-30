@@ -140,7 +140,9 @@ impl Shared {
 /// `launch.command()` (host and user validated again). Only ssh hosts.
 pub fn argv(launch: &Launch, sharing: &[String]) -> Result<(String, Vec<String>), String> {
     if !launch.connect.is_ssh() {
-        return Err(tr("The file browser works with ssh hosts only.").to_owned());
+        return Err(
+            crate::modules::files::t("the-file-browser-works-with-ssh-hosts-only").to_owned(),
+        );
     }
     let (program, rest) = launch.command()?;
     let mut args: Vec<String> = sharing.to_vec();
@@ -197,11 +199,12 @@ pub fn connect(program: &str, args: &[String]) -> Result<Session, String> {
             let said = String::from_utf8_lossy(&said);
             let line = said.lines().rev().find(|line| !line.trim().is_empty());
             Err(match line {
-                Some(line) => fill(
-                    tr("No SFTP connection: {reason}"),
+                Some(line) => crate::modules::files::ta(
+                    "no-sftp-connection-reason",
                     &[("reason", &hosts::printable(line))],
                 ),
-                None => tr("No SFTP connection: the host does not offer SFTP.").to_owned(),
+                None => crate::modules::files::t("no-sftp-connection-the-host-does-not-offer")
+                    .to_owned(),
             })
         }
     }
@@ -298,7 +301,7 @@ impl Fs {
                 // shortcut: checked, then renamed (a name made in between is replaced); upgrade
                 // to renameat2(RENAME_NOREPLACE) if that ever matters on this computer.
                 if fs::symlink_metadata(&to).is_ok() {
-                    return Err(tr("That name exists already.").to_owned());
+                    return Err(crate::modules::files::t("that-name-exists-already").to_owned());
                 }
                 fs::rename(&from, &to).map_err(|err| io_text(&err))
             }
@@ -413,7 +416,9 @@ pub fn download(
     progress: &mut dyn FnMut(u64),
 ) -> Result<Copied, String> {
     if !sftp::valid_name(name) || name.chars().any(crate::cleantext::is_hidden) {
-        return Err(tr("This name cannot be used on this computer.").to_owned());
+        return Err(
+            crate::modules::files::t("this-name-cannot-be-used-on-this-computer").to_owned(),
+        );
     }
     let target = dir.join(name);
     if !replace && fs::symlink_metadata(&target).is_ok() {
@@ -424,14 +429,16 @@ pub fn download(
     let size = session
         .run(|client| client.stat(remote, true))?
         .size
-        .ok_or_else(|| tr("The host does not say how large the file is.").to_owned())?;
+        .ok_or_else(|| {
+            crate::modules::files::t("the-host-does-not-say-how-large-the-file-is").to_owned()
+        })?;
     let limit = size.saturating_add(DOWNLOAD_MARGIN);
     let (temp, mut file) = temp_file(dir, name).map_err(|err| io_text(&err))?;
     let copied = session.run(|client| client.read(remote, &mut file, limit, progress));
     let finished = copied.and_then(|(bytes, more)| {
         if more {
-            return Err(fill(
-                tr("The host sent more than the size it stated ({size}); the download was stopped."),
+            return Err(crate::modules::files::ta(
+                "the-host-sent-more-than-the-size-it-stated",
                 &[("size", &crate::evidence_list::size_text(size))],
             ));
         }
@@ -554,12 +561,12 @@ pub fn upload_until(
     stop: &AtomicBool,
 ) -> Result<Copied, String> {
     if special(local) {
-        return Err(tr("Only files can be copied.").to_owned());
+        return Err(crate::modules::files::t("only-files-can-be-copied").to_owned());
     }
     let input = open_local(local).map_err(|err| io_text(&err))?;
     let meta = input.metadata().map_err(|err| io_text(&err))?;
     if !meta.is_file() {
-        return Err(tr("Only files can be copied.").to_owned());
+        return Err(crate::modules::files::t("only-files-can-be-copied").to_owned());
     }
     let mut input = Stoppable { inner: input, stop };
     let target = join(dir, name);
@@ -570,7 +577,7 @@ pub fn upload_until(
         Ok(_) if stop.load(Ordering::Relaxed) => {
             // Created with O_EXCL by this call: nobody else's file.
             let _ = session.run(|client| client.remove(&target, false));
-            Err(tr("Cancelled: the incomplete file was removed from the host.").to_owned())
+            Err(crate::modules::files::t("cancelled-the-incomplete-file-was-removed").to_owned())
         }
         Ok(bytes) => Ok(Copied::Done(bytes)),
         // A new file was refused: is the name taken?
@@ -619,7 +626,9 @@ fn replace_remote(
             break;
         }
     }
-    let temp = free.ok_or_else(|| tr("No free name for the new copy on the host.").to_owned())?;
+    let temp = free.ok_or_else(|| {
+        crate::modules::files::t("no-free-name-for-the-new-copy-on-the-host").to_owned()
+    })?;
     let drop_temp = || {
         let _ = session.run(|client| client.remove(&temp, false));
     };
@@ -634,7 +643,9 @@ fn replace_remote(
     };
     if stop.load(Ordering::Relaxed) {
         drop_temp();
-        return Err(tr("Cancelled: the file on the host was left as it was.").to_owned());
+        return Err(
+            crate::modules::files::t("cancelled-the-file-on-the-host-was-left-as-it").to_owned(),
+        );
     }
     if let Some(mode) = old.and_then(|attrs| attrs.permissions) {
         // Without it the copy keeps 0600: stricter, never wider.
@@ -662,8 +673,8 @@ fn replace_remote(
         .run(|client| client.rename(&temp, &target))
         .map(|()| Copied::Done(bytes))
         .map_err(|error| {
-            fill(
-                tr("The old file was removed, but the new copy could not take its name ({error}); it is on the host as {file}."),
+            crate::modules::files::ta(
+                "the-old-file-was-removed-but-the-new-copy",
                 &[("error", &error), ("file", &temp)],
             )
         })
@@ -714,10 +725,12 @@ pub fn cd_command(path: &str) -> Option<String> {
 /// characters.
 pub fn new_name_problem(name: &str) -> Option<&'static str> {
     if name.trim().is_empty() {
-        return Some(tr("Type a name."));
+        return Some(crate::modules::files::t("type-a-name"));
     }
     if !sftp::valid_name(name) || name.chars().any(crate::cleantext::is_hidden) {
-        return Some(tr("A name cannot contain a slash or control characters."));
+        return Some(crate::modules::files::t(
+            "a-name-cannot-contain-a-slash-or-control",
+        ));
     }
     None
 }

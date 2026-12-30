@@ -27,10 +27,12 @@ use iced::{Element, Length, Task};
 
 use crate::connection::Launch;
 use crate::evidence_list::size_text;
-use crate::modules::files::browser::{self as files, Copied, Fs, Kind, Listing, Preview, Session, Shared};
 use crate::hosts;
-use crate::i18n::{count_text, fill, tr};
+use crate::i18n::{fill, tr};
 use crate::icons::Glyph;
+use crate::modules::files::browser::{
+    self as files, Copied, Fs, Kind, Listing, Preview, Session, Shared,
+};
 use crate::overlay;
 use crate::sidebar::{self, Content};
 use crate::sshmux::Decision;
@@ -707,7 +709,9 @@ impl App {
     fn files_copy(&mut self, copy: Copy, replace: bool, total: Option<u64>) -> Task<Message> {
         let state = &mut self.w.files;
         if state.transfer.is_some() {
-            self.show_toast(tr("A copy is under way; wait for it to end.").to_owned());
+            self.show_toast(
+                crate::modules::files::t("a-copy-is-under-way-wait-for-it-to-end").to_owned(),
+            );
             return Task::none();
         }
         // The host of the copy may have been left for another one meanwhile.
@@ -717,12 +721,18 @@ impl App {
             .filter(|remote| same_host(&remote.launch, copy.host()))
             .map(|remote| remote.session.clone())
         else {
-            state.error = Some(tr("The host of this copy is no longer connected.").to_owned());
+            state.error = Some(
+                crate::modules::files::t("the-host-of-this-copy-is-no-longer-connected").to_owned(),
+            );
             return Task::none();
         };
         let label = match &copy {
-            Copy::Down { name, .. } => fill(tr("Downloading {name}…"), &[("name", &shown(name))]),
-            Copy::Up { name, .. } => fill(tr("Uploading {name}…"), &[("name", &shown(name))]),
+            Copy::Down { name, .. } => {
+                crate::modules::files::ta("downloading-name", &[("name", &shown(name))])
+            }
+            Copy::Up { name, .. } => {
+                crate::modules::files::ta("uploading-name", &[("name", &shown(name))])
+            }
         };
         state.transfer = Some(Transfer {
             label,
@@ -786,7 +796,7 @@ impl App {
         }
         let Some(remote) = &state.remote else {
             self.show_toast(
-                tr("Open a host first: uploads go to the folder opened there last.").to_owned(),
+                crate::modules::files::t("open-a-host-first-uploads-go-to-the-folder").to_owned(),
             );
             return Task::none();
         };
@@ -816,7 +826,9 @@ impl App {
             return Task::none();
         }
         let Some(command) = files::cd_command(&path) else {
-            self.show_toast(tr("This path has control characters; it is not typed.").to_owned());
+            self.show_toast(
+                crate::modules::files::t("this-path-has-control-characters-it-is-not").to_owned(),
+            );
             return Task::none();
         };
         self.w.sidebar.focused = false;
@@ -1070,17 +1082,17 @@ impl App {
                 title: tr("Files").to_owned(),
                 buttons,
                 body: places_body(state),
-                hint: tr("↑↓ choose · Enter open · Esc terminal").to_owned(),
+                hint: crate::modules::files::t("choose-enter-open-esc-terminal").to_owned(),
             };
         };
         buttons.push(sidebar::header_button(
             Glyph::List,
-            tr("All places"),
+            crate::modules::files::t("all-places"),
             panel_message(Msg::Places),
         ));
         buttons.push(sidebar::header_button(
             Glyph::ArrowUp,
-            tr("Folder above"),
+            crate::modules::files::t("folder-above"),
             panel_message(Msg::Up),
         ));
         buttons.push(sidebar::header_button(
@@ -1099,8 +1111,8 @@ impl App {
         }
         if let Some(transfer) = &state.transfer {
             let done = match transfer.total {
-                Some(total) if total > 0 => fill(
-                    tr("{done} of {total}"),
+                Some(total) if total > 0 => crate::modules::files::ta(
+                    "done-of-total",
                     &[
                         ("done", &size_text(transfer.done)),
                         ("total", &size_text(total)),
@@ -1123,22 +1135,23 @@ impl App {
         if state.busy && state.listing.entries.is_empty() {
             rows.push(overlay::hint(tr("Reading…")));
         } else if state.listing.entries.is_empty() && state.error.is_none() {
-            rows.push(overlay::hint(tr("This folder is empty.")));
+            rows.push(overlay::hint(crate::modules::files::t(
+                "this-folder-is-empty",
+            )));
         }
         for (index, entry) in state.listing.entries.iter().enumerate() {
             rows.push(entry_row(index, entry, index == state.selected));
         }
         if state.listing.more {
-            rows.push(overlay::hint(fill(
-                tr("Only the first {count} entries are listed."),
+            rows.push(overlay::hint(crate::modules::files::ta(
+                "only-the-first-count-entries-are-listed",
                 &[("count", &crate::sftp::MAX_LISTING.to_string())],
             )));
         }
         if state.listing.skipped > 0 {
-            rows.push(overlay::hint(count_text(
+            rows.push(overlay::hint(crate::modules::files::tn(
+                "count-entries-with-unusable-names-are-not",
                 state.listing.skipped,
-                "1 entry with an unusable name is not shown.",
-                "{count} entries with unusable names are not shown.",
             )));
         }
         let list = scrollable(column(rows).spacing(dim::space_xs()))
@@ -1156,8 +1169,7 @@ impl App {
             },
             buttons,
             body: body.into(),
-            hint: tr("Enter open · ⌫ up · D download · U upload · C cd · F2 rename · Del delete")
-                .to_owned(),
+            hint: crate::modules::files::t("enter-open-up-d-download-u-upload-c-cd-f2").to_owned(),
         }
     }
 
@@ -1169,14 +1181,17 @@ impl App {
         let action = |label: &'static str, message: Msg| {
             overlay::compact_action(label, ButtonKind::Secondary, Some(panel_message(message)))
         };
-        buttons.push(action(tr("cd here"), Msg::CdHere));
+        buttons.push(action(crate::modules::files::t("cd-here"), Msg::CdHere));
         let remote = at.launch.is_some();
         let target = if remote {
             if entry.is_some_and(|entry| matches!(entry.kind, Kind::File | Kind::Link)) {
-                buttons.push(action(tr("Download"), Msg::Download(index)));
+                buttons.push(action(
+                    crate::modules::files::t("download"),
+                    Msg::Download(index),
+                ));
             }
-            fill(
-                tr("Downloads go to {folder}"),
+            crate::modules::files::ta(
+                "downloads-go-to-folder",
                 &[(
                     "folder",
                     &shown(&self.files_download_dir().display().to_string()),
@@ -1188,22 +1203,28 @@ impl App {
                     if entry.is_some_and(|entry| entry.kind == Kind::File) {
                         buttons.push(action(tr("Upload"), Msg::Upload(index)));
                     }
-                    fill(
-                        tr("Uploads go to {host}:{folder}"),
+                    crate::modules::files::ta(
+                        "uploads-go-to-host-folder",
                         &[
                             ("host", &hosts::printable(&remote.launch.title())),
                             ("folder", &shown(&remote.dir)),
                         ],
                     )
                 }
-                None => tr("Open a host to upload to it.").to_owned(),
+                None => crate::modules::files::t("open-a-host-to-upload-to-it").to_owned(),
             }
         };
         if entry.is_some_and(|entry| entry.kind == Kind::File) && self.preview_enabled() {
-            buttons.push(action(tr("Preview in pane"), Msg::PreviewInPane(index)));
+            buttons.push(action(
+                crate::modules::files::t("preview-in-pane"),
+                Msg::PreviewInPane(index),
+            ));
         }
         if entry.is_some() {
-            buttons.push(action(tr("Rename"), Msg::Rename(index)));
+            buttons.push(action(
+                crate::modules::files::t("rename"),
+                Msg::Rename(index),
+            ));
             buttons.push(action(tr("Delete"), Msg::Delete(index)));
         }
         column![
@@ -1241,8 +1262,8 @@ fn places_body(state: &State) -> Element<'_, Message> {
         rows.push(place_row(index, label, index == state.selected));
     }
     if state.places.is_empty() {
-        rows.push(overlay::hint(tr(
-            "The hosts of open ssh panes are listed here too.",
+        rows.push(overlay::hint(crate::modules::files::t(
+            "the-hosts-of-open-ssh-panes-are-listed-here",
         )));
     }
     scrollable(column(rows).spacing(dim::space_xs()))
@@ -1298,29 +1319,32 @@ fn ask_box<'a>(ask: &'a Ask, at: &'a At) -> Element<'a, Message> {
     };
     let (question, yes) = match ask {
         Ask::Delete { name, kind } => {
-            let mut question = fill(
-                tr("Delete “{name}” on {place}? This cannot be undone."),
+            let mut question = crate::modules::files::ta(
+                "delete-name-on-place-this-cannot-be-undone",
                 &[("name", &shown(name)), ("place", &place)],
             );
             if *kind == Kind::Dir {
-                question = format!("{question} {}", tr("Only an empty folder can be deleted."));
+                question = format!(
+                    "{question} {}",
+                    crate::modules::files::t("only-an-empty-folder-can-be-deleted")
+                );
             }
             (question, tr("Delete"))
         }
         Ask::Rename { name, new } => (
-            fill(
-                tr("Rename “{name}” to “{new}” on {place}?"),
+            crate::modules::files::ta(
+                "rename-name-to-new-on-place",
                 &[
                     ("name", &shown(name)),
                     ("new", &shown(new)),
                     ("place", &place),
                 ],
             ),
-            tr("Rename"),
+            crate::modules::files::t("rename"),
         ),
         Ask::Replace(copy) => (
-            fill(
-                tr("“{name}” exists already there. Replace it?"),
+            crate::modules::files::ta(
+                "name-exists-already-there-replace-it",
                 &[("name", &shown(copy.name()))],
             ),
             tr("Replace"),
@@ -1342,9 +1366,11 @@ fn ask_box<'a>(ask: &'a Ask, at: &'a At) -> Element<'a, Message> {
                 ),
             ]
             .spacing(dim::space_s()),
-            text(tr("Ctrl+Enter confirms · Enter or Esc cancels"))
-                .size(dim::font_small())
-                .color(theme::tokens().text_tertiary),
+            text(crate::modules::files::t(
+                "ctrl-enter-confirms-enter-or-esc-cancels"
+            ))
+            .size(dim::font_small())
+            .color(theme::tokens().text_tertiary),
         ]
         .spacing(dim::space_s()),
     )
@@ -1363,8 +1389,8 @@ fn rename_box<'a>(name: &'a str, typed: &'a str) -> Element<'a, Message> {
         .width(Length::Fill)
         .style(overlay::input_style(dim::radius_button()));
     column![
-        text(fill(
-            tr("New name for “{name}”:"),
+        text(crate::modules::files::ta(
+            "new-name-for-name",
             &[("name", &shown(name))]
         ))
         .size(dim::font_small()),
@@ -1399,7 +1425,9 @@ fn preview_box(shown_preview: &Shown) -> Element<'_, Message> {
             }
             column.into()
         }
-        (Preview::TooLarge, _) => overlay::hint(tr("Too large for a preview.")),
+        (Preview::TooLarge, _) => {
+            overlay::hint(crate::modules::files::t("too-large-for-a-preview"))
+        }
         _ => overlay::hint(tr("No preview for this kind of file.")),
     };
     let header = row![

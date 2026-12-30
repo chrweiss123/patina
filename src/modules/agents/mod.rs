@@ -16,5 +16,15 @@ pub(super) use module::MODULE;
 /// The module's id.
 pub(crate) const ID: &str = "agents";
 
+/// A text of the module (`locales/<language>.ftl`) in the shown language.
+pub(crate) fn t(id: &'static str) -> &'static str {
+    crate::modules::mt(ID, id)
+}
+
+/// A text of the module with `{ $name }` arguments.
+pub(crate) fn ta(id: &str, args: &[(&str, &str)]) -> String {
+    crate::modules::mta(ID, id, args)
+}
+
 #[cfg(test)]
 mod tests;
