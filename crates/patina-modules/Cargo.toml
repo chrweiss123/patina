@@ -17,5 +17,8 @@ patina-settings = { path = "../patina-settings" }
 patina-rights = { path = "../patina-rights" }
 serde = { version = "1", features = ["derive"] }
 
+[dev-dependencies]
+patina-when = { path = "../patina-when" }
+
 [lints]
 workspace = true

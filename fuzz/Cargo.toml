@@ -67,6 +67,9 @@ chacha20 = { version = "0.9.1", default-features = false, features = ["zeroize"]
 # The vault of Patina Secrets (secrets/), which the configuration and the masking refer to.
 chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
 quick-xml = { version = "0.41.0", default-features = false }
+# The pure 3.0 crates, used as normal dependencies (their parsers have targets here).
+patina-when = { path = "../crates/patina-when" }
+patina-docks = { path = "../crates/patina-docks" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
@@ -567,6 +570,27 @@ bench = false
 [[bin]]
 name = "vault"
 path = "fuzz_targets/vault.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "when_expr"
+path = "fuzz_targets/when_expr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mark_pattern"
+path = "fuzz_targets/mark_pattern.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bar_layout"
+path = "fuzz_targets/bar_layout.rs"
 test = false
 doc = false
 bench = false

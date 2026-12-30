@@ -111,6 +111,7 @@
 - [Protocol of remote access](protocol.md)
 - [Building from source](building.md)
 - [Architecture of 3.0](architecture-3.md)
+- [Modules and dock points](modules.md)
 
 # Help
 
