@@ -6,7 +6,7 @@ stable (`tests/seeds.rs`, job "Fuzz targets over their seeds" in
 `.github/workflows/checks.yml`). The full CI (`.github/workflows/ci.yml`, four shard jobs)
 fuzzes each about two minutes, the nightly run (`nightly.yml`) fifteen minutes.
 
-Targets (65):
+Targets (70):
 
 - `terminal`: Program output through the PTY tap, the keyboard-mode stack guard and the OSC 133 scanner into the terminal (OSC 52 off, kitty keyboard modes on; the only bytes added are the pops right after a push past the limit), with images (kitty graphics, Sixel) placed on the grid, then titles, colour and size answers, command blocks, OSC 8 links, plain URLs and the prompt's `user@host` as the GUI handles them
 - `blocks`: Command blocks from OSC 133 marks and from guesses without marks, on a small terminal that scrolls, is resized and cleared (steps as bytes `0xF0..=0xFB`, see `src/blocks_marks.rs`): the blocks stay ordered and consistent, what is drawn, the header and the jumps stay in the viewport and on the right blocks, the texts keep their caps, and the scanner finds the same marks however the stream is cut
@@ -110,6 +110,8 @@ that quiet (it also hides the panic message: run the crash input again without i
 are not committed (see `.gitignore`). `Cargo.lock` here is Patina's plus the fuzzing
 crates; CI starts from `../Cargo.lock` every time, so the fuzzed code uses the same
 versions as the program.
+- `settings_file`: the settings file of 3.0 over a schema with every kind (`crates/patina-settings`); reading never fails and stays within its limits, secrets are never read, what is written reads back without problems and writes the same text
+- `ssh_config`: the text of an ssh configuration (`crates/patina-inventory`); every host passes the checks that keep it safe as an ssh argument, keys are unique valid ids, limits hold, quick connect and glob matching answer for the file's own words
 
 ## When a target finds a crash
 

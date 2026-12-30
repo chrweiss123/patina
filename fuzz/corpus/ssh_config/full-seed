@@ -1,0 +1,17 @@
+# patina: tags prod,Linux group dc1
+Host web1 web2
+  HostName %h.example.org
+  User admin
+  Port 2222
+  ProxyJump j@bastion:22,[::1]
+
+Host app-* !app-test *.corp
+  User deploy
+
+# patina: tags=db groups=main,backup
+Host db
+  HostName fe80::1%eth0
+Match host x
+  Include no.conf
+Host *
+Include conf.d/*.conf /etc/ssh/x ~/y

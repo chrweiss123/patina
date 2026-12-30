@@ -1,0 +1,12 @@
+[a]
+flag = false
+size = 20
+scale = 2.5
+name = "multi\nline \u00e4 \"q\""
+mode = "y"
+list = [[1, 2], [3],
+  [] , # comment
+]
+color = "#FFaa00"
+chord = "Shift+Ctrl+T"
+path = "~/a b"

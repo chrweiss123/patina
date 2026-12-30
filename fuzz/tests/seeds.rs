@@ -470,3 +470,13 @@ fn bar_layout() {
 fn fluent_text() {
     run("fluent_text", patina_fuzz::fluent_text);
 }
+
+#[test]
+fn settings_file() {
+    run("settings_file", patina_fuzz::settings_file);
+}
+
+#[test]
+fn ssh_config() {
+    run("ssh_config", patina_fuzz::ssh_config);
+}

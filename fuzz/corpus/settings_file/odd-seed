@@ -1,0 +1,9 @@
+﻿# c
+a.flag = true
+[b]
+custom = [1, 2.5, "x", [true, [false]]]
+[[t]]
+x = {a=1}
+y = """m"""
+z = inf
+"q" = 1
