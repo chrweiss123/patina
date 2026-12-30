@@ -233,7 +233,7 @@ mod tests {
 
     #[test]
     fn the_fixtures_of_both_files_are_read() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/formats/1.0.0");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/formats/pinned");
         let text = std::fs::read_to_string(dir.join(MARKER)).unwrap();
         assert_eq!(
             parse_marker(&text),
