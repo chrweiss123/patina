@@ -1345,7 +1345,7 @@ mod tests {
     use crate::tunnels::file as tunnel_file;
     use crate::{test_env, Message};
 
-    const EXAMPLE: &str = include_str!("../fuzz/corpus/tunnels_toml/basic-seed");
+    const EXAMPLE: &str = include_str!("../../../fuzz/corpus/tunnels_toml/basic-seed");
 
     #[test]
     fn the_file_is_read_at_start_saved_after_a_change_and_reloaded_after_a_hand_edit() {

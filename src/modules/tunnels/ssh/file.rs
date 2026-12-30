@@ -401,7 +401,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     /// The example of the documentation (also the fuzz seed).
-    const EXAMPLE: &str = include_str!("../../fuzz/corpus/tunnels_toml/basic-seed");
+    const EXAMPLE: &str = include_str!("../../../../fuzz/corpus/tunnels_toml/basic-seed");
 
     fn mode(path: &Path) -> u32 {
         std::fs::metadata(path).unwrap().permissions().mode() & 0o777

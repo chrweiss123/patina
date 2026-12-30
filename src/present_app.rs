@@ -606,18 +606,27 @@ mod tests {
             ("plugin_app/file.rs", include_str!("plugin_app/file.rs")),
             ("password_app.rs", include_str!("password_app.rs")),
             ("serial_app.rs", include_str!("serial_app.rs")),
-            ("vpn_app.rs", include_str!("vpn_app.rs")),
-            ("remote/share/app.rs", include_str!("remote/share/app.rs")),
-            ("settings_vpn.rs", include_str!("settings_vpn.rs")),
+            (
+                "modules/tunnels/vpn_app.rs",
+                include_str!("modules/tunnels/vpn_app.rs"),
+            ),
+            (
+                "modules/relay/share/app.rs",
+                include_str!("modules/relay/share/app.rs"),
+            ),
+            (
+                "modules/tunnels/vpn_page.rs",
+                include_str!("modules/tunnels/vpn_page.rs"),
+            ),
             ("library_app.rs", include_str!("library_app.rs")),
             ("settings_library.rs", include_str!("settings_library.rs")),
             (
-                "remote/devices/app.rs",
-                include_str!("remote/devices/app.rs"),
+                "modules/relay/devices/app.rs",
+                include_str!("modules/relay/devices/app.rs"),
             ),
             (
-                "remote/devices/page.rs",
-                include_str!("remote/devices/page.rs"),
+                "modules/relay/devices/page.rs",
+                include_str!("modules/relay/devices/page.rs"),
             ),
             (
                 "plugin_display_app.rs",

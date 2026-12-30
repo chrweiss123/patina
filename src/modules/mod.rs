@@ -34,13 +34,13 @@ mod filler;
 pub(crate) mod page;
 pub(crate) mod presentation;
 pub(crate) mod preview;
-mod relay;
+pub(crate) mod relay;
 mod secrets;
 mod soc;
 pub mod store;
 mod switch;
 mod text;
-mod tunnels;
+pub(crate) mod tunnels;
 
 pub use app::ModulesApp;
 #[allow(
