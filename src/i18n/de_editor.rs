@@ -60,7 +60,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The system policy switched the input history off.",
         "Die Systemrichtlinie hat den Eingabeverlauf ausgeschaltet.",
     ),
-    ("Only for this session", "Nur für diese Sitzung"),
     // The field and its states
     (
         "Command – Enter sends, Shift+Enter new line",

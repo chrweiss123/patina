@@ -517,7 +517,7 @@ fn every_2x_plugin_right_maps_to_rights_that_exist() {
         }
     }
     let olds: std::collections::BTreeSet<_> = V2_PLUGIN_RIGHTS.iter().map(|(o, _)| *o).collect();
-    assert_eq!(olds.len(), 24);
+    assert_eq!(olds.len(), 25);
     // The dock points of the page each have a right.
     for id in [
         "dock.sidebar",

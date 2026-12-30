@@ -3537,6 +3537,7 @@ dependencies = [
  "patina-modules",
  "patina-plugin-host",
  "patina-relay",
+ "patina-rights",
  "patina-settings",
  "patina-tokens",
  "patina-when",

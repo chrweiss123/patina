@@ -105,7 +105,7 @@ Patina writes it again.
 
 ## System policy
 
-The `[remote]` table of the [system policy](policy.md#remote-access) can switch remote access
+The `[remote]` table of the [system policy](policy.md#from-the-2x-keys-to-rules) can switch remote access
 off, preset relays for every user (each user still needs an invitation for them), allow or
 forbid relays and forbid the direct path.
 

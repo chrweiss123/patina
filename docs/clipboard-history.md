@@ -35,4 +35,4 @@ end of Patina). Plugins cannot read it. What the desktop's own clipboard tool do
 is up to the desktop.
 
 The system policy can turn the history off: `[clipboard] history = false`, see
-[System policy](policy.md#clipboard-history).
+[System policy](policy.md#from-the-2x-keys-to-rules).

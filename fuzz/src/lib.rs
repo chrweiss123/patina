@@ -142,6 +142,9 @@ mod patina {
     pub mod profiles;
     pub mod progress;
     pub mod recorder;
+    pub mod rights_app;
+    pub mod rights_store;
+    pub mod rights_titles;
     pub mod remote {
         pub mod devices {
             pub mod access;
@@ -227,6 +230,7 @@ mod patina {
     pub mod settings_plugins;
     pub mod settings_policy;
     pub mod settings_profiles;
+    pub mod settings_rights;
     pub mod settings_rules;
     pub mod settings_search;
     pub mod settings_secrets;
@@ -338,8 +342,8 @@ pub use editor_input::editor_input;
 pub use evidence_files::{evidence_log, redact};
 pub use export::export_file;
 pub use files::{
-    config_toml, hosts_toml, layouts_toml, policy_toml, run_marker, session_json, snippets_toml,
-    theme_file,
+    config_toml, hosts_toml, layouts_toml, policy_toml, rights_toml, run_marker, session_json,
+    snippets_toml, theme_file,
 };
 pub use images::{kitty_graphics, sixel};
 pub use input::{chord, host_list, instance_request, link_guard, prompt, text_tools};

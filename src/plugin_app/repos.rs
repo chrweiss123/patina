@@ -1024,9 +1024,7 @@ mod tests {
         fetch(&mut app);
         let fetched = seen(&net).len();
         // No user repositories: "Check" asks nobody, the user's repository is blocked.
-        let mut policy = crate::policy::Policy::unrestricted();
-        policy.repos.user_repos = false;
-        crate::policy::set_policy_for_test(policy);
+        crate::policy::set_policy_for_test(crate::policy::Policy::denying(&["plugin.repo.add"]));
         let job = app
             .repo_probe_job("https://plugins.example.com/new/", None)
             .unwrap();
@@ -1042,9 +1040,7 @@ mod tests {
             "a blocked repository is not asked"
         );
         // No repositories at all: nothing starts.
-        let mut policy = crate::policy::Policy::unrestricted();
-        policy.repos.enabled = false;
-        crate::policy::set_policy_for_test(policy);
+        crate::policy::set_policy_for_test(crate::policy::Policy::denying(&["plugin.repo.*"]));
         assert!(app.repo_fetch_job(false).is_none());
         assert!(snapshot(&app).plugins.is_empty());
         crate::policy::set_policy_for_test(crate::policy::Policy::unrestricted());
@@ -1108,7 +1104,7 @@ mod tests {
         use crate::plugin::install::{self, Origin};
         use crate::plugin::{fixtures, Right};
         use crate::plugin_app::Msg;
-        use crate::policy::{self, Policy, TrustPolicy};
+        use crate::policy::{self, Policy};
         use crate::repo_client::test_repo;
         use crate::settings_plugins::Request;
         use crate::{App, Message};
@@ -1189,13 +1185,7 @@ mod tests {
             );
             fetch(&mut app);
             let _ = app.plugin_request(Request::SetRepoTrusted("team".into(), true));
-            policy::set_policy_for_test(Policy {
-                trust: TrustPolicy {
-                    sources: false,
-                    ..TrustPolicy::unrestricted()
-                },
-                ..Policy::unrestricted()
-            });
+            policy::set_policy_for_test(Policy::denying(&["plugin.trust.*"]));
             review_update(&mut app, &data);
             assert!(
                 app.plugins.review.is_some(),
@@ -1210,13 +1200,9 @@ mod tests {
             });
             assert!(app.plugins.repos.file.trusted.keys.is_empty());
             // Limited to another repository: not trusted either.
-            policy::set_policy_for_test(Policy {
-                trust: TrustPolicy {
-                    repos: Some(vec!["https://other.example/".into()]),
-                    ..TrustPolicy::unrestricted()
-                },
-                ..Policy::unrestricted()
-            });
+            policy::set_policy_for_test(Policy::rules(
+                "only = [\"plugin.trust.repo=https://other.example/\"]",
+            ));
             review_update(&mut app, &data);
             assert!(app.plugins.review.is_some());
             policy::set_policy_for_test(Policy::unrestricted());

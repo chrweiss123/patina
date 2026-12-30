@@ -201,7 +201,7 @@ impl App {
     pub(crate) fn sharing_decision(&self, launch: &Launch) -> Decision {
         let hosts = &self.settings.hosts;
         let inputs = sshmux::Inputs {
-            allowed: crate::policy::current().connection_sharing_allowed(),
+            allowed: crate::rights_app::would_allow("ssh.share", None),
             enabled: hosts.share_connections,
             except: &hosts.share_except,
             keep_seconds: hosts.share_keep_seconds,
@@ -508,7 +508,7 @@ impl App {
     /// configuration or cannot share here; `None` when it shares or the policy forbids it (the
     /// page says so itself).
     pub(crate) fn sharing_note(&self) -> Option<String> {
-        if !crate::policy::current().connection_sharing_allowed() {
+        if !crate::rights_app::would_allow("ssh.share", None) {
             return None;
         }
         let reason = match self.mux.sharing() {
@@ -787,10 +787,7 @@ exec sleep 600
     fn policy_setting_exceptions_and_tsh_keep_their_own_connection() {
         let setup = Setup::new(&[]);
         let mut app = setup.app();
-        policy::set_policy_for_test(Policy {
-            connection_sharing: false,
-            ..Policy::unrestricted()
-        });
+        policy::set_policy_for_test(Policy::denying(&["ssh.share"]));
         let id = open(&mut app, "web01", None);
         assert_eq!(last_started(&app), ["--", "web01"]);
         assert!(!app.any_pane(id).unwrap().shared);
@@ -1198,10 +1195,7 @@ exec sleep 600
         );
         fs::set_permissions(&setup.runtime.0, fs::Permissions::from_mode(0o700)).unwrap();
         // The policy's own hint is on the page instead.
-        policy::set_policy_for_test(Policy {
-            connection_sharing: false,
-            ..Policy::unrestricted()
-        });
+        policy::set_policy_for_test(Policy::denying(&["ssh.share"]));
         let setup = Setup::new(&[("config", "ControlPath none\n")]);
         assert_eq!(setup.app().sharing_note(), None);
         policy::set_policy_for_test(Policy::unrestricted());

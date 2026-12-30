@@ -343,7 +343,7 @@ fn list_section(state: &State) -> Element<'_, Message> {
     for provider in &data.config.providers {
         let allowed = crate::ai::provider::check_url(&provider.url).is_ok_and(|endpoint| {
             let port = crate::ai::levels::port_of(&endpoint.base, endpoint.secure);
-            data.levels.policy.provider_allowed(&endpoint.host, port)
+            crate::rights_app::ai_provider_allowed(&endpoint.host, port)
         });
         let badge = if !allowed {
             Some(tr("not allowed by the system policy"))

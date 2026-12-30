@@ -203,8 +203,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Watch only", "Nur zuschauen"),
     ("Allow", "Erlauben"),
     // Policy
-    ("Highest trust level of paired devices", "Höchste Vertrauensstufe gekoppelter Geräte"),
-    ("No device is let in", "Kein Gerät wird hereingelassen"),
     ("Longest guest access", "Längster Gastzugang"),
     ("No guests", "Keine Gäste"),
     ("{minutes} min", "{minutes} Min."),

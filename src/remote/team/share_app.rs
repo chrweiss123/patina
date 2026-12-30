@@ -251,7 +251,7 @@ impl App {
 
     /// Starts a sharing job for `relay` (unless one of its jobs runs).
     fn relay_library_start(&mut self, name: String, op: Op) -> Task<Message> {
-        let rules = crate::policy::current().remote.clone();
+        let rules = crate::remote::paths::policy::RemoteRules::current();
         let Some(relay) = rules
             .effective(&self.remote_paths.paths.relays)
             .into_iter()
@@ -337,8 +337,7 @@ impl App {
 
     /// The "Relay library" sections show the relays as they are now.
     pub(crate) fn relay_library_refresh(&mut self) {
-        let relays = crate::policy::current()
-            .remote
+        let relays = crate::remote::paths::policy::RemoteRules::current()
             .effective(&self.remote_paths.paths.relays);
         let names: Vec<String> = relays.iter().map(|r| r.name.clone()).collect();
         self.library

@@ -50,6 +50,7 @@ for writing plugins.
 - [Connection types](connection-types.md): mosh and telnet (with its warning), per host or typed in the picker
 - [Serial consoles](serial-console.md): USB serial adapters and serial ports in a pane, without extra programs
 - [File browser](file-browser.md): local folders and ssh hosts over SFTP, preview, download, upload
+- [File preview](file-preview.md): Markdown, JSON, YAML, CSV, logs and PNG in a read-only pane, local or over ssh
 - [Drag and drop](drag-and-drop.md): a dropped file types its path into a local pane or uploads to an ssh host
 
 ## Broadcast
@@ -101,7 +102,6 @@ for writing plugins.
 ## Plugins
 
 - [Plugins](plugins.md): rights, network, tokens, channels, settings, installing, plugin repositories
-- [Plugin API 6: the WIT interface](plugins-6-wit.md): the world, rights and limits of WebAssembly component plugins
 - [Plugin API 7: Lua scripts](plugins-7-lua.md): the same plugin API as a few Lua files, the sandbox and its limits
 - [Plugin API 7: the WIT interface](plugins-7-wit.md): the world, rights and limits of WebAssembly component plugins
 - [Plugin sidebars](plugin-sidebars.md): lists, tables and editors of plugins in the sidebar (plugin API 3)

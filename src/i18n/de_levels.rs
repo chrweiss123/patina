@@ -115,7 +115,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     // The policy's summary
     ("Always on", "Immer an"),
-    ("AI providers", "KI-Anbieter"),
     ("AI classification levels", "KI-Einstufungen"),
     ("AI level names", "Namen der KI-Stufen"),
     ("AI redaction", "KI-Schwärzen"),

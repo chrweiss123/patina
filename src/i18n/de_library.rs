@@ -6,7 +6,6 @@
 pub const ENTRIES: &[(&str, &str)] = &[
     // Names and kinds
     ("Team library", "Team-Bibliothek"),
-    ("Team libraries", "Team-Bibliotheken"),
     ("Library: {name}", "Bibliothek: {name}"),
     ("Rule", "Regel"),
     ("Plugin data", "Plugin-Daten"),
@@ -34,8 +33,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "The system policy does not allow this library.",
         "Die Systemrichtlinie erlaubt diese Bibliothek nicht.",
     ),
-    ("Any library", "Jede Bibliothek"),
-    ("Library URLs", "Bibliotheks-URLs"),
     // git
     (
         "git is not installed (it is needed for team libraries).",

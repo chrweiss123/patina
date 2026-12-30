@@ -101,6 +101,7 @@ mod de_relay_share;
 mod de_relay_team;
 mod de_relay_trust;
 mod de_remote_shells;
+mod de_rights;
 mod de_rule_editor;
 mod de_rules;
 mod de_runbooks;
@@ -146,6 +147,7 @@ const TABLES: [&[(&str, &str)]; 126] = [
     de_ai::ENTRIES,
     de_ai_markdown::ENTRIES,
     de_agent_rights::ENTRIES,
+    de_rights::ENTRIES,
     de_docs::ENTRIES,
     de_confluence::ENTRIES,
     de_levels::ENTRIES,

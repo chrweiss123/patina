@@ -1,0 +1,19 @@
+version = 1
+
+[[grant]]
+who = "plugin:alarm-list"
+right = "net.fetch"
+resource = "api.example.com:443"
+level = "allow"
+
+[[grant]]
+who = "kind:script"
+right = "secrets.read"
+resource = "db"
+level = "deny"
+
+[[grant]]
+who = "ai:agent"
+right = "ai.agent.autonomous"
+level = "allow"
+until = 1800000000

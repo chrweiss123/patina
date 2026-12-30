@@ -11,45 +11,63 @@
 #
 # Check the file after every change:   patina --check-policy
 #
-# If Patina cannot read the file or understand a line, it uses its strictest settings
-# (no plugins, no automatic rules, no rules from plugins, no update checks) until the file
-# is fixed. A value it does not understand makes that one setting as strict as possible.
-# Settings it does not know (from a newer Patina) are ignored.
+# The format is the one of Patina 3.0 and has no connection to the 2.x format: a file
+# without "version = 3" (and every 2.x file) is not used, Patina takes its strictest
+# settings instead. If Patina cannot read the file or one of its rules, it also uses its
+# strictest settings until the file is fixed. A value of a setting it does not understand
+# makes that one setting as strict as possible. Settings it does not know (from a newer
+# Patina) are ignored.
 #
-# The policy can only take things away, never switch anything on.
-# As it stands, this file shows the defaults and changes nothing.
+# The policy can only take things away, never switch anything on. It applies to every
+# subject (the user, plugins, Lua scripts, the AI, scripts that read secrets, relay roles):
+# the strictest rule wins. As it stands, this file shows the defaults and changes nothing.
 
-version = 1
+version = 3
 
+# ---- Rights ----
+# Every thing Patina can do is a right with an id like "tunnel.start" (see policy.md for
+# the list). A rule names a right, or a group: "tunnel.*" is every right below "tunnel",
+# "*" is all rights. Each key below may be given once.
+[rights]
+# Rights nobody gets, whatever the user allows.
+# Example: deny = ["tunnel.*", "ai.agent.autonomous", "plugin.install"]
+deny = []
+
+# Rights the user cannot change in Settings → Rights: their grants and refusals stay as the
+# defaults and the policy leave them ("set by policy"). Same patterns as deny.
+# lock = ["clipboard.history"]
+
+# The most open level a right may have, "pattern=level". Levels, from open to strict:
+# allow, ask, ask_each (asks every time), deny. The stricter of the ceiling and what a user
+# or default sets applies.
+# ceiling = ["pane.send=ask_each", "net.fetch=ask"]
+
+# A right only on these resources, "pattern=resource" (one entry per resource; any number
+# of entries for one right). An entry with nothing after "=" allows nothing.
+#   "api.example.com:443"   exact name and port (case does not matter)
+#   "*.example.com:443"     any name below example.com on that port, not example.com itself
+#   "*"                     every resource
+# net.fetch (what plugins may reach) needs the port in the entry.
+# only = ["net.fetch=api.example.com:443", "net.fetch=*.corp.example:443"]
+# only = ["ai.chat=ai.example.org:443", "ai.chat=localhost:11434"]
+# only = ["tunnel.start=local", "tunnel.start=socks"]
+# only = ["tunnel.listen=127.0.0.1", "tunnel.listen=::1"]
+# only = ["vpn.start=office", "vpn.import=office", "vpn.endpoint=vpn.corp.example"]
+# only = ["library.use=https://git.corp.example/ops/library.git"]
+# only = ["plugin.trust.repo=https://plugins.example.com/patina/"]
+# only = ["plugin.trust.key=RWQ...the key that signs your company's plugins..."]
+# only = ["plugin.repo.add=RWQ...the key of your team's repository..."]
+# only = ["remote.relay.connect=relay.corp.example"]
+# only = ["remote.pair=own", "remote.pair=trusted"]
+
+# A right never on these resources, same form as only. The preset relays are not exempt.
+# never = ["remote.relay.connect=relay.other.example", "plugin.repo.use=official"]
+
+# ---- Plugins ----
 [plugins]
-# false: no plugin is installed or loaded, for any user.
-enabled = true
-
-# Rights no plugin gets, whatever the user allows. Known rights:
-#   palette, status, hosts, snippets, screen.read, pane.send, network,
-#   channel.publish, channel.read, rule.events, rule.suggest
-# Example: deny_rights = ["screen.read", "network"]
-deny_rights = []
-
-# Servers plugins may reach. Without this line: any server the user approves for a
-# plugin. With it: only these (an empty list allows none).
-#   "api.example.com"         port 443
-#   "api.example.com:8443"    another port
-#   "*.example.com"           any name below example.com (not example.com itself), port 443
-# allowed_servers = ["api.example.com", "*.corp.example.com"]
-
-[rules]
-# false: rules never run a command without asking, whatever the user chooses.
-allow_automatic = true
-
-# false: plugins cannot suggest rules, and rules that came from a plugin do not run.
-allow_plugin_rules = true
-
-[updates]
-# "auto"    Patina checks for new versions and can install them (default).
-# "notice"  Patina tells about new versions; the administrator installs them.
-# "off"     Patina does not check for new versions.
-mode = "auto"
+# The most one plugin's key-value store holds, in MiB: 0 to 16 (the default and the most).
+# 0: plugins store nothing.
+store_mib = 16
 
 # Allow only some plugins: one [[allowed_plugin]] table per entry. As soon as there is one,
 # every plugin that matches none of them is refused.
@@ -65,3 +83,35 @@ mode = "auto"
 # [[allowed_plugin]]
 # name = "jira-status"
 # key = "RWT...the author's key..."
+
+# Repositories every user gets; users cannot remove or change them. One [[plugin_repo]]
+# table per repository, with its name, its address (HTTPS) and its key.
+#
+# [[plugin_repo]]
+# name = "Company plugins"
+# url = "https://plugins.example.com/patina/"
+# key = "RWQ...the key of the repository..."
+
+# ---- AI assistant ----
+# [ai]
+# Classification levels held on (true) or off (false), with these names, lowest first.
+# levels = true
+# level_names = ["public", "internal", "confidential", "secret"]
+#
+# Redaction before sending held on (true) or off (false), and what it replaces.
+# redact = true
+# redact_categories = ["ip", "host", "user", "secret", "email", "custom"]
+
+# ---- Remote access and live sharing ----
+[remote]
+# Relays every user gets: name=, then the invitation line without its code (at most 16).
+# Each user still needs an access key (an invitation) for them. Where a rule lists the
+# relays that may be used ("only" on remote.relay.connect), the hosts and fingerprints of
+# the preset relays are added to it.
+# preset_relays = ["office=patina-relay://relay.corp.example:7443?mode=tls&fp=ab12..."]
+
+# A guest's access ends after this many minutes at the latest (0: no guests; at most 10080).
+max_guest_minutes = 10080
+
+# true: only devices with a security key (YubiKey or another FIDO key) connect, either way.
+require_security_key = false
