@@ -875,3 +875,97 @@ fn what_the_device_prints_around_a_version_never_reaches_the_issue() {
         "{body}"
     );
 }
+
+#[test]
+fn damaged_and_huge_profile_files_never_panic_and_stay_fast() {
+    let valid = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src/check_profiles/builtin/linux.toml"),
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    // Mutations of a valid file: bytes replaced, cut, doubled, with odd characters put in.
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let odd = [
+        "\u{0}",
+        "\u{202e}",
+        "\u{1b}[2J",
+        "\\",
+        "\"",
+        "'",
+        "'''",
+        "\"\"\"",
+        "[[",
+        "]]",
+        "=",
+        "\n",
+        "\r\n",
+        "#",
+        "\\u0000",
+        "\\uD800",
+        "{",
+        "}",
+        "\u{feff}",
+        "é",
+        "\u{10ffff}",
+    ];
+    for _ in 0..1000 {
+        let mut text = valid.clone();
+        for _ in 0..(1 + next() % 6) {
+            let at = (next() as usize) % text.len().max(1);
+            let at = (0..=at)
+                .rev()
+                .find(|i| text.is_char_boundary(*i))
+                .unwrap_or(0);
+            let piece = odd[(next() as usize) % odd.len()];
+            match next() % 4 {
+                0 => text.insert_str(at, piece),
+                1 => text.truncate(at),
+                2 => {
+                    let end = (at + 1 + (next() as usize) % 40).min(text.len());
+                    let end = (end..=text.len())
+                        .find(|i| text.is_char_boundary(*i))
+                        .unwrap_or(text.len());
+                    text.replace_range(at..end, piece);
+                }
+                _ => {
+                    let copy = text[at..].to_owned();
+                    text.insert_str(at, &copy);
+                }
+            }
+        }
+        if let Ok((profile, warnings)) = format::parse(&text) {
+            // Whatever is left is usable: every command passes the rule.
+            assert_eq!(validate_command(&profile.probe), Ok(()));
+            for check in &profile.checks {
+                assert_eq!(validate_command(&check.command), Ok(()), "{text}");
+            }
+            assert!(warnings.len() <= 14);
+        }
+    }
+    // Huge in every way the size limit allows.
+    let limit = MAX_FILE_BYTES as usize;
+    for text in [
+        "[[check]]\n".repeat(limit / 10),
+        "a = 1\n".repeat(limit / 6),
+        format!("id = \"{}\"\n", "a".repeat(limit - 20)),
+        format!("[[check]]\ncommand = \"{}\"\n", "x".repeat(limit - 40)),
+        "[".repeat(limit),
+        "\"".repeat(limit),
+        "[[check]]\nkey = \"a\"\nlabel = \"b\"\ncommand = \"show version\"\nrule = \"count\"\npattern = 'x'\n".repeat(limit / 90),
+    ] {
+        assert!(text.len() <= limit + 100);
+        let _ = format::parse(&text);
+    }
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(60),
+        "{:?}",
+        started.elapsed()
+    );
+}
