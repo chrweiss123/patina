@@ -2114,10 +2114,7 @@ fn candidates(local: &Local, tracked: &BTreeSet<(Kind, String)>) -> Vec<page::Ca
                 let Some(store) = local.store(&plugin) else {
                     continue;
                 };
-                for key in store
-                    .keys(layout::SHARED_PREFIX)
-                    .unwrap_or_default()
-                {
+                for key in store.keys(layout::SHARED_PREFIX).unwrap_or_default() {
                     if layout::encode_key(&key).is_some() {
                         push(Kind::PluginData, key, Some(plugin.clone()));
                     }

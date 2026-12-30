@@ -800,7 +800,9 @@ impl App {
         let (channel, data) = match &firing.channel {
             Some((channel, data)) => (
                 Some(channel.clone()),
-                serde_json::from_str::<serde_json::Value>(data).ok().map(Arc::new),
+                serde_json::from_str::<serde_json::Value>(data)
+                    .ok()
+                    .map(Arc::new),
             ),
             None => (None, None),
         };

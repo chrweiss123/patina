@@ -102,4 +102,3 @@ pub(crate) fn shot(app: &App, size: Size, dir: &std::path::Path, name: &str) {
     writer.finish().unwrap();
     eprintln!("wrote {}", path.display());
 }
-

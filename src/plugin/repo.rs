@@ -23,8 +23,8 @@ use serde::{Deserialize, Serialize};
 
 use super::archive::{self, Package};
 use super::manifest::{self, valid_plugin_id};
-use super::sign;
 use super::net;
+use super::sign;
 
 /// The largest list that is read, and the most plugins it may name.
 pub const MAX_INDEX: u64 = 1 << 20;

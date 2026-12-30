@@ -6,11 +6,11 @@ mod agents_app;
 mod ai;
 mod allsearch;
 mod anim;
+mod base64;
 mod block_header;
 mod blocks;
 mod blocks_app;
 mod bookmarks;
-mod base64;
 mod boxdraw;
 mod broadcast;
 mod broadcast_app;
@@ -59,10 +59,10 @@ mod dropdown;
 mod editor;
 mod editor_app;
 mod envpath;
-mod export_file;
 mod evidence;
 mod evidence_app;
 mod evidence_list;
+mod export_file;
 mod extras;
 mod extras_app;
 mod failures;
@@ -9654,7 +9654,9 @@ impl App {
             ..
         } = self.settings.hosts;
         let load = Task::perform(
-            updater::blocking(move || picker::load(ssh_config, lists, history, teleport, Default::default())),
+            updater::blocking(move || {
+                picker::load(ssh_config, lists, history, teleport, Default::default())
+            }),
             move |result| Message::Picker(picker::Msg::Loaded(id, result)),
         );
         // A note edited by hand shows when the picker opens.
@@ -10238,7 +10240,9 @@ impl App {
             }
             Command::Plugin { plugin, command } => self.run_plugin_command(&plugin, &command),
             Command::PluginPanel { plugin, panel } => self.toggle_plugin_panel(&plugin, &panel),
-            Command::PluginView { plugin, panel, tab } => self.open_plugin_pane(&plugin, &panel, tab),
+            Command::PluginView { plugin, panel, tab } => {
+                self.open_plugin_pane(&plugin, &panel, tab)
+            }
             // Only meaningful in the open palette (`palette_run` handles it there).
             Command::ShowHiddenSnippets(on) => {
                 self.w.snippets_show_hidden = on;
@@ -10516,10 +10520,7 @@ impl App {
 
     /// Inserts a snippet whose scope was checked (or that the user wants anyway): the card asks
     /// for the placeholder values first, if it has any.
-    fn insert_snippet_now(
-        &mut self,
-        snippet: snippets::Snippet,
-    ) -> Task<Message> {
+    fn insert_snippet_now(&mut self, snippet: snippets::Snippet) -> Task<Message> {
         if snippets::placeholders(&snippet.text).is_empty() {
             return self.snippet_send(snippet.text, snippet.enter);
         }

@@ -12,7 +12,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // Plugin repositories: the page and the review of an update
     ("Fetching…", "Wird abgerufen …"),
     ("Fetch", "Abrufen"),
-    ("Set by the system policy", "Von der Systemrichtlinie festgelegt"),
+    (
+        "Set by the system policy",
+        "Von der Systemrichtlinie festgelegt",
+    ),
     ("Key", "Schlüssel"),
     ("Add", "Hinzufügen"),
     // The tabs of the page of a plugin

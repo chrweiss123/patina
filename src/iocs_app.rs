@@ -151,16 +151,14 @@ impl App {
         if state.saving || state.chosen().is_empty() {
             return Task::none();
         }
-        let path = match crate::export_file::chosen_path(
-            &state.path,
-            crate::envpath::home().as_deref(),
-        ) {
-            Ok(path) => path,
-            Err(error) => {
-                state.note = Some((error, true));
-                return Task::none();
-            }
-        };
+        let path =
+            match crate::export_file::chosen_path(&state.path, crate::envpath::home().as_deref()) {
+                Ok(path) => path,
+                Err(error) => {
+                    state.note = Some((error, true));
+                    return Task::none();
+                }
+            };
         state.saving = true;
         let bytes = state.export().into_bytes();
         Task::perform(
@@ -185,8 +183,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
     use iced::keyboard::key::Named;
+    use std::sync::Arc;
 
     use crate::iocs_card::Msg;
     use crate::modal::Modal;

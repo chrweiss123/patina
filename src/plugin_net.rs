@@ -186,9 +186,7 @@ impl Fetcher for Net {
                     request = request.header(name, value);
                 }
                 let body: &[u8] = plan.body.as_deref().unwrap_or_default();
-                timed(request.config(), total, connect)
-                    .build()
-                    .send(body)
+                timed(request.config(), total, connect).build().send(body)
             }
         };
         let mut response = result.map_err(|error| fetch_error(&error))?;
@@ -429,10 +427,7 @@ mod tests {
             SMALL,
         );
         let net = Net::for_tests(server.ca(), ROOMY);
-        assert_eq!(
-            net.fetch(&plan, &[], ROOMY.total),
-            Err(FetchError::Connect)
-        );
+        assert_eq!(net.fetch(&plan, &[], ROOMY.total), Err(FetchError::Connect));
     }
 
     #[test]

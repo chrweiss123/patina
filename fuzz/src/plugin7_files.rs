@@ -5,9 +5,9 @@
 
 use std::collections::BTreeSet;
 
-use crate::plugin7::archive::{self, Package};
-use crate::plugin7::manifest::{self, Manifest};
-use crate::plugin7::{repo, sign};
+use crate::plugin::archive::{self, Package};
+use crate::plugin::manifest::{self, Manifest};
+use crate::plugin::{repo, sign};
 
 /// A manifest that was accepted: ids, version, counts, and rights and docks that agree.
 fn check_manifest(m: &Manifest) {

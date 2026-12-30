@@ -57,7 +57,15 @@ pub fn decode(text: &str) -> Option<Vec<u8>> {
 mod tests {
     #[test]
     fn rfc_4648_vectors() {
-        for (plain, coded) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("fooba", "Zm9vYmE="), ("foobar", "Zm9vYmFy")] {
+        for (plain, coded) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
             assert_eq!(super::encode(plain.as_bytes()), coded);
             assert_eq!(super::decode(coded).as_deref(), Some(plain.as_bytes()));
         }
@@ -65,7 +73,18 @@ mod tests {
 
     #[test]
     fn only_canonical_text_decodes() {
-        for bad in ["Zg", "Zg=", "Z===", "Zh==", "Zm9=", "Zm9v\n", "Zm=v", "Zg==Zg==", "****", "Zm9vYg==Zm9v"] {
+        for bad in [
+            "Zg",
+            "Zg=",
+            "Z===",
+            "Zh==",
+            "Zm9=",
+            "Zm9v\n",
+            "Zm=v",
+            "Zg==Zg==",
+            "****",
+            "Zm9vYg==Zm9v",
+        ] {
             assert_eq!(super::decode(bad), None, "{bad}");
         }
         let all: Vec<u8> = (0..=255).collect();

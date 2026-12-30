@@ -695,10 +695,7 @@ mod tests {
             header_with_version("# a\n# b\n", Kind::Tunnels),
             "# a\n# b\nversion = 1\n"
         );
-        assert_eq!(
-            header_with_version("", Kind::PluginRepos),
-            "version = 1\n"
-        );
+        assert_eq!(header_with_version("", Kind::PluginRepos), "version = 1\n");
     }
 
     pub(super) fn mode(path: &Path) -> u32 {
@@ -946,7 +943,10 @@ mod tests {
     fn plugin_files_are_written_with_their_version() {
         use crate::plugin::{sources, trust};
         let repos = sources::serialize_repo_file(&sources::RepoFile::default());
-        assert_eq!(sources::parse_repo_file(&repos), sources::RepoFile::default());
+        assert_eq!(
+            sources::parse_repo_file(&repos),
+            sources::RepoFile::default()
+        );
         for (kind, text) in [
             (Kind::PluginRepos, repos),
             (

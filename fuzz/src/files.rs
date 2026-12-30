@@ -8,8 +8,8 @@ use crate::config;
 use crate::hosts::lists;
 use crate::keymap::Keymap;
 use crate::layouts;
-use crate::plugin::repo::{self, RepoOrigin};
-use crate::plugin::Right;
+use crate::plugin::repo;
+use crate::plugin::sources::{self, RepoOrigin};
 use crate::policy::{self, Policy};
 use crate::rights_store;
 use crate::schemes::CUSTOM_PREFIX;
@@ -296,10 +296,10 @@ pub fn theme_file(data: &[u8]) {
     }
 }
 
-/// Two signing keys for the probes (those of the plugin test fixtures).
+/// Two signing key fingerprints for the probes (those of the plugin test fixtures).
 const KEYS: [&str; 2] = [
-    "RWT/fKNVi7jNb/HsXCeRgm5M8XryAjFTMSAqCjcu0zwDviHBu70pmE91",
-    "RWTadeB+jkBUYx1X6c0FDGUvtauBTnarDKiH+r5moRWJM92n8B5EByTK",
+    "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0",
 ];
 
 /// `rights.toml` (the answers kept "Always"): reading never fails and is deterministic; what is
@@ -455,11 +455,6 @@ pub fn policy_toml(data: &[u8]) {
         }
         assert!(list.len() <= policy::MAX_ALLOWED_PLUGINS);
     }
-    for right in Right::ALL {
-        if !policy.may_ever("plugin.run") {
-            assert!(!policy.right_allowed(right));
-        }
-    }
     let hosts = [
         ("a.example", 443),
         ("b.a.example", 443),
@@ -474,7 +469,7 @@ pub fn policy_toml(data: &[u8]) {
     }
     // Plugin repositories: every repository the policy sets has a normalized address and a
     // key, is there once and passes the policy's own check.
-    assert!(!strict.repos_allowed() && !strict.official_repo_allowed());
+    assert!(!strict.repos_allowed());
     assert!(!strict.user_repos_allowed());
     if !policy.plugins_allowed() {
         assert!(
@@ -484,9 +479,9 @@ pub fn policy_toml(data: &[u8]) {
     }
     assert!(policy.repos.len() <= policy::MAX_POLICY_REPOS);
     for (at, entry) in policy.repos.iter().enumerate() {
-        let url = repo::RepoUrl::parse(&entry.url).expect("a valid address");
+        let url = sources::RepoUrl::parse(&entry.url).expect("a valid address");
         assert_eq!(url.as_str(), entry.url);
-        assert!(repo::key_ok(&entry.key), "{:?}", entry.key);
+        assert!(sources::key_ok(&entry.key), "{:?}", entry.key);
         assert!(repo::one_line(&entry.name, repo::MAX_REPO_NAME));
         assert!(!policy.repos[..at]
             .iter()

@@ -166,10 +166,7 @@ pub fn make_token(email: &str, token: &str) -> Option<Token> {
 pub fn authorization(token: &Token) -> String {
     let text = token.expose();
     if text.contains(':') {
-        format!(
-            "Basic {}",
-            crate::base64::encode(text.as_bytes())
-        )
+        format!("Basic {}", crate::base64::encode(text.as_bytes()))
     } else {
         format!("Bearer {text}")
     }

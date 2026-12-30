@@ -331,62 +331,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "plugin_archive"
-path = "fuzz_targets/plugin_archive.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "plugin_manifest"
-path = "fuzz_targets/plugin_manifest.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "plugin_index"
-path = "fuzz_targets/plugin_index.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "plugin_settings"
-path = "fuzz_targets/plugin_settings.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "plugin_form"
-path = "fuzz_targets/plugin_form.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "plugin_output"
-path = "fuzz_targets/plugin_output.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "plugin_ui_tree"
-path = "fuzz_targets/plugin_ui_tree.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "plugin_layout"
-path = "fuzz_targets/plugin_layout.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "compare_output"
 path = "fuzz_targets/compare_output.rs"
 test = false
@@ -403,13 +347,6 @@ bench = false
 [[bin]]
 name = "export_file"
 path = "fuzz_targets/export_file.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "plugin_fetch"
-path = "fuzz_targets/plugin_fetch.rs"
 test = false
 doc = false
 bench = false

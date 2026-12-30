@@ -218,11 +218,11 @@ impl FetchError {
     pub fn id(self) -> &'static str {
         match self {
             FetchError::Refused => "refused",
-                    FetchError::Timeout => "timeout",
+            FetchError::Timeout => "timeout",
             FetchError::Tls => "tls",
             FetchError::Connect => "connect",
             FetchError::TooLarge => "too-large",
-                                            FetchError::Failed => "failed",
+            FetchError::Failed => "failed",
         }
     }
 }

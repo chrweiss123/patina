@@ -334,9 +334,10 @@ fn the_check_reports_broken_2_1_files_without_changing_them() {
     let notices = crate::config_check::notices(&config_dir.join("config.toml"), Some(&data));
     let notices = without_layouts(notices);
     assert_eq!(notices.len(), 4, "{notices:#?}");
-    for (notice, part) in notices
-        .iter()
-        .zip(["host-info.toml", "serial.toml", "ai-levels.toml", "library"])
+    for (notice, part) in
+        notices
+            .iter()
+            .zip(["host-info.toml", "serial.toml", "ai-levels.toml", "library"])
     {
         assert!(notice.contains(part), "{notice}");
     }

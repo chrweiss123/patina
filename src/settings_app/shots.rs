@@ -2,8 +2,8 @@
 //! Pictures of the generated pages (General, Appearance, Terminal) and of the search, drawn
 //! with the software renderer into `PATINA_SCREENS_DIR`. To look at, not to compare.
 
-use crate::shots::shot;
 use crate::settings_ui::{Category, Message as Settings, State};
+use crate::shots::shot;
 use crate::Message;
 use iced::Size;
 

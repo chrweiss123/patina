@@ -491,9 +491,9 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             single(true)
         }
         Modal::Decoder => {
+            use crate::base64::encode as encode_base64;
             use crate::decoder::Decoder;
             use crate::decoder_card::{Msg, State};
-            use crate::base64::encode as encode_base64;
             let (input, decoder) = match variant {
                 // The sample in base64, decoded.
                 0 => (encode_base64(SAMPLE.as_bytes()), Some(Decoder::Base64)),
@@ -526,7 +526,7 @@ fn open_modal(app: &mut App, target: BlockRef, modal: Modal, variant: usize) -> 
             if variant > 2 {
                 return None;
             }
-            // Scanning, then the sample's values (defanged in variant 2) 
+            // Scanning, then the sample's values (defanged in variant 2)
             let mut state = State::scanning(SAMPLE.to_owned(), 1, format!("~/{SAMPLE}.txt"));
             if variant > 0 {
                 state.apply(&Msg::Scanned(

@@ -48,8 +48,8 @@ use std::fmt;
 
 use serde::Deserialize;
 
-use crate::cleantext::is_hidden;
 use super::net::{self, HostEntry};
+use crate::cleantext::is_hidden;
 
 /// The API this module reads and writes: the one constant of the plugin interface
 /// (`patina_ids::PLUGIN_API`).

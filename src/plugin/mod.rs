@@ -33,7 +33,6 @@ pub mod fixtures;
 
 #[cfg(not(fuzzing))]
 pub mod component;
-#[cfg(not(fuzzing))]
 pub mod install;
 #[cfg(not(fuzzing))]
 pub mod registration;
