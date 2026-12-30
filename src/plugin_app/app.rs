@@ -109,6 +109,10 @@ impl App {
     fn plugin_message_inner(&mut self, message: Msg) -> Task<Message> {
         match message {
             Msg::Listed(installed, problems) => {
+                if problems.is_empty() {
+                    let ids = installed.iter().map(|i| i.id().to_owned()).collect();
+                    crate::rights_app::forget_plugins_not_installed(&ids);
+                }
                 self.plugins.set_listed(installed, problems);
                 self.plugin_start_enabled()
             }
