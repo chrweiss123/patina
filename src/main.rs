@@ -9,13 +9,7 @@ mod blocks_app;
 mod bookmarks;
 mod boxdraw;
 mod capture;
-mod case;
-mod case_app;
-mod case_card;
 mod changelog;
-mod check_profiles;
-mod checks;
-mod checks_app;
 mod cleantext;
 mod clock;
 mod cockpit;
@@ -49,9 +43,6 @@ mod dropdown;
 mod editor;
 mod editor_app;
 mod envpath;
-mod evidence;
-mod evidence_app;
-mod evidence_list;
 mod extras;
 mod extras_app;
 mod failures;
@@ -133,9 +124,6 @@ mod panedrag;
 mod panegap;
 mod panelayout;
 mod panename;
-mod password;
-mod password_app;
-mod password_keyring;
 mod persist_app;
 mod persist_client;
 mod persist_daemon;
@@ -197,12 +185,6 @@ mod schemes;
 mod scrollback_io;
 mod search;
 mod search_index;
-mod secret_access;
-mod secret_card;
-mod secret_providers;
-mod secret_sources;
-mod secrets;
-mod secrets_app;
 mod selection_text;
 mod semsearch;
 mod semsearch_app;
@@ -212,7 +194,6 @@ mod serial_port;
 mod session;
 mod session_state;
 mod settings_app;
-mod settings_checks;
 mod settings_conn;
 mod settings_editor;
 mod settings_extras;
@@ -229,7 +210,6 @@ mod settings_profiles;
 mod settings_rights;
 mod settings_rules;
 mod settings_search;
-mod settings_secrets;
 mod settings_selections;
 mod settings_snippets;
 mod settings_tools;
@@ -473,7 +453,7 @@ fn main() -> iced::Result {
         std::process::exit(code);
     }
     // `patina secret get` and `patina run`: they ask the running Patina, never open a window.
-    if let Some(code) = secret_access::cli::run_from_args(std::env::args_os().skip(1)) {
+    if let Some(code) = modules::secrets::access::cli::run_from_args(std::env::args_os().skip(1)) {
         std::process::exit(code);
     }
     let (toggle, new_instance, no_plugins) = match instance::parse_args(std::env::args_os().skip(1))
@@ -585,8 +565,6 @@ fn main() -> iced::Result {
     if let Err(err) = quit_signal::install() {
         log::warn!("signals end Patina without saving: {err}");
     }
-    // Scripts ask this Patina for secrets (`Message::SecretAccess`), unless another one serves.
-    secret_access::serve();
     // Later starts hand their requests to this Patina (`Message::Instance`).
     let serving = socket.is_some();
     let socket = socket.map(|server| {
@@ -612,7 +590,7 @@ fn main() -> iced::Result {
         .run();
     // Later starts run on their own from now on (nothing here would open their windows).
     drop(socket);
-    secret_access::stop();
+    modules::secrets::access::stop();
     // A clean end: the next start offers nothing (see `recovery.rs`). Only then may the next
     // Patina take over the session.
     if result.is_ok() {
@@ -724,7 +702,7 @@ struct Pane {
     /// (the recording itself lives in the session).
     recording: Option<RecordingInfo>,
     /// Whether its evidence log was started automatically in this session (see `evidence_app.rs`).
-    auto_record: evidence_app::AutoRecord,
+    auto_record: modules::case::evidence_app::AutoRecord,
     /// The temporary file a scrollback viewer shows (deleted with the pane).
     view_file: Option<scrollback_io::TempFile>,
     /// Lines marked in the scrollback (see `bookmarks.rs`). A `RefCell` because the canvas,
@@ -769,8 +747,8 @@ struct Pane {
     vpn: Option<vpn_app::PaneVpn>,
     /// Git info of its folder in the header row (see `git_app.rs`).
     git: git_app::PaneGit,
-    /// Its connection checks: badge, card, the run under way (see `checks_app.rs`).
-    checks: checks_app::PaneChecks,
+    /// Its connection checks: badge, card, the run under way (see `modules/checks/app.rs`).
+    checks: modules::checks::app::PaneChecks,
     /// The coding agent in its foreground, and after a restart the offer to resume one (see
     /// `modules/agents/app.rs`).
     agent: modules::agents::detect::PaneAgent,
@@ -1016,11 +994,11 @@ struct Win {
     /// The open list of SSH tunnels, otherwise `None`.
     tunnel_list: Option<tunnel_list::State>,
     /// The open card "Evidence logs", otherwise `None`.
-    evidence_logs: Option<evidence_list::State>,
+    evidence_logs: Option<modules::case::evidence_list::State>,
     /// The open table view of a command block's output, otherwise `None`.
     table: Option<table_card::State>,
     /// The open secret card ("Secret details…"), otherwise `None`.
-    secret_card: Option<secret_card::State>,
+    secret_card: Option<modules::secrets::card::State>,
     /// The open comparison of two outputs ("Compare outputs"), otherwise `None`.
     outdiff: Option<outdiff_card::State>,
     /// The open decoder card (SOC tools), otherwise `None`.
@@ -1030,7 +1008,7 @@ struct Win {
     /// The open card of watch mode (its form or its runs), otherwise `None`.
     watch_card: Option<watch_card::State>,
     /// The open card "Case file", otherwise `None`.
-    case_card: Option<case_card::State>,
+    case_card: Option<modules::case::card::State>,
     /// The open card "Timeline", otherwise `None`.
     timeline: Option<timeline_card::State>,
     /// The open card "Triage sets" (with a set's run), otherwise `None`.
@@ -1243,7 +1221,7 @@ struct App {
     /// to do (see `git_app.rs`).
     git_look: bool,
     /// The password filler's offer and keyring (see `password_app.rs`).
-    passwords: password_app::Passwords,
+    passwords: modules::filler::app::Passwords,
     /// Opens a web address; the real one starts the browser, tests put a fake in its place.
     link_opener: fn(&str) -> Result<(), String>,
     /// The palette entries run most recently (kept while Patina runs).
@@ -1271,7 +1249,7 @@ struct App {
     /// The host connections that failed (memory only, see `failures.rs`).
     failures: failures::Failures,
     /// The case entries are added to (one for all windows, see `case_app.rs`).
-    case: Option<case_card::Open>,
+    case: Option<modules::case::card::Open>,
     /// The user's host notes from `hosts.toml`, shown beside the hosts (see `notes_app.rs`).
     host_notes: Arc<hosts::lists::Notes>,
     /// Host info: notes and documentation links (see `host_info_app.rs`).
@@ -1300,8 +1278,8 @@ struct App {
     persist: persist_app::State,
     /// Shared ssh connections of host panes (see `sshmux_app.rs`).
     mux: sshmux_app::State,
-    /// Connection checks (see `checks_app.rs`).
-    checks: checks_app::State,
+    /// Connection checks (see `modules/checks/app.rs`).
+    checks: modules::checks::app::State,
     /// The tmux connections (see `tmux_app.rs`).
     tmux: tmux_app::Tmux,
     /// The AI assistant (see `ai/`).
@@ -1309,11 +1287,11 @@ struct App {
     /// The semantic search's index (see `semsearch_app.rs`).
     semsearch: semsearch_app::Shared,
     /// Patina Secrets: the vault, locked or unlocked (see `secrets/`).
-    secrets: secrets::Secrets,
+    secrets: modules::secrets::vault::Secrets,
     /// Requests of scripts for secrets and their approval card (see `secret_access/`).
-    secret_access: secret_access::app::State,
+    secret_access: modules::secrets::access::app::State,
     /// The password managers of the Secrets page (see `secret_sources/`).
-    secret_sources: secret_sources::Sources,
+    secret_sources: modules::secrets::sources::Sources,
 }
 
 /// The state the animations were last started from.
@@ -1394,7 +1372,7 @@ enum Message {
     /// Watch mode (ticks, its card, its bar's buttons; see `watch_app.rs`).
     Watch(watch_app::Msg),
     /// The password filler (keyring answers, its bar's buttons; see `password_app.rs`).
-    Password(password_app::Msg),
+    Password(modules::filler::app::Msg),
     /// The left mouse button was released while a tab was being dragged.
     TabDragEnd,
     /// The pointer moved while a tab is pressed (window coordinates).
@@ -1435,7 +1413,7 @@ enum Message {
     /// The "REC" pill of a pane was clicked: stop recording its output.
     RecordingStop(PaneId),
     /// The card "Evidence logs" and its work in the background (see `evidence_app.rs`).
-    Evidence(evidence_app::Event),
+    Evidence(modules::case::evidence_app::Event),
     /// The table view of a command block's output (see `table_app.rs`).
     Table(table_card::Msg),
     /// The comparison of two outputs (see `outdiff_app.rs`).
@@ -1447,7 +1425,7 @@ enum Message {
     /// The card "Documentation from command blocks" (see `ai/docs_app.rs`).
     Docs(modules::ai::docs_card::Msg),
     /// The card "Case file" and its work in the background (see `case_app.rs`).
-    Case(case_app::Event),
+    Case(modules::case::app::Event),
     Timeline(timeline_app::Event),
     Triage(triage_app::Event),
     /// The `user@host` pill of a pane was clicked: copy its host name.
@@ -1473,12 +1451,12 @@ enum Message {
     /// The check while the vault is unlocked: idle time and screen lock (see `secrets/`).
     SecretsTick,
     /// A script's request for secrets and its approval card (see `secret_access/`).
-    SecretAccess(secret_access::app::Msg),
+    SecretAccess(modules::secrets::access::app::Msg),
     /// The question card of the rights engine (see `rights_card.rs`).
     Rights(rights_card::Msg),
     /// Patina Secrets in the app: a background step finished, the reveal timer (see
     /// `secrets_app.rs`).
-    Secrets(secrets_app::Msg),
+    Secrets(modules::secrets::app::Msg),
     /// New settings (from the settings dialog): stored, saved and applied (boxed: the
     /// settings are large and messages are moved around a lot; see `Message::settings_changed`).
     SettingsChanged(Box<config::Settings>),
@@ -1627,8 +1605,8 @@ enum Message {
     Rules(rules_app::Msg),
     /// Git info of local panes (see `git_app.rs`).
     Git(git_app::Msg),
-    /// Connection checks of host panes (see `checks_app.rs`).
-    Checks(checks_app::Msg),
+    /// Connection checks of host panes (see `modules/checks/app.rs`).
+    Checks(modules::checks::app::Msg),
 }
 
 impl Message {
@@ -2004,6 +1982,11 @@ impl App {
         notices.extend(modules.apply(&mut keymap));
         titlebar::set_presentation_button(modules.is_enabled("presentation"));
         titlebar::set_broadcast_button(modules.is_enabled("broadcast"));
+        // Scripts ask this Patina for secrets (`Message::SecretAccess`), unless another one
+        // serves or the module is off.
+        if modules.is_enabled(modules::secrets::ID) {
+            modules::secrets::access::serve();
+        }
         if let Some(path) = &layouts_path {
             match layouts::reload_from(path) {
                 layouts::Reload::Loaded(loaded) => {
@@ -2140,7 +2123,7 @@ impl App {
             output_mark: None,
             watches: watch_app::Watches::new(),
             git_look: true,
-            passwords: password_app::Passwords::default(),
+            passwords: modules::filler::app::Passwords::default(),
             link_opener: links::open,
             palette_mru: palette::Mru::default(),
             present: present_app::State::default(),
@@ -2167,7 +2150,7 @@ impl App {
             // Tests never reach the real runtime folder: they set a socket of their own.
             persist: persist_app::State::at(persist_app::socket_at_start()),
             mux: sshmux_app::State::new(),
-            checks: checks_app::State::default(),
+            checks: modules::checks::app::State::default(),
             tmux: tmux_app::Tmux::default(),
             ai,
             semsearch: semsearch_app::Shared::open(logging::state_dir().as_deref()),
@@ -2177,9 +2160,9 @@ impl App {
             remote_paths,
             remote_shells: remote::shells_app::State::default(),
             library: library_app::State::at_start(),
-            secrets: secrets::Secrets::new(secrets::default_path()),
-            secret_access: secret_access::app::State::default(),
-            secret_sources: secret_sources::Sources::default(),
+            secrets: modules::secrets::vault::Secrets::new(modules::secrets::vault::default_path()),
+            secret_access: modules::secrets::access::app::State::default(),
+            secret_sources: modules::secrets::sources::Sources::default(),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -4257,7 +4240,9 @@ impl App {
             Message::SecretsTick => {
                 self.secrets_tick();
                 // Serves the scripts once another Patina that did has ended.
-                secret_access::serve();
+                if self.secrets_on() {
+                    modules::secrets::access::serve();
+                }
             }
             Message::Secrets(message) => return self.secrets_message(message),
             Message::Housekeeping => {
@@ -4572,13 +4557,10 @@ impl App {
             | Action::ToggleBookmark
             | Action::PrevBookmark
             | Action::NextBookmark => return self.run_comfort_action(action),
-            Action::ToggleEvidenceLog => return self.toggle_evidence_log_key(),
-            Action::OpenCase => return self.open_case_card(None),
             Action::SwitchWorkspace => return self.open_workspace_picker(),
             Action::PauseAutomatic => return self.toggle_automatic_pause(),
             Action::ToggleRunbooks => return self.toggle_sidebar(sidebar::Panel::Runbooks),
             Action::ToggleHostCockpit => return self.toggle_sidebar(sidebar::Panel::Hosts),
-            Action::InsertPassword => return self.password_shortcut(),
             Action::TogglePluginPanel => return self.plugin_panel_shortcut(),
             Action::ContextMenu => return self.open_menu_from_keyboard(),
             Action::PrevPrompt => self.jump_block(false, false),
@@ -6072,10 +6054,11 @@ impl App {
         };
         if apply {
             pane.name = panename::sanitize_name(&rename.value);
-            pane.session.recording_context(evidence::Context {
-                pane: pane.name.clone(),
-                ..evidence::Context::default()
-            });
+            pane.session
+                .recording_context(modules::case::evidence::Context {
+                    pane: pane.name.clone(),
+                    ..modules::case::evidence::Context::default()
+                });
         }
         pane.strip_changed(had_strip, maximised, metrics);
     }
@@ -6640,7 +6623,7 @@ impl App {
                         .is_some_and(|l| l.connect.unencrypted()),
                     git: pane.git_info().map(git_app::header),
                     vpn: pane.vpn.as_ref().map(vpn_app::header),
-                    badges: checks_app::with_badge(
+                    badges: modules::checks::app::with_badge(
                         self.checks_badge(id, &pane.checks),
                         self.pane_badges_view(pane.host.as_deref()),
                     ),
@@ -6660,7 +6643,7 @@ impl App {
             iced::widget::stack![canvas, host_info_app::card(id, &pane.info)].into()
         };
         // The connection checks' card while it is open.
-        let canvas: Element<'_, Message> = match checks_app::card(id, &pane.checks) {
+        let canvas: Element<'_, Message> = match modules::checks::app::card(id, &pane.checks) {
             Some(card) => iced::widget::stack![canvas, card].into(),
             None => canvas,
         };
@@ -7079,8 +7062,12 @@ impl App {
         }
         if let Some(card) = &win.evidence_logs {
             layers.push(
-                evidence_list::view(card, appear(anim::Key::EvidenceLogs), clock::now_millis())
-                    .map(|msg| Message::Evidence(evidence_app::Event::Ui(msg))),
+                modules::case::evidence_list::view(
+                    card,
+                    appear(anim::Key::EvidenceLogs),
+                    clock::now_millis(),
+                )
+                .map(|msg| Message::Evidence(modules::case::evidence_app::Event::Ui(msg))),
             );
         }
         if let Some(card) = &win.table {
@@ -7088,8 +7075,8 @@ impl App {
         }
         if let Some(card) = &win.secret_card {
             layers.push(
-                secret_card::view(card, appear(anim::Key::SecretCard))
-                    .map(|msg| Message::Secrets(secrets_app::Msg::Card(msg))),
+                modules::secrets::card::view(card, appear(anim::Key::SecretCard))
+                    .map(|msg| Message::Secrets(modules::secrets::app::Msg::Card(msg))),
             );
         }
         if let Some(card) = &win.outdiff {
@@ -7104,8 +7091,8 @@ impl App {
         layers.extend(self.docs_layer(win, appear(anim::Key::Docs)));
         if let Some(card) = &win.case_card {
             layers.push(
-                case_card::view(card, self.case.as_ref(), appear(anim::Key::Case))
-                    .map(|msg| Message::Case(case_app::Event::Ui(msg))),
+                modules::case::card::view(card, self.case.as_ref(), appear(anim::Key::Case))
+                    .map(|msg| Message::Case(modules::case::app::Event::Ui(msg))),
             );
         }
         if let Some(card) = &win.timeline {
@@ -9646,7 +9633,7 @@ impl App {
             return Task::none();
         };
         pane.session = session;
-        pane.auto_record = evidence_app::AutoRecord::Idle;
+        pane.auto_record = modules::case::evidence_app::AutoRecord::Idle;
         pane.status = connection::Status::Running;
         pane.shared = shared;
         pane.net_warning = None;
@@ -10330,12 +10317,10 @@ impl App {
             Command::Secrets(command) => self.secrets_command(command),
             Command::Search(cmd) => self.search_command(cmd),
             Command::Failures => self.open_failures(None),
-            Command::Tunnels => self.open_tunnel_list(None),
             Command::TunnelStart(name) => self.tunnel_message(tunnel_list::Msg::Start(name)),
             Command::TunnelStop(name) => self.tunnel_message(tunnel_list::Msg::Stop(name)),
             Command::VpnStart(name) => self.vpn_message(vpn_app::Msg::Start(name)),
             Command::VpnOff(pane) => self.vpn_message(vpn_app::Msg::Off(pane)),
-            Command::Remote(msg) => self.share_message(msg),
             Command::TmuxConnect => self.tmux_connect(),
             Command::TmuxReconnect => self.tmux_reconnect_focused(),
             Command::TmuxNewWindow => {
@@ -10390,8 +10375,6 @@ impl App {
                 }
                 None => Task::none(),
             },
-            Command::EvidenceLogs => self.open_evidence_logs(),
-            Command::Case(cmd) => self.case_command(cmd),
             Command::Timeline => self.open_timeline(),
             Command::Triage => self.open_triage(),
             Command::Broadcast(choice) => self.broadcast_choice(choice),
@@ -11190,7 +11173,7 @@ fn housekeeping_ticks() -> impl iced::futures::Stream<Item = Message> {
 
 fn secrets_reveal_ticks() -> impl iced::futures::Stream<Item = Message> {
     ticker::every(std::time::Duration::from_secs(1), || {
-        Message::Secrets(secrets_app::Msg::RevealTick)
+        Message::Secrets(modules::secrets::app::Msg::RevealTick)
     })
 }
 
@@ -11305,7 +11288,7 @@ impl Pane {
             connection: None,
             foreground: None,
             recording: None,
-            auto_record: evidence_app::AutoRecord::Idle,
+            auto_record: modules::case::evidence_app::AutoRecord::Idle,
             view_file: None,
             bookmarks: Default::default(),
             profile: None,
@@ -11324,7 +11307,7 @@ impl Pane {
             tmux: None,
             vpn: None,
             git: git_app::PaneGit::default(),
-            checks: checks_app::PaneChecks::default(),
+            checks: modules::checks::app::PaneChecks::default(),
             agent: modules::agents::detect::PaneAgent::default(),
             plugin_view: None,
             foreign: None,
@@ -20311,21 +20294,19 @@ mod tests {
                 .into_iter()
                 .filter(|entry| {
                     entry.command
-                        == palette_entries::Command::Action(
-                            crate::keymap::Action::ToggleEvidenceLog,
-                        )
+                        == palette_entries::Command::Run("case.evidence.toggle".to_owned())
                 })
                 .map(|entry| entry.title)
                 .collect::<Vec<_>>()
         };
         assert_eq!(find(&app), ["Start evidence log"]);
-        let _ = app.run_palette_command(palette_entries::Command::Action(
-            crate::keymap::Action::ToggleEvidenceLog,
+        let _ = app.run_palette_command(palette_entries::Command::Run(
+            "case.evidence.toggle".to_owned(),
         ));
         assert!(app.focused().session.is_recording());
         assert_eq!(find(&app), ["Stop evidence log"]);
-        let _ = app.run_palette_command(palette_entries::Command::Action(
-            crate::keymap::Action::ToggleEvidenceLog,
+        let _ = app.run_palette_command(palette_entries::Command::Run(
+            "case.evidence.toggle".to_owned(),
         ));
         assert!(!app.focused().session.is_recording());
         assert_eq!(find(&app), ["Start evidence log"]);
@@ -20335,8 +20316,7 @@ mod tests {
         let entry = entries
             .iter()
             .find(|entry| {
-                entry.command
-                    == palette_entries::Command::Action(crate::keymap::Action::ToggleEvidenceLog)
+                entry.command == palette_entries::Command::Run("case.evidence.toggle".to_owned())
             })
             .unwrap();
         assert_eq!(entry.title, "Nachweis-Protokoll starten");
@@ -20573,8 +20553,10 @@ mod tests {
                 path: path.clone(),
                 started_notice: String::new(),
             });
-            pane.session
-                .start_recording(Box::new(FullDisk), evidence::format::Header::default())
+            pane.session.start_recording(
+                Box::new(FullDisk),
+                modules::case::evidence::format::Header::default(),
+            )
         });
         assert!(matches!(started, Some(Ok(()))));
         type_text(&mut app, "echo still-works-$((6*7))");

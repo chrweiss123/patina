@@ -96,7 +96,7 @@ impl Row {
 
 /// How many rows are typed `Action`s (the rows of `Action::ALL`). A module that has moved to
 /// `src/modules/<name>/` takes its rows and its `Action` variants with it.
-pub const ACTIONS: usize = 59;
+pub const ACTIONS: usize = 56;
 
 /// All commands, the 2.x shortcuts first.
 pub static ROWS: &[Row] = &[
@@ -355,15 +355,6 @@ pub static ROWS: &[Row] = &[
     .when("!pane.alt_screen && pane.bookmarks")
     .repeats(),
     row(
-        "case.evidence.toggle",
-        "Start or stop the evidence log",
-        Some("ctrl+shift+alt+l"),
-        Some("pane.recordable"),
-    )
-    .owner("case")
-    .when("pane.recordable")
-    .right("evidence.record"),
-    row(
         "rules.pause",
         "Pause or resume automatic rules",
         Some("ctrl+shift+z"),
@@ -371,13 +362,6 @@ pub static ROWS: &[Row] = &[
     )
     .when("automatic")
     .right("rules.auto"),
-    row(
-        "case.open",
-        "Case file…",
-        Some("ctrl+shift+alt+c"),
-        Some(""),
-    )
-    .owner("case"),
     row(
         "runbooks.toggle",
         "Show or hide runbooks",
@@ -402,15 +386,6 @@ pub static ROWS: &[Row] = &[
         Some("ctrl+shift+alt+h"),
         Some(""),
     ),
-    row(
-        "filler.insert",
-        "Insert the saved password",
-        Some("ctrl+shift+alt+k"),
-        Some(""),
-    )
-    .owner("filler")
-    .when("pane.password_prompt")
-    .right("secrets.read"),
     row(
         "panel.plugin.toggle",
         "Show or hide a plugin sidebar",
@@ -528,20 +503,6 @@ pub static ROWS: &[Row] = &[
         Some("tmux.attached"),
     )
     .right("tmux.connect"),
-    row("case.evidence.logs", "Evidence logs…", None, Some("")).owner("case"),
-    row("case.new", "New case…", None, Some("")).owner("case"),
-    row("case.list", "Open case…", None, Some("")).owner("case"),
-    row("case.add.pane", "Add pane to case", None, Some("")).owner("case"),
-    row("case.add.note", "Add note to case", None, Some("")).owner("case"),
-    row(
-        "case.add.bookmarks",
-        "Add bookmarks to case",
-        None,
-        Some(""),
-    )
-    .owner("case"),
-    row("case.check", "Check case file", None, Some("")).owner("case"),
-    row("case.export", "Export case…", None, Some("")).owner("case"),
     row("soc.timeline", "Timeline of all panes…", None, Some("")).owner("soc"),
     row("soc.triage", "Run a triage set…", None, Some("")).owner("soc"),
     row("soc.decode", "Decode selection", None, Some("selection"))
@@ -598,9 +559,6 @@ pub static ROWS: &[Row] = &[
     row("ai.level", "AI level for this pane…", None, None)
         .owner("ai")
         .right("ai.chat"),
-    row("secrets.details", "Secret details…", None, Some(""))
-        .owner("secrets")
-        .right("secrets.list"),
     // The semantic search asks the AI gate for every embedding: it goes with the `ai` module.
     row(
         "search.semantic.open",
@@ -616,9 +574,6 @@ pub static ROWS: &[Row] = &[
         Some("module.ai.enabled"),
     )
     .when("module.ai.enabled"),
-    row("tunnels.list", "SSH tunnels…", None, Some("tunnels.any"))
-        .owner("tunnels")
-        .right("tunnel.start"),
     row("layout.save.tab", "Save tab as layout…", None, Some("")),
     row(
         "layout.save.window",
@@ -699,21 +654,6 @@ pub static ROWS: &[Row] = &[
     row("plugins.commands", "Plugin commands…", None, None),
     row("links.open", "Open link", None, None),
     row("links.copy", "Copy link", None, None),
-    row("vpn.pane", "VPN for this pane or turn it off", None, None).right("vpn.start"),
-    row("relay.share.pane", "Share pane…", None, Some(""))
-        .owner("relay")
-        .right("ssh.share"),
-    row("relay.panel", "Show remote access", None, Some(""))
-        .owner("relay")
-        .right("remote.relay.connect"),
-    row(
-        "relay.stop",
-        "Emergency stop: end all remote connections and shares",
-        None,
-        Some(""),
-    )
-    .owner("relay")
-    .right("remote.relay.connect"),
     row(
         "blocks.copy-output",
         "Command block: copy output",
@@ -832,7 +772,6 @@ pub fn row_of(id: &str) -> Option<&'static Row> {
 /// that has no palette handler of its own (the `Action` rows, and the menu-only rows, which the
 /// context menu runs itself).
 pub fn fixed(id: &str) -> Option<Fixed> {
-    use crate::case_card::Cmd as Case;
     use crate::menu::BlockOp;
     use crate::tabmenu::Choice as TabChoice;
     Some(match id {
@@ -854,22 +793,12 @@ pub fn fixed(id: &str) -> Option<Fixed> {
         "tmux.reconnect" => Fixed::TmuxReconnect,
         "tmux.window.new" => Fixed::TmuxNewWindow,
         "tmux.detach" => Fixed::TmuxDetach,
-        "case.evidence.logs" => Fixed::EvidenceLogs,
-        "case.new" => Fixed::Case(Case::New),
-        "case.list" => Fixed::Case(Case::Open),
-        "case.add.pane" => Fixed::Case(Case::AddPane),
-        "case.add.note" => Fixed::Case(Case::AddNote),
-        "case.add.bookmarks" => Fixed::Case(Case::AddBookmarks),
-        "case.check" => Fixed::Case(Case::Check),
-        "case.export" => Fixed::Case(Case::Export),
         "soc.timeline" => Fixed::Timeline,
         "soc.triage" => Fixed::Triage,
         "soc.decode" => Fixed::DecodeSelection,
         "soc.iocs.find" => Fixed::FindIocs,
-        "secrets.details" => Fixed::Secrets(crate::secrets_app::Cmd::List),
         "search.semantic.open" => Fixed::Search(crate::semsearch::Cmd::Open),
         "search.semantic.delete" => Fixed::Search(crate::semsearch::Cmd::DeleteIndex),
-        "tunnels.list" => Fixed::Tunnels,
         "layout.save.tab" => Fixed::SaveTabAsLayout,
         "layout.save.window" => Fixed::SaveWindowAsLayout,
         "layout.save.windows" => Fixed::SaveAllWindowsAsLayout,
@@ -893,9 +822,6 @@ pub fn fixed(id: &str) -> Option<Fixed> {
         "tab.window.new" => Fixed::TabChoice(TabChoice::MoveToNewWindow),
         "tab.close.others" => Fixed::TabChoice(TabChoice::CloseOthers),
         "tab.close.right" => Fixed::TabChoice(TabChoice::CloseRight),
-        "relay.share.pane" => Fixed::Remote(crate::remote::share::command::Msg::Open(None)),
-        "relay.panel" => Fixed::Remote(crate::remote::share::command::Msg::ShowPanel),
-        "relay.stop" => Fixed::Remote(crate::remote::share::command::Msg::EmergencyStop),
         "blocks.copy-output" => Fixed::Block(BlockOp::CopyOutput),
         "blocks.copy-command" => Fixed::Block(BlockOp::CopyCommand),
         "blocks.copy-block" => Fixed::Block(BlockOp::CopyBlock),
@@ -1006,7 +932,6 @@ mod tests {
                     | "links.copy"
                     | "soc.iocs.copy"
                     | "soc.iocs.copy-defanged"
-                    | "vpn.pane"
                     | "plugins.commands"
             );
             assert!(

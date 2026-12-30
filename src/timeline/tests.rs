@@ -3,7 +3,7 @@
 //! in `testdata/timeline/`, invented data only).
 
 use super::*;
-use crate::case::tests::T0;
+use crate::modules::case::file::tests::T0;
 
 fn ctx(pane: &str, host: &str, user: &str) -> Context {
     Context {

@@ -439,7 +439,10 @@ pub fn download(
         if more {
             return Err(crate::modules::files::ta(
                 "the-host-sent-more-than-the-size-it-stated",
-                &[("size", &crate::evidence_list::size_text(size))],
+                &[(
+                    "size",
+                    &crate::modules::case::evidence_list::size_text(size),
+                )],
             ));
         }
         file.sync_all().map_err(|err| io_text(&err))?;

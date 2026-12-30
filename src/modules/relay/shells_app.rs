@@ -94,8 +94,17 @@ fn shell_title(shells: &Shells, id: Option<u64>) -> String {
 }
 
 impl App {
+    /// The module `relay` went off: the list of shells and the connections of the tabs that
+    /// show a shell of a paired device close (the tabs stay with their last screen).
+    pub(crate) fn remote_shells_halt(&mut self) {
+        self.remote_shells.listing = None;
+        self.remote_shells.panes.clear();
+    }
+
     pub(crate) fn remote_shells_subscription(&self) -> Subscription<Message> {
-        if self.remote_shells.listing.is_some() || !self.remote_shells.panes.is_empty() {
+        if self.relay_on()
+            && (self.remote_shells.listing.is_some() || !self.remote_shells.panes.is_empty())
+        {
             Subscription::run(ticks)
         } else {
             Subscription::none()
@@ -117,7 +126,7 @@ impl App {
     /// The paired devices that are not blocked, for the palette and the host picker (none
     /// while the system policy forbids remote access).
     pub(crate) fn remote_shells_devices(&self) -> Vec<(Fingerprint, String)> {
-        if !crate::remote::paths::policy::RemoteRules::current().enabled() {
+        if !self.relay_on() || !crate::remote::paths::policy::RemoteRules::current().enabled() {
             return Vec::new();
         }
         self.remote_devices
@@ -158,6 +167,9 @@ impl App {
 
     /// Connects to `device` and shows its kept shells (`None`: closes the list).
     pub(crate) fn remote_shells_list(&mut self, device: Option<Fingerprint>) {
+        if device.is_some() && !self.relay_on() {
+            return;
+        }
         self.remote_shells.listing = device.map(|device| {
             let name = self
                 .remote_shells_devices()

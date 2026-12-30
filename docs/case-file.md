@@ -136,3 +136,11 @@ The case file holds commands and their output as they were on screen and may con
 secrets; it is written unredacted (redaction applies to exports only), into a private folder
 (0700) with private files (0600). Case files are read as untrusted input: lines, values and
 the file size are bounded before anything is parsed.
+
+## Switching it off
+
+The case file, the evidence log and the timeline of a case are one module (Settings → Modules, "Case
+file"). Switched off, its commands, shortcuts and settings page are gone from the palette, the menus
+and the settings, "Copy block as evidence" and "Add to case" leave the block menu, the evidence logs
+that run are finished and kept, the cards close and nothing starts a log by itself. The logs and case
+files on disk and the settings stay. See [Modules](modules.md).

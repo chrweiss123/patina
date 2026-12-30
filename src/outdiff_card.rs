@@ -848,7 +848,7 @@ mod tests {
 
     #[test]
     fn presentation_mode_masks_every_line_of_a_key_in_the_cells() {
-        use crate::evidence::redact::Category;
+        use crate::modules::case::evidence::redact::Category;
         let masker = crate::present::Masker::new(&Category::ALL, &[], vec![], vec![]);
         let state = State::new(source("cat a", KEY), source("cat b", "other\n"));
         crate::present_view::set(Some(std::rc::Rc::new(masker)));
@@ -869,7 +869,7 @@ mod tests {
 
     #[test]
     fn the_copy_masks_a_hunk_that_starts_inside_a_key() {
-        use crate::evidence::redact::Category;
+        use crate::modules::case::evidence::redact::Category;
         let masker = crate::present::Masker::new(&Category::ALL, &[], vec![], vec![]);
         // Eight key lines before the change, so the hunk's context starts past the BEGIN line.
         let body: String = (0..8)

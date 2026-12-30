@@ -461,6 +461,9 @@ impl App {
 
     /// Opens the list of the tunnels, of those over `host` when it is given.
     pub(crate) fn open_tunnel_list(&mut self, host: Option<String>) -> Task<Message> {
+        if !self.tunnels_on() {
+            return Task::none();
+        }
         self.close_for_card();
         self.w.input_line_focused = false;
         focus::clear(focus::Scope::Tunnels);
@@ -559,7 +562,8 @@ impl App {
 
     /// The tunnels pill of the header bar: while tunnels are allowed and there are any.
     pub(crate) fn tunnel_pill(&self) -> Option<titlebar::TunnelPill> {
-        if !crate::tunnels::allowed::any(policy::current())
+        if !self.tunnels_on()
+            || !crate::tunnels::allowed::any(policy::current())
             || (self.settings.tunnels.list.is_empty() && self.tunnels.live.is_empty())
         {
             return None;
@@ -584,7 +588,7 @@ impl App {
 
     /// The tunnels as the command palette offers them (none while the policy allows none).
     pub(crate) fn palette_tunnels(&self) -> Vec<palette_entries::TunnelInfo> {
-        if !crate::tunnels::allowed::any(policy::current()) {
+        if !self.tunnels_on() || !crate::tunnels::allowed::any(policy::current()) {
             return Vec::new();
         }
         self.settings
@@ -606,8 +610,10 @@ impl App {
     /// The pane the context menu offers "SSH tunnels…" for: while tunnels are allowed and some
     /// are set up.
     pub(crate) fn tunnel_menu_entry(&self, id: PaneId) -> Option<PaneId> {
-        (crate::tunnels::allowed::any(policy::current()) && !self.settings.tunnels.list.is_empty())
-            .then_some(id)
+        (self.tunnels_on()
+            && crate::tunnels::allowed::any(policy::current())
+            && !self.settings.tunnels.list.is_empty())
+        .then_some(id)
     }
 
     /// "SSH tunnels…" of the context menu: the list of the tunnels over the pane's host when
@@ -672,6 +678,10 @@ impl App {
     /// below the focused pane and gets the focus. One that runs already is left alone; one that
     /// cannot start is shown as failed, with the reason.
     pub(crate) fn start_tunnel(&mut self, name: &str) -> Task<Message> {
+        // Every start goes through here (list, palette, reconnect, restart): none while off.
+        if !self.tunnels_on() {
+            return Task::none();
+        }
         let key = crate::tunnels::name_key(name);
         let Some(tunnel) = self.settings.tunnels.get(name).cloned() else {
             return Task::none();
@@ -879,6 +889,15 @@ impl App {
         if let Some(live) = self.tunnels.live.get_mut(key) {
             live.phase = Phase::Stopping;
             live.stop_sent = Some(Instant::now());
+        }
+    }
+
+    /// Asks every tunnel to stop, as their "Stop" buttons do (the module went off): the timer
+    /// runs until they are gone, and kills one that does not end in time.
+    pub(crate) fn stop_tunnels_gently(&mut self) {
+        let keys: Vec<String> = self.tunnels.live.keys().cloned().collect();
+        for key in keys {
+            self.stop_tunnel(&key);
         }
     }
 
@@ -1964,6 +1983,50 @@ esac
     }
 
     #[test]
+    fn switching_the_tunnels_module_off_stops_the_tunnels_and_nothing_starts_again() {
+        let dir = TempDir::new();
+        let mut app = app_with(&dir, vec![tunnel("db", Kind::Socks, "db", free_port())]);
+        start(&mut app, "db");
+        assert!(until_active(&mut app, "db"));
+        let id = console(&app, "db");
+        let pid = app
+            .tunnel_pane(id)
+            .and_then(|pane| pane.session.child_pid())
+            .unwrap();
+        let _ = app.switch_module("tunnels", false);
+        let _ = app.take_command_tasks();
+        // Asked to stop like the "Stop" button does; the timer runs until it is gone.
+        assert_eq!(phase(&app, "db"), Some(Phase::Stopping));
+        assert!(app.tunnels.ticking());
+        assert!(wait_until(|| app
+            .tunnel_pane(id)
+            .is_some_and(|pane| pane.session.exit().is_some())));
+        let pid = libc::pid_t::try_from(pid).unwrap();
+        // SAFETY: signal 0 sends nothing; it only checks whether the process exists.
+        assert!(wait_until(|| unsafe { libc::kill(pid, 0) != 0 }));
+        let _ = app.update(Message::Term(id, TermEvent::Exit(None)));
+        assert_eq!(phase(&app, "db"), None);
+        // Nothing starts again, whichever way it is asked; nothing of it is shown.
+        let panes = app.tab().panes.len();
+        start(&mut app, "db");
+        let _ = app.update(Message::Tunnel(Msg::Reconnect("db".into())));
+        let _ = app.run_palette_command(Command::TunnelStart("db".into()));
+        assert_eq!(phase(&app, "db"), None);
+        assert_eq!(app.tab().panes.len(), panes);
+        let _ = app.run_user_command("tunnels.list");
+        assert!(app.open_tunnel_list(None).units() == 0 && app.w.tunnel_list.is_none());
+        assert!(app.tunnel_pill().is_none());
+        assert!(app.palette_tunnels().is_empty());
+        assert_eq!(app.tunnel_menu_entry(app.focused().id), None);
+        assert!(!palette_ids(&app).iter().any(|id| id.starts_with("tunnel")));
+        // The tunnels are data: they stay, and start again when the module is back.
+        assert_eq!(app.settings.tunnels.list.len(), 1);
+        let _ = app.switch_module("tunnels", true);
+        start(&mut app, "db");
+        assert_eq!(phase(&app, "db"), Some(Phase::Starting));
+    }
+
+    #[test]
     fn the_console_opens_below_hides_and_comes_back_and_never_joins_a_broadcast() {
         let dir = TempDir::new();
         let mut app = app_with(&dir, vec![tunnel("db", Kind::Remote, "db", 8080)]);
@@ -2147,7 +2210,7 @@ esac
         assert_eq!(palette_ids(&app), ["cmd:tunnels.list", "tunnel:stop:db"]);
         let _ = app.run_palette_command(Command::TunnelStop("db".into()));
         assert_eq!(phase(&app, "db"), Some(Phase::Stopping));
-        let _ = app.run_palette_command(Command::Tunnels);
+        let _ = app.run_user_command("tunnels.list");
         assert!(app.w.tunnel_list.as_ref().unwrap().host.is_none());
         let _ = app.update(Message::Tunnel(Msg::Close));
         assert!(app.w.tunnel_list.is_none());

@@ -207,3 +207,10 @@ redact_patterns = []   # own regular expressions, at most 16
   connection or the prompt, a moment after it began; host panes start with the
   connection.
 - Nothing recorded is written to `patina.log` or sent anywhere.
+
+## Switching it off
+
+The evidence log belongs to the module "Case file" (Settings → Modules). Switched off, running logs
+are finished and kept, a new one cannot be started (not by hand, not by the automatic start for hosts)
+and old logs are no longer cleaned up. The logs on disk stay. See [Case files](case-file.md) and
+[Modules](modules.md).

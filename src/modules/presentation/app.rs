@@ -66,7 +66,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::evidence::redact::Category;
+    use crate::modules::case::evidence::redact::Category;
 
     #[test]
     fn the_menu_opens_the_settings_page_of_the_presentation_mode() {

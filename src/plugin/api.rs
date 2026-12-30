@@ -476,7 +476,7 @@ struct PaneInfo<'a> {
 /// `value` with every known secret value replaced by its placeholder in every string (also
 /// the names of objects); how many places. Numbers that spell a value count too.
 fn hide_in_json(value: &mut serde_json::Value) -> usize {
-    use crate::secrets::mask::{finds, redact_in_place, PLACEHOLDER};
+    use crate::modules::secrets::vault::mask::{finds, redact_in_place, PLACEHOLDER};
     use serde_json::Value;
     match value {
         Value::String(text) => redact_in_place(text),
@@ -533,7 +533,7 @@ pub fn channels_without_secrets(channels: &Channels) -> Channels {
 /// (a plugin may be allowed to read the screen, a selection, a rule's text or a response, never
 /// a secret that stands in them). Nothing is copied while no value is looked for.
 pub fn without_secrets(call: &Call) -> std::borrow::Cow<'_, Call> {
-    use crate::secrets::mask::{active, redact_in_place};
+    use crate::modules::secrets::vault::mask::{active, redact_in_place};
     if !active() {
         return std::borrow::Cow::Borrowed(call);
     }
@@ -606,7 +606,7 @@ pub fn request_json_git(
     let call = without_secrets(call);
     let call: &Call = &call;
     let hidden;
-    let channels = if crate::secrets::mask::active() {
+    let channels = if crate::modules::secrets::vault::mask::active() {
         hidden = channels_without_secrets(channels);
         &hidden
     } else {
@@ -2653,7 +2653,7 @@ mod tests {
     /// carries, or in a server's response: the request is built in one place for all of them.
     #[test]
     fn requests_carry_no_value_of_the_vault_or_the_managers_anywhere() {
-        use crate::secrets::{mask, SecretValue};
+        use crate::modules::secrets::vault::{mask, SecretValue};
         mask::tests::publish_values(&["Vault-Pass-77"]);
         mask::learn(&[SecretValue::new(b"Keyring-Pass-88")]);
         let data = std::sync::Arc::new(serde_json::json!({

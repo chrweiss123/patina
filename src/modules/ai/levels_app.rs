@@ -8,7 +8,7 @@ use iced::{Element, Length};
 
 use super::chat_app::{self, State};
 use super::levels::{Kind, Rules, Settings};
-use crate::evidence::redact::{self, Category};
+use crate::modules::case::evidence::redact::{self, Category};
 use crate::overlay;
 use crate::session::PaneId;
 use crate::theme::dim;
@@ -241,7 +241,7 @@ mod tests {
     #[test]
     fn the_level_list_shows_its_entries_masked_in_presentation_mode() {
         let masker = crate::present::Masker::new(
-            &crate::evidence::redact::Category::ALL,
+            &crate::modules::case::evidence::redact::Category::ALL,
             &[],
             Vec::new(),
             Vec::new(),

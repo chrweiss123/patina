@@ -17,11 +17,11 @@ use iced::keyboard::{Key, Modifiers};
 use iced::widget::{column, container, mouse_area, responsive, row, scrollable, Id};
 use iced::{Element, Length, Task};
 
-use crate::case_card::{button, switch};
-use crate::evidence::redact::Category;
 use crate::focus::{self, Effect, Scope, Spec};
 use crate::fonts;
 use crate::i18n::{count_text, fill, tr};
+use crate::modules::case::card::{button, switch};
+use crate::modules::case::evidence::redact::Category;
 use crate::overlay::{self, CardKind, Place};
 use crate::theme::{self, dim, ButtonKind, PillKind};
 use crate::timeline::{self, Event, Filter, Format, Kind, PaneLog};

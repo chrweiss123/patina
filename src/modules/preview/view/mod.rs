@@ -816,7 +816,10 @@ impl State {
         }
         v.push(self.path_field(t));
         if let Some(size) = self.size {
-            v.push(muted(t, crate::evidence_list::size_text(size)));
+            v.push(muted(
+                t,
+                crate::modules::case::evidence_list::size_text(size),
+            ));
         }
         v
     }
@@ -952,7 +955,10 @@ impl State {
             } else {
                 fill(
                     tr("Only the first {size} are shown."),
-                    &[("size", &crate::evidence_list::size_text(d.bytes as u64))],
+                    &[(
+                        "size",
+                        &crate::modules::case::evidence_list::size_text(d.bytes as u64),
+                    )],
                 )
             });
         }

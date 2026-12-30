@@ -107,12 +107,8 @@ pub enum Action {
     PrevBookmark,
     /// Scroll to the next bookmark of the focused pane.
     NextBookmark,
-    /// Start or stop the evidence log of the focused pane (see `evidence_app.rs`).
-    ToggleEvidenceLog,
     /// Pause or resume the rules that run commands without asking (only while automatic is on).
     PauseAutomatic,
-    /// Open the card "Case file" (incident mode, see `case_app.rs`).
-    OpenCase,
     /// Show or hide the runbooks in the sidebar (see `runbooks_app.rs`).
     ToggleRunbooks,
     /// The long commands running in all panes of all windows (see `jobs.rs`).
@@ -121,9 +117,6 @@ pub enum Action {
     SwitchWorkspace,
     /// Show or hide the host cockpit in the sidebar (see `cockpit_app.rs`).
     ToggleHostCockpit,
-    /// Insert the saved password offered for the focused pane's password prompt (see
-    /// `password_app.rs`).
-    InsertPassword,
     /// Show or hide a plugin's sidebar: the one shown last, the only one, or a choice in the
     /// command palette (see `plugin_panel_app.rs`).
     TogglePluginPanel,
@@ -182,14 +175,11 @@ impl Action {
         Action::ToggleBookmark,
         Action::PrevBookmark,
         Action::NextBookmark,
-        Action::ToggleEvidenceLog,
         Action::PauseAutomatic,
-        Action::OpenCase,
         Action::ToggleRunbooks,
         Action::JobOverview,
         Action::SwitchWorkspace,
         Action::ToggleHostCockpit,
-        Action::InsertPassword,
         Action::TogglePluginPanel,
     ];
 
@@ -484,6 +474,15 @@ impl Default for Keymap {
 }
 
 impl Keymap {
+    /// The keymap of the table plus what the built-in modules bring (tests: the app's own).
+    #[cfg(test)]
+    pub fn with_builtin_modules() -> Keymap {
+        let mut keymap = Keymap::default();
+        let problems = crate::modules::ModulesApp::open(None).apply(&mut keymap);
+        assert!(problems.is_empty(), "{problems:?}");
+        keymap
+    }
+
     /// Builds a keymap from the config overrides (`[keys]`, command id -> chord). Problems never
     /// fail: the command keeps its default and a notice is returned for every line that is
     /// unknown, unreadable, reserved or a chord that two lines of the user give.

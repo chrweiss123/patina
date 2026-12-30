@@ -15,8 +15,8 @@ use std::path::PathBuf;
 use patina_link::{Fingerprint, Rights, TrustLevel};
 
 use super::policy::{level_id, right_names};
-use crate::evidence::format::{header_text, write_record, Header, Record};
-use crate::evidence::Context;
+use crate::modules::case::evidence::format::{header_text, write_record, Header, Record};
+use crate::modules::case::evidence::Context;
 
 /// Which way a connection goes, seen from this device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,7 +123,7 @@ fn until(expires_at: Option<u64>) -> String {
     match expires_at {
         Some(end) => format!(
             " until {}",
-            crate::evidence::format::stamp(end.saturating_mul(1000))
+            crate::modules::case::evidence::format::stamp(end.saturating_mul(1000))
         ),
         None => String::new(),
     }
@@ -338,7 +338,7 @@ mod tests {
         assert!(crate::recorder::is_recording_name(
             &path.file_name().unwrap().to_string_lossy()
         ));
-        let read = crate::evidence::store::read_log(&path).unwrap();
+        let read = crate::modules::case::evidence::store::read_log(&path).unwrap();
         assert_eq!(read.header.pane.as_deref(), Some("Remote access"));
         let notes: Vec<_> = read
             .records

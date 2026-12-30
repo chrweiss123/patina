@@ -6,8 +6,8 @@ use std::collections::HashSet;
 
 use zeroize::Zeroizing;
 
-use crate::secret_providers::kdbx::{self, header, kdf, keyfile, payload, xml};
-use crate::secret_providers::MAX_ENTRIES;
+use crate::modules::secrets::providers::kdbx::{self, header, kdf, keyfile, payload, xml};
+use crate::modules::secrets::providers::MAX_ENTRIES;
 
 /// The entry whose password the targets ask for (the test databases' `web01`).
 const WANT: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x11];

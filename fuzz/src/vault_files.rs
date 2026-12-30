@@ -4,7 +4,7 @@
 //! any key work (never run here), only an authentic file is decrypted, and decrypted entries
 //! that decode encode back to exactly the same plaintext (one encoding per vault).
 
-use crate::secrets::fuzzing::{
+use crate::modules::secrets::vault::fuzzing::{
     decode_entries, encode_entries, open, parse, KdfParams, LockedBytes, Policy, MAX_ENTRIES,
     MAX_PLAINTEXT,
 };

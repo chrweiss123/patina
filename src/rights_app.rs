@@ -674,11 +674,11 @@ pub fn script_subject(exe: Option<&str>) -> Subject {
 pub fn secret_run(
     subject: &Subject,
     name: &str,
-    level: crate::secrets::Approval,
+    level: crate::modules::secrets::vault::Approval,
     approved: bool,
     logged: bool,
 ) -> SecretRun {
-    use crate::secrets::Approval;
+    use crate::modules::secrets::vault::Approval;
     if level == Approval::Blocked {
         return SecretRun::Refused;
     }

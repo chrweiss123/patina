@@ -32,10 +32,10 @@ use iced::{Element, Length, Task};
 
 use crate::connection::Launch;
 use crate::dnd::{self, Refused, Upload};
-use crate::evidence_list::size_text;
 use crate::i18n::{count_text, fill, tr};
 use crate::icons::Glyph;
 use crate::modules::broadcast::ring::Origin;
+use crate::modules::case::evidence_list::size_text;
 use crate::modules::files::app::Reply;
 use crate::modules::files::browser::{self as files, Copied, Session, Shared};
 use crate::overlay::{self, CardKind, Place};
@@ -1270,7 +1270,8 @@ mod tests {
         std::fs::write(here.join("a.txt"), b"alpha").unwrap();
         let mut app = app_with_host(host.path());
         app.focused_mut().launch.as_mut().unwrap().host = "10.20.30.40".into();
-        app.settings.presentation.mask = crate::evidence::redact::Category::ALL.to_vec();
+        app.settings.presentation.mask =
+            crate::modules::case::evidence::redact::Category::ALL.to_vec();
         let _ = app.present_toggle();
         drop_files(&mut app, &[here.join("a.txt")]);
         run_jobs(&mut app);

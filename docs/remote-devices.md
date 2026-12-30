@@ -148,3 +148,13 @@ it was last active, and whether a window or another device shows it now.
   folder (see [Evidence log](evidence-log.md)). It names devices by name and the start of
   their fingerprint, never a key or a code.
 - Compare the fingerprint shown on the card with the other device when in doubt.
+
+## Switching it off
+
+Remote access, live sharing and the relay administration are the module `relay`
+(Settings → Modules, see [Modules](modules.md)). Switched off, it is gone from the menu, the
+palette and Settings (no "Remote access" page), and it stops at once: shares and watched panes
+end, device sessions and relay connections close, nothing listens any more, a pairing that
+waits is dropped and the device key leaves the memory. The session service does not serve the
+kept shells while no window is open either. The paired devices, `relays.toml` and the keys in the
+keyring stay; switched on again, remote access starts as your settings say.

@@ -256,7 +256,13 @@ pub fn supervise(dir: PathBuf, socket: PathBuf, stop: Arc<AtomicBool>) -> Option
                 // restarts the remote end with it).
                 let policy = crate::policy::fresh();
                 let rules = rules_of(&policy);
-                let wanted = paths.reachable && paths.while_closed && !window_open(&dir);
+                // The module `relay` off in `modules.toml`: no remote end here either (a window
+                // with the module off takes no window lock, so this check is what keeps it down).
+                let module_off = crate::config::config_path()
+                    .map(|c| c.with_file_name(crate::modules::store::FILE))
+                    .is_some_and(|file| crate::modules::store::switched_off(&file, "relay"));
+                let wanted =
+                    paths.reachable && paths.while_closed && !module_off && !window_open(&dir);
                 let changed = running.as_ref().is_some_and(|(_, old)| *old != rules);
                 if !wanted || changed {
                     next_try = std::time::Instant::now();

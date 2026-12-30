@@ -10,10 +10,10 @@
 use iced::widget::{column, row};
 use iced::{Element, Length};
 
-use crate::evidence::redact::Category;
 use crate::i18n::tr;
 use crate::modules::ai::levels::{self, Kind, Settings};
 use crate::modules::ai::provider::Provider;
+use crate::modules::case::evidence::redact::Category;
 use crate::policy::AiPolicy;
 use crate::settings_pages::{
     button_of, choice_pick, error_hint, field, locked_switch, locked_tick, muted, policy_hint,

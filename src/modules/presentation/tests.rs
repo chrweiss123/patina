@@ -101,16 +101,16 @@ fn switching_the_module_off_while_the_mode_is_on_ends_the_mode_and_says_so() {
 #[test]
 fn the_choice_of_what_is_masked_stays_while_the_module_is_off() {
     let mut app = app();
-    app.settings.presentation.mask = vec![crate::evidence::redact::Category::Ip];
+    app.settings.presentation.mask = vec![crate::modules::case::evidence::redact::Category::Ip];
     let _ = app.switch_module("presentation", false);
     assert_eq!(
         app.settings.presentation.mask,
-        vec![crate::evidence::redact::Category::Ip]
+        vec![crate::modules::case::evidence::redact::Category::Ip]
     );
     let _ = app.switch_module("presentation", true);
     assert_eq!(
         app.settings.presentation.mask,
-        vec![crate::evidence::redact::Category::Ip]
+        vec![crate::modules::case::evidence::redact::Category::Ip]
     );
 }
 

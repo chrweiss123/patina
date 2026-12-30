@@ -26,10 +26,10 @@ use iced::widget::{button, column, container, image, row, scrollable};
 use iced::{Element, Length, Task};
 
 use crate::connection::Launch;
-use crate::evidence_list::size_text;
 use crate::hosts;
 use crate::i18n::{fill, tr};
 use crate::icons::Glyph;
+use crate::modules::case::evidence_list::size_text;
 use crate::modules::files::browser::{
     self as files, Copied, Fs, Kind, Listing, Preview, Session, Shared,
 };

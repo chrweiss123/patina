@@ -26,16 +26,16 @@ pub(crate) mod ai;
 mod app;
 mod blocks;
 pub(crate) mod broadcast;
-mod case;
-mod checks;
+pub(crate) mod case;
+pub(crate) mod checks;
 pub(crate) mod clipboard;
 pub(crate) mod files;
-mod filler;
+pub(crate) mod filler;
 pub(crate) mod page;
 pub(crate) mod presentation;
 pub(crate) mod preview;
 pub(crate) mod relay;
-mod secrets;
+pub(crate) mod secrets;
 mod soc;
 pub mod store;
 mod switch;
@@ -149,6 +149,15 @@ pub(crate) static BUILTINS: &[&Builtin] = &[
     &soc::MODULE,
     &tunnels::MODULE,
 ];
+
+/// The entries of the core's context menus that a module owns (by the entry's id): hidden while
+/// the module is off, also when it was off from the start and its commands were never registered.
+pub(crate) fn menu_entries_of(module: &str) -> &'static [&'static str] {
+    match module {
+        "case" => case::MENU_ENTRIES,
+        _ => &[],
+    }
+}
 
 /// A command of module `owner` for its `module.rs`: the id must be `<owner>` or start with
 /// `<owner>.`, the title is the message `cmd-<id with dashes>` of the module's catalogue, `right`

@@ -482,8 +482,8 @@ impl Registry {
             .retain(|c| !std::ptr::addr_eq(Arc::as_ptr(c), Arc::as_ptr(control)));
     }
 
-    /// Tests: the keys are no longer in memory (as right after the start).
-    #[cfg(test)]
+    /// The keys are no longer in memory (as right after the start; also when remote access is
+    /// switched off).
     pub fn forget_keys(&self) {
         self.lock().identity = None;
     }

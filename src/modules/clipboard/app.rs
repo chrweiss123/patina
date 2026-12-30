@@ -144,7 +144,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use crate::evidence::redact::Category;
+    use crate::modules::case::evidence::redact::Category;
     use crate::palette_entries::{Command, Kind};
     use crate::policy::{self, Policy};
     use crate::App;

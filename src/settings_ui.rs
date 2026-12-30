@@ -33,6 +33,7 @@ use crate::fonts;
 use crate::i18n::{fill, tr};
 use crate::icons::{self, Glyph};
 use crate::keymap::Keymap;
+use crate::modules::secrets::settings as settings_secrets;
 use crate::overlay::{self, CardKind, Place};
 use crate::settings_app::{self, items, page as app_page, search as app_search, terms};
 use crate::settings_editor;
@@ -48,7 +49,6 @@ use crate::settings_policy;
 use crate::settings_profiles;
 use crate::settings_rights;
 use crate::settings_rules;
-use crate::settings_secrets;
 use crate::settings_selections;
 use crate::settings_snippets;
 use crate::settings_transfer;
@@ -338,11 +338,11 @@ pub enum Change {
     /// Host patterns that start the evidence log by themselves (empty: never).
     RecordingAutoHosts(String),
     /// A redaction category ticked by default (export, "Copy block as evidence") or not.
-    RecordingRedact(crate::evidence::redact::Category, bool),
+    RecordingRedact(crate::modules::case::evidence::redact::Category, bool),
     /// The own redaction patterns.
     RecordingRedactPatterns(Vec<String>),
     /// A category presentation mode masks, or not.
-    PresentationMask(crate::evidence::redact::Category, bool),
+    PresentationMask(crate::modules::case::evidence::redact::Category, bool),
     HostsSshConfig(bool),
     HostsLists(bool),
     HostsHistory(bool),
@@ -352,8 +352,8 @@ pub enum Change {
     HostsKeepEnded(bool),
     // Shared ssh connections
     HostsShare(bool),
-    /// A `[checks]` setting (see `settings_checks.rs`).
-    Checks(crate::settings_checks::ChecksChange),
+    /// A `[checks]` setting (see `modules/checks/settings.rs`).
+    Checks(crate::modules::checks::settings::ChecksChange),
     /// The keep time of an unused shared connection, in seconds.
     HostsShareKeep(u32),
     /// The host patterns that never share.
@@ -418,7 +418,7 @@ impl Change {
                 if on {
                     ticked.push(category);
                 }
-                settings.recording.redact = crate::evidence::redact::Category::ALL
+                settings.recording.redact = crate::modules::case::evidence::redact::Category::ALL
                     .into_iter()
                     .filter(|known| ticked.contains(known))
                     .collect();
@@ -884,6 +884,12 @@ impl State {
         let values = self.values(settings);
         self.items.clear(&self.schema, &values);
         errors
+    }
+
+    /// The pages the search hits lead to (tests).
+    #[cfg(test)]
+    pub(crate) fn hits_pages(&self) -> impl Iterator<Item = Category> + '_ {
+        self.hits.iter().map(|hit| hit.page)
     }
 
     /// Whether the page is shown: the module that owns it is on.

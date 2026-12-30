@@ -482,7 +482,7 @@ pub const ENTRIES: &[EntryDef] = &[
         "case.evidence.toggle",
         "Start or stop the evidence log",
         Place::Pane,
-        Elsewhere::Shortcut(Action::ToggleEvidenceLog),
+        Elsewhere::Palette("cmd:case.evidence.toggle"),
         Some("Only while a program runs and evidence logs are allowed"),
     ),
     def(
@@ -584,7 +584,7 @@ pub const ENTRIES: &[EntryDef] = &[
         Some("Only with AI classification levels on"),
     ),
     def(
-        "vpn.pane",
+        "tunnels.vpn",
         "VPN for this pane or turn it off",
         Place::Pane,
         Elsewhere::Palette("vpn:"),
@@ -811,7 +811,7 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::PreviewFile(_) => Some("preview.selection"),
         Message::AiLevel(_) => Some("ai.level"),
         Message::AiAssist(_) => Some("ai.agent"),
-        Message::Vpn(_) => Some("vpn.pane"),
+        Message::Vpn(_) => Some("tunnels.vpn"),
         Message::Share(_) => Some("relay.share.pane"),
         Message::Docs(_) => Some("hosts.docs.open"),
         Message::OpenLink(_) => Some("links.open"),
@@ -2106,12 +2106,11 @@ mod tests {
             if entry.id.starts_with("blocks.") {
                 assert_eq!(entry.place, Place::Block, "{}", entry.id);
             }
-            // Every entry is a command of the registry.
+            // Every entry is a command of the registry (with the modules that are on).
+            let mut keymap = Keymap::default();
+            let _ = crate::modules::ModulesApp::open(None).apply(&mut keymap);
             assert!(
-                crate::modules::probe::keymap()
-                    .ids()
-                    .iter()
-                    .any(|id| id.as_str() == entry.id),
+                keymap.ids().iter().any(|id| id.as_str() == entry.id),
                 "{} is no command",
                 entry.id
             );
@@ -2188,7 +2187,7 @@ mod tests {
         );
         assert_eq!(
             find("case.evidence.toggle").elsewhere,
-            Elsewhere::Shortcut(Action::ToggleEvidenceLog)
+            Elsewhere::Palette("cmd:case.evidence.toggle")
         );
         assert!(is_hideable("case.evidence.toggle"));
         assert!(!is_hideable("settings.open"));

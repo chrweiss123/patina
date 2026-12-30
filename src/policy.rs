@@ -123,7 +123,7 @@ pub struct AiPolicy {
     /// `[ai] redact`: redaction before sending held on or off.
     pub redact: Option<bool>,
     /// `[ai] redact_categories`: what redaction replaces (only while it is on).
-    pub redact_categories: Option<Vec<crate::evidence::redact::Category>>,
+    pub redact_categories: Option<Vec<crate::modules::case::evidence::redact::Category>>,
 }
 
 impl AiPolicy {
@@ -142,13 +142,13 @@ impl AiPolicy {
             levels: Some(true),
             level_names: None,
             redact: Some(true),
-            redact_categories: Some(crate::evidence::redact::Category::ALL.to_vec()),
+            redact_categories: Some(crate::modules::case::evidence::redact::Category::ALL.to_vec()),
         }
     }
 
     /// Applies `key` of `[ai]`; false if the key or its value is not understood.
     fn apply(&mut self, key: &str, value: Value) -> bool {
-        use crate::evidence::redact::Category;
+        use crate::modules::case::evidence::redact::Category;
         match (key, value) {
             ("levels", Value::Bool(on)) => self.levels = Some(on),
             ("level_names", Value::Array(names)) => {
