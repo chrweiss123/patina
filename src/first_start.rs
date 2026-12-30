@@ -29,6 +29,9 @@ use crate::i18n::{fill, tr};
 
 /// The file in the config folder that says the folders are 3.0's.
 pub const MARKER: &str = "format-3";
+/// A file in a fresh folder of 3.0 (the config folder has the marker): a later start never
+/// renames such a folder, also when an earlier start was cut off after it made the folder.
+const TAG: &str = ".format-3";
 /// Appended to the name of a renamed folder.
 const SUFFIX: &str = ".vor-3.0";
 /// Most names tried for one folder.
@@ -124,6 +127,7 @@ fn found(bases: &Bases) -> (Vec<PathBuf>, Vec<(PathBuf, Problem)>) {
             Ok(meta) if meta.is_symlink() && !folder.starts_with(&bases.home) => {
                 problems.push((folder, Problem::LinkOutsideHome));
             }
+            Ok(_) if folder.join(TAG).symlink_metadata().is_ok() => {}
             Ok(_) => folders.push(folder),
         }
     }
@@ -232,17 +236,23 @@ pub fn run_in(bases: &Bases) -> Report {
                 report
                     .problems
                     .push((folder, Problem::Failed(error.to_string())));
-                return report;
+                break;
             }
         }
     }
-    // The fresh folders; the config folder comes with the marker.
+    // The fresh folders, also after a rename that failed (the next start must not take what
+    // 3.0 puts there meanwhile for an old folder); the config folder comes with the marker.
     for (old, _) in report
         .renamed
         .iter()
         .filter(|(old, _)| *old != bases.config.join("patina"))
     {
-        let _ = fs::DirBuilder::new().mode(0o700).create(old);
+        if fs::DirBuilder::new().mode(0o700).create(old).is_ok() {
+            let _ = crate::config::write_new(&old.join(TAG), b"");
+        }
+    }
+    if !report.problems.is_empty() {
+        return report;
     }
     let text = report.renamed.iter().fold(
         "Patina 3.0 started on these folders. The folders of an earlier version were renamed:\n"
@@ -588,6 +598,36 @@ mod tests {
         assert!(b.data.join("patina.vor-3.0/x").is_file());
         assert!(b.config.join("patina.vor-3.0/config.toml").is_file());
         assert!(!b.config.join("patina.vor-3.0-2").exists());
+    }
+
+    #[test]
+    fn a_start_cut_off_halfway_never_renames_what_3_0_made_meanwhile() {
+        // SAFETY: plain system call without arguments.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let temp = TempDir::new();
+        let b = bases(&temp);
+        put(&b.config.join("patina/config.toml"), "old\n", 0o600);
+        put(&b.data.join("patina/x"), "old\n", 0o600);
+        put(&b.state.join("patina/y"), "old\n", 0o600);
+        fs::set_permissions(&b.state, fs::Permissions::from_mode(0o555)).unwrap();
+        let first = run_in(&b);
+        fs::set_permissions(&b.state, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!first.problems.is_empty(), "{first:?}");
+        assert!(b.data.join("patina.vor-3.0/x").is_file());
+        // 3.0 runs on the new data folder and keeps a file there.
+        put(&b.data.join("patina/vault"), "new\n", 0o600);
+        let second = run_in(&b);
+        assert_eq!(second.problems, vec![]);
+        assert!(
+            b.data.join("patina/vault").is_file(),
+            "3.0's data stays: {second:?}"
+        );
+        assert!(!b.data.join("patina.vor-3.0-2").exists());
+        assert!(b.state.join("patina.vor-3.0/y").is_file());
+        assert!(b.marker().is_file());
+        assert_eq!(run_in(&b), Report::default());
     }
 
     #[test]
