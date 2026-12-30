@@ -84,15 +84,21 @@ pub const VIEW_UNCHANGED: &str = "(i32.store8 (i32.const 1028) (i32.const 2)) (i
 
 /// Every call of the API, as text.
 #[derive(Default)]
-pub struct Recorder(pub Mutex<Vec<String>>);
+pub struct Recorder {
+    pub calls: Mutex<Vec<String>>,
+    /// What `docks.register` got.
+    pub registered: Mutex<Vec<Contributions>>,
+    /// The plugin's key-value store.
+    pub kv: Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
+}
 
 impl Recorder {
     pub fn calls(&self) -> Vec<String> {
-        self.0.lock().unwrap().clone()
+        self.calls.lock().unwrap().clone()
     }
     fn note(&self, p: &Permit, what: &str) {
         let res = p.resource().map(|r| format!("[{r}]")).unwrap_or_default();
-        self.0
+        self.calls
             .lock()
             .unwrap()
             .push(format!("{what} {}{res}", p.right().0));
@@ -122,8 +128,6 @@ impl HostApi for Recorder {
         })
     }
     ok_empty! {
-        store_get(key: &str) -> Result<Option<Vec<u8>>, Error> = Ok(None);
-        store_set(key: &str, value: &[u8]) -> Result<(), Error> = Ok(());
         store_delete(key: &str) -> Result<bool, Error> = Ok(false);
         store_keys(prefix: &str) -> Result<Vec<String>, Error> = Ok(vec![]);
         secret_has(name: &str) -> Result<bool, Error> = Ok(true);
@@ -137,8 +141,26 @@ impl HostApi for Recorder {
         clipboard_write(text: &str) -> Result<(), Error> = Ok(());
         setting_get(key: &str) -> Result<Option<Value>, Error> = Ok(None);
         setting_set(key: &str, value: Value) -> Result<(), Error> = Ok(());
-        register(c: Contributions) -> Result<(), Error> = Ok(());
         refresh(id: &str) -> Result<(), Error> = Ok(());
+        timer_start(id: &str, interval_ms: u32, repeat: bool) -> Result<(), Error> = Ok(());
+        timer_cancel(id: &str) -> Result<(), Error> = Ok(());
+    }
+    fn store_get(&self, p: &Permit, key: &str) -> Result<Option<Vec<u8>>, Error> {
+        self.note(p, "store_get");
+        Ok(self.kv.lock().unwrap().get(key).cloned())
+    }
+    fn store_set(&self, p: &Permit, key: &str, value: &[u8]) -> Result<(), Error> {
+        self.note(p, "store_set");
+        self.kv
+            .lock()
+            .unwrap()
+            .insert(key.to_owned(), value.to_vec());
+        Ok(())
+    }
+    fn register(&self, p: &Permit, c: Contributions) -> Result<(), Error> {
+        self.note(p, "register");
+        self.registered.lock().unwrap().push(c);
+        Ok(())
     }
     fn store_clear(&self, p: &Permit) -> Result<(), Error> {
         self.note(p, "store_clear");

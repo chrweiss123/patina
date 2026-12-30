@@ -9,7 +9,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use patina_ids::{PluginId, Right};
 
@@ -68,11 +68,12 @@ pub enum Iface {
     Toast,
     Clipboard,
     Settings,
+    Timer,
     Docks,
 }
 
 impl Iface {
-    pub const ALL: [Iface; 11] = [
+    pub const ALL: [Iface; 12] = [
         Iface::Log,
         Iface::Net,
         Iface::Store,
@@ -83,6 +84,7 @@ impl Iface {
         Iface::Toast,
         Iface::Clipboard,
         Iface::Settings,
+        Iface::Timer,
         Iface::Docks,
     ];
 
@@ -99,6 +101,7 @@ impl Iface {
             Iface::Toast => "toast",
             Iface::Clipboard => "clipboard",
             Iface::Settings => "settings",
+            Iface::Timer => "timer",
             Iface::Docks => "docks",
         }
     }
@@ -118,6 +121,7 @@ impl Iface {
             Iface::Toast => "ui.toast",
             Iface::Clipboard => "clipboard",
             Iface::Settings => "settings",
+            Iface::Timer => "timer",
             Iface::Docks => "dock",
         }
     }
@@ -186,6 +190,8 @@ pub struct Gated {
     gate: Arc<dyn RightGate>,
     /// Whether `docks.register` is open (only during `init`).
     registering: AtomicBool,
+    /// The timers started and not cancelled (ids), for the limit.
+    timers: Mutex<BTreeSet<String>>,
 }
 
 impl Gated {
@@ -195,6 +201,7 @@ impl Gated {
             api,
             gate,
             registering: AtomicBool::new(false),
+            timers: Mutex::new(BTreeSet::new()),
         }
     }
 
@@ -375,6 +382,47 @@ impl Gated {
         }
         let p = self.permit("settings", Some(key))?;
         self.api.setting_set(&p, key, value)
+    }
+
+    pub fn timer_start(&self, id: &str, interval_ms: u32, repeat: bool) -> Result<(), Error> {
+        limit("the id", id.len(), MAX_KEY)?;
+        if id.is_empty() || interval_ms < MIN_TIMER_MS {
+            return Err(err(
+                ErrorCode::Invalid,
+                format!("a timer has an id and an interval of at least {MIN_TIMER_MS} ms"),
+            ));
+        }
+        let p = self.permit("timer", None)?;
+        let mut timers = self.timers.lock().unwrap_or_else(|e| e.into_inner());
+        if !timers.contains(id) && timers.len() >= MAX_TIMERS {
+            return Err(err(
+                ErrorCode::TooLarge,
+                format!("more than {MAX_TIMERS} timers"),
+            ));
+        }
+        self.api.timer_start(&p, id, interval_ms, repeat)?;
+        // A one-shot timer is counted until it fires or is cancelled: the app calls `timer_fired`.
+        timers.insert(id.to_owned());
+        Ok(())
+    }
+
+    pub fn timer_cancel(&self, id: &str) -> Result<(), Error> {
+        limit("the id", id.len(), MAX_KEY)?;
+        let p = self.permit("timer", None)?;
+        self.api.timer_cancel(&p, id)?;
+        self.timers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+        Ok(())
+    }
+
+    /// The app tells that a one-shot timer has fired (it is no longer counted).
+    pub fn timer_fired(&self, id: &str) {
+        self.timers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
     }
 
     pub fn register(&self, c: Contributions) -> Result<(), Error> {

@@ -34,6 +34,17 @@ pub trait HostApi: Send + Sync {
     fn setting_get(&self, p: &Permit, key: &str) -> Result<Option<Value>, Error>;
     fn setting_set(&self, p: &Permit, key: &str, value: Value) -> Result<(), Error>;
     /// The contributions of `init`, checked for syntax and for the dock rights.
+    /// Starts or restarts a timer; when it fires the app sends the plugin an event of kind
+    /// `timer` with the id as data (and calls `Gated::timer_fired` for a one-shot timer). The
+    /// app stops all timers of a plugin that is unloaded.
+    fn timer_start(
+        &self,
+        p: &Permit,
+        id: &str,
+        interval_ms: u32,
+        repeat: bool,
+    ) -> Result<(), Error>;
+    fn timer_cancel(&self, p: &Permit, id: &str) -> Result<(), Error>;
     fn register(&self, p: &Permit, contributions: Contributions) -> Result<(), Error>;
     fn refresh(&self, p: &Permit, id: &str) -> Result<(), Error>;
 }

@@ -357,6 +357,8 @@ fn with_a_denying_gate_every_import_is_denied() {
     assert_eq!(g.setting_get("k").unwrap_err().code, ErrorCode::Denied);
     denied(g.setting_set("k", Value::Flag(true)));
     denied(g.refresh("v"));
+    denied(g.timer_start("t", 1000, true));
+    denied(g.timer_cancel("t"));
     // Registering needs a right for each kind it uses; an empty one needs none.
     let mut c = empty;
     c.commands.push(crate::wit::patina::plugin::types::Command {
@@ -463,4 +465,43 @@ fn a_guest_can_be_used_without_the_runtime() {
     )
     .unwrap();
     g.init().unwrap();
+}
+
+#[test]
+fn timers_have_a_minimum_interval_and_a_count_limit() {
+    let api = Arc::new(Recorder::default());
+    let g = Gated::new(pid("p"), api.clone(), allow());
+    assert_eq!(
+        g.timer_start("fast", 999, true).unwrap_err().code,
+        ErrorCode::Invalid
+    );
+    assert_eq!(
+        g.timer_start("", 1000, true).unwrap_err().code,
+        ErrorCode::Invalid
+    );
+    for i in 0..crate::limits::MAX_TIMERS {
+        g.timer_start(&format!("t{i}"), 1000, true).unwrap();
+    }
+    // A restart of an existing timer is fine, a ninth is not, a cancel makes room.
+    g.timer_start("t0", 5000, false).unwrap();
+    assert_eq!(
+        g.timer_start("extra", 1000, true).unwrap_err().code,
+        ErrorCode::TooLarge
+    );
+    g.timer_cancel("t1").unwrap();
+    g.timer_start("extra", 1000, true).unwrap();
+    // A one-shot timer that fired makes room too.
+    assert_eq!(
+        g.timer_start("more", 1000, true).unwrap_err().code,
+        ErrorCode::TooLarge
+    );
+    g.timer_fired("t0");
+    g.timer_start("more", 1000, true).unwrap();
+    assert_eq!(
+        api.calls()
+            .iter()
+            .filter(|c| c.starts_with("timer_start"))
+            .count(),
+        11
+    );
 }

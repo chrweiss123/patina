@@ -850,6 +850,14 @@ jobs:
         run: cargo test --locked
       - name: Build the plugins
         run: cargo build --release --locked --target wasm32-unknown-unknown
+      - name: API 6 SDK and the hello plugin (examples/plugins/api6)
+        working-directory: examples/plugins/api6
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -p patina-plugin-sdk -p hello -- -D warnings
+          RUSTFLAGS='-D warnings' cargo test --locked -p patina-plugin-sdk
+          ./build.sh hello "$RUNNER_TEMP/hello.wasm"
       - name: Install minisign
         run: sudo apt-get update -qq && sudo apt-get install -y -qq minisign
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

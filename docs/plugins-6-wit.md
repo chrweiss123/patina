@@ -39,6 +39,7 @@ Each interface has a right; a component that imports an interface whose right it
 | `toast` | `ui.toast` |
 | `clipboard` | `clipboard.write` |
 | `settings` | `settings` (key) |
+| `timer` | `timer` (at most 8 per plugin, at least 1 s; fires as `on-event` of kind `timer`, `data` = the timer id) |
 | `docks` | `dock.sidebar`, `dock.pane`, `dock.pane.header`, `dock.pane.footer`, `dock.mark`, `dock.hover`, `dock.menu`, `dock.command`, `dock.topbar`, `dock.statusbar`, `dock.settings`, `dock.refresh` |
 
 There is no WASI: no clock, files, sockets or random numbers.

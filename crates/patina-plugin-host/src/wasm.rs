@@ -253,6 +253,15 @@ impl w::settings::Host for Ctx {
     }
 }
 
+impl w::timer::Host for Ctx {
+    fn start(&mut self, id: String, interval_ms: u32, repeat: bool) -> Result<(), Error> {
+        self.gated.timer_start(&id, interval_ms, repeat)
+    }
+    fn cancel(&mut self, id: String) -> Result<(), Error> {
+        self.gated.timer_cancel(&id)
+    }
+}
+
 impl w::docks::Host for Ctx {
     fn register(&mut self, contributions: w::types::Contributions) -> Result<(), Error> {
         self.gated.register(contributions)
@@ -280,6 +289,7 @@ fn linker(engine: &Engine, allowed: &Allowed) -> wasmtime::Result<Linker<Ctx>> {
             Iface::Toast => w::toast::add_to_linker::<Ctx, D>(&mut l, |c| c)?,
             Iface::Clipboard => w::clipboard::add_to_linker::<Ctx, D>(&mut l, |c| c)?,
             Iface::Settings => w::settings::add_to_linker::<Ctx, D>(&mut l, |c| c)?,
+            Iface::Timer => w::timer::add_to_linker::<Ctx, D>(&mut l, |c| c)?,
             Iface::Docks => w::docks::add_to_linker::<Ctx, D>(&mut l, |c| c)?,
         }
     }

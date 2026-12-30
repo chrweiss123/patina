@@ -635,6 +635,15 @@ interface settings {
     set: func(key: string, value: value) -> result<_, error>;
 }
 
+/// Right `timer`. A timer wakes the plugin with `on-event` (kind `timer`, `data` = the timer id)
+/// so that no call has to wait. At most 8 timers per plugin, the interval is at least 1000 ms.
+interface timer {
+    use types.{error};
+    /// Starts (or restarts) the timer `id`; `repeat` false fires once.
+    start: func(id: string, interval-ms: u32, repeat: bool) -> result<_, error>;
+    cancel: func(id: string) -> result<_, error>;
+}
+
 /// Rights `dock.<point>`: what the plugin adds to the interface.
 interface docks {
     use types.{error, contributions};
@@ -658,6 +667,7 @@ world plugin {
     import toast;
     import clipboard;
     import settings;
+    import timer;
     import docks;
 
     use types.{error, event, ui-event, view-size, tree-change, mark, card, hover-ctx, value};

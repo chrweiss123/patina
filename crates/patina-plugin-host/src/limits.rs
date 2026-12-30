@@ -90,3 +90,7 @@ pub const MAX_PATTERN: usize = 512;
 /// Logical pixels.
 pub const MAX_PIXELS: f32 = 4096.0;
 pub const MAX_SPACING: f32 = 64.0;
+
+/// Timers: at most this many per plugin, none faster than this.
+pub const MAX_TIMERS: usize = 8;
+pub const MIN_TIMER_MS: u32 = 1000;
