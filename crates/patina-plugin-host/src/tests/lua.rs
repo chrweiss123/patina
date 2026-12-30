@@ -26,7 +26,7 @@ fn files(main: &str) -> Files {
 fn budget() -> Budget {
     Budget {
         fuel: 100_000_000,
-        ticks: 30,
+        ticks: 600,
         memory: 32 << 20,
     }
 }

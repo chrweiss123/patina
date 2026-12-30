@@ -19,13 +19,12 @@ use patina_ids::{PluginId, Right};
 use super::support::*;
 use crate::lua::Files;
 use crate::wit::patina::plugin::types::*;
-use crate::{
-    Allowed, Budget, Call, CallError, Gate, LuaPlugin, Reply, RightGate, Runtime, WasmPlugin,
-};
+use crate::{Allowed, Call, CallError, Gate, LuaPlugin, Reply, RightGate, Runtime, WasmPlugin};
 
 const WAIT: Duration = Duration::from_secs(60);
-/// Compiling a component with a JavaScript engine in it takes minutes in a debug build.
-const LOAD_WAIT: Duration = Duration::from_secs(900);
+/// Compiling a component with a JavaScript engine in it takes a few seconds to a minute,
+/// depending on the machine (the host's own limit for the compile is `COMPILE_LIMIT`).
+const LOAD_WAIT: Duration = Duration::from_secs(300);
 const SIZE: ViewSize = ViewSize {
     width: 470,
     height: 700,
@@ -127,7 +126,7 @@ fn load_wasm(name: &str) -> Loaded {
         allowed: Allowed::from_rights(&rights(&m)),
         api: api.clone(),
         gate: gate(&m),
-        budget: Budget::default(),
+        budget: unhurried(),
     };
     let rt = Runtime::start().unwrap();
     let id = pid(name);
@@ -152,7 +151,7 @@ fn load_lua(name: &str) -> Loaded {
         allowed: Allowed::from_rights(&rights(&m)),
         api: api.clone(),
         gate: gate(&m),
-        budget: Budget::default(),
+        budget: unhurried(),
     };
     let rt = Runtime::start().unwrap();
     let id = pid(name);
@@ -680,7 +679,7 @@ fn the_lua_example_cannot_use_a_right_it_did_not_ask_for() {
         allowed: Allowed::from_rights(&fewer),
         api: api.clone(),
         gate: gate(&m),
-        budget: Budget::default(),
+        budget: unhurried(),
     };
     let rt = Runtime::start().unwrap();
     let id = pid("ip-marks");

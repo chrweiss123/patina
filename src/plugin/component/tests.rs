@@ -9,6 +9,16 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// The budget of a call as the product has it, but a minute of wall-clock time: a test that does
+/// not test the time limit must not depend on the load of the machine (the fuel still ends a
+/// runaway guest, the same on every machine).
+pub fn unhurried() -> patina_plugin_host::Budget {
+    patina_plugin_host::Budget {
+        ticks: 600,
+        ..patina_plugin_host::Budget::default()
+    }
+}
+
 /// The example plugin `hello` of API 7, as its files are in the repository: its plugin.toml, its
 /// l10n files and the component that `examples/plugins/build.sh` made.
 pub fn hello() -> (String, BTreeMap<String, Vec<u8>>) {

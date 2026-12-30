@@ -56,6 +56,6 @@ The limits of each dock point (views, commands, ...) are on the [overview](docks
 
 ## The package
 
-A component is at most 16 MiB and must compile within 30 seconds (it is compiled on a thread of its own, never on the worker of a plugin; the offline check and the install review use the same limit), a Lua file 256 KiB, a translation file 256 KiB, an icon 64 KiB, the
+A component is at most 16 MiB and must compile within 60 seconds (it is compiled on a thread of its own, on all cores, never on the worker of a plugin; the offline check and the install review use the same limit; a component with a JavaScript engine in it, 13 MiB, takes about 5 seconds on four cores), a Lua file 256 KiB, a translation file 256 KiB, an icon 64 KiB, the
 whole package 24 MiB, `plugin.toml` 64 KiB. Lua sources: at most 256 files, 4 MiB together.
 See [the package](package.md) and [Lua plugins](lua.md#limits).

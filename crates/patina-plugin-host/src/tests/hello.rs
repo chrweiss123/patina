@@ -10,7 +10,7 @@ use patina_ids::Right;
 
 use super::support::*;
 use crate::wit::patina::plugin::types::*;
-use crate::{Allowed, Budget, Call, CallError, Gate, LoadError, Reply, Runtime, WasmPlugin};
+use crate::{Allowed, Call, CallError, Gate, LoadError, Reply, Runtime, WasmPlugin};
 
 const WAIT: Duration = Duration::from_secs(60);
 const SIZE: ViewSize = ViewSize {
@@ -51,7 +51,7 @@ fn load(
         allowed: Allowed::from_rights(rights),
         api: api.clone(),
         gate,
-        budget: Budget::default(),
+        budget: unhurried(),
     };
     let r = rt.load_wasm(&pid("hello"), plugin, WAIT);
     (api, r)

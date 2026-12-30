@@ -12,10 +12,10 @@ use patina_ids::{PluginId, Right};
 use patina_plugin_host::wit::patina::plugin::net::{Request, Response};
 use patina_plugin_host::wit::patina::plugin::types::*;
 use patina_plugin_host::{
-    api::HostApi, Allowed, Budget, Call, Gate, LuaPlugin, Permit, Reply, RightGate, Runtime,
-    WasmPlugin,
+    api::HostApi, Allowed, Call, Gate, LuaPlugin, Permit, Reply, RightGate, Runtime, WasmPlugin,
 };
 
+use super::component::tests::unhurried;
 use super::manifest::{self, Entry, Manifest};
 use super::registration::check_registration;
 use super::{archive, tool};
@@ -174,7 +174,7 @@ fn check(name: &str, wasm_bytes: Option<Vec<u8>>) {
                     allowed,
                     api: api.clone(),
                     gate: Arc::new(Allow),
-                    budget: Budget::default(),
+                    budget: unhurried(),
                 },
                 WAIT,
             )
@@ -190,7 +190,7 @@ fn check(name: &str, wasm_bytes: Option<Vec<u8>>) {
                     allowed,
                     api: api.clone(),
                     gate: Arc::new(Allow),
-                    budget: Budget::default(),
+                    budget: unhurried(),
                 },
                 WAIT,
             )

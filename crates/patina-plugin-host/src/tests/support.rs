@@ -79,6 +79,16 @@ pub fn component(imports: &str, bodies: &[(&str, &str)]) -> Vec<u8> {
         .expect("the component encodes")
 }
 
+/// The budget of a call as the product has it, but a minute of wall-clock time: a test that does
+/// not test the time limit must not depend on the load of the machine (the fuel still ends a
+/// runaway guest, the same on every machine).
+pub fn unhurried() -> crate::Budget {
+    crate::Budget {
+        ticks: 600,
+        ..crate::Budget::default()
+    }
+}
+
 /// `view` that answers `unchanged`.
 pub const VIEW_UNCHANGED: &str = "(i32.store8 (i32.const 1028) (i32.const 2)) (i32.const 1024)";
 
