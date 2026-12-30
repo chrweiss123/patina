@@ -141,15 +141,15 @@ editor, hosts, snippets, themes, the Modules page) and cannot be switched off.
 
 | Module | Commands | Settings | Rights | State |
 |---|---|---|---|---|
-| `ai` | `ai.*` (`toggle`, `ask`, `log`, `docs`, `level`, `agent`) | AI assistant | `ai.chat`, `ai.agent.*` (the agent rights go with `agents`) | switchable |
-| `files` | `files.*` | File browser | `fs.*`, `library.*` | switchable |
+| `ai` | `ai.*` (`toggle`, `ask`, `log`, `docs`, `level`, `agent`) | AI assistant | `ai.chat`, `ai.agent.*` (the agent rights go with `agents`) | moved |
+| `files` | `files.*` (`toggle`) | File browser | `fs.*`, `library.*` | moved |
 | `case` | `case.*` (evidence log, case file, export) | Evidence log | `evidence.record` | switchable |
 | `secrets` | `secrets.*` | Secrets | `secrets.*` | switchable |
 | `checks` | `checks.*` (none yet) | Connection checks | none of its own | switchable |
 | `soc` | `soc.*` (timeline, triage, decode, IOCs) | SOC tools | `ioc.*` | switchable |
 | `relay` | `relay.*` | Remote access | `relay.*`, `remote.*`, `share.*`, `ssh.share` | switchable |
 | `broadcast` | `broadcast.*` (`menu`, `input.toggle`, `start.tab`, `start.group`, `stop`, `pick`, `click`, `result`, `copy-hosts`, `pane.toggle`) | Broadcast | none of its own | moved |
-| `agents` | `agents.*` (none yet) | Coding agents | `ai.agent.*` | switchable |
+| `agents` | `agents.*` (none yet) | Coding agents | `ai.agent.*` | moved |
 | `tunnels` | `tunnels.*`, `vpn.*` | Tunnels, VPN | `tunnel.*`, `vpn.*` | switchable |
 | `blocks` | `blocks.*` | Command blocks | none of its own | switchable |
 | `filler` | `filler.*` (password filler) | none | `secrets.read` | switchable |
@@ -176,9 +176,28 @@ with its menu and the settings rows live in `src/modules/presentation/`. The mas
 whether or not the module is on. Switching the module off while presentation mode is on ends the mode
 explicitly (with a notice); nothing can switch the mode on while the module is off.
 
+`files`, `agents` and `ai` have moved as well (`src/modules/files/`, `src/modules/agents/`, `src/modules/ai/`).
+
+- `files` owns the toggle command with its shortcut. Switched off, the panel closes in every window and drops its
+  listing, its SFTP sessions and its running copies, and the folder-follow timer stops. The "Preview in pane" button
+  needs `preview` on; the file browser works without it.
+- `agents` has no command. Switched off, nothing is looked at, marked, listed in the palette or offered to resume:
+  the detection forgets every agent, the waiting marks leave the tabs and the timer stops. The saved resume list stays.
+- `ai` owns `ai.toggle` (shortcut), `ai.log`, `ai.docs` and `ai.agent`. Switched off, every request and every job
+  stops (the AI gate refuses with the policy), the chat, the agent run, the documentation job and a running
+  semantic search are cancelled and dropped, the panels close, and all AI entries leave the menus. The AI settings
+  page and its levels on the Privacy page are gone. The semantic search and "Ask AI about this block" belong to
+  other modules but go through the AI gate; they are hidden and refuse while `ai` is off. The history, the levels
+  file and the keys stay.
+- `ai.ask` and `ai.level` are entries of the context menu only. There is no menu-only flag for module commands, so
+  they stay rows of the command table with `ai` as owner.
+
 The texts of a module that has moved are Fluent messages. Code that has no `App` reads them with
 `crate::modules::mt("<module>", "<id>")` (a `&'static str`), `mta` (text arguments) and `mtn` (a count that
-picks the plural form); the central table `src/i18n/de_*.rs` no longer holds them.
+picks the plural form); the central table `src/i18n/de_*.rs` no longer holds them. Inside a module the
+helpers `t`, `ta` and `tn` of its `mod.rs` do the same for its own id. Words that several modules or the core use
+("Cancel", "Delete", …) stay in the central table. A test checks that every id a module asks for is in both of its
+Fluent files and that the two files have the same ids.
 
 ## Notes for the plugin wiring
 

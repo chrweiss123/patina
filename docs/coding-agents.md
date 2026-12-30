@@ -72,3 +72,10 @@ Patina's own table:
 - The question list is short on purpose. An agent that asks in other words is only seen
   through the silence delay; one that thinks longer than that without printing anything
   counts as waiting.
+
+## As a module
+
+Coding agent detection is a module (Settings → Modules, "Coding agents"). Switched off, no pane is
+looked at, no tab is marked as waiting, the palette lists no agents and no resume offer shows;
+the agents already seen are forgotten and the timer stops. The saved resume list stays. See
+[Modules](modules.md).
