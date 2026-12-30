@@ -10,9 +10,9 @@
 //! and the fields are empty afterwards, whether the step worked or not.
 //!
 //! Values are hidden. "Show" reveals one for [`REVEAL`] (never while presentation mode is on),
-//! "Copy" puts it on the clipboard once (never into the clipboard history). The page is built
-//! for the own vault; read-only sources (other password stores) can get a section of their own
-//! below the list later.
+//! "Copy" puts it on the clipboard once (never into the clipboard history). Below the vault's
+//! list come the read-only password managers ("Sources") and the level and log for scripts
+//! ("Scripts"), see `secret_sources/page.rs`.
 
 use std::time::{Duration, Instant};
 
@@ -136,6 +136,8 @@ pub enum Msg {
     KeyChange(KeyChange),
     Rekey,
     CancelRekey,
+    /// A message of the "Sources" or "Scripts" section (`secret_sources/page.rs`).
+    Sources(crate::secret_sources::page::Msg),
 }
 
 /// What the application has to do for the page. Passwords and values are not in here: the
@@ -154,6 +156,8 @@ pub enum Request {
     Copy(String),
     /// Change the password (and the security key).
     Rekey,
+    /// Something for the password managers or the script level.
+    Sources(crate::secret_sources::page::Request),
 }
 
 /// Where the vault stands.
@@ -245,6 +249,8 @@ pub struct State {
     pub confirm: Option<String>,
     pub rekey: Option<Rekey>,
     pub revealed: Option<Reveal>,
+    /// The "Sources" and "Scripts" sections.
+    pub sources: crate::secret_sources::page::State,
 }
 
 /// A rough strength of a new password, from its length and kinds of characters: a hint, not a
@@ -325,6 +331,7 @@ impl State {
             self.rekey = None;
             self.revealed = None;
             self.search.clear();
+            self.sources.locked();
             if self.shown.phase == Phase::Unlocked {
                 self.busy = None;
             }
@@ -521,6 +528,7 @@ impl State {
                 return Some(Request::Rekey);
             }
             Msg::CancelRekey => self.rekey = None,
+            Msg::Sources(msg) => return self.sources.update(msg).map(Request::Sources),
         }
         None
     }
@@ -734,8 +742,15 @@ pub fn view(state: &State) -> Element<'_, Message> {
             )],
         )),
         Phase::NoVault => sections.push(create_section(state)),
-        Phase::Locked => sections.push(unlock_section(state)),
-        Phase::Unlocked => sections.extend(unlocked_sections(state)),
+        Phase::Locked => {
+            sections.push(unlock_section(state));
+            sections.push(crate::secret_sources::page::scripts_section(&state.sources));
+        }
+        Phase::Unlocked => {
+            sections.extend(unlocked_sections(state));
+            sections.push(crate::secret_sources::page::sources_section(&state.sources));
+            sections.push(crate::secret_sources::page::scripts_section(&state.sources));
+        }
     }
     page(sections)
 }

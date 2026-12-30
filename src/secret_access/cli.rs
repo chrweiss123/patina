@@ -20,7 +20,7 @@ use zeroize::Zeroizing;
 
 use super::proto::{Denied, ProtoError, Received, MAX_NAMES};
 use super::sock::{self, ConnectError, CLIENT_WAIT};
-use crate::secrets::SecretName;
+use crate::secret_sources::SecretRef;
 
 /// The exit codes of `patina secret get` and of `patina run` before the program starts.
 pub mod exit {
@@ -49,6 +49,9 @@ pub const USAGE: &str = "Usage: patina secret get NAME\n\
   secret get NAME   print the value of the secret NAME (to a pipe or a file, not to a terminal)\n\
   run               start PROGRAM with the secrets in its environment (no shell)\n\
 \n\
+NAME is a secret of the vault, or an entry of a password manager unlocked on the\n\
+Secrets page: keyring:LABEL, kdbx:FILE/GROUP/TITLE, bw:NAME (quote names with blanks).\n\
+\n\
 The running Patina answers, after your approval if the secret's level asks for it.\n\
 Exit codes: 0 ok, 1 denied, 2 not found, 3 locked or no answer in time,\n\
 4 no running Patina, 5 failed, 64 wrong use; run: 126/127 if PROGRAM cannot be started.\n";
@@ -62,10 +65,10 @@ const MAX_VARS: usize = 64;
 #[derive(Debug, PartialEq, Eq)]
 pub enum Cli {
     Help,
-    Get(SecretName),
+    Get(SecretRef),
     Run {
         /// `VAR` and the secret it gets.
-        env: Vec<(String, SecretName)>,
+        env: Vec<(String, SecretRef)>,
         program: OsString,
         args: Vec<OsString>,
     },
@@ -112,7 +115,7 @@ pub fn parse(args: &[OsString]) -> Result<Cli, String> {
             Some("get") => match &args[2..] {
                 [name] => {
                     let name = name.to_str().ok_or("the name is not valid text")?;
-                    SecretName::new(name)
+                    SecretRef::new(name)
                         .map(Cli::Get)
                         .map_err(|_| "not a valid secret name".to_owned())
                 }
@@ -129,7 +132,7 @@ fn parse_run(args: &[OsString]) -> Result<Cli, String> {
     if args.len() == 1 && matches!(args[0].to_str(), Some("--help" | "-h")) {
         return Ok(Cli::Help);
     }
-    let mut env: Vec<(String, SecretName)> = Vec::new();
+    let mut env: Vec<(String, SecretRef)> = Vec::new();
     let mut rest = args.iter();
     loop {
         match rest.next().map(|arg| arg.to_str()) {
@@ -156,9 +159,9 @@ fn parse_run(args: &[OsString]) -> Result<Cli, String> {
     if env.is_empty() {
         return Err("run needs at least one --env VAR=secret:NAME".to_owned());
     }
-    let mut names: Vec<&SecretName> = Vec::new();
+    let mut names: Vec<&SecretRef> = Vec::new();
     for (_, name) in &env {
-        match names.iter().find(|known| known.same_ignoring_case(name)) {
+        match names.iter().find(|known| known.same(name)) {
             // Names are exact; a vault never holds two that differ only in case.
             Some(known) if *known != name => {
                 return Err(format!("{known} and {name} differ only in case"));
@@ -182,7 +185,7 @@ fn parse_run(args: &[OsString]) -> Result<Cli, String> {
 }
 
 /// `VAR=secret:NAME`.
-fn parse_env(spec: &str) -> Result<(String, SecretName), String> {
+fn parse_env(spec: &str) -> Result<(String, SecretRef), String> {
     let (var, source) = spec.split_once('=').ok_or("--env needs VAR=secret:NAME")?;
     if !valid_var(var) {
         return Err(
@@ -192,7 +195,7 @@ fn parse_env(spec: &str) -> Result<(String, SecretName), String> {
     let name = source
         .strip_prefix("secret:")
         .ok_or("--env takes values only from secrets: VAR=secret:NAME")?;
-    let name = SecretName::new(name).map_err(|_| "not a valid secret name".to_owned())?;
+    let name = SecretRef::new(name).map_err(|_| "not a valid secret name".to_owned())?;
     Ok((var.to_owned(), name))
 }
 
@@ -218,7 +221,7 @@ type Fetched = Result<Vec<Zeroizing<Vec<u8>>>, (i32, String)>;
 
 impl Client {
     /// Asks for `names` (distinct, at most [`MAX_NAMES`]).
-    pub fn fetch(&self, names: &[SecretName]) -> Fetched {
+    pub fn fetch(&self, names: &[SecretRef]) -> Fetched {
         let path = sock::client_path(self.runtime.clone(), self.uid).map_err(refused)?;
         let stream = sock::connect(&path, self.uid).map_err(refused)?;
         let received = sock::ask(&stream, names, CLIENT_WAIT).map_err(|err| match err {
@@ -237,7 +240,7 @@ impl Client {
                 "the answer of the running Patina was not understood".to_owned(),
             ),
         })?;
-        let name = |index: usize| names.get(index).map_or("?", SecretName::as_str);
+        let name = |index: usize| names.get(index).map_or("?", SecretRef::as_str);
         match received {
             Received::Values(values) => Ok(values),
             Received::Denied(reason) => Err((
@@ -270,7 +273,7 @@ impl Client {
     }
 
     /// `patina secret get NAME`: the value on `out`, exactly (no line break added).
-    pub fn get(&self, name: &SecretName, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    pub fn get(&self, name: &SecretRef, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         if self.stdout_is_terminal {
             let _ = writeln!(
                 err,
@@ -300,13 +303,13 @@ impl Client {
     /// replaces this process and returns only on failure).
     pub fn run(
         &self,
-        env: &[(String, SecretName)],
+        env: &[(String, SecretRef)],
         program: &OsStr,
         args: &[OsString],
         err: &mut dyn Write,
         start: impl FnOnce(Command) -> std::io::Error,
     ) -> i32 {
-        let mut names: Vec<SecretName> = Vec::new();
+        let mut names: Vec<SecretRef> = Vec::new();
         for (_, name) in env {
             if !names.contains(name) {
                 names.push(name.clone());
@@ -391,8 +394,8 @@ mod tests {
         list.iter().map(OsString::from).collect()
     }
 
-    fn name(text: &str) -> SecretName {
-        SecretName::new(text).unwrap()
+    fn name(text: &str) -> SecretRef {
+        SecretRef::new(text).unwrap()
     }
 
     #[test]

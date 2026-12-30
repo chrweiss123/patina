@@ -16,7 +16,8 @@
 //! prompt does not echo), the case file, recordings, the clipboard or the session. "Insert"
 //! types it without Enter (the user sends it); "Insert and send" adds Enter.
 //!
-//! While Patina's vault is unlocked, its matching entries come first in the offer
+//! While Patina's vault is unlocked, its matching entries come first in the offer (then those of
+//! the unlocked KeePass files and Bitwarden of the Secrets page, read on a thread when chosen)
 //! (`password::vault_choices`, same target and trust rules); inserting one reads its value from
 //! the vault at that moment (a vault locked meanwhile types nothing) and writes it the same
 //! short way.
@@ -120,7 +121,7 @@ impl Passwords {
 pub(crate) struct SecretBox(Arc<Mutex<Option<Secret>>>);
 
 impl SecretBox {
-    fn take(&self) -> Option<Secret> {
+    pub(crate) fn take(&self) -> Option<Secret> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -159,20 +160,24 @@ fn read_secret(serial: u64, send: bool, store: &dyn PasswordStore, id: &str) -> 
     let result = store
         .secret(id)
         .map_err(|error| error.message())
-        .and_then(|secret| {
-            password::checked(secret).map_err(|refused| {
-                match refused {
-                    password::Refused::Empty => tr("The saved password is empty."),
-                    password::Refused::TooLong => tr("The saved password is too long."),
-                    password::Refused::Control => tr(
-                        "The saved password contains control characters (such as a line break); Patina does not type it.",
-                    ),
-                }
-                .to_owned()
-            })
-        })
-        .map(|secret| SecretBox(Arc::new(Mutex::new(Some(secret)))));
+        .and_then(checked_secret);
     Message::Password(Msg::Fetched(serial, send, result))
+}
+
+/// `secret` if it may be typed (`password::checked`), boxed for the app; else why not.
+pub(crate) fn checked_secret(secret: Secret) -> Result<SecretBox, String> {
+    password::checked(secret)
+        .map_err(|refused| {
+            match refused {
+                password::Refused::Empty => tr("The saved password is empty."),
+                password::Refused::TooLong => tr("The saved password is too long."),
+                password::Refused::Control => tr(
+                    "The saved password contains control characters (such as a line break); Patina does not type it.",
+                ),
+            }
+            .to_owned()
+        })
+        .map(|secret| SecretBox(Arc::new(Mutex::new(Some(secret)))))
 }
 
 /// Whether telnet shows the pane's lines: Patina opened it as a telnet connection, or telnet
@@ -307,7 +312,10 @@ impl App {
         let serial = self.passwords.serial;
         let store = self.passwords.store();
         let wanted = target.clone();
-        let vault = self.password_vault_choices(&target);
+        let mut vault = self.password_vault_choices(&target);
+        // Then the unlocked password managers of the Secrets page (KeePass files, Bitwarden).
+        vault.extend(self.secret_sources_filler_choices(&target));
+        vault.truncate(password::MAX_CHOICES);
         self.passwords.offer = Some(Offer {
             pane,
             serial,
@@ -422,6 +430,12 @@ impl App {
             let result = self.password_from_vault(name);
             self.password_fetched(serial, send, result);
             return Task::none();
+        }
+        if id.starts_with(crate::secret_sources::app::FILLER_ID) {
+            if let Some(offer) = &mut self.passwords.offer {
+                offer.phase = Phase::Busy;
+            }
+            return self.secret_sources_fill(serial, send, &id);
         }
         let store = self.passwords.store();
         if let Some(offer) = &mut self.passwords.offer {

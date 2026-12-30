@@ -29,7 +29,8 @@ use super::log::{Decision, Record};
 use super::peer::{self, Requester};
 use super::proto::{self, Answer, ProtoError, Received};
 use crate::instance::SocketGuard;
-use crate::secrets::{Approval, SecretName};
+use crate::secret_sources::SecretRef;
+use crate::secrets::Approval;
 
 pub const SOCKET_NAME: &str = "secrets.sock";
 const LOCK_NAME: &str = "secrets.lock";
@@ -129,7 +130,7 @@ pub fn connect(path: &Path, uid: u32) -> Result<UnixStream, ConnectError> {
 /// Sends a request for `names` on `stream` and reads the answer (waiting up to `wait`).
 pub fn ask(
     stream: &UnixStream,
-    names: &[SecretName],
+    names: &[SecretRef],
     wait: Duration,
 ) -> Result<Received, ProtoError> {
     use std::io::Write;
@@ -312,7 +313,7 @@ fn serve_one(stream: &UnixStream, pid: u32, hooks: &Hooks) {
     let names = request
         .names
         .iter()
-        .map(SecretName::as_str)
+        .map(SecretRef::as_str)
         .collect::<Vec<_>>()
         .join(",");
     let (reply_tx, reply_rx) = mpsc::sync_channel::<Reply>(1);

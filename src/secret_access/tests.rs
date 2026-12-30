@@ -23,6 +23,7 @@ use super::peer::{Process, Requester};
 use super::proto::{self, Answer, Denied, Received};
 use super::sock::{self, ConnectError, Hooks};
 use crate::instance::SocketGuard;
+use crate::secret_sources::SecretRef;
 use crate::secrets::{Approval, Credential, FidoError, NewEntry, SecretName, SecretValue};
 use crate::test_dir::TempDir;
 
@@ -45,11 +46,11 @@ impl FakeSource {
 }
 
 impl Source for FakeSource {
-    fn level(&self, name: &SecretName) -> Option<Approval> {
+    fn level(&self, name: &SecretRef) -> Option<Approval> {
         self.secrets.get(name.as_str()).map(|(level, _)| *level)
     }
 
-    fn value(&self, name: &SecretName) -> Option<SecretValue> {
+    fn value(&self, name: &SecretRef) -> Option<SecretValue> {
         self.secrets
             .get(name.as_str())
             .map(|(_, value)| SecretValue::new(value))
@@ -63,15 +64,15 @@ impl Source for FakeSource {
     }
 }
 
-fn name(text: &str) -> SecretName {
-    SecretName::new(text).unwrap()
+fn name(text: &str) -> SecretRef {
+    SecretRef::new(text).unwrap()
 }
 
-fn names(list: &[&str]) -> Vec<SecretName> {
+fn names(list: &[&str]) -> Vec<SecretRef> {
     list.iter().map(|n| name(n)).collect()
 }
 
-fn incoming(list: &[&str]) -> (Incoming, Receiver<Reply>) {
+pub(crate) fn incoming(list: &[&str]) -> (Incoming, Receiver<Reply>) {
     let (reply, rx) = mpsc::sync_channel(1);
     (
         Incoming {
@@ -85,7 +86,7 @@ fn incoming(list: &[&str]) -> (Incoming, Receiver<Reply>) {
 }
 
 /// The values of an answer as text (panics on anything else).
-fn values(reply: Reply) -> Vec<Vec<u8>> {
+pub(crate) fn values(reply: Reply) -> Vec<Vec<u8>> {
     match reply.answer {
         Answer::Values(values) => values.iter().map(|v| v.as_bytes().to_vec()).collect(),
         other => panic!("expected values, got {other:?}"),
@@ -1148,7 +1149,7 @@ fn only_one_patina_serves_and_only_from_a_private_folder() {
 // ---------------------------------------------------------------------------
 
 /// An app with a vault (small parameters) holding `secrets`; `open`: unlocked.
-fn app_with(
+pub(crate) fn app_with(
     secrets: &[(&str, Approval)],
     open: bool,
 ) -> (crate::App, TempDir, Option<crate::secrets::Vault>) {
@@ -1159,7 +1160,7 @@ fn app_with(
     for (secret, approval) in secrets {
         vault
             .put(
-                name(secret),
+                SecretName::new(secret).unwrap(),
                 NewEntry {
                     value: SecretValue::new(format!("value of {secret}").as_bytes()),
                     user: None,
@@ -1180,7 +1181,7 @@ fn app_with(
     (app, dir, kept)
 }
 
-fn ask(app: &mut crate::App, list: &[&str]) -> Receiver<Reply> {
+pub(crate) fn ask(app: &mut crate::App, list: &[&str]) -> Receiver<Reply> {
     let (request, rx) = incoming(list);
     let _ = app.secret_access_message(Msg::Incoming(request));
     rx

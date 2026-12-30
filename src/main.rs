@@ -189,6 +189,7 @@ mod search_index;
 mod secret_access;
 mod secret_card;
 mod secret_providers;
+mod secret_sources;
 mod secrets;
 mod secrets_app;
 mod selection_text;
@@ -1259,6 +1260,8 @@ struct App {
     secrets: secrets::Secrets,
     /// Requests of scripts for secrets and their approval card (see `secret_access/`).
     secret_access: secret_access::app::State,
+    /// The password managers of the Secrets page (see `secret_sources/`).
+    secret_sources: secret_sources::Sources,
 }
 
 /// The state the animations were last started from.
@@ -2085,6 +2088,7 @@ impl App {
             library: library_app::State::at_start(),
             secrets: secrets::Secrets::new(secrets::default_path()),
             secret_access: secret_access::app::State::default(),
+            secret_sources: secret_sources::Sources::default(),
         };
         // Scheme and shortcuts from the settings (language and font size are applied above).
         app.apply_settings();
@@ -3300,10 +3304,10 @@ impl App {
         // Programs learn about focus changes in any window.
         self.sync_focus_reports();
         self.sync_tunnel_page();
-        self.secrets_sync();
+        let secrets = self.secrets_sync();
         self.present_sync();
         self.render_check();
-        task
+        Task::batch([task, secrets])
     }
 
     /// Handles a message for the acting window `self.w`; afterwards keeps its tab strip and

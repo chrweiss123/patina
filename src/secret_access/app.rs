@@ -10,7 +10,7 @@ use iced::futures::StreamExt;
 use iced::{Element, Subscription, Task};
 use zeroize::Zeroizing;
 
-use super::broker::{self, Broker, Incoming, NoVault, Phase, Source, TouchJob};
+use super::broker::{Broker, Incoming, NoVault, Phase, Source, TouchJob};
 use super::card;
 use crate::focus::{self, Scope};
 use crate::secrets::{Approval, Error, Fido2, Fido2Cli, FidoError, NoFido, Password, Vault};
@@ -126,10 +126,18 @@ impl App {
         let global = self.script_level();
         // Without a vault there is nothing to find (and nothing to unlock).
         let no_vault = !self.secrets.is_unlocked() && !self.secrets.exists();
+        // The vault and, with it, the password managers unlocked on the Secrets page.
+        let lookup = self
+            .secrets
+            .vault()
+            .map(|vault| crate::secret_sources::Lookup {
+                vault,
+                sources: &self.secret_sources,
+            });
         let source: Option<&dyn Source> = if no_vault {
             Some(&NoVault)
         } else {
-            broker::lookup(self.secrets.vault())
+            lookup.as_ref().map(|lookup| lookup as &dyn Source)
         };
         let was_open = self.secret_access.is_open();
         let state = &mut self.secret_access;
@@ -166,7 +174,14 @@ impl App {
                     Some(Ok(vault)) => {
                         self.secrets.opened(vault);
                         self.secret_access.unlock_error = None;
-                        let source = broker::lookup(self.secrets.vault());
+                        let lookup =
+                            self.secrets
+                                .vault()
+                                .map(|vault| crate::secret_sources::Lookup {
+                                    vault,
+                                    sources: &self.secret_sources,
+                                });
+                        let source = lookup.as_ref().map(|lookup| lookup as &dyn Source);
                         self.secret_access.broker.tick(now, global, source);
                     }
                     Some(Err(err)) => state.unlock_error = Some(err.to_string()),

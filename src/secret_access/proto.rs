@@ -11,7 +11,8 @@
 //!           status Ok: { len:u32be value }*count (each at most MAX_VALUE bytes)
 //! ```
 //!
-//! Names are checked as vault names (`SecretName::new`); two names that differ only in case
+//! Names are checked as vault names or entry names of password managers (`SecretRef::new`,
+//! at most [`MAX_REF`] bytes); two vault names that differ only in case, or two equal names,
 //! are refused. The answer to a request in another version is `Bad` in this version, so a
 //! newer or older `patina` can say so. Values appear only in the answer to an approved request.
 
@@ -21,21 +22,22 @@ use std::time::Instant;
 
 use zeroize::Zeroizing;
 
-use crate::secrets::{SecretName, SecretValue, MAX_NAME, MAX_VALUE};
+use crate::secret_sources::{SecretRef, MAX_REF};
+use crate::secrets::{SecretValue, MAX_VALUE};
 
 pub const MAGIC: &[u8; 4] = b"PSEC";
 pub const VERSION: u8 = 1;
 /// Most names in one request (`patina run` with several variables asks once).
 pub const MAX_NAMES: usize = 16;
 /// The longest payload of a request.
-pub const MAX_PAYLOAD: usize = 2 + MAX_NAMES * (1 + MAX_NAME);
+pub const MAX_PAYLOAD: usize = 2 + MAX_NAMES * (1 + MAX_REF);
 
 const OP_GET: u8 = 1;
 
 /// A request: the names asked for (1 to [`MAX_NAMES`], no two alike).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
-    pub names: Vec<SecretName>,
+    pub names: Vec<SecretRef>,
 }
 
 /// Why a frame was refused.
@@ -180,7 +182,7 @@ pub enum Received {
 // ---------------------------------------------------------------------------
 
 /// The request frame for `names` (1 to [`MAX_NAMES`], checked by the caller).
-pub fn encode_request(names: &[SecretName]) -> Vec<u8> {
+pub fn encode_request(names: &[SecretRef]) -> Vec<u8> {
     let mut payload = vec![OP_GET, names.len() as u8];
     for name in names {
         payload.push(name.as_str().len() as u8);
@@ -233,19 +235,19 @@ pub fn parse_payload(payload: &[u8]) -> Result<Request, ProtoError> {
     if !(1..=MAX_NAMES).contains(&count) {
         return Err(ProtoError::Size);
     }
-    let mut names: Vec<SecretName> = Vec::with_capacity(count);
+    let mut names: Vec<SecretRef> = Vec::with_capacity(count);
     let mut rest = rest;
     for _ in 0..count {
         let [len, tail @ ..] = rest else {
             return Err(ProtoError::Malformed);
         };
         let len = usize::from(*len);
-        if len == 0 || len > MAX_NAME || tail.len() < len {
+        if len == 0 || len > MAX_REF || tail.len() < len {
             return Err(ProtoError::Malformed);
         }
         let text = std::str::from_utf8(&tail[..len]).map_err(|_| ProtoError::Malformed)?;
-        let name = SecretName::new(text).map_err(|_| ProtoError::Malformed)?;
-        if names.iter().any(|known| known.same_ignoring_case(&name)) {
+        let name = SecretRef::new(text).map_err(|_| ProtoError::Malformed)?;
+        if names.iter().any(|known| known.same(&name)) {
             return Err(ProtoError::Malformed);
         }
         names.push(name);
@@ -361,8 +363,8 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    fn names(list: &[&str]) -> Vec<SecretName> {
-        list.iter().map(|n| SecretName::new(n).unwrap()).collect()
+    fn names(list: &[&str]) -> Vec<SecretRef> {
+        list.iter().map(|n| SecretRef::new(n).unwrap()).collect()
     }
 
     fn soon() -> Instant {
@@ -386,13 +388,47 @@ mod tests {
             "b4", "b5",
         ]);
         assert_eq!(request_from(&encode_request(&full)).unwrap().names, full);
-        let long = "x".repeat(MAX_NAME);
+        let long = "x".repeat(64); // the longest vault name
         assert_eq!(
             request_from(&encode_request(&names(&[&long])))
                 .unwrap()
                 .names
                 .len(),
             1
+        );
+        // Entries of password managers, up to the longest name, sixteen of them.
+        let entries = names(&["kdbx:work/Servers/web01", "bw:GitHub token", "keyring:Mail"]);
+        assert_eq!(
+            request_from(&encode_request(&entries)).unwrap().names,
+            entries
+        );
+        let longest: Vec<String> = (0..MAX_NAMES)
+            .map(|i| format!("bw:{i:02}{}", "x".repeat(MAX_REF - 5)))
+            .collect();
+        let longest: Vec<&str> = longest.iter().map(String::as_str).collect();
+        let full = names(&longest);
+        assert_eq!(request_from(&encode_request(&full)).unwrap().names, full);
+        // Entry names are exact: other cases are other names; an equal one twice is refused.
+        assert_eq!(
+            parse_payload(b"\x01\x02\x04bw:a\x04bw:A")
+                .unwrap()
+                .names
+                .len(),
+            2
+        );
+        assert_eq!(
+            parse_payload(b"\x01\x02\x04bw:a\x04bw:a"),
+            Err(ProtoError::Malformed)
+        );
+        assert_eq!(
+            parse_payload(b"\x01\x01\x06bw:a\nb"),
+            Err(ProtoError::Malformed),
+            "a line break"
+        );
+        assert_eq!(
+            parse_payload(b"\x01\x01\x05xx:ab"),
+            Err(ProtoError::Malformed),
+            "unknown source"
         );
     }
 

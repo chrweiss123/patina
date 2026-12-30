@@ -63,7 +63,7 @@ pub use kdf::{KdfParams, Policy};
 pub use lock::{BootTime, LockReason, ScreenLock};
 pub use memory::{Password, SecretValue};
 pub use model::{Approval, Entry, EntryError, NewEntry, MAX_VALUE};
-pub use name::{NameError, SecretName, MAX_NAME};
+pub use name::{NameError, SecretName};
 
 use format::{Header, OpenError, FIDO_SALT_LEN, MAX_FILE};
 use kdf::{argon2id, random, vault_key, KdfError, SALT_LEN};
@@ -672,6 +672,7 @@ fn new_fido(fido: &dyn Fido2, pin: Option<&Password>) -> Result<(FidoHeader, Loc
 /// [secrets]
 /// lock_after_minutes = 10   # the vault locks after this long without use (1 to 720)
 /// script_access = "confirm" # the level for scripts: free, confirm, confirm-touch, blocked
+/// kdbx_files = []           # KeePass files of the Secrets page: "path" or "path<TAB>key file"
 /// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SecretSettings {
@@ -679,6 +680,8 @@ pub struct SecretSettings {
     /// The approval level for every script access (`patina secret get`, `patina run`); a
     /// secret's own level applies where it is stricter.
     pub script_access: Approval,
+    /// The KeePass files of the Secrets page (see `secret_sources::KdbxFile`); never a password.
+    pub kdbx_files: Vec<String>,
 }
 
 /// Smallest, default and largest idle time before the vault locks (minutes).
@@ -689,6 +692,7 @@ impl Default for SecretSettings {
         Self {
             lock_after_minutes: LOCK_MINUTES.1,
             script_access: Approval::Confirm,
+            kdbx_files: Vec::new(),
         }
     }
 }
@@ -698,6 +702,7 @@ impl SecretSettings {
         self.lock_after_minutes = self
             .lock_after_minutes
             .clamp(LOCK_MINUTES.0, LOCK_MINUTES.2);
+        self.kdbx_files.truncate(crate::secret_sources::MAX_FILES);
         self
     }
 

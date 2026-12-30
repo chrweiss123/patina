@@ -23,7 +23,8 @@ use std::time::{Duration, Instant};
 use super::log::Decision;
 use super::peer::Requester;
 use super::proto::{Answer, Denied};
-use crate::secrets::{Approval, Credential, FidoError, SecretName, SecretValue, Vault};
+use crate::secret_sources::SecretRef;
+use crate::secrets::{Approval, Credential, FidoError, SecretValue, Vault};
 
 /// How long "Allow" stays disarmed after the card asks.
 pub const ARM_DELAY: Duration = Duration::from_millis(1000);
@@ -38,24 +39,48 @@ pub const MAX_LIFE: Duration = Duration::from_secs(170);
 /// Most requests waiting for the user at once (the card shows one, the rest queue).
 pub const MAX_PENDING: usize = 4;
 
-/// Where secrets are looked up. Today the own vault only ([`lookup`]); read-only providers
-/// come in here later.
+/// Values read on a thread of their own (a password manager's file, program or bus), in the
+/// order of the names; see [`Source::fetch`].
+pub type Fetch = Box<dyn FnOnce() -> Result<Vec<SecretValue>, FetchError> + Send>;
+
+/// Why a [`Fetch`] brought no values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FetchError {
+    /// The name at this index has no value (any more).
+    NotFound(usize),
+    /// A source could not be read now (locked meanwhile, failed).
+    Locked,
+}
+
+/// Where secrets are looked up: the own vault, and with it the read-only
+/// password managers of the Secrets page (`secret_sources::Lookup`).
 pub trait Source {
     /// The level of the secret `name`, `None` if there is none.
-    fn level(&self, name: &SecretName) -> Option<Approval>;
+    fn level(&self, name: &SecretRef) -> Option<Approval>;
     /// A copy of its value (locked memory, wiped on drop).
-    fn value(&self, name: &SecretName) -> Option<SecretValue>;
+    fn value(&self, name: &SecretRef) -> Option<SecretValue>;
     /// The security key for "confirm + touch", if one is set up.
     fn credential(&self) -> Option<Credential>;
+    /// Whether `name` (that has no level) is in a source that is locked: the answer is
+    /// "locked" rather than "not found".
+    fn locked(&self, _name: &SecretRef) -> bool {
+        false
+    }
+    /// The values of `names` when one of them must be read off the UI thread (it blocks); the
+    /// broker runs it on a thread and answers from there. `None`: [`Source::value`] has them.
+    fn fetch(&self, _names: &[SecretRef]) -> Option<Fetch> {
+        None
+    }
 }
 
 impl Source for Vault {
-    fn level(&self, name: &SecretName) -> Option<Approval> {
-        self.get(name).map(|entry| entry.approval())
+    fn level(&self, name: &SecretRef) -> Option<Approval> {
+        self.get(name.vault_name()?).map(|entry| entry.approval())
     }
 
-    fn value(&self, name: &SecretName) -> Option<SecretValue> {
-        self.get(name).map(|entry| entry.value().clone())
+    fn value(&self, name: &SecretRef) -> Option<SecretValue> {
+        self.get(name.vault_name()?)
+            .map(|entry| entry.value().clone())
     }
 
     fn credential(&self) -> Option<Credential> {
@@ -67,11 +92,11 @@ impl Source for Vault {
 pub struct NoVault;
 
 impl Source for NoVault {
-    fn level(&self, _: &SecretName) -> Option<Approval> {
+    fn level(&self, _: &SecretRef) -> Option<Approval> {
         None
     }
 
-    fn value(&self, _: &SecretName) -> Option<SecretValue> {
+    fn value(&self, _: &SecretRef) -> Option<SecretValue> {
         None
     }
 
@@ -80,15 +105,10 @@ impl Source for NoVault {
     }
 }
 
-/// The source names are looked up in: the unlocked vault of this Patina (`None`: locked).
-pub fn lookup(vault: Option<&Vault>) -> Option<&dyn Source> {
-    vault.map(|vault| vault as &dyn Source)
-}
-
 /// What the socket thread hands over: a request and where its answer goes.
 #[derive(Clone)]
 pub struct Incoming {
-    pub names: Vec<SecretName>,
+    pub names: Vec<SecretRef>,
     pub requester: Requester,
     pub reply: SyncSender<Reply>,
     /// Set by the socket thread when the requester hung up (the card goes away).
@@ -141,7 +161,7 @@ pub enum Verdict {
 
 /// The level of `names` under `global` and what that means now (`source`: `None` while the
 /// vault is locked).
-pub fn evaluate(global: Approval, source: Option<&dyn Source>, names: &[SecretName]) -> Verdict {
+pub fn evaluate(global: Approval, source: Option<&dyn Source>, names: &[SecretRef]) -> Verdict {
     if global == Approval::Blocked {
         return Verdict::Answer(Answer::Denied(Denied::Blocked), Approval::Blocked);
     }
@@ -152,8 +172,13 @@ pub fn evaluate(global: Approval, source: Option<&dyn Source>, names: &[SecretNa
     for (index, name) in names.iter().enumerate() {
         match source.level(name) {
             Some(own) => level = level.stricter(own),
+            None if source.locked(name) => return Verdict::Answer(Answer::Locked, level),
             None => return Verdict::Answer(Answer::NotFound(index), level),
         }
+    }
+    // A password manager's entry is never free, whatever a source says: at least the card.
+    if level == Approval::Free && names.iter().any(|name| name.vault_name().is_none()) {
+        level = Approval::Confirm;
     }
     match level {
         Approval::Blocked => Verdict::Answer(Answer::Denied(Denied::Blocked), level),
@@ -166,7 +191,7 @@ pub fn evaluate(global: Approval, source: Option<&dyn Source>, names: &[SecretNa
 }
 
 /// The values of `names` (each was just found), or "not found" if one has gone meanwhile.
-fn values(source: &dyn Source, names: &[SecretName]) -> Answer {
+fn values(source: &dyn Source, names: &[SecretRef]) -> Answer {
     let mut values = Vec::with_capacity(names.len());
     for (index, name) in names.iter().enumerate() {
         match source.value(name) {
@@ -356,10 +381,10 @@ impl Broker {
             }
             Verdict::Ask(level) => {
                 let pending = self.queue.pop_front()?;
-                let answer = source.map_or(Answer::Locked, |source| {
-                    values(source, &pending.incoming.names)
-                });
-                send(&pending.incoming, answer, Some(level));
+                match source {
+                    Some(source) => deliver(source, &pending.incoming, level),
+                    None => send(&pending.incoming, Answer::Locked, Some(level)),
+                }
             }
         }
         self.settle(now);
@@ -405,7 +430,11 @@ impl Broker {
             (Ok(()), Verdict::Unlock) => Answer::Locked,
             // Touched for this level (or a looser one now): the values.
             (Ok(()), Verdict::Ask(_)) => match source {
-                Some(source) => values(source, &pending.incoming.names),
+                Some(source) => {
+                    deliver(source, &pending.incoming, pending.level);
+                    self.settle(now);
+                    return;
+                }
                 None => Answer::Locked,
             },
         };
@@ -455,6 +484,30 @@ impl Broker {
                 front.deadline = now + ASK_TIMEOUT;
             }
         }
+    }
+}
+
+/// Answers an approved request with its values: at once, or from a thread when a source has
+/// to read them there ([`Source::fetch`]).
+fn deliver(source: &dyn Source, incoming: &Incoming, level: Approval) {
+    let Some(fetch) = source.fetch(&incoming.names) else {
+        return send(incoming, values(source, &incoming.names), Some(level));
+    };
+    let reply = incoming.clone();
+    let count = incoming.names.len();
+    let spawned = std::thread::Builder::new()
+        .name("secrets-fetch".to_owned())
+        .spawn(move || {
+            let answer = match fetch() {
+                Ok(values) if values.len() == count => Answer::Values(values),
+                Ok(_) => Answer::Locked,
+                Err(FetchError::NotFound(index)) => Answer::NotFound(index),
+                Err(FetchError::Locked) => Answer::Locked,
+            };
+            send(&reply, answer, Some(level));
+        });
+    if spawned.is_err() {
+        send(incoming, Answer::Busy, Some(level));
     }
 }
 

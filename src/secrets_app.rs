@@ -68,6 +68,8 @@ pub(crate) enum Msg {
     RevealTick,
     /// A message of the secret card.
     Card(crate::secret_card::Msg),
+    /// A background result for the password managers (`secret_sources/`).
+    Sources(crate::secret_sources::app::Done),
 }
 
 /// What the palette asks for.
@@ -153,6 +155,7 @@ impl App {
                 dialog.secrets.show(shown);
             }
         }
+        self.secret_sources_page_refresh();
     }
 
     fn secrets_page(&mut self) -> Option<&mut settings_secrets::State> {
@@ -235,6 +238,7 @@ impl App {
                 }
             }
             Request::Rekey => self.secrets_rekey(),
+            Request::Sources(request) => self.secret_sources_request(request),
         };
         self.secrets_page_refresh();
         task
@@ -400,6 +404,7 @@ impl App {
                 }
             }
             Msg::Card(message) => return self.secret_card_message(message),
+            Msg::Sources(done) => return self.secret_sources_done(done),
         }
         self.secrets_page_refresh();
         Task::none()
@@ -448,14 +453,16 @@ impl App {
             })
     }
 
-    /// After every message: the masking follows the vault; a locked vault closes the cards.
-    pub(crate) fn secrets_sync(&mut self) {
+    /// After every message: the masking follows the vault; a locked vault closes the cards and
+    /// locks the password managers (`secret_sources/`).
+    pub(crate) fn secrets_sync(&mut self) -> Task<Message> {
         self.secrets.sync_mask();
         if !self.secrets.is_unlocked() {
             for win in self.windows_mut() {
                 win.secret_card = None;
             }
         }
+        self.secret_sources_sync()
     }
 
     /// "Show secret…" and its list.

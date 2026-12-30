@@ -17,12 +17,12 @@
 //! locked memory to the socket.
 
 pub mod app;
-mod broker;
+pub(crate) mod broker;
 mod card;
 pub mod cli;
 pub mod log;
 mod peer;
-mod proto;
+pub(crate) mod proto;
 mod sock;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -32,7 +32,7 @@ use std::sync::{Mutex, OnceLock};
 use iced::futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use iced::futures::stream::{self, Stream, StreamExt};
 
-pub use broker::Incoming;
+pub use broker::{Fetch, FetchError, Incoming, Source};
 
 /// The requests the socket threads accepted, until the app takes them.
 struct Inbox {

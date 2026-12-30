@@ -2193,6 +2193,11 @@ impl Reader<'_> {
                 );
                 true
             }
+            ("secrets", "kdbx_files") => {
+                self.out.secrets.kdbx_files =
+                    self.kdbx_files(&name, value, &base.secrets.kdbx_files);
+                true
+            }
             ("secrets", "script_access") => {
                 self.out.secrets.script_access = self.choice(
                     &name,
@@ -2607,6 +2612,33 @@ impl Reader<'_> {
     /// `[menu] hidden`: the well-formed ids (kept even when unknown, for other versions), each
     /// once, at most [`MAX_MENU_HIDDEN`]; a malformed one is left out with a notice; `fallback`
     /// for a value that is not a list.
+    /// The KeePass files of the Secrets page: unusable items (not absolute paths) are left out
+    /// with a notice, repeats dropped, at most `secret_sources::MAX_FILES`.
+    fn kdbx_files(&mut self, name: &str, value: Value, fallback: &[String]) -> Vec<String> {
+        use crate::secret_sources::{KdbxFile, MAX_FILES};
+        let Value::Array(items) = value else {
+            self.invalid(name);
+            return fallback.to_vec();
+        };
+        let mut files: Vec<String> = Vec::new();
+        for item in &items {
+            match KdbxFile::from_config(item) {
+                None => self.notice(fill(
+                    tr("Setting '{name}': '{value}' is not known and was left out."),
+                    &[("name", name), ("value", &shown_name(item))],
+                )),
+                Some(file) => {
+                    let item = file.to_config();
+                    if !files.contains(&item) {
+                        files.push(item);
+                    }
+                }
+            }
+        }
+        self.cut_list(name, &mut files, MAX_FILES);
+        files
+    }
+
     fn menu_hidden(&mut self, name: &str, value: Value, fallback: &[String]) -> Vec<String> {
         let Value::Array(items) = value else {
             self.invalid(name);
@@ -3292,9 +3324,10 @@ pub fn serialize(settings: &Settings) -> String {
         secrets.lock_after_minutes
     ));
     out.push_str(&format!(
-        "script_access = \"{}\"\n\n",
+        "script_access = \"{}\"\n",
         secrets.script_access.id()
     ));
+    out.push_str(&format!("kdbx_files = {}\n\n", array(&secrets.kdbx_files)));
 
     let hidden: Vec<String> = settings
         .menu
@@ -6041,6 +6074,42 @@ mod tests {
             );
             assert_eq!(report.notices.len(), 1, "{bad}: {:?}", report.notices);
         }
+    }
+
+    #[test]
+    fn keepass_files_are_paths_only_and_read_back() {
+        assert!(parse("").settings.secrets.kdbx_files.is_empty());
+        let report = parse(
+            "[secrets]\nkdbx_files = [\"/home/ops/work.kdbx\", \"/home/ops/home.kdbx\\t/media/key/home.keyx\", \"relative.kdbx\", \"/home/ops/work.kdbx\", \"/a\\t/b\\t/c\"]\n",
+        );
+        assert_eq!(
+            report.settings.secrets.kdbx_files,
+            [
+                "/home/ops/work.kdbx",
+                "/home/ops/home.kdbx\t/media/key/home.keyx"
+            ]
+        );
+        assert_eq!(report.notices.len(), 2, "{:?}", report.notices);
+        let written = serialize(&report.settings);
+        assert!(
+            written.contains(
+                "kdbx_files = [\n    \"/home/ops/work.kdbx\",\n    \"/home/ops/home.kdbx\\t/media/key/home.keyx\""
+            ) || written.contains("\"/home/ops/home.kdbx\\t/media/key/home.keyx\""),
+            "{written}"
+        );
+        let again = parse(&written);
+        assert_eq!(again.settings.secrets, report.settings.secrets);
+        assert!(again.notices.is_empty(), "{:?}", again.notices);
+        // Not a list: the base's, with a notice; more than 16: cut.
+        let report = parse("[secrets]\nkdbx_files = \"/home/ops/work.kdbx\"\n");
+        assert!(report.settings.secrets.kdbx_files.is_empty());
+        assert_eq!(report.notices.len(), 1);
+        let many: Vec<String> = (0..20).map(|n| format!("\"/k/{n}.kdbx\"")).collect();
+        let report = parse(&format!("[secrets]\nkdbx_files = [{}]\n", many.join(", ")));
+        assert_eq!(
+            report.settings.secrets.kdbx_files.len(),
+            crate::secret_sources::MAX_FILES
+        );
     }
 
     #[test]
