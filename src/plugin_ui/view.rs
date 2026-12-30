@@ -99,14 +99,12 @@ impl UiMsg {
             UiMsg::ItemClick { list, key } => state
                 .item(list, key)
                 .map(|_| E::Click(item_target(list, key))),
-            UiMsg::ItemToggle { list, key, open } => {
-                state.list_events(list, key).then(|| {
-                    E::Toggle(wit::UiToggle {
-                        target: item_target(list, key),
-                        open: *open,
-                    })
+            UiMsg::ItemToggle { list, key, open } => state.list_events(list, key).then(|| {
+                E::Toggle(wit::UiToggle {
+                    target: item_target(list, key),
+                    open: *open,
                 })
-            }
+            }),
             UiMsg::Input { slot, text, .. } => {
                 let cut = cleantext::cut_bytes(text, limits::MAX_INPUT_VALUE);
                 change(slot, cut.to_owned())
@@ -543,7 +541,11 @@ fn frame_style(t: &Tokens, frame: wit::Frame, active: bool) -> container::Style 
             border: Border {
                 radius: radius.into(),
                 width: dim::border_width(),
-                color: color(if active { t.color.accent } else { t.color.border }),
+                color: color(if active {
+                    t.color.accent
+                } else {
+                    t.color.border
+                }),
             },
             ..container::Style::default()
         },
@@ -631,11 +633,7 @@ fn section_view<'a>(
 }
 
 /// A badge or tile with an id: a click is a `click` event.
-fn clickable<'a>(
-    cx: &Cx<'a>,
-    content: Element<'a, UiMsg>,
-    id: Option<&str>,
-) -> Element<'a, UiMsg> {
+fn clickable<'a>(cx: &Cx<'a>, content: Element<'a, UiMsg>, id: Option<&str>) -> Element<'a, UiMsg> {
     match id {
         Some(id) => button(content)
             .padding(0)
@@ -735,7 +733,10 @@ fn fit_pieces(pieces: &[Piece], room: f32) -> Vec<Piece> {
             continue;
         }
         let cut = crate::titlebar::fit_title(&p.text, left / p.stretch, p.size);
-        fitted.push(Piece { text: cut, ..p.clone() });
+        fitted.push(Piece {
+            text: cut,
+            ..p.clone()
+        });
         return fitted;
     }
     fitted
@@ -776,15 +777,20 @@ fn text_view<'a>(t: &Tokens, n: &wit::TextNode, width: Length) -> Element<'a, Ui
         wit::Align::Center => iced::alignment::Horizontal::Center,
         wit::Align::End => iced::alignment::Horizontal::Right,
     };
-    let size = parts.iter().map(|p| p.size).fold(dim::font_small(), f32::max);
+    let size = parts
+        .iter()
+        .map(|p| p.size)
+        .fold(dim::font_small(), f32::max);
     let line = (size * 1.3).ceil();
     let max_lines = n.max_lines.map(|l| l.clamp(1, 100));
     match (n.wrap, max_lines) {
         (wit::Wrap::Word, None) => pieces_widget(parts, Wrapping::Word, width, align),
-        (wit::Wrap::None, _) => container(pieces_widget(parts, Wrapping::None, Length::Shrink, align))
-            .width(width)
-            .clip(true)
-            .into(),
+        (wit::Wrap::None, _) => {
+            container(pieces_widget(parts, Wrapping::None, Length::Shrink, align))
+                .width(width)
+                .clip(true)
+                .into()
+        }
         (wrap, most) => {
             // Cut where the room ends ("…" at the end of the last line shown).
             let lines = if wrap == wit::Wrap::Ellipsis {
@@ -816,12 +822,7 @@ fn text_view<'a>(t: &Tokens, n: &wit::TextNode, width: Length) -> Element<'a, Ui
 // ---- Small elements ----
 
 /// A pill as wide as its text, or as `width` with the text centred.
-fn badge_view<'a>(
-    t: &Tokens,
-    label: &str,
-    c: wit::Color,
-    width: Length,
-) -> Element<'a, UiMsg> {
+fn badge_view<'a>(t: &Tokens, label: &str, c: wit::Color, width: Length) -> Element<'a, UiMsg> {
     let (bg, fg) = soft(t, c);
     let (bg, fg) = (color(bg), color(fg));
     let label = text(label.to_owned())
@@ -947,7 +948,10 @@ fn tile_view<'a>(
     let mut head = row![].spacing(dim::space_xs()).align_y(Alignment::Center);
     if tile.color != wit::Color::Default {
         let s = solid(t, tile.color);
-        head = head.push(dot(Color { a: s.a * alpha, ..s }));
+        head = head.push(dot(Color {
+            a: s.a * alpha,
+            ..s
+        }));
     }
     let faint = with_alpha(t.color.text_muted, alpha);
     let caption = move |shown: String| {
@@ -964,7 +968,12 @@ fn tile_view<'a>(
         let masked = present_view::shown(tile.label.as_str()).into_owned();
         head.push(
             responsive(move |size| {
-                caption(crate::titlebar::fit_title(&masked, size.width, dim::font_small())).into()
+                caption(crate::titlebar::fit_title(
+                    &masked,
+                    size.width,
+                    dim::font_small(),
+                ))
+                .into()
             })
             .width(Length::Fill)
             .height(Length::Shrink),
@@ -989,7 +998,11 @@ fn tile_view<'a>(
             border: Border {
                 radius: dim::radius_button().into(),
                 width: dim::border_width(),
-                color: if active { strong } else { color(t.color.border) },
+                color: if active {
+                    strong
+                } else {
+                    color(t.color.border)
+                },
             },
             ..container::Style::default()
         });
@@ -1006,7 +1019,7 @@ fn icon_size(size: wit::IconSize) -> f32 {
 
 /// The glyph of an icon name (the fixed list of the WIT file); a name not in it gets a
 /// neutral list glyph.
-fn glyph(name: &str) -> Glyph {
+pub(super) fn glyph(name: &str) -> Glyph {
     match name {
         "alert" => Glyph::Warning,
         "arrow-down" => Glyph::ArrowDown,
@@ -1075,7 +1088,11 @@ fn button_look(t: &Tokens, style: wit::ButtonStyle, look: wit::ButtonLook) -> Lo
         },
         wit::ButtonLook::Ghost => Look {
             fill: None,
-            text: if tone == Tone::Neutral { c.text_muted } else { strong },
+            text: if tone == Tone::Neutral {
+                c.text_muted
+            } else {
+                strong
+            },
             hover: c.selected,
         },
     }
@@ -1116,12 +1133,17 @@ fn button_view<'a>(
         .width(width)
         .on_press_maybe(press)
         .style(move |_, status| {
-            let hovered = enabled
-                && matches!(status, button::Status::Hovered | button::Status::Pressed);
+            let hovered =
+                enabled && matches!(status, button::Status::Hovered | button::Status::Pressed);
             let alpha = if enabled { 1.0 } else { 0.5 };
             let fill = if hovered { Some(hover) } else { solid_c };
             button::Style {
-                background: fill.map(|c| Background::Color(Color { a: c.a * alpha, ..c })),
+                background: fill.map(|c| {
+                    Background::Color(Color {
+                        a: c.a * alpha,
+                        ..c
+                    })
+                }),
                 text_color: Color {
                     a: text_c.a * alpha,
                     ..text_c
@@ -1430,7 +1452,14 @@ fn chip_button_style(
         let (fill, fg) = match on.into() {
             Some(true) => (c.accent_bg, c.accent_text),
             Some(false) => (c.red_bg, c.red_text),
-            None => (if hovered { c.selected } else { c.surface_raised }, c.text),
+            None => (
+                if hovered {
+                    c.selected
+                } else {
+                    c.surface_raised
+                },
+                c.text,
+            ),
         };
         button::Style {
             background: Some(Background::Color(color(fill))),
@@ -1472,9 +1501,12 @@ fn multi_view<'a>(
             content = content.push(dot);
         }
         content = content.push(
-            text(format!("{mark}{}", present_view::shown(choice.label.as_str())))
-                .size(dim::font_small())
-                .wrapping(present_view::text::Wrapping::None),
+            text(format!(
+                "{mark}{}",
+                present_view::shown(choice.label.as_str())
+            ))
+            .size(dim::font_small())
+            .wrapping(present_view::text::Wrapping::None),
         );
         let press = slot.as_ref().map(|slot| UiMsg::Multi {
             slot: slot.clone(),
@@ -1504,11 +1536,16 @@ fn list_view<'a>(
         return Space::new().into();
     };
     if node.items.is_empty() {
-        let empty = l.empty.clone().unwrap_or_else(|| tr("Nothing to show.").to_owned());
+        let empty = l
+            .empty
+            .clone()
+            .unwrap_or_else(|| tr("Nothing to show.").to_owned());
         return hint(cx, empty);
     }
     let gap = spacing(l.spacing.unwrap_or(8.0));
-    let height = dim::scaled(f32::from(l.item_height.unwrap_or(ITEM_HEIGHT as u16).clamp(24, 400)));
+    let height = dim::scaled(f32::from(
+        l.item_height.unwrap_or(ITEM_HEIGHT as u16).clamp(24, 400),
+    ));
     let room = cx.room - dim::scaled(2.0 * STRIPE);
     let mut parts: Vec<Element<'a, UiMsg>> = node
         .items

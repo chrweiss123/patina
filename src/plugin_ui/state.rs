@@ -259,7 +259,10 @@ fn import(nodes: &[wit::Node], roots: &[u32], roots_in_item: bool) -> Result<Fra
     let claim = |claimed: &mut Vec<bool>, i: u32, at: &str| -> Result<usize, String> {
         let ix = i as usize;
         match claimed.get_mut(ix) {
-            None => Err(format!("{at}: index {i} is outside the {} nodes", nodes.len())),
+            None => Err(format!(
+                "{at}: index {i} is outside the {} nodes",
+                nodes.len()
+            )),
             Some(true) => Err(format!("{at}: node {i} has two parents")),
             Some(c) => {
                 *c = true;
@@ -384,7 +387,12 @@ impl Core {
         let frag = import(&tree.nodes, &[tree.root], false)?;
         let mut core = Core::default();
         let slots = core.splice(frag);
-        core.root = tree.root.try_into().ok().and_then(|r: usize| slots.get(r)).copied();
+        core.root = tree
+            .root
+            .try_into()
+            .ok()
+            .and_then(|r: usize| slots.get(r))
+            .copied();
         Ok(core)
     }
 
@@ -689,7 +697,11 @@ pub fn multi_state(value: &wit::MultiValue, option: &str) -> Option<bool> {
 
 /// The value of a multi after a click on `option`: off, on, off (a list of the chosen options
 /// in the order of `options`), or in the tri-state neutral, on, off, neutral.
-pub fn multi_cycle(value: &wit::MultiValue, options: &[wit::Choice], option: &str) -> wit::MultiValue {
+pub fn multi_cycle(
+    value: &wit::MultiValue,
+    options: &[wit::Choice],
+    option: &str,
+) -> wit::MultiValue {
     match value {
         wit::MultiValue::Chosen(_) => {
             let now = multi_state(value, option).is_some();
@@ -737,7 +749,12 @@ pub fn multi_json(value: &wit::MultiValue) -> String {
         wit::MultiValue::Tri(pairs) => serde_json::Value::Object(
             pairs
                 .iter()
-                .map(|(k, on)| (k.clone(), serde_json::Value::from(if *on { "on" } else { "off" })))
+                .map(|(k, on)| {
+                    (
+                        k.clone(),
+                        serde_json::Value::from(if *on { "on" } else { "off" }),
+                    )
+                })
                 .collect(),
         ),
     }
@@ -979,5 +996,13 @@ impl UiState {
             return;
         };
         self.picks.insert(slot.clone(), Picked { mine, plugin });
+    }
+}
+
+#[cfg(test)]
+impl UiState {
+    /// Tests: how many entries of user state are kept.
+    pub(super) fn remembered(&self) -> usize {
+        self.typed.len() + self.picks.len() + self.sections.len() + self.items.len()
     }
 }
