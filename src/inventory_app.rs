@@ -84,6 +84,7 @@ pub struct InventoryApp {
     notices: Vec<String>,
     /// Hosts of the ssh configuration that a manual host of the same name hides.
     pub shadowed: usize,
+    publish: bool,
 }
 
 impl InventoryApp {
@@ -106,6 +107,7 @@ impl InventoryApp {
             lists: Arc::new(Vec::new()),
             notices: Vec::new(),
             shadowed: 0,
+            publish: false,
         };
         app.read_store();
         app.read_ssh();
@@ -316,6 +318,29 @@ impl InventoryApp {
         }
         self.inv = Arc::new(inv);
         self.lists = Arc::new(self.build_lists());
+        if self.publish {
+            self.publish_ports();
+        }
+    }
+
+    /// Lets `hosts::command` pass the ports of the hosts of this inventory to ssh (`-p`); only
+    /// the application's own inventory does, not the page that reads it again, and not tests.
+    pub fn publishing(mut self) -> Self {
+        self.publish = !cfg!(test);
+        self.publish_ports();
+        self
+    }
+
+    /// Hands the ports of the typed-in hosts and the modules' to `hosts::command`. The ports of
+    /// the ssh configuration stay with ssh.
+    pub fn publish_ports(&self) {
+        let ports = self
+            .inv
+            .iter()
+            .filter(|host| !matches!(host.source, Source::SshConfig { .. }))
+            .filter_map(|host| Some((hosts::host_key(&row_name(host)), host.port?)))
+            .collect();
+        hosts::launch::set_ports(ports);
     }
 
     // ---- asking ----
@@ -1389,5 +1414,41 @@ mod tests {
         assert_eq!(app.select(&Selector { tags: vec!["edge".into()], ..Selector::default() }).len(), 100);
         // 10k hosts, six searches: far below a second even in a debug build on a busy machine.
         assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn compose_keeps_module_rows_that_do_not_shadow_and_names_the_others() {
+        let mut app = InventoryApp::open(None, None);
+        app.add_manual(StoredHost {
+            name: "nas".into(),
+            ..StoredHost::default()
+        })
+        .unwrap();
+        let plugin = |name: &str| hosts::Host {
+            name: name.into(),
+            user: None,
+            source: SourceId::Other {
+                id: "plugin:cams".into(),
+                label: "Cameras".into(),
+            },
+            connect: Connect::Ssh,
+        };
+        let history = hosts::Host {
+            name: "old".into(),
+            user: None,
+            source: SourceId::History,
+            connect: Connect::Ssh,
+        };
+        let (rows, keys) = app.compose(vec![plugin("cam1"), plugin("nas"), history], true, true);
+        let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["nas", "cam1", "old"], "{names:?}");
+        assert_eq!(keys.len(), 2);
+        // The typed-in host stays the user's; the plugin's row of that name was refused.
+        let nas = rows.iter().find(|r| r.name == "nas").unwrap();
+        assert!(!matches!(nas.source, SourceId::Other { ref id, .. } if id == "plugin:cams"));
+        assert!(!app.take_notices().is_empty());
+        // The ssh and list flags hide their hosts.
+        let (rows, _) = app.compose(Vec::new(), true, false);
+        assert!(rows.is_empty());
     }
 }

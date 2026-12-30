@@ -121,4 +121,80 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "\"tsh ls\" returned invalid output.",
         "„tsh ls“ hat eine ungültige Ausgabe geliefert.",
     ),
+    (
+        "Add host",
+        "Host hinzufügen",
+    ),
+    (
+        "Remove this host?",
+        "Diesen Host entfernen?",
+    ),
+    (
+        "Rescan ssh config",
+        "SSH-Konfiguration neu einlesen",
+    ),
+    (
+        "Separated by spaces.",
+        "Durch Leerzeichen getrennt.",
+    ),
+    (
+        "Separated by spaces. The tag live marks a live host.",
+        "Durch Leerzeichen getrennt. Das Tag live kennzeichnet einen Live-Host.",
+    ),
+    (
+        "Tags",
+        "Tags",
+    ),
+    (
+        "The host name or address ssh connects to; empty: the name.",
+        "Der Hostname oder die Adresse, mit der ssh sich verbindet; leer: der Name.",
+    ),
+    (
+        "The port is a number from 1 to 65535.",
+        "Der Port ist eine Zahl von 1 bis 65535.",
+    ),
+    (
+        "e.g. berlin",
+        "z. B. berlin",
+    ),
+    (
+        "e.g. prod dns",
+        "z. B. prod dns",
+    ),
+    (
+        "e.g. web01",
+        "z. B. web01",
+    ),
+    (
+        "e.g. web01.example.org",
+        "z. B. web01.example.org",
+    ),
+    (
+        "port {port}",
+        "Port {port}",
+    ),
+    (
+        "ssh config",
+        "SSH-Konfiguration",
+    ),
+    (
+        "ssh config: 1 file, {hosts} hosts",
+        "SSH-Konfiguration: 1 Datei, {hosts} Hosts",
+    ),
+    (
+        "ssh config: {count} files, {hosts} hosts",
+        "SSH-Konfiguration: {count} Dateien, {hosts} Hosts",
+    ),
+    (
+        "typed in",
+        "eingetragen",
+    ),
+    (
+        "{count} more hosts: narrow the search.",
+        "{count} weitere Hosts: Suche eingrenzen.",
+    ),
+    (
+        "{count} more problems.",
+        "{count} weitere Probleme.",
+    ),
 ];

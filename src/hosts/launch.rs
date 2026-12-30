@@ -19,6 +19,27 @@ const MAX_LABEL: usize = 63;
 /// Longest user name.
 const MAX_USER: usize = 64;
 
+/// The ssh ports of the hosts the user typed in (and the modules'), by `host_key` of the name;
+/// set by the application's inventory.
+static PORTS: std::sync::Mutex<Option<std::collections::HashMap<String, u16>>> =
+    std::sync::Mutex::new(None);
+
+/// Replaces the known ports.
+pub fn set_ports(ports: std::collections::HashMap<String, u16>) {
+    if let Ok(mut known) = PORTS.lock() {
+        *known = Some(ports);
+    }
+}
+
+/// The port ssh is given for `host`: one of a host from `~/.ssh/config` is left to ssh.
+fn port_of(host: &Host) -> Option<u16> {
+    if host.connect != Connect::Ssh || host.source == SourceId::SshConfig {
+        return None;
+    }
+    let known = PORTS.lock().ok()?;
+    known.as_ref()?.get(&super::host_key(&host.name)).copied()
+}
+
 /// Whether `host` may be passed to ssh/tsh.
 ///
 /// Accepted:
@@ -171,6 +192,8 @@ fn passwd_field(field: fn(&libc::passwd) -> *mut libc::c_char) -> Option<std::ff
 /// - `Connect::Mosh`: `mosh -- [user@]host` (mosh has no `-l`; it hands `user@host` to ssh,
 ///   and `--` ends its options; both names are validated, so neither can start with `-`)
 /// - `Connect::Telnet(port)`: `telnet [-l user] -- host port`
+/// - A host with a port in the inventory (not one from `~/.ssh/config`) gets `-p port` before
+///   the `--`, as a separate argument.
 /// - `Connect::Serial`: no program (an empty one, which never starts): Patina opens the
 ///   device itself, and the callers route serial consoles to `serial_app.rs` first. The name
 ///   is still checked.
@@ -227,6 +250,10 @@ pub fn command(host: &Host, user_override: Option<&str>) -> Result<(String, Vec<
     if let Some(user) = user {
         args.push("-l".to_owned());
         args.push(user.to_owned());
+    }
+    if let Some(port) = port_of(host) {
+        args.push("-p".to_owned());
+        args.push(port.to_string());
     }
     args.push("--".to_owned());
     args.push(name.to_owned());
@@ -522,5 +549,20 @@ mod tests {
         if let Some(home) = passwd_home() {
             assert!(home.is_absolute(), "{home:?}");
         }
+    }
+
+    #[test]
+    fn a_port_of_the_inventory_is_a_separate_argument_before_the_dashes() {
+        let mut ports = std::collections::HashMap::new();
+        ports.insert("port-test-host".to_owned(), 2222);
+        set_ports(ports);
+        let typed = host("Port-Test-Host", Some("ann"), SourceId::List("x".into()), Connect::Ssh);
+        let (_, args) = command(&typed, None).unwrap();
+        assert_eq!(args, ["-l", "ann", "-p", "2222", "--", "Port-Test-Host"]);
+        // ssh decides for a host of its own configuration; other ways of connecting have no -p.
+        let own = host("port-test-host", None, SourceId::SshConfig, Connect::Ssh);
+        assert_eq!(command(&own, None).unwrap().1, ["--", "port-test-host"]);
+        let mosh = host("port-test-host", None, SourceId::History, Connect::Mosh);
+        assert!(!command(&mosh, None).unwrap().1.contains(&"-p".to_owned()));
     }
 }

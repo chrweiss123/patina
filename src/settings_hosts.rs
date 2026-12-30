@@ -93,6 +93,8 @@ pub enum Msg {
     ListsScrolled(listwindow::View),
     /// The sections of connection types and serial consoles (`settings_conn.rs`).
     Conn(crate::settings_conn::Msg),
+    /// The table of the hosts of the inventory (`settings_inventory.rs`).
+    Inventory(crate::settings_inventory::Msg),
 }
 
 /// The inline editor of one host list.
@@ -343,6 +345,8 @@ pub struct State {
     saved_notes: Option<Vec<HostNote>>,
     /// The connection types and serial consoles (`settings_conn.rs`).
     pub conn: crate::settings_conn::Page,
+    /// The hosts of the inventory (`settings_inventory.rs`).
+    pub inventory: crate::settings_inventory::Page,
 }
 
 impl State {
@@ -397,6 +401,7 @@ impl State {
             notes_notice: None,
             saved_notes: None,
             conn: crate::settings_conn::Page::with_path(None),
+            inventory: crate::settings_inventory::Page::new(),
         }
     }
 
@@ -458,6 +463,7 @@ impl State {
         }
         self.notes_notice = None;
         self.conn.open(self.lists_path.as_deref());
+        self.inventory.open(self.lists_path.clone());
     }
 
     /// The notes the page wrote since the last call: the panes and the host picker show them.
@@ -766,6 +772,10 @@ impl State {
                 self.conn.update(message, self.lists_path.as_deref());
                 None
             }
+            Msg::Inventory(message) => {
+                self.inventory.update(message);
+                None
+            }
         }
     }
 
@@ -965,6 +975,7 @@ fn action_button<'a>(
 /// sections, so it is at the end of the whole page).
 pub fn view_main<'a>(state: &'a State, settings: &'a Settings) -> Element<'a, Message> {
     let mut sections = vec![
+        crate::settings_inventory::view(&state.inventory),
         groups(state, settings),
         sharing(state, settings),
         live_hosts(state),

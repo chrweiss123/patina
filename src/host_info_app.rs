@@ -143,6 +143,21 @@ impl App {
         }
     }
 
+    /// The settings page changed the inventory (`rescan`: or asked to read the ssh configuration
+    /// again): read it now, as the poll would.
+    pub(crate) fn inventory_changed(&mut self, rescan: bool) {
+        if rescan {
+            self.inventory.rescan_ssh();
+        } else if !self.inventory.refresh() {
+            return;
+        }
+        for notice in self.inventory.take_notices() {
+            self.add_notice(notice);
+        }
+        self.host_info_reload();
+        self.reevaluate_live();
+    }
+
     /// The pane `pane` for the context menu's "Open documentation", when its entries have a
     /// link.
     pub(crate) fn docs_menu_entry(&self, pane: PaneId) -> Option<PaneId> {
@@ -651,5 +666,25 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let _ = app.update(Message::ConfigPoll);
         assert!(app.host_info.is_empty());
+    }
+
+    #[test]
+    fn the_inventory_is_read_again_when_the_window_gets_the_focus_and_live_follows_the_tag() {
+        let dir = crate::test_dir::TempDir::sub("inventory-focus");
+        let mut app = crate::test_env::app_with_config(&dir);
+        assert!(!app.inventory.knows("db9"));
+        let path = app.inventory.path().expect("beside the config file").to_owned();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"version": 1, "hosts": [{"name": "db9", "tags": ["live"]}]}"#,
+        )
+        .unwrap();
+        let _ = app.update(Message::WindowFocus(false));
+        assert!(!app.inventory.knows("db9"), "no watcher thread: nothing changes while away");
+        let _ = app.update(Message::WindowFocus(true));
+        assert!(app.inventory.knows("db9") && app.is_live_host("db9"));
+        // Without a change the file is not read again.
+        assert!(!app.inventory.refresh());
     }
 }

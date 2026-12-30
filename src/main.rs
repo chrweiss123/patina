@@ -210,6 +210,7 @@ mod session_state;
 mod settings_ai;
 mod settings_ai_levels;
 mod settings_conn;
+mod settings_inventory;
 mod settings_editor;
 mod settings_extras;
 mod settings_hosts;
@@ -1937,7 +1938,8 @@ impl App {
                 .as_deref()
                 .map(|path| path.with_file_name(inventory_store::FILE)),
             inventory_import::Roots::real(),
-        );
+        )
+        .publishing();
         notices.extend(inventory.take_notices());
         if let Some(path) = &layouts_path {
             match layouts::reload_from(path) {
@@ -3976,6 +3978,8 @@ impl App {
                     self.show_held_notice();
                     // The click that focused the window cannot approve a script's request.
                     self.secret_access.window_focused();
+                    // The inventory files may have changed while the window was away.
+                    self.reload_inventory();
                 }
                 self.set_window_focus(focused);
                 // Switching to another app leaves everything as it is, without a fade; a tab
@@ -4967,6 +4971,7 @@ impl App {
                 ))
             });
         let saved_notes = dialog.hosts.take_saved_notes();
+        let inventory_changed = dialog.hosts.inventory.take_changed();
         // The Plugins page shows the application's plugins (after it was chosen, too), the
         // Export & Import page what the application did.
         self.plugin_page_refresh();
@@ -4975,6 +4980,9 @@ impl App {
         self.secrets_page_refresh();
         if let Some(notes) = saved_notes {
             self.set_host_notes(&hosts::lists::Notes::new(&notes));
+        }
+        if let Some(rescan) = inventory_changed {
+            self.inventory_changed(rescan);
         }
         let task = match outcome {
             settings_ui::Outcome::Nothing => Task::none(),
