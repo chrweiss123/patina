@@ -310,8 +310,8 @@ More in [Security](docs/security.md), the [system policy](docs/policy.md) and
 ## Plugins
 
 A plugin is a WebAssembly component or a few Lua files that add to Patina at
-fixed dock points: views in the left and right sidebars, whole panes and tabs
-(with a terminal inside, if they want), fields and buttons above and below a
+fixed dock points: views in the left and right sidebars, whole panes and tabs,
+fields and buttons above and below a
 pane, marks on terminal text with hover cards, context menu entries, commands
 and shortcuts, items in the top and status bar, and pages in the settings.
 They run in a sandbox without files, programs or network of their own. You tick

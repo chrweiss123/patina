@@ -7,7 +7,7 @@ MIT OR Apache-2.0, so a plugin built from them can have any licence.
 
 | Example | Language | Shows |
 |---|---|---|
-| `alarm-list` | Rust | the template for a real plugin: invented alarms in a sidebar view and in a pane with a terminal beside it |
+| `alarm-list` | Rust | the template for a real plugin: invented alarms in a sidebar view and in a pane |
 | a JavaScript plugin | JavaScript | a plugin built with `jco` and `componentize-js` from the same WIT file |
 | a Lua plugin | Lua | the same dock points without a toolchain |
 

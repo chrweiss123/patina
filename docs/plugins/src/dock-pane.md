@@ -39,6 +39,7 @@ button) and is part of the saved layout.
   splitting and dragging.
 - `on-ui(view, event)` for what the user does in it, as in a [sidebar view](dock-sidebar.md).
 
-A pane with a terminal inside takes its keys: the terminal behaves as any other pane. The
-plugin cannot read it or type into it unless it has `pane.read`, `pane.selection` or
-`pane.send`, like for every other pane.
+`embeds-terminal` is accepted, but this version of Patina does not show a terminal inside a
+plugin pane yet: the pane shows the plugin's view only. A plugin reads or types into the
+terminals of other panes through `pane.read`, `pane.selection` and `pane.send`, as for every
+pane.

@@ -43,7 +43,7 @@ A new plugin starts switched on. An update keeps the switch: a plugin you switch
 | Right | What it allows |
 |---|---|
 | `dock.sidebar` | a view in a [sidebar](plugin-sidebars.md) |
-| `dock.pane` | a pane type: a whole pane or tab, possibly with a terminal inside |
+| `dock.pane` | a pane type: a whole pane or tab |
 | `dock.pane.header`, `dock.pane.footer` | fields, badges, buttons above and below a pane |
 | `dock.mark` | marks on terminal text |
 | `dock.hover` | a card with text and buttons when you point at a mark |
