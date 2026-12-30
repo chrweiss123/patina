@@ -14,7 +14,6 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
-use crate::i18n::tr;
 use crate::plugin::secret::{SecretError, SecretStore, Token, TokenState};
 
 /// The key attribute of every provider's item.
@@ -73,8 +72,9 @@ pub fn set_bound(
     url: &str,
     secret: &Token,
 ) -> Result<(), SecretError> {
-    let bound = bind(url, secret)
-        .ok_or_else(|| SecretError::Failed(tr("The key is too long to be saved.").to_owned()))?;
+    let bound = bind(url, secret).ok_or_else(|| {
+        SecretError::Failed(crate::modules::ai::t("the-key-is-too-long-to-be-saved").to_owned())
+    })?;
     store.set(slot, attr, label, &bound)
 }
 
@@ -85,7 +85,7 @@ pub fn get(store: &dyn SecretStore, id: &str, url: &str) -> Result<Option<Token>
         &slot(id),
         KEY_ATTR,
         url,
-        tr("The API key was saved for another address of this provider; enter it again in Settings → AI assistant."),
+        crate::modules::ai::t("the-api-key-was-saved-for-another-address-of"),
     )
 }
 

@@ -139,10 +139,27 @@ mod patina {
             pub mod rights;
             pub mod settings;
             pub mod settings_levels;
+            // The texts of the module need the whole module list; the fuzz crate shows the id.
+            pub fn t(id: &'static str) -> &'static str {
+                id
+            }
+            pub fn ta(id: &str, _args: &[(&str, &str)]) -> String {
+                id.to_owned()
+            }
+            pub fn tn(id: &str, _count: usize) -> String {
+                id.to_owned()
+            }
         }
         pub mod agents {
             #[path = "detect.rs"]
             pub mod detect;
+            // The texts of the module need the whole module list; the fuzz crate shows the id.
+            pub fn t(id: &'static str) -> &'static str {
+                id
+            }
+            pub fn ta(id: &str, _args: &[(&str, &str)]) -> String {
+                id.to_owned()
+            }
         }
         pub mod clipboard {
             #[path = "history.rs"]

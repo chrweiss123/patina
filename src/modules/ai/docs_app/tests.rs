@@ -10,11 +10,11 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 
 use super::*;
+use crate::modal::Modal;
 use crate::modules::ai::docs::Kind;
 use crate::modules::ai::fake_server::Server;
 use crate::modules::ai::log::RequestLog;
 use crate::modules::ai::provider::{Config, Kind as ApiKind, Provider};
-use crate::modal::Modal;
 use crate::plugin::secret::{MemoryStore, SecretText};
 use crate::test_dir::TempDir;
 
@@ -808,5 +808,8 @@ fn switching_the_module_off_cancels_the_request_and_closes_the_card() {
     run_jobs(&mut app);
     assert!(app.w.docs.is_none(), "its answer is dropped");
     ui(&mut app, Msg::Open(None));
-    assert!(app.w.docs.is_none(), "it does not open while the module is off");
+    assert!(
+        app.w.docs.is_none(),
+        "it does not open while the module is off"
+    );
 }

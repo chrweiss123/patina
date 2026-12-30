@@ -151,10 +151,12 @@ impl AiPolicy {
         use crate::evidence::redact::Category;
         match (key, value) {
             ("levels", Value::Bool(on)) => self.levels = Some(on),
-            ("level_names", Value::Array(names)) => match crate::modules::ai::levels::clean_names(&names) {
-                Some(names) => self.level_names = Some(names),
-                None => return false,
-            },
+            ("level_names", Value::Array(names)) => {
+                match crate::modules::ai::levels::clean_names(&names) {
+                    Some(names) => self.level_names = Some(names),
+                    None => return false,
+                }
+            }
             ("redact", Value::Bool(on)) => self.redact = Some(on),
             ("redact_categories", Value::Array(ids)) => {
                 let mut categories = Vec::new();

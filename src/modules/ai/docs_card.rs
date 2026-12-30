@@ -29,7 +29,7 @@ use super::docs::{self, Entry, Kind};
 use super::docs_confluence::{self, Cf};
 use super::upload::Target;
 use crate::focus::{self, Effect, Scope, Spec};
-use crate::i18n::{count_text, fill, tr};
+use crate::i18n::tr;
 use crate::menu::BlockRef;
 use crate::overlay::{self, CardKind, Place};
 use crate::plugin::secret::SecretText;
@@ -344,7 +344,7 @@ fn block_row<'a>(index: usize, entry: &'a Entry) -> Element<'a, Msg> {
     let t = theme::tokens();
     // Masked whole before it is cut, so no part of a find shows at the cut.
     let command = if entry.command.is_empty() {
-        tr("(command unknown)").to_owned()
+        crate::modules::ai::t("command-unknown").to_owned()
     } else {
         cleantext::one_line_max(&crate::present_view::shown(&entry.command), COMMAND_CHARS)
     };
@@ -379,21 +379,23 @@ fn choose<'a>(state: &'a State, ready: Option<&'a str>, list_height: f32) -> Ele
         ),
         tick(
             state.kind == Kind::Wiki,
-            text(tr("Wiki article")).size(dim::font_small()).into(),
+            text(crate::modules::ai::t("wiki-article"))
+                .size(dim::font_small())
+                .into(),
             Msg::Kind(Kind::Wiki)
         ),
     ]
     .spacing(dim::space_s());
     let title = field(
-        tr("Title (optional)"),
+        crate::modules::ai::t("title-optional"),
         &state.title,
         "docs-title",
         Msg::Title,
     );
     let mut list: Vec<Element<'a, Msg>> = Vec::new();
     if state.entries.is_empty() {
-        list.push(overlay::hint(tr(
-            "This pane has no finished command blocks (they need the shell integration).",
+        list.push(overlay::hint(crate::modules::ai::t(
+            "this-pane-has-no-finished-command-blocks-they",
         )));
     }
     for (index, entry) in state.entries.iter().enumerate() {
@@ -408,13 +410,13 @@ fn choose<'a>(state: &'a State, ready: Option<&'a str>, list_height: f32) -> Ele
     .width(Length::Fill)
     .max_height(list_height);
     let sent = state.sent_text();
-    let size = fill(
-        tr("{chosen} of {count} sent · {size}"),
+    let size = crate::modules::ai::ta(
+        "chosen-of-count-sent-size",
         &[
             ("chosen", &state.chosen().to_string()),
             (
                 "count",
-                &count_text(state.entries.len(), "1 block", "{count} blocks"),
+                &crate::modules::ai::tn("count-blocks", state.entries.len()),
             ),
             ("size", &docs::size_text(sent.len())),
         ],
@@ -431,16 +433,16 @@ fn choose<'a>(state: &'a State, ready: Option<&'a str>, list_height: f32) -> Ele
                 if all {
                     tr("Select all")
                 } else {
-                    tr("Select none")
+                    crate::modules::ai::t("select-none")
                 },
                 ButtonKind::Ghost,
                 Some(Msg::All(all))
             ),
             small_button(
                 if state.show_sent {
-                    tr("Hide what is sent")
+                    crate::modules::ai::t("hide-what-is-sent")
                 } else {
-                    tr("Show what is sent")
+                    crate::modules::ai::t("show-what-is-sent")
                 },
                 ButtonKind::Ghost,
                 Some(Msg::ShowSent(!state.show_sent))
@@ -466,8 +468,8 @@ fn choose<'a>(state: &'a State, ready: Option<&'a str>, list_height: f32) -> Ele
             .width(Length::Fill)
             .max_height(list_height),
         );
-        body = body.push(overlay::hint(tr(
-            "Besides this, only the instructions for the AI are sent.",
+        body = body.push(overlay::hint(crate::modules::ai::t(
+            "besides-this-only-the-instructions-for-the-ai",
         )));
     }
     if let Some(why) = ready {
@@ -478,12 +480,9 @@ fn choose<'a>(state: &'a State, ready: Option<&'a str>, list_height: f32) -> Ele
 
 fn waiting<'a>(state: &'a State, so_far: &'a str, list_height: f32) -> Element<'a, Msg> {
     let label = if state.provider.is_empty() {
-        tr("Writing…").to_owned()
+        crate::modules::ai::t("writing").to_owned()
     } else {
-        fill(
-            tr("{provider} is writing…"),
-            &[("provider", &state.provider)],
-        )
+        crate::modules::ai::ta("provider-is-writing", &[("provider", &state.provider)])
     };
     column![
         overlay::hint(label),
@@ -506,7 +505,7 @@ fn waiting<'a>(state: &'a State, so_far: &'a str, list_height: f32) -> Element<'
 
 fn setup_form(setup: &Setup) -> Element<'_, Msg> {
     let secret = text_input(
-        tr("Token secret (empty: keep the saved one)"),
+        crate::modules::ai::t("token-secret-empty-keep-the-saved-one"),
         setup.secret.as_str(),
     )
     .id(Id::new("docs-setup-secret"))
@@ -522,20 +521,25 @@ fn setup_form(setup: &Setup) -> Element<'_, Msg> {
         dim::radius_button(),
     );
     column![
-        overlay::section_label(tr("Wiki upload (BookStack)")),
-        overlay::hint(tr(
-            "Pages go to a book of a BookStack wiki through its API. The address must be HTTPS. The token (id and secret, from your BookStack profile) is kept in the system keyring.",
+        overlay::section_label(crate::modules::ai::t("wiki-upload-bookstack")),
+        overlay::hint(crate::modules::ai::t(
+            "pages-go-to-a-book-of-a-bookstack-wiki"
         )),
         field(
-            tr("Address, e.g. https://wiki.example.org"),
+            crate::modules::ai::t("address-e-g-https-wiki-example-org"),
             &setup.url,
             "docs-setup-url",
             Msg::SetupUrl
         ),
-        field(tr("Book id"), &setup.book, "docs-setup-book", Msg::SetupBook),
+        field(
+            crate::modules::ai::t("book-id"),
+            &setup.book,
+            "docs-setup-book",
+            Msg::SetupBook
+        ),
         row![
             field(
-                tr("Token id (empty: keep the saved one)"),
+                crate::modules::ai::t("token-id-empty-keep-the-saved-one"),
                 &setup.token_id,
                 "docs-setup-token",
                 Msg::SetupTokenId
@@ -545,7 +549,7 @@ fn setup_form(setup: &Setup) -> Element<'_, Msg> {
         .spacing(dim::space_s()),
         row![
             small_button(
-                tr("Remove wiki upload"),
+                crate::modules::ai::t("remove-wiki-upload"),
                 ButtonKind::Ghost,
                 Some(Msg::SetupRemove)
             ),
@@ -577,8 +581,8 @@ fn result<'a>(state: &'a State, list_height: f32) -> Element<'a, Msg> {
     let mut body = column![editor].spacing(dim::space_m());
     if state.kind == Kind::Runbook {
         if state.problems.is_empty() {
-            body = body.push(overlay::hint(fill(
-                tr("Patina reads this as a runbook with {steps}."),
+            body = body.push(overlay::hint(crate::modules::ai::ta(
+                "patina-reads-this-as-a-runbook-with-steps",
                 &[("steps", &docs::steps_text(&state.text()))],
             )));
         } else {
@@ -589,9 +593,14 @@ fn result<'a>(state: &'a State, list_height: f32) -> Element<'a, Msg> {
         let runbook_ok = state.problems.is_empty();
         body = body.push(
             row![
-                field(tr("Runbook name"), &state.name, "docs-name", Msg::Name),
+                field(
+                    crate::modules::ai::t("runbook-name"),
+                    &state.name,
+                    "docs-name",
+                    Msg::Name
+                ),
                 small_button(
-                    tr("Save as runbook"),
+                    crate::modules::ai::t("save-as-runbook"),
                     ButtonKind::Secondary,
                     runbook_ok.then_some(Msg::SaveRunbook)
                 ),
@@ -603,13 +612,13 @@ fn result<'a>(state: &'a State, list_height: f32) -> Element<'a, Msg> {
     body = body.push(
         row![
             field(
-                tr("Path of a file: .md for Markdown, .xhtml for Confluence"),
+                crate::modules::ai::t("path-of-a-file-md-for-markdown-xhtml-for"),
                 &state.path,
                 "docs-path",
                 Msg::Path
             ),
             small_button(
-                tr("Save as file"),
+                crate::modules::ai::t("save-as-file"),
                 ButtonKind::Secondary,
                 Some(Msg::SaveFile)
             ),
@@ -626,38 +635,38 @@ fn result<'a>(state: &'a State, list_height: f32) -> Element<'a, Msg> {
                 .align_y(iced::Alignment::Center);
             if state.target.is_some() {
                 wiki = wiki.push(small_button(
-                    tr("Upload to wiki…"),
+                    crate::modules::ai::t("upload-to-wiki"),
                     ButtonKind::Secondary,
                     (!state.uploading).then_some(Msg::Upload),
                 ));
             }
             wiki = wiki.push(small_button(
                 if state.target.is_some() {
-                    tr("Wiki settings…")
+                    crate::modules::ai::t("wiki-settings")
                 } else {
-                    tr("Set up wiki upload…")
+                    crate::modules::ai::t("set-up-wiki-upload")
                 },
                 ButtonKind::Ghost,
                 Some(Msg::Setup(true)),
             ));
             if state.confluence.is_some() {
                 wiki = wiki.push(small_button(
-                    tr("Upload to Confluence…"),
+                    crate::modules::ai::t("upload-to-confluence"),
                     ButtonKind::Secondary,
                     (!state.uploading).then_some(Msg::Confluence(Cf::Upload)),
                 ));
             }
             wiki = wiki.push(small_button(
                 if state.confluence.is_some() {
-                    tr("Confluence settings…")
+                    crate::modules::ai::t("confluence-settings")
                 } else {
-                    tr("Set up Confluence upload…")
+                    crate::modules::ai::t("set-up-confluence-upload")
                 },
                 ButtonKind::Ghost,
                 Some(Msg::Confluence(Cf::Setup(true))),
             ));
             if state.uploading {
-                wiki = wiki.push(overlay::hint(tr("Uploading…")));
+                wiki = wiki.push(overlay::hint(crate::modules::ai::t("uploading")));
             }
             body = body.push(wiki);
         }
@@ -669,39 +678,33 @@ fn result<'a>(state: &'a State, list_height: f32) -> Element<'a, Msg> {
 fn question(ask: &Ask) -> Element<'_, Msg> {
     let (question, confirm) = match ask {
         Ask::Overwrite(path) => (
-            fill(
-                tr("{path} exists. Write over it?"),
+            crate::modules::ai::ta(
+                "path-exists-write-over-it",
                 &[("path", &path.display().to_string())],
             ),
-            tr("Overwrite"),
+            crate::modules::ai::t("overwrite"),
         ),
         Ask::Upload { base, title } => (
-            fill(
-                tr("Upload the page “{title}” to the wiki at {url}?"),
+            crate::modules::ai::ta(
+                "upload-the-page-title-to-the-wiki-at-url",
                 &[("title", title), ("url", base)],
             ),
             tr("Upload"),
         ),
         Ask::Approve(url) => (
-            fill(
-                tr("Approve {url} as the wiki for uploads? Only pages you upload yourself go there, each after asking."),
-                &[("url", url)],
-            ),
-            tr("Approve and save"),
+            crate::modules::ai::ta("approve-url-as-the-wiki-for-uploads-only", &[("url", url)]),
+            crate::modules::ai::t("approve-and-save"),
         ),
         Ask::ConfluenceUpload { base, space, title } => (
-            fill(
-                tr("Upload the page “{title}” to the space {space} of Confluence at {url}?"),
+            crate::modules::ai::ta(
+                "upload-the-page-title-to-the-space-space-of",
                 &[("title", title), ("space", space), ("url", base)],
             ),
             tr("Upload"),
         ),
         Ask::ConfluenceApprove(url) => (
-            fill(
-                tr("Approve {url} as the Confluence site for uploads? Only pages you upload yourself go there, each after asking."),
-                &[("url", url)],
-            ),
-            tr("Approve and save"),
+            crate::modules::ai::ta("approve-url-as-the-confluence-site-for", &[("url", url)]),
+            crate::modules::ai::t("approve-and-save"),
         ),
     };
     container(
@@ -731,11 +734,14 @@ fn panel<'a>(
 ) -> Element<'a, Msg> {
     let content = focus::scoped(Scope::Docs, state.focus.shown(), || {
         let head = row![
-            overlay::title_sized(tr("Documentation from command blocks"), dim::font_title()),
+            overlay::title_sized(
+                crate::modules::ai::t("documentation-from-command-blocks"),
+                dim::font_title()
+            ),
             overlay::pill(
                 match state.kind {
                     Kind::Runbook => tr("Runbook"),
-                    Kind::Wiki => tr("Wiki article"),
+                    Kind::Wiki => crate::modules::ai::t("wiki-article"),
                 },
                 PillKind::Neutral
             ),
@@ -767,7 +773,7 @@ fn panel<'a>(
                         Some(Msg::Close),
                     ))
                     .push(button_for(
-                        tr("Write with AI"),
+                        crate::modules::ai::t("write-with-ai"),
                         ButtonKind::Primary,
                         (ready.is_none() && state.chosen() > 0).then_some(Msg::Generate),
                     ));

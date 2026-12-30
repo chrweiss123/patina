@@ -299,10 +299,13 @@ impl App {
         }
         // The shortcut of a command a module brought (Ctrl+Shift+Alt+F shows or hides the files):
         // not a typed action, but a shortcut all the same. A plugin's shortcut does not pass.
-        if self.key_command(key, modifiers, text).is_some_and(|(id, _)| {
-            !id.as_str().starts_with(crate::keymap::PLUGIN_PREFIX)
-                && Action::from_id(id.as_str()).is_none()
-        }) {
+        if self
+            .key_command(key, modifiers, text)
+            .is_some_and(|(id, _)| {
+                !id.as_str().starts_with(crate::keymap::PLUGIN_PREFIX)
+                    && Action::from_id(id.as_str()).is_none()
+            })
+        {
             return None;
         }
         Some(Task::none())

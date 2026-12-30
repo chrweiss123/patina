@@ -53,7 +53,10 @@ fn off_it_is_gone_from_palette_shortcut_menu_settings_and_other_features() {
     let _ = app.switch_module("ai", false);
     assert!(!app.modules.is_enabled("ai"));
     let palette = palette_ids(&app);
-    assert!(palette.iter().all(|id| !id.starts_with("cmd:ai.")), "{palette:?}");
+    assert!(
+        palette.iter().all(|id| !id.starts_with("cmd:ai.")),
+        "{palette:?}"
+    );
     for gone in [
         "cmd:search.semantic.open",
         "cmd:search.semantic.delete",
@@ -62,8 +65,15 @@ fn off_it_is_gone_from_palette_shortcut_menu_settings_and_other_features() {
     ] {
         assert!(!palette.contains(&gone.to_owned()), "{gone}");
     }
-    assert!(palette.contains(&"settings:Privacy".to_owned()), "the core's pages stay");
-    assert_eq!(key_command(&app, "a", CSA), None, "the key reaches the program");
+    assert!(
+        palette.contains(&"settings:Privacy".to_owned()),
+        "the core's pages stay"
+    );
+    assert_eq!(
+        key_command(&app, "a", CSA),
+        None,
+        "the key reaches the program"
+    );
     assert!(!settings_has_section(&mut app, "ai"));
     assert!(!app.w.sidebar.shows(Panel::Ai), "the open panel was closed");
     for command in COMMANDS.into_iter().chain(["ai.ask", "ai.level"]) {

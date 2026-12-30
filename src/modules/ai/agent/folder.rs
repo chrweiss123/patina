@@ -30,8 +30,6 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use crate::i18n::{fill, tr};
-
 /// The most entries a listing holds.
 pub const MAX_ENTRIES: usize = 400;
 /// The most names read of one folder in a listing (a huge folder costs bounded time and memory).
@@ -105,17 +103,24 @@ pub enum Refused {
 impl Refused {
     pub fn message(&self) -> String {
         match self {
-            Refused::NoFolder => tr("This folder does not exist.").to_owned(),
-            Refused::Root => tr("The whole file system cannot be the agent's folder.").to_owned(),
-            Refused::BadPath => {
-                tr("Only paths inside the folder, without “..” and hidden names, can be read.")
-                    .to_owned()
+            Refused::NoFolder => crate::modules::ai::t("this-folder-does-not-exist").to_owned(),
+            Refused::Root => {
+                crate::modules::ai::t("the-whole-file-system-cannot-be-the-agent-s").to_owned()
             }
-            Refused::Link => tr("Links are not followed in the agent's folder.").to_owned(),
-            Refused::NotFound => tr("There is no such file in the folder.").to_owned(),
-            Refused::NotRegular => tr("Not a regular file.").to_owned(),
-            Refused::Binary => tr("A binary file is not sent.").to_owned(),
-            Refused::Io(error) => fill(tr("Could not be read: {error}"), &[("error", error)]),
+            Refused::BadPath => {
+                crate::modules::ai::t("only-paths-inside-the-folder-without-and").to_owned()
+            }
+            Refused::Link => {
+                crate::modules::ai::t("links-are-not-followed-in-the-agent-s-folder").to_owned()
+            }
+            Refused::NotFound => {
+                crate::modules::ai::t("there-is-no-such-file-in-the-folder").to_owned()
+            }
+            Refused::NotRegular => crate::modules::ai::t("not-a-regular-file").to_owned(),
+            Refused::Binary => crate::modules::ai::t("a-binary-file-is-not-sent").to_owned(),
+            Refused::Io(error) => {
+                crate::modules::ai::ta("could-not-be-read-error", &[("error", error)])
+            }
         }
     }
 

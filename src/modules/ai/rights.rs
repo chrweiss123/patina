@@ -57,11 +57,11 @@ impl Rights {
 
     pub fn label(self) -> &'static str {
         match self {
-            Rights::Read => tr("Read only"),
-            Rights::Suggest => tr("Suggest"),
-            Rights::Confirm => tr("Run after approval"),
+            Rights::Read => crate::modules::ai::t("read-only"),
+            Rights::Suggest => crate::modules::ai::t("suggest"),
+            Rights::Confirm => crate::modules::ai::t("run-after-approval"),
             Rights::AllowList => tr("Allow list"),
-            Rights::Autonomous => tr("Autonomous"),
+            Rights::Autonomous => crate::modules::ai::t("autonomous"),
         }
     }
 

@@ -11,8 +11,8 @@ use super::*;
 use crate::modules::ai::fake_server::Server;
 use crate::modules::ai::log::RequestLog;
 use crate::modules::ai::provider::{Config, Kind, Provider};
-use crate::plugin::secret::{MemoryStore, SecretStore};
 use crate::modules::ai::settings::{Field, Msg as PageMsg};
+use crate::plugin::secret::{MemoryStore, SecretStore};
 use crate::settings_ui::{Category, Message as UiMessage};
 use crate::test_dir::TempDir;
 use crate::test_env::key_press;
@@ -571,7 +571,10 @@ fn a_new_address_drops_the_providers_level() {
     use crate::modules::ai::levels::Kind as Of;
     let dir = TempDir::new();
     let (mut app, _store) = app_with_page(dir.path());
-    app.ai.levels_path = Some(dir.join("config").join(crate::modules::ai::levels::FILE_NAME));
+    app.ai.levels_path = Some(
+        dir.join("config")
+            .join(crate::modules::ai::levels::FILE_NAME),
+    );
     save_provider(&mut app, "https://llm.internal.example/v1", None);
     assert!(app.ai.levels.set(Of::Provider, "p1", Some("secret")));
     // The same address again keeps the level.
@@ -773,7 +776,10 @@ fn data_never_goes_to_a_provider_with_too_low_a_level_when_levels_are_on() {
         provider(Kind::Ollama, &server.url(), true),
         &dir.join("state"),
     );
-    app.ai.levels_path = Some(dir.join("config").join(crate::modules::ai::levels::FILE_NAME));
+    app.ai.levels_path = Some(
+        dir.join("config")
+            .join(crate::modules::ai::levels::FILE_NAME),
+    );
     app.ai.levels.on = true;
     let pane = app.focused().id;
     crate::blocks::tests::feed_session(&app.focused().session, "classified-output-31\r\n");
@@ -864,7 +870,9 @@ fn data_never_goes_to_a_provider_with_too_low_a_level_when_levels_are_on() {
     let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
     assert_eq!(
-        crate::modules::ai::levels::load(&path).0.level(Of::Provider, "p1"),
+        crate::modules::ai::levels::load(&path)
+            .0
+            .level(Of::Provider, "p1"),
         Some("secret")
     );
     let _ = app.update(Message::Settings(UiMessage::Ai(PageMsg::Select(
@@ -1103,7 +1111,7 @@ fn answers_show_as_markdown_and_suspicious_attachments_get_a_notice() {
     );
     shortcut(&mut app);
     let pane = app.focused().id;
-    let notice = tr("This text may contain instructions to the AI (possible prompt injection). It is sent as data; check the answer with care.");
+    let notice = crate::modules::ai::t("this-text-may-contain-instructions-to-the-ai");
     assert!(app
         .w
         .ai
@@ -1134,7 +1142,9 @@ fn answers_show_as_markdown_and_suspicious_attachments_get_a_notice() {
     );
     assert!(shown.iter().any(|text| text == "item one"), "{shown:?}");
     // The command keeps its button.
-    assert!(shown.iter().any(|text| text == tr("Put into input")));
+    assert!(shown
+        .iter()
+        .any(|text| text == crate::modules::ai::t("put-into-input")));
 }
 
 #[test]
@@ -1165,7 +1175,9 @@ fn switching_the_module_off_cancels_the_request_and_forgets_the_chat() {
     ui(&mut app, Msg::Send);
     assert!(app.ai.jobs.is_empty());
     let request = gate::Request::chat(app.ai.config.providers[0].clone(), Vec::new());
-    let refused = app.ai_request(request, Arc::new(|_| Message::Housekeeping)).err();
+    let refused = app
+        .ai_request(request, Arc::new(|_| Message::Housekeeping))
+        .err();
     assert_eq!(refused, Some(Refused::Policy));
     // The stored settings stay: the providers and their approval.
     assert!(app.ai.config.enabled && app.ai.config.providers[0].is_approved());

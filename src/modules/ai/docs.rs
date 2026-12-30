@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use super::client::{ChatMessage, Role};
 use crate::blocks::BlockId;
-use crate::i18n::{count_text, fill, tr};
+use crate::i18n::{fill, tr};
 use crate::runbook::{self, Problem};
 
 /// The newest finished blocks of a pane the card lists.
@@ -176,17 +176,18 @@ pub fn runbook_problems(text: &str) -> Vec<String> {
             .keys()
             .any(|problem| *problem != Problem::TooManyTexts)
     {
-        problems.push(tr("The runbook has no steps (fenced code blocks).").to_owned());
+        problems
+            .push(crate::modules::ai::t("the-runbook-has-no-steps-fenced-code-blocks").to_owned());
     }
     if text.len() as u64 > runbook::MAX_FILE_BYTES {
-        problems.push(tr("The runbook is larger than Patina reads.").to_owned());
+        problems.push(crate::modules::ai::t("the-runbook-is-larger-than-patina-reads").to_owned());
     }
     problems
 }
 
 /// "3 steps" for a runbook that has no problems.
 pub fn steps_text(text: &str) -> String {
-    count_text(runbook::parse(text).steps.len(), "1 step", "{count} steps")
+    crate::modules::ai::tn("count-steps", runbook::parse(text).steps.len())
 }
 
 /// Why a file name or path is refused.
@@ -204,10 +205,12 @@ pub enum NameError {
 impl NameError {
     pub fn message(self) -> &'static str {
         match self {
-            NameError::Empty => tr("Type a name first."),
-            NameError::Invalid => tr("This name cannot be a file name."),
-            NameError::NotMarkdown => tr("The file must end in .md, .markdown or .xhtml."),
-            NameError::NotAbsolute => tr("Type a full path (starting with / or ~/)."),
+            NameError::Empty => crate::modules::ai::t("type-a-name-first"),
+            NameError::Invalid => crate::modules::ai::t("this-name-cannot-be-a-file-name"),
+            NameError::NotMarkdown => {
+                crate::modules::ai::t("the-file-must-end-in-md-markdown-or-xhtml")
+            }
+            NameError::NotAbsolute => crate::modules::ai::t("type-a-full-path-starting-with-or"),
         }
     }
 }
@@ -301,8 +304,8 @@ pub fn size_text(bytes: usize) -> String {
     if bytes < 1024 {
         fill(tr("{count} bytes"), &[("count", &bytes.to_string())])
     } else {
-        fill(
-            tr("{size} KB"),
+        crate::modules::ai::ta(
+            "size-kb",
             &[("size", &format!("{:.1}", bytes as f64 / 1024.0))],
         )
     }

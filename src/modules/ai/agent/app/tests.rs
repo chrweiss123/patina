@@ -9,10 +9,10 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 
 use super::*;
+use crate::blocks::tests::{command_output, feed_session};
 use crate::modules::ai::fake_server::Server;
 use crate::modules::ai::log::RequestLog;
 use crate::modules::ai::provider::{Config, Kind, Provider};
-use crate::blocks::tests::{command_output, feed_session};
 use crate::test_dir::TempDir;
 use crate::test_env::key_press;
 
@@ -1394,7 +1394,10 @@ fn switching_the_module_off_stops_the_run_and_sends_nothing_more() {
     run_once(&mut app);
     assert!(app.w.agent.run.is_none());
     ui(&mut app, Msg::Open);
-    assert!(!app.w.sidebar.shows(Panel::Agent), "the panel does not open");
+    assert!(
+        !app.w.sidebar.shows(Panel::Agent),
+        "the panel does not open"
+    );
     let command = crate::palette_entries::build(&app.palette_snapshot())
         .into_iter()
         .any(|entry| entry.id == "cmd:ai.agent");

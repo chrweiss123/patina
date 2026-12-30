@@ -16,9 +16,11 @@ use crate::present_view::{text, text_input};
 use iced::widget::{column, row, space};
 use iced::{Element, Length};
 
-use crate::modules::ai::provider::{self, check_url, clean_name, valid_model, Config, Kind, Provider};
 use crate::focus::{self, Spec};
-use crate::i18n::{fill, tr};
+use crate::i18n::tr;
+use crate::modules::ai::provider::{
+    self, check_url, clean_name, valid_model, Config, Kind, Provider,
+};
 use crate::overlay;
 use crate::plugin::secret::{SecretError, SecretText, Token, TokenState};
 use crate::settings_pages::{
@@ -237,17 +239,21 @@ impl State {
             return;
         };
         let checked = (|| {
-            let name = clean_name(&form.name).ok_or(tr("Enter a name."))?;
+            let name = clean_name(&form.name).ok_or(crate::modules::ai::t("enter-a-name"))?;
             let endpoint = check_url(&form.url).map_err(|error| error.message())?;
             if !form.model.is_empty() && !valid_model(&form.model) {
-                return Err(tr("A model name has no spaces or special characters."));
+                return Err(crate::modules::ai::t(
+                    "a-model-name-has-no-spaces-or-special",
+                ));
             }
             let key = if form.key.as_str().trim().is_empty() {
                 None
             } else {
-                Some(form.key.token().ok_or(tr(
-                    "The key may only have visible ASCII characters (at most 4096).",
-                ))?)
+                Some(
+                    form.key
+                        .token()
+                        .ok_or(crate::modules::ai::t("the-key-may-only-have-visible-ascii"))?,
+                )
             };
             Ok((name, endpoint.base, key))
         })();
@@ -284,11 +290,11 @@ fn msg(msg: Msg) -> Message {
 /// "set", "not set" … for the key of provider `id`.
 fn key_text(data: &PageData, id: &str) -> &'static str {
     match data.key_states.get(id) {
-        Some(Ok(TokenState::Set)) => tr("key saved"),
-        Some(Ok(TokenState::Locked)) => tr("keyring locked"),
-        Some(Ok(TokenState::NotSet)) | None => tr("no key"),
-        Some(Err(SecretError::Unavailable)) => tr("no keyring"),
-        Some(Err(_)) => tr("keyring error"),
+        Some(Ok(TokenState::Set)) => crate::modules::ai::t("key-saved"),
+        Some(Ok(TokenState::Locked)) => crate::modules::ai::t("keyring-locked"),
+        Some(Ok(TokenState::NotSet)) | None => crate::modules::ai::t("no-key"),
+        Some(Err(SecretError::Unavailable)) => crate::modules::ai::t("no-keyring"),
+        Some(Err(_)) => crate::modules::ai::t("keyring-error"),
     }
 }
 
@@ -303,7 +309,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
     let hint = if locked {
         policy_hint()
     } else {
-        tr("Off: nothing is ever sent to a provider. On: only what you attach in the chat, with your question, goes to the provider you chose.").to_owned()
+        crate::modules::ai::t("off-nothing-is-ever-sent-to-a-provider-on").to_owned()
     };
     let mut intro = vec![setting(
         tr("Use the AI assistant").to_owned(),
@@ -335,20 +341,20 @@ fn list_section(state: &State) -> Element<'_, Message> {
     let mut rows: Vec<Element<'_, Message>> = Vec::new();
     if data.config.providers.is_empty() {
         rows.push(muted(
-            tr("No providers yet. Add Ollama on this computer or an OpenAI-compatible API.")
-                .to_owned(),
+            crate::modules::ai::t("no-providers-yet-add-ollama-on-this-computer").to_owned(),
         ));
     }
     let group = focus::new_group();
     for provider in &data.config.providers {
-        let allowed = crate::modules::ai::provider::check_url(&provider.url).is_ok_and(|endpoint| {
-            let port = crate::modules::ai::levels::port_of(&endpoint.base, endpoint.secure);
-            crate::rights_app::ai_provider_allowed(&endpoint.host, port)
-        });
+        let allowed =
+            crate::modules::ai::provider::check_url(&provider.url).is_ok_and(|endpoint| {
+                let port = crate::modules::ai::levels::port_of(&endpoint.base, endpoint.secure);
+                crate::rights_app::ai_provider_allowed(&endpoint.host, port)
+            });
         let badge = if !allowed {
             Some(tr("not allowed by the system policy"))
         } else {
-            (!provider.is_approved()).then(|| tr("not approved"))
+            (!provider.is_approved()).then(|| crate::modules::ai::t("not-approved"))
         };
         let hint = format!(
             "{} · {} · {}",
@@ -371,7 +377,7 @@ fn list_section(state: &State) -> Element<'_, Message> {
     }
     let full = data.config.providers.len() >= provider::MAX_PROVIDERS;
     rows.push(button_of(
-        tr("Add provider"),
+        crate::modules::ai::t("add-provider"),
         ButtonKind::Secondary,
         (!full).then(|| msg(Msg::Add)),
     ));
@@ -407,7 +413,12 @@ fn editor_section<'a>(state: &'a State, form: &'a Form) -> Element<'a, Message> 
     let mut rows: Vec<Element<'a, Message>> = vec![setting(
         tr("Name").to_owned(),
         None,
-        text_field(form, Field::Name, NAME_FIELD, tr("e.g. Ollama here")),
+        text_field(
+            form,
+            Field::Name,
+            NAME_FIELD,
+            crate::modules::ai::t("e-g-ollama-here"),
+        ),
     )];
     let kinds: Vec<(Kind, String)> = Kind::ALL
         .into_iter()
@@ -420,29 +431,25 @@ fn editor_section<'a>(state: &'a State, form: &'a Form) -> Element<'a, Message> 
     ));
     rows.push(setting(
         tr("URL").to_owned(),
-        Some(
-            tr("https:// only; plain http:// only to this computer (localhost, 127.0.0.1, ::1).")
-                .to_owned(),
-        ),
+        Some(crate::modules::ai::t("https-only-plain-http-only-to-this-computer").to_owned()),
         text_field(form, Field::Url, URL_FIELD, "https://"),
     ));
     rows.push(setting(
         tr("Model").to_owned(),
-        Some(
-            tr("Type it, or list the provider's models (the provider must be saved and approved).")
-                .to_owned(),
-        ),
+        Some(crate::modules::ai::t("type-it-or-list-the-provider-s-models-the").to_owned()),
         text_field(form, Field::Model, MODEL_FIELD, "llama3.1:8b"),
     ));
     let can_list = saved.is_some_and(|saved| saved.is_approved() && saved.url == form.url.trim());
     let mut model_row: Vec<Element<'a, Message>> = vec![button_of(
-        tr("List models"),
+        crate::modules::ai::t("list-models"),
         ButtonKind::Secondary,
         can_list.then(|| msg(Msg::ListModels)),
     )];
     match data.models.get(&form.id) {
         Some(Ok(models)) if models.is_empty() => {
-            model_row.push(muted(tr("The provider lists no models.").to_owned()));
+            model_row.push(muted(
+                crate::modules::ai::t("the-provider-lists-no-models").to_owned(),
+            ));
         }
         Some(Ok(models)) => {
             let buttons: Vec<Element<'a, Message>> = models
@@ -462,7 +469,7 @@ fn editor_section<'a>(state: &'a State, form: &'a Form) -> Element<'a, Message> 
         None => {}
     }
     rows.push(column(model_row).spacing(dim::space_xs()).into());
-    let key_input = text_input(tr("Paste the key"), form.key.as_str())
+    let key_input = text_input(crate::modules::ai::t("paste-the-key"), form.key.as_str())
         .id(KEY_FIELD)
         .secure(true)
         .on_input(|text| msg(Msg::Key(SecretText::new(text))))
@@ -473,8 +480,8 @@ fn editor_section<'a>(state: &'a State, form: &'a Form) -> Element<'a, Message> 
         .style(overlay::input_style(dim::radius_button_large()));
     rows.push(setting(
         tr("API key (optional)").to_owned(),
-        Some(fill(
-            tr("Kept in the system keyring, never in a file. Now: {state}."),
+        Some(crate::modules::ai::ta(
+            "kept-in-the-system-keyring-never-in-a-file",
             &[("state", key_text(data, &form.id))],
         )),
         focus::control(
@@ -487,8 +494,8 @@ fn editor_section<'a>(state: &'a State, form: &'a Form) -> Element<'a, Message> 
         rows.push(error_hint(error.clone()));
     }
     if let Some(saved) = saved.filter(|saved| !saved.is_approved()) {
-        rows.push(note_hint(fill(
-            tr("Not approved for {url}: nothing is sent to it until you save and approve it."),
+        rows.push(note_hint(crate::modules::ai::ta(
+            "not-approved-for-url-nothing-is-sent-to-it",
             &[("url", &saved.url)],
         )));
     }
@@ -498,18 +505,15 @@ fn editor_section<'a>(state: &'a State, form: &'a Form) -> Element<'a, Message> 
         }) => {
             let (question, confirm) = if *approve {
                 (
-                    fill(
-                        tr("Approve {url} as a target of AI requests? Your questions and what you attach go there."),
+                    crate::modules::ai::ta(
+                        "approve-url-as-a-target-of-ai-requests-your",
                         &[("url", &provider.url)],
                     ),
-                    tr("Approve and save"),
+                    crate::modules::ai::t("approve-and-save"),
                 )
             } else {
                 (
-                    fill(
-                        tr("Save the changes to “{name}”?"),
-                        &[("name", &provider.name)],
-                    ),
+                    crate::modules::ai::ta("save-the-changes-to-name", &[("name", &provider.name)]),
                     tr("Save"),
                 )
             };
@@ -521,15 +525,15 @@ fn editor_section<'a>(state: &'a State, form: &'a Form) -> Element<'a, Message> 
             .into()
         }
         Some(Ask::Delete(_)) => confirm_row(
-            tr("Delete this provider and its key?"),
+            crate::modules::ai::t("delete-this-provider-and-its-key"),
             msg(Msg::Cancel),
             tr("Delete"),
             msg(Msg::Confirm),
         ),
         Some(Ask::RemoveKey(_)) => confirm_row(
-            tr("Remove the key from the keyring?"),
+            crate::modules::ai::t("remove-the-key-from-the-keyring"),
             msg(Msg::Cancel),
-            tr("Remove key"),
+            crate::modules::ai::t("remove-key"),
             msg(Msg::Confirm),
         ),
         None => {
@@ -537,7 +541,7 @@ fn editor_section<'a>(state: &'a State, form: &'a Form) -> Element<'a, Message> 
             row![
                 button_of(tr("Save"), ButtonKind::Primary, Some(msg(Msg::Save))),
                 button_of(
-                    tr("Remove key"),
+                    crate::modules::ai::t("remove-key"),
                     ButtonKind::Secondary,
                     (has_key && !form.new).then(|| msg(Msg::RemoveKey)),
                 ),

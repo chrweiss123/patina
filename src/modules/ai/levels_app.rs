@@ -9,7 +9,6 @@ use iced::{Element, Length};
 use super::chat_app::{self, State};
 use super::levels::{Kind, Rules, Settings};
 use crate::evidence::redact::{self, Category};
-use crate::i18n::{fill, tr};
 use crate::overlay;
 use crate::session::PaneId;
 use crate::theme::dim;
@@ -146,7 +145,7 @@ impl App {
         let highest = rules.name(rules.highest());
         let mut choices = vec![Choice {
             rank: None,
-            label: tr("No own level").to_owned(),
+            label: crate::modules::ai::t("no-own-level").to_owned(),
         }];
         choices.extend(names.into_iter().enumerate().map(|(rank, label)| Choice {
             rank: Some(rank),
@@ -159,12 +158,11 @@ impl App {
             .and_then(|level| rules.rank(level));
         let selected = choices.iter().find(|choice| choice.rank == own).cloned();
         let counts = match self.ai_pane_rank(&rules, pane) {
-            Some(rank) => fill(
-                tr("This pane counts as “{level}”."),
-                &[("level", &rules.name(rank))],
-            ),
-            None => fill(
-                tr("This pane is unclassified and counts as “{level}”."),
+            Some(rank) => {
+                crate::modules::ai::ta("this-pane-counts-as-level", &[("level", &rules.name(rank))])
+            }
+            None => crate::modules::ai::ta(
+                "this-pane-is-unclassified-and-counts-as-level",
                 &[("level", &highest)],
             ),
         };
@@ -178,7 +176,7 @@ impl App {
         .width(Length::Fill);
         Some(
             column![
-                overlay::hint(tr("AI level for this pane")),
+                overlay::hint(crate::modules::ai::t("ai-level-for-this-pane")),
                 list,
                 overlay::hint(counts)
             ]
@@ -219,8 +217,8 @@ impl App {
             return;
         };
         if let Err(error) = super::levels::save(&path, &self.ai.levels) {
-            self.ai.notice = Some(fill(
-                tr("The classification levels could not be saved: {error}"),
+            self.ai.notice = Some(crate::modules::ai::ta(
+                "the-classification-levels-could-not-be-saved",
                 &[("error", &error.to_string())],
             ));
         }

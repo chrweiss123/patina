@@ -1109,7 +1109,9 @@ fn open_panel(app: &mut App, panel: Panel, variant: usize) -> Option<()> {
             let _ = app.toggle_sidebar(panel);
         }
         (Panel::Agent, 1) => {
-            use crate::modules::ai::agent::{folder, readonly, Output, Phase, Proposal, ProposalState};
+            use crate::modules::ai::agent::{
+                folder, readonly, Output, Phase, Proposal, ProposalState,
+            };
             use crate::modules::ai::agent::{ReplyState, Run, Step, Target};
             let _ = app.toggle_sidebar(panel);
             let dir = crate::test_dir::TempDir::new();

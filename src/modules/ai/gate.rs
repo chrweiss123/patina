@@ -16,7 +16,6 @@
 use super::client::{ChatMessage, Role};
 use super::levels::Rules;
 use super::provider::{check_url, is_loopback, Config, Endpoint, Kind, Provider, UrlError};
-use crate::i18n::{fill, tr};
 
 /// What a request is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,30 +161,33 @@ pub enum Refused {
 impl Refused {
     pub fn message(&self) -> String {
         match self {
-            Refused::Policy => tr("The system policy does not allow the AI assistant.").to_owned(),
+            Refused::Policy => {
+                crate::modules::ai::t("the-system-policy-does-not-allow-the-ai").to_owned()
+            }
             Refused::AgentPolicy => {
-                tr("The system policy does not allow the AI agent mode.").to_owned()
+                crate::modules::ai::t("the-system-policy-does-not-allow-the-ai-agent").to_owned()
             }
             Refused::Off => {
-                tr("The AI assistant is switched off (Settings → AI assistant).").to_owned()
+                crate::modules::ai::t("the-ai-assistant-is-switched-off-settings-ai").to_owned()
             }
             Refused::UnknownProvider => {
-                tr("This AI provider is no longer in the settings.").to_owned()
+                crate::modules::ai::t("this-ai-provider-is-no-longer-in-the-settings").to_owned()
             }
             Refused::NotApproved => {
-                tr("This AI provider is not approved; approve it in Settings → AI assistant.")
-                    .to_owned()
+                crate::modules::ai::t("this-ai-provider-is-not-approved-approve-it").to_owned()
             }
-            Refused::Url(error) => fill(tr("Not sent: {reason}"), &[("reason", error.message())]),
+            Refused::Url(error) => {
+                crate::modules::ai::ta("not-sent-reason", &[("reason", error.message())])
+            }
             Refused::ProviderNotAllowed => {
-                tr("The system policy does not allow this AI provider.").to_owned()
+                crate::modules::ai::t("the-system-policy-does-not-allow-this-ai").to_owned()
             }
-            Refused::Level { data, provider } => fill(
-                tr("Not sent: the data is classified “{data}”, this provider may only get data up to “{provider}”."),
+            Refused::Level { data, provider } => crate::modules::ai::ta(
+                "not-sent-the-data-is-classified-data-this",
                 &[("data", data), ("provider", provider)],
             ),
             Refused::NotLocal => {
-                tr("The semantic search only uses an Ollama server on this computer.").to_owned()
+                crate::modules::ai::t("the-semantic-search-only-uses-an-ollama").to_owned()
             }
         }
     }

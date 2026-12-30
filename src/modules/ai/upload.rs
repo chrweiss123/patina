@@ -21,7 +21,6 @@ use serde_json::{json, Value};
 
 use super::provider::{self, Endpoint, UrlError};
 use crate::config::{parse_line, Line, Value as TomlValue};
-use crate::i18n::{fill, tr};
 use crate::plugin::secret::{SecretError, SecretStore, Token};
 use crate::updater::Timeouts;
 
@@ -127,7 +126,7 @@ pub fn token(store: &dyn SecretStore, url: &str) -> Result<Option<Token>, Secret
         SLOT,
         KEY_ATTR,
         url,
-        tr("The wiki token was saved for another address; enter it again in the wiki settings."),
+        crate::modules::ai::t("the-wiki-token-was-saved-for-another-address"),
     )
 }
 
@@ -178,11 +177,13 @@ pub enum NotReady {
 impl NotReady {
     pub fn message(&self) -> String {
         match self {
-            NotReady::None => tr("No wiki is set up for uploads.").to_owned(),
+            NotReady::None => crate::modules::ai::t("no-wiki-is-set-up-for-uploads").to_owned(),
             NotReady::NotApproved => {
-                tr("The wiki's address is not approved; save it again to approve it.").to_owned()
+                crate::modules::ai::t("the-wiki-s-address-is-not-approved-save-it").to_owned()
             }
-            NotReady::Url(error) => fill(tr("Not sent: {reason}"), &[("reason", error.message())]),
+            NotReady::Url(error) => {
+                crate::modules::ai::ta("not-sent-reason", &[("reason", error.message())])
+            }
         }
     }
 }
@@ -230,8 +231,11 @@ pub fn send(ready: &Ready, token: &Token, title: &str, markdown: &str) -> Result
         return Ok(format!("{}/books/{book}/page/{page}", ready.endpoint.base));
     }
     match value.get("id").and_then(Value::as_u64) {
-        Some(id) => Ok(fill(tr("page {id}"), &[("id", &id.to_string())])),
-        None => Ok(tr("a new page").to_owned()),
+        Some(id) => Ok(crate::modules::ai::ta(
+            "page-id",
+            &[("id", &id.to_string())],
+        )),
+        None => Ok(crate::modules::ai::t("a-new-page").to_owned()),
     }
 }
 
@@ -265,8 +269,8 @@ pub(super) fn post_json(
         request = request.header(*name, *value);
     }
     let mut response = request.send(body.as_bytes()).map_err(|error| {
-        fill(
-            tr("The wiki could not be reached: {error}"),
+        crate::modules::ai::ta(
+            "the-wiki-could-not-be-reached-error",
             &[("error", &shown(&error.to_string(), token))],
         )
     })?;
@@ -287,13 +291,13 @@ pub(super) fn post_json(
         .map(|text| shown(&text, token))
         .unwrap_or_default();
     Err(if text.is_empty() {
-        fill(
-            tr("The wiki answered with error {status}."),
+        crate::modules::ai::ta(
+            "the-wiki-answered-with-error-status",
             &[("status", &status.to_string())],
         )
     } else {
-        fill(
-            tr("The wiki answered with error {status}: {text}"),
+        crate::modules::ai::ta(
+            "the-wiki-answered-with-error-status-text",
             &[("status", &status.to_string()), ("text", &text)],
         )
     })

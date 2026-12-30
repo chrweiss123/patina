@@ -200,7 +200,10 @@ fn row_ai() {
     // `agent_forbid = ["autonomous"]`
     rights("deny = [\"ai.agent.autonomous\"]");
     assert!(ai_agent_allowed());
-    assert_eq!(agent_forbidden(), [crate::modules::ai::rights::Rights::Autonomous]);
+    assert_eq!(
+        agent_forbidden(),
+        [crate::modules::ai::rights::Rights::Autonomous]
+    );
     // `agent_forbid = ["read"]` forbids the agent.
     rights("deny = [\"ai.agent.read\"]");
     assert!(!ai_agent_allowed());

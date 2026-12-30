@@ -9,8 +9,8 @@ use std::collections::HashSet;
 use iced::widget::row;
 use iced::Element;
 
-use crate::modules::ai::provider::{is_loopback, Kind, Provider};
 use crate::i18n::tr;
+use crate::modules::ai::provider::{is_loopback, Kind, Provider};
 use crate::modules::ai::settings::PageData;
 use crate::settings_pages::{button_of, confirm_row, muted, section, setting, switch};
 use crate::settings_ui::{Change, Message as UiMessage};
@@ -23,7 +23,8 @@ const MAX_MODEL_BUTTONS: usize = 12;
 pub fn may_embed(provider: &Provider) -> bool {
     provider.is_approved()
         && provider.kind == Kind::Ollama
-        && crate::modules::ai::provider::check_url(&provider.url).is_ok_and(|end| is_loopback(&end.host))
+        && crate::modules::ai::provider::check_url(&provider.url)
+            .is_ok_and(|end| is_loopback(&end.host))
 }
 
 /// The section's messages.

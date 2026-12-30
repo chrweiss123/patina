@@ -22,7 +22,6 @@ use serde_json::{json, Value};
 use super::provider::{self, Endpoint};
 use super::upload::{self, NotReady};
 use crate::config::{parse_line, Line, Value as TomlValue};
-use crate::i18n::{fill, tr};
 use crate::plugin::secret::{SecretError, SecretStore, Token};
 
 /// The file of the target, next to the config file.
@@ -137,7 +136,7 @@ pub fn token(store: &dyn SecretStore, url: &str) -> Result<Option<Token>, Secret
         SLOT,
         KEY_ATTR,
         url,
-        tr("The Confluence token was saved for another address; enter it again in the Confluence settings."),
+        crate::modules::ai::t("the-confluence-token-was-saved-for-another"),
     )
 }
 
@@ -260,9 +259,9 @@ pub fn send(ready: &Ready, token: &Token, title: &str, storage: &str) -> Result<
     }
     match value.get("id").and_then(Value::as_str) {
         Some(id) if !id.is_empty() && id.len() <= 20 && id.bytes().all(|b| b.is_ascii_digit()) => {
-            Ok(fill(tr("page {id}"), &[("id", id)]))
+            Ok(crate::modules::ai::ta("page-id", &[("id", id)]))
         }
-        _ => Ok(tr("a new page").to_owned()),
+        _ => Ok(crate::modules::ai::t("a-new-page").to_owned()),
     }
 }
 

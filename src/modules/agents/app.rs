@@ -683,7 +683,9 @@ mod tests {
         assert!(app.focused().session.take_sent().is_empty());
         assert_eq!(
             toast(&app).as_deref(),
-            Some(crate::modules::agents::t("the-shell-is-in-another-folder-now-nothing"))
+            Some(crate::modules::agents::t(
+                "the-shell-is-in-another-folder-now-nothing"
+            ))
         );
         assert!(app.focused().agent.resume.is_none());
         // An unknown folder counts as another one.

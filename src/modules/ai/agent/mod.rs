@@ -186,8 +186,8 @@ impl std::fmt::Display for Reach {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use crate::i18n::tr;
         f.write_str(match self {
-            Reach::One => tr("This pane"),
-            Reach::Several => tr("Chosen panes"),
+            Reach::One => crate::modules::ai::t("this-pane"),
+            Reach::Several => crate::modules::ai::t("chosen-panes"),
             Reach::All => tr("All panes"),
         })
     }
@@ -271,17 +271,17 @@ impl Run {
                 Some(Step::Reply {
                     state: ReplyState::Streaming,
                     text,
-                }) if !text.is_empty() => tr("The model answers"),
+                }) if !text.is_empty() => crate::modules::ai::t("the-model-answers"),
                 Some(Step::Reply {
                     state: ReplyState::Streaming,
                     ..
-                }) => tr("Waiting for the model"),
-                _ => tr("Reading files"),
+                }) => crate::modules::ai::t("waiting-for-the-model"),
+                _ => crate::modules::ai::t("reading-files"),
             },
             Phase::Idle
                 if proposals().any(|p| p.state == (ProposalState::Ran { output: None })) =>
             {
-                tr("A command runs")
+                crate::modules::ai::t("a-command-runs")
             }
             Phase::Idle
                 if proposals().any(|p| {
@@ -289,9 +289,9 @@ impl Run {
                         && matches!(p.state, ProposalState::Open | ProposalState::Asked)
                 }) =>
             {
-                tr("Waiting for you")
+                crate::modules::ai::t("waiting-for-you")
             }
-            Phase::Idle => tr("Ready"),
+            Phase::Idle => crate::modules::ai::t("ready"),
         }
     }
 }

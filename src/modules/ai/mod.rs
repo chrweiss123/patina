@@ -83,6 +83,21 @@ use crate::plugin::secret::{SecretError, SecretStore, TokenState};
 /// The module's id, owner of its commands.
 pub(crate) const ID: &str = "ai";
 
+/// A text of the module (`locales/<language>.ftl`) in the shown language.
+pub(crate) fn t(id: &'static str) -> &'static str {
+    crate::modules::mt(ID, id)
+}
+
+/// A text of the module with `{ $name }` arguments.
+pub(crate) fn ta(id: &str, args: &[(&str, &str)]) -> String {
+    crate::modules::mta(ID, id, args)
+}
+
+/// A text of the module that depends on a count (`{ $count }`, with the plural forms).
+pub(crate) fn tn(id: &str, count: usize) -> String {
+    crate::modules::mtn(ID, id, count)
+}
+
 /// The assistant's state that belongs to the whole program (the chats belong to the windows,
 /// see [`chat_app::State`]).
 pub struct Ai {
@@ -210,16 +225,17 @@ impl Ai {
 
     /// Why the assistant cannot be used now (not allowed, off, or no provider approved).
     pub fn not_ready(&self) -> Option<&'static str> {
-        use crate::i18n::tr;
         if !crate::rights_app::ai_allowed() {
-            Some(tr("The system policy does not allow the AI assistant."))
+            Some(crate::modules::ai::t(
+                "the-system-policy-does-not-allow-the-ai",
+            ))
         } else if !self.config.enabled {
-            Some(tr(
-                "The AI assistant is off. Switch it on and approve a provider in the settings.",
+            Some(crate::modules::ai::t(
+                "the-ai-assistant-is-off-switch-it-on-and",
             ))
         } else if self.config.approved().next().is_none() {
-            Some(tr(
-                "No approved AI provider: add one in Settings → AI assistant.",
+            Some(crate::modules::ai::t(
+                "no-approved-ai-provider-add-one-in-settings",
             ))
         } else {
             None

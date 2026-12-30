@@ -43,7 +43,9 @@ fn contributes() -> Contributions {
             command(ID, "ai.docs", "ai.chat", "", false),
             command(ID, "ai.agent", "ai.agent.suggest", "", false),
         ],
-        bindings: binding("ai.toggle", "ctrl+shift+alt+a").into_iter().collect(),
+        bindings: binding("ai.toggle", "ctrl+shift+alt+a")
+            .into_iter()
+            .collect(),
         ..Contributions::default()
     }
 }

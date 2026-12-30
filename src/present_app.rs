@@ -593,7 +593,10 @@ mod tests {
             ("case_app.rs", include_str!("case_app.rs")),
             ("watch_app.rs", include_str!("watch_app.rs")),
             ("runbooks_app.rs", include_str!("runbooks_app.rs")),
-            ("modules/ai/chat_app.rs", include_str!("modules/ai/chat_app.rs")),
+            (
+                "modules/ai/chat_app.rs",
+                include_str!("modules/ai/chat_app.rs"),
+            ),
             (
                 "modules/ai/docs_app.rs",
                 include_str!("modules/ai/docs_app.rs"),

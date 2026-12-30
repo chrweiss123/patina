@@ -24,7 +24,7 @@
 //!
 //! Plain Rust: no state, no I/O.
 
-use crate::i18n::{fill, tr};
+use crate::i18n::tr;
 
 /// The programs that may run (each still passes [`check_program`]).
 const PROGRAMS: [&str; 30] = [
@@ -123,59 +123,63 @@ impl Refusal {
     pub fn message(&self) -> String {
         match self {
             Refusal::Empty => tr("The command is empty.").to_owned(),
-            Refusal::TooLong => tr("The command is too long to be checked.").to_owned(),
+            Refusal::TooLong => {
+                crate::modules::ai::t("the-command-is-too-long-to-be-checked").to_owned()
+            }
             Refusal::SeveralLines => {
-                tr("The command has several lines; only one line can be checked.").to_owned()
+                crate::modules::ai::t("the-command-has-several-lines-only-one-line").to_owned()
             }
-            Refusal::Hidden => tr("The command holds hidden or control characters.").to_owned(),
-            Refusal::UnclosedQuote => tr("The command has an unclosed quote.").to_owned(),
+            Refusal::Hidden => {
+                crate::modules::ai::t("the-command-holds-hidden-or-control-characters").to_owned()
+            }
+            Refusal::UnclosedQuote => {
+                crate::modules::ai::t("the-command-has-an-unclosed-quote").to_owned()
+            }
             Refusal::Redirection => {
-                tr("Redirections (< and >) are not allowed: they can write files.").to_owned()
+                crate::modules::ai::t("redirections-and-are-not-allowed-they-can").to_owned()
             }
-            Refusal::Expansion => tr(
-                "Command substitution, variables and history expansion ($, `, !) are not allowed.",
-            )
-            .to_owned(),
+            Refusal::Expansion => {
+                crate::modules::ai::t("command-substitution-variables-and-history").to_owned()
+            }
             Refusal::Grouping => {
-                tr("Background jobs, subshells and groups (&, parentheses, braces) are not allowed.")
-                    .to_owned()
+                crate::modules::ai::t("background-jobs-subshells-and-groups").to_owned()
             }
-            Refusal::Backslash => tr("Backslashes are not allowed.").to_owned(),
-            Refusal::Comment => tr("Comments (#) are not allowed.").to_owned(),
-            Refusal::Caret => tr(
-                "A word that starts with ^ is not allowed: some shells (fish) read it as a redirection.",
-            )
-            .to_owned(),
+            Refusal::Backslash => crate::modules::ai::t("backslashes-are-not-allowed").to_owned(),
+            Refusal::Comment => crate::modules::ai::t("comments-are-not-allowed").to_owned(),
+            Refusal::Caret => {
+                crate::modules::ai::t("a-word-that-starts-with-is-not-allowed-some").to_owned()
+            }
             Refusal::Assignment => {
-                tr("Setting variables before a command is not allowed.").to_owned()
+                crate::modules::ai::t("setting-variables-before-a-command-is-not").to_owned()
             }
-            Refusal::Path(program) => fill(
-                tr("“{program}” is a path; only the bare names of read-only programs are allowed."),
+            Refusal::Path(program) => crate::modules::ai::ta(
+                "program-is-a-path-only-the-bare-names-of-read",
                 &[("program", program)],
             ),
-            Refusal::Sudo => tr("Commands with sudo, su or doas never run.").to_owned(),
-            Refusal::NotListed(program) => fill(
-                tr("“{program}” is not on the list of read-only programs."),
+            Refusal::Sudo => {
+                crate::modules::ai::t("commands-with-sudo-su-or-doas-never-run").to_owned()
+            }
+            Refusal::NotListed(program) => crate::modules::ai::ta(
+                "program-is-not-on-the-list-of-read-only",
                 &[("program", program)],
             ),
-            Refusal::Option { program, option } => fill(
-                tr("“{option}” is not allowed for {program}: it may change something."),
+            Refusal::Option { program, option } => crate::modules::ai::ta(
+                "option-is-not-allowed-for-program-it-may",
                 &[("option", option), ("program", program)],
             ),
-            Refusal::NoPager(program) => fill(
-                tr("{program} needs --no-pager (a pager can run commands)."),
+            Refusal::NoPager(program) => crate::modules::ai::ta(
+                "program-needs-no-pager-a-pager-can-run",
                 &[("program", program)],
             ),
-            Refusal::Systemctl => tr(
-                "systemctl only with status, is-active, is-enabled, is-failed, list-units, list-unit-files, list-timers or show.",
-            )
-            .to_owned(),
-            Refusal::Ip => tr("ip only to show addresses, routes, rules, links and neighbours.")
-                .to_owned(),
-            Refusal::Device => tr(
-                "Paths that may lead to a device (/dev) are not allowed: opening some devices changes the system.",
-            )
-            .to_owned(),
+            Refusal::Systemctl => {
+                crate::modules::ai::t("systemctl-only-with-status-is-active-is").to_owned()
+            }
+            Refusal::Ip => {
+                crate::modules::ai::t("ip-only-to-show-addresses-routes-rules-links").to_owned()
+            }
+            Refusal::Device => {
+                crate::modules::ai::t("paths-that-may-lead-to-a-device-dev-are-not").to_owned()
+            }
         }
     }
 }

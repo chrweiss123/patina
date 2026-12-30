@@ -136,7 +136,7 @@ impl App {
                 }
                 state.gen += 1;
                 state.stage = Stage::Choose;
-                state.set_note(tr("Cancelled."), false);
+                state.set_note(crate::modules::ai::t("cancelled"), false);
             }
             Msg::Ai { gen, event } => self.docs_event(gen, event),
             Msg::Back => {
@@ -165,13 +165,13 @@ impl App {
             }
             Msg::Copy => {
                 let text = state.text();
-                state.set_note(tr("Copied."), false);
+                state.set_note(crate::modules::ai::t("copied"), false);
                 return self.copy_to_clipboard(text);
             }
             Msg::Upload => match upload::check(state.target.as_ref()) {
                 Ok(ready) => {
                     let fallback = if state.title.trim().is_empty() {
-                        tr("Documentation").to_owned()
+                        crate::modules::ai::t("documentation").to_owned()
                     } else {
                         state.title.trim().to_owned()
                     };
@@ -225,7 +225,7 @@ impl App {
                 state.uploading = false;
                 match result {
                     Ok(page) => state.set_note(
-                        fill(tr("Uploaded to the wiki: {page}"), &[("page", &page)]),
+                        crate::modules::ai::ta("uploaded-to-the-wiki-page", &[("page", &page)]),
                         false,
                     ),
                     Err(error) => state.set_note(error, true),
@@ -266,21 +266,24 @@ impl App {
         }
         let Some(provider) = provider else {
             state.set_note(
-                tr("No approved AI provider: add one in Settings → AI assistant."),
+                crate::modules::ai::t("no-approved-ai-provider-add-one-in-settings"),
                 true,
             );
             return Task::none();
         };
         if provider.model.is_empty() {
             state.set_note(
-                tr("Choose a model for this provider in Settings → AI assistant."),
+                crate::modules::ai::t("choose-a-model-for-this-provider-in-settings"),
                 true,
             );
             return Task::none();
         }
         let messages = docs::messages(state.kind, &state.title, &state.entries);
         if context::size(&messages) > context::MAX_REQUEST_BYTES {
-            state.set_note(tr("Too much is ticked; untick some blocks."), true);
+            state.set_note(
+                crate::modules::ai::t("too-much-is-ticked-untick-some-blocks"),
+                true,
+            );
             return Task::none();
         }
         let gen = state.gen + 1;
@@ -338,7 +341,10 @@ impl App {
                         state.set_result(&docs::unwrap_fence(&text));
                         state.note = None;
                         if cut {
-                            state.set_note(tr("The answer was too long and is cut off."), true);
+                            state.set_note(
+                                crate::modules::ai::t("the-answer-was-too-long-and-is-cut-off"),
+                                true,
+                            );
                         }
                     }
                     Ok(Answer::Models(_) | Answer::Embeddings(_)) => {
@@ -364,13 +370,16 @@ impl App {
         state.recheck();
         if !state.problems.is_empty() {
             state.set_note(
-                tr("Patina would leave out parts of this runbook; fix the problems first."),
+                crate::modules::ai::t("patina-would-leave-out-parts-of-this-runbook"),
                 true,
             );
             return;
         }
         let Some(folder) = folder else {
-            state.set_note(tr("There is no config folder to keep runbooks in."), true);
+            state.set_note(
+                crate::modules::ai::t("there-is-no-config-folder-to-keep-runbooks-in"),
+                true,
+            );
             return;
         };
         match docs::runbook_path(&folder, &state.name) {
@@ -423,8 +432,8 @@ impl App {
                 self.ai_job(Box::new(move |emit| {
                     let result = match upload::token(store.as_ref(), ready.base()) {
                         Ok(Some(token)) => upload::send(&ready, &token, &title, &markdown),
-                        Ok(None) => Err(tr(
-                            "No token is saved for the wiki; enter it in the wiki settings.",
+                        Ok(None) => Err(crate::modules::ai::t(
+                            "no-token-is-saved-for-the-wiki-enter-it-in",
                         )
                         .to_owned()),
                         Err(error) => Err(error.message()),
@@ -441,7 +450,10 @@ impl App {
                 };
                 // The book field may have changed while the question was open.
                 let Some(book_id) = setup.book.parse::<u64>().ok().filter(|id| *id > 0) else {
-                    state.set_note(tr("Type the id of the book the pages go to."), true);
+                    state.set_note(
+                        crate::modules::ai::t("type-the-id-of-the-book-the-pages-go-to"),
+                        true,
+                    );
                     return Task::none();
                 };
                 state.setup = None;
@@ -452,15 +464,15 @@ impl App {
                 };
                 let Some(path) = target_path else {
                     state.set_note(
-                        tr("There is no config folder to keep the wiki settings in."),
+                        crate::modules::ai::t("there-is-no-config-folder-to-keep-the-wiki"),
                         true,
                     );
                     return Task::none();
                 };
                 if let Err(error) = upload::save(&path, &target) {
                     state.set_note(
-                        fill(
-                            tr("The wiki settings could not be saved: {error}"),
+                        crate::modules::ai::ta(
+                            "the-wiki-settings-could-not-be-saved-error",
                             &[("error", &error.to_string())],
                         ),
                         true,
@@ -473,7 +485,10 @@ impl App {
                     .is_some_and(|old| old.url != target.url);
                 let url = target.url.clone();
                 state.target = Some(target);
-                state.set_note(tr("The wiki is set up for uploads."), false);
+                state.set_note(
+                    crate::modules::ai::t("the-wiki-is-set-up-for-uploads"),
+                    false,
+                );
                 let token = upload::make_token(&setup.token_id, setup.secret.as_str());
                 if token.is_none() && !moved {
                     return Task::none();
@@ -499,19 +514,22 @@ impl App {
         let url = setup.url.trim().to_owned();
         if let Err(error) = provider::check_url(&url) {
             state.set_note(
-                fill(tr("Not sent: {reason}"), &[("reason", error.message())]),
+                crate::modules::ai::ta("not-sent-reason", &[("reason", error.message())]),
                 true,
             );
             return;
         }
         if setup.book.parse::<u64>().map_or(true, |id| id == 0) {
-            state.set_note(tr("Type the id of the book the pages go to."), true);
+            state.set_note(
+                crate::modules::ai::t("type-the-id-of-the-book-the-pages-go-to"),
+                true,
+            );
             return;
         }
         let typed = !setup.token_id.trim().is_empty() || !setup.secret.as_str().trim().is_empty();
         if typed && upload::make_token(&setup.token_id, setup.secret.as_str()).is_none() {
             state.set_note(
-                tr("Type both the token id and the token secret (no spaces)."),
+                crate::modules::ai::t("type-both-the-token-id-and-the-token-secret"),
                 true,
             );
             return;
@@ -537,7 +555,7 @@ impl App {
         state.target = None;
         state.setup = None;
         state.ask = None;
-        state.set_note(tr("Wiki upload removed."), false);
+        state.set_note(crate::modules::ai::t("wiki-upload-removed"), false);
         self.docs_token_job(|store| keys::forgotten(upload::delete_token(store)))
     }
 

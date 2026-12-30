@@ -25,7 +25,6 @@
 use std::path::{Path, PathBuf};
 
 use crate::config::{parse_line, quote, Line, Value};
-use crate::i18n::{fill, tr};
 
 /// The file beside `config.toml`.
 pub const FILE_NAME: &str = "ai.toml";
@@ -68,7 +67,7 @@ impl Kind {
     pub fn label(self) -> &'static str {
         match self {
             Kind::Ollama => "Ollama",
-            Kind::OpenAi => tr("OpenAI-compatible"),
+            Kind::OpenAi => crate::modules::ai::t("openai-compatible"),
         }
     }
 
@@ -193,14 +192,18 @@ pub enum UrlError {
 impl UrlError {
     pub fn message(self) -> &'static str {
         match self {
-            UrlError::Empty => tr("Enter the URL of the provider."),
-            UrlError::TooLong => tr("The URL is too long."),
-            UrlError::Scheme => tr("The URL must start with https:// (or http:// for this computer)."),
-            UrlError::UserInfo => tr("A user name or password does not belong in the URL."),
-            UrlError::Host => tr("The URL has no valid host name."),
-            UrlError::Port => tr("The URL has an invalid port."),
-            UrlError::Path => tr("The URL may only have a path: no ?, #, spaces or control characters."),
-            UrlError::PlainHttp => tr("Plain http:// is only allowed to this computer (localhost, 127.0.0.1, ::1); use https://."),
+            UrlError::Empty => crate::modules::ai::t("enter-the-url-of-the-provider"),
+            UrlError::TooLong => crate::modules::ai::t("the-url-is-too-long"),
+            UrlError::Scheme => crate::modules::ai::t("the-url-must-start-with-https-or-http-for"),
+            UrlError::UserInfo => {
+                crate::modules::ai::t("a-user-name-or-password-does-not-belong-in")
+            }
+            UrlError::Host => crate::modules::ai::t("the-url-has-no-valid-host-name"),
+            UrlError::Port => crate::modules::ai::t("the-url-has-an-invalid-port"),
+            UrlError::Path => crate::modules::ai::t("the-url-may-only-have-a-path-no-spaces-or"),
+            UrlError::PlainHttp => {
+                crate::modules::ai::t("plain-http-is-only-allowed-to-this-computer")
+            }
         }
     }
 }
@@ -303,15 +306,18 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
         };
         let line = draft.line.to_string();
         let problem = |notices: &mut Vec<String>, what: &str| {
-            notices.push(fill(
-                tr("ai.toml, line {line}: the provider is left out ({what})."),
+            notices.push(crate::modules::ai::ta(
+                "ai-toml-line-line-the-provider-is-left-out",
                 &[("line", &line), ("what", what)],
             ));
         };
         let (Some(id), Some(name), Some(kind), Some(url)) =
             (draft.id, draft.name, draft.kind, draft.url)
         else {
-            problem(notices, tr("id, name, kind and url are needed"));
+            problem(
+                notices,
+                crate::modules::ai::t("id-name-kind-and-url-are-needed"),
+            );
             return;
         };
         let id_ok = !id.is_empty()
@@ -320,11 +326,11 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
         if !id_ok || config.provider(&id).is_some() {
-            problem(notices, tr("its id is invalid or taken"));
+            problem(notices, crate::modules::ai::t("its-id-is-invalid-or-taken"));
             return;
         }
         if config.providers.len() >= MAX_PROVIDERS {
-            problem(notices, tr("too many providers"));
+            problem(notices, crate::modules::ai::t("too-many-providers"));
             return;
         }
         let model = if draft.model.is_empty() || valid_model(&draft.model) {
@@ -370,13 +376,13 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
                         _ => {}
                     }
                 }
-                _ => notices.push(fill(
-                    tr("ai.toml, line {line}: not understood, ignored."),
+                _ => notices.push(crate::modules::ai::ta(
+                    "ai-toml-line-line-not-understood-ignored",
                     &[("line", &number.to_string())],
                 )),
             },
-            _ => notices.push(fill(
-                tr("ai.toml, line {line}: not understood, ignored."),
+            _ => notices.push(crate::modules::ai::ta(
+                "ai-toml-line-line-not-understood-ignored",
                 &[("line", &number.to_string())],
             )),
         }
@@ -412,7 +418,7 @@ pub fn load(path: &Path) -> (Config, Vec<String>) {
     match crate::config::read_capped_to(path, MAX_FILE) {
         Ok(bytes) if bytes.len() as u64 > MAX_FILE => (
             Config::default(),
-            vec![tr("ai.toml is too large; the AI assistant stays off.").to_owned()],
+            vec![crate::modules::ai::t("ai-toml-is-too-large-the-ai-assistant-stays").to_owned()],
         ),
         Ok(bytes) => parse(&String::from_utf8_lossy(&bytes)),
         // A missing folder (or a file in its place) is reported by the main settings already.
@@ -426,8 +432,8 @@ pub fn load(path: &Path) -> (Config, Vec<String>) {
         }
         Err(error) => (
             Config::default(),
-            vec![fill(
-                tr("ai.toml could not be read ({error}); the AI assistant stays off."),
+            vec![crate::modules::ai::ta(
+                "ai-toml-could-not-be-read-error-the-ai",
                 &[("error", &error.to_string())],
             )],
         ),

@@ -51,7 +51,6 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{parse_line, quote, scan_array, Line, Value};
 use crate::evidence::redact::{self, Category};
-use crate::i18n::{fill, tr};
 use crate::policy::AiPolicy;
 
 /// The file beside `config.toml`.
@@ -358,15 +357,15 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
             _ => false,
         };
         if !kept {
-            notices.push(fill(
-                tr("ai-levels.toml, line {line}: the entry is left out."),
+            notices.push(crate::modules::ai::ta(
+                "ai-levels-toml-line-line-the-entry-is-left-out",
                 &[("line", &line.to_string())],
             ));
         }
     };
     let not_understood = |notices: &mut Vec<String>, number: usize| {
-        notices.push(fill(
-            tr("ai-levels.toml, line {line}: not understood, ignored."),
+        notices.push(crate::modules::ai::ta(
+            "ai-levels-toml-line-line-not-understood",
             &[("line", &number.to_string())],
         ));
     };
@@ -404,8 +403,8 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
                 (None, "redact", Value::Bool(on)) => settings.redact = on,
                 (None, "names", Value::Array(names)) => match clean_names(&names) {
                     Some(names) => settings.names = names,
-                    None => notices.push(fill(
-                        tr("ai-levels.toml, line {line}: the level names are not usable; the usual ones count."),
+                    None => notices.push(crate::modules::ai::ta(
+                        "ai-levels-toml-line-line-the-level-names-are",
                         &[("line", &number.to_string())],
                     )),
                 },
@@ -477,7 +476,7 @@ pub fn load(path: &Path) -> (Settings, Vec<String>) {
     match crate::config::read_capped_to(path, MAX_FILE) {
         Ok(bytes) if bytes.len() as u64 > MAX_FILE => (
             Settings::default(),
-            vec![tr("ai-levels.toml is too large and was not read.").to_owned()],
+            vec![crate::modules::ai::t("ai-levels-toml-is-too-large-and-was-not-read").to_owned()],
         ),
         Ok(bytes) => parse(&String::from_utf8_lossy(&bytes)),
         Err(error)
@@ -490,8 +489,8 @@ pub fn load(path: &Path) -> (Settings, Vec<String>) {
         }
         Err(error) => (
             Settings::default(),
-            vec![fill(
-                tr("ai-levels.toml could not be read: {error}"),
+            vec![crate::modules::ai::ta(
+                "ai-levels-toml-could-not-be-read-error",
                 &[("error", &error.to_string())],
             )],
         ),

@@ -29,13 +29,13 @@ use super::gate::{self, Refused};
 use super::log;
 use super::provider::Provider;
 use super::{extract, keys};
-use crate::i18n::{count_text, fill, tr};
+use crate::i18n::tr;
 use crate::icons::Glyph;
 use crate::menu::BlockRef;
+use crate::modules::ai::settings::{PageData, Request as PageRequest};
 use crate::overlay;
 use crate::plugin::secret::{SecretError, SecretStore, Token, TokenState};
 use crate::session::PaneId;
-use crate::modules::ai::settings::{PageData, Request as PageRequest};
 use crate::sidebar::{self, Content};
 use crate::theme::{self, dim, ButtonKind, PillKind};
 use crate::{fonts, App, Message, Win};
@@ -386,23 +386,23 @@ impl App {
     /// The text of the indicator of an AI active pane.
     pub(crate) fn ai_indicator_text(&self, pane: PaneId) -> Option<String> {
         if let Some(left) = self.ai_autonomous_left(pane) {
-            return Some(fill(
-                tr("AI autonomous • {minutes} min left"),
+            return Some(crate::modules::ai::ta(
+                "ai-autonomous-minutes-min-left",
                 &[("minutes", &left.as_secs().div_ceil(60).to_string())],
             ));
         }
         let label = self.ai_active(pane)?;
         if let Some(level) = self.ai_indicator_level(pane) {
-            return Some(fill(
-                tr("AI mode • {level}"),
+            return Some(crate::modules::ai::ta(
+                "ai-mode-level",
                 &[("level", &self.present_text(level))],
             ));
         }
         Some(if label.is_empty() {
-            tr("AI mode").to_owned()
+            crate::modules::ai::t("ai-mode").to_owned()
         } else {
-            fill(
-                tr("AI mode • {provider}"),
+            crate::modules::ai::ta(
+                "ai-mode-provider",
                 &[("provider", &self.present_text(label))],
             )
         })
@@ -476,8 +476,8 @@ impl App {
         state.notice = match attachment {
             None => Some(missing.to_owned()),
             Some(attachment) => (!state.chat.attach(attachment)).then(|| {
-                fill(
-                    tr("At most {count} attachments at a time."),
+                crate::modules::ai::ta(
+                    "at-most-count-attachments-at-a-time",
                     &[("count", &context::MAX_ATTACHMENTS.to_string())],
                 )
             }),
@@ -487,7 +487,7 @@ impl App {
     fn ai_attach_block(&mut self, target: BlockRef) {
         self.ai_attach(
             target.pane,
-            tr("This pane has no finished command block."),
+            crate::modules::ai::t("this-pane-has-no-finished-command-block"),
             |pane| {
                 let command = pane.session.block_command(target.block).unwrap_or_default();
                 let output = pane
@@ -502,10 +502,14 @@ impl App {
 
     fn ai_attach_selection(&mut self, id: PaneId) {
         let strip = self.strip_prompts();
-        self.ai_attach(id, tr("Nothing is selected in this pane."), |pane| {
-            let text = pane.session.copy_text(strip)?;
-            Attachment::new(pane.id, Source::Selection, &text)
-        });
+        self.ai_attach(
+            id,
+            crate::modules::ai::t("nothing-is-selected-in-this-pane"),
+            |pane| {
+                let text = pane.session.copy_text(strip)?;
+                Attachment::new(pane.id, Source::Selection, &text)
+            },
+        );
     }
 
     pub(crate) fn ai_message(&mut self, message: Msg) -> Task<Message> {
@@ -515,16 +519,20 @@ impl App {
         match message {
             Msg::AttachOutput => {
                 let id = self.focused().id;
-                self.ai_attach(id, tr("This pane has no output yet."), |pane| {
-                    let lines = pane.session.tail_lines(context::OUTPUT_LINES);
-                    Attachment::new(
-                        pane.id,
-                        Source::Output {
-                            lines: context::OUTPUT_LINES,
-                        },
-                        &lines.join("\n"),
-                    )
-                });
+                self.ai_attach(
+                    id,
+                    crate::modules::ai::t("this-pane-has-no-output-yet"),
+                    |pane| {
+                        let lines = pane.session.tail_lines(context::OUTPUT_LINES);
+                        Attachment::new(
+                            pane.id,
+                            Source::Output {
+                                lines: context::OUTPUT_LINES,
+                            },
+                            &lines.join("\n"),
+                        )
+                    },
+                );
             }
             Msg::AttachBlock => {
                 let pane = self.focused();
@@ -534,8 +542,10 @@ impl App {
                         block,
                     }),
                     None => {
-                        self.w.ai.notice =
-                            Some(tr("This pane has no finished command block.").to_owned());
+                        self.w.ai.notice = Some(
+                            crate::modules::ai::t("this-pane-has-no-finished-command-block")
+                                .to_owned(),
+                        );
                     }
                 }
             }
@@ -603,19 +613,22 @@ impl App {
             return Task::none();
         }
         let Some(provider) = self.ai_provider(state).cloned() else {
-            self.w.ai.notice =
-                Some(tr("No approved AI provider: add one in Settings → AI assistant.").to_owned());
+            self.w.ai.notice = Some(
+                crate::modules::ai::t("no-approved-ai-provider-add-one-in-settings").to_owned(),
+            );
             return Task::none();
         };
         if provider.model.is_empty() {
-            self.w.ai.notice =
-                Some(tr("Choose a model for this provider in Settings → AI assistant.").to_owned());
+            self.w.ai.notice = Some(
+                crate::modules::ai::t("choose-a-model-for-this-provider-in-settings").to_owned(),
+            );
             return Task::none();
         }
         let messages = context::messages(&state.chat.turns, &question, &state.chat.pending);
         if context::size(&messages) > context::MAX_REQUEST_BYTES {
-            self.w.ai.notice =
-                Some(tr("The conversation is too long; start a new chat.").to_owned());
+            self.w.ai.notice = Some(
+                crate::modules::ai::t("the-conversation-is-too-long-start-a-new-chat").to_owned(),
+            );
             return Task::none();
         }
         // The level of what goes out: the panes it comes from (now and when it was attached)
@@ -780,8 +793,7 @@ impl App {
                 .contains(TermMode::BRACKETED_PASTE);
         if !safe {
             self.show_toast(
-                tr("This command has several lines and the shell would run them at once; turn on the input editor first.")
-                    .to_owned(),
+                crate::modules::ai::t("this-command-has-several-lines-and-the-shell").to_owned(),
             );
             return Task::none();
         }
@@ -810,10 +822,14 @@ impl App {
         let mut buttons = vec![
             sidebar::header_button(
                 Glyph::List,
-                tr("AI request log"),
+                crate::modules::ai::t("ai-request-log"),
                 panel_message(Msg::ShowLog(!state.show_log)),
             ),
-            sidebar::header_button(Glyph::Plus, tr("New chat"), panel_message(Msg::NewChat)),
+            sidebar::header_button(
+                Glyph::Plus,
+                crate::modules::ai::t("new-chat"),
+                panel_message(Msg::NewChat),
+            ),
             sidebar::header_button(
                 Glyph::Pencil,
                 tr("Create documentation from blocks…"),
@@ -821,7 +837,7 @@ impl App {
             ),
             sidebar::header_button(
                 Glyph::Sparkle,
-                tr("AI agent"),
+                crate::modules::ai::t("ai-agent"),
                 Message::Sidebar(sidebar::Msg::Agent(super::agent::app::Msg::Open)),
             ),
             sidebar::header_button(
@@ -838,24 +854,24 @@ impl App {
         if state.show_log {
             buttons.remove(1);
             return Content {
-                title: tr("AI request log").to_owned(),
+                title: crate::modules::ai::t("ai-request-log").to_owned(),
                 buttons,
                 body: self.ai_log_body(),
-                hint: tr("Esc back to the chat").to_owned(),
+                hint: crate::modules::ai::t("esc-back-to-the-chat").to_owned(),
             };
         }
         Content {
             title: tr("AI assistant").to_owned(),
             buttons,
             body: self.ai_chat_body(state),
-            hint: tr("Enter send · Esc terminal").to_owned(),
+            hint: crate::modules::ai::t("enter-send-esc-terminal").to_owned(),
         }
     }
 
     /// The request log, newest first.
     fn ai_log_body(&self) -> Element<'_, Message> {
-        let mut rows: Vec<Element<'_, Message>> = vec![overlay::hint(tr(
-            "One line per request: time (UTC), provider, model, level, purpose, bytes sent and received, result. Never what was sent or answered.",
+        let mut rows: Vec<Element<'_, Message>> = vec![overlay::hint(crate::modules::ai::t(
+            "one-line-per-request-time-utc-provider-model",
         ))];
         let entries: Vec<log::Entry> = self
             .ai
@@ -864,7 +880,7 @@ impl App {
             .map(|log| log.entries().rev().cloned().collect())
             .unwrap_or_default();
         if entries.is_empty() {
-            rows.push(overlay::hint(tr("No requests yet.")));
+            rows.push(overlay::hint(crate::modules::ai::t("no-requests-yet")));
         }
         for entry in entries {
             rows.push(
@@ -926,8 +942,8 @@ impl App {
         // The conversation.
         let mut rows: Vec<Element<'a, Message>> = Vec::new();
         if state.chat.turns.is_empty() {
-            rows.push(overlay::hint(tr(
-                "Ask about the focused pane. Only what you attach is sent, together with your question.",
+            rows.push(overlay::hint(crate::modules::ai::t(
+                "ask-about-the-focused-pane-only-what-you",
             )));
         }
         for (index, turn) in state.chat.turns.iter().enumerate() {
@@ -951,21 +967,24 @@ impl App {
         };
         bottom.push(
             row![
-                attach(tr("+ Output"), Msg::AttachOutput),
-                attach(tr("+ Block"), Msg::AttachBlock),
-                attach(tr("+ Selection"), Msg::AttachSelection),
+                attach(crate::modules::ai::t("output"), Msg::AttachOutput),
+                attach(crate::modules::ai::t("block"), Msg::AttachBlock),
+                attach(crate::modules::ai::t("selection"), Msg::AttachSelection),
             ]
             .spacing(dim::space_xs())
             .into(),
         );
-        let input = text_input(tr("Ask about the attached text…"), &state.question)
-            .id(iced::widget::Id::from(QUESTION_FIELD))
-            .on_input(|value| panel_message(Msg::Question(value)))
-            .on_submit(panel_message(Msg::Send))
-            .size(dim::font_ui())
-            .padding(dim::scaled(8.0))
-            .width(Length::Fill)
-            .style(overlay::input_style(dim::radius_button()));
+        let input = text_input(
+            crate::modules::ai::t("ask-about-the-attached-text"),
+            &state.question,
+        )
+        .id(iced::widget::Id::from(QUESTION_FIELD))
+        .on_input(|value| panel_message(Msg::Question(value)))
+        .on_submit(panel_message(Msg::Send))
+        .size(dim::font_ui())
+        .padding(dim::scaled(8.0))
+        .width(Length::Fill)
+        .style(overlay::input_style(dim::radius_button()));
         let action = if state.chat.waiting() {
             overlay::compact_action(
                 tr("Cancel"),
@@ -1037,10 +1056,9 @@ impl App {
             parts.push(injection_notice());
         }
         if turn.redacted > 0 {
-            parts.push(overlay::hint(count_text(
+            parts.push(overlay::hint(crate::modules::ai::tn(
+                "count-places-were-redacted-before-sending",
                 turn.redacted,
-                "1 place was redacted before sending.",
-                "{count} places were redacted before sending.",
             )));
         }
         if !turn.answer.is_empty() {
@@ -1056,8 +1074,10 @@ impl App {
             );
         }
         match &turn.state {
-            TurnState::Waiting => parts.push(overlay::hint(tr("Waiting for the answer…"))),
-            TurnState::Cancelled => parts.push(overlay::hint(tr("Cancelled."))),
+            TurnState::Waiting => parts.push(overlay::hint(crate::modules::ai::t(
+                "waiting-for-the-answer",
+            ))),
+            TurnState::Cancelled => parts.push(overlay::hint(crate::modules::ai::t("cancelled"))),
             TurnState::Failed(why) => parts.push(overlay::hint_colored(why.clone(), t.copper_text)),
             TurnState::Answered {
                 commands,
@@ -1076,7 +1096,7 @@ impl App {
                         column![
                             code,
                             overlay::compact_action(
-                                tr("Put into input"),
+                                crate::modules::ai::t("put-into-input"),
                                 ButtonKind::Secondary,
                                 Some(panel_message(Msg::PutIntoInput {
                                     turn: index,
@@ -1089,14 +1109,15 @@ impl App {
                     );
                 }
                 if *refused > 0 {
-                    parts.push(overlay::hint(count_text(
+                    parts.push(overlay::hint(crate::modules::ai::tn(
+                        "count-code-blocks-are-not-offered-as-commands",
                         *refused,
-                        "1 code block is not offered as a command (too long or with hidden characters).",
-                        "{count} code blocks are not offered as commands (too long or with hidden characters).",
                     )));
                 }
                 if *cut {
-                    parts.push(overlay::hint(tr("The answer was too long and is cut off.")));
+                    parts.push(overlay::hint(crate::modules::ai::t(
+                        "the-answer-was-too-long-and-is-cut-off",
+                    )));
                 }
             }
         }
@@ -1210,8 +1231,8 @@ impl App {
         match super::provider::save(&path, &self.ai.config) {
             Ok(()) => true,
             Err(error) => {
-                self.ai.notice = Some(fill(
-                    tr("The AI settings could not be saved: {error}"),
+                self.ai.notice = Some(crate::modules::ai::ta(
+                    "the-ai-settings-could-not-be-saved-error",
                     &[("error", &error.to_string())],
                 ));
                 false
@@ -1273,7 +1294,8 @@ impl App {
             }
             None if providers.len() < super::provider::MAX_PROVIDERS => providers.push(provider),
             None => {
-                self.ai.notice = Some(tr("No more providers can be added.").to_owned());
+                self.ai.notice =
+                    Some(crate::modules::ai::t("no-more-providers-can-be-added").to_owned());
                 return Task::none();
             }
         }
@@ -1349,7 +1371,7 @@ impl App {
 /// The notice for text that may hold instructions to the AI (`injection::suspicious`).
 pub(crate) fn injection_notice<'a>() -> Element<'a, Message> {
     overlay::hint_colored(
-        tr("This text may contain instructions to the AI (possible prompt injection). It is sent as data; check the answer with care."),
+        crate::modules::ai::t("this-text-may-contain-instructions-to-the-ai"),
         theme::tokens().copper_text,
     )
 }
@@ -1357,10 +1379,9 @@ pub(crate) fn injection_notice<'a>() -> Element<'a, Message> {
 /// How the chat names an attachment (in the interface's language).
 fn attachment_title(attachment: &Attachment) -> String {
     match attachment.source {
-        Source::Output { lines } => fill(
-            tr("Output (last {count} lines)"),
-            &[("count", &lines.to_string())],
-        ),
+        Source::Output { lines } => {
+            crate::modules::ai::ta("output-last-count-lines", &[("count", &lines.to_string())])
+        }
         Source::Block => tr("Command block").to_owned(),
         Source::Selection => tr("Selection").to_owned(),
     }

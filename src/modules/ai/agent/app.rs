@@ -35,16 +35,16 @@ use super::{
     MAX_FILES, MAX_FILE_BYTES, MAX_INPUT_CHARS, MAX_OUTPUT_BYTES, MAX_PANES, MAX_ROUNDS,
     OUTPUT_LINES, SYSTEM_PROMPT,
 };
+use crate::blocks::FinishedBlock;
+use crate::broadcast::Origin;
+use crate::i18n::{count_text, fill, tr};
+use crate::icons::Glyph;
 use crate::modules::ai::chat_app::{Event, Job, Route};
 use crate::modules::ai::client::{self, AiError, Answer, ChatMessage, Role};
 use crate::modules::ai::context;
 use crate::modules::ai::gate::{self, Purpose, Refused};
 use crate::modules::ai::injection;
 use crate::modules::ai::rights::{self, Rights};
-use crate::blocks::FinishedBlock;
-use crate::broadcast::Origin;
-use crate::i18n::{count_text, fill, tr};
-use crate::icons::Glyph;
 use crate::overlay;
 use crate::rules::ask::Ask;
 use crate::rules::runtime::Outcome;
@@ -233,10 +233,10 @@ impl App {
                     state.autonomous_until = Some(Instant::now() + rights::AUTONOMOUS_FOR);
                     state.autonomous_since = Some(std::time::SystemTime::now());
                     if let Some(run) = state.run.as_mut() {
-                        run.steps.push(Step::Note(tr(
-                            "Autonomous mode is on for 15 minutes: read-only commands run without asking, but never on a live host.",
-                        )
-                        .to_owned()));
+                        run.steps.push(Step::Note(
+                            crate::modules::ai::t("autonomous-mode-is-on-for-15-minutes-read")
+                                .to_owned(),
+                        ));
                     }
                 }
                 state.confirm_autonomous = false;
@@ -330,10 +330,9 @@ impl App {
             return Some(Refused::AgentPolicy.message());
         }
         let provider = self.ai_provider(&self.w.ai)?;
-        provider
-            .model
-            .is_empty()
-            .then(|| tr("Choose a model for this provider in Settings → AI assistant.").to_owned())
+        provider.model.is_empty().then(|| {
+            crate::modules::ai::t("choose-a-model-for-this-provider-in-settings").to_owned()
+        })
     }
 
     /// Starts a run; with a folder, the folder is opened and listed on a thread first
@@ -349,7 +348,8 @@ impl App {
         let path = self.w.agent.folder.trim().to_owned();
         let targets = self.agent_targets();
         if targets.is_empty() {
-            self.w.agent.notice = Some(tr("Choose at least one pane.").to_owned());
+            self.w.agent.notice =
+                Some(crate::modules::ai::t("choose-at-least-one-pane").to_owned());
             return Task::none();
         }
         let state = &mut self.w.agent;
@@ -506,8 +506,8 @@ impl App {
             return Task::none();
         };
         if run.rounds >= MAX_ROUNDS {
-            run.steps.push(Step::Note(fill(
-                tr("The agent reached its limit of {count} requests; start a new run."),
+            run.steps.push(Step::Note(crate::modules::ai::ta(
+                "the-agent-reached-its-limit-of-count-requests",
                 &[("count", &MAX_ROUNDS.to_string())],
             )));
             run.phase = Phase::Stopped;
@@ -517,7 +517,7 @@ impl App {
         let bytes = context::size(&run.messages);
         if bytes > context::MAX_REQUEST_BYTES {
             run.steps.push(Step::Note(
-                tr("The conversation is too long; start a new run.").to_owned(),
+                crate::modules::ai::t("the-conversation-is-too-long-start-a-new-run").to_owned(),
             ));
             run.phase = Phase::Stopped;
             state.end_autonomous();
@@ -572,9 +572,7 @@ impl App {
                 let mut note = refused.message();
                 if with_folder && matches!(refused, Refused::Level { .. }) {
                     note.push(' ');
-                    note.push_str(tr(
-                        "The files of the chosen folder are unclassified and count as the highest level.",
-                    ));
+                    note.push_str(crate::modules::ai::t("the-files-of-the-chosen-folder-are"));
                 }
                 run.steps.push(Step::Note(note));
                 run.phase = Phase::Idle;
@@ -647,7 +645,7 @@ impl App {
         });
         if cut {
             run.steps.push(Step::Note(
-                tr("The answer was too long and is cut off.").to_owned(),
+                crate::modules::ai::t("the-answer-was-too-long-and-is-cut-off").to_owned(),
             ));
         }
         let found = proposals(&answer, run.targets.len());
@@ -658,8 +656,7 @@ impl App {
         };
         if read_only && !found.is_empty() {
             run.steps.push(Step::Note(
-                tr("The agent proposed commands; with the rights “Read only” they are not offered.")
-                    .to_owned(),
+                crate::modules::ai::t("the-agent-proposed-commands-with-the-rights").to_owned(),
             ));
         } else {
             run.steps.extend(found.into_iter().map(Step::Proposal));
@@ -722,16 +719,16 @@ impl App {
         for (path, result) in read {
             let result = match result {
                 Err(FolderRefused::NoFolder) if run.folder.is_none() => {
-                    Err(tr("No folder was chosen.").to_owned())
+                    Err(crate::modules::ai::t("no-folder-was-chosen").to_owned())
                 }
-                _ if run.files_read >= MAX_FILES => Err(fill(
-                    tr("The agent reached its limit of {count} files."),
+                _ if run.files_read >= MAX_FILES => Err(crate::modules::ai::ta(
+                    "the-agent-reached-its-limit-of-count-files",
                     &[("count", &MAX_FILES.to_string())],
                 )),
                 Err(refused) => Err(refused.message()),
-                Ok(excerpt) if run.file_bytes + excerpt.text.len() > MAX_FILE_BYTES => {
-                    Err(tr("The agent reached its limit of bytes sent from files.").to_owned())
-                }
+                Ok(excerpt) if run.file_bytes + excerpt.text.len() > MAX_FILE_BYTES => Err(
+                    crate::modules::ai::t("the-agent-reached-its-limit-of-bytes-sent").to_owned(),
+                ),
                 Ok(excerpt) => {
                     run.files_read += 1;
                     run.file_bytes += excerpt.text.len();
@@ -853,8 +850,7 @@ impl App {
         };
         let Some(block) = block else {
             return (
-                tr("Stopped. The shell in this pane does not mark its commands, so the agent's command may still be running; end it in the pane if it does.")
-                    .to_owned(),
+                crate::modules::ai::t("stopped-the-shell-in-this-pane-does-not-mark").to_owned(),
                 Task::none(),
             );
         };
@@ -865,7 +861,7 @@ impl App {
         if remote {
             self.deliver(&[pane], b"\x03", Origin::Typed(pane));
             return (
-                tr("Stopped: Ctrl+C was sent to the running command.").to_owned(),
+                crate::modules::ai::t("stopped-ctrl-c-was-sent-to-the-running-command").to_owned(),
                 Task::none(),
             );
         }
@@ -875,8 +871,7 @@ impl App {
         };
         if !stop::runs_one_of(&argvs, &readonly::programs(command)) {
             return (
-                tr("Stopped. A command that already runs in the pane was not stopped; stop it there.")
-                    .to_owned(),
+                crate::modules::ai::t("stopped-a-command-that-already-runs-in-the").to_owned(),
                 Task::none(),
             );
         }
@@ -889,7 +884,7 @@ impl App {
             move |_| Message::For(key, Box::new(panel_message(Msg::Grace { pane, group }))),
         );
         (
-            tr("Stopped: the running command was ended.").to_owned(),
+            crate::modules::ai::t("stopped-the-running-command-was-ended").to_owned(),
             grace,
         )
     }
@@ -967,8 +962,7 @@ impl App {
         if !pasted_as_is(pane, &command) {
             if let Some(proposal) = self.agent_proposal_mut(step) {
                 proposal.state = ProposalState::NotSent(
-                    tr("The command holds letters beyond ASCII, and the shell in this pane does not take pasted text as it is (no bracketed paste): it might read them as editing keys. Nothing was sent.")
-                        .to_owned(),
+                    crate::modules::ai::t("the-command-holds-letters-beyond-ascii-and").to_owned(),
                 );
             }
             return None;
@@ -1124,8 +1118,8 @@ impl App {
             return Task::none();
         };
         if target.pane != self.focused().id {
-            self.w.agent.notice = Some(fill(
-                tr("Click into the pane {pane} first."),
+            self.w.agent.notice = Some(crate::modules::ai::ta(
+                "click-into-the-pane-pane-first",
                 &[("pane", &shown_short(&target.label))],
             ));
             return Task::none();
@@ -1200,7 +1194,9 @@ impl App {
             Outcome::Busy => ProposalState::NotSent(
                 tr("The pane is no longer waiting for a command; nothing was sent.").to_owned(),
             ),
-            _ => ProposalState::NotSent(tr("Not allowed; nothing was sent.").to_owned()),
+            _ => ProposalState::NotSent(
+                crate::modules::ai::t("not-allowed-nothing-was-sent").to_owned(),
+            ),
         };
     }
 
@@ -1276,7 +1272,8 @@ impl App {
             return Task::none();
         };
         if run.phase != Phase::Idle {
-            self.w.agent.notice = Some(tr("Wait for the agent's answer first.").to_owned());
+            self.w.agent.notice =
+                Some(crate::modules::ai::t("wait-for-the-agent-s-answer-first").to_owned());
             return Task::none();
         }
         self.agent_send_outputs(&[index])
@@ -1352,16 +1349,24 @@ impl App {
     pub(crate) fn agent_panel<'a>(&'a self, win: &'a Win) -> Content<'a> {
         let state = &win.agent;
         let buttons = vec![
-            sidebar::header_button(Glyph::Cpu, tr("AI chat"), panel_message(Msg::Chat)),
-            sidebar::header_button(Glyph::Plus, tr("New run"), panel_message(Msg::NewRun)),
+            sidebar::header_button(
+                Glyph::Cpu,
+                crate::modules::ai::t("ai-chat"),
+                panel_message(Msg::Chat),
+            ),
+            sidebar::header_button(
+                Glyph::Plus,
+                crate::modules::ai::t("new-run"),
+                panel_message(Msg::NewRun),
+            ),
         ];
         let hint = match state.run.as_ref().map(|run| run.phase) {
-            Some(Phase::Waiting) => tr("Stop cancels the request · Esc terminal"),
-            Some(Phase::Idle) => tr("Enter send · Esc terminal"),
-            _ => tr("Enter start · Esc terminal"),
+            Some(Phase::Waiting) => crate::modules::ai::t("stop-cancels-the-request-esc-terminal"),
+            Some(Phase::Idle) => crate::modules::ai::t("enter-send-esc-terminal"),
+            _ => crate::modules::ai::t("enter-start-esc-terminal"),
         };
         Content {
-            title: tr("AI agent").to_owned(),
+            title: crate::modules::ai::t("ai-agent").to_owned(),
             buttons,
             body: self.agent_body(win),
             hint: hint.to_owned(),
@@ -1406,8 +1411,8 @@ impl App {
         );
         if let Some(left) = state.autonomous_left(forbidden, now) {
             top.push(overlay::chip(
-                fill(
-                    tr("Autonomous: {minutes} min left"),
+                crate::modules::ai::ta(
+                    "autonomous-minutes-min-left",
                     &[("minutes", &left.as_secs().div_ceil(60).to_string())],
                 ),
                 PillKind::Live,
@@ -1415,8 +1420,8 @@ impl App {
         }
         let mut rows: Vec<Element<'a, Message>> = Vec::new();
         match &state.run {
-            None => rows.push(overlay::hint(tr(
-                "Give the agent a task. It may read the files of the folder you choose and propose read-only commands; each command runs only after you approve it.",
+            None => rows.push(overlay::hint(crate::modules::ai::t(
+                "give-the-agent-a-task-it-may-read-the-files",
             ))),
             Some(run) => {
                 top.push(run_header(run));
@@ -1440,7 +1445,7 @@ impl App {
         if starting {
             bottom.push(
                 column![
-                    overlay::hint(tr("Reach")),
+                    overlay::hint(crate::modules::ai::t("reach")),
                     pick_list(Reach::ALL, Some(state.reach), |reach| {
                         panel_message(Msg::Reach(reach))
                     })
@@ -1457,20 +1462,23 @@ impl App {
                 bottom.push(overlay::hint(note));
             }
             bottom.push(
-                text_input(tr("Folder the agent may read (optional)"), &state.folder)
-                    .id(iced::widget::Id::from(FOLDER_FIELD))
-                    .on_input(|value| panel_message(Msg::Folder(value)))
-                    .size(dim::font_small())
-                    .padding(dim::space_s())
-                    .width(Length::Fill)
-                    .style(overlay::input_style(dim::radius_button()))
-                    .into(),
+                text_input(
+                    crate::modules::ai::t("folder-the-agent-may-read-optional"),
+                    &state.folder,
+                )
+                .id(iced::widget::Id::from(FOLDER_FIELD))
+                .on_input(|value| panel_message(Msg::Folder(value)))
+                .size(dim::font_small())
+                .padding(dim::space_s())
+                .width(Length::Fill)
+                .style(overlay::input_style(dim::radius_button()))
+                .into(),
             );
         }
         let placeholder = if starting {
-            tr("Task, e.g. analyse the log files in this folder")
+            crate::modules::ai::t("task-e-g-analyse-the-log-files-in-this-folder")
         } else {
-            tr("Message to the agent…")
+            crate::modules::ai::t("message-to-the-agent")
         };
         let input = text_input(placeholder, &state.input)
             .id(iced::widget::Id::from(INPUT_FIELD))
@@ -1540,7 +1548,7 @@ impl App {
             state.autonomous_since = None;
             if let Some(run) = state.run.as_mut() {
                 run.steps.push(Step::Note(
-                    tr("Autonomous mode has ended; every command needs your approval again.")
+                    crate::modules::ai::t("autonomous-mode-has-ended-every-command-needs")
                         .to_owned(),
                 ));
             }
@@ -1570,40 +1578,32 @@ impl App {
         };
         match step {
             Step::Listed { files, cut } => {
-                let mut line = count_text(
-                    *files,
-                    "Listed the folder: 1 file.",
-                    "Listed the folder: {count} files.",
-                );
+                let mut line = crate::modules::ai::tn("listed-the-folder-count-files", *files);
                 if *cut {
                     line.push(' ');
-                    line.push_str(tr("The listing is cut."));
+                    line.push_str(crate::modules::ai::t("the-listing-is-cut"));
                 }
                 small(line)
             }
             Step::Read { path, result } => {
                 let path = shown_short(path);
                 small(match result {
-                    Ok((sent, size)) => fill(
-                        tr("Read {path}: {sent} of {size} bytes sent."),
+                    Ok((sent, size)) => crate::modules::ai::ta(
+                        "read-path-sent-of-size-bytes-sent",
                         &[
                             ("sent", &sent.to_string()),
                             ("size", &size.to_string()),
                             ("path", &path),
                         ],
                     ),
-                    Err(why) => fill(
-                        tr("Not read {path}: {why}"),
+                    Err(why) => crate::modules::ai::ta(
+                        "not-read-path-why",
                         &[("why", why), ("path", &path)],
                     ),
                 })
             }
             Step::Sent { bytes } => small(fill(
-                &count_text(
-                    *bytes,
-                    "Sent 1 byte to {provider}.",
-                    "Sent {count} bytes to {provider}.",
-                ),
+                &crate::modules::ai::tn("sent-count-bytes-to-provider", *bytes),
                 &[("provider", &run.provider_label)],
             )),
             Step::Message(message) => text(message.clone())
@@ -1626,9 +1626,13 @@ impl App {
                 }
                 match state {
                     ReplyState::Streaming => {
-                        parts.push(overlay::hint(tr("Waiting for the answer…")));
+                        parts.push(overlay::hint(crate::modules::ai::t(
+                            "waiting-for-the-answer",
+                        )));
                     }
-                    ReplyState::Cancelled => parts.push(overlay::hint(tr("Cancelled."))),
+                    ReplyState::Cancelled => {
+                        parts.push(overlay::hint(crate::modules::ai::t("cancelled")))
+                    }
                     ReplyState::Failed(why) => {
                         parts.push(overlay::hint_colored(why.clone(), t.copper_text));
                     }
@@ -1663,7 +1667,7 @@ impl App {
         let mut parts: Vec<Element<'a, Message>> = vec![code.into()];
         if let Err(refusal) = &proposal.verdict {
             parts.push(overlay::hint_colored(
-                fill(tr("Not offered: {why}"), &[("why", &refusal.message())]),
+                crate::modules::ai::ta("not-offered-why", &[("why", &refusal.message())]),
                 t.copper_text,
             ));
             return column(parts).spacing(dim::space_xxs()).into();
@@ -1675,8 +1679,8 @@ impl App {
         if let (true, Some(target)) = (run.targets.len() > 1, run.target_of(proposal)) {
             parts.insert(
                 0,
-                overlay::hint(fill(
-                    tr("For {pane}:"),
+                overlay::hint(crate::modules::ai::ta(
+                    "for-pane",
                     &[("pane", &shown_short(&target.label))],
                 )),
             );
@@ -1686,11 +1690,15 @@ impl App {
                 parts.push(
                     row![
                         action(
-                            tr("Put into input"),
+                            crate::modules::ai::t("put-into-input"),
                             ButtonKind::Secondary,
                             Msg::Suggest(index)
                         ),
-                        action(tr("Skip"), ButtonKind::Ghost, Msg::Skip(index)),
+                        action(
+                            crate::modules::ai::t("skip"),
+                            ButtonKind::Ghost,
+                            Msg::Skip(index)
+                        ),
                     ]
                     .spacing(dim::space_xs())
                     .into(),
@@ -1699,33 +1707,43 @@ impl App {
             ProposalState::Open if run.phase != Phase::Stopped && rights >= Rights::Confirm => {
                 if rights > Rights::Confirm && self.agent_live(run, proposal) {
                     parts.push(overlay::hint_colored(
-                        tr("Live host: this command needs your approval."),
+                        crate::modules::ai::t("live-host-this-command-needs-your-approval"),
                         t.copper_text,
                     ));
                 }
                 parts.push(
                     row![
                         action(tr("Run…"), ButtonKind::Secondary, Msg::Review(index)),
-                        action(tr("Skip"), ButtonKind::Ghost, Msg::Skip(index)),
+                        action(
+                            crate::modules::ai::t("skip"),
+                            ButtonKind::Ghost,
+                            Msg::Skip(index)
+                        ),
                     ]
                     .spacing(dim::space_xs())
                     .into(),
                 );
             }
             ProposalState::Open if run.phase != Phase::Stopped => {
-                parts.push(status(tr("Not offered with the rights “Read only”.")));
+                parts.push(status(crate::modules::ai::t(
+                    "not-offered-with-the-rights-read-only",
+                )));
             }
-            ProposalState::Open | ProposalState::Cancelled => parts.push(status(tr("Cancelled."))),
-            ProposalState::Asked => parts.push(status(tr("Waiting for your approval…"))),
-            ProposalState::Declined => parts.push(status(tr("Declined."))),
-            ProposalState::Skipped => parts.push(status(tr("Skipped."))),
+            ProposalState::Open | ProposalState::Cancelled => {
+                parts.push(status(crate::modules::ai::t("cancelled")))
+            }
+            ProposalState::Asked => {
+                parts.push(status(crate::modules::ai::t("waiting-for-your-approval")))
+            }
+            ProposalState::Declined => parts.push(status(crate::modules::ai::t("declined"))),
+            ProposalState::Skipped => parts.push(status(crate::modules::ai::t("skipped"))),
             ProposalState::NotSent(why) => {
                 parts.push(overlay::hint_colored(why.clone(), t.copper_text));
             }
             ProposalState::Ran { output } => {
                 parts.push(overlay::hint(match output {
-                    None => fill(
-                        tr("Ran in {pane}."),
+                    None => crate::modules::ai::ta(
+                        "ran-in-pane",
                         &[(
                             "pane",
                             &shown_short(run.target_of(proposal).map_or("", |t| t.label.as_str())),
@@ -1733,8 +1751,8 @@ impl App {
                     ),
                     Some(Output { text, exit, .. }) => {
                         let exit = exit.map_or_else(|| "?".to_owned(), |code| code.to_string());
-                        fill(
-                            tr("Ran in {pane} (exit code {exit}, {bytes} bytes of output)."),
+                        crate::modules::ai::ta(
+                            "ran-in-pane-exit-code-exit-bytes-bytes-of",
                             &[
                                 ("exit", &exit),
                                 ("bytes", &text.len().to_string()),
@@ -1750,14 +1768,14 @@ impl App {
                 }));
                 if run.phase != Phase::Stopped {
                     parts.push(action(
-                        tr("Send output to the agent"),
+                        crate::modules::ai::t("send-output-to-the-agent"),
                         ButtonKind::Secondary,
                         Msg::SendOutput(index),
                     ));
                 }
             }
-            ProposalState::OutputSent(bytes) => parts.push(overlay::hint(fill(
-                tr("Output sent ({bytes} bytes)."),
+            ProposalState::OutputSent(bytes) => parts.push(overlay::hint(crate::modules::ai::ta(
+                "output-sent-bytes-bytes",
                 &[("bytes", &bytes.to_string())],
             ))),
         }
@@ -1781,7 +1799,10 @@ fn run_header<'a>(run: &'a Run) -> Element<'a, Message> {
         PillKind::Info,
     )];
     if run.targets.iter().any(|target| target.remote) {
-        chips.push(overlay::chip(tr("ssh host: read-only"), PillKind::Copper));
+        chips.push(overlay::chip(
+            crate::modules::ai::t("ssh-host-read-only"),
+            PillKind::Copper,
+        ));
     }
     let mut lines: Vec<Element<'a, Message>> = vec![row(chips).spacing(dim::space_xs()).into()];
     if labels.len() > 1 {
@@ -1832,22 +1853,22 @@ fn reach_note(win: &Win) -> Option<String> {
         Reach::All => {
             let count: usize = win.tabs.iter().map(|tab| tab.panes.iter().count()).sum();
             (count > MAX_PANES).then(|| {
-                fill(
-                    tr("The window has {count} panes; the agent works in the first {max}, the focused one first."),
+                crate::modules::ai::ta(
+                    "the-window-has-count-panes-the-agent-works-in",
                     &[("count", &count.to_string()), ("max", &max)],
                 )
             })
         }
         Reach::Several => (win.agent.chosen.len() >= MAX_PANES)
-            .then(|| fill(tr("At most {max} panes can be chosen."), &[("max", &max)])),
+            .then(|| crate::modules::ai::ta("at-most-max-panes-can-be-chosen", &[("max", &max)])),
         Reach::One => None,
     }
 }
 
 /// What the run does, its requests of the most, and about how many tokens went both ways.
 fn progress_line<'a>(run: &'a Run) -> Element<'a, Message> {
-    overlay::hint(fill(
-        tr("{activity} · request {round} of {max} · about {sent} tokens sent, {received} received"),
+    overlay::hint(crate::modules::ai::ta(
+        "activity-request-round-of-max-about-sent",
         &[
             ("activity", run.activity()),
             ("round", &run.rounds.to_string()),
@@ -1863,12 +1884,14 @@ fn autonomous_warning<'a>() -> Element<'a, Message> {
     let t = theme::tokens();
     container(
         column![
-            text(tr("Switch on autonomous mode?"))
+            text(crate::modules::ai::t("switch-on-autonomous-mode"))
                 .size(dim::font_ui())
                 .font(fonts::UI_SEMIBOLD),
-            text(tr("For 15 minutes the agent runs the read-only commands it proposes without asking you, and sends their output to the AI provider by itself. On a live host every command still needs your approval. The panes of the run show a red mark while it lasts; Stop ends it at once."))
-                .size(dim::font_small())
-                .color(t.text_secondary),
+            text(crate::modules::ai::t(
+                "for-15-minutes-the-agent-runs-the-read-only"
+            ))
+            .size(dim::font_small())
+            .color(t.text_secondary),
             row![
                 overlay::compact_action(
                     tr("Cancel"),
@@ -1876,7 +1899,7 @@ fn autonomous_warning<'a>() -> Element<'a, Message> {
                     Some(panel_message(Msg::Autonomous(false))),
                 ),
                 overlay::compact_action(
-                    tr("Switch on for 15 minutes"),
+                    crate::modules::ai::t("switch-on-for-15-minutes"),
                     ButtonKind::Copper,
                     Some(panel_message(Msg::Autonomous(true))),
                 ),
@@ -1894,8 +1917,8 @@ fn autonomous_warning<'a>() -> Element<'a, Message> {
 /// The step log's line when text sent to the model (`what`: a file or a command) may hold
 /// instructions to it.
 fn injection_note(what: &str) -> String {
-    fill(
-        tr("{what}: this text may contain instructions to the AI (possible prompt injection). It was sent as data; from now on every command of this run needs your approval."),
+    crate::modules::ai::ta(
+        "what-this-text-may-contain-instructions-to",
         &[("what", &shown_short(what))],
     )
 }

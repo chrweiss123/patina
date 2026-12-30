@@ -10,10 +10,10 @@
 use iced::widget::{column, row};
 use iced::{Element, Length};
 
+use crate::evidence::redact::Category;
+use crate::i18n::tr;
 use crate::modules::ai::levels::{self, Kind, Settings};
 use crate::modules::ai::provider::Provider;
-use crate::evidence::redact::Category;
-use crate::i18n::{fill, tr};
 use crate::policy::AiPolicy;
 use crate::settings_pages::{
     button_of, choice_pick, error_hint, field, locked_switch, locked_tick, muted, policy_hint,
@@ -119,8 +119,8 @@ impl Form {
                         self.names = None;
                     }
                     None => {
-                        self.error = Some(fill(
-                            tr("Give {min} to {max} different names, separated by commas, lowest first."),
+                        self.error = Some(crate::modules::ai::ta(
+                            "give-min-to-max-different-names-separated-by",
                             &[
                                 ("min", &levels::MIN_LEVELS.to_string()),
                                 ("max", &levels::MAX_LEVELS.to_string()),
@@ -149,11 +149,13 @@ impl Form {
                         self.host.clear();
                     }
                     (None, _) => {
-                        self.error = Some(tr("Enter a valid host name.").to_owned());
+                        self.error =
+                            Some(crate::modules::ai::t("enter-a-valid-host-name").to_owned());
                         return None;
                     }
                     (_, None) => {
-                        self.error = Some(tr("Choose a level for the host.").to_owned());
+                        self.error =
+                            Some(crate::modules::ai::t("choose-a-level-for-the-host").to_owned());
                         return None;
                     }
                     _ => return None,
@@ -220,7 +222,7 @@ fn levels_section<'a>(
     let hint = if data.policy.levels.is_some() {
         policy_hint()
     } else {
-        tr("Each provider only gets data up to its own level. Data without a level counts as the highest.").to_owned()
+        crate::modules::ai::t("each-provider-only-gets-data-up-to-its-own").to_owned()
     };
     let mut rows = vec![setting(
         tr("Use classification levels").to_owned(),
@@ -259,31 +261,30 @@ fn levels_section<'a>(
     let names_hint = if data.policy.level_names.is_some() {
         policy_hint()
     } else {
-        tr("Lowest first. Levels are given by name: a level renamed here counts as unclassified.")
-            .to_owned()
+        crate::modules::ai::t("lowest-first-levels-are-given-by-name-a-level").to_owned()
     };
     rows.push(setting(
-        tr("Level names").to_owned(),
+        crate::modules::ai::t("level-names").to_owned(),
         Some(names_hint),
         names_control,
     ));
     if let Some(error) = &form.error {
         rows.push(error_hint(error.clone()));
     }
-    rows.push(muted(fill(
-        tr("Unclassified data counts as “{highest}” and only goes to a provider of that level. A provider without a level only gets “{lowest}” data."),
+    rows.push(muted(crate::modules::ai::ta(
+        "unclassified-data-counts-as-highest-and-only",
         &[("highest", &highest), ("lowest", &lowest)],
     )));
     // Providers.
-    let provider_none = fill(tr("No level (only “{lowest}”)"), &[("lowest", &lowest)]);
+    let provider_none = crate::modules::ai::ta("no-level-only-lowest", &[("lowest", &lowest)]);
     for provider in providers {
         rows.push(setting(
             provider.label(),
-            Some(tr("Provider").to_owned()),
+            Some(crate::modules::ai::t("provider").to_owned()),
             level_pick(data, Kind::Provider, &provider.id, provider_none.clone()),
         ));
     }
-    let unclassified = tr("Unclassified").to_owned();
+    let unclassified = crate::modules::ai::t("unclassified").to_owned();
     // Hosts.
     for (host, _) in data.settings.of(Kind::Host) {
         rows.push(setting(
@@ -292,13 +293,13 @@ fn levels_section<'a>(
             level_pick(data, Kind::Host, host, tr("Remove").to_owned()),
         ));
     }
-    let mut host_options = vec![(None, tr("Level").to_owned())];
+    let mut host_options = vec![(None, crate::modules::ai::t("level").to_owned())];
     host_options.extend(names.iter().cloned().enumerate().map(|(i, n)| (Some(i), n)));
     rows.push(
         row![
             field(
                 HOST_FIELD,
-                tr("Host name, e.g. db1.example.com"),
+                crate::modules::ai::t("host-name-e-g-db1-example-com"),
                 &form.host,
                 |text| msg(Msg::HostText(text)),
                 Length::Fixed(dim::scaled(FIELD_WIDTH)),
@@ -310,7 +311,7 @@ fn levels_section<'a>(
                 PICK_WIDTH
             ),
             button_of(
-                tr("Add host level"),
+                crate::modules::ai::t("add-host-level"),
                 ButtonKind::Secondary,
                 Some(msg(Msg::AddHost))
             ),
@@ -324,7 +325,7 @@ fn levels_section<'a>(
     for name in &data.groups {
         rows.push(setting(
             name.clone(),
-            Some(tr("Broadcast group").to_owned()),
+            Some(crate::modules::ai::t("broadcast-group").to_owned()),
             level_pick(data, Kind::Group, name, unclassified.clone()),
         ));
     }
@@ -336,7 +337,7 @@ fn levels_section<'a>(
         ));
     }
     rows.push(muted(
-        tr("A pane gets its own level from its context menu, “AI level for this pane…”, until Patina ends. A pane counts as the highest level of its own, its host's, its broadcast groups' and the active workspace's.").to_owned(),
+        crate::modules::ai::t("a-pane-gets-its-own-level-from-its-context").to_owned(),
     ));
     section(
         Some(tr("Classification levels")),
@@ -353,7 +354,7 @@ fn redaction_section<'a>(data: &'a Data) -> Element<'a, Message> {
     let hint = if data.policy.redact.is_some() {
         policy_hint()
     } else {
-        tr("Replaces what is found in every text before it is sent, as the evidence log does (e.g. [IP-1]). The chat says how many places.").to_owned()
+        crate::modules::ai::t("replaces-what-is-found-in-every-text-before").to_owned()
     };
     let mut rows = vec![setting(
         tr("Redact before sending").to_owned(),
@@ -377,7 +378,7 @@ fn redaction_section<'a>(data: &'a Data) -> Element<'a, Message> {
                     }));
                 }
                 ticks = ticks.push(muted(
-                    tr("Own patterns are those of the evidence log.").to_owned(),
+                    crate::modules::ai::t("own-patterns-are-those-of-the-evidence-log").to_owned(),
                 ));
             }
         }

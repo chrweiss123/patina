@@ -4455,12 +4455,18 @@ impl App {
             menu::Message::Module(index) => self.run_module_menu(index),
             menu::Message::ResetTerminal(id) => self.reset_terminal(id),
             menu::Message::Watch(pane) => self.watch_menu(pane),
-            menu::Message::AskAi(pane) => self.ai_message(modules::ai::chat_app::Msg::AskSelection(pane)),
+            menu::Message::AskAi(pane) => {
+                self.ai_message(modules::ai::chat_app::Msg::AskSelection(pane))
+            }
             menu::Message::Decode(pane) => self.open_decoder(pane),
             menu::Message::FindIocs(pane) => self.open_iocs(pane),
             menu::Message::PreviewFile(pane) => self.preview_selection(pane),
-            menu::Message::AiLevel(pane) => self.ai_message(modules::ai::chat_app::Msg::ChooseLevel(pane)),
-            menu::Message::AiAssist(pane) => self.agent_message(modules::ai::agent::app::Msg::OpenFor(pane)),
+            menu::Message::AiLevel(pane) => {
+                self.ai_message(modules::ai::chat_app::Msg::ChooseLevel(pane))
+            }
+            menu::Message::AiAssist(pane) => {
+                self.agent_message(modules::ai::agent::app::Msg::OpenFor(pane))
+            }
             menu::Message::SaveScrollback(_)
             | menu::Message::ViewScrollback(_)
             | menu::Message::ToggleBookmark(..) => self.scrollback_menu(message),
@@ -4505,7 +4511,9 @@ impl App {
             menu::BlockOp::MarkCompare => self.mark_output(target),
             menu::BlockOp::CompareMarked => self.compare_with_marked(target),
             menu::BlockOp::AskAi => self.ai_message(modules::ai::chat_app::Msg::AskBlock(target)),
-            menu::BlockOp::Docs => self.docs_message(modules::ai::docs_card::Msg::Open(Some(target))),
+            menu::BlockOp::Docs => {
+                self.docs_message(modules::ai::docs_card::Msg::Open(Some(target)))
+            }
             menu::BlockOp::SelectOutput => {
                 if !pane.session.select_block_output(target.block) {
                     return Task::none();

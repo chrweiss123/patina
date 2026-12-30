@@ -21,7 +21,6 @@ use ureq::tls::RootCerts;
 
 use super::gate::{Approved, Purpose};
 use super::provider::{valid_model, Kind};
-use crate::i18n::{fill, tr};
 use crate::plugin::secret::Token;
 use crate::updater::{tls_config, Timeouts};
 
@@ -117,21 +116,33 @@ pub enum AiError {
 impl AiError {
     pub fn message(&self) -> String {
         match self {
-            AiError::Connect => tr("The AI provider could not be reached.").to_owned(),
-            AiError::Timeout => tr("The AI provider did not answer in time.").to_owned(),
-            AiError::Tls => tr("The AI provider's certificate was not accepted.").to_owned(),
-            AiError::Status(status, text) if text.is_empty() => fill(
-                tr("The AI provider answered with error {status}."),
+            AiError::Connect => {
+                crate::modules::ai::t("the-ai-provider-could-not-be-reached").to_owned()
+            }
+            AiError::Timeout => {
+                crate::modules::ai::t("the-ai-provider-did-not-answer-in-time").to_owned()
+            }
+            AiError::Tls => {
+                crate::modules::ai::t("the-ai-provider-s-certificate-was-not-accepted").to_owned()
+            }
+            AiError::Status(status, text) if text.is_empty() => crate::modules::ai::ta(
+                "the-ai-provider-answered-with-error-status",
                 &[("status", &status.to_string())],
             ),
-            AiError::Status(status, text) => fill(
-                tr("The AI provider answered with error {status}: {text}"),
+            AiError::Status(status, text) => crate::modules::ai::ta(
+                "the-ai-provider-answered-with-error-status-2",
                 &[("status", &status.to_string()), ("text", text)],
             ),
-            AiError::BadReply => tr("The AI provider's answer could not be read.").to_owned(),
-            AiError::TooLarge => tr("The AI provider's answer is too large.").to_owned(),
-            AiError::Cancelled => tr("Cancelled.").to_owned(),
-            AiError::Other(text) => fill(tr("The request failed: {error}"), &[("error", text)]),
+            AiError::BadReply => {
+                crate::modules::ai::t("the-ai-provider-s-answer-could-not-be-read").to_owned()
+            }
+            AiError::TooLarge => {
+                crate::modules::ai::t("the-ai-provider-s-answer-is-too-large").to_owned()
+            }
+            AiError::Cancelled => crate::modules::ai::t("cancelled").to_owned(),
+            AiError::Other(text) => {
+                crate::modules::ai::ta("the-request-failed-error", &[("error", text)])
+            }
         }
     }
 

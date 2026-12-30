@@ -15,7 +15,7 @@ use super::docs_app;
 use super::docs_card::{self, Ask, Msg};
 use super::{confluence, confluence_upload as cu, provider};
 use crate::focus::{self, Spec};
-use crate::i18n::{fill, tr};
+use crate::i18n::tr;
 use crate::plugin::secret::SecretText;
 use crate::present_view::text_input;
 use crate::theme::{dim, ButtonKind};
@@ -54,7 +54,7 @@ fn on(cf: Cf) -> Msg {
 /// The setup form.
 pub fn form(setup: &Setup) -> Element<'_, Msg> {
     let token = text_input(
-        tr("API token or personal access token (empty: keep the saved one)"),
+        crate::modules::ai::t("api-token-or-personal-access-token-empty-keep"),
         setup.token.as_str(),
     )
     .id(Id::new("docs-cf-token"))
@@ -70,22 +70,25 @@ pub fn form(setup: &Setup) -> Element<'_, Msg> {
         dim::radius_button(),
     );
     column![
-        overlay::section_label(tr("Confluence upload")),
-        overlay::hint(tr(
-            "Pages go to a space of Confluence through its REST API. The address must be HTTPS; for Confluence Cloud it ends in /wiki. Cloud takes the e-mail of your account and an API token, Data Center a personal access token (leave the e-mail empty). The token is kept in the system keyring.",
+        overlay::section_label(crate::modules::ai::t("confluence-upload")),
+        overlay::hint(crate::modules::ai::t(
+            "pages-go-to-a-space-of-confluence-through-its"
         )),
         docs_card::field(
-            tr("Address, e.g. https://example.atlassian.net/wiki"),
+            crate::modules::ai::t("address-e-g-https-example-atlassian-net-wiki"),
             &setup.url,
             "docs-cf-url",
             |url| on(Cf::Url(url))
         ),
         row![
-            docs_card::field(tr("Space key"), &setup.space, "docs-cf-space", |space| on(
-                Cf::Space(space)
-            )),
             docs_card::field(
-                tr("Parent page id (optional)"),
+                crate::modules::ai::t("space-key"),
+                &setup.space,
+                "docs-cf-space",
+                |space| on(Cf::Space(space))
+            ),
+            docs_card::field(
+                crate::modules::ai::t("parent-page-id-optional"),
                 &setup.parent,
                 "docs-cf-parent",
                 |parent| on(Cf::Parent(parent))
@@ -94,7 +97,7 @@ pub fn form(setup: &Setup) -> Element<'_, Msg> {
         .spacing(dim::space_s()),
         row![
             docs_card::field(
-                tr("E-mail (Cloud only)"),
+                crate::modules::ai::t("e-mail-cloud-only"),
                 &setup.email,
                 "docs-cf-email",
                 |email| on(Cf::Email(email))
@@ -104,7 +107,7 @@ pub fn form(setup: &Setup) -> Element<'_, Msg> {
         .spacing(dim::space_s()),
         row![
             docs_card::small_button(
-                tr("Remove Confluence upload"),
+                crate::modules::ai::t("remove-confluence-upload"),
                 ButtonKind::Ghost,
                 Some(on(Cf::Remove))
             ),
@@ -210,19 +213,27 @@ impl App {
                 };
                 let url = setup.url.trim().to_owned();
                 let problem = if let Err(error) = provider::check_url(&url) {
-                    Some(fill(
-                        tr("Not sent: {reason}"),
+                    Some(crate::modules::ai::ta(
+                        "not-sent-reason",
                         &[("reason", error.message())],
                     ))
                 } else if !cu::valid_space(setup.space.trim()) {
-                    Some(tr("Type the key of the space the pages go to.").to_owned())
+                    Some(
+                        crate::modules::ai::t("type-the-key-of-the-space-the-pages-go-to")
+                            .to_owned(),
+                    )
                 } else if parent_of(&setup.parent).is_err() {
-                    Some(tr("The parent page id is a number (or empty).").to_owned())
+                    Some(
+                        crate::modules::ai::t("the-parent-page-id-is-a-number-or-empty").to_owned(),
+                    )
                 } else if (!setup.email.trim().is_empty()
                     || !setup.token.as_str().trim().is_empty())
                     && cu::make_token(&setup.email, setup.token.as_str()).is_none()
                 {
-                    Some(tr("Type the token, and for Confluence Cloud the e-mail address of your account (no spaces).").to_owned())
+                    Some(
+                        crate::modules::ai::t("type-the-token-and-for-confluence-cloud-the-e")
+                            .to_owned(),
+                    )
                 } else {
                     None
                 };
@@ -240,7 +251,7 @@ impl App {
             Cf::Upload => match cu::check(state.confluence.as_ref()) {
                 Ok(ready) => {
                     let fallback = if state.title.trim().is_empty() {
-                        tr("Documentation").to_owned()
+                        crate::modules::ai::t("documentation").to_owned()
                     } else {
                         state.title.trim().to_owned()
                     };
@@ -282,13 +293,16 @@ impl App {
                         Ok(Some(token)) => {
                             cu::send(&ready, &token, &title, &confluence::storage(&markdown))
                         }
-                        Ok(None) => Err(tr(
-                            "No token is saved for Confluence; enter it in the Confluence settings.",
+                        Ok(None) => Err(crate::modules::ai::t(
+                            "no-token-is-saved-for-confluence-enter-it-in",
                         )
                         .to_owned()),
                         Err(error) => Err(error.message()),
                     };
-                    emit(Message::For(key, Box::new(Message::Docs(Msg::Uploaded(result)))));
+                    emit(Message::For(
+                        key,
+                        Box::new(Message::Docs(Msg::Uploaded(result))),
+                    ));
                 }))
             }
             Some(Ask::ConfluenceApprove(url)) => {
@@ -298,12 +312,15 @@ impl App {
                 // The fields may have changed while the question was open.
                 let space = setup.space.trim().to_owned();
                 let (true, Ok(parent)) = (cu::valid_space(&space), parent_of(&setup.parent)) else {
-                    state.set_note(tr("Type the key of the space the pages go to."), true);
+                    state.set_note(
+                        crate::modules::ai::t("type-the-key-of-the-space-the-pages-go-to"),
+                        true,
+                    );
                     return Task::none();
                 };
                 let Some(path) = path else {
                     state.set_note(
-                        tr("There is no config folder to keep the wiki settings in."),
+                        crate::modules::ai::t("there-is-no-config-folder-to-keep-the-wiki"),
                         true,
                     );
                     return Task::none();
@@ -316,8 +333,8 @@ impl App {
                 };
                 if let Err(error) = cu::save(&path, &target) {
                     state.set_note(
-                        fill(
-                            tr("The wiki settings could not be saved: {error}"),
+                        crate::modules::ai::ta(
+                            "the-wiki-settings-could-not-be-saved-error",
                             &[("error", &error.to_string())],
                         ),
                         true,
@@ -331,7 +348,10 @@ impl App {
                     .is_some_and(|old| old.url != target.url);
                 let url = target.url.clone();
                 state.confluence = Some(target);
-                state.set_note(tr("Confluence is set up for uploads."), false);
+                state.set_note(
+                    crate::modules::ai::t("confluence-is-set-up-for-uploads"),
+                    false,
+                );
                 let token = cu::make_token(&setup.email, setup.token.as_str());
                 if token.is_none() && !moved {
                     return Task::none();
@@ -362,7 +382,7 @@ impl App {
         state.confluence = None;
         state.confluence_setup = None;
         state.ask = None;
-        state.set_note(tr("Confluence upload removed."), false);
+        state.set_note(crate::modules::ai::t("confluence-upload-removed"), false);
         self.docs_token_job(|store| super::keys::forgotten(cu::delete_token(store)))
     }
 }
