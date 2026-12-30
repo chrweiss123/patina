@@ -194,10 +194,6 @@ pub enum Command {
     EvidenceLogs,
     /// Something to do with case files (see `case_app.rs`).
     Case(crate::case_card::Cmd),
-    /// The card "Timeline" (see `timeline_app.rs`).
-    Timeline,
-    /// The card "Triage sets" (see `triage_app.rs`).
-    Triage,
     /// A new tab with the profile of this name (the same as a choice in the menu at "+").
     NewTabWithProfile(String),
     /// Insert the snippet of this name into the focused pane (asks for placeholder values first;
@@ -244,13 +240,6 @@ pub enum Command {
     /// The focused pane's selection marked for "Compare outputs" (`true`), or compared with
     /// the marked output (`false`); see `outdiff_app.rs`.
     SelectionCompare(bool),
-    /// The decoder card with the focused pane's selection (see `decoder_app.rs`).
-    DecodeSelection,
-    /// The IOC card with the focused pane's selection, or its scrollback (see `iocs_app.rs`).
-    FindIocs,
-    /// Something to do with the focused pane's selected block, else its newest finished one
-    /// (the same as in the block's menu).
-    Block(crate::menu::BlockOp),
     /// The focused pane goes back to the window's text size ("Zoom panes with Ctrl+mouse wheel").
     ResetPaneZoom,
     /// A choice of the broadcast menu (start a broadcast for the tab or the group, stop it).

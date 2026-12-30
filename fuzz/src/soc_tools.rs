@@ -19,8 +19,8 @@
 
 use std::io::Write;
 
-use crate::decoder::{self, Chain, Decoder, MAX_OUTPUT, MAX_STEPS};
-use crate::iocs::{self, Format, Kind};
+use crate::modules::soc::decoder::{self, Chain, Decoder, MAX_OUTPUT, MAX_STEPS};
+use crate::modules::soc::iocs::{self, Format, Kind};
 
 /// The most bytes a fuzz input feeds a decoder (keeps a run fast; the limits are tested in
 /// the module's unit tests).

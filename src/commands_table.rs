@@ -557,12 +557,6 @@ pub static ROWS: &[Row] = &[
     .owner("case"),
     row("case.check", "Check case file", None, Some("")).owner("case"),
     row("case.export", "Export case…", None, Some("")).owner("case"),
-    row("soc.timeline", "Timeline of all panes…", None, Some("")).owner("soc"),
-    row("soc.triage", "Run a triage set…", None, Some("")).owner("soc"),
-    row("soc.decode", "Decode selection", None, Some("selection"))
-        .owner("soc")
-        .when("selection"),
-    row("soc.iocs.find", "Find IOCs", None, Some("")).owner("soc"),
     row("preview.open", "Open preview…", None, Some("")).owner("preview"),
     row("preview.selection", "Preview file", None, Some("selection"))
         .owner("preview")
@@ -605,8 +599,6 @@ pub static ROWS: &[Row] = &[
     )
     .owner("preview")
     .when(PREVIEW),
-    row("soc.iocs.copy", "Copy IOC", None, None).owner("soc"),
-    row("soc.iocs.copy-defanged", "Copy IOC defanged", None, None).owner("soc"),
     row("ai.log", "AI request log", None, Some(""))
         .owner("ai")
         .right("ai.chat"),
@@ -735,13 +727,6 @@ pub static ROWS: &[Row] = &[
     )
     .owner("relay")
     .right("remote.relay.connect"),
-    row(
-        "soc.iocs.block",
-        "Command block: find IOCs in output",
-        None,
-        Some("pane.block"),
-    )
-    .owner("soc"),
 ];
 
 /// The row of a command id.
@@ -754,7 +739,6 @@ pub fn row_of(id: &str) -> Option<&'static Row> {
 /// context menu runs itself).
 pub fn fixed(id: &str) -> Option<Fixed> {
     use crate::case_card::Cmd as Case;
-    use crate::menu::BlockOp;
     use crate::tabmenu::Choice as TabChoice;
     Some(match id {
         "terminal.reset" => Fixed::ResetTerminal,
@@ -783,10 +767,6 @@ pub fn fixed(id: &str) -> Option<Fixed> {
         "case.add.bookmarks" => Fixed::Case(Case::AddBookmarks),
         "case.check" => Fixed::Case(Case::Check),
         "case.export" => Fixed::Case(Case::Export),
-        "soc.timeline" => Fixed::Timeline,
-        "soc.triage" => Fixed::Triage,
-        "soc.decode" => Fixed::DecodeSelection,
-        "soc.iocs.find" => Fixed::FindIocs,
         "ai.log" => Fixed::AiLog,
         "ai.docs" => Fixed::AiDocs,
         "ai.agent" => Fixed::AiAgent,
@@ -820,7 +800,6 @@ pub fn fixed(id: &str) -> Option<Fixed> {
         "relay.share.pane" => Fixed::Remote(crate::remote::share::command::Msg::Open(None)),
         "relay.panel" => Fixed::Remote(crate::remote::share::command::Msg::ShowPanel),
         "relay.stop" => Fixed::Remote(crate::remote::share::command::Msg::EmergencyStop),
-        "soc.iocs.block" => Fixed::Block(BlockOp::FindIocs),
         _ => return None,
     })
 }
@@ -914,8 +893,6 @@ mod tests {
                     | "ai.level"
                     | "links.open"
                     | "links.copy"
-                    | "soc.iocs.copy"
-                    | "soc.iocs.copy-defanged"
                     | "vpn.pane"
                     | "plugins.commands"
             );

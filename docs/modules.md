@@ -146,7 +146,7 @@ editor, hosts, snippets, themes, the Modules page) and cannot be switched off.
 | `case` | `case.*` (evidence log, case file, export) | Evidence log | `evidence.record` | switchable |
 | `secrets` | `secrets.*` | Secrets | `secrets.*` | switchable |
 | `checks` | `checks.*` (none yet) | Connection checks | none of its own | switchable |
-| `soc` | `soc.*` (timeline, triage, decode, IOCs) | SOC tools | `ioc.*` | switchable |
+| `soc` | `soc.*` (`timeline`, `triage`, `decode`, `iocs.find`, `iocs.block`, `iocs.copy`, `iocs.copy-defanged`) | SOC tools | `ioc.*` | moved |
 | `relay` | `relay.*` | Remote access | `relay.*`, `remote.*`, `share.*`, `ssh.share` | switchable |
 | `broadcast` | `broadcast.*` (`menu`, `input.toggle`, `start.tab`, `start.group`, `stop`, `pick`, `click`, `result`, `copy-hosts`, `pane.toggle`) | Broadcast | none of its own | moved |
 | `agents` | `agents.*` (none yet) | Coding agents | `ai.agent.*` | switchable |
@@ -176,6 +176,14 @@ Switched off, the header of a block, the block menu, the entries for a block in 
 palette entries and the settings section are gone, and nothing acts on a block. The detection of the
 blocks (`blocks.rs`) is the core's: done notices, the jump between prompts, the evidence log and the SOC
 tools read the blocks whether the module is on or not, so they keep working. `soc.iocs.block` is the SOC module's.
+
+`soc` has moved: the decoder, the IOC search and marks, the timeline and the triage sets live in
+`src/modules/soc/`, its seven commands are in its `module.rs`, and its texts are its own Fluent files.
+Switched off, it has no command, palette entry or settings section, the context menu has no "Decode
+selection", "Find IOCs" or "Copy IOC", the terminal marks no indicator, and its cards close (a triage
+set that runs is stopped with Ctrl+C first). The settings, the triage sets of the user and what the case
+file already holds stay. "Copy IOC" and "Copy IOC defanged" are entries of the menu on a marked
+indicator only; their `when` is `false`, so the palette does not offer them.
 
 `presentation` has moved too: the command with its shortcut (`presentation.toggle`), the header button
 with its menu and the settings rows live in `src/modules/presentation/`. The masking engine (`present.rs`,

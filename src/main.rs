@@ -39,9 +39,6 @@ mod conntype;
 mod copyfmt;
 mod cpu_time;
 mod crashlog;
-mod decoder;
-mod decoder_app;
-mod decoder_card;
 mod divider;
 mod dnd;
 mod dnd_app;
@@ -85,11 +82,6 @@ mod inventory_app;
 mod inventory_import;
 mod inventory_lists;
 mod inventory_store;
-mod ioc_marks;
-mod ioc_marks_app;
-mod iocs;
-mod iocs_app;
-mod iocs_card;
 mod jobs;
 mod kbd_guard;
 mod keyed_state;
@@ -276,9 +268,6 @@ mod test_https;
 mod theme;
 mod themefile;
 mod ticker;
-mod timeline;
-mod timeline_app;
-mod timeline_card;
 mod timestamp;
 mod tip;
 mod titlebar;
@@ -293,9 +282,6 @@ mod tokens_shots;
 mod toolcheck;
 mod transfer;
 mod transfer_app;
-mod triage;
-mod triage_app;
-mod triage_card;
 mod tunnel_app;
 mod tunnel_list;
 mod tunnels;
@@ -992,7 +978,7 @@ struct Win {
     /// The link under the right click while the context menu is open (see `linkmenu.rs`).
     link_menu: Option<linkmenu::Target>,
     /// The marked IOC under the right click while the context menu is open (`ioc_marks.rs`).
-    ioc_mark_menu: Option<ioc_marks_app::Target>,
+    ioc_mark_menu: Option<modules::soc::ioc_marks_app::Target>,
     /// A snippet for other panes waiting for the answer to "insert anyway?".
     snippet_scope_confirm: Option<snippet_scope::Pending>,
     /// The open palette lists the snippets for other panes too (dimmed); off at every opening.
@@ -1032,17 +1018,17 @@ struct Win {
     /// The open comparison of two outputs ("Compare outputs"), otherwise `None`.
     outdiff: Option<outdiff_card::State>,
     /// The open decoder card (SOC tools), otherwise `None`.
-    decoder: Option<decoder_card::State>,
+    decoder: Option<modules::soc::decoder_card::State>,
     /// The open IOC card (SOC tools), otherwise `None`.
-    iocs: Option<iocs_card::State>,
+    iocs: Option<modules::soc::iocs_card::State>,
     /// The open card of watch mode (its form or its runs), otherwise `None`.
     watch_card: Option<watch_card::State>,
     /// The open card "Case file", otherwise `None`.
     case_card: Option<case_card::State>,
     /// The open card "Timeline", otherwise `None`.
-    timeline: Option<timeline_card::State>,
+    timeline: Option<modules::soc::timeline_card::State>,
     /// The open card "Triage sets" (with a set's run), otherwise `None`.
-    triage: Option<triage_card::State>,
+    triage: Option<modules::soc::triage_card::State>,
     /// Transitions in flight (overlay appearance, tab hover and selection).
     anims: anim::Anims<anim::Key>,
     /// What the animations were last synchronised with (to spot what changed).
@@ -1197,7 +1183,7 @@ struct App {
     /// Log highlighting: the IOC lists and the cache of row spans (see `loghl_app.rs`).
     loghl: loghl_app::State,
     /// IOC marks in the output: the cache of row marks (see `ioc_marks.rs`).
-    ioc_marks: ioc_marks_app::State,
+    ioc_marks: modules::soc::ioc_marks_app::State,
     /// The notices that came from the config file (the ones of its last read are in `notices` too):
     /// a reload replaces only these, so notices of other sources (themes, snippets, backups, save errors) stay.
     config_notices: Vec<String>,
@@ -1449,15 +1435,15 @@ enum Message {
     /// The comparison of two outputs (see `outdiff_app.rs`).
     OutDiff(outdiff_card::Msg),
     /// The decoder card (see `decoder_app.rs`).
-    Decoder(decoder_card::Msg),
+    Decoder(modules::soc::decoder_card::Msg),
     /// The IOC card (see `iocs_app.rs`).
-    Iocs(iocs_card::Msg),
+    Iocs(modules::soc::iocs_card::Msg),
     /// The card "Documentation from command blocks" (see `ai/docs_app.rs`).
     Docs(ai::docs_card::Msg),
     /// The card "Case file" and its work in the background (see `case_app.rs`).
     Case(case_app::Event),
-    Timeline(timeline_app::Event),
-    Triage(triage_app::Event),
+    Timeline(modules::soc::timeline_app::Event),
+    Triage(modules::soc::triage_app::Event),
     /// The `user@host` pill of a pane was clicked: copy its host name.
     CopyPromptHost(PaneId),
     /// New window size.
@@ -6261,9 +6247,11 @@ impl App {
                 let scrollback = modules::blocks::app::scrollback_entries(pane, viewer, click);
                 let mut state = Self::pane_menu(pane, position, block, copy_extras, scrollback);
                 let link = linkmenu::at_click(pane, position, pane.metrics(metrics));
-                // The fields, not `App::ioc_marker`: the pane is borrowed from the window.
-                let mark = self.settings.terminal.mark_iocs.then(|| {
-                    ioc_marks_app::at_click(
+                // The fields, not `App::ioc_marks_on`: the pane is borrowed from the window.
+                let marks_on =
+                    self.settings.terminal.mark_iocs && self.modules.is_enabled(modules::soc::ID);
+                let mark = marks_on.then(|| {
+                    modules::soc::ioc_marks_app::at_click(
                         &self.ioc_marks.marker,
                         pane,
                         position,
@@ -7116,10 +7104,15 @@ impl App {
             layers.push(outdiff_card::view(card, appear(anim::Key::OutDiff)).map(Message::OutDiff));
         }
         if let Some(card) = &win.decoder {
-            layers.push(decoder_card::view(card, appear(anim::Key::Decoder)).map(Message::Decoder));
+            layers.push(
+                modules::soc::decoder_card::view(card, appear(anim::Key::Decoder))
+                    .map(Message::Decoder),
+            );
         }
         if let Some(card) = &win.iocs {
-            layers.push(iocs_card::view(card, appear(anim::Key::Iocs)).map(Message::Iocs));
+            layers.push(
+                modules::soc::iocs_card::view(card, appear(anim::Key::Iocs)).map(Message::Iocs),
+            );
         }
         layers.extend(self.docs_layer(win, appear(anim::Key::Docs)));
         if let Some(card) = &win.case_card {
@@ -7130,14 +7123,14 @@ impl App {
         }
         if let Some(card) = &win.timeline {
             layers.push(
-                timeline_card::view(card, appear(anim::Key::Timeline))
-                    .map(|msg| Message::Timeline(timeline_app::Event::Ui(msg))),
+                modules::soc::timeline_card::view(card, appear(anim::Key::Timeline))
+                    .map(|msg| Message::Timeline(modules::soc::timeline_app::Event::Ui(msg))),
             );
         }
         if let Some(card) = &win.triage {
             layers.push(
-                triage_card::view(card, appear(anim::Key::Triage))
-                    .map(|msg| Message::Triage(triage_app::Event::Ui(msg))),
+                modules::soc::triage_card::view(card, appear(anim::Key::Triage))
+                    .map(|msg| Message::Triage(modules::soc::triage_app::Event::Ui(msg))),
             );
         }
         // The settings dialog covers everything, the menu included.
@@ -10415,8 +10408,6 @@ impl App {
             },
             Command::EvidenceLogs => self.open_evidence_logs(),
             Command::Case(cmd) => self.case_command(cmd),
-            Command::Timeline => self.open_timeline(),
-            Command::Triage => self.open_triage(),
             Command::Broadcast(choice) => self.broadcast_choice(choice),
             Command::BroadcastSelection(name) => {
                 self.apply_selection(&name);
@@ -10424,9 +10415,6 @@ impl App {
             }
             Command::CopyAsMarkdown => self.copy_markdown(self.focused().id),
             Command::SelectionCompare(mark) => self.selection_compare(mark),
-            Command::DecodeSelection => self.open_decoder(self.focused().id),
-            Command::FindIocs => self.open_iocs(self.focused().id),
-            Command::Block(op) => self.palette_block_action(op),
             Command::ResetPaneZoom => {
                 let id = self.focused().id;
                 self.reset_pane_zoom(id);

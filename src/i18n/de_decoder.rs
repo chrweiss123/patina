@@ -54,36 +54,8 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Keine Unix-Zeit in Sekunden, Millisekunden oder Mikrosekunden.",
     ),
     // The card
-    ("Decode", "Dekodieren"),
-    ("Local only", "Nur lokal"),
-    ("1 byte", "1 Byte"),
     ("text", "Text"),
     ("binary", "binär"),
-    ("Auto: {decoder}", "Automatisch: {decoder}"),
-    ("Auto: nothing fits", "Automatisch: nichts passt"),
-    ("Algorithm (alg): {alg}", "Algorithmus (alg): {alg}"),
-    (
-        "No signature. Nothing was verified.",
-        "Keine Signatur. Nichts wurde geprüft.",
-    ),
-    (
-        "Signature ({count} bytes) NOT verified: anyone could have made this token.",
-        "Signatur ({count} Bytes) NICHT geprüft: Dieses Token könnte jeder erstellt haben.",
-    ),
-    (
-        "Only the first 4 KiB are shown as a hex dump; Copy result copies all of it.",
-        "Nur die ersten 4 KiB werden als Hex-Dump gezeigt; „Ergebnis kopieren“ kopiert alles.",
-    ),
-    (
-        "Only the first 32 KiB are shown; Copy result copies all of it.",
-        "Nur die ersten 32 KiB werden gezeigt; „Ergebnis kopieren“ kopiert alles.",
-    ),
-    (
-        "Hidden characters (controls, direction marks) are shown as �.",
-        "Verborgene Zeichen (Steuerzeichen, Richtungsmarken) werden als � gezeigt.",
-    ),
-    ("Copy result", "Ergebnis kopieren"),
-    ("Result copied as hex.", "Ergebnis als Hex kopiert."),
     // Context menu and palette
     ("Decode selection", "Auswahl dekodieren"),
     ("Only with a selection", "Nur mit einer Auswahl"),

@@ -7,55 +7,13 @@ pub const ENTRIES: &[(&str, &str)] = &[
     // Menu and palette
     ("Find IOCs", "IOCs suchen"),
     ("Find IOCs in output", "IOCs in der Ausgabe suchen"),
-    (
-        "Command block: find IOCs in output",
-        "Befehlsblock: IOCs in der Ausgabe suchen",
-    ),
     // Kinds, formats and verdicts
     ("E-mail", "E-Mail"),
     ("Plain list", "Einfache Liste"),
     ("Malicious", "Bösartig"),
     ("Suspicious", "Verdächtig"),
     ("Harmless", "Harmlos"),
-    ("1 value", "1 Wert"),
-    ("{count} values", "{count} Werte"),
     // The card
-    ("Indicators of compromise", "Indicators of Compromise"),
-    ("Scrollback", "Verlauf"),
-    ("Command output", "Befehlsausgabe"),
-    ("Looking for IOCs…", "Suche nach IOCs …"),
-    (
-        "No IP addresses, domains, URLs, e-mail addresses or hashes found.",
-        "Keine IP-Adressen, Domains, URLs, E-Mail-Adressen oder Hashes gefunden.",
-    ),
-    ("All ({count})", "Alle ({count})"),
-    ("Defanged", "Entschärft"),
-    ("{ticked} ticked", "{ticked} angehakt"),
-    ("Tick all shown", "Alle gezeigten anhaken"),
-    ("Untick all", "Alle Haken entfernen"),
-    (
-        "The first {drawn} of {count} values are shown; copies and saves cover all of them.",
-        "Die ersten {drawn} von {count} Werten werden gezeigt; Kopieren und Speichern umfassen alle.",
-    ),
-    (
-        "The text was too long or held too many values; only a part was searched.",
-        "Der Text war zu lang oder enthielt zu viele Werte; nur ein Teil wurde durchsucht.",
-    ),
-    ("Look up with {plugin}", "Mit {plugin} nachschlagen"),
-    ("Asking the plugin…", "Frage das Plugin …"),
-    (
-        "Tick at most 50 values for a lookup.",
-        "Hake für eine Abfrage höchstens 50 Werte an.",
-    ),
-    (
-        "Only the ticked values go to the plugin.",
-        "Nur die angehakten Werte gehen an das Plugin.",
-    ),
-    ("File (~/iocs.csv)", "Datei (~/iocs.csv)"),
-    ("Copied {values}.", "{values} kopiert."),
-    ("Saved as {file}.", "Gespeichert als {file}."),
-    ("{plugin} answered for {values}.", "{plugin} hat zu {values} geantwortet."),
-    ("Open {host}", "{host} öffnen"),
     // The plugin right
     (
         "Look up indicators of compromise you choose",
@@ -65,10 +23,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "Only the values you tick in the IOC card, only when you click; the plugin answers with a verdict, a short text and a link per value.",
         "Nur die Werte, die du in der IOC-Karte anhakst, und nur auf deinen Klick; das Plugin antwortet je Wert mit einer Einschätzung, einem kurzen Text und einem Link.",
-    ),
-    (
-        "A ticked value is a secret; it is not sent to a plugin.",
-        "Ein angehakter Wert ist ein Geheimnis; er wird nicht an ein Plugin gesendet.",
     ),
     // Why a plugin's answer was refused
     (

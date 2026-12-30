@@ -58,7 +58,6 @@ mod patina {
     pub mod copyfmt;
     pub mod cpu_time;
     pub mod crashlog;
-    pub mod decoder;
     pub mod divider;
     pub mod editor;
     pub mod envpath;
@@ -85,8 +84,6 @@ mod patina {
     pub mod inventory_import;
     pub mod inventory_lists;
     pub mod inventory_store;
-    pub mod ioc_marks;
-    pub mod iocs;
     pub mod kbd_guard;
     pub mod keymap;
     pub mod keys;
@@ -160,6 +157,11 @@ mod patina {
             pub mod menu;
             pub mod ring;
             pub mod saved;
+        }
+        pub mod soc {
+            pub mod decoder;
+            pub mod ioc_marks;
+            pub mod iocs;
         }
         pub mod presentation {
             pub const ID: &str = "presentation";
