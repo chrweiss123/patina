@@ -3466,6 +3466,7 @@ dependencies = [
  "patina-ids",
  "patina-layout",
  "patina-link",
+ "patina-plugin-host",
  "patina-relay",
  "patina-rights",
  "patina-tokens",

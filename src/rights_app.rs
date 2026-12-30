@@ -462,6 +462,120 @@ fn ai_level_open(level: crate::ai::rights::Rights) -> bool {
         && (!matches!(level, Rights::AllowList | Rights::Autonomous) || may_ever("rules.auto"))
 }
 
+/// The subject of the built-in agent in the engine.
+pub fn agent_subject() -> Subject {
+    Subject::Ai {
+        agent: "agent".to_owned(),
+    }
+}
+
+/// What the engine says of a command of the agent that is to run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentRun {
+    /// It may run without the dialog.
+    Alone,
+    /// It runs only after the user approved it in the dialog.
+    Dialog,
+    /// It may not run.
+    Refused,
+}
+
+/// The right a command of the agent needs at `level`, and the grants the user's choice of the
+/// level means for this one decision: "Allow list" (for a command on the list) and "Autonomous"
+/// (for `left`, the time that remains) allow without the dialog; every other level asks for
+/// each command (the default of the catalogue). `None`: this level runs no commands.
+fn agent_standing(
+    level: crate::ai::rights::Rights,
+    on_allow_list: bool,
+    left: std::time::Duration,
+) -> Option<(&'static str, Vec<GrantRecord>)> {
+    use crate::ai::rights::Rights;
+    let standing = |right: &str, until: Option<u64>| GrantRecord {
+        key: patina_rights::GrantKey {
+            who: Who::Kind(patina_rights::SubjectKind::Ai),
+            right: NewRight(right.to_owned()),
+            resource: None,
+        },
+        grant: Grant {
+            level: Level::Allow,
+            scope: Scope::Session,
+            until,
+        },
+    };
+    match level {
+        Rights::Read | Rights::Suggest => None,
+        Rights::Confirm => Some(("ai.agent.confirm", Vec::new())),
+        Rights::AllowList if on_allow_list => Some((
+            "ai.agent.allowlist",
+            vec![standing("ai.agent.allowlist", None)],
+        )),
+        Rights::AllowList => Some(("ai.agent.confirm", Vec::new())),
+        Rights::Autonomous => Some((
+            "ai.agent.autonomous",
+            vec![standing("ai.agent.autonomous", Some(now() + left.as_secs()))],
+        )),
+    }
+}
+
+fn agent_request(right: &str) -> Request {
+    Request {
+        subject: agent_subject(),
+        right: NewRight(right.to_owned()),
+        resource: None,
+        why: None,
+    }
+}
+
+/// How a command of the agent runs at `level` now. Not logged (the window asks while it draws
+/// and while it goes on by itself); [`agent_run_checked`] is the one that is.
+pub fn agent_run(
+    level: crate::ai::rights::Rights,
+    on_allow_list: bool,
+    left: std::time::Duration,
+) -> AgentRun {
+    let Some((right, standing)) = agent_standing(level, on_allow_list, left) else {
+        return AgentRun::Refused;
+    };
+    match with(|engine| engine.decide_with(&agent_request(right), &standing)) {
+        Decision::Allow => AgentRun::Alone,
+        Decision::Ask(_) => AgentRun::Dialog,
+        Decision::Deny(_) => AgentRun::Refused,
+    }
+}
+
+/// The command is about to be written: whether the engine lets it run, logged.
+/// `approved`: the user approved it in the dialog (an answer of one use, which the engine
+/// consumes); without it only a command that may run alone passes.
+pub fn agent_run_checked(
+    level: crate::ai::rights::Rights,
+    on_allow_list: bool,
+    left: std::time::Duration,
+    approved: bool,
+) -> bool {
+    let Some((right, standing)) = agent_standing(level, on_allow_list, left) else {
+        return false;
+    };
+    with_service(|service| {
+        let request = agent_request(right);
+        match service.engine.check_with(&request, now(), &standing) {
+            Decision::Allow => true,
+            Decision::Ask(_) if approved => {
+                let once = Grant {
+                    level: Level::Allow,
+                    scope: Scope::Once,
+                    until: None,
+                };
+                service
+                    .engine
+                    .grant_with(Who::Subject(agent_subject()), &request.right, None, once)
+                    .is_ok()
+                    && service.engine.check(&request, now()) == Decision::Allow
+            }
+            _ => false,
+        }
+    })
+}
+
 /// The agent's levels that may not be chosen: those the policy closes.
 pub fn agent_forbidden() -> Vec<crate::ai::rights::Rights> {
     crate::ai::rights::Rights::ALL

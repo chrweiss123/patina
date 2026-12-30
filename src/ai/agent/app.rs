@@ -1034,13 +1034,11 @@ impl App {
         if !alone {
             return false;
         }
-        match self.agent_rights() {
-            Rights::Autonomous => true,
-            Rights::AllowList => {
-                rights::on_allow_list(&proposal.command, &self.settings.rules.automatic.allow)
-            }
-            _ => false,
-        }
+        crate::rights_app::agent_run(
+            self.agent_rights(),
+            rights::on_allow_list(&proposal.command, &self.settings.rules.automatic.allow),
+            self.w.agent.autonomous_left_now(),
+        ) == crate::rights_app::AgentRun::Alone
     }
 
     /// Goes on by itself as far as the rights allow: writes the next proposal that may run
@@ -1156,6 +1154,16 @@ impl App {
             let Some(target) = run.target_of(proposal) else {
                 return false;
             };
+            // The engine has the last word, and logs it: a command that did not run alone needs
+            // the user's approval, which the dialog gave.
+            if !crate::rights_app::agent_run_checked(
+                self.agent_rights(),
+                rights::on_allow_list(&proposal.command, &self.settings.rules.automatic.allow),
+                self.w.agent.autonomous_left_now(),
+                !proposal.auto,
+            ) {
+                return false;
+            }
             let pasted = self.any_pane(target.pane).is_some_and(|pane| {
                 pasted_as_is(pane, &proposal.command)
                     && readonly::check_in(&proposal.command, in_dev(pane)).is_ok()

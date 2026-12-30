@@ -4,6 +4,8 @@
 
 use patina_ids::PluginId;
 
+use std::time::Duration;
+
 use super::*;
 use crate::plugin::Right as PluginRight;
 use crate::policy::Policy;
@@ -630,4 +632,69 @@ fn an_answer_that_allows_waits_for_the_card_to_be_armed() {
     assert_eq!(answer(id, Answer::Allow(Scope::Once)), Err(AnswerError::NotArmed));
     answer(id, Answer::Deny).unwrap();
     assert!(!asking());
+}
+
+// ---- the agent's levels ----
+
+#[test]
+fn the_agent_runs_commands_as_its_level_and_the_policy_say() {
+    use crate::ai::rights::Rights;
+    let quarter = Duration::from_secs(15 * 60);
+    policy::set_policy_for_test(Policy::unrestricted());
+    // "Run after approval": every command goes through the dialog, never alone.
+    assert_eq!(agent_run(Rights::Confirm, false, Duration::ZERO), AgentRun::Dialog);
+    assert!(!agent_run_checked(Rights::Confirm, false, Duration::ZERO, false));
+    assert!(agent_run_checked(Rights::Confirm, false, Duration::ZERO, true));
+    // The approval was one use: the next command needs its own.
+    assert!(!agent_run_checked(Rights::Confirm, false, Duration::ZERO, false));
+    // "Allow list": alone only for a command on the list, else the dialog.
+    assert_eq!(agent_run(Rights::AllowList, true, Duration::ZERO), AgentRun::Alone);
+    assert_eq!(agent_run(Rights::AllowList, false, Duration::ZERO), AgentRun::Dialog);
+    assert!(agent_run_checked(Rights::AllowList, true, Duration::ZERO, false));
+    assert!(!agent_run_checked(Rights::AllowList, false, Duration::ZERO, false));
+    assert!(agent_run_checked(Rights::AllowList, false, Duration::ZERO, true));
+    // "Autonomous": alone while its time lasts, nothing once it is over.
+    assert_eq!(agent_run(Rights::Autonomous, false, quarter), AgentRun::Alone);
+    assert!(agent_run_checked(Rights::Autonomous, false, quarter, false));
+    assert_eq!(agent_run(Rights::Autonomous, false, Duration::ZERO), AgentRun::Refused);
+    assert!(!agent_run_checked(Rights::Autonomous, false, Duration::ZERO, true));
+    // "Read only" and "Suggest" run no command.
+    for level in [Rights::Read, Rights::Suggest] {
+        assert_eq!(agent_run(level, true, quarter), AgentRun::Refused);
+        assert!(!agent_run_checked(level, true, quarter, true));
+    }
+    // Nothing the user chose held anything open afterwards.
+    assert!(grants().is_empty());
+}
+
+#[test]
+fn the_policy_closes_what_the_agent_may_run() {
+    use crate::ai::rights::Rights;
+    let quarter = Duration::from_secs(900);
+    // `allow_automatic = false`
+    rights("deny = [\"rules.auto\", \"ai.agent.allowlist\", \"ai.agent.autonomous\"]");
+    assert_eq!(agent_run(Rights::AllowList, true, quarter), AgentRun::Refused);
+    assert_eq!(agent_run(Rights::Autonomous, true, quarter), AgentRun::Refused);
+    assert!(!agent_run_checked(Rights::Autonomous, true, quarter, true));
+    // The dialog still works at "Allow list" for a command that is not on the list.
+    assert_eq!(agent_run(Rights::Confirm, false, quarter), AgentRun::Dialog);
+    // `agent_forbid = ["confirm"]`: not even the approved command runs.
+    rights("deny = [\"ai.agent.confirm\"]");
+    assert_eq!(agent_run(Rights::Confirm, false, quarter), AgentRun::Refused);
+    assert!(!agent_run_checked(Rights::Confirm, false, quarter, true));
+    // A lock keeps the user's choice of the level from counting: the default (the dialog) holds.
+    rights("lock = [\"ai.agent.autonomous\"]");
+    assert_eq!(agent_run(Rights::Autonomous, false, quarter), AgentRun::Refused);
+}
+
+#[test]
+fn the_audit_log_names_what_the_agent_did_and_nothing_it_was_told() {
+    use crate::ai::rights::Rights;
+    policy::set_policy_for_test(Policy::unrestricted());
+    assert!(agent_run_checked(Rights::Confirm, false, Duration::ZERO, true));
+    let rows = audit();
+    assert!(rows
+        .iter()
+        .all(|row| row.subject == agent_subject() && row.resource.is_none()));
+    assert!(rows.iter().any(|row| row.outcome == patina_rights::Outcome::Allow));
 }

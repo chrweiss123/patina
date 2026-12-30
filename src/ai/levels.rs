@@ -594,11 +594,10 @@ mod tests {
         let rules = Rules::new(&on, &policy);
         assert!(!rules.on() && rules.redact.is_none(), "held off");
         assert!(rules.provider_allowed("anything", 443));
-        let policy =
-            crate::policy::parse("[ai]\nproviders = [\"ai.example.org\", \"localhost:11434\"]\n")
-                .policy
-                .ai;
-        let rules = Rules::new(&Settings::default(), &policy);
+        crate::policy::set_policy_for_test(crate::policy::Policy::rules(
+            "only = [\"ai.chat=ai.example.org:443\", \"ai.chat=localhost:11434\"]",
+        ));
+        let rules = Rules::new(&Settings::default(), &AiPolicy::unrestricted());
         assert!(rules.provider_allowed("ai.example.org", 443));
         assert!(rules.provider_allowed("localhost", 11434));
         assert!(!rules.provider_allowed("localhost", 443));
