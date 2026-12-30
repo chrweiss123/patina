@@ -995,8 +995,8 @@ impl App {
         }
         let before = self.focused().id;
         let place = match target {
-            ui::Target::Pane => Some(iced::widget::pane_grid::Axis::Vertical),
-            ui::Target::Split => Some(iced::widget::pane_grid::Axis::Horizontal),
+            ui::Target::Pane => Some(crate::pages::Axis::Vertical),
+            ui::Target::Split => Some(crate::pages::Axis::Horizontal),
             ui::Target::Tab => None,
         };
         let title = host.name.clone();

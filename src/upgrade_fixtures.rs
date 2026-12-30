@@ -101,6 +101,11 @@ fn lists_load_cleanly_and_are_written_back_unchanged(
         let path = config_dir.join(spec(kind).file);
         let old = fs::read_to_string(&path).unwrap();
         assert_eq!(needs_migration(kind, &old), None, "{kind:?}");
+        if kind == Kind::Layouts {
+            // The panes of 2.x are not read in 3.0 (see `formats_fixtures`).
+            assert!(crate::layouts::parse(&old).lossy());
+            continue;
+        }
         let notices = match kind {
             Kind::Hosts => crate::hosts::lists::load_file(&path)
                 .map(|_| Vec::new())
@@ -240,6 +245,15 @@ fn the_keyring_items_of_1_0_1_are_found_under_the_same_names() {
     assert_eq!(found, ["t-main", "t-field"]);
 }
 
+/// The notices of the check without the one about the layouts file: the panes of 2.x layouts
+/// are not read in 3.0, so every old layouts file has exactly that one.
+fn without_layouts(mut notices: Vec<String>) -> Vec<String> {
+    let before = notices.len();
+    notices.retain(|notice| !notice.contains("layouts file"));
+    assert_eq!(before - notices.len(), 1, "{notices:#?}");
+    notices
+}
+
 /// `patina --check-config` (what the package upgrade job of the CI runs on these files) finds
 /// nothing and writes nothing.
 #[test]
@@ -248,7 +262,7 @@ fn the_check_of_the_1_0_1_folders_finds_nothing_and_writes_nothing() {
     let (config_dir, data) = copied(&temp, "1.0.1");
     let before = fs::read_dir(&config_dir).unwrap().count();
     let notices = crate::config_check::notices(&config_dir.join("config.toml"), Some(&data));
-    assert!(notices.is_empty(), "{notices:?}");
+    assert!(without_layouts(notices).is_empty());
     assert_eq!(fs::read_dir(&config_dir).unwrap().count(), before);
 }
 
@@ -511,7 +525,7 @@ fn the_check_of_the_2_1_folders_finds_nothing_and_writes_nothing() {
     let (config_dir, data) = copied(&temp, "2.1.0");
     let before = files(&temp.0);
     let notices = crate::config_check::notices(&config_dir.join("config.toml"), Some(&data));
-    assert!(notices.is_empty(), "{notices:?}");
+    assert!(without_layouts(notices).is_empty());
     assert_eq!(files(&temp.0), before);
 }
 
@@ -548,6 +562,7 @@ fn the_check_reports_broken_2_1_files_without_changing_them() {
     .unwrap();
     let before = files(&temp.0);
     let notices = crate::config_check::notices(&config_dir.join("config.toml"), Some(&data));
+    let notices = without_layouts(notices);
     assert_eq!(notices.len(), 5, "{notices:#?}");
     for (notice, part) in notices.iter().zip([
         "host-info.toml",
@@ -560,7 +575,10 @@ fn the_check_reports_broken_2_1_files_without_changing_them() {
     }
     assert_eq!(files(&temp.0), before);
     fs::write(&store, "not json").unwrap();
-    let notices = crate::config_check::notices(&config_dir.join("config.toml"), Some(&data));
+    let notices = without_layouts(crate::config_check::notices(
+        &config_dir.join("config.toml"),
+        Some(&data),
+    ));
     assert!(notices[3].contains("cannot be used"), "{notices:#?}");
     assert!(store.exists());
 }

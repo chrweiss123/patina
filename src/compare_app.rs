@@ -685,8 +685,8 @@ mod tests {
     use super::*;
     use crate::broadcast;
     use crate::broadcast_app::tab_pane_ids;
+    use crate::pages::Axis;
     use crate::windows::WinKey;
-    use iced::widget::pane_grid::Axis;
 
     fn app() -> App {
         let mut app = crate::test_env::app();

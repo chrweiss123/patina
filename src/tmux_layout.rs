@@ -13,7 +13,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use iced::widget::pane_grid::{self, Axis, Configuration, Node as GridNode, State};
+use iced::widget::pane_grid::{Axis, Configuration};
+use patina_layout::Node as PaneTree;
+
+use crate::pages::Panes;
+use crate::session::PaneId;
 
 use crate::tmux_cm;
 
@@ -347,169 +351,128 @@ pub enum ApplyError {
 }
 
 /// Makes `state` look like `tree`. Every pane of the tree must be in `state` or in `fresh`
-/// (checked first; `Missing` changes nothing). The same shape, axes and panes only change
-/// the split ratios (every handle stays). Otherwise one pane of `state` that is in the tree
-/// stays (the keeper; none: `NoKeeper`, nothing changed), every other one is taken out, and
-/// the tree is grown again from the keeper. Returns the values whose ids are not in the
-/// tree (the caller drops them: their sessions end). Values taken from `fresh` are removed
-/// from it.
+/// (checked first; `Missing` changes nothing). Panes that stay keep their place in the tab's
+/// registry (so their sessions go on); a pane of `state` that is in the tree must stay (none:
+/// `NoKeeper`, nothing changed). Returns the values whose ids are not in the tree (the caller
+/// drops them: their sessions end). Values taken from `fresh` are removed from it. `key_of` is
+/// the pane id the tab knows a value by, `id_of` its tmux id.
 pub fn apply<T>(
-    state: &mut State<T>,
+    state: &mut Panes<T>,
     tree: &Tree,
     id_of: impl Fn(&T) -> u32,
+    key_of: impl Fn(&T) -> PaneId,
     fresh: &mut HashMap<u32, T>,
 ) -> Result<Vec<T>, ApplyError> {
     let wanted = leaves(tree);
-    let present: HashSet<u32> = state.iter().map(|(_, value)| id_of(value)).collect();
+    let mut keys: HashMap<u32, PaneId> = state.iter().map(|(key, v)| (id_of(v), key)).collect();
     if let Some(&id) = wanted
         .iter()
-        .find(|id| !present.contains(id) && !fresh.contains_key(id))
+        .find(|id| !keys.contains_key(id) && !fresh.contains_key(id))
     {
         return Err(ApplyError::Missing(id));
     }
-    let mut splits = Vec::new();
-    if same_shape(state, state.layout(), tree, &id_of, &mut splits) {
-        for (split, ratio) in splits {
-            state.resize(split, ratio);
-        }
-        return Ok(Vec::new());
+    if !wanted.iter().any(|id| keys.contains_key(id)) {
+        return Err(ApplyError::NoKeeper);
     }
-    let wanted_set: HashSet<u32> = wanted.iter().copied().collect();
-    let order = layout_order(state.layout());
-    let keeper = order
-        .iter()
-        .copied()
-        .find(|pane| {
-            state
-                .get(*pane)
-                .is_some_and(|v| wanted_set.contains(&id_of(v)))
-        })
-        .ok_or(ApplyError::NoKeeper)?;
-    let keeper_id = state.get(keeper).map(&id_of).ok_or(ApplyError::NoKeeper)?;
-
-    let mut pool: HashMap<u32, T> = HashMap::new();
-    let mut dropped = Vec::new();
-    for pane in order {
-        if pane == keeper {
-            continue;
-        }
-        if let Some((value, _)) = state.close(pane) {
-            let id = id_of(&value);
-            if wanted_set.contains(&id) && !pool.contains_key(&id) && id != keeper_id {
-                pool.insert(id, value);
-            } else {
-                dropped.push(value);
+    let mut new = HashMap::new();
+    for id in &wanted {
+        if !keys.contains_key(id) {
+            if let Some(value) = fresh.remove(id) {
+                let key = key_of(&value);
+                keys.insert(*id, key);
+                new.insert(key, value);
             }
         }
     }
-    let first = wanted[0];
-    // The keeper's value sits in the first place of the tree while it grows; the place of
-    // the keeper's own id gets the first pane's value, and the two swap at the end.
-    let label = |id: u32| if id == keeper_id { first } else { id };
-    let mut take = |id: u32| pool.remove(&id).or_else(|| fresh.remove(&id));
-    let mut keeper_place = None;
-    grow(
-        state,
-        keeper,
-        tree,
-        keeper_id,
-        &label,
-        &mut take,
-        &mut keeper_place,
-    );
-    if let Some(place) = keeper_place.filter(|_| keeper_id != first) {
-        state.swap(keeper, place);
+    let Some(root) = node_of(tree, &keys) else {
+        // Not a layout the tab can hold: the panes go back.
+        fresh.extend(new.into_values().map(|v| (id_of(&v), v)));
+        return Err(ApplyError::NoKeeper);
+    };
+    match state.replace_tree(root, &mut new) {
+        Some(dropped) => Ok(dropped),
+        None => {
+            fresh.extend(new.into_values().map(|v| (id_of(&v), v)));
+            Err(ApplyError::NoKeeper)
+        }
     }
-    dropped.extend(pool.into_values());
-    Ok(dropped)
 }
 
-fn grow<T>(
-    state: &mut State<T>,
-    handle: pane_grid::Pane,
-    tree: &Tree,
-    keeper_id: u32,
-    label: &impl Fn(u32) -> u32,
-    take: &mut impl FnMut(u32) -> Option<T>,
-    keeper_place: &mut Option<pane_grid::Pane>,
-) {
-    match tree {
-        Tree::Leaf(id) => {
-            if *id == keeper_id {
-                *keeper_place = Some(handle);
-            }
-        }
+/// The tab's tree for a tmux tree; a row of three is one split of three parts again.
+fn node_of(tree: &Tree, keys: &HashMap<u32, PaneId>) -> Option<PaneTree> {
+    Some(match tree {
+        Tree::Leaf(id) => PaneTree::Leaf(crate::pages::leaf(*keys.get(id)?)),
         Tree::Split { axis, ratio, a, b } => {
-            let first_b = leaves(b)[0];
-            let Some(value) = take(label(first_b)) else {
-                return;
+            let axis = match axis {
+                Axis::Horizontal => crate::pages::Axis::Horizontal,
+                Axis::Vertical => crate::pages::Axis::Vertical,
             };
-            let Some((new, split)) = state.split(*axis, handle, value) else {
-                return;
-            };
-            state.resize(split, *ratio);
-            grow(state, handle, a, keeper_id, label, take, keeper_place);
-            grow(state, new, b, keeper_id, label, take, keeper_place);
+            PaneTree::binary(axis, *ratio, node_of(a, keys)?, node_of(b, keys)?)
         }
-    }
+    })
 }
 
-/// Whether `node` has the shape, axes and pane ids of `tree`; collects the splits and
-/// their new ratios.
-fn same_shape<T>(
-    state: &State<T>,
-    node: &GridNode,
-    tree: &Tree,
-    id_of: &impl Fn(&T) -> u32,
-    splits: &mut Vec<(pane_grid::Split, f32)>,
-) -> bool {
-    match (node, tree) {
-        (GridNode::Pane(pane), Tree::Leaf(id)) => state.get(*pane).map(id_of) == Some(*id),
-        (
-            GridNode::Split { id, axis, a, b, .. },
-            Tree::Split {
-                axis: want,
-                ratio,
-                a: ta,
-                b: tb,
-            },
-        ) => {
-            if axis != want {
-                return false;
-            }
-            splits.push((*id, *ratio));
-            same_shape(state, a, ta, id_of, splits) && same_shape(state, b, tb, id_of, splits)
+/// The tab's tree as a tmux tree (a chain of binary splits, the ratio of a part among the
+/// rest), the leaves by their value.
+#[cfg(any(test, fuzzing))]
+pub fn grid_tree(state: &Panes<u32>) -> Tree {
+    fn walk(state: &Panes<u32>, node: &PaneTree) -> Tree {
+        match node {
+            PaneTree::Leaf(l) => Tree::Leaf(state.get(l.id.0).copied().unwrap_or(u32::MAX)),
+            PaneTree::Stack { items, .. } => walk(state, &items[0]),
+            PaneTree::Split { axis, parts } => chain(state, *axis, parts),
         }
+    }
+    fn chain(state: &Panes<u32>, axis: crate::pages::Axis, parts: &[patina_layout::Part]) -> Tree {
+        match parts {
+            [only] => walk(state, &only.node),
+            [first, rest @ ..] => {
+                let all: f32 = parts.iter().map(|p| p.weight).sum();
+                Tree::Split {
+                    axis: match axis {
+                        crate::pages::Axis::Horizontal => Axis::Horizontal,
+                        crate::pages::Axis::Vertical => Axis::Vertical,
+                    },
+                    ratio: first.weight / all,
+                    a: Box::new(walk(state, &first.node)),
+                    b: Box::new(chain(state, axis, rest)),
+                }
+            }
+            [] => Tree::Leaf(u32::MAX),
+        }
+    }
+    walk(state, state.layout())
+}
+
+/// Same shape, axes and panes; ratios within a rounding error.
+#[cfg(any(test, fuzzing))]
+pub fn same_tree(a: &Tree, b: &Tree) -> bool {
+    match (a, b) {
+        (Tree::Leaf(x), Tree::Leaf(y)) => x == y,
+        (
+            Tree::Split {
+                axis: xa,
+                ratio: xr,
+                a: xl,
+                b: xb,
+            },
+            Tree::Split {
+                axis: ya,
+                ratio: yr,
+                a: yl,
+                b: yb,
+            },
+        ) => xa == ya && (xr - yr).abs() < 1e-4 && same_tree(xl, yl) && same_tree(xb, yb),
         _ => false,
     }
 }
 
-fn layout_order(node: &GridNode) -> Vec<pane_grid::Pane> {
-    let mut out = Vec::new();
-    fn walk(node: &GridNode, out: &mut Vec<pane_grid::Pane>) {
-        match node {
-            GridNode::Pane(pane) => out.push(*pane),
-            GridNode::Split { a, b, .. } => {
-                walk(a, out);
-                walk(b, out);
-            }
-        }
-    }
-    walk(node, &mut out);
-    out
-}
-
-/// The handle of the pane with this tmux id.
-#[cfg(test)]
-pub fn handle_of<T>(
-    state: &State<T>,
-    id: u32,
-    id_of: impl Fn(&T) -> u32,
-) -> Option<pane_grid::Pane> {
-    state
-        .iter()
-        .find(|(_, value)| id_of(value) == id)
-        .map(|(pane, _)| *pane)
+#[cfg(any(test, fuzzing))]
+pub fn grid(tree: &Tree) -> Panes<u32> {
+    Panes::from_configuration(configuration(tree, &mut Some).expect("all present"), &|v| {
+        u64::from(*v)
+    })
+    .expect("a grid")
 }
 
 #[cfg(test)]
@@ -519,27 +482,6 @@ mod tests {
     /// A layout string with its checksum.
     fn layout(body: &str) -> String {
         format!("{:04x},{body}", tmux_cm::checksum(body))
-    }
-
-    fn grid_tree(state: &State<u32>) -> Tree {
-        fn walk(state: &State<u32>, node: &GridNode) -> Tree {
-            match node {
-                GridNode::Pane(pane) => Tree::Leaf(state.get(*pane).copied().unwrap_or(u32::MAX)),
-                GridNode::Split {
-                    axis, ratio, a, b, ..
-                } => Tree::Split {
-                    axis: *axis,
-                    ratio: *ratio,
-                    a: Box::new(walk(state, a)),
-                    b: Box::new(walk(state, b)),
-                },
-            }
-        }
-        walk(state, state.layout())
-    }
-
-    fn grid(tree: &Tree) -> State<u32> {
-        State::with_configuration(configuration(tree, &mut Some).expect("all present"))
     }
 
     #[test]
@@ -682,21 +624,17 @@ mod tests {
         let tree = tree(&cell);
         let state = grid(&tree);
         assert_eq!(state.len(), 2);
-        assert_eq!(grid_tree(&state), tree);
+        assert!(same_tree(&grid_tree(&state), &tree));
         assert!(configuration(&tree, &mut |id| (id == 1).then_some(id)).is_none());
     }
 
     #[test]
     fn split_puts_the_new_pane_second() {
-        let (mut state, first) = State::new(1u32);
-        let (new, _) = state.split(Axis::Vertical, first, 2).expect("split works");
-        match state.layout() {
-            GridNode::Split { a, b, .. } => {
-                assert!(matches!(**a, GridNode::Pane(p) if p == first));
-                assert!(matches!(**b, GridNode::Pane(p) if p == new));
-            }
-            other => panic!("unexpected {other:?}"),
-        }
+        let mut state = Panes::new(1, 1u32);
+        state
+            .split(crate::pages::Axis::Vertical, 1, 2, 2)
+            .expect("split works");
+        assert_eq!(state.order(), vec![1, 2]);
     }
 
     fn split(axis: Axis, ratio: f32, a: Tree, b: Tree) -> Tree {
@@ -708,29 +646,35 @@ mod tests {
         }
     }
 
+    fn run(
+        state: &mut Panes<u32>,
+        tree: &Tree,
+        fresh: &mut HashMap<u32, u32>,
+    ) -> Result<Vec<u32>, ApplyError> {
+        apply(state, tree, |v| *v, |v| u64::from(*v), fresh)
+    }
+
     #[test]
     fn same_shape_only_moves_dividers() {
         let old = split(Axis::Vertical, 0.5, Tree::Leaf(1), Tree::Leaf(2));
         let mut state = grid(&old);
-        let handles: Vec<_> = state.iter().map(|(p, v)| (*p, *v)).collect();
+        let before = state.order();
         let new = split(Axis::Vertical, 0.3, Tree::Leaf(1), Tree::Leaf(2));
-        let dropped = apply(&mut state, &new, |v| *v, &mut HashMap::new()).expect("applies");
+        let dropped = run(&mut state, &new, &mut HashMap::new()).expect("applies");
         assert!(dropped.is_empty());
-        assert_eq!(grid_tree(&state), new);
-        let after: Vec<_> = state.iter().map(|(p, v)| (*p, *v)).collect();
-        assert_eq!(handles, after);
+        assert!(same_tree(&grid_tree(&state), &new));
+        assert_eq!(state.order(), before);
     }
 
     #[test]
     fn a_new_pane_is_split_off() {
         let mut state = grid(&Tree::Leaf(1));
-        let keep = handle_of(&state, 1, |v| *v).expect("pane 1");
         let new = split(Axis::Horizontal, 0.4, Tree::Leaf(1), Tree::Leaf(2));
         let mut fresh = HashMap::from([(2, 2u32), (9, 9)]);
-        let dropped = apply(&mut state, &new, |v| *v, &mut fresh).expect("applies");
+        let dropped = run(&mut state, &new, &mut fresh).expect("applies");
         assert!(dropped.is_empty());
-        assert_eq!(grid_tree(&state), new);
-        assert_eq!(handle_of(&state, 1, |v| *v), Some(keep));
+        assert!(same_tree(&grid_tree(&state), &new));
+        assert!(state.contains(1));
         assert_eq!(fresh, HashMap::from([(9, 9)]));
     }
 
@@ -744,16 +688,15 @@ mod tests {
         );
         let mut state = grid(&old);
         let new = split(Axis::Vertical, 0.6, Tree::Leaf(1), Tree::Leaf(3));
-        let dropped = apply(&mut state, &new, |v| *v, &mut HashMap::new()).expect("applies");
+        let dropped = run(&mut state, &new, &mut HashMap::new()).expect("applies");
         assert_eq!(dropped, vec![2]);
-        assert_eq!(grid_tree(&state), new);
+        assert!(same_tree(&grid_tree(&state), &new));
     }
 
     #[test]
     fn rearranged_panes_keep_their_values() {
         let old = split(Axis::Vertical, 0.5, Tree::Leaf(1), Tree::Leaf(2));
         let mut state = grid(&old);
-        let one = handle_of(&state, 1, |v| *v).expect("pane 1");
         let new = split(
             Axis::Horizontal,
             0.3,
@@ -761,11 +704,24 @@ mod tests {
             split(Axis::Vertical, 0.5, Tree::Leaf(2), Tree::Leaf(1)),
         );
         let mut fresh = HashMap::from([(3, 3u32)]);
-        let dropped = apply(&mut state, &new, |v| *v, &mut fresh).expect("applies");
+        let dropped = run(&mut state, &new, &mut fresh).expect("applies");
         assert!(dropped.is_empty());
-        assert_eq!(grid_tree(&state), new);
-        assert_eq!(handle_of(&state, 1, |v| *v), Some(one));
+        assert!(same_tree(&grid_tree(&state), &new));
+        assert_eq!(state.get(1), Some(&1));
         assert_eq!(state.len(), 3);
+    }
+
+    #[test]
+    fn a_row_of_three_stays_one_split() {
+        let tree = split(
+            Axis::Vertical,
+            0.25,
+            Tree::Leaf(1),
+            split(Axis::Vertical, 0.5, Tree::Leaf(2), Tree::Leaf(3)),
+        );
+        let state = grid(&tree);
+        assert!(matches!(state.layout(), PaneTree::Split { parts, .. } if parts.len() == 3));
+        assert!(same_tree(&grid_tree(&state), &tree));
     }
 
     #[test]
@@ -774,24 +730,17 @@ mod tests {
         let mut state = grid(&old);
         let new = split(Axis::Vertical, 0.5, Tree::Leaf(1), Tree::Leaf(5));
         assert_eq!(
-            apply(&mut state, &new, |v| *v, &mut HashMap::new()),
+            run(&mut state, &new, &mut HashMap::new()),
             Err(ApplyError::Missing(5))
         );
-        assert_eq!(grid_tree(&state), old);
+        assert!(same_tree(&grid_tree(&state), &old));
         let other = split(Axis::Vertical, 0.5, Tree::Leaf(7), Tree::Leaf(8));
         let mut fresh = HashMap::from([(7, 7u32), (8, 8)]);
         assert_eq!(
-            apply(&mut state, &other, |v| *v, &mut fresh),
+            run(&mut state, &other, &mut fresh),
             Err(ApplyError::NoKeeper)
         );
-        assert_eq!(grid_tree(&state), old);
+        assert!(same_tree(&grid_tree(&state), &old));
         assert_eq!(fresh.len(), 2);
-    }
-
-    #[test]
-    fn handles_by_id() {
-        let state = grid(&split(Axis::Vertical, 0.5, Tree::Leaf(1), Tree::Leaf(2)));
-        assert!(handle_of(&state, 2, |v| *v).is_some());
-        assert_eq!(handle_of(&state, 3, |v| *v), None);
     }
 }

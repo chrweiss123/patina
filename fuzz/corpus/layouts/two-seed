@@ -9,23 +9,7 @@ name = "api"
 color = "copper"
 pinned = true
 protected = true
-focus = 1
-split = "beside 0.3 pane below 0.6 pane pane"
-
-[[layout.tab.pane]]
-cwd = "/srv/api"
-name = "logs"
-profile = "Work"
-
-[[layout.tab.pane]]
-host = "web01"
-user = "admin"
-connect = "ssh"
-excluded = true
-
-[[layout.tab.pane]]
-host = "db1"
-connect = "tsh"
+page = "{\"format\":1,\"id\":1,\"focus\":2,\"root\":{\"type\":\"split\",\"axis\":\"vertical\",\"parts\":[{\"weight\":0.3,\"node\":{\"type\":\"leaf\",\"id\":1,\"kind\":\"terminal\",\"state\":{\"cwd\":\"/srv/api\",\"name\":\"logs\",\"profile\":\"Work\"}}},{\"weight\":0.7,\"node\":{\"type\":\"split\",\"axis\":\"horizontal\",\"parts\":[{\"weight\":0.6,\"node\":{\"type\":\"leaf\",\"id\":2,\"kind\":\"terminal\",\"state\":{\"launch\":{\"host\":\"web01\",\"user\":\"admin\",\"connect\":\"ssh\"},\"excluded\":true}}},{\"weight\":0.4,\"node\":{\"type\":\"leaf\",\"id\":3,\"kind\":\"terminal\",\"state\":{\"launch\":{\"host\":\"db1\",\"connect\":\"tsh\"}}}}]}}]}}"
 
 [[layout.tab]]
 
@@ -34,7 +18,4 @@ name = "Single"
 active = 0
 
 [[layout.tab]]
-split = "pane"
-
-[[layout.tab.pane]]
-cwd = "/tmp"
+page = "{\"format\":1,\"id\":1,\"focus\":1,\"root\":{\"type\":\"leaf\",\"id\":1,\"kind\":\"terminal\",\"state\":{\"cwd\":\"/tmp\"}}}"

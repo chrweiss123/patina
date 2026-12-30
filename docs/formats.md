@@ -54,12 +54,12 @@ rename or delete one (see [Drag and drop](drag-and-drop.md) and the
 | `/etc/patina/policy.toml` | system | the policy of your administrator | `version = 1` | yes | no | 0.11.0 |
 | `<name>.patina-export` | where you save it | an export | `format = 1` to `5` | yes | – | 0.9.0 |
 | `<label>-<time>.log` | recording folder | an evidence log (never rewritten) | first line `# Patina evidence log 1` | yes | no | 0.13.0 |
-| `session.json` (+ `session.json.lock`) | state | windows, tabs, panes, folders of the last session | `"version": 1` | internal | no | 0.4.0 |
+| `session.json` (+ `session.json.lock`) | state | windows, tabs, panes (a layout page per tab), folders of the last session | `"version": 2` | internal | no | 0.4.0 |
 | `host-history.json` | state | recently used hosts | `"version": 1` | internal | no | 0.5.0 |
 | `broadcast-history.json` | state | recently broadcast commands | `"version": 1` | internal | no | 0.9.0 |
 | `input-history.json` | state | the history of the input editor | `"version": 1` | internal | no | 0.13.0 |
 | `sidebar-widths.json` | state | the widths you dragged plugin sidebars to, per plugin and sidebar | `"version": 1` | internal | no | 2.3.1 |
-| `recovery.json` | state | windows, tabs, folders and hosts to offer after a crash when restoring the session is off (no output) | `"version": 1` | internal | no | 1.0.0 |
+| `recovery.json` | state | windows, tabs, folders and hosts to offer after a crash when restoring the session is off (no output) | `"version": 2` | internal | no | 1.0.0 |
 | `running` | state | the run marker of the Patina that owns the session (removed on a clean exit) | first line `patina-running 1` | internal | no | 1.0.0 |
 | `last-seen-version`, `crash-acknowledged`, `rule-suggestions` | state | one value per line | by name | internal | no | 0.6.0, 0.6.0, 0.11.0 |
 | `plugins/<plugin>/grants.toml` | data | the rights you granted a plugin | `version = 1` | internal | yes | 0.8.0 |
@@ -215,9 +215,10 @@ exported.
 | 2.1.0 | `host-info.toml`; new keys in `config.toml` |
 | 2.2.0 | new keys in `config.toml` |
 | 2.3.0 | `team/<relay>.log`, `team/<relay>.objects` and the relay team item in the keyring; in `config.toml` the keys `[notifications] agents` and `agent_quiet_secs`, `[terminal] files_follow` and `link_modifier`; in `session.json` the optional `agent` of a pane (the coding agent to offer to resume) |
+| 3.0.0 | `session.json` and `recovery.json` (`"version": 2`) keep a layout page per tab instead of a tree of splits; `layouts.toml` has a `page` per tab instead of `split` and `[[layout.tab.pane]]`. Files of 2.x are not read |
 
 Every change from 0.4.0 to 2.3 added keys or files; nothing was renamed or removed, so every
-older file is read in full. The test files in `testdata/formats/` hold what each version wrote
+older file is read in full. 3.0 breaks that for the panes of sessions and layouts. The test files in `testdata/formats/` hold what each version wrote
 and are read by the tests of every build.
 
 ## Stable from 1.0

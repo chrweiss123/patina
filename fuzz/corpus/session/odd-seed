@@ -1,1 +1,25 @@
-{"version":1,"active":9,"tabs":[{"layout":{"type":"pane","launch":"bad","excluded":"yes"},"group":{"key":1}}]}
+{
+ "version": 2,
+ "active": 9,
+ "tabs": [
+  {
+   "group": {
+    "key": 1
+   },
+   "page": {
+    "format": 1,
+    "id": 1,
+    "root": {
+     "type": "leaf",
+     "id": 1,
+     "kind": "terminal",
+     "state": {
+      "launch": "bad",
+      "excluded": "yes"
+     }
+    },
+    "focus": 1
+   }
+  }
+ ]
+}

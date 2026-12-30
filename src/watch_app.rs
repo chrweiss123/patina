@@ -837,7 +837,7 @@ mod tests {
         let mut app = app();
         let pane = app.focused().id;
         prompt(&mut app, pane);
-        app.split_focused(iced::widget::pane_grid::Axis::Vertical);
+        app.split_focused(crate::pages::Axis::Vertical);
         let other = app.focused().id;
         assert_ne!(other, pane);
         prompt(&mut app, other);

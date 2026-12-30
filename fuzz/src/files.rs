@@ -4,8 +4,6 @@
 //! (anything else is refused before parsing). Where Patina also writes the file, what
 //! it writes must read back to the same value.
 
-use iced::widget::pane_grid;
-
 use crate::config;
 use crate::hosts::lists;
 use crate::keymap::Keymap;
@@ -14,7 +12,7 @@ use crate::plugin::repo::{self, RepoOrigin};
 use crate::plugin::Right;
 use crate::policy::{self, PluginAccess, Policy, Server};
 use crate::schemes::CUSTOM_PREFIX;
-use crate::session_state::{self, Layout, Snapshot};
+use crate::session_state::{self, Snapshot};
 use crate::snippet_scope;
 use crate::snippets;
 use crate::themefile;
@@ -105,24 +103,27 @@ pub fn session_json(data: &[u8]) {
 
     let _ = session_state::groups(&clean);
     for tab in &clean.tabs {
-        let mut leaves = 0;
-        let configuration = tab
-            .layout
-            .to_configuration(&mut |leaf| {
-                let _ = leaf.valid_launch();
-                leaves += 1;
-                Some(leaf)
-            })
-            .expect("a tab with panes gives a layout");
-        let panes = pane_grid::State::with_configuration(configuration);
-        let handles = session_state::leaf_handles(panes.layout());
-        assert_eq!(handles.len(), leaves, "panes lost on restore");
-        let origins: Vec<usize> = (0..leaves).collect();
-        assert!(session_state::restored_focus(&origins, tab.focus) < leaves);
-        let back = Layout::from_node(panes.layout(), &|pane| {
-            panes.get(pane).cloned().unwrap_or_default()
-        });
-        assert_eq!(back, tab.layout, "restoring and saving changes the layout");
+        // The page is valid (the file is refused otherwise) and restores whole: every pane
+        // that starts keeps its place, the focus stays inside.
+        let handles = session_state::leaf_handles(&tab.page.root);
+        assert_eq!(handles.len(), tab.leaf_count(), "panes lost on read");
+        assert!(
+            handles.contains(&tab.page.focus.0),
+            "focus outside the page"
+        );
+        let started: std::collections::HashMap<u64, u64> =
+            handles.iter().map(|id| (*id, *id + 1_000_000)).collect();
+        for pane in tab.panes() {
+            let _ = pane.valid_launch();
+        }
+        let restored =
+            session_state::restored_page(&tab.page, &started).expect("a tab with panes restores");
+        assert_eq!(restored.root.leaves().len(), handles.len());
+        assert!(restored
+            .root
+            .leaves()
+            .iter()
+            .any(|leaf| leaf.id == restored.focus));
     }
 }
 
