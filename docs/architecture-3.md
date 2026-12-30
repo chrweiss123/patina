@@ -327,7 +327,7 @@ of plugin API 5, now the render core for all dock points) with width and pane si
 | 9 | `top_bar` item | `dock.topbar` | the head bar (counter, CPU/RAM, relay state) |
 | 10 | `status_bar` item | `dock.statusbar` | the bottom bar |
 | 11 | `settings` section | `dock.settings` | a page in the settings window |
-| 12 | `data` channel / events | `data.channel`, `events.*` | named channels between modules and plugins |
+| 12 | `data` channel / events | `data.channel.*`, `events.*` | named channels between modules and plugins |
 
 ```rust
 pub struct Contributions {
