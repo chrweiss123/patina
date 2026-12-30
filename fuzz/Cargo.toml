@@ -58,6 +58,8 @@ libloading = "0.8.9"
 patina-link = { path = "../link" }
 # The layout tree of 3.0 (crates/patina-layout), a pure data crate.
 patina-layout = { path = "../crates/patina-layout" }
+# The 3.0 crates, as normal dependencies.
+patina-commands = { path = "../crates/patina-commands" }
 # The invitation parser of the relay client (remote/paths/relays.rs), as in Patina.
 patina-relay = { path = "../relay", default-features = false }
 # The pure crates of Patina 3.0 (crates/): their parsers are fuzzed as normal dependencies.
@@ -590,6 +592,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "core_chord"
+path = "fuzz_targets/core_chord.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "settings_file"
 path = "fuzz_targets/settings_file.rs"
 test = false
@@ -627,6 +636,13 @@ bench = false
 [[bin]]
 name = "ssh_config"
 path = "fuzz_targets/ssh_config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_args"
+path = "fuzz_targets/core_args.rs"
 test = false
 doc = false
 bench = false
