@@ -18,7 +18,7 @@ fn opts(positional: &[&Path], key: Option<&Path>) -> Opts {
 /// A folder as an author has it: plugin.toml, l10n/ and the component next to them.
 fn hello_dir(tmp: &Path) -> PathBuf {
     let dir = tmp.join("hello");
-    let src = root().join("examples/plugins/api7/hello");
+    let src = root().join("examples/plugins/hello");
     fs::create_dir_all(dir.join("l10n")).unwrap();
     for f in ["plugin.toml", "l10n/en.ftl", "l10n/de.ftl"] {
         fs::copy(src.join(f), dir.join(f)).unwrap();

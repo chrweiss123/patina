@@ -1,0 +1,14 @@
+{
+  "name": "status-counter",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Plugin API 7 example in JavaScript: a status bar counter and a command with a toast",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "./build.sh plugin.wasm"
+  },
+  "devDependencies": {
+    "@bytecodealliance/jco": "1.44.0"
+  }
+}

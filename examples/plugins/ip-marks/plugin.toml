@@ -1,0 +1,73 @@
+# IP marks: an example of plugin API 7 as a plain Lua script (no build step).
+id = "ip-marks"
+name = "IP marks"
+version = "1.0.0"
+api = 7
+authors = ["The Patina authors"]
+license = "MIT OR Apache-2.0"
+description = "Marks IPv4 addresses in the terminal with a hover card, in Lua"
+script = "main.lua"
+
+[[rights]]
+id = "store"
+why = "Remembers the address last looked at and how many cards were shown."
+
+[[rights]]
+id = "settings"
+why = "Reads the language of the card."
+
+[[rights]]
+id = "ui.toast"
+why = "Shows a notice when an address is copied."
+
+[[rights]]
+id = "clipboard.write"
+why = "Copies the address when you press the Copy button."
+
+[[rights]]
+id = "dock.mark"
+why = "Underlines IPv4 addresses in the terminal text."
+
+[[rights]]
+id = "dock.hover"
+why = "Shows a card over an underlined address."
+
+[[rights]]
+id = "dock.command"
+why = "Adds the command Copy IP address."
+
+[[rights]]
+id = "dock.statusbar"
+why = "Shows how many cards were shown in the status bar."
+
+[[rights]]
+id = "dock.settings"
+why = "Adds the settings page with the language."
+
+[[rights]]
+id = "dock.refresh"
+why = "Redraws the status bar item after a card was shown."
+
+[docks]
+mark = ["ipv4"]
+hover = ["ip"]
+command = ["copy-ip"]
+statusbar = ["inspected"]
+
+[[settings]]
+id = "general"
+title = "settings-general"
+
+[[settings.items]]
+key = "lang"
+title = "setting-lang"
+help = "setting-lang-help"
+kind = "choice"
+choices = [
+  { value = "en", label = "lang-en" },
+  { value = "de", label = "lang-de" },
+]
+default = "en"
+
+[l10n]
+files = ["l10n/en.ftl", "l10n/de.ftl"]

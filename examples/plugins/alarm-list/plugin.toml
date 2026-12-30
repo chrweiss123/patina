@@ -1,0 +1,85 @@
+# Alarm list: an example of plugin API 7 with invented data (no network).
+id = "alarm-list"
+name = "Alarm list"
+version = "1.0.0"
+api = 7
+authors = ["The Patina authors"]
+license = "MIT OR Apache-2.0"
+description = "An alarm list with invented data: a sidebar view and a pane with a terminal"
+component = "plugin.wasm"
+
+[[rights]]
+id = "store"
+why = "Remembers the filters, the opened and the acknowledged alarms."
+
+[[rights]]
+id = "settings"
+why = "Reads the language and the choice to hide acknowledged alarms."
+
+[[rights]]
+id = "ui.toast"
+why = "Shows a notice when you refresh or acknowledge."
+
+[[rights]]
+id = "commands.run"
+why = "The button Open as pane runs the command that opens the board."
+
+[[rights]]
+id = "dock.sidebar"
+why = "Adds the Alarms sidebar view."
+
+[[rights]]
+id = "dock.pane"
+why = "Adds the alarm board as a pane type with a terminal."
+
+[[rights]]
+id = "dock.pane.header"
+why = "Shows the worst alarm severity in the header of an ssh pane."
+
+[[rights]]
+id = "dock.statusbar"
+why = "Shows the alarm counts in the status bar."
+
+[[rights]]
+id = "dock.command"
+why = "Adds the commands Refresh, Open board and Acknowledge, with shortcuts."
+
+[[rights]]
+id = "dock.settings"
+why = "Adds the settings page of the plugin."
+
+[[rights]]
+id = "dock.refresh"
+why = "Redraws the views after a change."
+
+[docks]
+sidebar = ["alarms"]
+pane = ["board"]
+pane_header = ["pane-badge"]
+statusbar = ["summary"]
+command = ["refresh", "board", "ack"]
+
+[[settings]]
+id = "general"
+title = "settings-general"
+
+[[settings.items]]
+key = "lang"
+title = "setting-lang"
+help = "setting-lang-help"
+kind = "choice"
+choices = [
+  { value = "en", label = "lang-en" },
+  { value = "de", label = "lang-de" },
+]
+default = "en"
+
+[[settings.items]]
+key = "hide-acked"
+title = "setting-hide-acked"
+help = "setting-hide-acked-help"
+kind = "flag"
+default = false
+
+[l10n]
+files = ["l10n/en.ftl", "l10n/de.ftl"]

@@ -1,0 +1,14 @@
+view-alarms = Alarms
+pane-board = Alarm board
+bar-summary = Alarm counts
+bar-pane-badge = Alarms of the host
+cmd-refresh = Refresh the alarms (demo data)
+cmd-board = Open the alarm board
+cmd-ack = Acknowledge an alarm
+settings-general = Alarm list
+setting-lang = Language of the alarm texts
+setting-lang-help = The language of the texts that the plugin draws itself (tiles, columns, buttons).
+lang-en = English
+lang-de = Deutsch
+setting-hide-acked = Hide acknowledged alarms
+setting-hide-acked-help = An acknowledged alarm leaves the list instead of showing its status.

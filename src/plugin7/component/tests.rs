@@ -10,9 +10,9 @@ fn root() -> PathBuf {
 }
 
 /// The example plugin `hello` of API 7, as its files are in the repository: its plugin.toml, its
-/// l10n files and the component that `examples/plugins/api7/build.sh` made.
+/// l10n files and the component that `examples/plugins/build.sh` made.
 pub fn hello() -> (String, BTreeMap<String, Vec<u8>>) {
-    let dir = root().join("examples/plugins/api7/hello");
+    let dir = root().join("examples/plugins/hello");
     let text = std::fs::read_to_string(dir.join("plugin.toml")).unwrap();
     let files = BTreeMap::from([
         (
