@@ -242,7 +242,10 @@ fn a_shared_memory_does_not_escape_the_memory_budget() {
         allow(),
         small(),
     );
-    assert!(r.is_err(), "a shared memory must not load: it is outside the limiter");
+    assert!(
+        r.is_err(),
+        "a shared memory must not load: it is outside the limiter"
+    );
 }
 
 #[test]

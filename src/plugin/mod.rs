@@ -110,7 +110,10 @@ mod label_tests {
     fn a_title_never_stands_without_the_id_that_cannot_be_chosen_twice() {
         // A plugin that calls itself like Patina or like another plugin is still named by its folder.
         assert_eq!(labelled("Patina", "evil"), "Patina (evil)");
-        assert_eq!(labelled("Password filler", "evil"), "Password filler (evil)");
+        assert_eq!(
+            labelled("Password filler", "evil"),
+            "Password filler (evil)"
+        );
         assert_eq!(labelled("alarm-list", "alarm-list"), "alarm-list");
         assert_eq!(labelled("Alarm-List", "alarm-list"), "Alarm-List");
         // Hidden characters and line breaks of the title are gone, the length is cut.
