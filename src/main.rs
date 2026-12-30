@@ -10310,12 +10310,10 @@ impl App {
             Command::AiAgent => self.agent_message(ai::agent::app::Msg::Open),
             Command::Search(cmd) => self.search_command(cmd),
             Command::Failures => self.open_failures(None),
-            Command::Tunnels => self.open_tunnel_list(None),
             Command::TunnelStart(name) => self.tunnel_message(tunnel_list::Msg::Start(name)),
             Command::TunnelStop(name) => self.tunnel_message(tunnel_list::Msg::Stop(name)),
             Command::VpnStart(name) => self.vpn_message(vpn_app::Msg::Start(name)),
             Command::VpnOff(pane) => self.vpn_message(vpn_app::Msg::Off(pane)),
-            Command::Remote(msg) => self.share_message(msg),
             Command::TmuxConnect => self.tmux_connect(),
             Command::TmuxReconnect => self.tmux_reconnect_focused(),
             Command::TmuxNewWindow => {

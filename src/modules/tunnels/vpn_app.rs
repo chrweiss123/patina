@@ -492,6 +492,9 @@ impl App {
 
     /// Checks and the keys (in the background: the keyring may ask), then the launch.
     fn vpn_start(&mut self, pane: PaneId, name: &str) -> Task<Message> {
+        if !self.tunnels_on() {
+            return Task::none();
+        }
         let Some(profile) = self.vpn.profiles.iter().find(|p| p.name == name).cloned() else {
             return Task::none();
         };
@@ -733,6 +736,9 @@ impl App {
     /// The context menu entry for `pane`: `Some(true)` "Turn off VPN for this pane", `Some(false)`
     /// "VPN for this pane…", `None` none (no allowed profile, not a local shell, policy).
     pub(crate) fn vpn_menu_entry(&self, pane: PaneId) -> Option<bool> {
+        if !self.tunnels_on() {
+            return None;
+        }
         let found = self.pane_by_id(pane)?;
         if found.vpn.is_some() {
             return Some(true);
@@ -761,6 +767,44 @@ impl App {
     /// `vpn.toml`, for export and import.
     pub(crate) fn vpn_file(&self) -> Option<PathBuf> {
         self.vpn.path.clone()
+    }
+
+    /// The module `tunnels` went off: every pane in a VPN gets a plain shell again, whatever runs
+    /// in it (the VPN ends with the old shell), and a launch that is being prepared is dropped.
+    /// The tasks are those of the recordings that ended with the old shells.
+    pub(crate) fn vpn_stop_all(&mut self) -> Vec<Task<Message>> {
+        self.vpn.launch = None;
+        let mut tasks = Vec::new();
+        let mut ended = 0;
+        self.for_each_window(|app| {
+            let panes: Vec<PaneId> = app
+                .w
+                .tabs
+                .iter()
+                .flat_map(|tab| tab.panes.iter())
+                .filter(|(_, pane)| pane.vpn.is_some())
+                .map(|(_, pane)| pane.id)
+                .collect();
+            for pane in panes {
+                let (new, task) = app.vpn_replace(pane);
+                ended += usize::from(new.is_some());
+                tasks.push(task);
+            }
+        });
+        if ended > 0 {
+            let message = if ended == 1 {
+                "notice-vpn-ended-one"
+            } else {
+                "notice-vpn-ended"
+            };
+            let text = self.modules.shown_count(
+                &patina_ids::ModuleId(super::ID.to_owned()),
+                &patina_ids::MsgRef::new(message),
+                ended,
+            );
+            self.add_notice(text);
+        }
+        tasks
     }
 
     /// The ticks run while a pane has a VPN.

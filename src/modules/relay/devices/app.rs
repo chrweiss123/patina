@@ -96,10 +96,30 @@ pub(crate) fn ticks() -> impl iced::futures::Stream<Item = Message> {
 
 impl App {
     pub(crate) fn remote_devices_subscription(&self) -> Subscription<Message> {
-        if self.remote_devices.ticking() {
+        if self.relay_on() && self.remote_devices.ticking() {
             Subscription::run(ticks)
         } else {
             Subscription::none()
+        }
+    }
+
+    /// The module `relay` went off: a pairing that waits ends, a question that waits is denied
+    /// and the device key leaves the memory (it is read again when the module comes back).
+    pub(crate) fn remote_devices_halt(&mut self) {
+        let state = &mut self.remote_devices;
+        if let Some(job) = state.job.take() {
+            job.abort();
+            state.registry.pairing_aborted("remote access switched off");
+        }
+        for question in state.registry.questions() {
+            state.registry.answer(question.id, None);
+        }
+        state.asked = None;
+        crate::focus::clear(crate::focus::Scope::RemoteConfirm);
+        state.set_rendezvous(None);
+        state.registry.forget_keys();
+        if let Some(dialog) = &mut self.settings_dialog {
+            dialog.remote_devices.pairing = page::Pairing::default();
         }
     }
 

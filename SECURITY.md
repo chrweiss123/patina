@@ -1482,6 +1482,11 @@ the network.
   that holds the window lock, or the session service while no window is open. The
   session service admits only your own devices (nobody is there to confirm
   others) and writes the evidence log too.
+  The module `relay` (Settings → Modules) switches all of it off: shares,
+  offers and device sessions end, the window's remote end stops with every
+  listener and relay connection, the device key leaves the memory, and the
+  session service reads `modules.toml` and starts no remote end while the module
+  is off.
 - **Policy keys.** The system policy's `[remote]` table can switch remote
   access off (`enabled`), preset, allow or forbid relays (`preset_relays`,
   `relays`, `forbidden_relays`), forbid the direct path (`direct_path`), lower

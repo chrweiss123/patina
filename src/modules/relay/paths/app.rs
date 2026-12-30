@@ -247,15 +247,36 @@ pub(super) fn redeem(
 
 impl App {
     pub(crate) fn remote_paths_subscription(&self) -> Subscription<Message> {
-        if self.remote_paths.configured(&rules()) || self.remote_paths.end.is_some() {
+        if self.relay_on()
+            && (self.remote_paths.configured(&rules()) || self.remote_paths.end.is_some())
+        {
             Subscription::run(ticks)
         } else {
             Subscription::none()
         }
     }
 
+    /// The module `relay` went off: the remote end of this window stops (every relay connection
+    /// and every direct listener with it, never waited for on the UI thread), the connections of
+    /// sharing are reset and the device key is read again only when the module comes back.
+    pub(crate) fn remote_paths_halt(&mut self) {
+        let state = &mut self.remote_paths;
+        if let Some(end) = state.end.take() {
+            state.table.set_dialer(None);
+            state.stopping = end.halt();
+        }
+        state.table.reset();
+        state.started = None;
+        state.status = None;
+        state.keys_read = false;
+        state.rendezvous_for = None;
+        self.remote_paths_refresh();
+    }
+
     pub(crate) fn remote_paths_message(&mut self, msg: Msg) -> Task<Message> {
         match msg {
+            // Never starts anything while the module is off (the timer does not run then).
+            Msg::Tick if !self.relay_on() => return Task::none(),
             Msg::Tick => return self.remote_paths_tick(),
             Msg::Team(done) => return self.remote_team_finished(done),
             Msg::TeamCleaned(token) => self.remote_team_cleaned(token),
@@ -803,7 +824,7 @@ mod tests {
         // In its own process: other tests of this one may hold the window lock of the shared
         // runtime folder for a moment.
         if !crate::test_env::alone(
-            "remote::paths::app::tests::only_the_window_that_holds_the_window_lock_reads_the_device_key",
+            "modules::relay::paths::app::tests::only_the_window_that_holds_the_window_lock_reads_the_device_key",
         ) {
             return;
         }
@@ -834,6 +855,66 @@ mod tests {
         assert_eq!(app.remote_paths_message(Msg::Tick).units(), 1);
         assert!(app.remote_paths.lock.is_some());
         assert_eq!(app.remote_paths_message(Msg::Tick).units(), 0);
+    }
+
+    #[test]
+    fn switching_the_relay_module_off_stops_the_remote_end_and_its_listener() {
+        use std::net::TcpStream;
+        let name = "modules::relay::paths::app::tests::switching_the_relay_module_off_stops_the_remote_end_and_its_listener";
+        if !crate::test_env::alone(name) {
+            return;
+        }
+        let runtime = crate::test_dir::TempDir::new();
+        std::fs::set_permissions(
+            runtime.path(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
+        std::env::set_var("XDG_RUNTIME_DIR", runtime.path());
+        let mut app = crate::test_env::app();
+        app.remote_devices
+            .registry()
+            .install_identity(crate::remote::paths::endpoint::tests::copy(0))
+            .unwrap();
+        // A free port of this machine; only loopback is ever listened on.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        app.remote_paths.paths = Paths {
+            reachable: true,
+            direct: relays::Direct {
+                enabled: true,
+                listen: vec![format!("127.0.0.1:{port}").parse().unwrap()],
+            },
+            ..Paths::default()
+        };
+        let wait = |what: &str, mut done: Box<dyn FnMut() -> bool>| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !done() {
+                assert!(Instant::now() < deadline, "{what}");
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        };
+        let _ = app.remote_paths_message(Msg::Tick);
+        assert!(app.remote_paths.end.is_some(), "the remote end runs");
+        wait(
+            "the listener is up",
+            Box::new(move || TcpStream::connect(("127.0.0.1", port)).is_ok()),
+        );
+
+        let _ = app.switch_module("relay", false);
+        assert!(app.remote_paths.end.is_none());
+        wait(
+            "the listener is gone",
+            Box::new(move || TcpStream::connect(("127.0.0.1", port)).is_err()),
+        );
+        // Not started again by a tick, nor by the subscription; the settings stay.
+        let _ = app.remote_paths_message(Msg::Tick);
+        assert!(app.remote_paths.end.is_none());
+        assert!(!app.remote_paths.keys_read);
+        assert!(app.remote_paths.paths.direct.enabled && app.remote_paths.paths.reachable);
     }
 
     #[test]

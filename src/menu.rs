@@ -584,7 +584,7 @@ pub const ENTRIES: &[EntryDef] = &[
         Some("Only with AI classification levels on"),
     ),
     def(
-        "vpn.pane",
+        "tunnels.vpn",
         "VPN for this pane or turn it off",
         Place::Pane,
         Elsewhere::Palette("vpn:"),
@@ -811,7 +811,7 @@ pub fn extra_id(message: &Message) -> Option<&'static str> {
         Message::PreviewFile(_) => Some("preview.selection"),
         Message::AiLevel(_) => Some("ai.level"),
         Message::AiAssist(_) => Some("ai.agent"),
-        Message::Vpn(_) => Some("vpn.pane"),
+        Message::Vpn(_) => Some("tunnels.vpn"),
         Message::Share(_) => Some("relay.share.pane"),
         Message::Docs(_) => Some("hosts.docs.open"),
         Message::OpenLink(_) => Some("links.open"),
@@ -2108,7 +2108,7 @@ mod tests {
             }
             // Every entry is a command of the registry.
             assert!(
-                Keymap::default()
+                Keymap::with_builtin_modules()
                     .ids()
                     .iter()
                     .any(|id| id.as_str() == entry.id),

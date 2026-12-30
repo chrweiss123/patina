@@ -156,3 +156,10 @@ The [system policy](policy.md#from-the-2x-keys-to-rules) can forbid the VPN for 
 only some profiles or endpoints. [Export and import](export-import.md) carries the
 profiles without their keys: on the other computer, import the `.conf` file
 again to use a profile there.
+
+## Switching it off
+
+The VPN of a pane belongs to the module `tunnels` (Settings → Modules, see [Modules](modules.md)).
+Switched off, every pane in a VPN gets a plain shell again (the VPN ends with the old shell, and
+a program that ran in it ends too), a notice says how many, and no VPN starts. `vpn.toml` and the
+keys in the keyring stay.

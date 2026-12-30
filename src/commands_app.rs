@@ -61,7 +61,8 @@ impl App {
             .set(
                 "pane.shared_connection",
                 self.palette_shared_connection().is_some(),
-            );
+            )
+            .set("tunnels.any", self.tunnel_menu_entry(pane.id).is_some());
         if self.previews.contains_key(&pane.id) {
             facts.text("pane.kind", "preview");
         }
@@ -248,7 +249,6 @@ impl App {
             "ai.level" => self.menu_message(menu::Message::AiLevel(pane)),
             "links.open" => self.menu_message(menu::Message::OpenLink(pane)),
             "links.copy" => self.menu_message(menu::Message::CopyLink(pane)),
-            "vpn.pane" => self.menu_message(menu::Message::Vpn(pane)),
             "plugins.commands" => self.menu_message(menu::Message::PluginCommands),
             _ => {
                 log::warn!("command {id} has no handler");

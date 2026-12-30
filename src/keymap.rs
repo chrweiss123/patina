@@ -497,6 +497,15 @@ impl Default for Keymap {
 }
 
 impl Keymap {
+    /// The keymap of the table plus what the built-in modules bring (tests: the app's own).
+    #[cfg(test)]
+    pub fn with_builtin_modules() -> Keymap {
+        let mut keymap = Keymap::default();
+        let problems = crate::modules::ModulesApp::open(None).apply(&mut keymap);
+        assert!(problems.is_empty(), "{problems:?}");
+        keymap
+    }
+
     /// Builds a keymap from the config overrides (`[keys]`, command id -> chord). Problems never
     /// fail: the command keeps its default and a notice is returned for every line that is
     /// unknown, unreadable, reserved or a chord that two lines of the user give.

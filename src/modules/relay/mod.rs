@@ -17,5 +17,8 @@ pub mod team;
 
 pub(super) use module::MODULE;
 
+#[cfg(test)]
+mod tests;
+
 /// The module's id, owner of its commands.
 pub(crate) const ID: &str = "relay";

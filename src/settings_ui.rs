@@ -885,6 +885,12 @@ impl State {
         errors
     }
 
+    /// The pages the search hits lead to (tests).
+    #[cfg(test)]
+    pub(crate) fn hits_pages(&self) -> impl Iterator<Item = Category> + '_ {
+        self.hits.iter().map(|hit| hit.page)
+    }
+
     /// Whether the page is shown: the module that owns it is on.
     pub(crate) fn page_on(&self, page: Category) -> bool {
         self.on.is_enabled(page.owner())
