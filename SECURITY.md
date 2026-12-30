@@ -1902,8 +1902,9 @@ environment) or that is approved by mistake.
 - The level is the stricter of `[secrets] script_access` (default confirm, an
   unknown value falls back to confirm) and the secret's own. Nothing is answered
   from a locked vault; "blocked" is denied without a card. The card's "Allow
-  once" is armed only 1 s after the card asks and again after a window of Patina
-  gets the focus, so neither a key press nor the click meant for something else
+  once" is armed only 1 s after the card asks, again after a window of Patina
+  gets the focus and again after Tab moves to it, so neither a key press (also
+  Tab and Space typed in one go) nor the click meant for something else
   approves; Enter, Escape and a click beside the card deny. "Confirm and touch"
   needs a fresh verified touch of the vault's security key.
 - Values travel only in the answer to an approved request, straight from the

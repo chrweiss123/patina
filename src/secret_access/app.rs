@@ -236,13 +236,27 @@ impl App {
         if captured {
             return Task::none();
         }
-        match focus::card_key(
+        let before = self.w.confirm_focus.current();
+        let pressed = focus::card_key(
             &mut self.w.confirm_focus,
             Scope::SecretAccess,
             key,
             modifiers,
             (Named::Enter, Msg::Deny(id)),
-        ) {
+        );
+        let now_on_allow = self.w.confirm_focus.current() == Some(card::ALLOW_SLOT);
+        let asking = self
+            .secret_access
+            .broker
+            .front()
+            .is_some_and(|front| front.phase == Phase::Ask);
+        if asking && now_on_allow && before != Some(card::ALLOW_SLOT) {
+            // The keyboard focus just came to "Allow once": it waits the arming delay again,
+            // so a Tab and a Space typed in one go (a completion, then the next word, while the
+            // card came up unnoticed) never approve.
+            self.secret_access.broker.rearm(Instant::now());
+        }
+        match pressed {
             Some(msg) => self.secret_access_message(msg),
             None => Task::none(),
         }

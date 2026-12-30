@@ -41,8 +41,8 @@ What a script gets depends on the level: the stricter of `script_access` in the
   the vault password first; nothing is ever free while locked.
 - **confirm**: a card in Patina names the secrets and the program that asks (its path, process
   id, command line, folder and the program that started it), with **Deny** and **Allow once**.
-  "Allow once" works only a moment after the card appears, so a key press meant for something
-  else cannot approve; Enter and Escape deny. Without an answer the request is denied after
+  "Allow once" works only a moment after the card appears (and a moment after Tab moved to
+  it), so keys meant for something else cannot approve; Enter and Escape deny. Without an answer the request is denied after
   60 seconds.
 - **confirm and touch**: the card, then a touch of the vault's security key. Without a
   security key set up, such a request is denied.

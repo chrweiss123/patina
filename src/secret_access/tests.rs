@@ -1323,12 +1323,14 @@ fn allow_by_keyboard_or_click_needs_the_delay_then_gives_the_value() {
         rx.try_recv().unwrap().answer,
         Answer::Denied(Denied::User)
     ));
-    // Armed: Tab to it and Enter allow.
+    // Armed: Tab to it, then (after the moment the focus move disarms it) Enter allows.
     let rx = ask(&mut app, &["db"]);
     std::thread::sleep(ARM_DELAY + Duration::from_millis(50));
     let _ = app.secret_access_message(Msg::Tick);
     let _ = app.secret_access_card(1.0, app.w.confirm_focus.shown());
     key(&mut app, named(Named::Tab));
+    std::thread::sleep(ARM_DELAY + Duration::from_millis(50));
+    let _ = app.secret_access_message(Msg::Tick);
     let _ = app.secret_access_card(1.0, app.w.confirm_focus.shown());
     key(&mut app, named(Named::Enter));
     let reply = rx.try_recv().expect("allowed");
@@ -1343,6 +1345,34 @@ fn allow_by_keyboard_or_click_needs_the_delay_then_gives_the_value() {
         values(rx.try_recv().unwrap()),
         vec![b"value of db".to_vec()]
     );
+}
+
+/// Attack: the card comes up unnoticed while the user types in the terminal, and stays longer
+/// than the arming delay. A Tab (shell completion) and the Space or Enter right after it
+/// never approve: the focus move to "Allow once" disarms it for another moment.
+#[test]
+fn keys_typed_in_one_go_never_approve() {
+    use iced::keyboard::key::Named;
+    let (mut app, _dir, _) = app_with(&[("db", Approval::Confirm)], true);
+    for second in [Named::Space, Named::Enter] {
+        let rx = ask(&mut app, &["db"]);
+        std::thread::sleep(ARM_DELAY + Duration::from_millis(50));
+        let _ = app.secret_access_message(Msg::Tick);
+        let _ = app.secret_access_card(1.0, app.w.confirm_focus.shown());
+        assert!(app.secret_access.broker().armed(Instant::now()));
+        key(&mut app, named(Named::Tab));
+        key(&mut app, named(second));
+        assert!(rx.try_recv().is_err(), "Tab and {second:?} approved");
+        // A deliberate press after the moment does.
+        std::thread::sleep(ARM_DELAY + Duration::from_millis(50));
+        let _ = app.secret_access_message(Msg::Tick);
+        let _ = app.secret_access_card(1.0, app.w.confirm_focus.shown());
+        key(&mut app, named(second));
+        assert_eq!(
+            values(rx.try_recv().expect("allowed")),
+            vec![b"value of db".to_vec()]
+        );
+    }
 }
 
 #[test]
