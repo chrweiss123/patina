@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The rules of the dock points, through the public interface.
 
+use patina_commands::{Chord, Source};
 use patina_docks::*;
 use patina_ids::{CommandId, DockId, ModuleId, MsgRef, PaneKind, ViewId};
+use patina_settings::{Item, Kind, Value};
 use patina_when::{Context, When};
 
 fn owner() -> ModuleId {
@@ -65,27 +67,22 @@ fn full() -> Contributions {
             applies: When::always(),
             group: MenuGroup::Tools,
         }],
-        commands: vec![Command {
-            id: CommandId("alarm.open".into()),
-            owner: owner(),
-            title: MsgRef::new("open"),
-            category: "alarm",
-            when: When::always(),
-            right: None,
-        }],
-        bindings: vec![Binding {
-            chord: "ctrl+alt+a".into(),
-            command: CommandId("alarm.open".into()),
-            when: When::always(),
-        }],
+        commands: vec![Command::new("alarm.open", "alarm", "open", "alarm").unwrap()],
+        bindings: vec![Binding::new(
+            Chord::parse("ctrl+alt+a").unwrap(),
+            CommandId("alarm.open".into()),
+            Source::Default,
+        )],
         top_items: vec![item("count", Bar::TopBar, 5, true)],
         status_items: vec![item("state", Bar::StatusBar, 0, true)],
-        settings: vec![Section {
-            id: "alarm.main".into(),
-            owner: owner(),
-            title: MsgRef::new("settings"),
-            order: 10,
-        }],
+        settings: vec![
+            Section::new("alarm.main", "alarm", "settings", 10).item(Item::new(
+                "alarm.main.limit",
+                "limit",
+                Kind::Bool,
+                Value::Bool(true),
+            )),
+        ],
     }
 }
 
@@ -533,4 +530,135 @@ fn keys_and_diff_name_what_changed() {
         ]
     );
     assert!(ActiveDiff::between(&a.keys(), &a.keys()).is_empty());
+}
+
+#[test]
+fn settings_keys_and_binding_sources_are_checked() {
+    let mut c = full();
+    c.settings[0].items[0].key = "other.limit".into(); // a key of someone else's name space
+    c.settings[0].items[0].title = MsgRef::new("Display text");
+    c.bindings[0].source = patina_commands::Source::User;
+    let p = problems(&c);
+    assert!(p.contains(&Problem::NotOwned), "{p:?}");
+    assert!(p.contains(&Problem::BadMessage), "{p:?}");
+    assert!(p.contains(&Problem::BadValue("source")), "{p:?}");
+
+    let mut c = full();
+    c.settings[0].owner = ModuleId("other".into());
+    assert!(problems(&c).contains(&Problem::NotOwned));
+
+    let mut c = full();
+    for i in 0..=limits::SETTINGS_ITEMS {
+        c.settings[0].items.push(Item::new(
+            &format!("alarm.k{i}"),
+            "t",
+            Kind::Bool,
+            Value::Bool(false),
+        ));
+    }
+    assert!(problems(&c).contains(&Problem::TooMany(limits::SETTINGS_ITEMS)));
+}
+
+#[test]
+fn apply_commands_follows_the_active_modules() {
+    use patina_commands::{Keymap, Lookup, Registry};
+    let other = ModuleId("beta".into());
+    let mut b = full();
+    b.views.clear();
+    b.pane_types.clear();
+    b.marks.clear();
+    b.hovers.clear();
+    b.menu.clear();
+    b.header_items.clear();
+    b.footer_items.clear();
+    b.top_items.clear();
+    b.status_items.clear();
+    b.commands = vec![Command::new("beta.run", "beta", "run", "beta").unwrap()];
+    b.bindings[0] = Binding::new(
+        Chord::parse("ctrl+alt+b").unwrap(),
+        CommandId("beta.run".into()),
+        Source::Default,
+    );
+    b.settings = vec![Section::new("beta.main", "beta", "t", 5)];
+    assert_eq!(b.validate(&other), Ok(()));
+    let a = full();
+
+    let mut reg = Registry::new();
+    let mut km = Keymap::new();
+    let both = ActiveContributions::build([(&owner(), &a), (&other, &b)]);
+    apply_commands(&both, &mut reg, &mut km).unwrap();
+    assert_eq!(reg.visible(&Context::default()).len(), 2);
+    assert_eq!(km.len(), 2);
+    assert_eq!(schema_of(&both).unwrap().sections.len(), 2);
+
+    // applying twice changes nothing
+    apply_commands(&both, &mut reg, &mut km).unwrap();
+    assert_eq!((reg.len(), km.len()), (2, 2));
+
+    // `beta` goes: its command stays known but is off, its binding is gone, `alarm` is untouched
+    let only_a = ActiveContributions::build([(&owner(), &a)]);
+    apply_commands(&only_a, &mut reg, &mut km).unwrap();
+    let ids: Vec<_> = reg
+        .visible(&Context::default())
+        .iter()
+        .map(|c| c.id.to_string())
+        .collect();
+    assert_eq!(ids, ["alarm.open"]);
+    assert!(!reg.is_owner_enabled(&other));
+    assert_eq!(km.len(), 1);
+    let chord = Chord::parse("ctrl+alt+b").unwrap();
+    assert_eq!(km.lookup(&chord, &Context::default()), Lookup::None);
+    assert_eq!(schema_of(&only_a).unwrap().sections.len(), 1);
+
+    // and comes back
+    apply_commands(&both, &mut reg, &mut km).unwrap();
+    assert!(reg.is_owner_enabled(&other));
+    assert_eq!(reg.visible(&Context::default()).len(), 2);
+}
+
+#[test]
+fn apply_commands_reports_what_it_cannot_take_and_applies_the_rest() {
+    use patina_commands::{Keymap, Registry};
+    let mut c = full();
+    // a reserved chord and a command that the registry refuses (id outside the owner's space)
+    c.bindings.push(Binding::new(
+        Chord::parse("ctrl+c").unwrap(),
+        CommandId("alarm.open".into()),
+        Source::Default,
+    ));
+    c.commands
+        .push(Command::new("files.open", "alarm", "open", "alarm").unwrap());
+    let a = ActiveContributions::build([(&owner(), &c)]);
+    let (mut reg, mut km) = (Registry::new(), Keymap::new());
+    let errs = apply_commands(&a, &mut reg, &mut km).unwrap_err();
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    assert!(errs.iter().any(|e| matches!(e, ApplyError::Command(_))));
+    assert!(errs.iter().any(|e| matches!(e, ApplyError::Binding(..))));
+    assert_eq!((reg.len(), km.len()), (1, 1));
+}
+
+#[test]
+fn schema_of_refuses_a_key_two_modules_share() {
+    let a = full();
+    let other = ModuleId("alarm.more".into()); // owns the names below `alarm.more`
+    let mut b = Contributions::default();
+    b.settings = vec![Section::new("alarm.more.main", "alarm.more", "t", 1).item(Item::new(
+        "alarm.main.limit", // the key of the first module
+        "t",
+        Kind::Bool,
+        Value::Bool(false),
+    ))];
+    // the module itself would not pass validation (the key is not its own) ...
+    assert!(b.validate(&other).is_err());
+    // ... and if it got in by another way, the schema still refuses the clash
+    let both = ActiveContributions::build([(&owner(), &a), (&other, &b)]);
+    assert!(schema_of(&both).is_err());
+}
+
+#[test]
+fn bindings_of_one_owner_are_told_apart_by_command_and_chord() {
+    let mut c = full();
+    let again = c.bindings[0].clone();
+    c.bindings.push(again);
+    assert!(problems(&c).contains(&Problem::Duplicate));
 }

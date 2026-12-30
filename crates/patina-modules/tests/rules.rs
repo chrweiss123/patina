@@ -62,14 +62,8 @@ fn greedy_plugin() -> ModuleManifest {
         embeds_terminal: false,
         opens_with: None,
     }];
-    m.contributes.commands = vec![Command {
-        id: CommandId("plugin.alarm.open".into()),
-        owner: id("plugin.alarm"),
-        title: MsgRef::new("open"),
-        category: "alarm",
-        when: When::always(),
-        right: None,
-    }];
+    m.contributes.commands =
+        vec![Command::new("plugin.alarm.open", "plugin.alarm", "open", "alarm").unwrap()];
     m
 }
 

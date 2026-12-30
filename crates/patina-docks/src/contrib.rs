@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The contribution types, one per dock point.
 
-use crate::pending::{Binding, Command, Section};
 use crate::MarkPattern;
+use crate::{Binding, Command, Section};
 use patina_ids::{CommandId, DockId, ModuleId, MsgRef, PaneKind, Right, ViewId};
 use patina_when::When;
 use serde::{Deserialize, Serialize};
