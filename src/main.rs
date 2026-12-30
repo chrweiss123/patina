@@ -466,7 +466,22 @@ fn main() -> iced::Result {
         }
     };
     // The folders of an earlier version are renamed before anything reads or writes one.
-    first_start::run();
+    // A Patina that still runs on them keeps them: the request of this start goes to it, as
+    // before the upgrade, and this start ends (it must not read the old folders).
+    if first_start::run()
+        .problems
+        .iter()
+        .any(|(_, problem)| *problem == first_start::Problem::Running)
+    {
+        if instance::uses_socket(toggle, new_instance, true) {
+            let _ = instance::start(if toggle {
+                instance::Command::ToggleDropdown
+            } else {
+                instance::Command::OpenWindow
+            });
+        }
+        std::process::exit(1);
+    }
     // The system policy is read once, before anything it limits starts.
     policy::init();
     rights_app::init();

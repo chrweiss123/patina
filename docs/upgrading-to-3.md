@@ -27,10 +27,15 @@ this. Details that matter:
 - A link in place of a folder (for example to a dotfiles repository) is renamed as a link, never
   followed, and only if it lies in your home folder; its target stays where it is. A folder of
   another user is left alone.
-- If a folder cannot be renamed (a read-only parent folder, for example), Patina says which one and
-  why, renames nothing more, and tries again at the next start. Nothing is renamed without an
-  absolute `HOME`.
-- `patina --first-start` does the same without opening a window; `patina --check-config` says
+- All or nothing: if a folder cannot be renamed (a read-only parent folder, a folder that is a mount
+  point), Patina says which one and why, puts back what it had renamed already, and tries again at the
+  next start. Nothing is renamed without an absolute `HOME`.
+- While a Patina of an earlier version still runs (for example because you upgraded the package with
+  its window open), nothing is renamed: it would write its files into the new folders again.
+  A start of 3.0 then hands its request to that Patina and ends; close all its windows and start
+  Patina again.
+- `patina --first-start` does the same without opening a window (in the language of your system;
+  exit code 1 when a folder could not be renamed or a Patina still runs); `patina --check-config` says
   when the first start is still to come.
 - The session service (persistent shells) takes the same step before it writes its log.
 
