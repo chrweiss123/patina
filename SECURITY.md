@@ -57,7 +57,8 @@ Patina has: code from someone else that runs inside it. They are kept small:
   files of its own package. Every call runs in a fresh instance with 128 MiB
   of memory, a fuel budget of 2·10⁹ and a wall-clock limit of 2 seconds;
   nothing carries over to the next call except what the plugin keeps in its
-  store. All plugins share one worker with a queue of 64 calls; a trap, an
+  store. Every plugin runs on its own thread with a queue of 64 calls, so a slow
+  plugin delays no other (at most 256 plugins run at once); a trap, an
   exhausted budget or a refused answer ends the call, never Patina.
 - **Rights.** A plugin asks for rights in `plugin.toml`, each with a reason:
   one per host function (`pane.read`, `net.fetch`, `store`, ...) and one per

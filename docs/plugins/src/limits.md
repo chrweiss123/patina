@@ -14,7 +14,8 @@ Every call (`init`, `view`, `on-ui`, ...) starts in a fresh instance with:
 | Memory | 128 MiB |
 | Table elements | 100,000 |
 | Instances of a component | 16 |
-| Calls waiting for the worker | 64; more are refused as busy |
+| Calls waiting for the worker of one plugin | 64; more are refused as busy (every plugin has its own worker thread, so a slow plugin delays no other) |
+| Plugins running at once | 256 |
 
 ## What a plugin hands to Patina
 
