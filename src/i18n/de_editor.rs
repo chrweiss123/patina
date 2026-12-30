@@ -100,11 +100,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Eingabe oder Tab übernimmt, Esc schließt.",
     ),
     // Several panes
-    ("Send 1 line to {panes} panes?", "1 Zeile an {panes} Panes senden?"),
-    (
-        "Send {lines} lines to {panes} panes?",
-        "{lines} Zeilen an {panes} Panes senden?",
-    ),
     // The keys in the shortcut overview
     ("In the input editor", "Im Eingabe-Editor"),
     ("Send the command", "Befehl senden"),

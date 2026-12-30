@@ -16,7 +16,6 @@ use iced::{Element, Length, Padding};
 
 use crate::focus::{self, Scope, Spec};
 use crate::fonts;
-use crate::i18n::tr;
 use crate::icons::{self, Glyph};
 use crate::overlay;
 use crate::overlay::{CardKind, Place};
@@ -170,10 +169,10 @@ pub fn needs_confirmation(text: &str, targets: usize) -> bool {
 pub fn question(pending: &PendingPaste) -> String {
     let lines = pasted_lines(&pending.effective_text());
     let template = match (pending.editor, lines == 1) {
-        (true, true) => tr("Send 1 line to {panes} panes?"),
-        (true, false) => tr("Send {lines} lines to {panes} panes?"),
-        (false, true) => tr("Paste 1 line into {panes} panes?"),
-        (false, false) => tr("Paste {lines} lines into {panes} panes?"),
+        (true, true) => crate::modules::mtt("broadcast", "send-1-line-to-panes-panes"),
+        (true, false) => crate::modules::mtt("broadcast", "send-lines-lines-to-panes-panes"),
+        (false, true) => crate::modules::mtt("broadcast", "paste-1-line-into-panes-panes"),
+        (false, false) => crate::modules::mtt("broadcast", "paste-lines-lines-into-panes-panes"),
     };
     crate::i18n::fill(
         template,

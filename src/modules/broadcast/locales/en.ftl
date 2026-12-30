@@ -97,3 +97,19 @@ the-file-has-entries-patina-could-not-read = the file has entries Patina could n
 the-file-cannot-be-read-reason-correct-or = the file cannot be read ({ $reason }); correct or remove it first
 the-broadcast-selections-file-had-entries = The broadcast selections file had entries Patina could not read; the previous version was saved as { $path }.
 at-most-count-selections = at most { $count } selections
+
+# Texts that used to be in the central table
+the-selections-would-make-the-file-larger = the selections would make the file larger than 1 MiB
+the-file-was-changed-on-disk-and-has-been = the file was changed on disk and has been read again; repeat your change
+
+# Texts that used to be in the central table
+send-1-line-to-panes-panes = Send 1 line to { $panes } panes?
+send-lines-lines-to-panes-panes = Send { $lines } lines to { $panes } panes?
+paste-1-line-into-panes-panes = Paste 1 line into { $panes } panes?
+paste-lines-lines-into-panes-panes = Paste { $lines } lines into { $panes } panes?
+t-1-host-of-name-is-not-open = 1 host of “{ $name }” is not open.
+count-hosts-of-name-are-not-open = { $count } hosts of “{ $name }” are not open.
+time-1-host = { $time } · 1 host
+time-count-hosts = { $time } · { $count } hosts
+count-panes-without-a-host-name-are-left-out = { $count } panes without a host name are left out.
+count-saved-broadcast-selections-could-not = { $count } saved broadcast selections could not be read.

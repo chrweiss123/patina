@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use iced::keyboard::{Key, Modifiers};
 use iced::{Element, Task};
 
-use crate::i18n::{fill, tr};
+use crate::i18n::fill;
 use crate::keymap::Action;
 use crate::modules::broadcast::filter::{self as broadcast_filter, Facts};
 use crate::modules::broadcast::history as broadcast_history;
@@ -736,9 +736,9 @@ impl App {
         self.remember_patterns(&found.panes, selection.patterns.clone());
         if found.missing > 0 {
             let template = if found.missing == 1 {
-                tr("1 host of “{name}” is not open.")
+                crate::modules::mtt("broadcast", "t-1-host-of-name-is-not-open")
             } else {
-                tr("{count} hosts of “{name}” are not open.")
+                crate::modules::mtt("broadcast", "count-hosts-of-name-are-not-open")
             };
             self.show_toast(fill(
                 template,
@@ -964,9 +964,9 @@ impl App {
     fn history_detail(entry: &broadcast_history::Entry) -> String {
         let time = clock::fmt_hm(entry.at, clock::local_offset(entry.at));
         let template = if entry.panes == 1 {
-            tr("{time} · 1 host")
+            crate::modules::mtt("broadcast", "time-1-host")
         } else {
-            tr("{time} · {count} hosts")
+            crate::modules::mtt("broadcast", "time-count-hosts")
         };
         fill(
             template,

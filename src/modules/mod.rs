@@ -47,7 +47,7 @@ pub use app::ModulesApp;
     unused_imports,
     reason = "each module that has moved reads its own texts through these"
 )]
-pub(crate) use text::{mt, mt_in, mta, mtf, mtn};
+pub(crate) use text::{mt, mt_in, mta, mtf, mtn, mtt};
 
 /// An entry modules brought to the open context menu.
 #[derive(Clone, Debug)]

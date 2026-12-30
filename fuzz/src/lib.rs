@@ -138,7 +138,13 @@ mod patina {
         pub fn mt(_module: &str, id: &'static str) -> &'static str {
             id
         }
+        pub fn mtt(_module: &str, id: &'static str) -> &'static str {
+            id
+        }
         pub fn mta(_module: &str, id: &str, _args: &[(&str, &str)]) -> String {
+            id.to_owned()
+        }
+        pub fn mtn(_module: &str, id: &str, _count: usize) -> String {
             id.to_owned()
         }
         pub mod broadcast {

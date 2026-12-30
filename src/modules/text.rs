@@ -56,6 +56,39 @@ pub(crate) fn mt_in(lang: Lang, module: &'static str, id: &'static str) -> &'sta
         })
 }
 
+/// A message that has `{ $name }` places, as the old `{name}` template: each place reads `{name}`,
+/// to fill in with `i18n::fill` later (where a text is chosen first and filled in afterwards).
+pub(crate) fn mtt(module: &'static str, id: &'static str) -> &'static str {
+    type Cache = Mutex<HashMap<(bool, &'static str, &'static str), &'static str>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let lang = language();
+    let mut cache = CACHE
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *cache
+        .entry((lang == Lang::De, module, id))
+        .or_insert_with(|| {
+            let names = BUILTINS
+                .iter()
+                .filter(|b| b.id == module)
+                .flat_map(|b| [b.en, b.de])
+                .flat_map(|ftl| ftl.split('$').skip(1))
+                .map(|rest| {
+                    rest.chars()
+                        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+                        .collect::<String>()
+                })
+                .filter(|name| !name.is_empty())
+                .collect::<std::collections::BTreeSet<_>>();
+            let args = names.iter().fold(Args::new(), |args, name| {
+                args.text(name, format!("{{{name}}}"))
+            });
+            let text = catalog().tr(&tag(lang), &ModuleId(module.to_owned()), id, &args);
+            Box::leak(text.into_boxed_str())
+        })
+}
+
 /// A message with arguments: `text` values and numbers (a number picks the plural form).
 pub(crate) fn mtf(module: &str, id: &str, args: Args) -> String {
     catalog().tr(&tag(language()), &ModuleId(module.to_owned()), id, &args)
@@ -77,6 +110,50 @@ pub(crate) fn mtn(module: &str, id: &str, count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every text a source file asks of a module's catalogue (`mt("module", "id")` and its
+    /// relatives) is in the catalogue, in both languages.
+    #[test]
+    fn every_module_text_the_code_asks_for_exists() {
+        let calls = ["mt(", "mtt(", "mta(", "mtn(", "mtf(", "mt_in("];
+        let mut asked = 0;
+        for (path, source) in crate::i18n::tests::tree() {
+            // This file's own tests ask for ids that do not exist, on purpose.
+            if path.ends_with("modules/text.rs") {
+                continue;
+            }
+            let literals = crate::i18n::tests::string_literals(&source);
+            for (index, (at, module)) in literals.iter().enumerate() {
+                let before = source[..*at].trim_end();
+                let before = before
+                    .strip_suffix("Lang::En,")
+                    .or_else(|| before.strip_suffix("Lang::De,"));
+                let head = before.map_or(source[..*at].trim_end(), str::trim_end);
+                if !calls.iter().any(|call| head.ends_with(call)) {
+                    continue;
+                }
+                let Some((next, id)) = literals.get(index + 1) else {
+                    continue;
+                };
+                let between = &source[*at + module.len() + 2..*next];
+                if between.trim() != "," || !module.chars().all(|c| c.is_ascii_lowercase()) {
+                    continue;
+                }
+                asked += 1;
+                let module_id = ModuleId(module.clone());
+                assert!(
+                    catalog().has(&module_id, id),
+                    "{}: {module}/{id} is in no catalogue",
+                    path.display()
+                );
+                assert!(
+                    catalog().missing(&module_id, &Locale::new("de")).is_empty(),
+                    "{module}: German lacks messages"
+                );
+            }
+        }
+        assert!(asked > 20, "the scan found only {asked} texts");
+    }
 
     #[test]
     fn a_module_text_comes_in_both_languages_and_unknown_ids_fall_back_to_the_id() {

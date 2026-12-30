@@ -25,14 +25,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Broadcast: click panes…", "Broadcast: Panes anklicken …"),
     // Across tabs and windows
     // Saved selections
-    (
-        "1 host of “{name}” is not open.",
-        "1 Host aus „{name}“ ist nicht offen.",
-    ),
-    (
-        "{count} hosts of “{name}” are not open.",
-        "{count} Hosts aus „{name}“ sind nicht offen.",
-    ),
     ("Broadcast selection: {name}", "Broadcast-Auswahl: {name}"),
     (
         "1 saved broadcast selection could not be read.",
@@ -43,18 +35,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "{count} gespeicherte Broadcast-Auswahlen konnten nicht gelesen werden.",
     ),
     (
-        "the selections would make the file larger than 1 MiB",
-        "die Auswahlen würden die Datei größer als 1 MiB machen",
-    ),
-    (
         "Separated by commas or spaces",
         "Durch Kommas oder Leerzeichen getrennt",
     ),
     ("Patterns", "Muster"),
-    (
-        "{count} panes without a host name are left out.",
-        "{count} Panes ohne Hostnamen werden nicht gespeichert.",
-    ),
     (
         "A selection named “{name}” already exists.",
         "Eine Auswahl namens „{name}“ gibt es schon.",
@@ -71,8 +55,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Globs auf Host- und Pane-Namen, z. B. *-live-*, dns-*",
     ),
     // Stage 5: the broadcast history.
-    ("{time} · {count} hosts", "{time} · {count} Hosts"),
-    ("{time} · 1 host", "{time} · 1 Host"),
     ("Broadcast history: {command}", "Broadcast-Verlauf: {command}"),
     ("Broadcast input line", "Broadcast-Eingabezeile"),
     (
@@ -148,9 +130,5 @@ pub const ENTRIES: &[(&str, &str)] = &[
     (
         "The broadcast changed while the question was open; nothing was sent.",
         "Der Broadcast hat sich geändert, während die Frage offen war; nichts wurde gesendet.",
-    ),
-    (
-        "the file was changed on disk and has been read again; repeat your change",
-        "die Datei wurde auf der Platte geändert und neu eingelesen; wiederhole deine Änderung",
     ),
 ];

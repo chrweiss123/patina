@@ -97,3 +97,19 @@ the-file-has-entries-patina-could-not-read = die Datei hat Einträge, die Patina
 the-file-cannot-be-read-reason-correct-or = die Datei ist nicht lesbar ({ $reason }); korrigiere oder entferne sie zuerst
 the-broadcast-selections-file-had-entries = Die Datei der Broadcast-Auswahlen hatte Einträge, die Patina nicht lesen konnte; die vorherige Fassung wurde als { $path } gesichert.
 at-most-count-selections = höchstens { $count } Auswahlen
+
+# Texts that used to be in the central table
+the-selections-would-make-the-file-larger = die Auswahlen würden die Datei größer als 1 MiB machen
+the-file-was-changed-on-disk-and-has-been = die Datei wurde auf der Platte geändert und neu eingelesen; wiederhole deine Änderung
+
+# Texts that used to be in the central table
+send-1-line-to-panes-panes = 1 Zeile an { $panes } Panes senden?
+send-lines-lines-to-panes-panes = { $lines } Zeilen an { $panes } Panes senden?
+paste-1-line-into-panes-panes = 1 Zeile in { $panes } Panes einfügen?
+paste-lines-lines-into-panes-panes = { $lines } Zeilen in { $panes } Panes einfügen?
+t-1-host-of-name-is-not-open = 1 Host aus „{ $name }“ ist nicht offen.
+count-hosts-of-name-are-not-open = { $count } Hosts aus „{ $name }“ sind nicht offen.
+time-1-host = { $time } · 1 Host
+time-count-hosts = { $time } · { $count } Hosts
+count-panes-without-a-host-name-are-left-out = { $count } Panes ohne Hostnamen werden nicht gespeichert.
+count-saved-broadcast-selections-could-not = { $count } gespeicherte Broadcast-Auswahlen konnten nicht gelesen werden.

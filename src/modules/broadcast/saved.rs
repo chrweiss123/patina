@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::{fill, tr};
+use crate::i18n::fill;
 use crate::modules::broadcast::filter::{self as broadcast_filter, Facts};
 use crate::session::PaneId;
 
@@ -285,7 +285,10 @@ fn read(path: &Path) -> (Option<Vec<Selection>>, Vec<String>) {
                             "t-1-saved-broadcast-selection-could-not-be",
                         )
                     } else {
-                        tr("{count} saved broadcast selections could not be read.")
+                        crate::modules::mtt(
+                            "broadcast",
+                            "count-saved-broadcast-selections-could-not",
+                        )
                     },
                     &[("count", &dropped.to_string())],
                 ),
@@ -386,8 +389,9 @@ fn writable_text(path: &Path, selections: &[Selection]) -> Result<String, String
     }
     let text = serialize(selections);
     if text.len() as u64 > MAX_FILE_BYTES {
-        return Err(unsaved(tr(
-            "the selections would make the file larger than 1 MiB",
+        return Err(unsaved(crate::modules::mt(
+            "broadcast",
+            "the-selections-would-make-the-file-larger",
         )));
     }
     Ok(text)
@@ -445,8 +449,9 @@ impl Store {
             if crate::config::stamp_of(&path) != self.stamp {
                 let notices = self.read_file();
                 self.notices.extend(notices);
-                return Err(unsaved(tr(
-                    "the file was changed on disk and has been read again; repeat your change",
+                return Err(unsaved(crate::modules::mt(
+                    "broadcast",
+                    "the-file-was-changed-on-disk-and-has-been",
                 )));
             }
             if let Some(backup) = write_protected(&path, &list, &mut self.backups)? {

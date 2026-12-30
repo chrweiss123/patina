@@ -11,14 +11,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Broadcast · {n} of {total}", "Broadcast · {n} von {total}"),
     ("Exclude from broadcast", "Vom Broadcast ausnehmen"),
     ("Include in broadcast", "In Broadcast aufnehmen"),
-    (
-        "Paste 1 line into {panes} panes?",
-        "1 Zeile in {panes} Panes einfügen?",
-    ),
-    (
-        "Paste {lines} lines into {panes} panes?",
-        "{lines} Zeilen in {panes} Panes einfügen?",
-    ),
     ("Send", "Senden"),
     ("Cancel", "Abbrechen"),
     (

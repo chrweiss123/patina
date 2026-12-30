@@ -27,7 +27,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-
 /// The file's name in the state folder.
 pub const FILE_NAME: &str = "broadcast-history.json";
 const VERSION: u32 = 1;

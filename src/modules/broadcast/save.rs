@@ -11,7 +11,7 @@ use iced::keyboard::{Key, Modifiers};
 use iced::widget::{column, container, responsive, row, space};
 use iced::{Element, Length, Size, Task};
 
-use crate::i18n::{fill, tr};
+use crate::i18n::fill;
 use crate::icons::Glyph;
 use crate::modules::broadcast::saved::{self as broadcast_saved, Selection};
 use crate::overlay::{self, CardKind, Place};
@@ -199,7 +199,10 @@ impl SaveCard {
                     if self.left_out == 1 {
                         crate::modules::mt("broadcast", "t-1-pane-without-a-host-name-is-left-out")
                     } else {
-                        tr("{count} panes without a host name are left out.")
+                        crate::modules::mtt(
+                            "broadcast",
+                            "count-panes-without-a-host-name-are-left-out",
+                        )
                     },
                     &[("count", &self.left_out.to_string())],
                 ),
