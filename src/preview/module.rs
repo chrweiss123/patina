@@ -78,18 +78,32 @@ pub fn manifest() -> ModuleManifest {
             Item::new(
                 SETTING_MAX_MIB,
                 "setting-max-size",
-                SettingKind::Int { min: 1, max: 8, step: 1 },
+                SettingKind::Int {
+                    min: 1,
+                    max: 8,
+                    step: 1,
+                },
                 Value::Int(8),
             )
             .help("setting-max-size-help"),
         )
         .item(
-            Item::new(SETTING_FOLLOW, "setting-follow", SettingKind::Bool, Value::Bool(false))
-                .help("setting-follow-help"),
+            Item::new(
+                SETTING_FOLLOW,
+                "setting-follow",
+                SettingKind::Bool,
+                Value::Bool(false),
+            )
+            .help("setting-follow-help"),
         )
         .item(
-            Item::new(SETTING_WRAP, "setting-wrap", SettingKind::Bool, Value::Bool(false))
-                .help("setting-wrap-help"),
+            Item::new(
+                SETTING_WRAP,
+                "setting-wrap",
+                SettingKind::Bool,
+                Value::Bool(false),
+            )
+            .help("setting-wrap-help"),
         );
     ModuleManifest {
         id: ModuleId(ID.into()),
@@ -149,7 +163,10 @@ mod tests {
         let id = ModuleId(ID.into());
         catalog.add(&id, &Locale::new("en"), EN).expect("en.ftl");
         catalog.add(&id, &Locale::new("de"), DE).expect("de.ftl");
-        assert_eq!(catalog.missing(&id, &Locale::new("de")), Vec::<String>::new());
+        assert_eq!(
+            catalog.missing(&id, &Locale::new("de")),
+            Vec::<String>::new()
+        );
         // every message id the manifest names is in the catalogue
         let m = manifest();
         let c = &m.contributes;
@@ -181,7 +198,12 @@ mod tests {
         let mut keymap = Keymap::default();
         patina_docks::apply_commands(&active, &mut commands, &mut keymap).expect("no clash");
         for name in ["open", "reload", "find", "copy", "source", "wrap", "follow"] {
-            assert!(commands.get(&CommandId(format!("preview.{name}"))).is_some(), "{name}");
+            assert!(
+                commands
+                    .get(&CommandId(format!("preview.{name}")))
+                    .is_some(),
+                "{name}"
+            );
         }
         let schema = patina_docks::schema_of(&active).expect("a sound schema");
         for key in [SETTING_MAX_MIB, SETTING_FOLLOW, SETTING_WRAP] {
@@ -197,14 +219,28 @@ mod tests {
         patina_docks::apply_commands(&r.active(), &mut commands, &mut keymap).unwrap();
         let mut ctx = patina_when::Context::default();
         ctx.set("pane.kind", patina_when::Value::Text("preview".into()));
-        assert!(commands.visible(&ctx).iter().any(|c| c.id.0 == "preview.find"));
+        assert!(commands
+            .visible(&ctx)
+            .iter()
+            .any(|c| c.id.0 == "preview.find"));
         r.set_enabled(&ModuleId(ID.into()), false).unwrap();
         let active = r.active();
         patina_docks::apply_commands(&active, &mut commands, &mut keymap).unwrap();
-        assert!(commands.visible(&ctx).iter().all(|c| c.owner.0 != ID), "gone from the palette");
-        assert!(commands.get(&CommandId("preview.open".into())).is_some(), "known, but off");
-        assert!(active.commands.is_empty() && active.pane_types.is_empty() && active.menu.is_empty());
-        assert!(patina_docks::schema_of(&active).unwrap().item(SETTING_WRAP).is_none());
+        assert!(
+            commands.visible(&ctx).iter().all(|c| c.owner.0 != ID),
+            "gone from the palette"
+        );
+        assert!(
+            commands.get(&CommandId("preview.open".into())).is_some(),
+            "known, but off"
+        );
+        assert!(
+            active.commands.is_empty() && active.pane_types.is_empty() && active.menu.is_empty()
+        );
+        assert!(patina_docks::schema_of(&active)
+            .unwrap()
+            .item(SETTING_WRAP)
+            .is_none());
     }
 
     #[test]

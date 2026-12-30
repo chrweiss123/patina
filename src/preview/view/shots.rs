@@ -136,15 +136,22 @@ impl Placed<'_> {
 
 fn framed(s: &State) -> Element<'_, Msg> {
     let t = crate::tokens_iced::tokens();
-    iced::widget::container(s.framed(t, PaneId(1), true, Rc::new(|_| Msg::Release), |m| m))
-        .padding(8)
-        .style(|_| iced::widget::container::Style {
-            background: Some(iced::Background::Color(crate::shell::style::color(
-                crate::tokens_iced::tokens().color.bg,
-            ))),
-            ..Default::default()
-        })
-        .into()
+    iced::widget::container(s.framed(
+        t,
+        PaneId(1),
+        true,
+        Rc::new(|_| Msg::Release),
+        |m| m,
+        Vec::new(),
+    ))
+    .padding(8)
+    .style(|_| iced::widget::container::Style {
+        background: Some(iced::Background::Color(crate::shell::style::color(
+            crate::tokens_iced::tokens().color.bg,
+        ))),
+        ..Default::default()
+    })
+    .into()
 }
 
 fn all() -> Vec<(&'static str, State)> {

@@ -158,8 +158,14 @@ fn links_go_to_the_owner_and_images_are_asked_for_once() {
     );
     assert_eq!(ev, Event::LoadImages(vec!["gradient.png".into()]));
     assert_eq!(
-        msg(&mut s, Msg::Link("https://example.org/docs".into())),
-        Event::OpenLink("https://example.org/docs".into())
+        msg(
+            &mut s,
+            Msg::Link("docs".into(), "https://example.org/docs".into())
+        ),
+        Event::OpenLink {
+            text: "docs".into(),
+            url: "https://example.org/docs".into()
+        }
     );
     let decoded = match crate::preview::parse("g.png", &png(), false).body {
         Body::Image(i) => i,
@@ -262,4 +268,35 @@ fn a_failed_load_shows_the_reason_and_a_later_one_replaces_it() {
     );
     assert!(matches!(s.phase, Phase::Ready));
     assert_eq!(s.row_count(), 1);
+}
+
+#[test]
+fn the_path_field_opens_another_file_and_an_empty_pane_starts_in_it() {
+    let mut s = State::new(1, "", None, Settings::default());
+    assert!(s.is_editing_path());
+    assert_eq!(msg(&mut s, Msg::PathSubmit), Event::None, "nothing typed");
+    msg(&mut s, Msg::PathInput("  /srv/a.md ".into()));
+    assert_eq!(
+        msg(&mut s, Msg::PathSubmit),
+        Event::Open("/srv/a.md".into())
+    );
+    assert!(!s.is_editing_path());
+    s.open("/srv/a.md", Some("web-fra-12"));
+    assert_eq!(
+        (s.path.as_str(), s.host.as_deref()),
+        ("/srv/a.md", Some("web-fra-12"))
+    );
+    msg(&mut s, Msg::EditPath);
+    msg(&mut s, Msg::PathInput("/x".into()));
+    msg(&mut s, Msg::PathCancel);
+    assert!(!s.is_editing_path(), "the old path stays");
+    assert!(matches!(
+        s.key(&Key::Named(Named::Escape), Modifiers::empty()),
+        None
+    ));
+    msg(&mut s, Msg::EditPath);
+    assert!(matches!(
+        s.key(&Key::Named(Named::Escape), Modifiers::empty()),
+        Some(Msg::PathCancel)
+    ));
 }

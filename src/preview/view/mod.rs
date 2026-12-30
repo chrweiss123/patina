@@ -105,7 +105,12 @@ pub enum Msg {
     Step(bool),
     SearchClose,
     Copy,
-    Link(String),
+    /// A link: its visible text and its target.
+    Link(String, String),
+    EditPath,
+    PathInput(String),
+    PathSubmit,
+    PathCancel,
 }
 
 /// What the owner of the pane has to do.
@@ -117,7 +122,12 @@ pub enum Event {
         quiet: bool,
     },
     /// A link was clicked: it goes through the link checks (`links.rs`), never straight out.
-    OpenLink(String),
+    OpenLink {
+        text: String,
+        url: String,
+    },
+    /// The user typed another path in the header.
+    Open(String),
     /// Markdown images to load next to the file (relative paths).
     LoadImages(Vec<String>),
 }
@@ -150,6 +160,8 @@ pub struct State {
     sel: Option<(usize, usize)>,
     dragging: bool,
     search: Option<Search>,
+    /// The path field of the header while it is edited.
+    edit: Option<String>,
     follow: bool,
     fit: bool,
     handle: Option<iced::widget::image::Handle>,
@@ -187,6 +199,7 @@ impl State {
             sel: None,
             dragging: false,
             search: None,
+            edit: path.is_empty().then(String::new),
             follow: settings.follow,
             fit: true,
             handle: None,
@@ -196,6 +209,19 @@ impl State {
 
     pub fn scroll_id(&self) -> iced::widget::Id {
         iced::widget::Id::from(format!("preview-{}", self.id))
+    }
+
+    pub fn path_id(&self) -> iced::widget::Id {
+        iced::widget::Id::from(format!("preview-path-{}", self.id))
+    }
+
+    /// Shows another file: nothing of the old one stays.
+    pub fn open(&mut self, path: &str, host: Option<&str>) {
+        *self = State::new(self.id, path, host, self.settings);
+    }
+
+    pub fn is_editing_path(&self) -> bool {
+        self.edit.is_some()
     }
 
     fn input_id(&self) -> iced::widget::Id {
@@ -505,7 +531,28 @@ impl State {
                 (none, Event::None)
             }
             Msg::Copy => (self.copy(), Event::None),
-            Msg::Link(url) => (none, Event::OpenLink(url)),
+            Msg::Link(text, url) => (none, Event::OpenLink { text, url }),
+            Msg::EditPath => {
+                self.edit = Some(self.path.clone());
+                (iced::widget::operation::focus(self.path_id()), Event::None)
+            }
+            Msg::PathInput(p) => {
+                if p.len() <= 4096 {
+                    self.edit = Some(p);
+                }
+                (none, Event::None)
+            }
+            Msg::PathSubmit => match self.edit.take().filter(|p| !p.trim().is_empty()) {
+                Some(p) => (none, Event::Open(p.trim().to_owned())),
+                None => {
+                    self.edit = self.path.is_empty().then(String::new);
+                    (none, Event::None)
+                }
+            },
+            Msg::PathCancel => {
+                self.edit = self.path.is_empty().then(String::new);
+                (none, Event::None)
+            }
         }
     }
 
@@ -584,6 +631,7 @@ impl State {
             Key::Character("f") if mods.command() => Some(Msg::SearchOpen),
             Key::Character("c") if mods.command() => Some(Msg::Copy),
             Key::Character("r") if mods.command() => Some(Msg::Reload),
+            Key::Named(Named::Escape) if self.edit.is_some() => Some(Msg::PathCancel),
             Key::Named(Named::F3) => Some(Msg::Step(!mods.shift())),
             Key::Named(Named::Enter) if self.search.is_some() => Some(Msg::Step(!mods.shift())),
             Key::Named(Named::Escape) if self.search.is_some() => Some(Msg::SearchClose),
@@ -730,11 +778,28 @@ impl State {
         if let Some(host) = &self.host {
             v.push(chip(t, host.clone(), Tone::Info));
         }
-        v.push(muted(t, self.path.clone()));
+        v.push(self.path_field(t));
         if let Some(size) = self.size {
             v.push(muted(t, crate::evidence_list::size_text(size)));
         }
         v
+    }
+
+    fn path_field<'a>(&'a self, t: &Tokens) -> Element<'a, Msg> {
+        match &self.edit {
+            Some(p) => crate::present_view::text_input(&tr("Path of a file"), p)
+                .id(self.path_id())
+                .on_input(Msg::PathInput)
+                .on_submit(Msg::PathSubmit)
+                .size(t.font.small)
+                .padding(Padding::from([2.0, t.space.s]))
+                .width(Length::Fixed(360.0))
+                .into(),
+            None => mouse_area(muted(t, self.path.clone()))
+                .on_press(Msg::EditPath)
+                .interaction(iced::mouse::Interaction::Text)
+                .into(),
+        }
     }
 
     /// Header buttons from the right (the last in the list is the right-most).
@@ -892,6 +957,7 @@ impl State {
         focused: bool,
         sink: crate::shell::split::Sink<'a, M>,
         wrap: impl Fn(Msg) -> M + Clone + 'a,
+        extra_right: Vec<Element<'a, M>>,
     ) -> Element<'a, M> {
         let map = |v: Vec<Element<'a, Msg>>| -> Vec<Element<'a, M>> {
             v.into_iter().map(|e| e.map(wrap.clone())).collect()
@@ -903,7 +969,10 @@ impl State {
                 pane,
                 focused,
                 left: map(self.header_left(t)),
-                right: map(self.header_right(t)),
+                right: map(self.header_right(t))
+                    .into_iter()
+                    .chain(extra_right)
+                    .collect(),
                 more: false,
                 body: self.body(t).map(wrap.clone()),
                 footer_left: map(footer_left),
@@ -923,6 +992,10 @@ impl State {
         let Some(d) = self.doc.as_deref() else {
             return match &self.phase {
                 Phase::Failed(e) => centred(e.clone(), color(t.color.red_text)),
+                _ if self.path.is_empty() => centred(
+                    tr("Type the path of a file above and press Enter.").to_owned(),
+                    color(t.color.text_muted),
+                ),
                 _ => centred(tr("Loading…").to_owned(), color(t.color.text_muted)),
             };
         };

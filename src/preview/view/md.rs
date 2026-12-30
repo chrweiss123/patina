@@ -43,10 +43,16 @@ struct Style {
     bold: bool,
     italic: bool,
     strike: bool,
-    link: Option<String>,
+    /// The visible text of the link and its target.
+    link: Option<(String, String)>,
 }
 
-fn spans<'a>(v: &'a [Inline], st: &Style, t: &Tokens, out: &mut Vec<Span<'a, String, Font>>) {
+fn spans<'a>(
+    v: &'a [Inline],
+    st: &Style,
+    t: &Tokens,
+    out: &mut Vec<Span<'a, (String, String), Font>>,
+) {
     for i in v {
         match i {
             Inline::Text(x) => out.push(styled(span(x.as_str()), st, t)),
@@ -89,7 +95,7 @@ fn spans<'a>(v: &'a [Inline], st: &Style, t: &Tokens, out: &mut Vec<Span<'a, Str
             Inline::Link { text, url } => spans(
                 text,
                 &Style {
-                    link: Some(url.clone()),
+                    link: Some((crate::preview::markdown::plain(text), url.clone())),
                     ..st.clone()
                 },
                 t,
@@ -110,7 +116,11 @@ fn spans<'a>(v: &'a [Inline], st: &Style, t: &Tokens, out: &mut Vec<Span<'a, Str
     }
 }
 
-fn styled<'a>(sp: Span<'a, String, Font>, st: &Style, t: &Tokens) -> Span<'a, String, Font> {
+fn styled<'a>(
+    sp: Span<'a, (String, String), Font>,
+    st: &Style,
+    t: &Tokens,
+) -> Span<'a, (String, String), Font> {
     let mut sp = sp;
     if st.bold {
         sp = sp.font(UI_SEMIBOLD);
@@ -177,7 +187,7 @@ fn paragraph<'a>(
         .color(c)
         .line_height(1.5)
         .wrapping(Wrapping::WordOrGlyph)
-        .on_link_click(Msg::Link);
+        .on_link_click(|(text, url)| Msg::Link(text, url));
     if loaded.is_empty() {
         text.into()
     } else {

@@ -7,6 +7,11 @@
 
 pub const ENTRIES: &[(&str, &str)] = &[
     ("Reload", "Neu laden"),
+    ("Path of a file", "Pfad einer Datei"),
+    (
+        "Type the path of a file above and press Enter.",
+        "Geben Sie oben den Pfad einer Datei ein und drücken Sie Enter.",
+    ),
     ("Source", "Quelltext"),
     ("Rendered", "Darstellung"),
     ("Wrap", "Umbrechen"),
