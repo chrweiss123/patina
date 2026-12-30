@@ -1,0 +1,10 @@
+version = 3
+[plugins]
+store_mib = 4
+[remote]
+max_guest_minutes = 30
+require_security_key = true
+[ai]
+levels = true
+redact = true
+redact_categories = ["ip", "host"]

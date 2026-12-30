@@ -1270,7 +1270,7 @@ impl App {
             self.library_status(id, text, true);
             return Task::none();
         }
-        if let Some(why) = crate::policy::current().library.refusal(&library.url) {
+        if let Some(why) = crate::library::allowed::refusal_logged(&library.url) {
             self.library_status(id, why.to_owned(), true);
             return Task::none();
         }
@@ -1836,7 +1836,7 @@ impl App {
                 return Task::none();
             }
         };
-        if let Some(why) = crate::policy::current().library.refusal(&url) {
+        if let Some(why) = crate::library::allowed::refusal_logged(&url) {
             self.library_page_error(why.to_owned());
             return Task::none();
         }
@@ -2120,7 +2120,7 @@ impl App {
         if self.settings_dialog.is_none() {
             return;
         }
-        let policy = crate::policy::current().library.clone();
+        let policy = crate::policy::current();
         let rows: Vec<page::Row> = self
             .library
             .libraries
@@ -2132,7 +2132,7 @@ impl App {
                 branch: library.branch.clone(),
                 fetch_at_start: library.fetch_at_start,
                 status: self.library.status.get(&library.id).cloned(),
-                refused: policy.refusal(&library.url).map(str::to_owned),
+                refused: crate::library::allowed::refusal(policy, &library.url).map(str::to_owned),
                 items: library
                     .items
                     .iter()
@@ -2203,7 +2203,7 @@ impl App {
             }
         });
         let busy = self.library.busy.clone();
-        let blocked = (!policy.enabled)
+        let blocked = (!crate::library::allowed::enabled(policy))
             .then(|| tr("The system policy does not allow team libraries.").to_owned())
             .or_else(|| {
                 self.library
@@ -2218,7 +2218,7 @@ impl App {
             page.outgoing = outgoing;
             page.busy = busy;
             page.blocked = blocked;
-            page.presets = policy.urls.clone().unwrap_or_default();
+            page.presets = crate::library::allowed::urls(policy).unwrap_or_default();
             page.unreadable = self.library.bad;
             page.trim();
         }

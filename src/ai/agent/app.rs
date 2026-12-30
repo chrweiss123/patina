@@ -224,9 +224,7 @@ impl App {
             }
             Msg::Autonomous(on) => {
                 let state = &mut self.w.agent;
-                let allowed = !crate::policy::current()
-                    .agent_forbidden()
-                    .contains(&Rights::Autonomous);
+                let allowed = !crate::rights_app::agent_forbidden().contains(&Rights::Autonomous);
                 if on && state.confirm_autonomous && allowed {
                     state.rights = Rights::Autonomous;
                     state.autonomous_until = Some(Instant::now() + rights::AUTONOMOUS_FOR);
@@ -325,7 +323,7 @@ impl App {
         if let Some(why) = self.ai.not_ready() {
             return Some(why.to_owned());
         }
-        if !crate::policy::current().ai_agent_allowed() {
+        if !crate::rights_app::ai_agent_allowed() {
             return Some(Refused::AgentPolicy.message());
         }
         let provider = self.ai_provider(&self.w.ai)?;
@@ -427,7 +425,7 @@ impl App {
     pub(crate) fn agent_rights(&self) -> Rights {
         self.w
             .agent
-            .rights_now(&crate::policy::current().agent_forbidden(), Instant::now())
+            .rights_now(&crate::rights_app::agent_forbidden(), Instant::now())
     }
 
     /// Runs blocking folder work on a thread; the message it makes comes back to the window.
@@ -478,7 +476,7 @@ impl App {
                 cut: listing.cut,
             });
         }
-        let rights = state.rights_now(&crate::policy::current().agent_forbidden(), Instant::now());
+        let rights = state.rights_now(&crate::rights_app::agent_forbidden(), Instant::now());
         let Some(run) = state.run.as_mut() else {
             return Task::none();
         };
@@ -650,9 +648,8 @@ impl App {
             ));
         }
         let found = proposals(&answer, run.targets.len());
-        let read_only = state
-            .rights_now(&crate::policy::current().agent_forbidden(), Instant::now())
-            == Rights::Read;
+        let read_only =
+            state.rights_now(&crate::rights_app::agent_forbidden(), Instant::now()) == Rights::Read;
         let Some(run) = state.run.as_mut() else {
             return Task::none();
         };
@@ -1035,13 +1032,11 @@ impl App {
         if !alone {
             return false;
         }
-        match self.agent_rights() {
-            Rights::Autonomous => true,
-            Rights::AllowList => {
-                rights::on_allow_list(&proposal.command, &self.settings.rules.automatic.allow)
-            }
-            _ => false,
-        }
+        crate::rights_app::agent_run(
+            self.agent_rights(),
+            rights::on_allow_list(&proposal.command, &self.settings.rules.automatic.allow),
+            self.w.agent.autonomous_left_now(),
+        ) == crate::rights_app::AgentRun::Alone
     }
 
     /// Goes on by itself as far as the rights allow: writes the next proposal that may run
@@ -1141,7 +1136,7 @@ impl App {
     /// dialog asked about, still read-only, for its pane, the rights run commands and the
     /// policy allows agent mode. Called right before the command is written (`rule_answered`).
     pub(crate) fn agent_may_run(&self, step: StepRef, pending: &guard::PendingRun) -> bool {
-        if !crate::policy::current().ai_agent_allowed() || self.agent_rights() < Rights::Confirm {
+        if !crate::rights_app::ai_agent_allowed() || self.agent_rights() < Rights::Confirm {
             return false;
         }
         let Some(run) = self
@@ -1157,6 +1152,16 @@ impl App {
             let Some(target) = run.target_of(proposal) else {
                 return false;
             };
+            // The engine has the last word, and logs it: a command that did not run alone needs
+            // the user's approval, which the dialog gave.
+            if !crate::rights_app::agent_run_checked(
+                self.agent_rights(),
+                rights::on_allow_list(&proposal.command, &self.settings.rules.automatic.allow),
+                self.w.agent.autonomous_left_now(),
+                !proposal.auto,
+            ) {
+                return false;
+            }
             let pasted = self.any_pane(target.pane).is_some_and(|pane| {
                 pasted_as_is(pane, &proposal.command)
                     && readonly::check_in(&proposal.command, in_dev(pane)).is_ok()
@@ -1378,7 +1383,7 @@ impl App {
             top.push(autonomous_warning());
             return column(top).spacing(dim::space_s()).into();
         }
-        let forbidden = &crate::policy::current().agent_forbidden();
+        let forbidden = &crate::rights_app::agent_forbidden();
         let now = Instant::now();
         let choices: Vec<Rights> = Rights::ALL
             .into_iter()

@@ -27,7 +27,7 @@ const TICK: Duration = Duration::from_secs(1);
 
 /// The policy's rules about devices.
 fn rules() -> DeviceRules {
-    crate::policy::current().remote_devices.clone()
+    DeviceRules::current()
 }
 
 pub(crate) struct State {
@@ -374,8 +374,7 @@ impl App {
     /// The approved addresses of the direct path, if the policy allows pairing directly (may
     /// be empty: then only to a typed address).
     fn remote_direct(&self) -> Result<Vec<std::net::SocketAddr>, &'static str> {
-        crate::policy::current()
-            .remote
+        super::super::paths::policy::RemoteRules::current()
             .check_direct()
             .map(|()| self.remote_paths.paths.direct.listen.clone())
             .map_err(|refusal| refusal.message())

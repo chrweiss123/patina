@@ -537,10 +537,11 @@ mod tests {
     fn the_policy_list_and_redaction_apply_to_every_request() {
         let url = "http://127.0.0.1:11434";
         let config = config(url, Some(url));
-        let mut policy =
-            crate::policy::parse("[ai]\nproviders = [\"127.0.0.1:11434\"]\nredact = true\n")
-                .policy
-                .ai;
+        let mut policy = crate::policy::AiPolicy::unrestricted();
+        policy.redact = Some(true);
+        crate::policy::set_policy_for_test(crate::policy::Policy::rules(
+            "only = [\"ai.chat=127.0.0.1:11434\"]",
+        ));
         let every_category = crate::ai::levels::Settings {
             categories: crate::evidence::redact::Category::ALL.to_vec(),
             ..crate::ai::levels::Settings::default()
@@ -562,10 +563,9 @@ mod tests {
             "{sent}"
         );
         assert_eq!(passed.redacted(), 2);
-        policy.providers = crate::policy::parse("[ai]\nproviders = [\"ai.example.org\"]\n")
-            .policy
-            .ai
-            .providers;
+        crate::policy::set_policy_for_test(crate::policy::Policy::rules(
+            "only = [\"ai.chat=ai.example.org:443\"]",
+        ));
         let context = Context {
             policy_allows: true,
             agent_allowed: true,
@@ -587,7 +587,8 @@ mod tests {
     fn a_private_key_whose_start_was_cut_off_is_redacted_too() {
         let url = "http://127.0.0.1:11434";
         let config = config(url, Some(url));
-        let policy = crate::policy::parse("[ai]\nredact = true\n").policy.ai;
+        let mut policy = crate::policy::AiPolicy::unrestricted();
+        policy.redact = Some(true);
         let context = Context {
             policy_allows: true,
             agent_allowed: true,

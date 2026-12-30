@@ -1,0 +1,15 @@
+version = 1
+[[grant]]
+who = "user"
+right = "made.up"
+level = "allow"
+[[grant]]
+who = "nobody"
+right = "dock.pane"
+level = "allow"
+[[grant]]
+who = "user"
+right = "dock.pane"
+level = "sometimes"
+[other]
+x = 1

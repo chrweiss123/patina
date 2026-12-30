@@ -483,7 +483,7 @@ pub fn effective_repos(file: &RepoFile, policy: &Policy) -> Vec<RepoView> {
         def,
     };
     let mut out = Vec::new();
-    if policy.repos.official {
+    if policy.official_listed() {
         if let Ok(url) = RepoUrl::parse(OFFICIAL_URL) {
             out.push(view(RepoDef {
                 id: OFFICIAL_ID.to_owned(),
@@ -497,7 +497,7 @@ pub fn effective_repos(file: &RepoFile, policy: &Policy) -> Vec<RepoView> {
         }
     }
     let mut taken: Vec<String> = Vec::new();
-    for repo in &policy.repos.repos {
+    for repo in &policy.repos {
         let Ok(url) = RepoUrl::parse(&repo.url) else {
             continue;
         };
@@ -514,11 +514,7 @@ pub fn effective_repos(file: &RepoFile, policy: &Policy) -> Vec<RepoView> {
         }));
     }
     for repo in &file.repos {
-        let hidden = policy
-            .repos
-            .repos
-            .iter()
-            .any(|own| own.url == repo.url.as_str());
+        let hidden = policy.repos.iter().any(|own| own.url == repo.url.as_str());
         if !hidden {
             out.push(view(RepoDef {
                 origin: RepoOrigin::User,
@@ -1544,7 +1540,7 @@ mod tests {
 
     #[test]
     fn effective_repos_follow_the_policy() {
-        use crate::policy::{PolicyRepo, RepoPolicy};
+        use crate::policy::PolicyRepo;
         let key = TestKey::new(1).key_line();
         let other = TestKey::new(2).key_line();
         let file = RepoFile {
@@ -1571,21 +1567,16 @@ mod tests {
             url: "https://company.test/patina/".into(),
             key: other.clone(),
         };
-        let policy = Policy {
-            repos: RepoPolicy {
-                official: false,
-                allowed_keys: Some(vec![key.clone()]),
-                repos: vec![
-                    company.clone(),
-                    PolicyRepo {
-                        url: "https://company2.test/".into(),
-                        ..company.clone()
-                    },
-                ],
-                ..RepoPolicy::unrestricted()
+        let mut policy = Policy::rules(&format!(
+            "never = [\"plugin.repo.use=official\"]\nonly = [\"plugin.repo.add={key}\"]"
+        ));
+        policy.repos = vec![
+            company.clone(),
+            PolicyRepo {
+                url: "https://company2.test/".into(),
+                ..company.clone()
             },
-            ..Policy::unrestricted()
-        };
+        ];
         let views = effective_repos(&file, &policy);
         assert_eq!(
             ids(&views),
@@ -1607,29 +1598,14 @@ mod tests {
             assert!(valid_name(&view.def.id), "{}", view.def.id);
         }
         // No user repositories: listed, but blocked.
-        let no_own = Policy {
-            repos: RepoPolicy {
-                user_repos: false,
-                ..RepoPolicy::unrestricted()
-            },
-            ..Policy::unrestricted()
-        };
+        let no_own = Policy::denying(&["plugin.repo.add"]);
         let views = effective_repos(&file, &no_own);
         assert!(views[0].blocked.is_none());
         assert!(views[1..].iter().all(|view| view.blocked.is_some()));
         // Plugins or repositories off: everything is blocked.
         for policy in [
-            Policy {
-                plugins: crate::policy::PluginAccess::Off,
-                ..Policy::unrestricted()
-            },
-            Policy {
-                repos: RepoPolicy {
-                    enabled: false,
-                    ..RepoPolicy::unrestricted()
-                },
-                ..Policy::unrestricted()
-            },
+            Policy::denying(&["plugin.install", "plugin.run"]),
+            Policy::denying(&["plugin.repo.*"]),
         ] {
             assert!(effective_repos(&file, &policy)
                 .iter()

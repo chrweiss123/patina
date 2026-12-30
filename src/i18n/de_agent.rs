@@ -13,7 +13,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ),
     // Panel, palette, policy
     ("AI agent", "KI-Agent"),
-    ("AI agent mode", "KI-Agentenmodus"),
     ("AI chat", "KI-Chat"),
     ("New run", "Neuer Durchlauf"),
     (

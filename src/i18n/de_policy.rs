@@ -38,10 +38,6 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Zeile {line}: „{key}“ steht doppelt; der strengste Wert gilt.",
     ),
     (
-        "Line {line}: “{entry}” is not a valid server (left out).",
-        "Zeile {line}: „{entry}“ ist kein gültiger Server (weggelassen).",
-    ),
-    (
         "Line {line}: plugin entry without a valid name or key (left out).",
         "Zeile {line}: Plugin-Eintrag ohne gültigen Namen oder Schlüssel (weggelassen).",
     ),
@@ -101,30 +97,10 @@ pub const ENTRIES: &[(&str, &str)] = &[
     ("Not allowed", "Nicht erlaubt"),
     ("Only these: {list}", "Nur diese: {list}"),
     ("key …{key}", "Schlüssel …{key}"),
-    ("Any server you approve", "Jeder Server, den du freigibst"),
-    (
-        "Checked and installed by Patina",
-        "Von Patina gesucht und installiert",
-    ),
-    (
-        "Shown; your administrator installs them",
-        "Angezeigt; die Administration installiert sie",
-    ),
-    ("Not checked", "Keine Suche"),
-    ("Plugin rights never granted", "Nie gewährte Plugin-Rechte"),
-    (
-        "Servers plugins may reach",
-        "Server, die Plugins erreichen dürfen",
-    ),
     (
         "Run rule commands without asking",
         "Regel-Befehle ohne Rückfrage ausführen",
     ),
-    (
-        "Rules suggested by plugins",
-        "Von Plugins vorgeschlagene Regeln",
-    ),
-    ("Updates", "Updates"),
     (
         "The system policy allows only some plugins (Settings → Policy).",
         "Die Systemrichtlinie erlaubt nur bestimmte Plugins (Einstellungen → Richtlinie).",

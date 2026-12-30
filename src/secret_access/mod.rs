@@ -21,7 +21,7 @@ pub(crate) mod broker;
 mod card;
 pub mod cli;
 pub mod log;
-mod peer;
+pub(crate) mod peer;
 pub(crate) mod proto;
 mod sock;
 #[cfg(test)]
