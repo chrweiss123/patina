@@ -1,0 +1,466 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::support::*;
+use crate::guest::Guest;
+use crate::wit::patina::plugin::types::{ErrorCode, ViewSize};
+use crate::{
+    Allowed, Budget, Call, CallError, Gate, Gated, Iface, LoadError, Reply, Runtime, WasmGuest,
+    WasmPlugin,
+};
+
+const WAIT: Duration = Duration::from_secs(60);
+const SIZE: ViewSize = ViewSize {
+    width: 300,
+    height: 400,
+};
+
+fn load(
+    rt: &Runtime,
+    name: &str,
+    bytes: Vec<u8>,
+    allowed: Allowed,
+    gate: Arc<dyn crate::RightGate>,
+    budget: Budget,
+) -> (Arc<Recorder>, Result<(), LoadError>) {
+    let api = Arc::new(Recorder::default());
+    let plugin = WasmPlugin {
+        bytes,
+        allowed,
+        api: api.clone(),
+        gate,
+        budget,
+    };
+    let r = rt.load_wasm(&pid(name), plugin, WAIT);
+    (api, r)
+}
+
+fn small() -> Budget {
+    Budget {
+        fuel: 50_000_000,
+        ticks: 3,
+        memory: 32 << 20,
+    }
+}
+
+#[test]
+fn a_benign_component_answers_every_call() {
+    let rt = Runtime::start().unwrap();
+    let bytes = component("", &[("view", VIEW_UNCHANGED)]);
+    let (_, r) = load(
+        &rt,
+        "ok",
+        bytes,
+        Allowed::default(),
+        allow(),
+        Budget::default(),
+    );
+    r.unwrap();
+    let id = pid("ok");
+    assert_eq!(rt.call(&id, Call::Init, WAIT), Ok(Reply::Done));
+    let view = Call::View {
+        id: "main".into(),
+        size: SIZE,
+    };
+    assert!(matches!(rt.call(&id, view, WAIT), Ok(Reply::Tree(_))));
+    assert_eq!(
+        rt.call(&id, Call::Marks("abc".into()), WAIT),
+        Ok(Reply::Marks(vec![]))
+    );
+}
+
+#[test]
+fn a_trap_ends_the_call_not_the_runtime() {
+    let rt = Runtime::start().unwrap();
+    let bytes = component("", &[("init", "unreachable")]);
+    load(&rt, "trap", bytes, Allowed::default(), allow(), small())
+        .1
+        .unwrap();
+    let (_, r) = load(
+        &rt,
+        "good",
+        component("", &[]),
+        Allowed::default(),
+        allow(),
+        small(),
+    );
+    r.unwrap();
+    assert!(matches!(
+        rt.call(&pid("trap"), Call::Init, WAIT),
+        Err(CallError::Trap(_))
+    ));
+    // The same plugin and the others go on.
+    assert!(matches!(
+        rt.call(&pid("trap"), Call::Init, WAIT),
+        Err(CallError::Trap(_))
+    ));
+    assert_eq!(rt.call(&pid("good"), Call::Init, WAIT), Ok(Reply::Done));
+}
+
+#[test]
+fn out_of_fuel_ends_the_call() {
+    let rt = Runtime::start().unwrap();
+    let spin = "(loop $l (br $l)) (i32.const 0)";
+    // Plenty of time, little fuel: the fuel ends it.
+    let budget = Budget {
+        fuel: 1_000_000,
+        ticks: 600,
+        memory: 32 << 20,
+    };
+    load(
+        &rt,
+        "spin",
+        component("", &[("init", spin)]),
+        Allowed::default(),
+        allow(),
+        budget,
+    )
+    .1
+    .unwrap();
+    assert_eq!(
+        rt.call(&pid("spin"), Call::Init, WAIT),
+        Err(CallError::OutOfFuel)
+    );
+}
+
+#[test]
+fn a_call_that_never_returns_is_ended_by_the_wall_clock() {
+    let rt = Runtime::spawn(8, 3).unwrap();
+    let spin = "(loop $l (br $l)) (i32.const 0)";
+    // Fuel for hours, two ticks of time.
+    let budget = Budget {
+        fuel: u64::MAX / 2,
+        ticks: 2,
+        memory: 32 << 20,
+    };
+    load(
+        &rt,
+        "spin",
+        component("", &[("init", spin)]),
+        Allowed::default(),
+        allow(),
+        budget,
+    )
+    .1
+    .unwrap();
+    load(
+        &rt,
+        "good",
+        component("", &[]),
+        Allowed::default(),
+        allow(),
+        budget,
+    )
+    .1
+    .unwrap();
+    let started = std::time::Instant::now();
+    assert_eq!(
+        rt.call(&pid("spin"), Call::Init, WAIT),
+        Err(CallError::TimeLimit)
+    );
+    assert!(started.elapsed() < Duration::from_secs(30));
+    assert_eq!(rt.call(&pid("good"), Call::Init, WAIT), Ok(Reply::Done));
+}
+
+#[test]
+fn memory_growth_is_limited() {
+    let rt = Runtime::start().unwrap();
+    // 64 MiB at a time, over and over, against a limit of 32 MiB.
+    let grow = "(loop $l (drop (memory.grow (i32.const 1024))) (br $l)) (i32.const 0)";
+    load(
+        &rt,
+        "grow",
+        component("", &[("init", grow)]),
+        Allowed::default(),
+        allow(),
+        small(),
+    )
+    .1
+    .unwrap();
+    assert_eq!(
+        rt.call(&pid("grow"), Call::Init, WAIT),
+        Err(CallError::OutOfMemory)
+    );
+}
+
+#[test]
+fn a_component_over_the_size_limit_is_refused() {
+    let rt = Runtime::start().unwrap();
+    let big = vec![0u8; crate::limits::MAX_COMPONENT + 1];
+    let (_, r) = load(&rt, "big", big, Allowed::all(), allow(), small());
+    assert_eq!(r, Err(LoadError::TooLarge));
+    let (_, r) = load(
+        &rt,
+        "junk",
+        b"not a component".to_vec(),
+        Allowed::all(),
+        allow(),
+        small(),
+    );
+    assert!(matches!(r, Err(LoadError::Invalid(_))));
+}
+
+/// The log import of the core module: (level, ptr, len).
+const LOG_IMPORT: &str =
+    r#"(import "patina:plugin/log@6.0.0" "log" (func $log (param i32 i32 i32)))"#;
+/// `store.set(key, value)` returns `result<_, error>` at the pointer; `init` returns it as is.
+const STORE_IMPORT: &str =
+    r#"(import "patina:plugin/store@6.0.0" "set" (func $set (param i32 i32 i32 i32 i32)))"#;
+const STORE_CALL: &str = "(call $set (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 1024)) (i32.const 1024)";
+
+#[test]
+fn a_component_importing_an_interface_without_the_right_fails_to_load() {
+    let rt = Runtime::start().unwrap();
+    let bytes = component(
+        LOG_IMPORT,
+        &[(
+            "init",
+            "(call $log (i32.const 1) (i32.const 0) (i32.const 0)) (i32.const 1024)",
+        )],
+    );
+    let (_, r) = load(
+        &rt,
+        "log",
+        bytes.clone(),
+        Allowed::default(),
+        allow(),
+        small(),
+    );
+    let err = r.unwrap_err();
+    assert_eq!(
+        err,
+        LoadError::Import {
+            import: "patina:plugin/log@6.0.0".into(),
+            right: Some("log")
+        }
+    );
+    assert!(err.to_string().contains("needs the right “log”"), "{err}");
+    // With the right it loads, and an unrelated interface does not open it.
+    let (_, r) = load(
+        &rt,
+        "log",
+        bytes.clone(),
+        Allowed::from_rights([&patina_ids::Right("net.fetch".into())]),
+        allow(),
+        small(),
+    );
+    assert!(r.is_err());
+    let (_, r) = load(
+        &rt,
+        "log",
+        bytes,
+        Allowed::from_rights([&patina_ids::Right("log".into())]),
+        allow(),
+        small(),
+    );
+    r.unwrap();
+}
+
+#[test]
+fn a_component_importing_anything_outside_the_world_fails_to_load() {
+    let rt = Runtime::start().unwrap();
+    let bytes =
+        wat::parse_str(r#"(component (import "wasi:cli/environment@0.2.0" (instance)))"#).unwrap();
+    let (_, r) = load(&rt, "wasi", bytes, Allowed::all(), allow(), small());
+    assert_eq!(
+        r,
+        Err(LoadError::Import {
+            import: "wasi:cli/environment@0.2.0".into(),
+            right: None
+        })
+    );
+}
+
+#[test]
+fn an_import_with_a_denying_gate_returns_the_denied_error_and_never_reaches_the_api() {
+    let rt = Runtime::start().unwrap();
+    let bytes = component(STORE_IMPORT, &[("init", STORE_CALL)]);
+    let (api, r) = load(&rt, "store", bytes.clone(), Allowed::all(), deny(), small());
+    r.unwrap();
+    match rt.call(&pid("store"), Call::Init, WAIT) {
+        Err(CallError::Plugin(e)) => assert_eq!(e.code, ErrorCode::Denied, "{e:?}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(api.calls(), Vec::<String>::new());
+    // Ask: the plugin is told to wait for the user.
+    let (api, r) = load(
+        &rt,
+        "store",
+        bytes.clone(),
+        Allowed::all(),
+        Arc::new(Fixed(Gate::Ask)),
+        small(),
+    );
+    r.unwrap();
+    match rt.call(&pid("store"), Call::Init, WAIT) {
+        Err(CallError::Plugin(e)) => assert_eq!(e.code, ErrorCode::NeedsApproval),
+        other => panic!("{other:?}"),
+    }
+    assert!(api.calls().is_empty());
+    // Allow: the API is called, with the permit of the right.
+    let (api, r) = load(&rt, "store", bytes, Allowed::all(), allow(), small());
+    r.unwrap();
+    assert_eq!(rt.call(&pid("store"), Call::Init, WAIT), Ok(Reply::Done));
+    assert_eq!(api.calls(), vec!["store_set store"]);
+}
+
+/// Every import of the world, called through `Gated` (the one place the WASM and Lua glue use):
+/// with a denying gate each one returns `denied` and the API sees nothing.
+#[test]
+fn with_a_denying_gate_every_import_is_denied() {
+    use crate::wit::patina::plugin::net;
+    use crate::wit::patina::plugin::types::{Contributions, Level, Value};
+    let api = Arc::new(Recorder::default());
+    let g = Gated::new(pid("p"), api.clone(), deny());
+    g.set_registering(true);
+    let denied = |r: Result<(), crate::wit::patina::plugin::types::Error>| {
+        assert_eq!(r.unwrap_err().code, ErrorCode::Denied);
+    };
+    let empty = Contributions {
+        views: vec![],
+        pane_types: vec![],
+        bar_items: vec![],
+        marks: vec![],
+        hovers: vec![],
+        menu: vec![],
+        commands: vec![],
+        bindings: vec![],
+        settings: vec![],
+    };
+    let request = net::Request {
+        target: "t".into(),
+        method: net::Method::Get,
+        path: "/".into(),
+        headers: vec![],
+        secret_headers: vec![],
+        body: None,
+    };
+    g.log(Level::Info, "x");
+    assert_eq!(g.fetch(request).unwrap_err().code, ErrorCode::Denied);
+    assert_eq!(g.store_get("k").unwrap_err().code, ErrorCode::Denied);
+    denied(g.store_set("k", b"v"));
+    assert_eq!(g.store_delete("k").unwrap_err().code, ErrorCode::Denied);
+    assert_eq!(g.store_keys("").unwrap_err().code, ErrorCode::Denied);
+    denied(g.store_clear());
+    assert_eq!(g.secret_has("s").unwrap_err().code, ErrorCode::Denied);
+    assert_eq!(g.secret_names().unwrap_err().code, ErrorCode::Denied);
+    assert_eq!(g.pane_read_text(1, 10).unwrap_err().code, ErrorCode::Denied);
+    assert_eq!(g.pane_selection(1).unwrap_err().code, ErrorCode::Denied);
+    assert_eq!(g.pane_cwd(1).unwrap_err().code, ErrorCode::Denied);
+    denied(g.pane_send_text(1, "ls"));
+    denied(g.run_command("pane.split.right", &[]));
+    denied(g.events_subscribe(&["pane.opened".into()]));
+    denied(g.events_publish("x", "{}"));
+    denied(g.toast(Level::Info, "hi"));
+    denied(g.clipboard_write("x"));
+    assert_eq!(g.setting_get("k").unwrap_err().code, ErrorCode::Denied);
+    denied(g.setting_set("k", Value::Flag(true)));
+    denied(g.refresh("v"));
+    // Registering needs a right for each kind it uses; an empty one needs none.
+    let mut c = empty;
+    c.commands.push(crate::wit::patina::plugin::types::Command {
+        id: "go".into(),
+        title: "go".into(),
+        category: "x".into(),
+        args: vec![],
+        applies: String::new(),
+        right: None,
+    });
+    denied(g.register(c));
+    assert_eq!(api.calls(), Vec::<String>::new());
+}
+
+#[test]
+fn registering_is_open_during_init_only() {
+    use crate::wit::patina::plugin::types::Contributions;
+    let api = Arc::new(Recorder::default());
+    let g = Gated::new(pid("p"), api.clone(), allow());
+    let empty = || Contributions {
+        views: vec![],
+        pane_types: vec![],
+        bar_items: vec![],
+        marks: vec![],
+        hovers: vec![],
+        menu: vec![],
+        commands: vec![],
+        bindings: vec![],
+        settings: vec![],
+    };
+    assert_eq!(
+        g.register(empty()).unwrap_err().code,
+        ErrorCode::Unavailable
+    );
+    g.set_registering(true);
+    g.register(empty()).unwrap();
+    g.set_registering(false);
+    assert_eq!(
+        g.register(empty()).unwrap_err().code,
+        ErrorCode::Unavailable
+    );
+}
+
+#[test]
+fn the_interfaces_follow_the_rights() {
+    use patina_ids::Right;
+    let r = |s: &str| Right(s.to_owned());
+    assert_eq!(Iface::of_right(&r("net.fetch")), Some(Iface::Net));
+    assert_eq!(Iface::of_right(&r("dock.sidebar")), Some(Iface::Docks));
+    assert_eq!(Iface::of_right(&r("pane.read")), Some(Iface::Panes));
+    assert_eq!(
+        Iface::of_right(&r("events.pane.opened")),
+        Some(Iface::Events)
+    );
+    assert_eq!(Iface::of_right(&r("ui.toast")), Some(Iface::Toast));
+    assert_eq!(Iface::of_right(&r("netx")), None);
+    assert_eq!(
+        Iface::of_import("patina:plugin/net@6.0.0"),
+        Some(Iface::Net)
+    );
+    assert_eq!(Iface::of_import("wasi:io/streams@0.2.0"), None);
+    for i in Iface::ALL {
+        assert_eq!(
+            Iface::of_import(&format!("patina:plugin/{}@6.0.0", i.name())),
+            Some(i)
+        );
+        assert_eq!(Iface::of_right(&r(i.family())), Some(i));
+    }
+}
+
+#[test]
+fn a_panic_in_the_worker_is_reported_and_the_worker_goes_on() {
+    let rt = Runtime::start().unwrap();
+    load(
+        &rt,
+        "ok",
+        component("", &[]),
+        Allowed::default(),
+        allow(),
+        small(),
+    )
+    .1
+    .unwrap();
+    rt.panic_job();
+    assert_eq!(rt.call(&pid("ok"), Call::Init, WAIT), Ok(Reply::Done));
+    assert_eq!(
+        rt.call(&pid("nobody"), Call::Init, WAIT),
+        Err(CallError::NoPlugin)
+    );
+}
+
+#[test]
+fn a_guest_can_be_used_without_the_runtime() {
+    // The engine and clock of the product, no worker: how a test or the Lua glue may use it.
+    let engine = crate::wasm::engine().unwrap();
+    let _clock = crate::wasm::Clock::start(&engine).unwrap();
+    let gated = Arc::new(Gated::new(pid("d"), Arc::new(Recorder::default()), allow()));
+    let mut g = WasmGuest::load(
+        &engine,
+        &component("", &[]),
+        &Allowed::default(),
+        gated,
+        small(),
+    )
+    .unwrap();
+    g.init().unwrap();
+}

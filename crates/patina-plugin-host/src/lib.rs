@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Plugin API 6: the host of WebAssembly components (and, later, Lua scripts).
+pub mod api;
+pub mod check;
+pub mod gate;
+pub mod guest;
+pub mod limits;
+pub mod runtime;
+pub mod wasm;
+pub mod wit;
+
+pub use gate::{Allowed, Gate, Gated, Iface, Permit, RightGate};
+pub use guest::{dispatch, Call, CallError, CallResult, Guest, Reply};
+pub use runtime::{Runtime, WasmPlugin};
+pub use wasm::{Budget, LoadError, WasmGuest};
+
+#[cfg(test)]
+mod tests;

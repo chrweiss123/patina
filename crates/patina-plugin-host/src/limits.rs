@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Every limit of the host in one place.
+
+use std::time::Duration;
+
+/// Computing budget of one call (instructions, roughly): a few seconds of plugin code; the time
+/// limit ends a call first.
+pub const FUEL_PER_CALL: u64 = 2_000_000_000;
+/// How often the clock that ends long calls ticks.
+pub const TICK: Duration = Duration::from_millis(100);
+/// How long one call may run, in ticks of [`TICK`].
+pub const CALL_TICKS: u64 = 20;
+/// The most linear memory one call may use.
+pub const MEMORY_LIMIT: usize = 128 << 20;
+/// Table elements one call may use.
+pub const TABLE_ELEMENTS: usize = 100_000;
+/// Core instances, memories and tables of one component instance (a component of a few
+/// modules needs a handful).
+pub const INSTANCES: usize = 16;
+pub const MEMORIES: usize = 8;
+pub const TABLES: usize = 8;
+/// Wasm stack per call.
+pub const WASM_STACK: usize = 512 << 10;
+/// The largest component that is loaded.
+pub const MAX_COMPONENT: usize = 8 << 20;
+/// Calls that may wait for the worker; more are refused as busy.
+pub const QUEUE: usize = 64;
+/// Stack of the worker thread.
+pub const THREAD_STACK: usize = 8 << 20;
+
+// What a plugin hands to the host, per field.
+/// A key of the store or settings, a command id, a secret name.
+pub const MAX_KEY: usize = 512;
+/// A value of the store.
+pub const MAX_VALUE: usize = 1 << 20;
+/// One log line.
+pub const MAX_LOG: usize = 4096;
+/// A toast.
+pub const MAX_TOAST: usize = 1024;
+/// Text typed into a pane or put on the clipboard.
+pub const MAX_SEND: usize = 64 << 10;
+pub const MAX_CLIPBOARD: usize = 1 << 20;
+/// Lines `read-text` may ask for.
+pub const MAX_READ_LINES: u32 = 1000;
+/// The body of a request, and the answer that is handed back.
+pub const MAX_REQUEST_BODY: usize = 4 << 20;
+pub const MAX_RESPONSE_BODY: usize = 16 << 20;
+pub const MAX_HEADERS: usize = 64;
+pub const MAX_PATH: usize = 2048;
+pub const MAX_COMMAND_ARGS: usize = 32;
+pub const MAX_EVENT_KINDS: usize = 64;
+
+// What a plugin returns, checked by `check`.
+/// The text handed to `marks` and `hover`, and the data of an event.
+pub const MAX_INPUT_TEXT: usize = 64 << 10;
+/// Nodes of one tree (list item nodes too).
+pub const MAX_NODES: usize = 100_000;
+/// List items of one tree, all lists together.
+pub const MAX_ITEMS: usize = 100_000;
+/// How deep nodes may nest.
+pub const MAX_DEPTH: usize = 24;
+/// Spans of one text.
+pub const MAX_SPANS: usize = 64;
+/// Options of a select or multi.
+pub const MAX_OPTIONS: usize = 1_000;
+/// Operations of one update.
+pub const MAX_PATCHES: usize = 1_000;
+/// Weight of one tree or update: the bytes of all its texts, ids and keys, plus
+/// [`NODE_WEIGHT`] for each node.
+pub const MAX_WEIGHT: usize = 16 << 20;
+pub const NODE_WEIGHT: usize = 64;
+/// A node id.
+pub const MAX_NODE_ID: usize = 64;
+/// A list item key.
+pub const MAX_ITEM_KEY: usize = 512;
+/// A text of a span, label, badge, ...
+pub const MAX_TEXT: usize = 8192;
+/// The value of an input.
+pub const MAX_INPUT_VALUE: usize = 64 << 10;
+/// Marks of one `marks` call.
+pub const MAX_MARKS: usize = 1_000;
+/// Lines and buttons of a card.
+pub const MAX_CARD_LINES: usize = 100;
+pub const MAX_CARD_BUTTONS: usize = 8;
+/// Items of each list of the contributions.
+pub const MAX_CONTRIBUTIONS: usize = 64;
+/// A title, an id of a contribution.
+pub const MAX_TITLE: usize = 256;
+pub const MAX_PATTERN: usize = 512;
+/// Logical pixels.
+pub const MAX_PIXELS: f32 = 4096.0;
+pub const MAX_SPACING: f32 = 64.0;
