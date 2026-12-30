@@ -61,7 +61,7 @@ pub(crate) struct Builtin {
     /// Modules that must be on while this one is on.
     pub needs: &'static [&'static str],
     pub default_on: bool,
-    /// `locales/en.ftl` and `locales/de.ftl`: `module-title`, `module-summary`, `module-adds` and
+    /// `locales/en.ftl` and `locales/de.ftl`: `module-title`, `module-summary`, `module-short`, `module-adds` and
     /// the titles of its commands (`cmd-<id with dashes>`) and menu entries.
     pub en: &'static str,
     pub de: &'static str,

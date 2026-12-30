@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 module-title = Fallakte
 module-summary = Das Nachweisprotokoll, die Fallakte und ihre Zeitleiste für eine Untersuchung.
+module-short = Protokoll, Zeitleiste, Export
 module-adds = Befehle zum Aufzeichnen von Nachweisen und zum Öffnen, Füllen, Prüfen und Exportieren einer Fallakte sowie die Nachweis-Einstellungen.
 cmd-case-evidence-toggle = Nachweis-Protokoll starten oder beenden
 cmd-case-evidence-logs = Nachweis-Protokolle …

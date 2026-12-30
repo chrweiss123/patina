@@ -9,7 +9,7 @@ use patina_ids::ModuleId;
 
 use super::items;
 use super::*;
-use crate::bars_store::{self, Side, Stored};
+use crate::bars_store::{self, Place, Stored};
 use crate::i18n::{self, Lang};
 use crate::test_dir::TempDir;
 
@@ -39,6 +39,7 @@ fn entries(a: &ActiveContributions) -> Vec<Entry> {
             title: i.value.id.clone(),
             group: i.owner.as_str().to_owned(),
             rank: 1,
+            tone: None,
         })
         .collect()
 }
@@ -270,7 +271,7 @@ fn reset_restores_the_defaults_of_the_modules() {
     let mut rig = Rig::new();
     let _ = rig.drag(&r("broadcast", "button"), None);
     let _ = rig.drag(&r("core", "pane-size"), Some((Bar::PaneFooter, 0)));
-    let _ = rig.update(Msg::Side("plugin.x.view".into(), Side::Left));
+    let _ = rig.update(Msg::Place("plugin.x.view".into(), Place::Left));
     assert!(rig.update(Msg::Reset).changed);
     assert_eq!(rig.stored, Stored::default());
     assert_eq!(rig.bar(Bar::TopBar).len(), 6);
@@ -342,7 +343,7 @@ fn the_file_round_trips_and_a_new_default_item_still_comes() {
     let _ = rig.drag(&r("broadcast", "button"), Some((Bar::TopBar, 0)));
     let _ = rig.drag(&r("core", "host-note"), None);
     let _ = rig.drag(&r("tunnels", "running"), Some((Bar::StatusBar, 0)));
-    let _ = rig.update(Msg::Side("plugin.alarm.view".into(), Side::Left));
+    let _ = rig.update(Msg::Place("plugin.alarm.view".into(), Place::Left));
     let dir = TempDir::new();
     let path = dir.path().join(bars_store::FILE);
     bars_store::save(&path, &rig.stored).unwrap();
@@ -642,10 +643,45 @@ fn shots() {
         writer.finish().unwrap();
         eprintln!("wrote {}", path.display());
     };
+    // Invented data as in the mockup: an alarm item of a plugin (red), a plugin card, one
+    // module opened.
+    let sample = |state: &mut State, lang: Lang| {
+        let alarm = r("plugin.alarm-list", "pane-badge");
+        state.entries.push(Entry {
+            r: alarm.clone(),
+            bar: Bar::PaneHeader,
+            title: if lang == Lang::De {
+                "Alarme für diesen Host"
+            } else {
+                "Alarms for this host"
+            }
+            .to_owned(),
+            group: "Alarm list".to_owned(),
+            rank: 2,
+            tone: Some("red".to_owned()),
+        });
+        state.layout.pane_header.push(alarm);
+        // Ten modules, as many as the mockup shows.
+        state.modules.rows.truncate(10);
+        state.plugins = vec![PluginCard {
+            name: "Alarm list".to_owned(),
+            api: 7,
+            kind: "WASM".to_owned(),
+            points: vec![
+                "Sidebar",
+                "Own pane type",
+                "Pane header",
+                "Head bar",
+                "Hover card",
+                "Pane menu",
+            ],
+        }];
+    };
     for (lang, name) in [(Lang::De, "customize-de"), (Lang::En, "customize-en")] {
         let mut app = app();
         i18n::set_language(lang);
         let _ = app.run_user_command("ui.customize");
+        sample(app.w.customize.as_mut().unwrap(), lang);
         // A pick in the list, and a drag over the pane header with its drop place.
         let note = r("core", "pane-size");
         {
@@ -660,6 +696,7 @@ fn shots() {
         i18n::set_language(lang);
         let _ = app.run_user_command("ui.customize");
         let state = app.w.customize.as_mut().unwrap();
+        sample(state, lang);
         state.drag = Some((r("core", "host-note"), Point::new(820.0, 300.0)));
         state.hover = Some((Bar::PaneHeader, 1));
         let state = app.w.customize.as_ref().unwrap();
@@ -668,6 +705,20 @@ fn shots() {
             2880,
             1800,
             &format!("{name}-drag"),
+        );
+        // One module opened: the long text and what it adds are behind the arrow.
+        let mut app = crate::test_env::app();
+        i18n::set_language(lang);
+        let _ = app.run_user_command("ui.customize");
+        let state = app.w.customize.as_mut().unwrap();
+        sample(state, lang);
+        state.expanded.insert("ai".to_owned());
+        let state = app.w.customize.as_ref().unwrap();
+        write(
+            picture(state, size, 2.0),
+            2880,
+            1800,
+            &format!("{name}-details"),
         );
     }
 }

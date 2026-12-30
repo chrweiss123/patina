@@ -103,7 +103,12 @@ fn the_builtin_modules_are_the_planned_ones_and_all_register_with_their_texts() 
         assert_eq!(manifest.kind, Kind::Builtin);
         assert!(modules.is_enabled(builtin.id) == builtin.default_on, "{id}");
         for lang in [Lang::En, Lang::De] {
-            for msg in ["module-title", "module-summary", "module-adds"] {
+            for msg in [
+                "module-title",
+                "module-summary",
+                "module-short",
+                "module-adds",
+            ] {
                 let text = modules.text(lang, &id, &MsgRef::new(msg));
                 assert_ne!(text, msg, "{id}: {msg} in {lang:?}");
                 assert!(!text.is_empty());

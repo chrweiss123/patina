@@ -10,6 +10,8 @@
 //! is the drop target, `app.rs` joins it to the window.
 
 pub mod app;
+mod dashed;
+pub mod docks;
 mod drop_bar;
 pub mod items;
 #[cfg(test)]
@@ -19,7 +21,7 @@ mod view;
 use iced::Point;
 use patina_docks::{ActiveContributions, Bar, BarError, BarLayout, ItemRef};
 
-use crate::bars_store::{Side, Stored};
+use crate::bars_store::{Place, Stored};
 use crate::modules::page;
 use crate::shell::{Payload, ShellMsg};
 
@@ -35,14 +37,33 @@ pub struct Entry {
     pub group: String,
     /// Orders the groups: Patina, modules, plugins.
     pub rank: u8,
+    /// The role of the item as a token name (`orange`, `red`): its chip is tinted with it.
+    pub tone: Option<String>,
 }
 
-/// A sidebar view with its side.
+/// The token names a chip may be tinted with (what a plugin's badge may name).
+pub const TONES: [&str; 7] = [
+    "yellow", "orange", "red", "purple", "success", "info", "accent",
+];
+
+/// A plugin as the Modules panel shows it: its kind and the dock points it uses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginCard {
+    pub name: String,
+    pub api: u32,
+    /// `WASM` or `Lua`.
+    pub kind: String,
+    /// English names of the dock points, keys of the i18n tables.
+    pub points: Vec<&'static str>,
+}
+
+/// A sidebar view with its place. A built-in panel stands in a dock only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DockRow {
     pub view: String,
     pub title: String,
-    pub side: Side,
+    pub place: Place,
+    pub built_in: bool,
 }
 
 /// What is picked: an item of the list, or one in a bar.
@@ -81,8 +102,10 @@ pub enum Msg {
     Done,
     /// A press on the header: the window moves (the head bar is not there).
     DragWindow,
-    Side(String, Side),
+    Place(String, Place),
     Modules(page::Msg),
+    /// A module's details were opened or closed.
+    Expand(String),
 }
 
 /// What the window does after an update.
@@ -115,6 +138,10 @@ pub struct State {
     /// Where it would land.
     pub hover: Option<(Bar, usize)>,
     pub modules: page::State,
+    /// The modules whose long text shows.
+    pub expanded: std::collections::BTreeSet<String>,
+    /// The plugins, for the cards under "Plugins" (set by the window).
+    pub plugins: Vec<PluginCard>,
     /// A line under the bars: why a drop did not work.
     pub note: Option<String>,
 }
@@ -259,19 +286,29 @@ impl State {
             Msg::Reset => {
                 ctx.stored.layout.reset();
                 ctx.stored.docks.clear();
+                ctx.stored.width = [None; 2];
                 self.sel = None;
                 self.note = None;
                 out.changed = true;
             }
             Msg::Done => out.done = true,
             Msg::DragWindow => {}
-            Msg::Side(view, side) => {
-                if ctx.stored.docks.get(&view) != Some(&side) {
-                    ctx.stored.docks.insert(view, side);
+            Msg::Place(view, place) => {
+                let built_in = docks::builtin_view(&view).is_some();
+                let room = ctx.stored.docks.len() < crate::bars_store::MAX_DOCKS
+                    || ctx.stored.docks.contains_key(&view);
+                let fits = room && (!built_in || place.side().is_some());
+                if fits && ctx.stored.docks.get(&view) != Some(&place) {
+                    ctx.stored.docks.insert(view, place);
                     out.changed = true;
                 }
             }
             Msg::Modules(msg) => out.request = self.modules.update(msg),
+            Msg::Expand(id) => {
+                if !self.expanded.remove(&id) {
+                    self.expanded.insert(id);
+                }
+            }
         }
         out
     }

@@ -30,12 +30,28 @@ pub const ENTRIES: &[(&str, &str)] = &[
         "Pick an item (click or Tab and the arrow keys), then Enter puts it in, Left and Right move it, Delete takes it out.",
         "Ein Element wählen (Klick oder Tab und Pfeiltasten): Enter fügt es ein, Links und Rechts verschieben es, Entf nimmt es heraus.",
     ),
-    (
-        "Sidebars: which edge of the window",
-        "Seitenleisten: an welchem Fensterrand",
-    ),
     ("Left", "Links"),
     ("Right", "Rechts"),
+    (
+        "Docks: where a view stands (drag the edge of a dock in the window to resize it)",
+        "Andockstellen: wo eine Ansicht steht (den Rand einer Seitenleiste im Fenster ziehen, um sie zu verbreitern)",
+    ),
+    (
+        "Pane header (for all ssh panes)",
+        "Pane-Kopf (für alle ssh-Panes)",
+    ),
+    (
+        "A module that is off disappears from menus, palette and bars.",
+        "Abgeschaltete Module verschwinden aus Menüs, Palette und Leisten.",
+    ),
+    ("left · centre · right", "links · Mitte · rechts"),
+    ("API {api} · {kind}", "API {api} · {kind}"),
+    ("Sidebar", "Seitenleiste"),
+    ("Own pane type", "eigener Pane-Typ"),
+    ("Text mark", "Textmarkierung"),
+    ("Hover card", "Hover-Karte"),
+    ("Commands", "Befehle"),
+    ("AI agent", "KI-Agent"),
     (
         "bars.toml could not be read; it was kept as bars.toml.broken. Patina starts with the default bars.",
         "bars.toml konnte nicht gelesen werden; sie wurde als bars.toml.broken aufgehoben. Patina startet mit den Standard-Leisten.",

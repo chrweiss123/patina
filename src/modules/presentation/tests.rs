@@ -117,7 +117,12 @@ fn the_texts_are_in_german_and_english() {
     let _reset = ResetLanguage;
     let modules = ModulesApp::open(None);
     let id = patina_ids::ModuleId("presentation".to_owned());
-    for msg in ["module-title", "module-summary", "module-adds"] {
+    for msg in [
+        "module-title",
+        "module-summary",
+        "module-short",
+        "module-adds",
+    ] {
         for lang in [Lang::En, Lang::De] {
             let text = modules.text(lang, &id, &patina_ids::MsgRef::new(msg));
             assert_ne!(text, msg);

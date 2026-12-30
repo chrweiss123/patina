@@ -14,7 +14,7 @@ use crate::theme::dim;
 /// A text in both languages, the shown one picked when the page is drawn.
 type Texts = [String; 2];
 
-fn shown(texts: &Texts) -> String {
+pub(crate) fn shown(texts: &Texts) -> String {
     texts[usize::from(language() == Lang::De)].clone()
 }
 
@@ -24,6 +24,8 @@ pub struct Row {
     pub id: String,
     pub title: Texts,
     pub summary: Texts,
+    /// A few words (customise mode lists the modules with this one line).
+    pub short: Texts,
     pub adds: Texts,
     pub on: bool,
     pub plugin: bool,

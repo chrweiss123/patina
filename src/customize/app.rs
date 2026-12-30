@@ -8,11 +8,12 @@ use std::path::PathBuf;
 use iced::keyboard::{key::Named, Key, Modifiers};
 use iced::widget::{container, row};
 use iced::{Element, Length, Task};
-use patina_docks::{ActiveContributions, Bar, BarItem, ItemRef, Owned};
+use patina_docks::{ActiveContributions, Bar, BarItem, ItemContent, ItemRef, Owned};
 
+use super::docks;
 use super::items::{self, Core};
-use super::{Ctx, DockRow, Entry, Msg, Nav, State};
-use crate::bars_store::{self, Side, Stored};
+use super::{Ctx, DockRow, Entry, Msg, Nav, PluginCard, State};
+use crate::bars_store::{self, Place, Side, Stored};
 use crate::i18n::{fill, tr};
 use crate::panename::HeaderItem;
 use crate::plugin_app::view::{pill, BarView};
@@ -78,10 +79,44 @@ impl BarsApp {
         }
     }
 
-    /// The side the user chose for a sidebar view, if they did.
+    /// The edge the user chose for a sidebar view, if they did (and did not make it a pane or tab).
     pub fn side_of(&self, view: &str) -> Option<Side> {
+        self.stored.docks.get(view).and_then(|p| p.side())
+    }
+
+    /// The place the user chose for a sidebar view, if they did.
+    pub fn place_of(&self, view: &str) -> Option<Place> {
         self.stored.docks.get(view).copied()
     }
+}
+
+/// The role of an item: the colour a badge names, or the warning colour of the host badges.
+fn tone_of(owned: &Owned<BarItem>) -> Option<String> {
+    match &owned.value.content {
+        ItemContent::Badge { color, .. } => Some(color.clone()),
+        _ if items::core_of(owned.owner.as_str(), &owned.value.id) == Some(Core::HostBadges) => {
+            Some("orange".to_owned())
+        }
+        _ => None,
+    }
+}
+
+/// The name of the dock point behind a right, as the cards of the Modules panel list it (keys of
+/// the i18n tables).
+fn point_name(right: &str) -> Option<&'static str> {
+    Some(match right {
+        "dock.sidebar" => "Sidebar",
+        "dock.pane" => "Own pane type",
+        "dock.pane.header" => "Pane header",
+        "dock.pane.footer" => "Pane footer",
+        "dock.mark" => "Text mark",
+        "dock.hover" => "Hover card",
+        "dock.menu" => "Pane menu",
+        "dock.command" => "Commands",
+        "dock.topbar" => "Head bar",
+        "dock.statusbar" => "Status bar",
+        _ => return None,
+    })
 }
 
 fn pill_of(id: &str, text: String, tip: String, kind: PillKind) -> BarView {
@@ -377,40 +412,80 @@ impl App {
                     title: self.present_text(self.item_title(owned)),
                     group: self.present_text(group),
                     rank,
+                    tone: tone_of(owned),
                 });
             }
         }
         out
     }
 
-    /// The sidebar views of the plugins with the side they stand at.
+    /// The sidebar views, the panels of Patina and the plugins', with the place they stand at.
     fn customize_docks(&self) -> Vec<DockRow> {
-        self.plugins
-            .active
-            .views
+        let built_in = docks::BUILTIN
             .iter()
-            .filter_map(|v| {
-                let plugin = v.owner.as_str().strip_prefix("plugin.")?;
-                let view = v.value.id.0.clone();
-                let side = self.bars.side_of(&view).unwrap_or(
-                    if v.value.default_dock == patina_ids::DockId::LEFT {
-                        Side::Left
+            .filter(|b| b.module.is_empty() || self.modules.is_enabled(b.module))
+            .map(|b| DockRow {
+                view: b.view.to_owned(),
+                title: self.present_text(tr(b.title).to_owned()),
+                place: self.bars.place_of(b.view).map_or(Place::Right, |p| {
+                    if p.side().is_some() {
+                        p
                     } else {
-                        Side::Right
-                    },
-                );
-                let title = fill(
-                    tr("{plugin}: {view}"),
-                    &[
-                        ("plugin", &self.plugin_title(plugin)),
-                        ("view", &self.plugins.text(plugin, v.value.title.as_str())),
-                    ],
-                );
-                Some(DockRow {
-                    view,
-                    title: self.present_text(title),
-                    side,
-                })
+                        Place::Right
+                    }
+                }),
+                built_in: true,
+            });
+        let plugins = self.plugins.active.views.iter().filter_map(|v| {
+            let plugin = v.owner.as_str().strip_prefix("plugin.")?;
+            let view = v.value.id.0.clone();
+            let place = self.bars.place_of(&view).unwrap_or(
+                if v.value.default_dock == patina_ids::DockId::LEFT {
+                    Place::Left
+                } else {
+                    Place::Right
+                },
+            );
+            let title = fill(
+                tr("{plugin}: {view}"),
+                &[
+                    ("plugin", &self.plugin_title(plugin)),
+                    ("view", &self.plugins.text(plugin, v.value.title.as_str())),
+                ],
+            );
+            Some(DockRow {
+                view,
+                title: self.present_text(title),
+                place,
+                built_in: false,
+            })
+        });
+        built_in.chain(plugins).collect()
+    }
+
+    /// The plugins that are on, with what they use of the dock points.
+    fn customize_plugins(&self) -> Vec<PluginCard> {
+        self.plugins
+            .list
+            .iter()
+            .filter(|p| p.installed.enabled())
+            .map(|p| {
+                let manifest = &p.installed.package.manifest;
+                PluginCard {
+                    name: self.present_text(crate::plugin::shown(&manifest.name, 60)),
+                    api: crate::plugin::manifest::API,
+                    kind: match manifest.entry {
+                        crate::plugin::manifest::Entry::Component(_) => "WASM",
+                        crate::plugin::manifest::Entry::Script(_) => "Lua",
+                    }
+                    .to_owned(),
+                    points: manifest
+                        .docks
+                        .used()
+                        .into_iter()
+                        .filter_map(|(right, _)| point_name(right))
+                        .collect(),
+                }
             })
             .collect()
     }
@@ -420,17 +495,17 @@ impl App {
         let entries = self.customize_entries();
         let docks = self.customize_docks();
         let rows = self.modules.rows();
-        let mut stored = std::mem::take(&mut self.bars.stored);
+        let plugins = self.customize_plugins();
         if let Some(state) = self.w.customize.as_mut() {
             state.entries = entries;
             state.docks = docks;
+            state.plugins = plugins;
             state.modules.set_rows(rows);
             state.refresh(&Ctx {
-                stored: &mut stored,
+                stored: &mut self.bars.stored,
                 active: &self.bars.active,
             });
         }
-        self.bars.stored = stored;
     }
 
     /// Enters customise mode (`ui.customize`).
@@ -450,15 +525,13 @@ impl App {
         let Some(mut state) = self.w.customize.take() else {
             return Task::none();
         };
-        let mut stored = std::mem::take(&mut self.bars.stored);
         let outcome = state.update(
             msg,
             &mut Ctx {
-                stored: &mut stored,
+                stored: &mut self.bars.stored,
                 active: &self.bars.active,
             },
         );
-        self.bars.stored = stored;
         self.w.customize = (!outcome.done).then_some(state);
         let mut task = Task::none();
         if outcome.changed {
@@ -506,18 +579,16 @@ impl App {
             Key::Named(Named::Tab) => Nav::Switch,
             _ => return Some(Task::none()),
         };
-        let mut stored = std::mem::take(&mut self.bars.stored);
         let changed = match self.w.customize.as_mut() {
             Some(state) => state.nav(
                 nav,
                 &mut Ctx {
-                    stored: &mut stored,
+                    stored: &mut self.bars.stored,
                     active: &self.bars.active,
                 },
             ),
             None => false,
         };
-        self.bars.stored = stored;
         if changed {
             self.bars_changed();
         }

@@ -19,10 +19,12 @@ use iced::keyboard::{Key, Modifiers};
 use iced::widget::{button, column, container, mouse_area, row};
 use iced::{Background, Border, Element, Length, Padding, Task};
 
+use crate::bars_store::Side;
 use crate::i18n::tr;
 use crate::icons::{self, Glyph};
 use crate::keymap::Action;
 use crate::overlay;
+use crate::shell::grip::GripEvent;
 use crate::theme::{self, dim, ButtonKind};
 use crate::{App, Message, Win};
 
@@ -86,6 +88,14 @@ pub enum Msg {
     Agent(crate::modules::ai::agent::app::Msg),
     /// A message of the semantic search (also the answers of its work).
     Search(crate::semsearch_app::Msg),
+    /// A tab of the dock: show the view with this id (`customize::docks`).
+    Show(String),
+    /// The handle of the dock at this edge moved by so many pixels (scaled, rounded).
+    Resize(crate::bars_store::Side, i32),
+    /// A double click on the handle: the dock gets its usual width again.
+    ResetWidth(crate::bars_store::Side),
+    /// The handle was let go: keep the width.
+    Resized,
 }
 
 /// What a panel draws: the title, buttons beside it, its content and the key hint at the
@@ -119,13 +129,15 @@ pub fn header_button<'a>(glyph: Glyph, label: &'a str, on_press: Message) -> Ele
 
 /// The frame around a panel's content: the title row with the panel's buttons and the close
 /// button, the content, the key hint. A border in the focus colour shows that the sidebar has
-/// the keyboard. `width` is unscaled; a `handle` goes on the left edge (plugin sidebars: drag
-/// it to change the width).
+/// the keyboard. `width` is unscaled; the `handle` stands on the inner edge of the dock (drag it
+/// to change the width); `tabs` (several views in the dock) stand above the title row.
 fn frame<'a>(
     content: Content<'a>,
     focused: bool,
     width: f32,
-    handle: Option<Element<'a, Message>>,
+    tabs: Option<Element<'a, Message>>,
+    handle: Element<'a, Message>,
+    side: Side,
 ) -> Element<'a, Message> {
     let mut title_row = row![text(content.title)
         .size(dim::font_ui())
@@ -142,14 +154,16 @@ fn frame<'a>(
         tr("Close sidebar"),
         Message::Sidebar(Msg::Close),
     ));
-    let body = column![
-        title_row,
-        overlay::divider(),
+    let mut body = column![].spacing(dim::space_s());
+    if let Some(tabs) = tabs {
+        body = body.push(tabs);
+    }
+    let body = body
+        .push(title_row)
+        .push(overlay::divider())
         // Clipped: a body taller than its room never draws over the hint below it.
-        container(content.body).height(Length::Fill).clip(true),
-        overlay::hint(content.hint),
-    ]
-    .spacing(dim::space_s());
+        .push(container(content.body).height(Length::Fill).clip(true))
+        .push(overlay::hint(content.hint));
     let framed = container(body)
         .padding(dim::space_l())
         .width(Length::Fixed(dim::scaled(width)))
@@ -169,10 +183,10 @@ fn frame<'a>(
         });
     // Beside the panes with the same gap to the window edge as they have.
     let gap = theme::dim::pane_gap();
-    let framed: Element<'a, Message> = match handle {
-        // The handle sits just left of the card.
-        Some(handle) => row![handle, framed].into(),
-        None => framed.into(),
+    let framed: Element<'a, Message> = match side {
+        // The handle sits on the edge towards the panes.
+        Side::Right => row![handle, framed].into(),
+        Side::Left => row![framed, handle].into(),
     };
     let framed = container(framed).padding(Padding {
         top: 0.0,
@@ -198,7 +212,31 @@ impl App {
             Panel::Plugin => self.plugin_panel_view(win),
             Panel::Remote => self.share_panel(win),
         };
-        Some(frame(content, win.sidebar.focused, WIDTH, None))
+        let side = self.sidebar_side(win);
+        let tokens = crate::tokens_iced::tokens();
+        let handle = crate::shell::grip::grip(
+            patina_layout::Axis::Vertical,
+            dim::scaled(6.0),
+            None,
+            crate::shell::style::color(tokens.color.border_strong),
+            crate::shell::style::color(tokens.color.accent),
+            move |event| match event {
+                GripEvent::Drag(delta) => {
+                    Some(Message::Sidebar(Msg::Resize(side, delta.round() as i32)))
+                }
+                GripEvent::Double => Some(Message::Sidebar(Msg::ResetWidth(side))),
+                GripEvent::End => Some(Message::Sidebar(Msg::Resized)),
+                _ => None,
+            },
+        );
+        Some(frame(
+            content,
+            win.sidebar.focused,
+            self.sidebar_width(win),
+            self.dock_tabs(win),
+            handle.into(),
+            side,
+        ))
     }
 
     /// Opens `panel` with the keyboard in the sidebar, or closes it if it is open.
@@ -248,6 +286,21 @@ impl App {
             Msg::Ai(message) => return self.ai_message(message),
             Msg::Agent(message) => return self.agent_message(message),
             Msg::Search(message) => return self.search_message(message),
+            Msg::Show(view) => return self.dock_show(&view),
+            Msg::Resize(side, delta) => {
+                let current = self.sidebar_width(&self.w);
+                let width = crate::customize::docks::width_after(
+                    current,
+                    delta as f32 / dim::scaled(1.0),
+                    side,
+                );
+                self.dock_set_width(side, Some(width));
+            }
+            Msg::ResetWidth(side) => {
+                self.dock_set_width(side, None);
+                self.bars_changed();
+            }
+            Msg::Resized => self.bars_changed(),
         }
         Task::none()
     }

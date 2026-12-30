@@ -4,8 +4,10 @@
 //!
 //! The file is not trusted: at most [`MAX_FILE`] bytes, the TOML subset of `config.rs`, one line
 //! `version = 1`, one array per bar (`top`, `pane_header`, `pane_footer`, `status`, `removed`)
-//! of `"<owner>:<item>"` strings and a table `[docks]` of `"<view id>" = "left"|"right"`. An
-//! entry with a bad id, a bad side or a repeat is dropped and counted; a file with bad syntax, of
+//! of `"<owner>:<item>"` strings, a table `[docks]` of `"<view id>" = "left"|"right"|"pane"|"tab"`
+//! and a table `[dock_width]` with `left` and `right` in pixels (clamped to
+//! [`MIN_WIDTH`]..=[`MAX_WIDTH`]). An entry with a bad id, a bad place or a repeat is dropped
+//! and counted; a file with bad syntax, of
 //! another version, with a key twice or with too many entries is unusable as a whole: it is
 //! renamed to `bars.toml.broken` and Patina starts with the defaults.
 //!
@@ -22,8 +24,11 @@ use crate::config::{self, parse_line, scan_array, Line, Value};
 
 /// The most the file may hold.
 pub const MAX_FILE: u64 = 64 << 10;
-/// The most views with a side of their own.
+/// The most views with a place of their own.
 pub const MAX_DOCKS: usize = 128;
+/// The narrowest and the widest a dock may be (unscaled pixels); what is read is clamped to it.
+pub const MIN_WIDTH: u32 = 240;
+pub const MAX_WIDTH: u32 = 1200;
 const VERSION: i64 = 1;
 /// The name of the file beside the config file.
 pub const FILE: &str = "bars.toml";
@@ -36,11 +41,62 @@ pub enum Side {
 }
 
 impl Side {
+    /// The index in [`Stored::width`].
+    pub fn index(self) -> usize {
+        match self {
+            Side::Left => 0,
+            Side::Right => 1,
+        }
+    }
+}
+
+/// Where a view of a plugin or a built-in panel lives: in the left or the right dock, as a pane
+/// of the layout or as a tab of its own. Built-in panels only use the docks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Left,
+    Right,
+    Pane,
+    Tab,
+}
+
+impl Place {
+    pub const ALL: [Place; 4] = [Place::Left, Place::Right, Place::Pane, Place::Tab];
+
     fn name(self) -> &'static str {
         match self {
-            Side::Left => "left",
-            Side::Right => "right",
+            Place::Left => "left",
+            Place::Right => "right",
+            Place::Pane => "pane",
+            Place::Tab => "tab",
         }
+    }
+
+    /// The edge, for the docks.
+    pub fn side(self) -> Option<Side> {
+        match self {
+            Place::Left => Some(Side::Left),
+            Place::Right => Some(Side::Right),
+            Place::Pane | Place::Tab => None,
+        }
+    }
+}
+
+impl From<Side> for Place {
+    fn from(side: Side) -> Place {
+        match side {
+            Side::Left => Place::Left,
+            Side::Right => Place::Right,
+        }
+    }
+}
+
+/// `width` clamped to the limits of a dock.
+pub fn clamp_width(width: f32) -> u32 {
+    if width.is_finite() {
+        (width.round().max(0.0) as u32).clamp(MIN_WIDTH, MAX_WIDTH)
+    } else {
+        MIN_WIDTH
     }
 }
 
@@ -48,8 +104,20 @@ impl Side {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stored {
     pub layout: BarLayout,
-    /// View id (`files.tree`, `plugin.alarm.panel`) -> side; a view not in it stands where it asks.
-    pub docks: BTreeMap<String, Side>,
+    /// View id (`files.tree`, `plugin.alarm.panel`) -> place; a view not in it stands where it asks.
+    pub docks: BTreeMap<String, Place>,
+    /// The width the user dragged the left and the right dock to (unscaled pixels).
+    pub width: [Option<u32>; 2],
+}
+
+/// The part of the file a line belongs to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Root,
+    Docks,
+    Width,
+    /// A table Patina does not know: skipped.
+    Other,
 }
 
 /// What was read.
@@ -83,7 +151,8 @@ pub fn parse(text: &str) -> Read {
         read.unusable = true;
         read
     };
-    let (mut docks, mut other, mut version_seen) = (false, false, false);
+    let (mut section, mut version_seen) = (Section::Root, false);
+    let mut tables: HashSet<String> = HashSet::new();
     let mut keys: HashSet<String> = HashSet::new();
     let mut placed: HashSet<ItemRef> = HashSet::new();
     let lines: Vec<&str> = text.lines().collect();
@@ -95,31 +164,46 @@ pub fn parse(text: &str) -> Read {
         at += 1;
         match line {
             Line::Blank => {}
-            Line::Table(name) if name == "docks" && !docks && !other => docks = true,
+            Line::Table(name) if name == "docks" && tables.insert(name.clone()) => {
+                section = Section::Docks;
+            }
+            Line::Table(name) if name == "dock_width" && tables.insert(name.clone()) => {
+                section = Section::Width;
+            }
             Line::Table(_) | Line::TableArray(_) => {
-                other = true;
-                docks = false;
+                section = Section::Other;
                 read.dropped += 1;
             }
-            Line::Pair(key, value) if docks => {
-                let side = match value {
-                    Value::Str(s) if s == "left" => Some(Side::Left),
-                    Value::Str(s) if s == "right" => Some(Side::Right),
+            Line::Pair(key, value) if section == Section::Width => match (key.as_str(), value) {
+                ("left" | "right", Value::Int(n)) if n > 0 => {
+                    let side = if key == "left" {
+                        Side::Left
+                    } else {
+                        Side::Right
+                    };
+                    let n = u32::try_from(n).unwrap_or(MAX_WIDTH);
+                    read.stored.width[side.index()] = Some(n.clamp(MIN_WIDTH, MAX_WIDTH));
+                }
+                _ => read.dropped += 1,
+            },
+            Line::Pair(key, value) if section == Section::Docks => {
+                let place = match value {
+                    Value::Str(s) => Place::ALL.into_iter().find(|p| p.name() == s),
                     _ => None,
                 };
-                match side {
-                    Some(side) if valid_id(&key) => {
+                match place {
+                    Some(place) if valid_id(&key) => {
                         if read.stored.docks.len() >= MAX_DOCKS
                             && !read.stored.docks.contains_key(&key)
                         {
                             return unusable(read);
                         }
-                        read.stored.docks.insert(key, side);
+                        read.stored.docks.insert(key, place);
                     }
                     _ => read.dropped += 1,
                 }
             }
-            Line::Pair(..) | Line::ArrayStart(..) if other => {}
+            Line::Pair(..) | Line::ArrayStart(..) if section == Section::Other => {}
             Line::Pair(key, value) if key == "version" => {
                 if version_seen || !matches!(value, Value::Int(VERSION)) {
                     return unusable(read);
@@ -198,12 +282,20 @@ pub fn serialize(stored: &Stored) -> String {
     }
     if !stored.docks.is_empty() {
         out.push_str("\n[docks]\n");
-        for (view, side) in &stored.docks {
+        for (view, place) in &stored.docks {
             out.push_str(&format!(
                 "{} = {}\n",
                 config::quote(view),
-                config::quote(side.name())
+                config::quote(place.name())
             ));
+        }
+    }
+    if stored.width.iter().any(Option::is_some) {
+        out.push_str("\n[dock_width]\n");
+        for (key, width) in [("left", stored.width[0]), ("right", stored.width[1])] {
+            if let Some(width) = width {
+                out.push_str(&format!("{key} = {}\n", clamp_width(width as f32)));
+            }
         }
     }
     out
@@ -262,8 +354,11 @@ mod tests {
         s.layout.pane_header = vec![r("core", "git")];
         s.layout.status = vec![r("plugin.alarm", "count")];
         s.layout.removed = vec![r("broadcast", "button")];
-        s.docks.insert("plugin.alarm.panel".into(), Side::Left);
-        s.docks.insert("plugin.other.panel".into(), Side::Right);
+        s.docks.insert("plugin.alarm.panel".into(), Place::Left);
+        s.docks.insert("plugin.other.panel".into(), Place::Right);
+        s.docks.insert("plugin.alarm.board".into(), Place::Pane);
+        s.docks.insert("plugin.alarm.tab".into(), Place::Tab);
+        s.width = [Some(420), None];
         s
     }
 
@@ -299,6 +394,31 @@ mod tests {
         // 4 bad top entries (the repeat counts), the repeat in status, the key, 3 bad docks
         assert_eq!(read.dropped, 4 + 1 + 1 + 3);
         assert!(!read.unusable);
+    }
+
+    #[test]
+    fn the_places_and_widths_are_read_strictly() {
+        let read = parse(
+            "[docks]\n\"a.b\" = \"pane\"\n\"a.c\" = \"tab\"\n\"a.d\" = \"Left\"\n\"a.e\" = \"top\"\n\
+             [dock_width]\nleft = 10\nright = 99999\ncentre = 300\nleft = \"wide\"\nright = -5\nright = 2.5\n",
+        );
+        assert_eq!(read.stored.docks.get("a.b"), Some(&Place::Pane));
+        assert_eq!(read.stored.docks.get("a.c"), Some(&Place::Tab));
+        assert_eq!(read.stored.docks.len(), 2);
+        assert_eq!(
+            read.stored.width,
+            [Some(MIN_WIDTH), Some(MAX_WIDTH)],
+            "clamped, and what is not a whole positive number is dropped"
+        );
+        // "Left", "top", centre, "wide", -5, 2.5
+        assert_eq!(read.dropped, 6);
+        assert!(!read.unusable);
+        // a table twice: the second is not read
+        let read = parse("[dock_width]\nleft = 300\n[dock_width]\nright = 400\n");
+        assert_eq!(read.stored.width, [Some(300), None]);
+        assert_eq!(clamp_width(f32::NAN), MIN_WIDTH);
+        assert_eq!(clamp_width(1.0e9), MAX_WIDTH);
+        assert_eq!(clamp_width(333.4), 333);
     }
 
     #[test]
